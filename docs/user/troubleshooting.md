@@ -256,12 +256,13 @@ column):
   - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
     panel.
   - `<file> declares a length unit for some parts only; the parts without one were not converted
-    ...`: the numbers of the parts without a unit were read as meters, so those parts may be 1000
-    times too large if the author meant millimeters. Check their size in CAD.
-  - `<file> declares a length unit for some parts only; the numbers without one, such as the
-    positions of parts, were read in the unit of other parts ...`: an assembly
-    gives no unit for the positions of its parts, or a shape that another one places has no unit
-    of its own. Check the size of the model and the distances between its parts in the 3D view.
+    ...`: the numbers of the parts without a unit, or their positions, were read as meters, so
+    those parts may be 1000 times too large or too far away if the author meant millimeters.
+    Check their size in CAD.
+  - `<file> declares a length unit for some parts only; any numbers of the model without one, such
+    as the positions of parts, were read in the unit of other parts ...`: for example, an assembly
+    gives no unit for the positions of its parts. Check the size of the model and the distances
+    between its parts in the 3D view.
   - `<file> declares different length units in different parts; ...`: each part was converted
     with its own unit.
 

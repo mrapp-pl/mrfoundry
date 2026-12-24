@@ -42,7 +42,7 @@ _FORMS = {
     "REPRESENTATION_CONTEXT('Context #1','3D Context') );",
     "simple": "= GEOMETRIC_REPRESENTATION_CONTEXT('Context #1','3D Context',3);",
 }
-# The context keeps its angle units and loses the length unit.
+# The context keeps its angle units and loses the length unit. OCCT reads it as meters.
 _NO_LENGTH = "no length"
 _ALL_FORMS = pytest.mark.parametrize("form", [*_FORMS, _NO_LENGTH])
 
@@ -128,9 +128,8 @@ def test_a_file_with_units_in_every_context_reads_without_a_warning(tmp_path: Pa
         ({LARGE_BODY}, (LARGE_IN_METERS, SMALL)),
         ({SMALL_BODY}, (LARGE, SMALL_IN_METERS)),
         ({LARGE_BODY, SMALL_BODY}, (LARGE_IN_METERS, SMALL_IN_METERS)),
-        ({ROOT, LARGE_BODY}, (LARGE_IN_METERS, SMALL)),
     ],
-    ids=["large", "small", "both", "root and large"],
+    ids=["large", "small", "both"],
 )
 def test_a_body_without_units_is_read_as_meters_with_a_warning(
     tmp_path: Path, form: str, contexts: set[int], expected: tuple[tuple[float, float], ...]
@@ -156,12 +155,7 @@ def test_an_assembly_without_any_unit_is_read_in_the_assumed_unit(
     assert not unit.partly_in_meters
 
 
-@_ALL_FORMS
-def test_an_assembly_root_without_units_keeps_the_positions_of_its_parts(
-    tmp_path: Path, form: str
-) -> None:
-    # Before, the small cube was 100 m away, or the warning said "read as meters" wrongly.
-    path = _two_bodies(tmp_path, {ROOT}, form)
+def _assert_read_in_the_unit_of_the_parts(path: Path) -> None:
     shape, unit = read_step_with_unit(path)
     _assert_solids(shape, LARGE, SMALL)
     assert unit.partly_declared
@@ -172,30 +166,59 @@ def test_an_assembly_root_without_units_keeps_the_positions_of_its_parts(
     assert "'mm' is reported" in message
 
 
-# A representation that no product uses, in inches, before all others in the file.
-_UNUSED_IN_INCHES = """\
-#9020 = SHAPE_REPRESENTATION('',(#11),#9021);
-#9021 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#9022))
-REPRESENTATION_CONTEXT('Context #2','3D Context with UNIT') );
-#9022 = ( CONVERSION_BASED_UNIT('INCH',#9023) LENGTH_UNIT() NAMED_UNIT(#9024) );
-#9023 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.0254),#9025);
-#9024 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);
-#9025 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.) );
-"""
+@pytest.mark.parametrize("form", _FORMS)
+def test_an_assembly_root_without_units_keeps_the_positions_of_its_parts(
+    tmp_path: Path, form: str
+) -> None:
+    # Before, the small cube was 100 m away, or the warning said "read as meters" wrongly.
+    _assert_read_in_the_unit_of_the_parts(_two_bodies(tmp_path, {ROOT}, form))
 
 
-@_ALL_FORMS
-def test_the_positions_of_parts_are_in_the_unit_of_the_parts_not_of_an_unused_shape(
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_point_in_an_assembly_root_without_units_changes_nothing(
     tmp_path: Path, form: str
 ) -> None:
     path = _two_bodies(tmp_path, {ROOT}, form)
     text = path.read_text(encoding="latin-1")
-    assert text.count("DATA;\n") == 1
-    path = _saved(tmp_path, text.replace("DATA;\n", "DATA;\n" + _UNUSED_IN_INCHES))
+    root = "SHAPE_REPRESENTATION('',(#11,#15,#19),"
+    assert text.count(root) == 1
+    text = text.replace(root, "SHAPE_REPRESENTATION('',(#11,#15,#19,#9001),")
+    text = text.replace(
+        "ENDSEC;\nEND-ISO", "#9001 = CARTESIAN_POINT('',(1.,2.,3.));\nENDSEC;\nEND-ISO"
+    )
+    _assert_read_in_the_unit_of_the_parts(_saved(tmp_path, text))
+
+
+def test_positions_read_as_meters_get_the_warning_about_meters(tmp_path: Path) -> None:
+    path = _two_bodies(tmp_path, {ROOT}, _NO_LENGTH)
     shape, unit = read_step_with_unit(path)
-    _assert_solids(shape, LARGE, SMALL)
-    assert unit.partly_declared
-    assert not unit.partly_in_meters
+    _assert_solids(shape, LARGE, (SMALL[0], 100.02))
+    assert unit.partly_in_meters
+    (message,) = _unit_messages(path)
+    assert "read as meters" in message
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_position_is_in_meters_when_neither_end_of_the_placement_has_a_unit(
+    tmp_path: Path, form: str
+) -> None:
+    # The placement names a representation of the small cube that holds only its origin and has
+    # no unit; the representation with its solid is related to it and is in millimeters.
+    text = _two_bodies(tmp_path, {ROOT}, form).read_text(encoding="latin-1")
+    text, count = re.subn(
+        r"#385 = (ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#11,#386\),#716\);)",
+        r"#9001 = \1\n#385 = SHAPE_REPRESENTATION('',(#11),#9002);\n"
+        rf"#9002 {_FORMS[form]}\n"
+        r"#9003 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#385,#9001);",
+        text,
+    )
+    assert count == 1
+    path = _saved(tmp_path, text)
+    shape, unit = read_step_with_unit(path)
+    _assert_solids(shape, LARGE, (SMALL[0], 100.02))
+    assert unit.partly_in_meters
+    (message,) = _unit_messages(path)
+    assert "read as meters" in message
 
 
 def _mapped_body(tmp_path: Path, form: str, extra: str = "") -> Path:
@@ -229,26 +252,19 @@ def test_a_mapped_body_without_units_is_read_in_the_unit_of_the_shape_that_place
     assert "meters" not in message
 
 
-# A second representation, in centimeters, that places the same body.
-_PLACED_IN_CENTIMETERS = """\
-#9010 = SHAPE_REPRESENTATION('',(#11,#9011),#9012);
-#9011 = MAPPED_ITEM('',#9002,#9003);
-#9012 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#9013))
-REPRESENTATION_CONTEXT('Context #2','3D Context with UNIT') );
-#9013 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.) );
-"""
-
-
 @pytest.mark.parametrize("form", _FORMS)
-def test_a_body_that_is_mapped_in_two_different_units_is_read_as_meters(
+def test_an_unused_representation_does_not_change_the_unit_of_a_mapped_body(
     tmp_path: Path, form: str
 ) -> None:
-    path = _mapped_body(tmp_path, form, _PLACED_IN_CENTIMETERS)
+    unused = (
+        "#9010 = SHAPE_REPRESENTATION('',(#11,#9004,#9011),#9012);\n"
+        "#9011 = MAPPED_ITEM('',#9002,#9003);\n"
+        f"#9012 {_FORMS[form]}\n"
+    )
+    path = _mapped_body(tmp_path, form, unused)
     shape, unit = read_step_with_unit(path)
-    _assert_solids(shape, (LARGE_IN_METERS[0], 30.1))
-    assert unit.partly_in_meters
-    assert not unit.consistent
-    assert any("read as meters" in message for message in _unit_messages(path))
+    _assert_solids(shape, (LARGE[0], 0.13))
+    assert not unit.partly_in_meters
 
 
 @pytest.mark.parametrize("form", _FORMS)
