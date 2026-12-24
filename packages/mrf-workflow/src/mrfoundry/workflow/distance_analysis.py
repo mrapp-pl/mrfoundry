@@ -49,7 +49,7 @@ import math
 import os
 import time
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,6 +79,7 @@ from mrfoundry.analysis.modulus import (
     union_reference_volume_m3,
 )
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.geometry.mirrored_model import ModelSide, mirrored_model
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.shells import count_shells
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
@@ -169,12 +170,15 @@ class CastingModelAnalysis:
         warnings: Warnings of the grid generation, of the analysis and of the modulus, in
             the form a project stores them (rule 11).
         modulus: The solidification modulus of the whole casting (ADR 0005, option 1).
+        surface_mesh: The mesh that was analyzed: the one given, or the whole model when it was
+            mirrored at a plane of symmetry.
     """
 
     analysis: DistanceAnalysis
     timings_s: Mapping[str, float]
     warnings: tuple[AnalysisWarning, ...]
     modulus: RegionModulus
+    surface_mesh: SurfaceMesh
 
     @property
     def modulus_record(self) -> ModulusRecord:
@@ -192,6 +196,7 @@ def analyze_casting_model(
     spacing_m: float | None = None,
     *,
     thinnest_wall_m: float | None = None,
+    cut_sides: Collection[ModelSide] = (),
     parallel: int = 1,
     report_stage: StageReporter | None = None,
 ) -> CastingModelAnalysis:
@@ -205,6 +210,11 @@ def analyze_casting_model(
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate.
+        cut_sides: The sides of the bounding box where the model is cut at a plane of symmetry.
+            The model is mirrored there (:func:`~mrfoundry.geometry.mirrored_model.
+            mirrored_model`), and every result is that of the whole casting. The mirrored mesh
+            is :attr:`CastingModelAnalysis.surface_mesh`; later steps such as
+            :func:`~mrfoundry.workflow.hot_spots.analyze_hot_spots` take that one.
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
@@ -212,10 +222,12 @@ def analyze_casting_model(
 
     Raises:
         ValueError: ``spacing_m`` or ``thinnest_wall_m`` is not positive and finite, or the
-            mesh cannot be voxelized (for example, it is open).
+            mesh cannot be voxelized (for example, it is open). Also if the model cannot be
+            mirrored at ``cut_sides``, for example because it has no flat face there.
     """
     _check_positive("spacing_m", spacing_m)
     _check_positive("thinnest_wall_m", thinnest_wall_m)
+    mesh = mirrored_model(mesh, cut_sides)
     if report_stage is not None:
         report_stage(STAGE_GRID_GENERATION)
     start = time.perf_counter()
@@ -242,6 +254,7 @@ def analyze_casting_model(
         timings_s=timings,
         warnings=tuple(_rule_warning(w) for w in (*analysis.warnings, *modulus.warnings)),
         modulus=modulus,
+        surface_mesh=mesh,
     )
 
 
