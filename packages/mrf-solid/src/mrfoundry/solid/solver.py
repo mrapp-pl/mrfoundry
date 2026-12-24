@@ -590,12 +590,13 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
             (by_metal if beyond else by_given).append(change_k)
     found = []
     if by_metal:
+        open_metal = any(w.quantity == OPEN_METAL_QUANTITY for w in run.setup_warnings)
         text = (
-            "the mold box is too small, so its outer sides change the result, unless they are real "
-            "surfaces of the mold; if the box ends at a plane of symmetry, give that side as a "
-            "SymmetryPlane"
+            f"the mold box {'may be' if open_metal else 'is'} too small, so that its outer sides "
+            "change the result, unless they are real surfaces of the mold; if the box ends at a "
+            "plane of symmetry, give that side as a SymmetryPlane"
         )
-        if any(warning.quantity == OPEN_METAL_QUANTITY for warning in run.setup_warnings):
+        if open_metal:
             text += "; next to an open metal surface the sand changes in a box of any size"
         found.append((max(by_metal, key=abs), text))
     if by_given:
@@ -603,7 +604,7 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
         text = (
             f"the conditions of the outer faces ({given}; the mold starts at {mold_k:.6g} K) can "
             "cause this and are then part of the input, but an effect of the metal can hide in it; "
-            "whether the box is large enough shows only in a run with a larger one"
+            "compare the solidification times with those of a larger box"
         )
         found.append((max(by_given, key=abs), text))
     return [

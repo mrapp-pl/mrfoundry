@@ -1688,7 +1688,8 @@ def test_a_side_near_the_mold_temperature_does_not_hide_a_small_box(side_k: floa
     # Two cells of sand, insulated on the other sides: only the metal can warm them that much.
     [warning] = _box_warnings_with_sides(2, z_max=side_k)
     assert warning.value > 10.0 * warning.valid_range.max
-    assert "too small" in warning.message
+    assert "the mold box is too small" in warning.message
+    assert "in a box of any size" not in warning.message
 
 
 def test_convection_to_cooler_air_does_not_hide_a_small_box() -> None:
@@ -1729,7 +1730,7 @@ def test_sand_next_to_open_metal_warms_in_a_box_of_any_size(
         outer=OuterConditions(open_metal=open_metal),
     )
     [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
-    assert "too small" in warning.message
+    assert "the mold box may be too small" in warning.message
     assert "in a box of any size" in warning.message
 
 
