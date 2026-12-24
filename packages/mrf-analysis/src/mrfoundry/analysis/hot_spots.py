@@ -596,6 +596,113 @@ def _steepest_ascent_codes(field: DistanceField) -> NDArray[np.uint8]:
     return codes
 
 
+def _split_at_narrowest_stretch(
+    zone: NDArray[np.int32],
+    values: NDArray[np.float64],
+    ascent: NDArray[np.integer[Any]],
+    inside: NDArray[np.integer[Any]],
+    padded_shape: tuple[int, ...],
+    spacing: NDArray[np.float64],
+    peak_voxels: NDArray[np.integer[Any]],
+) -> NDArray[np.int32]:
+    """Move the border between two zones to the middle of the narrowest stretch between them
+    (work in progress, issue #2209, option B).
+
+    Every contact between two zones (a connected set of touching voxels) has a pass, its highest
+    ``min(d_u, d_v)``. The stretch is the connected set of voxels of the two zones whose distance is
+    at least that pass and at most half a voxel diagonal above it, the error of the field: within
+    it the section is as thin as at the pass as far as the grid can tell. Each voxel of the stretch
+    goes to the zone whose thicker part (above the stretch, connected to a hot spot) is nearer along
+    the stretch; a voxel below the pass follows its steepest ascent into the stretch.
+    """
+    from scipy import ndimage, sparse
+    from scipy.sparse.csgraph import dijkstra
+
+    tolerance = 0.5 * float(np.linalg.norm(spacing))
+    n = inside.size
+    shape = padded_shape
+    lookup = np.full(int(np.prod(shape)), -1, dtype=np.int64)
+    lookup[inside] = np.arange(n)
+    strides = (shape[1] * shape[2], shape[2], 1)
+    half = [o for o in _OFFSETS if o > (0, 0, 0)]
+    cells = inside.astype(np.int64)
+    pairs = []
+    for o in half:
+        other = lookup[cells + int(np.dot(o, strides))]
+        at = np.flatnonzero((other >= 0) & (zone[other] != zone))
+        pairs.append(np.stack([at, other[at]], axis=1))
+    contact = np.concatenate(pairs)
+    if not contact.size:
+        return zone
+    result = zone.copy()
+    low = np.minimum(zone[contact[:, 0]], zone[contact[:, 1]]).astype(np.int64)
+    high = np.maximum(zone[contact[:, 0]], zone[contact[:, 1]]).astype(np.int64)
+    height = np.minimum(values[contact[:, 0]], values[contact[:, 1]])
+
+    def grid_of(ids: NDArray[Any]) -> NDArray[np.bool_]:
+        box = np.zeros(int(np.prod(shape)), dtype=bool)
+        box[cells[ids]] = True
+        return box.reshape(shape)
+
+    passes: list[tuple[float, int, int, NDArray[Any]]] = []
+    for a, b in sorted(set(zip(low.tolist(), high.tolist(), strict=True))):
+        of_pair = (low == a) & (high == b)
+        pair_contact, pair_height = contact[of_pair], height[of_pair]
+        parts, _ = ndimage.label(grid_of(pair_contact.ravel()), structure=_STRUCTURE_26)
+        part = parts.ravel()[cells[pair_contact[:, 0]]]
+        for one in np.unique(part).tolist():
+            best = int(np.argmax(np.where(part == one, pair_height, -np.inf)))
+            passes.append((float(pair_height[best]), a, b, pair_contact[best]))
+
+    # The thickest first: the stretch of a thinner pass can reach into a thicker bar, whose
+    # voxels must then already have their final zone.
+    for level, a, b, pass_voxels in sorted(passes, key=lambda one: -one[0]):
+        members = np.flatnonzero((result == a) | (result == b))
+        band = members[(values[members] >= level) & (values[members] <= level + tolerance)]
+        above = members[values[members] > level + tolerance]
+        labels, _ = ndimage.label(grid_of(above), structure=_STRUCTURE_26)
+        of_peaks = np.unique(labels.ravel()[cells[peak_voxels[[a, b]]]])
+        seeds = above[np.isin(labels.ravel()[cells[above]], of_peaks[of_peaks > 0])]
+        # A thicker part without a hot spot belongs to the stretch.
+        band = np.concatenate([band, np.setdiff1d(above, seeds, assume_unique=True)])
+        labels, _ = ndimage.label(grid_of(band), structure=_STRUCTURE_26)
+        at_pass = labels.ravel()[cells[pass_voxels]]
+        band = band[np.isin(labels.ravel()[cells[band]], at_pass[at_pass > 0])]
+        nodes = np.concatenate([band, seeds])
+        node_of = np.full(n, -1, dtype=np.int64)
+        node_of[nodes] = np.arange(nodes.size)
+        in_band = np.zeros(n, dtype=bool)
+        in_band[band] = True
+        rows, cols, lengths, starts = [], [], [], []
+        for o in _OFFSETS:
+            other = lookup[cells[band] + int(np.dot(o, strides))]
+            ok = other >= 0
+            ok[ok] = node_of[other[ok]] >= 0
+            length = float(np.linalg.norm(np.asarray(o) * spacing))
+            rows.append(node_of[other[ok]])  # from the neighbor into the stretch
+            cols.append(node_of[band[ok]])
+            lengths.append(np.full(int(ok.sum()), length))
+            starts.append(other[ok][~in_band[other[ok]]])
+        start = np.unique(np.concatenate(starts))
+        if np.unique(result[start]).size < 2:
+            continue
+        graph = sparse.csr_matrix(
+            (np.concatenate(lengths), (np.concatenate(rows), np.concatenate(cols))),
+            shape=(nodes.size, nodes.size),
+        )
+        _, _, source = dijkstra(
+            graph, indices=node_of[start], min_only=True, return_predecessors=True
+        )
+        result[band] = result[nodes[source[node_of[band]]]]
+        # The voxels below the pass follow their ascent into the stretch.
+        jump = np.where(values >= level, np.arange(n), ascent)
+        while not np.array_equal(following := jump[jump], jump):
+            jump = following
+        below = members[(values[members] < level) & in_band[jump[members]]]
+        result[below] = result[jump[below]]
+    return result
+
+
 def _basin_passes(
     basin_grid: NDArray[np.int32], values_m: NDArray[np.float64], basin_count: int
 ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
@@ -948,6 +1055,8 @@ def find_hot_spots(
     roots = np.sort(root_of[1:]).astype(np.int64)
     del stuck, plateau, root_of
 
+    ascent = pointer.copy() if field.reference is DistanceReference.SURFACE else None
+
     # Pointer doubling, in two buffers (fresh allocations of this size are slow).
     following = np.empty_like(pointer)
     while True:
@@ -1028,6 +1137,12 @@ def find_hot_spots(
     neck_a, neck_b, neck_v = _pair_maxima(
         a_zone[between], b_zone[between], edge_v[between], zone_count
     )
+
+    if ascent is not None:
+        zone = _split_at_narrowest_stretch(
+            zone, values, ascent, inside, padded_shape, spacing, roots[hot_basins]
+        )
+        del ascent
 
     # Cores: voxels of the zone, connected to the peak within the zone, within the
     # threshold of the peak and above the saddle of every unresolved maximum of the zone.
@@ -1179,7 +1294,8 @@ def find_hot_spots(
         )
 
     # Zone labels on the grid: basin -1 (outside) reads the trailing 0.
-    zones = np.append(basin_zone + 1, 0).astype(np.int32)[basin_grid]
+    zones = np.zeros(grid.shape, dtype=np.int32)
+    zones[grid.mask] = zone + 1
     del basin_grid
     zones.flags.writeable = False
     connections = tuple(
