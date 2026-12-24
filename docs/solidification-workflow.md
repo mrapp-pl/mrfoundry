@@ -62,8 +62,8 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Warning | Raised in | Quantity | Test |
 | --- | --- | --- | --- |
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
-| Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
 | Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
+| Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
 | Outer sides of the mold box warm up before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
 | Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |

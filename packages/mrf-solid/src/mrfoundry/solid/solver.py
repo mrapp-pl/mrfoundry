@@ -23,6 +23,13 @@ A solid cell can melt again when hotter metal lies next to it. Its time is then 
 set again when it freezes again, so the times describe the last freezing. The result counts
 these cells.
 
+Size of the voxels
+------------------
+
+After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
+layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
+times.
+
 Size of the mold box
 --------------------
 
@@ -33,13 +40,6 @@ all metal is solid, the box is too small for the result, and the run warns. The 
 empty shaft above an open metal surface does not count: it is warm because the metal is near. A
 side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
 get hot.
-
-Size of the voxels
-------------------
-
-After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
-layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
-times.
 """
 
 from __future__ import annotations
