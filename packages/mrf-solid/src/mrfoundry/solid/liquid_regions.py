@@ -76,6 +76,10 @@ A region and the parts it split into can all be isolated, and each is in
 :attr:`LiquidRegionsResult.isolated_regions`. They hold the same metal at different times, so
 their volumes must not be added up. The volumes of the parts of one split can be.
 
+One riser cell that is not fully solid is enough for a region not to count as isolated, however
+little liquid is left in it. Such a region is therefore not shown to be fed, and an empty list of
+isolated regions is no sign of a sound casting.
+
 An isolated region is a result of the thermal calculation. It is not a verdict on porosity, and
 no warning is given for it. No region is left out because it is small: on a voxel grid a region
 of one or two cells can be an effect of the grid, and its cell count is given to judge that.

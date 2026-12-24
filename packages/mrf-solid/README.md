@@ -73,6 +73,10 @@ event.cell_count  # 244, with volume_m3 and centroid_m
 metal at different times, so do not add up their volumes. It also keeps a region that was fed
 again later.
 
+One riser cell that is not fully solid is enough for a region not to count as isolated, however
+little liquid is left in it. An empty list therefore does not show that the casting is fed, and is
+no sign of a sound casting.
+
 The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
 
 ```python
