@@ -611,6 +611,12 @@ for the 3D view, the Workflow steps panel is closed; the View menu shows it agai
   time, the choke area and the yield), the ingates with their velocities, and the warnings. It needs
   a project with a mold top and complete inputs. Until then it is disabled, and the "Gating inputs"
   panel says what to do.
+- **Analysis > Export gating calculation...** writes the shown result with its inputs to an HTML page
+  or a draft PDF, the ones of [`mrf gating --html` and `--pdf`](cli.md#mrf-gating) and in English
+  like them. Nothing is calculated again. The file types and names work as in [Report](#report); the
+  suggested name is the project file name with `-gating.html`. The status bar says "Gating
+  calculation written: \<file>". Without a result it is disabled. It never replaces a project or the
+  file of the gating inputs.
 
 Two limits apply:
 
@@ -784,8 +790,8 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export and gating inputs) ask before they
-replace an existing file. The system dialog asks about the name you typed. When the app adds a
+The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
+ask before they replace an existing file. The system dialog asks about the name you typed. When the app adds a
 suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
 it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
 (preselected answer: No). A name that was not changed gets no second question. Declining writes
@@ -796,8 +802,8 @@ nothing.
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
-project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Computation
-settings, Save, Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation
+project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export
+gating calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation
 menu, Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence
 (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on
 the window are refused. A job cannot be interrupted.

@@ -316,9 +316,11 @@ def test_the_page_lists_the_limits_of_the_model() -> None:
     assert bullets == limits.split("\n")
 
     text = " ".join(section.split())
+    assert "write the calculation to a file; see [Export the result](#export-the-result)." in text
+    (export,) = re.findall(r"^### Export the result\n(.*?)^### ", _page(), re.M | re.S)
     assert (
-        "the option `--html` writes an HTML page and `--pdf` a draft PDF, both with the inputs, "
-        "the result, the warnings and this list." in text
+        "The file has the inputs, the result, the warnings and the [limits of the model]"
+        "(#limits-of-the-model)." in " ".join(export.split())
     )
     assert (
         "There is also a warning when you enter risers, when the metal level is below the top of "
