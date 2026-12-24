@@ -682,8 +682,8 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
-zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
 necks: 1
 neck: zones 1-2, radius 3 mm
 k = r / M is a number for comparison only, not a classification

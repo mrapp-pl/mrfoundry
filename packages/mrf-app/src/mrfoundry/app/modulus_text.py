@@ -67,7 +67,7 @@ class ModulusTexts:
 
     Attributes:
         modulus_mm: The modulus in millimeters, or ``None`` when it is undefined.
-        volume_cm3: The voxel volume of the casting in cubic centimeters.
+        volume_cm3: The volume ``V`` of the casting in cubic centimeters.
         area_cm2: The cooling area in square centimeters.
         volume_deviation_percent: ``(V_voxels - V_model) / V_model`` in percent with its
             sign, e.g. ``"+20.5"``; ``None`` when the record has no reference volume.

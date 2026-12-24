@@ -16,8 +16,9 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import t0
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import VolumeFallback, generate_voxel_grid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
+from mrfoundry.mesh.volume_attribution import count_volume
 
 
 def _deviation_text(deviation: float) -> str:
@@ -99,10 +100,11 @@ def test_a_float32_reference_volume_of_a_casting_gives_a_warning() -> None:
 def _unattributed_share_warning(share: float) -> RuleWarning:
     grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
     count = int(grid.mask.sum())
+    volumes = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
     attribution = SurfaceAttribution(
         area_by_label_m2={1: 1.0 - share}, unattributed_area_m2=share, total_area_m2=1.0
     )
-    (warning,) = _region_result(grid, 1, count, 0.0, attribution, None).warnings
+    (warning,) = _region_result(1, count, 0.0, attribution, volumes, None).warnings
     assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
     return warning
 

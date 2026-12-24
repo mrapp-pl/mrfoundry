@@ -1,0 +1,393 @@
+"""Tests of :mod:`mrfoundry.mesh.volume_attribution`: the volume of the regions of a grid."""
+
+import math
+import tracemalloc
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from mrfoundry.geometry import t0
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import (
+    Alignment,
+    GridLayout,
+    VolumeAttribution,
+    VolumeFallback,
+    VolumeMethod,
+    VoxelGrid,
+    attribute_surface,
+    attribute_volume,
+    cut_cell_fractions,
+    generate_voxel_grid,
+    volume_attribution,
+    volume_fractions,
+)
+from mrfoundry.mesh.volume_attribution import count_volume
+from mrfoundry.mesh.volume_fractions import _tiles
+
+RTOL = 1e-9
+"""Rounding of sums and coordinates. A numerical tolerance, not a physical constant."""
+
+
+def _box(low_mm: tuple[float, ...], high_mm: tuple[float, ...]) -> SurfaceMesh:
+    cube = t0.cube(1.0).mesh
+    low, high = np.asarray(low_mm) / 1e3, np.asarray(high_mm) / 1e3
+    vertices = low + (cube.vertices_m - cube.bounds_m[0]) * (high - low)
+    return SurfaceMesh.from_arrays(vertices, cube.faces, merge_vertices=False)
+
+
+def _flipped(mesh: SurfaceMesh) -> SurfaceMesh:
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1], merge_vertices=False)
+
+
+def _joined(*parts: SurfaceMesh) -> SurfaceMesh:
+    """One mesh in which every part keeps vertices of its own."""
+    counts = [len(part.vertices_m) for part in parts]
+    first = np.cumsum([0, *counts[:-1]])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([part.vertices_m for part in parts]),
+        np.concatenate([part.faces + k for part, k in zip(parts, first, strict=True)]),
+        merge_vertices=False,
+    )
+
+
+def _turned(mesh: SurfaceMesh, seed: int) -> SurfaceMesh:
+    """The mesh in a random orientation, away from the origin."""
+    rng = np.random.default_rng(seed)
+    q, r = np.linalg.qr(rng.normal(size=(3, 3)))
+    q = q * np.sign(np.diag(r))
+    if np.linalg.det(q) < 0.0:
+        q[:, 0] *= -1.0
+    vertices = mesh.vertices_m @ q.T + rng.uniform(-0.2, 0.2, size=3)
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+BLOCK = _box((0, 0, 0), (60, 50, 30))
+RISER = _box((10, 10, 30), (30, 30, 80))
+VOID = _box((40, 20, 10), (50, 30, 20))
+MODELS_CM3 = {
+    "block": (BLOCK, 90.0),
+    "inverted_block": (_flipped(BLOCK), 90.0),
+    "block_with_a_void": (_joined(BLOCK, _flipped(VOID)), 89.0),
+    "inverted_block_with_a_void": (_joined(_flipped(BLOCK), VOID), 89.0),
+    "touching_riser": (_joined(BLOCK, RISER), 110.0),
+    "bodies_apart": (_joined(BLOCK, _box((10, 10, 40), (30, 30, 80))), 106.0),
+    "body_deep_inside_another": (_joined(BLOCK, _box((25, 20, 12), (32, 28, 18))), 90.0),
+}
+"""Models with their closed-form volume. Test geometry in millimeters."""
+
+
+def _bands(grid: VoxelGrid, count: int) -> NDArray[np.int64]:
+    """Regions 1 to ``count``, one after the other along x."""
+    x = np.arange(grid.shape[0]) * count // grid.shape[0] + 1
+    labels: NDArray[np.int64] = np.where(grid.mask, x[:, None, None], 0)
+    return labels
+
+
+def _attributed_cells(volumes: VolumeAttribution) -> float:
+    return math.fsum(volumes.cells_by_label.values())
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2, 3], ids=lambda s: f"turn={s}")
+@pytest.mark.parametrize("name", MODELS_CM3)
+def test_the_regions_add_up_to_the_closed_form_volume(name: str, seed: int | None) -> None:
+    mesh, volume_cm3 = MODELS_CM3[name]
+    if seed is not None:
+        mesh = _turned(mesh, seed)
+    grid = generate_voxel_grid(mesh, 0.0037).grid
+    volumes = attribute_volume(grid, _bands(grid, 3), mesh)
+    assert volumes.method is VolumeMethod.CUT_CELL_FRACTIONS
+    assert volumes.fallback is None
+    assert sorted(volumes.cells_by_label) == [1, 2, 3]
+    assert volumes.unattributed_cells == 0.0
+    # The sum over the regions, the total summed on its own, and the model.
+    total_m3 = math.fsum(volumes.region_volume_m3(k) for k in (1, 2, 3))
+    assert total_m3 == pytest.approx(volume_cm3 * 1e-6, rel=RTOL)
+    assert volumes.attributed_volume_m3 == pytest.approx(volume_cm3 * 1e-6, rel=RTOL)
+    # Counted in voxels, the turned models are off.
+    if seed is not None:
+        assert abs(grid.volume_m3 / (volume_cm3 * 1e-6) - 1.0) > 1e3 * RTOL
+
+
+def test_the_overlap_of_nested_bodies_is_exact() -> None:
+    mesh = MODELS_CM3["body_deep_inside_another"][0]
+    grid = generate_voxel_grid(mesh, 0.0037).grid
+    volumes = attribute_volume(grid, grid.mask, mesh)
+    assert volumes.overlap_volume_m3 == pytest.approx(0.007 * 0.008 * 0.006, rel=RTOL)
+
+
+def _brute_force(
+    grid: VoxelGrid, labels: NDArray[np.int64], mesh: SurfaceMesh
+) -> tuple[dict[int, float], int]:
+    """The rule for the voxels, one at a time, and how many lie far from the mask."""
+    layout = GridLayout(
+        grid.origin_m, grid.spacing_m, grid.shape, grid.alignment, grid.padding_voxels
+    )
+    fractions = cut_cell_fractions(mesh, layout).fractions
+    inside = np.argwhere(grid.mask)
+    sums: dict[int, float] = {}
+    far = 0
+    for index in np.argwhere(fractions > 0.0):
+        voxel = tuple(index)
+        nearest = voxel
+        if not grid.mask[voxel]:
+            steps = np.abs(inside - index)
+            squares = np.sort((steps * np.asarray(grid.spacing_m) * 1e3) ** 2, axis=1).sum(axis=1)
+            around = steps.max(axis=1) <= 1
+            if around.any():
+                squares[~around] = np.inf
+            best = int(np.argmin(squares))  # the first of equal ones
+            nearest = tuple(inside[best])
+            if steps[best].max() > 1:
+                far += 1
+                ties = inside[squares <= squares[best] * (1.0 + RTOL)]
+                assert len({int(labels[tuple(t)]) for t in ties}) == 1, "ambiguous test case"
+        label = int(labels[nearest])
+        sums[label] = sums.get(label, 0.0) + float(fractions[voxel])
+    return sums, far
+
+
+@pytest.mark.parametrize("seed", [4, 5])
+@pytest.mark.parametrize("spacing_mm", [(4.1, 4.1, 4.1), (3.0, 4.0, 5.5)], ids=str)
+def test_a_cut_voxel_belongs_to_the_region_of_the_nearest_voxel(
+    spacing_mm: tuple[float, float, float], seed: int
+) -> None:
+    mesh = _turned(MODELS_CM3["touching_riser"][0], seed)
+    grid = generate_voxel_grid(mesh, np.asarray(spacing_mm) / 1e3).grid
+    labels = _bands(grid, 4)
+    expected, _ = _brute_force(grid, labels, mesh)
+    volumes = attribute_volume(grid, labels, mesh)
+    assert volumes.cells_by_label.keys() == expected.keys()
+    for label, cells in expected.items():
+        assert volumes.cells_by_label[label] == pytest.approx(cells, rel=RTOL)
+
+
+def _wedge(length_mm: float, height_mm: float, width_mm: float) -> SurfaceMesh:
+    """A block whose height falls to nothing along x."""
+    x, y, z = length_mm / 1e3, width_mm / 1e3, height_mm / 1e3
+    vertices = np.array([(0, 0, 0), (x, 0, 0), (0, 0, z), (0, y, 0), (x, y, 0), (0, y, z)])
+    faces = np.array(
+        [(0, 1, 2), (3, 5, 4), (0, 3, 4), (0, 4, 1), (1, 4, 5), (1, 5, 2), (0, 2, 5), (0, 5, 3)]
+    )
+    return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+
+
+def test_metal_far_from_every_voxel_inside_is_not_lost() -> None:
+    # The tip of a 6 degree wedge: no voxel center lies inside its last 24 mm.
+    mesh = _wedge(100.0, 10.0, 30.0)
+    assert mesh.is_watertight
+    assert mesh.volume_m3 > 0.0
+    grid = generate_voxel_grid(mesh, 0.005).grid
+    labels = _bands(grid, 5)
+    expected, far = _brute_force(grid, labels, mesh)
+    assert far > 0
+    volumes = attribute_volume(grid, labels, mesh)
+    assert volumes.cells_by_label == pytest.approx(expected, rel=RTOL)
+    total = _attributed_cells(volumes) * grid.voxel_volume_m3
+    assert total == pytest.approx(0.1 * 0.01 * 0.03 / 2, rel=RTOL)
+
+
+def test_the_volume_and_the_surface_of_a_voxel_go_to_the_same_region() -> None:
+    # A tie: the voxel in the middle is as far from region 1 as from region 2. The surface
+    # attribution takes the first in the order of the axes, and so does the volume.
+    mask = np.zeros((3, 1, 1), dtype=bool)
+    mask[[0, 2]] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.1, 0.2, 0.3), spacing_m=(0.01, 0.01, 0.01))
+    labels = np.array([2, 0, 1]).reshape(3, 1, 1)
+    offsets = volume_attribution._offsets_by_distance(grid.spacing_m)
+    first = next(o for o in offsets if 0 <= 1 + o[0] < 3 and mask[tuple(np.array([1, 0, 0]) + o)])
+    center_m = np.array([0.115, 0.205, 0.305])
+    e = 1e-6
+    triangle = center_m + e * np.array([(0, -1, -1), (0, 2, -1), (0, -1, 2)])
+    (region,) = attribute_surface(grid, labels, triangle[None]).area_by_label_m2
+    assert labels[tuple(np.array([1, 0, 0]) + first)] == region == 2
+
+
+def test_offsets_come_by_distance_and_then_in_the_order_of_the_axes() -> None:
+    offsets = volume_attribution._offsets_by_distance((0.3, 0.3, 0.3)).tolist()
+    assert len(offsets) == 26
+    assert offsets[:6] == [[-1, 0, 0], [0, -1, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0], [1, 0, 0]]
+    flat = volume_attribution._offsets_by_distance((0.1, 0.3, 0.3)).tolist()
+    assert flat[:2] == [[-1, 0, 0], [1, 0, 0]]
+
+
+def test_the_skin_of_a_part_without_a_region_is_unattributed() -> None:
+    # Only the first of two bands is a region. The metal around the other one must not go to it.
+    mesh = _turned(BLOCK, 6)
+    grid = generate_voxel_grid(mesh, 0.004).grid
+    both = attribute_volume(grid, _bands(grid, 2), mesh)
+    labels = np.where(_bands(grid, 2) == 1, 1, 0)
+    one = attribute_volume(grid, labels, mesh)
+    assert one.cells_by_label == pytest.approx({1: both.cells_by_label[1]}, rel=RTOL)
+    assert one.unattributed_cells == pytest.approx(both.cells_by_label[2], rel=RTOL)
+    assert one.attributed_volume_m3 == pytest.approx(one.region_volume_m3(1), rel=RTOL)
+    assert one.region_volume_m3(2) == 0.0
+
+
+def test_labels_too_large_for_one_bin_each() -> None:
+    mesh = _turned(BLOCK, 6)
+    grid = generate_voxel_grid(mesh, 0.004).grid
+    small = _bands(grid, 3)
+    large = np.where(small == 3, 2**40, small)
+    expected = attribute_volume(grid, small, mesh).cells_by_label
+    found = attribute_volume(grid, large, mesh).cells_by_label
+    assert list(found) == [1, 2, 2**40]
+    assert list(found.values()) == pytest.approx(list(expected.values()), rel=RTOL)
+
+
+# -- Where the fractions cannot be used ------------------------------------------------
+
+
+def _open(mesh: SurfaceMesh) -> SurfaceMesh:
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[1:], merge_vertices=False)
+
+
+def _one_triangle_flipped(mesh: SurfaceMesh) -> SurfaceMesh:
+    faces = mesh.faces.copy()
+    faces[0] = faces[0, ::-1]
+    return SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
+
+
+FALLBACKS = {
+    VolumeFallback.OPEN_SURFACE: _open(BLOCK),
+    VolumeFallback.UNKNOWN_ORIENTATION: _one_triangle_flipped(BLOCK),
+    VolumeFallback.UNDETERMINED_CELLS: _joined(BLOCK, _box((11, 11, 21), (29, 29, 80))),
+    VolumeFallback.OTHER_SOLID: _box((0, 0, 0), (60, 50, 20)),
+}
+
+
+@pytest.mark.parametrize("reason", FALLBACKS)
+def test_a_surface_without_usable_fractions_keeps_the_voxel_count(reason: VolumeFallback) -> None:
+    surface = FALLBACKS[reason]
+    source = surface if reason is VolumeFallback.UNDETERMINED_CELLS else BLOCK
+    grid = generate_voxel_grid(source, 0.004).grid
+    labels = _bands(grid, 3)
+    volumes = attribute_volume(grid, labels, surface)
+    assert volumes.method is VolumeMethod.VOXEL_COUNT
+    assert volumes.fallback is reason
+    assert volumes.overlap_cells is None
+    assert volumes.overlap_volume_m3 is None
+    # Bit for bit the volume of before.
+    for region in (1, 2, 3):
+        count = int(np.count_nonzero(labels == region))
+        assert volumes.region_volume_m3(region) == count * grid.voxel_volume_m3
+    assert volumes.attributed_volume_m3 == grid.volume_m3
+    assert volumes == count_volume(grid, labels, reason)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [(1000.0, 0.0), (0.8, 0.0), (1.0, 0.005), (1.0, 1.0)],
+    ids=["millimeters", "smaller", "shifted", "far_away"],
+)
+def test_another_solid_than_that_of_the_grid_is_noticed(change: tuple[float, float]) -> None:
+    grid = generate_voxel_grid(BLOCK, 0.004).grid
+    factor, shift_m = change
+    vertices = BLOCK.vertices_m * factor + shift_m
+    other = SurfaceMesh.from_arrays(vertices, BLOCK.faces, merge_vertices=False)
+    assert attribute_volume(grid, grid.mask, other).fallback is VolumeFallback.OTHER_SOLID
+
+
+def test_a_tilted_contact_face_rounded_by_the_file_counts_as_an_overlap() -> None:
+    # Known limit: the coordinates of a binary STL file are float32, so the two faces of the
+    # contact cross by the rounding. Along the axes, and unrounded, they coincide.
+    flat = MODELS_CM3["touching_riser"][0]
+    for mesh, rounded, reason in (
+        (flat, True, None),
+        (_turned(flat, 1), False, None),
+        (_turned(flat, 1), True, VolumeFallback.UNDETERMINED_CELLS),
+    ):
+        vertices = mesh.vertices_m.astype(np.float32) if rounded else mesh.vertices_m
+        stored = SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+        grid = generate_voxel_grid(stored, 0.0037).grid
+        assert attribute_volume(grid, grid.mask, stored).fallback is reason
+
+
+def test_a_body_beyond_the_grid_is_noticed() -> None:
+    # Every voxel of the grid is right, and the volume of the second body would be missing.
+    grid = generate_voxel_grid(BLOCK, 0.004).grid
+    both = _joined(BLOCK, _box((200, 0, 0), (220, 20, 20)))
+    assert attribute_volume(grid, grid.mask, both).fallback is VolumeFallback.OTHER_SOLID
+
+
+def test_a_larger_solid_within_the_grid_is_noticed() -> None:
+    # Every voxel of the mask is full, so only the full voxels outside it tell.
+    mask = generate_voxel_grid(BLOCK, 0.005).grid.mask.copy()
+    grid = generate_voxel_grid(BLOCK, 0.005).grid
+    mask[np.flatnonzero(mask.any(axis=(1, 2)))[-1]] = False
+    smaller = VoxelGrid(mask=mask, origin_m=grid.origin_m, spacing_m=grid.spacing_m)
+    assert attribute_volume(grid, grid.mask, BLOCK).fallback is None
+    assert attribute_volume(smaller, mask, BLOCK).fallback is VolumeFallback.OTHER_SOLID
+
+
+def test_a_count_other_than_0_or_1_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two equal bodies that are not told apart count every voxel twice.
+    twice = _joined(BLOCK, BLOCK)
+    grid = generate_voxel_grid(BLOCK, 0.004).grid
+    monkeypatch.setattr(volume_attribution, "overlapping_shells", lambda *_: ())
+    volumes = attribute_volume(grid, grid.mask, twice)
+    assert volumes.fallback is VolumeFallback.COUNT_OUT_OF_RANGE
+
+
+def test_bare_triangles_give_the_volume_of_the_mesh() -> None:
+    for name, (mesh, volume_cm3) in MODELS_CM3.items():
+        grid = generate_voxel_grid(mesh, 0.0037).grid
+        volumes = attribute_volume(grid, grid.mask, mesh.triangles_m)
+        assert volumes.fallback is None, name
+        assert volumes.attributed_volume_m3 == pytest.approx(volume_cm3 * 1e-6, rel=RTOL), name
+
+
+# -- Tiles and memory ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("shape", [(7, 5, 3), (1, 9, 4), (9, 1, 4), (3, 8, 50)])
+@pytest.mark.parametrize("cells", [1, 12, 40, 10**6])
+def test_the_tiles_cover_every_column_once(shape: tuple[int, int, int], cells: int) -> None:
+    seen = np.zeros(shape[:2], dtype=int)
+    for columns in _tiles(shape, cells):
+        seen[columns] += 1
+        assert seen[columns].size * shape[2] <= max(cells, shape[2])
+    assert np.all(seen == 1)
+
+
+@pytest.mark.parametrize("cells", [1, 700, 5000])
+@pytest.mark.parametrize("name", MODELS_CM3)
+def test_the_size_of_the_tiles_does_not_change_the_volume(
+    monkeypatch: pytest.MonkeyPatch, name: str, cells: int
+) -> None:
+    mesh = _turned(MODELS_CM3[name][0], 7)
+    grid = generate_voxel_grid(mesh, 0.0061).grid
+    labels = _bands(grid, 3)
+    whole = attribute_volume(grid, labels, mesh)
+    monkeypatch.setattr(volume_fractions, "_TILE_CELLS", cells)
+    monkeypatch.setattr(volume_attribution, "_SLAB_CELLS", cells)
+    tiled = attribute_volume(grid, labels, mesh)
+    assert tiled.fallback is whole.fallback is None
+    assert tiled.cells_by_label == pytest.approx(whole.cells_by_label, rel=RTOL)
+    assert tiled.overlap_cells == pytest.approx(whole.overlap_cells, abs=RTOL)
+
+
+def _peak_bytes(grid: VoxelGrid, mesh: SurfaceMesh) -> int:
+    attribute_volume(grid, grid.mask, mesh)  # imports and caches
+    tracemalloc.start()
+    try:
+        attribute_volume(grid, grid.mask, mesh)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_the_memory_does_not_grow_with_the_grid(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nested bodies, the case that takes the most memory per cell. Eight times the cells.
+    monkeypatch.setattr(volume_fractions, "_TILE_CELLS", 1 << 15)
+    monkeypatch.setattr(volume_fractions, "_PAIR_CHUNK", 1 << 9)
+    mesh = _joined(BLOCK, _box((2, 2, 2), (58, 48, 28)))
+    grids = [
+        generate_voxel_grid(mesh, h, alignment=Alignment(bounding_box=True)).grid
+        for h in (0.001, 0.0005)
+    ]
+    assert grids[1].cell_count > 7 * grids[0].cell_count
+    small, large = (_peak_bytes(grid, mesh) for grid in grids)
+    assert large < 1.5 * small
+    assert large < 41 * grids[1].cell_count

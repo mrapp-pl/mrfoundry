@@ -14,11 +14,12 @@ command and by the desktop app when a project is open. It chains the layers:
    resolution check (warnings, rule 11);
 4. ``mrfoundry.analysis.modulus`` computes the solidification modulus ``M = V/A`` of the
    whole casting as one region (ADR 0005, option 1; feeding zones come with M1): the
-   voxel volume over the area of the surface mesh, with a warning when the voxel volume
-   deviates from the volume enclosed by the surface mesh by more than
-   :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %). Where bodies
-   overlap, both volumes count the overlap once
-   (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); a mesh that gives no such
+   voxel volume (from the exact volume fractions of the voxels, or for some models the
+   voxel count, :mod:`mrfoundry.mesh.volume_attribution`) over the area of the surface mesh,
+   with a warning when the voxel volume deviates from the volume enclosed by the surface mesh
+   by more than :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %).
+   Where bodies overlap, both volumes count the overlap once
+   (:func:`~mrfoundry.analysis.modulus.region_reference_volume_m3`); a mesh that gives no such
    volume gets a warning that the check was not possible;
 5. optionally the distance field is written as a compressed ``.npz`` file under
    ``results/``;
@@ -70,8 +71,11 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     RegionModulus,
+    VolumeAttribution,
+    attribute_volume,
     casting_modulus,
     reference_volume_warning,
+    region_reference_volume_m3,
     union_reference_volume_m3,
 )
 from mrfoundry.core.validity import RuleWarning
@@ -225,8 +229,11 @@ def analyze_casting_model(
     if report_stage is not None:
         report_stage(STAGE_MODULUS)
     start = time.perf_counter()
-    reference_volume_m3, reference_warnings = _reference_volume(generated, mesh)
-    modulus = casting_modulus(generated.grid, mesh, reference_volume_m3=reference_volume_m3)
+    volumes = attribute_volume(generated.grid, generated.grid.mask, mesh)
+    reference_volume_m3, reference_warnings = _reference_volume(generated, mesh, volumes)
+    modulus = casting_modulus(
+        generated.grid, mesh, reference_volume_m3=reference_volume_m3, volumes=volumes
+    )
     if reference_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
     timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
@@ -239,10 +246,11 @@ def analyze_casting_model(
 
 
 def _reference_volume(
-    generated: GeneratedVoxelGrid, mesh: SurfaceMesh
+    generated: GeneratedVoxelGrid, mesh: SurfaceMesh, volumes: VolumeAttribution
 ) -> tuple[float | None, tuple[RuleWarning, ...]]:
     """The reference volume of the modulus check, or ``None`` with the warning that the mesh
-    gives none. The stacked voxel volume is the one of the grid's fill check."""
+    gives none. For a voxel count, the stacked voxel volume is the one of the grid's fill
+    check."""
     fill = generated.fill_check
     if fill is None:
         volume = mesh.volume_m3
@@ -250,6 +258,9 @@ def _reference_volume(
     # Without a consistent orientation the fill cannot tell an overlap (parity rule).
     if count_shells(mesh) > 1 and not mesh.to_trimesh().is_winding_consistent:
         return None, (unknown_overlap_warning("the modulus"),)
+    reference_m3 = region_reference_volume_m3(fill.mesh_volume_m3, volumes)
+    if reference_m3 is not None and reference_m3 > 0.0:
+        return reference_m3, ()
     return union_reference_volume(
         fill.mesh_volume_m3, fill.voxel_volume_m3, generated.grid, subject="the modulus"
     )
@@ -495,6 +506,12 @@ def run_distance_analysis(
             "analysis_version": ANALYSIS_VERSION,
             "modulus_method": MODULUS_METHOD,
             "modulus_method_version": MODULUS_METHOD_VERSION,
+            "modulus_volume_method": result.modulus.volume_method.value,
+            "modulus_volume_fallback": (
+                None
+                if result.modulus.volume_fallback is None
+                else result.modulus.volume_fallback.value
+            ),
             "input_model": reference.path,
             "requested_spacing_m": spacing_m,
             "given_thinnest_wall_m": thinnest_wall_m,

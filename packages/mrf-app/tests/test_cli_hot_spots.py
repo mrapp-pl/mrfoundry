@@ -25,7 +25,8 @@ from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh import CellLimitError
+from mrfoundry.mesh import CellLimitError, VolumeFallback
+from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -112,10 +113,10 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         f"hot spots of {dumbbell} (analysis 1, geometric method)",
         "min prominence: 6.928 mm",
         "zones: 2",
-        "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
-        "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
+        "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, "
+        "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
+        "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, "
+        "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
         "necks: 1",
         "neck: zones 1-2, radius 3 mm",
         "k = r / M is a number for comparison only, not a classification",
@@ -157,8 +158,14 @@ def test_stored_warning_about_a_closed_gap_is_printed(
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The volume counted in voxels, as for a model without usable volume fractions.
+    for step in ("distance_analysis", "hot_spots"):
+        monkeypatch.setattr(
+            f"mrfoundry.workflow.{step}.attribute_volume",
+            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
+        )
     project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK

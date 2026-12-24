@@ -256,7 +256,7 @@ _SPACING: Final = (
     "Voxel edge lengths along x, y and z, chosen by the engineer or by the program: the analysis "
     "does not store which."
 )
-_VOXEL_VOLUME: Final = "Volume of the voxels, not of the casting surface."
+_VOXEL_VOLUME: Final = "Volume of the metal on the voxel grid, V of the modulus."
 _MESH_VOLUME: Final = "Volume the casting surface encloses; null when it gives no reliable one."
 
 

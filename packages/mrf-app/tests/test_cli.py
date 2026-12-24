@@ -445,13 +445,14 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
     assert "voxels across" not in analyzed.stdout.replace(str(tmp_path), "")
     # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
-    # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
-    # far below the model's and much of the casting surface has no voxel near it.
-    assert _line(analyzed.stdout, "warnings: ") == "warnings: 4"
+    # casting is computed on the same grid, so it warns too (rule 11): much of the casting
+    # surface has no voxel near it. Its volume comes from the volume fractions, which have the
+    # metal of the lost walls too, so there is no warning about the volume.
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 3"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
-    assert "warning: the modulus is unreliable" in analyzed.stderr
+    assert "warning: the modulus is unreliable" not in analyzed.stderr
     deviation = _line(analyzed.stdout, "modulus voxel volume deviation: ")
-    assert deviation.startswith("modulus voxel volume deviation: -")
+    assert deviation.startswith("modulus voxel volume deviation: +0.0 %")
     assert "warning: the modulus may be too large" in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)

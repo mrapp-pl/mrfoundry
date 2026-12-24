@@ -527,15 +527,17 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
-  \<A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
-  the surface area of the casting in cm²: the surface of the model without the faces where its
-  separate bodies touch or overlap. It is "undefined" when the region touches no casting
+  \<A> cm²)": V is the volume of the casting in cm³
+  (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
+  is the cooling area, the surface area of the casting in cm²: the surface of the model without the
+  faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
   modulus method (v3, current v4); run the analysis again."
-- **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
-  percent with its sign, with the tolerance. The modulus carries this error.
+- **Voxel volume vs model volume**: how far V is from the volume of the model, in percent with its
+  sign, with the tolerance. It is 0.0 % unless V is counted in whole voxels. The modulus carries
+  this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.

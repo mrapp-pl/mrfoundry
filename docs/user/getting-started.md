@@ -138,10 +138,10 @@ The numbers a first session needs:
   can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
   colors of the slice run from 0 at the surface to this value.
 - "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
-  voxels inside the casting and A is its cooling area: the surface of the model without the faces
-  where its separate bodies touch or overlap.
-- "Voxel volume vs model volume": how far the volume of the voxels is from the volume of the
-  model, in percent. The modulus carries this error.
+  casting, for some models with overlapping bodies counted in whole voxels, and A is its cooling
+  area: the surface of the model without the faces where its separate bodies touch or overlap.
+- "Voxel volume vs model volume": how far V is from the volume of the model, in percent: 0.0 %
+  unless V is counted in whole voxels. The modulus carries this error.
 
 The other lines of the panel are explained in
 [Distance field](../desktop-app.md#distance-field).

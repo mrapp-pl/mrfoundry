@@ -91,7 +91,7 @@ warnings: 0
 results file: results/distance_field_001.npz
 ```
 
-Talking point: the modulus line is V/A computed from the voxel grid; the
+Talking point: the modulus line is V/A computed on the voxel grid; the
 `shape-factor comparison` line is only the maximum distance divided by a shape factor, not
 the modulus. That distance is taken at a voxel center. With an even number of voxels across the
 cube no center lies in its middle, so the value is half a voxel below the 50 mm from the middle to

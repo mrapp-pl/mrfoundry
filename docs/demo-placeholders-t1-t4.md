@@ -84,13 +84,13 @@ analysis: mrfoundry.analysis.distance_field v5
 grid: 62 x 62 x 22 voxels
 spacing: 4.996 x 4.998 x 5 mm
 max distance: 46.33 mm
-modulus: 16.7 mm (V = 3300 cm3, A = 1976 cm2)
-modulus voxel volume deviation: +0.3 % from the model volume (the modulus carries this error; tolerance 8 %)
+modulus: 16.65 mm (V = 3291 cm3, A = 1976 cm2)
+modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
 warnings: 0
 results file: results/distance_field_001.npz
 ```
 
-The modulus line is V/A computed from the voxel grid. The hot spots of the stored analysis
+The modulus line is V/A computed on the voxel grid. The hot spots of the stored analysis
 (geometric method; the numbers are for the placeholder solid):
 
 ```console
@@ -99,7 +99,7 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.774, warnings: 0
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 0
 necks: 0
 k = r / M is a number for comparison only, not a classification
 ```
