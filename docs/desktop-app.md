@@ -599,7 +599,8 @@ Their results are not stored either; a new analysis or new zones drop them. Deta
 ### Gating inputs and Gating calculation
 
 These two panels calculate a gating system from values you enter; the app has no default for any
-physical value. They open as tabs beside the Casting model panel:
+physical value. They open as tabs beside the Casting model panel. When that leaves too little room
+for the 3D view, the Workflow steps panel is closed; the View menu shows it again.
 
 - **Analysis > Gating inputs** opens the panel "Gating inputs" for the inputs, among them the
   ingates, which can also be placed in the 3D view. It needs an opened model.
@@ -613,9 +614,10 @@ Two limits apply:
 
 - **The calculation is not validated against measured pours.** It is a quasi-steady hydraulic
   calculation, not a filling simulation.
-- **Nothing is stored in the project,** neither the inputs nor the result. The inputs can be saved to
-  a file of their own, which [`mrf gating`](cli.md#mrf-gating) reads too. The result is removed when
-  something it depends on changes.
+- **Nothing is stored in the project,** neither the inputs nor the result. The inputs can be saved
+  to a file of their own, which [`mrf gating`](cli.md#mrf-gating) reads too. The app asks about
+  unsaved inputs before another model or project replaces them, and before the window closes. The
+  result is removed when something it depends on changes.
 
 The inputs, the levels, the ingates in the 3D view and a worked example are described in
 [user/gating.md](user/gating.md).
@@ -780,11 +782,12 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report and STEP export) ask before they replace an
-existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
-`.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
-file": "\<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
-was not changed gets no second question. Declining writes nothing.
+The save dialogs (new project, Save as, report, STEP export and gating inputs) ask before they
+replace an existing file. The system dialog asks about the name you typed. When the app adds a
+suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
+it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
+(preselected answer: No). A name that was not changed gets no second question. Declining writes
+nothing.
 
 ## Closing while the app works
 
@@ -804,5 +807,5 @@ every job, a save included: close the window again after it has finished.
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
 fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
-window open. After that it asks the same about unsaved inputs of the Gating inputs panel, which are
-saved to a file of their own.
+window open. Unsaved inputs of the Gating inputs panel, which are saved to a file of their own, are
+asked about in the same way, after the project if both have unsaved changes.
