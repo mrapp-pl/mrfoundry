@@ -113,7 +113,9 @@ class _Patterns:
         answers = "|".join(map(re.escape, (wording.yes, wording.no)))
         quoting = r"\W+".join(map(re.escape, self.word.findall(wording.quote)))
         self.imitation = re.compile(
-            rf"[:=|] *(?:{answers}) *(?=[.,;|)(\n]|\Z)|(?<!\w){quoting}(?!\w)", re.IGNORECASE
+            rf"[:=|] *(?:{answers}) *(?=[.,;|)(\n]|\Z)|"
+            rf"(?<!\w){quoting}[ :]*[\"'\u2018\u201c\u201e]",
+            re.IGNORECASE,
         )
 
 

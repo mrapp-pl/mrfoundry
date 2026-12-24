@@ -174,6 +174,13 @@ def test_the_model_cannot_write_like_the_program(text: str) -> None:
     assert TextProblem.IMITATION in {finding.problem for finding in text_findings(text, ENGLISH)}
 
 
-@pytest.mark.parametrize("text", ["No. The alloy is open.", "Yes, it is: no doubt about it."])
-def test_yes_and_no_can_start_a_sentence(text: str) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No. The alloy is open.",
+        "Yes, it is: no doubt about it.",
+        "You wrote about a wall: \x00. Please check it.",
+    ],
+)
+def test_only_the_form_of_the_program_is_an_imitation(text: str) -> None:
     assert text_findings(text, ENGLISH) == ()
