@@ -367,6 +367,19 @@ def test_ascii_stl_with_a_facet_that_was_not_read_is_rejected(tmp_path: Path) ->
         StlReader().read(path, "mm")
 
 
+def test_stl_too_far_from_the_origin_is_refused_instead_of_losing_a_body(tmp_path: Path) -> None:
+    # Issue #2253: only one of the two bodies was imported, with a wrong size in the warning.
+    casting, riser = _two_solid_ascii_mm()
+    path = tmp_path / "far.stl"
+    path.write_text(casting + riser, encoding="ascii")
+    mesh = StlReader().read(path, "mm").mesh
+    trimesh.Trimesh(mesh.vertices_m * 1e13, mesh.faces, process=False).export(path)
+    with pytest.raises(
+        ModelImportError, match=r"far\.stl: a vertex has a coordinate of .* m, beyond"
+    ):
+        StlReader().read(path, "m")
+
+
 def _ascii_block_stl() -> bytes:
     return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
 
