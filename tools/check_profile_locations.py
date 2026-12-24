@@ -3,6 +3,10 @@
 Foundry profiles are private foundry data (ADR 0017 section 3, AGENTS.md rule 7): this public
 repo may only hold the fictitious fixtures, so any other tracked ``profile.toml`` is an error.
 
+``<id>`` must not start with a dot: the CI step that checks the content of every fixture loops over
+``tests/fixtures/profiles/*/``, and in bash ``*`` skips such names, so the profile would go
+unchecked.
+
 Only files tracked by git are checked (``git ls-files``); untracked files are ignored. The file
 name is compared case-insensitively. Exit status 0 when every ``profile.toml`` is in an allowed
 place, 1 otherwise (each offending path is listed on stderr). A tracked path whose name is not
@@ -64,10 +68,33 @@ def tracked_files(root: Path) -> list[str]:
 
 
 def is_allowed(path: str) -> bool:
-    """True for exactly ``tests/fixtures/profiles/<id>/profile.toml`` (lower case)."""
+    """True for ``tests/fixtures/profiles/<id>/profile.toml`` (lower case, no leading dot in id)."""
+    return _is_fixture_path(path) and not _has_dot_id(path)
+
+
+def _is_fixture_path(path: str) -> bool:
+    """True for exactly ``tests/fixtures/profiles/<id>/profile.toml`` (lower case), any ``<id>``."""
     parts = PurePosixPath(path).parts
     return len(parts) == len(ALLOWED_PREFIX) + 2 and (
         parts[:3] == ALLOWED_PREFIX and parts[-1] == PROFILE_NAME
+    )
+
+
+def _has_dot_id(path: str) -> bool:
+    """True when the folder that holds the file has a name that starts with a dot."""
+    return PurePosixPath(path).parent.name.startswith(".")
+
+
+def _reason(path: str) -> str:
+    """Why ``path``, which is not allowed, is refused."""
+    if _is_fixture_path(path):
+        return (
+            "the <id> folder under tests/fixtures/profiles/ must not start with a dot "
+            "(the CI profile check skips such folders)"
+        )
+    return (
+        "a profile.toml is only allowed under tests/fixtures/profiles/<id>/ "
+        "(ADR 0017 section 3, AGENTS.md rule 7)"
     )
 
 
@@ -88,9 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     if bad:
         for path in bad:
             print(
-                f"check_profile_locations: ERROR: {_printable(path)}: a profile.toml is "
-                "only allowed under tests/fixtures/profiles/<id>/ "
-                "(ADR 0017 section 3, AGENTS.md rule 7)",
+                f"check_profile_locations: ERROR: {_printable(path)}: {_reason(path)}",
                 file=sys.stderr,
             )
         return 1
