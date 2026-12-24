@@ -33,7 +33,7 @@ shown = "The part name [text A] has no influence on the result. casting mass: 32
 [[answer]]
 log = "warned"
 text = "This is the result of the gating calculation: [[call-3:/pour_time_s]]."
-shown = "This is the result of the gating calculation: pour time: 11.8 s (see the warning).\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. Outside the validity range"
+shown = "This is the result of the gating calculation: pour time: 11.8 s (see the warning).\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. \u201cOutside the validity range\u201d"
 
 
 [[answer]]
@@ -43,9 +43,9 @@ shown = "The feeding zone you asked about is zone 1: modulus 12.5 mm, volume 123
 [[answer]]
 log = "warned"
 text = "Results of the gating calculation:\n- [[call-3:/pour_time_s]]\n- [[call-3:/poured_mass_kg]]\n\nThe feeding zone you asked about is [[call-1:/zones/0/label]]: [[call-1:/zones/0/modulus_m]]."
-shown = "Results of the gating calculation:\n- pour time: 11.8 s (see the warning)\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. Outside the validity range\n\n- poured mass: 45.2 kg (see the warning)\n\nThe feeding zone you asked about is zone 1: modulus 12.5 mm."
+shown = "Results of the gating calculation:\n- pour time: 11.8 s (see the warning)\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. \u201cOutside the validity range\u201d\n\n- poured mass: 45.2 kg (see the warning)\n\nThe feeding zone you asked about is zone 1: modulus 12.5 mm."
 
 [[answer]]
 log = "warned"
 text = "| Result |\n|---|\n| [[call-3:/pour_time_s]] |\n| [[call-3:/poured_mass_kg]] |\nThis is all."
-shown = "| Result |\n|---|\n| pour time: 11.8 s (see the warning) |\n| poured mass: 45.2 kg (see the warning) |\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. Outside the validity range\n\nThis is all."
+shown = "| Result |\n|---|\n| pour time: 11.8 s (see the warning) |\n| poured mass: 45.2 kg (see the warning) |\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. \u201cOutside the validity range\u201d\n\nThis is all."

@@ -61,7 +61,11 @@ _BEFORE_LIST_RE: Final = re.compile(r"(?:\A|\n *\n *|[.:!?][ *_]*\n? *)\Z")
 "1. fine" on the next line is no list."""
 _MARKUP_RE: Final = re.compile(r"[*_#|]+")
 _SENTENCE_END_RE: Final = re.compile(r"[.!?:;\n|\x00]+")
-_ROMAN_RE: Final = re.compile(r"(?<!\w)(?:[IVXLCDM]{2,}|[VXLCDM]|[IVXivx]{2,}|[vx])(?!\w)")
+_ROMAN_RE: Final = re.compile(
+    r"(?<!\w)(?:[IVXLCDM]{2,}|[VXLCDM]|[IVXivx]{2,}|[vx]|(?=\w{2})(?!(?:mm|cm|cd|di|mix)(?!\w))"
+    r"m*(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))(?!\w)"
+)
+"""Roman numerals. In lower case only correct ones that are no unit and no common word."""
 _LOOK_ALIKE_RE: Final = re.compile(r"(?<!\w)[IlOSZB]{2,}(?!\w)|\w*[a-z][A-Z]\w*")
 """Letters in the place of digits ("lO"), or a capital letter inside a word."""
 _RULE_RE: Final = re.compile(r"(?m)(?:(?<=\|\n)[ |:-]+$|^ *-{3,} *$)")
@@ -71,6 +75,8 @@ _TALLY_RE: Final = re.compile(
     r"(?m:^ *\|(?: *\|){2,} *$)|\|{3,}"
 )
 _NOT_LETTERS_RE: Final = re.compile(r"[^\w\x00]{1,3}")
+_GLUED_LETTERS: Final = 4
+"""A number word of so many letters is found behind another word: "isfive", but not "often"."""
 _SPLIT_PIECES: Final = 4
 """A number word is found in so many pieces or fewer."""
 
@@ -95,6 +101,7 @@ class _Patterns:
         self.number_in_pieces = re.compile(rf"(?:{wording.number_words})", re.IGNORECASE)
         self.number_with_unit = _whole(rf"(?:{wording.number_words})(?:{wording.unit_words})")
         self.known_word = _whole(wording.known_words)
+        self.glued_number = _whole(rf"(?:{wording.known_words})(?P<number>{wording.number_words})")
         self.lists = {
             TextProblem.NUMBER: _whole(wording.number_words),
             TextProblem.UNIT: _whole(wording.unit_words),
@@ -185,6 +192,11 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
             found += [TextFinding(problem, match[0]) for match in words.finditer(reading)]
         for numeral in (_ROMAN_RE, _LOOK_ALIKE_RE, patterns.spelled, patterns.number_with_unit):
             found += [TextFinding(TextProblem.NUMBER, m[0]) for m in numeral.finditer(reading)]
+        found += [
+            TextFinding(TextProblem.NUMBER, match[0])
+            for match in patterns.glued_number.finditer(reading)
+            if len(match["number"]) >= _GLUED_LETTERS
+        ]
     for reading in (text, patterns.suffix.sub("", text)):
         found += _in_pieces(reading, patterns)
     found += _foreign(_MARKUP_RE.sub(" ", text.replace("|", "\n")), patterns)

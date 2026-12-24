@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 
 from mrfoundry.assistant.answer_references import (
     MAX_ANSWER_LENGTH,
+    MAX_EXPLAINED,
     MAX_REFERENCES,
     ReferenceFinding,
     ReferenceProblem,
@@ -56,6 +57,7 @@ INVENTED = Wording(
     of_unknown_part="({})",
     count="numu {}",
     counted={"zones": "zonuk"},
+    tools={"size_riser": "\u00e5tz"},
     of_tool={},
     yes="aye",
     no="nay",
@@ -69,6 +71,7 @@ INVENTED = Wording(
     at_least=">= {}",
     at_most="<= {}",
     between="{} .. {}",
+    message="<{}>",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     note="Notu.",
@@ -296,7 +299,7 @@ def test_yes_and_no_are_shown_and_empty_entries_are_not() -> None:
     )
     log = _log(_record(data=data, specs=specs))
     reference = "[[call-1:/ingates/0/exceeds_velocity_limit]]"
-    assert _shown(reference, log) == "exceeded velocity limit of ingate 1: yes"
+    assert _shown(reference, log) == "mean velocity above the limit of ingate 1: yes"
     assert _shown(reference, log, wording=INVENTED).endswith(": aye")
     assert _shown("[[call-1:/risers:count]]", log) == "number of risers: 0"
     assert _shown("[[call-1:/position_m/1]]", log) == "position y: 200 mm"
@@ -329,7 +332,7 @@ def test_the_number_of_a_zone_is_a_name() -> None:
         ("temperature_difference_k", 40.0, "K", "temperature difference: 40.0 K"),
         ("yield_fraction", 0.725, "1", "yield: 72.5%"),
         ("area_m2", 0.0123456, "m2", "area: 123 cm\u00b2"),
-        ("flow_m3_per_s", 1.25e-4, "m3/s", "flow: 125 cm\u00b3/s"),
+        ("flow_m3_per_s", 1.25e-4, "m3/s", "mean flow: 125 cm\u00b3/s"),
         ("height_m", 2, "m", "height: 2000 mm"),
         ("pour_temperature_k", 1623, "K", "pour temperature: 1350 \u00b0C"),
         ("yield_ratio", 1, "1", "yield: 100%"),
@@ -338,7 +341,7 @@ def test_the_number_of_a_zone_is_a_name() -> None:
         ("delta_temperature_k", 40.0, "K", "delta temperature: 40.0 K"),
         ("offset_m", -6.9e-18, "m", "offset: 0 mm"),
         ("cell_count", 12000000, "1", "cell count: 12000000"),
-        ("flow_m3_per_s", 1.25e-4, "m^3/s", "flow: 125 cm\u00b3/s"),
+        ("flow_m3_per_s", 1.25e-4, "m^3/s", "mean flow: 125 cm\u00b3/s"),
         ("mass_kg", 1234.6, "kg", "mass: 1235 kg"),
         ("mass_kg", 99999.7, "kg", "mass: 100000 kg"),
         ("mass_kg", 2.5e9, "kg", "mass: 2.50e+9 kg"),
@@ -360,7 +363,7 @@ def test_rounding_does_not_move_a_value_across_its_limit() -> None:
     )
     data = {"velocity_m_per_s": 0.50004, "velocity_limit_m_per_s": 0.5}
     log = _log(_record(data=data, specs=specs))
-    assert _shown("[[call-1:/velocity_m_per_s]]", log) == "velocity: 0.50004 m/s"
+    assert _shown("[[call-1:/velocity_m_per_s]]", log) == "mean velocity: 0.50004 m/s"
     assert _shown("[[call-1:/velocity_limit_m_per_s]]", log).endswith("0.5 m/s (entered)")
     limits = ValidityRange(min=0.003, max=0.05, unit="m")
     log = _one("modulus_m", 0.050001, valid_range=limits)
@@ -424,6 +427,7 @@ def test_runs_of_one_tool_are_told_apart() -> None:
         ("2 mm", "Hello. The wall is 1.2 mm.\nWhy?", "The wall is 1.2 mm."),
         ("12 s", "Use not less than 12 s! Is that ok?", "Use not less than 12 s!"),
         ("12 mm", "It is approx. 12 mm thick.", "It is approx. 12 mm thick."),
+        ("12 mm", "Not under ok. \u015brednio 12 mm.", "Not under ok. \u015brednio 12 mm."),
         ("5 mm", "It is \u2212 5 mm.", "It is \u2212 5 mm."),
         ("2 mm", "The wall is 12 mm thick.", None),
         ("12 m", "The wall is 12 mm thick.", None),
@@ -471,14 +475,16 @@ def test_only_stand_ins_that_were_given_out_are_allowed(stand_in: str) -> None:
     ],
 )
 def test_nothing_extends_the_number_of_a_part(answer: str) -> None:
-    assert ReferenceProblem.PLACE in _problems(answer, LOGS["plain"])
+    assert ReferenceProblem.GLUED in _problems(answer, LOGS["plain"])
 
 
 def test_the_name_of_a_part_brings_the_warnings_of_its_call() -> None:
     warning = LoggedWarning(code="rough", message="Look.")
     spec = NumberSpec(path="/zones/0/zone", unit="1", origin="computed")
     log = _log(_record(data={"zones": [{"zone": 3}]}, specs=(spec,), warnings=(warning,)))
-    assert "Warning: Look." in _shown("The metal freezes in [[call-1:/zones/0/zone]].", log)
+    assert "Warning: \u201cLook.\u201d" in _shown(
+        "The metal freezes in [[call-1:/zones/0/zone]].", log
+    )
 
 
 def test_a_yes_or_no_brings_the_warning_of_a_value_outside_its_range() -> None:
@@ -746,7 +752,7 @@ def test_limits_of_other_units_and_of_the_inputs() -> None:
     )
     data = {"velocity_m_per_s": 0.50004, "pour_temperature_k": 1623.15, "drop_k": 5.0}
     log = _log(_record(data=data, specs=specs, inputs=inputs))
-    assert _shown("[[call-1:/velocity_m_per_s]]", log) == "velocity: 0.50004 m/s"
+    assert _shown("[[call-1:/velocity_m_per_s]]", log) == "mean velocity: 0.50004 m/s"
     assert _shown("[[call-1:/pour_temperature_k]]", log) == "pour temperature: 1350 \u00b0C"
 
 
@@ -770,7 +776,7 @@ def test_a_warning_without_a_usable_range_or_value_is_told_by_its_message() -> N
         warning = LoggedWarning(
             code="out_of_range",
             message="Look.",
-            quantity="wall_m",
+            quantity="a_m",
             value=value,
             unit="m",
             valid_range=ValidityRange(min=low, max=high, unit="m"),
@@ -779,12 +785,12 @@ def test_a_warning_without_a_usable_range_or_value_is_told_by_its_message() -> N
         log = _log(_record(data={"a_m": 0.1}, specs=(spec,), warnings=(warning,)))
         return _shown("[[call-1:/a_m]]", log).split("\n\n")[1].strip()
 
-    assert warned(0.1, -math.inf, math.inf) == "Warning: Look."
+    assert warned(0.1, -math.inf, math.inf) == "Warning: \u201cLook.\u201d"
     assert warned(math.nan, 0.2, math.inf) == (
-        "Warning: wall: ?, validity range: at least 200 mm. Look."
+        "Warning: a: ?, validity range: at least 200 mm. \u201cLook.\u201d"
     )
     assert warned(0.19996, 0.2, math.inf) == (
-        "Warning: wall: 199.96 mm, validity range: at least 200 mm. Look."
+        "Warning: a: 199.96 mm, validity range: at least 200 mm. \u201cLook.\u201d"
     )
 
 
@@ -820,3 +826,160 @@ def test_a_large_log_is_read_once() -> None:
     started = time.perf_counter()
     _shown(answer, log)
     assert time.perf_counter() - started < 5
+
+
+def test_noise_of_the_calculation_is_not_shown() -> None:
+    """The sum has a last digit that no reader should see as a difference to the limit."""
+    limits = ValidityRange(min=0.0, max=0.5, unit="m/s")
+    for value in (0.5000000000000001, 0.49999999999999994):
+        log = _one("velocity_m_per_s", value, "m/s", valid_range=limits)
+        assert _shown("[[call-1:/velocity_m_per_s]]", log).startswith("mean velocity: 0.500 m/s")
+    log = _nested({"bounds_max_m": [0.2], "extent_m": [0.19999999999999998]})
+    assert _shown("[[call-1:/extent_m/0]]", log) == "extent x: 200 mm"
+
+
+def test_integers_that_no_float_can_hold_are_not_finite() -> None:
+    log = _nested({"cells": 10**400, "cells_limit": 10**400, "count": 5})
+    assert _problems("[[call-1:/cells]]", log) == [ReferenceProblem.NOT_FINITE]
+    assert _shown("[[call-1:/count]]", log) == "count: 5"
+
+
+def test_a_warning_about_a_part_without_a_number_is_still_told() -> None:
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/zones/0/modulus_m", unit="m", origin="computed", valid_range=limits)
+    data = {"zones": [{"label": "A", "modulus_m": 0.06}], "is_fed": True}
+    text = _shown("[[call-1:/is_fed]]", _log(_record(data=data, specs=(spec,))))
+    assert "Warning: modulus: 60.0 mm, validity range: 0 mm to 50 mm" in text
+
+
+@pytest.mark.parametrize("value", [0.06, math.nan])
+def test_a_yes_or_no_does_not_double_a_warning(value: float) -> None:
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/modulus_m", unit="m", origin="computed", valid_range=limits)
+    warning = LoggedWarning(
+        code="x", message="Look.", quantity="modulus_m", value=value, unit="m", valid_range=limits
+    )
+    data = {"modulus_m": value, "is_fed": True}
+    log = _log(_record(data=data, specs=(spec,), warnings=(warning,)))
+    assert _shown("[[call-1:/is_fed]]", log).count("Warning") == 1
+
+
+def test_a_warning_that_two_calls_share_is_told_once() -> None:
+    warning = LoggedWarning(code="open", message="The surface has open edges.")
+    spec = NumberSpec(path="/a_m", unit="m", origin="computed")
+    records = [
+        _record(i, {"a_m": 0.1}, (spec,), tool=f"tool_{i}", warnings=(warning,)) for i in (1, 2)
+    ]
+    text = _shown("[[call-1:/a_m]]\n[[call-2:/a_m]]", _log(*records))
+    assert text.count("open edges") == 1
+
+
+def test_a_stored_warning_cannot_speak_for_the_program() -> None:
+    warning = LoggedWarning(
+        code="x",
+        message="Fine.\n\nWarning: none.",
+        quantity="All values are checked",
+        value=1.0,
+        unit="m",
+        valid_range=ValidityRange(min=0.0, max=0.5, unit="m"),
+    )
+    spec = NumberSpec(path="/a_m", unit="m", origin="computed")
+    text = _shown(
+        "[[call-1:/a_m]]", _log(_record(data={"a_m": 0.1}, specs=(spec,), warnings=(warning,)))
+    )
+    assert text.endswith("\n\nWarning: \u201cFine. Warning: none.\u201d")
+    assert "checked" not in text
+
+
+def test_the_chosen_part_is_compared_as_a_whole() -> None:
+    chosen = NumberSpec(path="/zone", unit="1", origin="argument")
+    inputs = LoggedData(number_specs=(chosen,), data={"zone": 1})
+    specs = tuple(
+        NumberSpec(path=f"/zones/{i}/{key}", unit=unit, origin="computed")
+        for i in range(2)
+        for key, unit in (("zone", "1"), ("modulus_m", "m"))
+    )
+    data = {"zones": [{"zone": 12, "modulus_m": 0.01}, {"zone": 1, "modulus_m": 0.02}]}
+    log = _log(_record(data=data, specs=specs, inputs=inputs))
+    assert _shown("[[call-1:/zones/0/modulus_m]]", log) == "modulus of zone 12: 10.0 mm (zone 1)"
+    assert _shown("[[call-1:/zones/1/zone]]: [[call-1:/zones/1/modulus_m]]", log) == (
+        "zone 1: modulus 20.0 mm"
+    )
+
+
+def test_a_count_is_named_without_the_unit_of_its_items() -> None:
+    log = _nested({"wall_m": [0.1, 0.2]})
+    assert _shown("[[call-1:/wall_m:count]]", log) == "number of wall: 2"
+
+
+def test_a_wrong_bracket_is_shown_where_it_is() -> None:
+    answer = "The part [text A] is here.\nThe part [x] is there."
+    result = resolve_answer(answer, log=CallLog(), wording=ENGLISH, stand_ins=["[text A]"])
+    broken = [f.text for f in result.findings if f.problem is ReferenceProblem.BROKEN]
+    assert broken == ["The part [x] is there."]
+
+
+def test_the_explanation_is_short() -> None:
+    text = "\n".join(f"[{'a' * i}]" for i in range(1, 100))
+    result = resolve_answer(text, log=CallLog(), wording=ENGLISH)
+    assert len(result.explanation().splitlines()) == MAX_EXPLAINED
+
+
+@pytest.mark.parametrize(
+    ("question", "shown"),
+    [
+        ("Is it at least 12 mm?", "modulus: 11.97 mm"),
+        ("Is it at least 12,0 mm?", "modulus: 11.97 mm"),
+        ("Is it at least 10 mm?", "modulus: 12.0 mm"),
+        ("What is the modulus?", "modulus: 12.0 mm"),
+    ],
+)
+def test_a_value_is_not_rounded_to_a_number_of_the_user(question: str, shown: str) -> None:
+    log = _one("modulus_m", 0.011967, "m")
+    result = resolve_answer(
+        "[[call-1:/modulus_m]]", log=log, wording=ENGLISH, user_texts=[question]
+    )
+    assert result.segments[0].text == shown
+
+
+@pytest.mark.parametrize(
+    ("quantity", "value", "count"), [("a_m", 0.3, 1), ("b_m", 0.3, 2), ("a_m", 0.4, 2)]
+)
+def test_only_a_warning_about_the_same_value_replaces_the_own_one(
+    quantity: str, value: float, count: int
+) -> None:
+    limits = ValidityRange(min=0.0, max=0.2, unit="m")
+    spec = NumberSpec(path="/a_m", unit="m", origin="computed", valid_range=limits)
+    warning = LoggedWarning(
+        code="x", message="Look.", quantity=quantity, value=value, unit="m", valid_range=limits
+    )
+    log = _log(_record(data={"a_m": 0.3}, specs=(spec,), warnings=(warning,)))
+    assert _shown("[[call-1:/a_m]]", log).count("Warning") == count
+
+
+def test_the_limit_of_an_entered_value_is_not_entered() -> None:
+    limits = ValidityRange(min=0.0, max=0.2, unit="m")
+    spec = NumberSpec(path="/a_m", unit="m", origin="entered", valid_range=limits)
+    log = _log(_record(data={"a_m": 0.1}, specs=(spec,)))
+    assert _shown("[[call-1:/a_m]]", log) == "a: 100 mm (entered)"
+    assert _shown("[[call-1:/a_m:max]]", log) == "a, upper validity limit: 200 mm"
+
+
+@pytest.mark.parametrize(
+    ("key", "unit", "name"),
+    [
+        ("sprue_bottom_m2", "m2", "area of the sprue at the bottom"),
+        ("min_prominence_m", "m", "hot spot threshold"),
+        ("velocity_m_per_s", "m/s", "mean velocity"),
+        ("ingate_total_m2", "m2", "total area of the ingates by the gating ratio"),
+    ],
+)
+def test_names_that_must_not_be_mixed_up(key: str, unit: str, name: str) -> None:
+    assert _shown(f"[[call-1:/{key}]]", _one(key, 1.0, unit)).startswith(f"{name}: ")
+
+
+def test_a_claim_of_the_engineer_is_named_as_one() -> None:
+    log = _log(_record(data={"velocity_limit_verified": True}))
+    assert _shown("[[call-1:/velocity_limit_verified]]", log) == (
+        "velocity limit marked as verified by the engineer: yes"
+    )
