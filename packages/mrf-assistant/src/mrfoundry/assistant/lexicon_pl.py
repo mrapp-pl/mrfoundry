@@ -148,7 +148,7 @@ _QUANTITIES: Final = {
     "yield": r"uzysk\w*",
     "shrinkage": r"skurcz\w*",
     "ratio": r"stosun\w+|przełożeni\w+",
-    "fraction": r"udział\w*",
+    "fraction": r"udział\w*(?: wypełnionej objętości)?",
     "time": r"czas\w*|trwa",
     "size": (
         r"rozmiar\w*|wymiar\w*|sześcian\w*|płyt\w*|blok\w*|walc(?:a|u|em|e|ów)?|walec|"
@@ -158,7 +158,7 @@ _QUANTITIES: Final = {
 
 _OBJECTS: Final = {
     "riser": r"nadlew\w*",
-    "neck": r"szyj(?:k\w*|ce)|szyjek|przewężeni\w*",
+    "neck": r"szyj(?:k\w*|ce)|szyjek|przewęże(?:ni\w*|ń)",
     "choke": r"zwężk\w*|zwężek",
     "sprue": r"wlew\w* główn\w+",
     "runner": r"bel(?:ka|ki|ce|kę|ką|ek) wlewow\w+",

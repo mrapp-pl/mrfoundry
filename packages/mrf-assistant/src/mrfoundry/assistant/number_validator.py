@@ -543,6 +543,8 @@ class _Checker:
         allowed = source.marks.union(*(IMPLIED_MARKS.get(m, ()) for m in source.marks))
         if "casting" in source.objects & said.objects and kinds & {"volume", "area"}:
             allowed |= {"total"}
+        if source.kinds & {"flow", "mass_flow"} and not source.labels | source.context:
+            allowed |= {"total"}  # the flow of all ingates
         if source.is_bound and "limit" in said.marks:
             allowed |= {"minimum" if "min" in re.split(r"[_#]", source.path) else "maximum"}
         weak = WEAK_MARKS - ({"liquid", "solid"} if source.unit == "s" else frozenset())
