@@ -213,6 +213,42 @@ def test_content_hash_covers_refs_and_materials(tmp_path: Path) -> None:
     assert profile_content_hash(profile) != after_refs
 
 
+def test_content_hash_covers_a_melting_temperature(tmp_path: Path) -> None:
+    """The hash covers the optional ``melting_temperature_k`` and its value (issue #2177).
+
+    Profiles without it keep their hash: the released fixture still loads
+    (``test_fixture_profiles_load``) with the ``content_hash`` stored before the property existed.
+    """
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    alloy = profile / "materials" / "fictitious_isothermal_alloy.toml"
+    text = """
+id = "fictitious_isothermal_alloy"
+kind = "alloy"
+family = "other"
+description = "FICTITIOUS alloy that freezes at one temperature, test fixture."
+thermal_model = "cp_latent"
+
+[[properties]]
+property = "melting_temperature_k"
+value = 1000.0
+unit = "K"
+description = "FICTITIOUS."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = { bibtex_key = "Fixture2026a", page = "1" }
+valid_range = { min = 900.0, max = 1100.0, unit = "K" }
+"""
+    without = profile_content_hash(profile)
+    alloy.write_text(text, encoding="utf-8")
+    with_property = profile_content_hash(profile)
+    assert with_property != without
+    melting = load(profile).materials["fictitious_isothermal_alloy"].scalar("melting_temperature_k")
+    assert melting.value == 1000.0
+    edit(alloy, "value = 1000.0", "value = 1001.0")
+    assert profile_content_hash(profile) not in (without, with_property)
+
+
 def test_content_hash_ignores_number_notation_and_bib_layout(tmp_path: Path) -> None:
     profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
     before = profile_content_hash(profile)

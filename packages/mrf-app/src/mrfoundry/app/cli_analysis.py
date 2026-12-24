@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
@@ -27,7 +26,7 @@ from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.time_text import format_seconds, total_time_s
 from mrfoundry.core.units import format_significant, mm_to_m
-from mrfoundry.project import AnalysisRecord, AnalysisWarning
+from mrfoundry.project import AnalysisRecord
 
 if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
@@ -276,32 +275,17 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         )
 
 
-def _voxels_across_text(voxels: float, minimum: float, warnings: Iterable[AnalysisWarning]) -> str:
-    """Return the voxels across the thinnest wall: 3 significant digits, more when too few.
-
-    A count flagged as below the minimum (:func:`~mrfoundry.app.wall_text.voxel_count_flagged`)
-    would round to the minimum itself when just below it (3.996 against 4 is "4"), so the line
-    would read "4 voxels across; at least 4 needed"; such a count gets the decimals of the app
-    (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A flagged count whose three
-    significant digits already read below the minimum keeps them (3.5, 0.0034). A count that
-    passed the check keeps three significant digits, also when the layout rounding left it a
-    hair below the minimum (3.9999999 reads "4").
-    """
-    from mrfoundry.app.wall_text import voxel_count_below, voxel_count_flagged
-
-    text = format_significant(voxels, 3)
-    if voxels < minimum and not float(text) < minimum and voxel_count_flagged(warnings):
-        return voxel_count_below(voxels, minimum)
-    return text
-
-
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
         outdated_modulus_version,
     )
-    from mrfoundry.app.wall_text import format_length_mm, wall_not_determined
+    from mrfoundry.app.wall_text import (
+        format_length_mm,
+        voxels_across_significant_text,
+        wall_not_determined,
+    )
 
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -322,14 +306,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = (
-            ""
-            if voxels is None
-            else (
-                f", {_voxels_across_text(voxels, record.min_voxels_across_wall, record.warnings)}"
-                " voxels across"
+        across = ""
+        if voxels is not None:
+            count = voxels_across_significant_text(
+                voxels, record.min_voxels_across_wall, record.warnings
             )
-        )
+            across = f", {count} voxels across"
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "

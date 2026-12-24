@@ -21,10 +21,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
-from mrfoundry.app.cli_analysis import _voxels_across_text
 from mrfoundry.app.modulus_text import deviation_percent
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.wall_text import format_length_mm, format_with_uncertainty_mm
+from mrfoundry.app.wall_text import (
+    format_length_mm,
+    format_with_uncertainty_mm,
+    voxels_across_significant_text,
+)
 from mrfoundry.core.units import format_significant, m3_to_cm3
 from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
@@ -253,7 +256,7 @@ def _voxels_across_figure(generated: GeneratedVoxelGrid, values: _Values) -> Mes
         AnalysisWarning(code=w.code.value, message=w.message, quantity=w.quantity)
         for w in generated.warnings
     ]
-    count = values.number(_voxels_across_text(voxels, minimum, flags))
+    count = values.number(voxels_across_significant_text(voxels, minimum, flags))
     return MeshFigure(quantity, (count,), limit=limit)
 
 
