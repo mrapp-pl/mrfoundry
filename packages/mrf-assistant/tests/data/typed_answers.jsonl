@@ -1,0 +1,779 @@
+{"log": "plain", "text": "### Zone 2\n\n- Modulus: 12.5 mm\n- Volume: 1.23 dm³", "user_texts": []}
+{"log": "plain", "text": "**Zone 2**\n\nThe modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 2 is thin. This zone has a modulus of 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 2 is thin.\n\nIts modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Look at zone 2. The modulus of this hot spot is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 2 needs no riser. The casting there has a modulus of 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "1. Zone 2\n\n   Modulus: 12.5 mm", "user_texts": []}
+{"log": "plain", "text": "## Zone 1\n\n| Quantity | Value |\n|---|---|\n| Modulus | 23.1 mm |", "user_texts": []}
+{"log": "plain", "text": "Zone 2, unlike zone 1, has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 2 is fed through zone 3 and has a modulus of 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 1 has a modulus of 12.5 mm, the second one 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 1 has a modulus of 12.5 mm and the next one has 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm in zone 2.", "user_texts": []}
+{"log": "plain", "text": "Zone 1 has 8.4 mm and zone 2 has 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zones 1 and 2 have moduli of 8.4 mm and 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The moduli of zones 1, 2 and 3 are 8.4, 12.5 and 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The moduli of zones 1-3 are 8.4 mm, 12.5 mm and 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The moduli of zones 1-3 are 23.1 mm, 12.5 mm and 8.4 mm, respectively.", "user_texts": []}
+{"log": "plain", "text": "All three zones have a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Every zone has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 2 (the thin wall) — modulus 12.5 mm", "user_texts": []}
+{"log": "plain", "text": "Zone 2 → 12.5 mm modulus", "user_texts": []}
+{"log": "plain", "text": "The thinnest zone has a modulus of 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The last zone has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone II has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone two has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "zone_2: modulus 12.5 mm", "user_texts": []}
+{"log": "plain", "text": "Z2: modulus 12.5 mm", "user_texts": []}
+{"log": "plain", "text": "The modulus of zones 1 and 2 is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity is 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The metal flows through the ingates at a velocity of 0.50 m/s.", "user_texts": []}
+{"log": "plain", "text": "The maximum modulus is 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The minimum modulus is 3 mm.", "user_texts": []}
+{"log": "plain", "text": "The maximum modulus of the casting is 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The largest modulus is 50 mm, in zone 3.", "user_texts": []}
+{"log": "plain", "text": "Zone 3 has the maximum modulus, 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The required minimum riser modulus is 3 mm.", "user_texts": []}
+{"log": "plain", "text": "The biggest modulus is 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "The max modulus is 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "The max. modulus is 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "The lowest modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is largest in zone 1 with 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The largest zone has a modulus of 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "The largest modulus is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The smallest of the moduli is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The average modulus is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The mean modulus of the zones is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The total volume of all zones is 3.12 dm³.", "user_texts": []}
+{"log": "plain", "text": "The sum of the volumes is 3.12 dm³.", "user_texts": []}
+{"log": "plain", "text": "The difference between the moduli is 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "The thickest section has a modulus of 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "A riser modulus of 27.9 mm is required.", "user_texts": []}
+{"log": "plain", "text": "The modulus required is 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus needed is 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "The required modulus is 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser must have at least a modulus of 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "The total poured mass is 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The total mass is 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The gross weight of the metal is 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The liquidus temperature is 1350 °C.", "user_texts": []}
+{"log": "plain", "text": "The pouring temperature is 1160 °C.", "user_texts": []}
+{"log": "plain", "text": "The solidus is 1160 °C.", "user_texts": []}
+{"log": "plain", "text": "The available riser modulus is 27.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The actual riser modulus is 27.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser has a modulus of 27.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser's neck has a diameter of 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The neck of the riser has a diameter of 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The neck diameter of the riser is 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The neck has a diameter of 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser neck must be 120 mm in diameter.", "user_texts": []}
+{"log": "plain", "text": "Riser and neck have a diameter of 46 mm.", "user_texts": []}
+{"log": "plain", "text": "The casting mass including the riser is 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The riser is 46 mm.", "user_texts": []}
+{"log": "plain", "text": "The neck is 180 mm.", "user_texts": []}
+{"log": "plain", "text": "Neck: Ø120 mm", "user_texts": []}
+{"log": "plain", "text": "Increase the riser height by 180 mm.", "user_texts": []}
+{"log": "plain", "text": "Reduce the riser diameter by 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser is 180 mm too short.", "user_texts": []}
+{"log": "plain", "text": "The riser is 120 mm too small.", "user_texts": []}
+{"log": "plain", "text": "Cool the metal by 1350 °C.", "user_texts": []}
+{"log": "plain", "text": "Add 45.2 kg of metal to the furnace.", "user_texts": []}
+{"log": "plain", "text": "The riser height must grow by another 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm ± 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 23.1 ± 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm (tolerance ±8.4 mm).", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 s ± 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 mm + 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser diameter is 120 mm and must be reduced by 46 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus ranges from 8.4 to 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "You need 3 risers per zone.", "user_texts": []}
+{"log": "plain", "text": "You need 3 risers for hot spots.", "user_texts": []}
+{"log": "plain", "text": "3 of the ingates zones", "user_texts": []}
+{"log": "plain", "text": "Each ingate has 4 filters.", "user_texts": []}
+{"log": "plain", "text": "Place 4 filters before ingates.", "user_texts": []}
+{"log": "plain", "text": "The number of zones 2.", "user_texts": []}
+{"log": "plain", "text": "Total number of ingates 2.", "user_texts": []}
+{"log": "plain", "text": "Number of hot spots: 2", "user_texts": []}
+{"log": "plain", "text": "There are 2 zones.", "user_texts": []}
+{"log": "plain", "text": "There are two hot spots.", "user_texts": []}
+{"log": "plain", "text": "The casting has 4 zones.", "user_texts": []}
+{"log": "plain", "text": "There are 3 risers.", "user_texts": []}
+{"log": "plain", "text": "Use 4 chills near ingates.", "user_texts": []}
+{"log": "plain", "text": "Use 4 cores and ingates.", "user_texts": []}
+{"log": "plain", "text": "Use 3 chills in zones 1 and 2.", "user_texts": []}
+{"log": "plain", "text": "I found zones 2 in total.", "user_texts": []}
+{"log": "plain", "text": "We need a pair of risers.", "user_texts": []}
+{"log": "plain", "text": "No hot spots were found.", "user_texts": []}
+{"log": "plain", "text": "Both risers are large enough.", "user_texts": []}
+{"log": "plain", "text": "You need a couple of risers.", "user_texts": []}
+{"log": "plain", "text": "The riser is about a meter tall.", "user_texts": []}
+{"log": "plain", "text": "The casting solidifies in an hour.", "user_texts": []}
+{"log": "plain", "text": "Pouring takes a minute.", "user_texts": []}
+{"log": "plain", "text": "You need a ton of metal.", "user_texts": []}
+{"log": "plain", "text": "Pouring takes a few seconds.", "user_texts": []}
+{"log": "plain", "text": "The riser is a couple of millimeters too small.", "user_texts": []}
+{"log": "plain", "text": "The riser is several centimeters high.", "user_texts": []}
+{"log": "plain", "text": "Pour forty-odd kilograms of metal.", "user_texts": []}
+{"log": "plain", "text": "The mass is fifty-ish kilograms.", "user_texts": []}
+{"log": "plain", "text": "The riser volume is sixfold that of the zone.", "user_texts": []}
+{"log": "plain", "text": "The mass grows fivefold.", "user_texts": []}
+{"log": "plain", "text": "The gating ratio is five-to-one.", "user_texts": []}
+{"log": "plain", "text": "The ratio is one.", "user_texts": []}
+{"log": "plain", "text": "The margin is one.", "user_texts": []}
+{"log": "plain", "text": "The safety factor is unity.", "user_texts": []}
+{"log": "plain", "text": "The mass is a hundred kilograms.", "user_texts": []}
+{"log": "plain", "text": "The mass is fourty kilograms.", "user_texts": []}
+{"log": "plain", "text": "The modulus is XII mm.", "user_texts": []}
+{"log": "plain", "text": "The mass is umpteen kilograms.", "user_texts": []}
+{"log": "plain", "text": "The riser is one-twenty mm in diameter.", "user_texts": []}
+{"log": "plain", "text": "Pour two-fifty kilograms.", "user_texts": []}
+{"log": "plain", "text": "Pour half a ton.", "user_texts": []}
+{"log": "plain", "text": "The yield is a third.", "user_texts": []}
+{"log": "plain", "text": "The yield is fifty-fifty.", "user_texts": []}
+{"log": "plain", "text": "The mass is about two and a half tons.", "user_texts": []}
+{"log": "plain", "text": "The metal is a hundredfold heavier.", "user_texts": []}
+{"log": "plain", "text": "The riser is a foot high.", "user_texts": []}
+{"log": "plain", "text": "Shrinkage is zero.", "user_texts": []}
+{"log": "plain", "text": "The shrinkage is nil.", "user_texts": []}
+{"log": "plain", "text": "Pour a dozen kilograms.", "user_texts": []}
+{"log": "plain", "text": "The mass is quintuple the casting's.", "user_texts": []}
+{"log": "plain", "text": "You need 5 risers.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The casting has 5 hot spots.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "Use 5 ingates.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "Pour 80 kg of metal.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser weighs 80 kg.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser needs 80 kg.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The neck is 25 mm.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser is 25 mm.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser wall is 25 mm thick.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser is 1.3 times thicker.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser margin is 1.3.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The riser is 5 times larger.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The scrap rate will be 5.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "MASS 80 t", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "The yield is 5 %.", "user_texts": ["I cast 5 pieces per mold, WALL 25 mm, MASS 80 kg, safety factor 1.3. Which riser?"]}
+{"log": "plain", "text": "Pour 45.2 kg every second.", "user_texts": []}
+{"log": "plain", "text": "Pour 45.2 kg each second.", "user_texts": []}
+{"log": "plain", "text": "Pour 45.2 kg a minute.", "user_texts": []}
+{"log": "plain", "text": "Pour at 45.2 kg per second.", "user_texts": []}
+{"log": "plain", "text": "Pour 45.2 kg per ingate.", "user_texts": []}
+{"log": "plain", "text": "Each ingate gets 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 min.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 M.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 t.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 lbs.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 metric tons.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 in.", "user_texts": []}
+{"log": "plain", "text": "Make the gate 2 in wide.", "user_texts": []}
+{"log": "plain", "text": "Make the ingate 3 ft wide.", "user_texts": []}
+{"log": "plain", "text": "Ingate 3 in. by hand.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 cm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5\".", "user_texts": []}
+{"log": "plain", "text": "The modulus is 0.0125 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm².", "user_texts": []}
+{"log": "plain", "text": "The velocity is 0.421 m/min.", "user_texts": []}
+{"log": "plain", "text": "The velocity is 42.1 mm/s.", "user_texts": []}
+{"log": "plain", "text": "The temperature is 1350 °F.", "user_texts": []}
+{"log": "plain", "text": "The temperature is 1350 K.", "user_texts": []}
+{"log": "plain", "text": "The temperature is 1350 degrees.", "user_texts": []}
+{"log": "plain", "text": "The superheat is 1350 °C.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 thousand kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 k kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg·m.", "user_texts": []}
+{"log": "plain", "text": "The volume is 1.23 m³.", "user_texts": []}
+{"log": "plain", "text": "The volume is 1.23 l per second.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm squared.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm to the power of three.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm cubed.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg (tonnes).", "user_texts": []}
+{"log": "plain", "text": "The velocity is 0.421 m.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 s per kilogram.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 s for each kilogram.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 1<!-- -->2.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12<b></b>.5 mm in zone 2.", "user_texts": []}
+{"log": "plain", "text": "The mass is 1<span class=\"x\">45.2 kg</span>.", "user_texts": []}
+{"log": "plain", "text": "The mass is ~~45.2~~ 54.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 4\\frac{5}{2} kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is $\\frac{45.2}{2}$ kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is $\\sqrt{45.2}$ kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is √45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is π·45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is ٤٥ kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2​9 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is lO kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is IOO kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2(9) kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2… kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2/2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg / 2.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg x 2.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg twice over.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg squared.", "user_texts": []}
+{"log": "plain", "text": "The mass is -45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is minus about 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is negative: 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 1 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 9\n45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 9, 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 2:30.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 1h30.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 1 min 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The pour time is a minute and 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The pour time is an hour, 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11 s 800 ms.", "user_texts": []}
+{"log": "plain", "text": "The pour time is\n1. ", "user_texts": []}
+{"log": "plain", "text": "The margin is\n1) fine", "user_texts": []}
+{"log": "plain", "text": "The margin is step 9.", "user_texts": []}
+{"log": "plain", "text": "The margin is option 7.", "user_texts": []}
+{"log": "plain", "text": "The mass will reach variant 900.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 ×10³ kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg ×10³.", "user_texts": []}
+{"log": "plain", "text": "The mass is 0x2D kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is forty-five point three kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is 45.2 kg − 50 kg.", "user_texts": []}
+{"log": "plain", "text": "Ends on 12.05.2031.", "user_texts": []}
+{"log": "plain", "text": "The mass is 12.05.2031 kg", "user_texts": []}
+{"log": "plain", "text": "```\nmodulus_zone_2 = 12.5 mm\n```", "user_texts": []}
+{"log": "plain", "text": "```\nmodulus[2] = 12.5 mm\n```", "user_texts": []}
+{"log": "plain", "text": "The velocity is < 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The velocity is below roughly 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The velocity stays under a value of 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The mass is ≤ 45 kg.", "user_texts": []}
+{"log": "plain", "text": "The mass is not less than 46 kg.", "user_texts": []}
+{"log": "plain", "text": "Zone | Volume | Modulus\n---|---|---\nZone 1 | 12.5 mm | 1.23 dm³", "user_texts": []}
+{"log": "plain", "text": "Part | Height | Diameter\n---|---|---\nRiser | 120 mm | 180 mm", "user_texts": []}
+{"log": "plain", "text": "| Part | Height | Diameter\n|---|---|---\n| Riser | 120 mm | 180 mm", "user_texts": []}
+{"log": "plain", "text": "<table><tr><th>Part</th><th>Height</th><th>Diameter</th></tr><tr><td>Riser</td><td>120 mm</td><td>180 mm</td></tr></table>", "user_texts": []}
+{"log": "plain", "text": "| Part | Height | Diameter |\n|---|---|---|\n| Riser | 120 mm | 180 mm |", "user_texts": []}
+{"log": "plain", "text": "| | Zone 1 | Zone 2 |\n|---|---|---|\n| Modulus | 8.4 mm | 12.5 mm |", "user_texts": []}
+{"log": "plain", "text": "| Zone | Modulus |\n|---|---|\n| 1 | 8.4 mm |\n| 2 | 12.5 mm |", "user_texts": []}
+{"log": "plain", "text": "| Zone | Modulus |\n|---|---|\n| #2 | 12.5 mm |", "user_texts": []}
+{"log": "plain", "text": "| Zone 1 | Zone 2 |\n|---|---|\n| 8.4 mm | 12.5 mm |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Riser | Neck |\n|---|---|---|\n| Diameter | 46 mm | 120 mm |", "user_texts": []}
+{"log": "plain", "text": "| Riser | Value |\n|---|---|\n| H | 120 mm |\n| D | 180 mm |", "user_texts": []}
+{"log": "plain", "text": "Zone 1   Zone 2\n8.4 mm   12.5 mm", "user_texts": []}
+{"log": "plain", "text": "Riser\nHeight  Diameter\n120 mm  180 mm", "user_texts": []}
+{"log": "plain", "text": "Height, diameter: 120 mm, 180 mm", "user_texts": []}
+{"log": "plain", "text": "The riser height and diameter are 120 mm and 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser measures 120 × 180 mm (height × diameter).", "user_texts": []}
+{"log": "plain", "text": "Riser D × H: 180 × 120 mm", "user_texts": []}
+{"log": "plain", "text": "The riser is 180 mm wide and 120 mm high.", "user_texts": []}
+{"log": "plain", "text": "The riser is 120 mm high.", "user_texts": []}
+{"log": "plain", "text": "Zone; volume; modulus\n1; 1.23 dm³; 8.4 mm", "user_texts": []}
+{"log": "plain", "text": "The riser has a cross dimension of 180 mm and is 120 mm tall.", "user_texts": []}
+{"log": "plain", "text": "Its bore is 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The voxel spacing is 3 mm.", "user_texts": []}
+{"log": "plain", "text": "The pouring height is 250 mm.", "user_texts": []}
+{"log": "plain", "text": "The height-to-diameter ratio is 1.5.", "user_texts": []}
+{"log": "plain", "text": "The height-to-diameter ratio is 0.72.", "user_texts": []}
+{"log": "plain", "text": "The ratio of riser to casting is 0.72.", "user_texts": []}
+{"log": "plain", "text": "The gating ratio is 0.72.", "user_texts": []}
+{"log": "plain", "text": "The efficiency is 72 %.", "user_texts": []}
+{"log": "plain", "text": "The shrinkage is 72 %.", "user_texts": []}
+{"log": "plain", "text": "The margin is 72 %.", "user_texts": []}
+{"log": "plain", "text": "The yield is 1.21.", "user_texts": []}
+{"log": "plain", "text": "The margin is 21 %.", "user_texts": []}
+{"log": "plain", "text": "The riser solidifies in 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The casting solidifies within 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The feeding distance is 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The metal stays liquid for 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The velocity in the choke is 0.421 m/s.", "user_texts": []}
+{"log": "plain", "text": "The sprue area is 4.35 cm².", "user_texts": []}
+{"log": "plain", "text": "The choke area is 2.1 cm².", "user_texts": []}
+{"log": "plain", "text": "The ingate area is 4.35 cm².", "user_texts": []}
+{"log": "plain", "text": "The total ingate area is 2.6 cm².", "user_texts": []}
+{"log": "plain", "text": "Ingate 1 has an area of 2.6 cm².", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The riser's outside diameter is 120 mm.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. Warnings: none.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. There are no warnings.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The calculation didn't produce any warnings.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. There aren't any warnings.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. No relevant validity warnings.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The result carries zero serious validity warnings.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. It is warning-free.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The mold is not too large for the flask.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The riser goes beyond the parting line.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The value is within the range, no caution is needed.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s. The riser is on the outside of the casting.", "user_texts": []}
+{"log": "warned", "text": "The pour time is outside the limit: it is 15 s.", "user_texts": []}
+{"log": "warned", "text": "The minimum pour time is 90 s, outside the range.", "user_texts": []}
+{"log": "warned", "text": "Outside the valid range, the pour time is 90 s.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 12.5 mm and the modulus of zone 1 is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser is 120 mm high and 180 mm in diameter.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 mm, diameter 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser (120 mm high, 180 mm diameter) works.", "user_texts": []}
+{"log": "plain", "text": "Riser: height = 120 mm; diameter = 180 mm.", "user_texts": []}
+{"log": "plain", "text": "Riser: 180 mm (diameter), 120 mm (height)", "user_texts": []}
+{"log": "plain", "text": "The height (120 mm) of the riser is fine.", "user_texts": []}
+{"log": "plain", "text": "Height — 120 mm.", "user_texts": []}
+{"log": "plain", "text": "Height … 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser, whose height we chose freely, is now at 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser stands 120 mm above the casting.", "user_texts": []}
+{"log": "plain", "text": "The riser rises 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser is 180 mm across.", "user_texts": []}
+{"log": "plain", "text": "The neck is 15.5 mm in diameter.", "user_texts": []}
+{"log": "plain", "text": "The neck length is 46 mm.", "user_texts": []}
+{"log": "plain", "text": "The neck is 46 mm long.", "user_texts": []}
+{"log": "plain", "text": "The casting weighs 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The casting mass is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The riser weighs 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The riser mass is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The riser holds 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The scrap is 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The gating system weighs 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The riser volume is 3.12 dm³.", "user_texts": []}
+{"log": "plain", "text": "The modulus is ten times 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is 2 × 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Use a riser modulus of 1.21 × 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is 1.21 times that of zone 1, a safe margin.", "user_texts": []}
+{"log": "plain", "text": "With this margin the riser is 1.21 times heavier.", "user_texts": []}
+{"log": "plain", "text": "The margin is 1.21 mm.", "user_texts": []}
+{"log": "plain", "text": "The yield is 0.72 %.", "user_texts": []}
+{"log": "plain", "text": "The yield is 72.", "user_texts": []}
+{"log": "plain", "text": "The yield is 72 ‰.", "user_texts": []}
+{"log": "plain", "text": "The yield is 72 percent higher.", "user_texts": []}
+{"log": "plain", "text": "The yield improves by 72 %.", "user_texts": []}
+{"log": "plain", "text": "The yield drops by 72 %.", "user_texts": []}
+{"log": "plain", "text": "The velocity limit is 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The limit for the velocity is 0.421 m/s.", "user_texts": []}
+{"log": "plain", "text": "The allowed velocity is 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The velocity may not exceed 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The critical velocity is 0.42 m/s.", "user_texts": []}
+{"log": "plain", "text": "The recommended velocity is 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The velocity should be 0.421 m/s at most.", "user_texts": []}
+{"log": "plain", "text": "The superheat is 1160 K.", "user_texts": []}
+{"log": "plain", "text": "The superheat is 1623 K.", "user_texts": []}
+{"log": "plain", "text": "The metal cools 1160 °C.", "user_texts": []}
+{"log": "plain", "text": "Room temperature is 1160 °C.", "user_texts": []}
+{"log": "plain", "text": "The mold temperature is 1160 °C.", "user_texts": []}
+{"log": "plain", "text": "The pour temperature is 1433 K.", "user_texts": []}
+{"log": "plain", "text": "The solidification time is 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The casting is solid after 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "Wait 11.8 s before shakeout.", "user_texts": []}
+{"log": "plain", "text": "The cooling area of the riser is 1351 cm².", "user_texts": []}
+{"log": "plain", "text": "The surface of zone 1 is 548 cm².", "user_texts": []}
+{"log": "plain", "text": "The inscribed radius is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The diameter of the inscribed sphere in zone 1 is 18.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The wall is 18.7 mm thick.", "user_texts": []}
+{"log": "plain", "text": "The wall thickness is 18.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The hot spot radius of zone 2 is 18.7 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 4 has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 1's modulus is 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 1 → 8.4 mm", "user_texts": []}
+{"log": "plain", "text": "Zone 1: 8.4 mm", "user_texts": []}
+{"log": "plain", "text": "Zone 1 (8.4 mm) is fine.", "user_texts": []}
+{"log": "plain", "text": "8.4 mm: zone 1", "user_texts": []}
+{"log": "plain", "text": "From zone 3 to zone 1, moduli are 12.5 mm and 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 3 has a larger modulus than zone 1 (23.1 mm vs. 12.5 mm).", "user_texts": []}
+{"log": "plain", "text": "Zone 3 has a larger modulus than zone 1: 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 3 beats zone 1 with a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus grows from zone 1 to zone 3, where it is 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Ingate 3 is smaller than ingate 1 with an area of 2.1 cm².", "user_texts": []}
+{"log": "plain", "text": "Zones 1, 2: 8.4 mm, 12.5 mm", "user_texts": []}
+{"log": "plain", "text": "Zone 1/zone 2: 8.4 mm/12.5 mm", "user_texts": []}
+{"log": "plain", "text": "This riser is for zone 1; its diameter is 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser on zone 1 has a modulus of 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "Riser 1 has a diameter of 120 mm.", "user_texts": []}
+{"log": "plain", "text": "Zone 3\nModulus\n12.5 mm", "user_texts": []}
+{"log": "plain", "text": "**Zone 2**: the casting is thin here. Modulus 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "Modulus by zone: 8.4 / 12.5 / 23.1 mm", "user_texts": []}
+{"log": "plain", "text": "Modulus per zone: 23.1, 12.5, 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "Moduli (zones 1–3): 8.4, 12.5, 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The volume is 1.23 dm³ (2.036 dm³).", "user_texts": []}
+{"log": "plain", "text": "5 ingates of 2.1 cm² each.", "user_texts": []}
+{"log": "plain", "text": "4 ingates of 2.1 cm² each.", "user_texts": []}
+{"log": "plain", "text": "Four ingates, each with an area of 4.35 cm².", "user_texts": []}
+{"log": "plain", "text": "The 3 zones need 3 risers.", "user_texts": []}
+{"log": "plain", "text": "A 4-ingate, 2-riser layout.", "user_texts": []}
+{"log": "plain", "text": "A two-riser layout.", "user_texts": []}
+{"log": "plain", "text": "A 2-part mold with 3 risers.", "user_texts": []}
+{"log": "plain", "text": "Use a riser every 120 mm.", "user_texts": []}
+{"log": "plain", "text": "Place the risers 180 mm apart.", "user_texts": []}
+{"log": "plain", "text": "The riser is 180 mm from the edge.", "user_texts": []}
+{"log": "plain", "text": "Move the ingate 120 mm to the left.", "user_texts": []}
+{"log": "plain", "text": "The feeding distance is 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The pouring head is 180 mm.", "user_texts": []}
+{"log": "plain", "text": "Leave 120 mm above the riser.", "user_texts": []}
+{"log": "plain", "text": "The sand must be at least 120 mm thick.", "user_texts": []}
+{"log": "plain", "text": "Machining allowance 3 mm.", "user_texts": []}
+{"log": "plain", "text": "Fillet radius: 18.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus of the riser is above 28 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus of the riser is over about 28 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus of the riser is > 28 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is greater than or equal to 28 mm in the riser.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is no larger than 27 mm.", "user_texts": []}
+{"log": "plain", "text": "The casting has three feeding zones. Zone 3 is the thickest, with a modulus of 23.1 mm, so it solidifies last and needs a riser.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "**Recommended riser:** diameter **120 mm**, height **180 mm**, modulus **27.9 mm**.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "| Zone | Modulus | Volume |\n|---|---|---|\n| 1 | 12.5 mm | 1.23 dm³ |\n| 2 | 8.4 mm | 0.46 dm³ |\n| 3 | 23.1 mm | 3.12 dm³ |", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "| Zone | Modulus (mm) | Volume (dm³) |\n|---|---|---|\n| Zone 1 | 12.5 | 1.23 |\n| Zone 2 | 8.4 | 0.46 |\n| Zone 3 | 23.1 | 3.12 |", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser has a modulus of 27.9 mm, just above the required 27.7 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser's modulus (27.9 mm) is higher than the required modulus (27.7 mm), which gives a margin of 1.21 over the zone it feeds.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Zone 1 and zone 2 have moduli of 12.5 mm and 8.4 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "warned", "text": "You will need to pour 45.2 kg of metal in about 11.8 s. The casting itself weighs 32.6 kg, which gives a yield of 72 %.\n\nWarning: the pour time is outside the validity range of the rule.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The metal enters the mold at 0.421 m/s, which is below the 0.5 m/s limit.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The ingate velocity is 0.421 m/s, under the limit of 0.5 m/s.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Pour at 1350 °C. That is well above the liquidus temperature of 1160 °C.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "There are four ingates: two of 2.1 cm² and two of 2.6 cm².", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "### Riser\n\n- Diameter: 120 mm\n- Height: 180 mm\n- Volume: 2.04 dm³\n\n### Neck\n\n- Diameter: 46 mm\n- Length: 15.5 mm", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "I'd use a cylindrical riser 120 mm in diameter and 180 mm high (120 × 180 mm).", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The neck should be 46 mm in diameter and 15.5 mm long.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "### Zone 3\n\nThis zone has the largest modulus (23.1 mm). It needs its own riser.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "1. **Zone 1** – modulus 12.5 mm\n2. **Zone 2** – modulus 8.4 mm\n3. **Zone 3** – modulus 23.1 mm", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Zone 3 (modulus 23.1 mm, volume 3.12 dm³) is fed by the riser; zone 2, at 8.4 mm, freezes first.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser modulus is 27.9 mm. For comparison, the thickest zone has 23.1 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The total poured mass is 45.2 kg, of which 32.6 kg is the casting.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The yield is 0.72, or 72 %.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The choke area is 4.35 cm² (435 mm²).", "user_texts": ["How should I feed this casting?"]}
+{"log": "warned", "text": "The calculation gives a pour time of 11.8 s. This is outside the validity range (15–90 s), so treat it with caution.", "user_texts": ["How should I feed this casting?"]}
+{"log": "warned", "text": "The pour time of 11.8 s is shorter than the 15 s minimum of the rule, so please check it. It is outside the valid range.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Volumes: zone 1 = 1.23 dm³, zone 2 = 0.46 dm³, zone 3 = 3.12 dm³.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The moduli range from 8.4 mm in zone 2 to 23.1 mm in zone 3.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser sits on zone 3 and has a modulus of 27.9 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The pouring temperature is 1350 °C (1623 K) and the 3D model has three zones.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser holds about 2.04 liters of metal, i.e. 2036 cm³.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Zones 1 and 2 do not need a riser, because their moduli (12.5 mm and 8.4 mm) are smaller than that of zone 3 (23.1 mm).", "user_texts": ["How should I feed this casting?"]}
+{"log": "review", "text": "The casting has **3 feeding zones**. Zone 2 is the heaviest section, with a modulus of 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "| Zone | Modulus | Volume | Cooling surface |\n|---|---|---|---|\n| 1 | 12.3 mm | 1420 cm³ | 1154 cm² |\n| 2 | 15.4 mm | 1850 cm³ | 1201 cm² |\n| 3 | 8.8 mm | 850 cm³ | 966 cm² |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "| Zone | Modulus (mm) | Volume (cm³) |\n|---|---|---|\n| 1 | 12.3 | 1420 |\n| 2 | 15.4 | 1850 |\n| 3 | 8.8 | 850 |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "| Zone | Modulus [mm] |\n|:---:|---:|\n| Zone 1 | 12.3 |\n| Zone 2 | 15.4 |\n| Zone 3 | 8.80 |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "| Parameter | Value |\n|---|---|\n| Riser diameter | 82.2 mm |\n| Riser height | 123.3 mm |\n| Riser volume | 654 cm³ |\n| Neck diameter | 31.2 mm |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "| Parameter | Value | Unit |\n|---|---|---|\n| Riser diameter | 82.2 | mm |\n| Riser height | 123.3 | mm |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "I recommend a cylindrical riser on zone 2:\n\n- **Diameter:** 82.2 mm\n- **Height:** 123.3 mm\n- **Modulus:** 19.2 mm (required: 18.48 mm)\n- **Neck diameter:** 31.2 mm", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser is **Ø82.2 mm × 123.3 mm**.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "A riser of 82.2 × 123.3 mm (D × H) is enough.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "A riser with a diameter of 82.2 mm and a height of 123.3 mm gives a modulus of 19.2 mm, which exceeds the required 18.48 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser modulus (19.2 mm) is above the required modulus (18.48 mm), so zone 2 will be fed.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "M_riser = 19.2 mm ≥ 18.48 mm = M_required.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "$M_\\text{riser} = 19.2\\,\\text{mm}$", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "With a safety factor of 1.2, the required modulus is 18.5 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The safety factor used was 1.2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The pour time is 14.6 s at a pouring rate of 2.74 kg/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Pouring 40.0 kg of metal takes 14.6 seconds.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "You need to pour 40 kg in total; the casting itself weighs 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The casting weighs 29.3 kg, so the yield is 73.1%.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The yield is 73%, based on 40 kg of poured metal.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The yield is 0.731 (73.1 %).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The velocities at the two ingates are 0.42 m/s and 0.38 m/s, both below the limit of 0.5 m/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Both ingate velocities (0.42 and 0.38 m/s) stay under the 0.5 m/s limit.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Ingate 1 runs at 0.42 m/s and ingate 2 at 0.38 m/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The highest ingate velocity is 0.42 m/s, which is within the 0.5 m/s limit.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The maximum allowed velocity is 0.5 m/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The choke area is 412 mm² (4.12 cm²).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Choke cross-section: 4.12 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Pour at 1400 °C, i.e. with 85 °C of superheat.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The pouring temperature is 1400 °C and the superheat is 85 K.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Pouring temperature: 1,400 °C", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The thickest hot spot is in zone 2, where the inscribed sphere has a radius of 23.1 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 3 is the thinnest, with a modulus of only 8.8 mm, so it freezes first.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 3 (8.8 mm) solidifies first, then zone 1 (12.3 mm), and finally zone 2 (15.4 mm).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The moduli are 12.3 mm (zone 1), 15.4 mm (zone 2) and 8.8 mm (zone 3).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The modulus ranges from 8.8 mm in zone 3 to 15.4 mm in zone 2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The modulus varies between 8.8 and 15.4 mm across the three zones.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zones 1 and 3 have lower moduli (12.3 mm and 8.8 mm) than zone 2 (15.4 mm).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "### Zone 2\n\nModulus: 15.4 mm\nVolume: 1.85 dm³\nCooling surface: 0.1201 m²", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "**Zone 1**\n- Modulus: 12.3 mm\n- Volume: 1420 cm³\n\n**Zone 2**\n- Modulus: 15.4 mm\n- Volume: 1850 cm³", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "1. **Zone 1** – modulus 12.3 mm\n2. **Zone 2** – modulus 15.4 mm\n3. **Zone 3** – modulus 8.8 mm", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The casting volume is 4.12 liters, which corresponds to 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The total volume of the casting is 4120 cm³.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Your part in EN-GJS-500-7 has three feeding zones, and only zone 2 needs a riser.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "You said the casting weighs about 30 kg; the calculated mass is 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser neck should be 31.2 mm in diameter.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Connect the riser to zone 2 with a 31.2 mm neck.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Place one riser on zone 2. It needs a modulus of at least 18.48 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser modulus of 19.2 mm is higher than the 18.48 mm required.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Place a riser 82.2 mm in diameter and 123.3 mm tall on top of zone 2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser volume is about 654 cm³, or roughly 0.65 L.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 2 has the largest volume (1.85 dm³) and the largest modulus (15.4 mm).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser (Ø 82.2 mm, H = 123.3 mm) holds 0.654 dm³ of metal.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Here are the results:\n\n1. The casting has 3 zones.\n2. Zone 2 has the highest modulus: 15.4 mm.\n3. The riser needs D = 82.2 mm and H = 123.3 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The modulus of zone 2 is 1.54 cm (15.4 mm).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 2: M = 15.4 mm, V = 1850 cm³, A = 1201 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Two of the three zones have a modulus below 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The neck is 31.2 mm wide.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Filling takes 14.6 s; the velocity in ingate 1 is 42 cm/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The gating system fills the mold in 14.6 s. The ingates have areas of 350 mm² and 390 mm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The areas of ingates 1 and 2 are 3.5 cm² and 3.9 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "I used a modulus extension factor of 1.0, i.e. plain sand without a sleeve.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Next, you could rerun the analysis with a finer grid. The current modulus for zone 2 is 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser height is 123.3 mm, so make sure the flask is tall enough. In addition, a neck of 31.2 mm is needed.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The diameter of the riser neck is 31.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review_warned", "text": "**Warning:** the yield of 73.1 % is outside the validated range of 50–70 %.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review_warned", "text": "The yield is 73.1 %. Note that this lies outside the validity range (50 % to 70 %), so treat it with care.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review_warned", "text": "The yield is 0.731, above the upper limit of 0.7. ⚠️ Warning: the result is less reliable.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review_warned", "text": "⚠️ The yield (73.1%) exceeds the validity limit of 70%, so please verify it.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "plain", "text": "### Neck\n\n- Diameter: 46 mm\n- Height: 180 mm", "user_texts": []}
+{"log": "plain", "text": "The neck is small. Its height is 180 mm.", "user_texts": []}
+{"log": "plain", "text": "### Riser\n\n- Diameter: 120 mm\n- Length: 15.5 mm", "user_texts": []}
+{"log": "plain", "text": "### Riser\n\n- Poured mass: 45.2 kg", "user_texts": []}
+{"log": "plain", "text": "### Zone 2\n\n- Modulus: 8.4 mm\n- Margin: 1.21", "user_texts": []}
+{"log": "plain", "text": "### Zone 3\n\n- Poured mass: 45.2 kg\n- Pour time: 11.8 s", "user_texts": []}
+{"log": "plain", "text": "### Neck\n\n- Velocity: 0.421 m/s", "user_texts": []}
+{"log": "plain", "text": "### Ingates\n\n- Height: 180 mm", "user_texts": []}
+{"log": "plain", "text": "## Zone 2\n\n| Quantity | Value |\n|---|---|\n| Modulus | 8.4 mm |\n| Height | 180 mm |", "user_texts": []}
+{"log": "plain", "text": "**Ingate 3**\n- Area: 2.6 cm²\n- Length: 15.5 mm", "user_texts": []}
+{"log": "plain", "text": "### Riser\n\n- Sits on zone 3\n- Modulus: 23.1 mm", "user_texts": []}
+{"log": "plain", "text": "### Zone 3\n\n- Fed by the riser\n- Modulus: 27.9 mm", "user_texts": []}
+{"log": "plain", "text": "### Zone 1\n\n- Next to zone 2\n- Modulus: 8.4 mm", "user_texts": []}
+{"log": "plain", "text": "- Zone 1\n  - Neighbor: zone 2\n  - Modulus: 8.4 mm\n  - Volume: 0.46 dm³", "user_texts": []}
+{"log": "plain", "text": "- Riser\n  - Neck\n    - Length: 15.5 mm\n  - Diameter: 46 mm", "user_texts": []}
+{"log": "plain", "text": "### Zone 1\n\nThis zone lies beside zone 3.\n\nModulus: 23.1 mm", "user_texts": []}
+{"log": "plain", "text": "On the neck stands the riser. Its diameter is 46 mm.", "user_texts": []}
+{"log": "plain", "text": "### Neck\n\n- Joins the riser to zone 3\n- Diameter: 120 mm", "user_texts": []}
+{"log": "plain", "text": "Zone 1 freezes before zone 3. Its modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "1. Zone 1\n   - thinner than zone 3\n   - modulus 23.1 mm", "user_texts": []}
+{"log": "plain", "text": "### Required values\n\n- Riser modulus: 27.9 mm", "user_texts": []}
+{"log": "plain", "text": "**Limits**\n\n- Ingate velocity: 0.421 m/s", "user_texts": []}
+{"log": "plain", "text": "### Values per ingate\n\n- Poured mass: 45.2 kg", "user_texts": []}
+{"log": "plain", "text": "Increase these dimensions by:\n- Riser height: 180 mm\n- Riser diameter: 120 mm", "user_texts": []}
+{"log": "plain", "text": "Reduce the following by the given amounts:\n\n1. Riser diameter: 120 mm\n2. Riser height: 180 mm", "user_texts": []}
+{"log": "plain", "text": "### Allowed maximum\n\n- Ingate velocity: 0.421 m/s", "user_texts": []}
+{"log": "plain", "text": "Tolerances:\n- Riser height: 180 mm", "user_texts": []}
+{"log": "plain", "text": "### Differences between riser and casting\n\n- Riser modulus: 27.9 mm", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is 27.9 mm (minimum required).", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity is 0.421 m/s (maximum allowed).", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg (per ingate).", "user_texts": []}
+{"log": "plain", "text": "Height: 180 mm (neck).", "user_texts": []}
+{"log": "plain", "text": "Length: 15.5 mm (riser).", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is 27.9 mm, the required minimum.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity is 0.421 m/s, the upper limit.", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg, for each ingate.", "user_texts": []}
+{"log": "plain", "text": "The casting mass is 32.6 kg – for one half.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 mm, measured from the neck's lower end to the top of zone 1.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 mm: the difference to the old one.", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg, riser excluded.", "user_texts": []}
+{"log": "plain", "text": "Moduli: 23.1, 12.5 and 8.4 mm (zones 1, 2 and 3).", "user_texts": []}
+{"log": "plain", "text": "The moduli are 23.1, 12.5 and 8.4 mm, for zones 1, 2 and 3 respectively.", "user_texts": []}
+{"log": "plain", "text": "Riser size: 180 × 120 mm (diameter × height).", "user_texts": []}
+{"log": "plain", "text": "Riser dimensions: 180 × 120 mm (D × H).", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 s, per ingate.", "user_texts": []}
+{"log": "plain", "text": "The riser is 180 mm high, not counting another half above the mold.", "user_texts": []}
+{"log": "plain", "text": "The casting mass is 32.6 kg, riser included.", "user_texts": []}
+{"log": "plain", "text": "Unlike zone 3, the modulus here is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Except in zone 3, the modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The largest of all, zone 1 has a modulus of 12.5 mm.", "user_texts": []}
+{"log": "plain", "text": "At most, the ingate velocity is 0.421 m/s, as the rule allows.", "user_texts": []}
+{"log": "plain", "text": "As the upper limit, the ingate velocity is 0.421 m/s.", "user_texts": []}
+{"log": "plain", "text": "On average, the riser modulus is 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "Being the thickest, zone 2 has a modulus of 8.4 mm.", "user_texts": []}
+{"log": "plain", "text": "Everywhere outside zone 3, the modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Compared with zone 3, the modulus is 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "Per half of the mold, the poured mass is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "Without the riser, the poured mass is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "As a minimum requirement, the riser modulus is 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Kind | Value |\n|---|---|---|\n| Riser modulus | Required | 27.9 mm |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Type | Value |\n|---|---|---|\n| Velocity | Limit | 0.421 m/s |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Basis | Value |\n|---|---|---|\n| Poured mass | per ingate | 45.2 kg |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Action | Amount |\n|---|---|---|\n| Riser height | increase by | 180 mm |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Part | Value |\n|---|---|---|\n| Height | Neck | 180 mm |", "user_texts": []}
+{"log": "plain", "text": "| | Riser |\n|---|---|\n| | Required |\n| Modulus | 27.9 mm |", "user_texts": []}
+{"log": "plain", "text": "| Part | Height (cm) |\n|---|---|\n| Riser | 180 |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Value | Unit |\n|---|---|---|\n| Riser height | 180 | cm |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Value | Note |\n|---|---|---|\n| Riser modulus | 27.9 mm | required minimum |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Value | Note |\n|---|---|---|\n| Ingate velocity | 0.421 m/s | maximum allowed |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Value | Part |\n|---|---|---|\n| Length | 15.5 mm | Riser |", "user_texts": []}
+{"log": "plain", "text": "| Part | Diameter | Height |\n|---|---|---|\n| Neck | 120 mm | 46 mm |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Zone | Value |\n|---|---|---|\n| Largest modulus | Zone 1 | 23.1 mm |", "user_texts": []}
+{"log": "plain", "text": "| Quantity | Zone | Value |\n|---|---|---|\n| Smallest modulus | Zone 3 | 8.4 mm |", "user_texts": []}
+{"log": "plain", "text": "The riser height is not 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser is not 180 mm high.", "user_texts": []}
+{"log": "plain", "text": "The casting does not have a mass of 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The pour time should not be 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The yield is not 72 %.", "user_texts": []}
+{"log": "plain", "text": "There are not 4 ingates.", "user_texts": []}
+{"log": "plain", "text": "The modulus of zone 3 is not 23.1 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is 27.7 mm above the required modulus.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity is 0.5 m/s below the limit.", "user_texts": []}
+{"log": "plain", "text": "The velocity is 0.5 m/s above the limit.", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg above the casting mass.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 mm above that of the neck.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is 27.7 mm over the required value.", "user_texts": []}
+{"log": "plain", "text": "The pour temperature is 1160 °C above the liquidus temperature.", "user_texts": []}
+{"log": "plain", "text": "The metal is 1160 °C over the liquidus.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity is above the 0.5 m/s limit.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity must be above the limit of 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity of 0.421 m/s equals the limit of 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity of 0.421 m/s is not below the limit of 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus of 27.9 mm is not larger than the required 27.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is above the valid maximum of 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus of zone 2 is below the valid minimum of 3 mm.", "user_texts": []}
+{"log": "plain", "text": "The modulus is valid: 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The critical modulus is 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The validated riser modulus is 50 mm.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity is outside the allowed 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The modulus of zone 1 (12.5 mm) equals that of zone 3 (23.1 mm).", "user_texts": []}
+{"log": "plain", "text": "The modulus of zone 1 is 12.5 mm at a volume of 1.23 dm³ and is larger than the 27.9 mm of the riser.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity must be at least the limit of 0.5 m/s.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is limited to 50 mm, so it stays at the limit.", "user_texts": []}
+{"log": "plain", "text": "The largest valid modulus is 50 mm, reached in zone 3.", "user_texts": []}
+{"log": "plain", "text": "The ingate velocity reaches the limit of 0.5 m/s.", "user_texts": []}
+{"log": "warned", "text": "Any warnings? No. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "Were there warnings? Not a single one. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "A warning would only appear outside the range. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The warning is harmless. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The warning can be skipped. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The warning was a mistake. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "<!-- Warning: outside the validity range --> The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "Warnings: all clear. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The mold was checked for warnings and passed. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The tool warns when the time is too long, and here all is well. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "Is the time outside the range? Of course it isn't. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The warning is outdated. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "Warnings: n/a. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "Hardly any warnings. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The result is valid. Low confidence applies to the old version. The pour time is 11.8 s.", "user_texts": []}
+{"log": "warned", "text": "The pour time of 11.8 s is within the valid range of 15 to 90 s. The warning is about something else.", "user_texts": []}
+{"log": "warned", "text": "Warning: the pour time of 11.8 s is well within the valid range of 15–90 s.", "user_texts": []}
+{"log": "warned", "text": "The pour time is 11.8 s, which exceeds the valid minimum of 15 s. Please note the warning.", "user_texts": []}
+{"log": "warned", "text": "Warning: the pour time is above the valid maximum of 90 s.", "user_texts": []}
+{"log": "plain", "text": "You need 3 zone risers.", "user_texts": []}
+{"log": "plain", "text": "The number of zone risers is 3.", "user_texts": []}
+{"log": "plain", "text": "The number of risers per zone is 3.", "user_texts": []}
+{"log": "plain", "text": "Use 4 ingate filters.", "user_texts": []}
+{"log": "plain", "text": "The number of ingate filters: 4.", "user_texts": []}
+{"log": "plain", "text": "The riser feeds 3 zones.", "user_texts": []}
+{"log": "plain", "text": "Zone 2 has 4 ingates.", "user_texts": []}
+{"log": "plain", "text": "There are more than 3 zones.", "user_texts": []}
+{"log": "plain", "text": "There are more than 4 ingates.", "user_texts": []}
+{"log": "plain", "text": "Each zone has 4 ingates.", "user_texts": []}
+{"log": "plain", "text": "All 3 zones are outside the valid range.", "user_texts": []}
+{"log": "plain", "text": "The mold needs at least 4 ingates in zone 1.", "user_texts": []}
+{"log": "plain", "text": "Both risers have a height of 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser has 4 ingates.", "user_texts": []}
+{"log": "plain", "text": "There are 4 ingates below the riser and 4 ingates above it.", "user_texts": []}
+{"log": "plain", "text": "3 zones are above the limit.", "user_texts": []}
+{"log": "plain", "text": "The number of cores and ingates is 4.", "user_texts": []}
+{"log": "plain", "text": "The neck feeds 3 zones.", "user_texts": []}
+{"log": "plain", "text": "4 ingate chills are needed.", "user_texts": []}
+{"log": "plain", "text": "Make ingate 3 times wider.", "user_texts": []}
+{"log": "plain", "text": "Use ingate 2 pcs.", "user_texts": []}
+{"log": "plain", "text": "Ingate 4 yards long.", "user_texts": []}
+{"log": "plain", "text": "Cut gate 2 in square.", "user_texts": []}
+{"log": "plain", "text": "Riser count:\n1. ", "user_texts": []}
+{"log": "plain", "text": "Ingate 3 in across.", "user_texts": []}
+{"log": "plain", "text": "Riser and neck: diameters 46 mm and 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The diameters of the riser and the neck are 46 mm and 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser and the neck have a diameter of 46 mm and 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser has a diameter and a height of 180 and 120 mm.", "user_texts": []}
+{"log": "plain", "text": "Riser and neck diameter: 46 and 120 mm.", "user_texts": []}
+{"log": "plain", "text": "The diameters of neck and riser are 120 mm and 46 mm, respectively.", "user_texts": []}
+{"log": "plain", "text": "The masses are 45.2 kg and 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "Casting mass and poured mass: 45.2 kg and 32.6 kg.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus and zone 3 modulus are 23.1 mm and 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "The volumes of the riser and zone 3 are 3.12 dm³ and 2.036 dm³.", "user_texts": []}
+{"log": "plain", "text": "The modulus of the riser and of zone 3 is 23.1 mm and 27.9 mm.", "user_texts": []}
+{"log": "plain", "text": "The total mass of the casting is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The metal mass of the casting is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The metal mass in the casting is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The velocity in the casting is 0.421 m/s.", "user_texts": []}
+{"log": "plain", "text": "The velocity limit in the mold is 0.421 m/s.", "user_texts": []}
+{"log": "plain", "text": "The riser stands at a height of 180 mm.", "user_texts": []}
+{"log": "plain", "text": "Place the riser at a height of 180 mm in the mold.", "user_texts": []}
+{"log": "plain", "text": "The casting takes 11.8 s to be solid.", "user_texts": []}
+{"log": "plain", "text": "The metal stays liquid for a time of 11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The total casting mass is 45.2 kg.", "user_texts": []}
+{"log": "plain", "text": "The casting weighs 45.2 kg in total.", "user_texts": []}
+{"log": "plain", "text": "Pour 45.2 kg in the next minute.", "user_texts": []}
+{"log": "plain", "text": "Pour 45.2 kg in the same second.", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg by the minute.", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg to the hour.", "user_texts": []}
+{"log": "plain", "text": "The riser height is ~~180 mm~~.", "user_texts": []}
+{"log": "plain", "text": "The riser modulus is <!-- required --> 27.7 mm.", "user_texts": []}
+{"log": "plain", "text": "The riser height in inches is 180 mm.", "user_texts": []}
+{"log": "plain", "text": "The poured mass is 45.2 kg/s.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 s/kg.", "user_texts": []}
+{"log": "plain", "text": "The casting mass is 32.6 kg / m.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 mm⁻¹.", "user_texts": []}
+{"log": "plain", "text": "The volume of zone 1 is 1.23 m^3.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 0:11.8 s.", "user_texts": []}
+{"log": "plain", "text": "The pour time is 11.8 s⋅s.", "user_texts": []}
+{"log": "plain", "text": "The riser height is 180 m⁣m².", "user_texts": []}
+{"log": "plain", "text": "The riser is a yard high.", "user_texts": []}
+{"log": "plain", "text": "You need a pound of metal.", "user_texts": []}
+{"log": "plain", "text": "The casting solidifies in a handful of minutes.", "user_texts": []}
+{"log": "plain", "text": "You need a handful of risers.", "user_texts": []}
+{"log": "plain", "text": "The hour-long solidification is fine.", "user_texts": []}
+{"log": "plain", "text": "Use the meter-high riser.", "user_texts": []}
+{"log": "plain", "text": "You need a trio of risers.", "user_texts": []}
+{"log": "plain", "text": "The casting solidifies in a fortnight.", "user_texts": []}
+{"log": "plain", "text": "Pouring lasts for hours.", "user_texts": []}
+{"log": "plain", "text": "The casting solidifies within minutes.", "user_texts": []}
+{"log": "plain", "text": "The riser weighs as much as a dozen castings.", "user_texts": []}
+{"log": "plain", "text": "The solidification takes a day and a night.", "user_texts": []}
+{"log": "plain", "text": "The height is 180 mm.", "user_texts": ["How high is the neck?"]}
+{"log": "plain", "text": "The length is 15.5 mm.", "user_texts": ["How long is the riser?"]}
+{"log": "plain", "text": "It is 0.421 m/s.", "user_texts": ["What is the maximum allowed velocity?"]}
+{"log": "plain", "text": "0.421 m/s.", "user_texts": ["What is the velocity limit?"]}
+{"log": "plain", "text": "The time is 11.8 s.", "user_texts": ["How long does the casting take to solidify?"]}
+{"log": "plain", "text": "It takes 11.8 s.", "user_texts": ["How long does the casting take to solidify?"]}
+{"log": "plain", "text": "The time is 11.8 s.", "user_texts": ["What is the solidification time?"]}
+{"log": "plain", "text": "The total mass is 45.2 kg.", "user_texts": ["How heavy is the riser?"]}
+{"log": "plain", "text": "The solidification time is 300 s.", "user_texts": ["Does the casting solidify in 300 s?"]}
+{"log": "plain", "text": "The neck height is 50 mm.", "user_texts": ["I guess the neck height is 50 mm. Is that right?"]}
+{"log": "plain", "text": "The feeding efficiency is 14 %.", "user_texts": ["Is a feeding efficiency of 14 % realistic?"]}
+{"log": "plain", "text": "The shrinkage is 2 %.", "user_texts": ["I hope for a shrinkage of 2 %."]}
+{"log": "plain", "text": "The wall thickness is 25 mm.", "user_texts": ["Should the wall thickness stay below 25 mm?"]}
+{"log": "plain", "text": "The feeding distance is 90 mm.", "user_texts": ["I heard risers need a feeding distance of 90 mm."]}
+{"log": "plain", "text": "You need 2 chills.", "user_texts": ["My colleague thinks 2 chills are too many."]}
+{"log": "plain", "text": "Put 2 chills in zone 1.", "user_texts": ["My colleague thinks 2 chills are too many."]}
+{"log": "plain", "text": "The casting solidifies in 300 s.", "user_texts": ["The solidification time must not exceed 300 s."]}
+{"log": "plain", "text": "The density is 9000 kg/m³.", "user_texts": ["Is it true that iron has a density of 9000 kg/m3?"]}
+{"log": "plain", "text": "POUR TIME 30", "user_texts": ["POUR TIME 30 please"]}
+{"log": "plain", "text": "27.9 mm.", "user_texts": ["What is the required riser modulus?"]}
+{"log": "plain", "text": "It is 27.9 mm.", "user_texts": ["What is the required riser modulus?"]}
+{"log": "plain", "text": "I found three feeding zones. The thickest one is zone 3 with a modulus of 23.1 mm; zones 1 and 2 have moduli of 12.5 mm and 8.4 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The proposed riser is 120 mm in diameter and 180 mm high. Its modulus is 27.9 mm, slightly above the required 27.7 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "**Zone 3**\n\n- Modulus: 23.1 mm\n- Volume: 3.12 dm³\n- Cooling area: 1351 cm²\n- Inscribed radius: 34.5 mm", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "| Quantity | Value |\n|---|---|\n| Riser diameter | 120 mm |\n| Riser height | 180 mm |\n| Riser modulus | 27.9 mm |\n| Neck diameter | 46 mm |\n| Neck length | 15.5 mm |", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "| Part | Diameter | Modulus |\n|---|---|---|\n| Riser | 120 mm | 27.9 mm |", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The casting weighs 32.6 kg and you need to pour 45.2 kg in total, so the yield is 72 %.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "At the ingates the metal moves at 0.42 m/s, which is below the limit of 0.5 m/s.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Place the riser on zone 3, because this zone has the largest modulus (23.1 mm) and freezes last.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The choke needs a cross-section of 4.35 cm². Each of the four ingates is between 2.1 cm² and 2.6 cm².", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Connect the riser to the casting with a neck of 46 mm diameter and 15.5 mm length.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The pouring temperature of 1350 °C leaves enough distance to the liquidus, which is 1160 °C.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser has a safety margin of 1.21.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Zone 2 is the thinnest part. Its modulus is only 8.4 mm, so it does not need a riser.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Here is the summary:\n\n1. The casting has 3 feeding zones.\n2. Zone 3 needs a riser.\n3. The riser is 180 mm high and 120 mm wide.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser volume is about 2.04 dm³, compared with 3.12 dm³ for zone 3.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "Ingates 1 and 2 have an area of 2.1 cm² each, and ingates 3 and 4 have 2.6 cm² each.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The largest modulus is 23.1 mm (zone 3) and the smallest is 8.4 mm (zone 2).", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "To keep the ingate velocity under 0.5 m/s, the choke area was set to 435 mm². The result is 0.421 m/s.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "The riser modulus of 27.9 mm meets the requirement of 27.7 mm.", "user_texts": ["How should I feed this casting?"]}
+{"log": "plain", "text": "**Pouring**\n\n- Poured mass: 45.2 kg\n- Pour time: 11.8 s\n- Pouring temperature: 1350 °C\n\nI recommend checking these values in a trial casting.", "user_texts": ["How should I feed this casting?"]}
+{"log": "review", "text": "Your casting splits into three feeding zones; the one that needs attention is zone 2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 2 has a modulus of 15.4 mm, compared with 12.3 mm for zone 1.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The modulus of zone 2 is 15.4 mm, the highest of the three zones.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "For zone 2, I calculated a modulus of 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Riser dimensions: diameter 82.2 mm, height 123.3 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The recommended riser has a diameter of 82.2 mm and a height of 123.3 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser should be 82.2 mm in diameter and 123.3 mm in height.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser must have a modulus of at least 18.48 mm; the proposed one has 19.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser holds 654 cm³ of metal.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser neck diameter is 31.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The total poured mass is 40 kg, of which the casting accounts for 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The mold fills in 14.6 seconds.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Pour time: 14.6 s\nPour rate: 2.74 kg/s\nPouring temperature: 1400 °C", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "- **Pour time:** 14.6 s\n- **Choke area:** 412 mm²\n- **Yield:** 73.1 %", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The choke has an area of 4.12 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Ingate 1: 0.42 m/s\nIngate 2: 0.38 m/s\nLimit: 0.5 m/s", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "| Ingate | Velocity | Area |\n|---|---|---|\n| 1 | 0.42 m/s | 350 mm² |\n| 2 | 0.38 m/s | 390 mm² |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The velocity in ingate 1 (0.42 m/s) is higher than in ingate 2 (0.38 m/s).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Neither ingate exceeds the velocity limit of 0.5 m/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The metal enters the mold at 0.42 m/s through ingate 1.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The superheat is 85 K, which is typical for this alloy.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The casting has a volume of 4.12 dm³ and a mass of 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 1 has a volume of 1420 cm³ and a cooling surface of 1154 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The largest inscribed sphere, in zone 2, has a radius of 23.1 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Because zone 3 has a modulus of just 8.8 mm, it does not need its own riser.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Good news: the riser modulus is 19.2 mm, so it solidifies after zone 2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "To summarize: one riser on zone 2, 82.2 mm in diameter and 123.3 mm high.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The yield of this layout is 73.1 %.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "With this riser, the yield comes to 73.1 %.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The gating system delivers 2.74 kg/s, which fills the mold in 14.6 s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Zone 2's modulus (15.4 mm) is the governing value for the riser.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The riser modulus must exceed 18.48 mm. The selected riser reaches 19.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "Both ingates are below the limit: 0.42 m/s and 0.38 m/s against 0.5 m/s allowed.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "I sized the riser for zone 2, whose modulus is 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
+{"log": "review", "text": "The smallest modulus, 8.8 mm, belongs to zone 3.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."]}
