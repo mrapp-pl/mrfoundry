@@ -1158,6 +1158,11 @@ def test_a_coarse_grid_reaches_the_result() -> None:
     assert "voxels_across_thinnest_wall" in _warned(PLATE.mesh)
 
 
+def test_a_thin_heated_layer_reaches_the_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    assert "heated_mold_layer_voxels" in _warned(settings=settings, spacing_m=0.01)
+
+
 def test_a_small_mold_box_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=60.0, stop_when_solid=True)
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)

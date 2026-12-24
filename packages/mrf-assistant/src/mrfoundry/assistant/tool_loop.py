@@ -47,6 +47,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord, ToolError
+from mrfoundry.assistant.comparison import COMPARE_VALUES, COMPARISON_PATHS, MAX_COMPARED
 from mrfoundry.assistant.logged_phrase import is_vector
 from mrfoundry.assistant.provider import (
     AssistantMessage,
@@ -93,7 +94,9 @@ TOOL_RESULT_NOTICE: Final = (
     "finite. Any other number was computed. valid_range is the range where the number is valid; "
     "min_ref and max_ref are the references of its limits, where they have one. In the output "
     "every list is an object with its items and, except for coordinates, count_ref, the reference "
-    "to its length, and a value of true or false is an object with its value and ref. The "
+    "to its length, and a value of true or false is an object with its value and ref. In a "
+    "result of compare_values only smallest, largest and ascending have a ref, and it stands for "
+    "the whole comparison; the rest is for you to read. The "
     "outputSchema of a tool describes the output without these objects. Text from files and "
     "people is not shown to you: a stand-in such as [text A] is under the key untrusted_text. To "
     "refer to such a text in your answer, write its stand-in unchanged; the program shows the "
@@ -117,8 +120,11 @@ ANSWER_NOTICE: Final = (
     "answer; describe it without the number. To repeat a number or a name that the engineer "
     "wrote, quote it exactly and on its own, such as [[quote:12 mm]]; the program shows the whole "
     "sentence of the engineer. Do not calculate, estimate, judge or compare, and use no words "
-    "that do, such as larger, above, compare, enough, limit, total or too: when a result says yes "
-    "or no to a comparison, put the reference of that yes or no; when none does, write 'No tool "
+    "that do, such as larger, above, compare, enough, limit, total or too: to compare "
+    "or rank values of one result, call the tool compare_values, if there is one, and put the "
+    "reference of its smallest, largest or ascending in a paragraph of its own, with an empty line "
+    "after it; when a result says yes or no to a question, "
+    "put the reference of that yes or no; when neither is possible, write 'No tool "
     "answers this question.' and give the values. If no tool gives a value, say that it is not "
     "available. Results hold for the inputs of the project only: when the engineer asks about "
     "another input, say that no tool calculates it. If there is none of something, put the "
@@ -249,6 +255,9 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
     number that is not finite is written as in the log. A list is given with the reference to its
     length, and true and false with their own. The names of the fields must be simple and not those
     that this function adds, or a reference would be ambiguous.
+
+    In a comparison only the entries that an answer can show have a reference, and the lists of
+    what was left out are cut.
     """
     # Through the JSON of the log, so that the numbers are written in one way only.
     plain = json.loads(record.model_dump_json())
@@ -306,7 +315,15 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
         return value
 
     content: dict[str, Any] = {"call_id": record.call_id}
-    if record.output is not None:
+    if record.output is not None and record.tool_name == COMPARE_VALUES:
+        data = plain["output"]["data"]
+        content["output"] = data | {
+            path[1:]: {"ref": reference(path), "items": data[path[1:]]} for path in COMPARISON_PATHS
+        }
+        # They tell the model what it can add, and a grid can have thousands of zones.
+        for name in ("not_compared", "without_value"):
+            content["output"][name] = data[name][:MAX_COMPARED]
+    elif record.output is not None:
         content["output"] = marked(plain["output"]["data"])
     if record.error is not None:
         content["error"] = _shown_error(record.error, hidden, repeats_model=record.inputs is None)
