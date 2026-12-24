@@ -125,7 +125,7 @@ class AnswerPartKind(StrEnum):
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
     an inscribed radius or the radius of a neck in it can be from the true one, or a
-    deficit from them."""
+    deficit from them, and which zones with a riser a feeding route was found for."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -274,6 +274,7 @@ def answer_question(
                 *_radius_errors(accepted, log, wording, user_texts),
                 *_neck_errors(accepted),
                 *_deficit_errors(accepted, log, wording, user_texts),
+                *_riser_selections(accepted, log),
             ],
             {definition["name"] for definition in registry.definitions()},
         ),
@@ -543,7 +544,7 @@ def _deficit_errors(
         if record is None or record.output is None:
             continue
         # The engineer can change the selection between two calls.
-        risers = ", ".join(map(str, record.output.data["riser_zones"]))
+        risers = _risers(record)
         text = f"Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. "
         entry = CallView(record).entry(path)
         if entry is None or entry.value is None:
@@ -553,6 +554,27 @@ def _deficit_errors(
             text += "It can be too large, with no bound given, or too small, by at most this: {}"
             parts.append(_remark(text, call_id, path, log, wording, user_texts))
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _riser_selections(resolved: ResolvedAnswer, log: CallLog) -> list[AnswerPart]:
+    """Say which zones with a riser the routes in an answer were found for.
+
+    The remark on a deficit says it already.
+    """
+    shown = [(one.call_id, one.path) for one in resolved.segments if one.path is not None]
+    named = {call_id for call_id, path in shown if _DEFICIT_RE.match(path)}
+    call_ids = {call_id for call_id, path in shown if path.startswith("/routes/")} - named
+    texts = {
+        f"Feeding routes for the selected zones with a riser: {_risers(record)}": record.call_id
+        for record in log.records
+        if record.call_id in call_ids
+    }
+    return [AnswerPart(AnswerPartKind.REMARK, text, call_id) for text, call_id in texts.items()]
+
+
+def _risers(record: ToolCallRecord) -> str:
+    assert record.output is not None  # a value of it is in the answer
+    return ", ".join(map(str, record.output.data["riser_zones"]))
 
 
 def _remark(

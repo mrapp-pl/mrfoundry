@@ -1209,12 +1209,12 @@ def _answer_about_routes(context: ToolContext, answer: str) -> Answer:
         ),
         (
             "/routes/0/necks/1/deficit_m",
-            "deficit of radius on the route of neck 1 of zone 2: 30.0 mm",
+            "deficit of radius of neck 1 on the route of zone 2: 30.0 mm",
             "Deficit of radius (zones with a riser: 1): ",
         ),
         (
             "/routes/0/necks/1/neck_radius_m",
-            "radius of neck 1 of zone 2: 7.50 mm",
+            "radius of neck 1 on the route of zone 2: 7.50 mm",
             "Radius of a neck: ",
         ),
         (
@@ -1224,7 +1224,7 @@ def _answer_about_routes(context: ToolContext, answer: str) -> Answer:
         ),
         (
             "/routes/0/necks/0/far_peak_radius_m",
-            "largest inscribed radius on the route before the neck of neck 2 of zone 2: 37.5 mm",
+            "largest inscribed radius before the neck of neck 2 on the route of zone 2: 37.5 mm",
             "Inscribed radius of analysis 1: ",
         ),
     ],
@@ -1234,8 +1234,10 @@ def test_values_of_a_route_carry_their_error(
 ) -> None:
     answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:{path}]].")
     assert f"The result: {value}" in answer.text
-    (part,) = _remarks(answer)
+    part, *others = _remarks(answer)
     assert part.text.startswith(remark)
+    selection = "Feeding routes for the selected zones with a riser: 1"
+    assert [other.text for other in others] == ([] if "deficit_m" in path else [selection])
 
 
 def test_a_deficit_without_a_bound_says_so(
@@ -1291,9 +1293,13 @@ def test_a_changed_selection_is_named_with_the_deficits(four_cubes: ToolContext)
     ("path", "text"),
     [
         ("/riser_zones/0", "zone with a riser, entry 1: 1 (entered"),
-        ("/routes/0/route_zones/1", "zone on the route, entry 2 of zone 2: 3"),
+        ("/routes/0/route_zones/1", "zone, entry 2 on the route of zone 2: 3"),
+        ("/routes/0/necks:count", "number of necks on the route of zone 2: 2"),
         ("/routes/0/route_zones:count", "number of zones on the route of zone 2: 3"),
-        ("/routes/2/is_connected_to_riser", "connection to a zone with a riser of zone 4: no"),
+        (
+            "/routes/2/is_connected_to_riser",
+            "connection to a zone with a riser on the route of zone 4: no",
+        ),
     ],
 )
 def test_other_values_of_a_route_read_clearly(
@@ -1301,3 +1307,14 @@ def test_other_values_of_a_route_read_clearly(
 ) -> None:
     answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:{path}]].")
     assert f"The result: {text}" in answer.text
+
+
+def test_a_changed_selection_is_named_with_every_value(four_cubes: ToolContext) -> None:
+    log = CallLog()
+    for zone in (1, 4):
+        context = _with_risers(four_cubes, zone)
+        execute(read_only_registry(), log, context, "feeding_routes", {})
+    # Zone 3 is the last with the riser on zone 4, and the second with the riser on zone 1.
+    paths = ("call-1:/routes/1/is_connected_to_riser", "call-2:/routes/2/is_connected_to_riser")
+    resolved = resolve_answer("\n".join(f"[[{path}]]" for path in paths), log=log, wording=ENGLISH)
+    assert [part.text[-3:] for part in answering._riser_selections(resolved, log)] == [": 1", ": 4"]
