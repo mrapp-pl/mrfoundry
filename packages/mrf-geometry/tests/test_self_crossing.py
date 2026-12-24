@@ -177,8 +177,8 @@ def test_a_thick_crossing_is_reported_whatever_its_share_of_the_volume() -> None
 
 
 def test_a_thin_crossing_is_reported_from_its_share_of_the_volume() -> None:
-    # The last arm runs along the first, sunk into it by 0.1 mm or 2 mm over 20 mm: both are thinner than
-    # 0.5 % of the diagonal.
+    # The last arm runs along the first over 20 mm, sunk into it by 0.1 mm or 2 mm: both are
+    # thinner than 0.5 % of the diagonal.
     for sunk_m, reported in ((0.0001, False), (0.002, True)):
         mesh = _bar(
             (
