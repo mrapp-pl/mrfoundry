@@ -55,6 +55,32 @@ def test_from_arrays_without_merging_keeps_the_given_order() -> None:
     np.testing.assert_allclose(mesh.extent_m, [1.0, 2.0, 3.0])
 
 
+def _two_cubes_m(size_m: float) -> tuple[np.ndarray, np.ndarray]:
+    """Unmerged corners and triangles of two separate cubes with an edge of ``size_m``."""
+    first = trimesh.creation.box((size_m, size_m, size_m))
+    corners = first.vertices[first.faces].reshape(-1, 3) + 0.5 * size_m
+    vertices = np.vstack([corners, corners + 2.0 * size_m])
+    return vertices, np.arange(len(vertices)).reshape(-1, 3)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_vertices_too_far_from_the_origin_to_merge_are_rejected(sign: float) -> None:
+    # Issue #2253: trimesh casts coordinate / 1e-8 m to int64. Past that range all vertices
+    # got the same key, and one of the two cubes disappeared.
+    limit_m = np.iinfo(np.int64).max * trimesh.tol.merge
+    vertices, faces = _two_cubes_m(limit_m / 3.1)  # the far corner is just inside
+    mesh = SurfaceMesh.from_arrays(sign * vertices, faces)
+    assert len(mesh.vertices_m) == 16
+    assert np.abs(mesh.vertices_m).max() > 0.9 * limit_m
+
+    vertices, faces = _two_cubes_m(limit_m / 2.9)
+    with pytest.raises(ValueError, match=r"beyond the 9\.22e\+10 m"):
+        SurfaceMesh.from_arrays(sign * vertices, faces)
+    # Without merging nothing is lost, so nothing is refused.
+    kept = SurfaceMesh.from_arrays(sign * vertices, faces, merge_vertices=False)
+    np.testing.assert_array_equal(kept.vertices_m, sign * vertices)
+
+
 def test_precompute_properties_keeps_the_values_the_properties_return() -> None:
     mesh = _cube_m()
     fresh = _cube_m()
