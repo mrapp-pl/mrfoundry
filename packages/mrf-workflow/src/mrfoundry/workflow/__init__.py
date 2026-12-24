@@ -46,6 +46,13 @@ from mrfoundry.workflow.gating import (
     VelocityLimitInput,
     calculate_gating,
 )
+from mrfoundry.workflow.hot_spot_check import (
+    Circumstance,
+    HotSpotCheck,
+    HotSpotCheckResult,
+    HotSpotPair,
+    check_hot_spots,
+)
 from mrfoundry.workflow.hot_spots import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -121,6 +128,7 @@ __all__ = [
     "BodyRole",
     "CastingModelAnalysis",
     "ChartPourTime",
+    "Circumstance",
     "DistanceAnalysisRun",
     "FeedingZone",
     "FeedingZoneAnalysis",
@@ -129,6 +137,9 @@ __all__ = [
     "GatingInputs",
     "GatingRatioInput",
     "GatingSizing",
+    "HotSpotCheck",
+    "HotSpotCheckResult",
+    "HotSpotPair",
     "ImportResult",
     "IngateInput",
     "IngatePlacement",
@@ -159,6 +170,7 @@ __all__ = [
     "analyze_casting_model",
     "analyze_hot_spots",
     "calculate_gating",
+    "check_hot_spots",
     "check_same_model",
     "create_project_from_import",
     "format_megabytes",
