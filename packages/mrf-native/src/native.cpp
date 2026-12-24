@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <new>
@@ -18,6 +19,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include "conduction_step.hpp"
 #include "triangle_bvh.hpp"
 
 namespace nb = nanobind;
@@ -39,6 +41,11 @@ std::int64_t add(std::int32_t a, std::int32_t b) {
     return static_cast<std::int64_t>(a) + static_cast<std::int64_t>(b);
 }
 
+using mrfoundry::native::ConductionStep;
+using mrfoundry::native::MaterialCurves;
+using mrfoundry::native::NewState;
+using mrfoundry::native::OldState;
+using mrfoundry::native::OuterFaceGroup;
 using mrfoundry::native::PointView;
 using mrfoundry::native::TriangleBvh;
 using mrfoundry::native::Vec3;
@@ -58,16 +65,20 @@ InputArray array_argument(nb::handle value, const char* name) {
     return array;
 }
 
-void check_rows_of_three(const InputArray& array, const char* name) {
-    if (array.ndim() == 2 && array.shape(1) == 3) {
-        return;
-    }
+std::string shape_text(const InputArray& array) {
     std::string shape = "(";
     for (std::size_t i = 0; i < array.ndim(); ++i) {
         shape += (i > 0 ? ", " : "") + std::to_string(array.shape(i));
     }
-    throw std::invalid_argument(std::string(name) + " must have the shape (n, 3), got " + shape +
-                                (array.ndim() == 1 ? ",)" : ")"));
+    return shape + (array.ndim() == 1 ? ",)" : ")");
+}
+
+void check_rows_of_three(const InputArray& array, const char* name) {
+    if (array.ndim() == 2 && array.shape(1) == 3) {
+        return;
+    }
+    throw std::invalid_argument(std::string(name) + " must have the shape (n, 3), got " +
+                                shape_text(array));
 }
 
 PointView point_view(const InputArray& array, const char* name) {
@@ -165,6 +176,206 @@ nb::tuple nearest(const TriangleBvh& bvh, nb::handle points_m, std::int64_t thre
                           to_numpy(std::move(triangle), points.count));
 }
 
+// --- the conduction step ------------------------------------------------------------------
+
+template <typename T>
+T scalar_argument(nb::handle value, const char* name) {
+    T result{};
+    if (!nb::try_cast(value, result, false)) {
+        throw nb::type_error((std::string(name) + " has a value of the wrong type").c_str());
+    }
+    return result;
+}
+
+double number_argument(nb::handle value, const char* name) {
+    double result = 0.0;
+    if (!nb::try_cast(value, result)) {  // converts an int as well
+        throw nb::type_error((std::string(name) + " must be a number").c_str());
+    }
+    return result;
+}
+
+// A copy of a one-dimensional array of exactly this type.
+template <typename T>
+std::vector<T> copy_values(nb::handle value, const char* name, const char* dtype) {
+    const InputArray array = array_argument(value, name);
+    if (array.dtype() != nb::dtype<T>()) {
+        throw nb::type_error((std::string(name) + " must have the dtype " + dtype).c_str());
+    }
+    if (array.ndim() != 1) {
+        throw std::invalid_argument(std::string(name) + " must have one dimension, got the shape " +
+                                    shape_text(array));
+    }
+    const auto* data = static_cast<const std::byte*>(array.data());
+    const auto stride = static_cast<std::ptrdiff_t>(array.stride(0)) *
+                        static_cast<std::ptrdiff_t>(sizeof(T));
+    std::vector<T> values(array.shape(0));
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        std::memcpy(&values[i], data + static_cast<std::ptrdiff_t>(i) * stride, sizeof(T));
+    }
+    return values;
+}
+
+std::vector<double> copy_doubles(nb::handle value, const char* name) {
+    return copy_values<double>(value, name, "float64");
+}
+
+// Whether the elements lie one after the other in C order. A stride along an axis with one
+// element does not matter.
+bool is_c_contiguous(const InputArray& array) {
+    std::int64_t expected = 1;
+    for (std::size_t axis = array.ndim(); axis-- > 0;) {
+        if (array.shape(axis) != 1 && array.stride(axis) != expected) {
+            return false;
+        }
+        expected *= static_cast<std::int64_t>(array.shape(axis));
+    }
+    return true;
+}
+
+nb::tuple tuple_argument(nb::handle value, std::size_t size, const char* name) {
+    if (!nb::isinstance<nb::tuple>(value) || nb::len(value) != size) {
+        throw nb::type_error((std::string("every entry of ") + name + " must be a tuple of " +
+                              std::to_string(size) + " values")
+                                 .c_str());
+    }
+    return nb::borrow<nb::tuple>(value);
+}
+
+ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& spacing_m,
+                                     const nb::list& materials, nb::handle contact_resistance,
+                                     const nb::list& outer_faces) {
+    const InputArray ids = array_argument(material_ids, "material_ids");
+    if (ids.dtype() != nb::dtype<std::uint8_t>()) {
+        throw nb::type_error("material_ids must have the dtype uint8");
+    }
+    if (ids.ndim() != 3 || ids.size() == 0 || !is_c_contiguous(ids)) {
+        throw std::invalid_argument(
+            "material_ids must be C-contiguous with three dimensions and at least one cell, got "
+            "the shape " +
+            shape_text(ids));
+    }
+    const nb::tuple widths = tuple_argument(spacing_m, 3, "spacing_m");
+    std::array<double, 3> spacing{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        spacing[axis] = number_argument(widths[axis], "spacing_m");
+    }
+
+    std::vector<MaterialCurves> curves;
+    for (const nb::handle item : materials) {
+        const nb::tuple entry = tuple_argument(item, 8, "materials");
+        curves.push_back({scalar_argument<std::int64_t>(entry[0], "the material ID"),
+                          copy_doubles(entry[1], "node_temperature_k"),
+                          copy_doubles(entry[2], "node_enthalpy_j_per_m3"),
+                          copy_doubles(entry[3], "linear_j_per_m3"),
+                          copy_doubles(entry[4], "quadratic_j_per_m3"),
+                          number_argument(entry[5], "enthalpy_rounding_j_per_m3"),
+                          copy_doubles(entry[6], "conductivity_temperature_k"),
+                          copy_doubles(entry[7], "conductivity_w_per_m_k")});
+    }
+
+    const InputArray contact = array_argument(contact_resistance, "contact_resistance_m2_k_per_w");
+    if (contact.dtype() != nb::dtype<double>()) {
+        throw nb::type_error("contact_resistance_m2_k_per_w must have the dtype float64");
+    }
+    if (contact.ndim() != 2 || contact.shape(0) != contact.shape(1) || !is_c_contiguous(contact)) {
+        throw std::invalid_argument(
+            "contact_resistance_m2_k_per_w must be a square, C-contiguous matrix, got the shape " +
+            shape_text(contact));
+    }
+    std::vector<double> resistances(contact.size());
+    if (!resistances.empty()) {
+        std::memcpy(resistances.data(), contact.data(), resistances.size() * sizeof(double));
+    }
+
+    std::vector<OuterFaceGroup> groups;
+    for (const nb::handle item : outer_faces) {
+        const nb::tuple entry = tuple_argument(item, 4, "outer_faces");
+        groups.push_back({copy_values<std::int64_t>(entry[0], "the cells of outer faces", "int64"),
+                          scalar_argument<std::int64_t>(entry[1], "the axis of outer faces"),
+                          number_argument(entry[2], "the temperature of outer faces"),
+                          number_argument(entry[3], "the resistance of outer faces")});
+    }
+    return ConductionStep({ids.shape(0), ids.shape(1), ids.shape(2)},
+                          static_cast<const std::uint8_t*>(ids.data()), spacing, curves,
+                          std::move(resistances), contact.shape(0), groups);
+}
+
+// Reading the arguments can run Python code, so another thread can get past nanobind's check
+// that the object is new. It is checked again, as in init_bvh.
+void init_conduction_step(nb::pointer_and_handle<ConductionStep> self, nb::handle material_ids,
+                          const nb::tuple& spacing_m, const nb::list& materials,
+                          nb::handle contact_resistance, const nb::list& outer_faces) {
+    ConductionStep step = build_conduction_step(material_ids, spacing_m, materials,
+                                                contact_resistance, outer_faces);
+    if (nb::inst_ready(self.h)) {
+        throw nb::type_error("this ConductionStep was initialized by another thread");
+    }
+    new (self.p) ConductionStep(std::move(step));
+}
+
+// A float64 array of the shape of the grid, in C order, used in place.
+InputArray field_argument(const ConductionStep& step, nb::handle value, const char* name) {
+    InputArray array = array_argument(value, name);
+    if (array.dtype() != nb::dtype<double>()) {
+        throw nb::type_error((std::string(name) + " must have the dtype float64").c_str());
+    }
+    const auto& shape = step.shape();
+    if (array.ndim() != 3 || array.shape(0) != shape[0] || array.shape(1) != shape[1] ||
+        array.shape(2) != shape[2]) {
+        throw std::invalid_argument(std::string(name) + " must have the shape of the grid (" +
+                                    std::to_string(shape[0]) + ", " + std::to_string(shape[1]) +
+                                    ", " + std::to_string(shape[2]) + "), got " +
+                                    shape_text(array));
+    }
+    if (!is_c_contiguous(array) ||
+        reinterpret_cast<std::uintptr_t>(array.data()) % alignof(double) != 0) {
+        throw std::invalid_argument(std::string(name) + " must be C-contiguous and aligned");
+    }
+    return array;
+}
+
+using OutputArray = nb::ndarray<nb::device::cpu>;
+
+OutputArray output_field_argument(const ConductionStep& step, nb::handle value, const char* name) {
+    static_cast<void>(field_argument(step, value, name));
+    OutputArray array;
+    if (!nb::try_cast(value, array, false)) {
+        throw std::invalid_argument(std::string(name) + " must be writable");
+    }
+    return array;
+}
+
+double advance(const ConductionStep& step, nb::handle old_enthalpy, nb::handle old_temperature,
+               nb::handle new_enthalpy, nb::handle new_temperature, double time_step_s,
+               std::int64_t threads) {
+    const InputArray enthalpy = field_argument(step, old_enthalpy, "old_enthalpy_j_per_m3");
+    const InputArray temperature = field_argument(step, old_temperature, "old_temperature_k");
+    const OutputArray enthalpy_out =
+        output_field_argument(step, new_enthalpy, "new_enthalpy_j_per_m3");
+    const OutputArray temperature_out =
+        output_field_argument(step, new_temperature, "new_temperature_k");
+    const OldState before{static_cast<const double*>(enthalpy.data()),
+                          static_cast<const double*>(temperature.data())};
+    const NewState after{static_cast<double*>(enthalpy_out.data()),
+                         static_cast<double*>(temperature_out.data())};
+
+    const std::size_t cells = enthalpy.size();
+    const auto overlap = [cells](const double* a, const double* b) {
+        const std::less<const double*> before_in_memory;  // defined for any two pointers
+        return before_in_memory(a, b + cells) && before_in_memory(b, a + cells);
+    };
+    if (overlap(after.enthalpy, after.temperature) || overlap(after.enthalpy, before.enthalpy) ||
+        overlap(after.enthalpy, before.temperature) ||
+        overlap(after.temperature, before.enthalpy) ||
+        overlap(after.temperature, before.temperature)) {
+        throw std::invalid_argument(
+            "the new arrays must not share memory with the old ones or with each other");
+    }
+    const nb::gil_scoped_release release;
+    return step.advance(before, after, time_step_s, threads);
+}
+
 }  // namespace
 
 NB_MODULE(_native, m) {
@@ -181,5 +392,15 @@ NB_MODULE(_native, m) {
         .def("nearest", &nearest, nb::arg("points_m"), nb::kw_only(), nb::arg("threads") = 1,
              "Return (distance_m, triangle) for every point: float64 distances and int32 rows of "
              "the face array.");
+    nb::class_<ConductionStep>(m, "ConductionStep",
+                               "One explicit step of heat conduction on a grid of cells.")
+        .def("__init__", &init_conduction_step, nb::arg("material_ids"), nb::arg("spacing_m"),
+             nb::arg("materials"), nb::arg("contact_resistance_m2_k_per_w"),
+             nb::arg("outer_faces"))
+        .def("advance", &advance, nb::arg("old_enthalpy_j_per_m3"), nb::arg("old_temperature_k"),
+             nb::arg("new_enthalpy_j_per_m3"), nb::arg("new_temperature_k"),
+             nb::arg("time_step_s"), nb::kw_only(), nb::arg("threads") = 1,
+             "Write the state one step later into the new arrays and return the heat in J that "
+             "entered through the outer faces.");
     m.attr("cpp_standard") = kCppStandard;
 }
