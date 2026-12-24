@@ -17,8 +17,8 @@
   with the same :func:`mrfoundry.mesh.estimate_thinnest_wall` on the field computed here;
 * warnings (rule 11): those of the grid generation, plus, for a bare grid, when fewer than
   ``min_voxels_across_wall`` voxels span the thinnest wall or no voxel lies inside the
-  solid; and, for a generated grid, when separate bodies lie less than one voxel diagonal apart,
-  so that the field is the distance to the nearest outside voxel center
+  solid; and, for a generated grid, when separate bodies lie less than one voxel diagonal apart
+  or meet in a sharp notch, so that the field is the distance to the nearest outside voxel center
   (:data:`BODY_GAP_QUANTITY`; see "The warning about the gap" below);
 * the wall-clock time of each stage, measured with :func:`time.perf_counter`. Grid
   generation happens before this function is called, so its time is recorded only when
@@ -338,11 +338,12 @@ def _body_gap_warning(diagonal_m: float) -> RuleWarning:
         valid_range=ValidityRange(min=diagonal_m, max=math.inf, unit="m"),
         message=(
             "separate bodies of the model lie less than one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m))} mm) apart, so the distance field of the "
-            "whole casting is measured to voxel centers outside it and not to its surface: "
-            "distances can be too large by up to about one voxel diagonal, and by more next to "
-            "gaps, holes, voids and notches that the grid does not resolve; a finer voxel spacing "
-            "may help, and bodies that form one casting should be merged in CAD"
+            f"({format_significant(m_to_mm(diagonal_m))} mm) apart, or touch or overlap and meet "
+            "in a sharp notch, so the distance field of the whole casting is measured to voxel "
+            "centers outside it and not to its surface: distances can be too large by up to about "
+            "one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid "
+            "does not resolve; a finer voxel spacing may help with a gap but not with a notch, and "
+            "bodies that form one casting should be merged in CAD"
         ),
     )
 

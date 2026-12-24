@@ -198,8 +198,9 @@ of the label shows the whole text and the chosen directory. The profile is read 
 starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
 moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
 network share delays the window for that time.
-Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
-[Alloy](#alloy)). The analyses and the report do not use the profile yet.
+**Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
+inputs" offers its values (see
+[Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -640,22 +641,27 @@ status bar and in the project list.
   the length unit); the surface is not watertight; neighboring triangles have opposite
   orientation; the surface, or one of its separate bodies, is closed but its normals point
   inwards; separate bodies overlap; the file declares its own unit and the chosen one was
-  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  ignored; the file declares no unit or inconsistent units, so an assumption was made; the
+  file has bodies that are hidden in CAD, which were read as part of the casting; the file has a
+  part with two shape representations in the same place, which were both read. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
   are checked for watertightness one by one and give no warning; the faces where they touch are
   not cooling surface in the modulus. An inverted body that shares edges with another body, and
   two overlapping bodies that share an edge, are still reported only as not watertight.
-- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
-  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
-  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
-  thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
-  voxel spacing helps); too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
-  model lies far from the origin compared with the voxel spacing, so the same model stored with
-  other precision may give a different voxel mask (move the model nearer the origin); the
-  modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
+- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
+  limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
+  (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
+  model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
+  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+  grid (the volume or surface check); a gap narrower than a voxel is closed (the gap check; use a
+  finer voxel spacing, or merge the bodies in CAD if they form one casting); separate bodies lie
+  less than one voxel diagonal apart, or touch or overlap and meet in a sharp notch, so the distance
+  field is not measured to the surface; too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  lies far from the origin compared with the voxel spacing, so the same model stored with other
+  precision may give a different voxel mask (move the model nearer the origin); the modulus is
+  unreliable, may be too large, or is undefined; the surface is so large for the voxel spacing that
+  the area of a small feeding zone is less certain. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too.

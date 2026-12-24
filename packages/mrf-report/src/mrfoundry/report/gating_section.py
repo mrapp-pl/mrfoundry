@@ -94,8 +94,9 @@ _LIMITS: Final = (
     "Their mass is in the poured mass; the volume profile, and so the effective head, covers the "
     "casting alone. Whether the metal level reaches the riser tops is not checked.",
     "With a metal level below the top of the casting the effective head is that of the part that "
-    "fills, but the poured mass is still that of the whole casting. The choke, the flow and the "
-    "velocities are then larger than those that fill that part in the pour time.",
+    "fills, but the poured mass is still that of the whole casting. At the calculated "
+    "effective head the choke, the flow and the velocities are then larger than those that fill "
+    "that part in the pour time.",
     "The effective head and the choke use the reference gate level alone, also when the ingates "
     "lie at another level or at several levels. A warning says so.",
     "An ingate at the metal level or above it is left out: it gets no flow and no velocity, and "

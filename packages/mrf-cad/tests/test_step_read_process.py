@@ -79,7 +79,7 @@ def test_the_shape_from_the_reader_process_equals_an_in_process_read(
     assert callable(make)
     path = _written(tmp_path, make())
     shape, unit = read_step_with_unit(path)
-    local_shape, local_unit = _read_step_in_process(path, None)
+    local_shape, local_unit, _ = _read_step_in_process(path, None)
     got, want = shape_signature(shape), shape_signature(local_shape)
     # The BRep transfer is lossless: the numbers are identical, not just close.
     assert got.volume_m3 == want.volume_m3
@@ -91,7 +91,7 @@ def test_the_shape_from_the_reader_process_equals_an_in_process_read(
 def test_the_assumed_unit_reaches_the_reader_process(tmp_path: Path) -> None:
     path = _unitless_box(tmp_path)
     shape, unit = read_step_with_unit(path, assumed_unit="cm")
-    local_shape, local_unit = _read_step_in_process(path, "cm")
+    local_shape, local_unit, _ = _read_step_in_process(path, "cm")
     assert unit == local_unit
     assert unit.name == "cm"
     assert not unit.declared

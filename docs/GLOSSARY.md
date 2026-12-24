@@ -59,6 +59,12 @@ Add new terms here in the same PR that first uses them.
 | Polish | English | Identifier | Notes |
 |---|---|---|---|
 | krzepnięcie | solidification | `solidification` | |
+| czas krzepnięcia | solidification time | `solidification_time_s` | Time from the filled mold until a cell is fully solid, for each metal cell (`mrfoundry.solid`). |
+| TODO(term) | liquidus time | `liquidus_time_s` | Time at which a metal cell begins to freeze. |
+| TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
+| TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
+| TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
+| wirtualna termopara | virtual thermocouple | `Thermocouple` | Point where a solidification run records the temperature of every step. |
 | moduł krzepnięcia | solidification modulus | `modulus_m` | Volume-to-cooling-surface ratio, in meters. |
 | powierzchnia oddawania ciepła | cooling surface | `cooling_area_m2` | The part of the casting surface a region (zone) gives off heat through; the area A in the modulus V/A. |
 | przekrój styku | contact section | `contact_area_m2` | Section a zone shares with a neighboring zone; not a cooling surface. |
@@ -153,5 +159,5 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | grubość masy (wokół odlewu) | sand thickness | `sand_thickness_m` | Sand between the metal cells and each side of the material domain. Always given by the user; there is no default. |
 | TODO(term) | voxel interface area ratio | `MetalInterface.area_ratio` | Area of the voxel faces between metal and mold over the area of the metal surface. 1 for a surface along the grid, up to √3 for an oblique one. |
 | rozmiar woksela | voxel spacing | `spacing_m` | Edge length of a voxel along each axis. |
-| pole odległości | distance field | `DistanceField`, `distance_m` | Distance from the center of each voxel inside the solid to the surface of the casting, 0 outside (for a voxel grid without a surface mesh, or with separate bodies less than a voxel diagonal apart: to the center of the nearest voxel outside). Not the modulus. |
+| pole odległości | distance field | `DistanceField`, `distance_m` | Distance from the center of each voxel inside the solid to the surface of the casting, 0 outside (for a voxel grid without a surface mesh, or with separate bodies less than a voxel diagonal apart or meeting in a sharp notch: to the center of the nearest voxel outside). Not the modulus. |
 | najcieńsza ścianka | thinnest wall | `thinnest_wall_m` | Thickness of the thinnest relevant wall, given or estimated on the voxel grid. |
