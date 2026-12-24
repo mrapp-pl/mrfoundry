@@ -49,6 +49,7 @@ from mrfoundry.mesh import (
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.project import load_project, save_project
 from mrfoundry.solid import (
+    Adiabatic,
     ConductionProblem,
     InstantFill,
     NumpyUpdateStep,
@@ -56,6 +57,7 @@ from mrfoundry.solid import (
     PrescribedTemperature,
     RunSettings,
     Side,
+    SymmetryPlane,
     ThermalState,
     Thermocouple,
     simulate_solidification,
@@ -84,6 +86,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_TEMPERATURE_PARAMETER,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
+    SYMMETRY_PLANE_QUANTITY,
     _step_count,
 )
 
@@ -1264,3 +1267,29 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert provenance["tool_versions"]["mrf-solid"]
     assert len(provenance["warnings"]) == len(run.warnings)
     assert set(run.source_keys) == {"FakePour2000", "FakeMold2000", "Fixture2000"}
+
+
+def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MAX: Adiabatic()})
+    whole = run_solidification(
+        box((-0.04, 0.0, 0.0), (0.04, 0.04, 0.04)), inputs(settings=settings)
+    )
+    half = run_solidification(
+        box((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), inputs(settings=settings, outer=outer)
+    )
+    # The sand beside the cut takes heat from it, so the half freezes far too soon.
+    [whole_s] = [region.last_solidification_time_s for region in whole.regions]
+    [half_s] = [region.last_solidification_time_s for region in half.regions]
+    assert whole_s is not None
+    assert half_s is not None
+    assert half_s < 0.8 * whole_s
+    [warning] = [w for w in half.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
+    assert "x_min" in warning.message
+    assert "y_max" not in warning.message
+    assert "model the whole casting" in warning.message
+    # Only a symmetry plane gives it.
+    assert SYMMETRY_PLANE_QUANTITY not in quantities(whole)
+    adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
+    run = run_solidification(CUBE.mesh, inputs(outer=adiabatic))
+    assert SYMMETRY_PLANE_QUANTITY not in quantities(run)

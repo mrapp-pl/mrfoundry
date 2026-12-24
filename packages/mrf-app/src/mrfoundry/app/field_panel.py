@@ -114,7 +114,10 @@ from mrfoundry.workflow.gating import (
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
-from mrfoundry.workflow.solidification import PROFILE_MATERIALS_QUANTITY
+from mrfoundry.workflow.solidification import (
+    PROFILE_MATERIALS_QUANTITY,
+    SYMMETRY_PLANE_QUANTITY,
+)
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -701,6 +704,13 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The materials come from a foundry profile that is a draft: its values are not "
                 "reviewed and released."
+            )
+        if warning.quantity == SYMMETRY_PLANE_QUANTITY:
+            return self.tr(
+                "The symmetry plane of the solidification simulation lies in the sand, not in the "
+                "metal. If the model is a casting cut in half there, the calculated times are "
+                "much too short. Model the whole casting. The plane is right between two equal "
+                "castings in one mold."
             )
         if warning.quantity == SURFACE_BODIES_QUANTITY:
             return self.tr(
