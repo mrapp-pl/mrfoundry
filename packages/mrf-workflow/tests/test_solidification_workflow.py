@@ -1699,11 +1699,24 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
     # The sand beside the top gets hot. That is an error of the box only without a condition.
     assert warming in quantities(run(0.1, {}))
     assert warming not in quantities(run(0.1, air))
+    # The same physics as without a condition, so the same warning.
+    adiabatic = run(0.1, {Side.Z_MAX: Adiabatic()})
+    assert warming in quantities(adiabatic)
     # The other sides still count.
     assert warming in quantities(run(0.01, air))
 
+    plane = {Side.Z_MAX: SymmetryPlane()}
     with pytest.raises(ValueError, match="would close the open top"):
-        run(0.1, {Side.Z_MAX: SymmetryPlane()})
+        run(0.1, plane)
+    # A run without the workflow is refused as well.
+    with pytest.raises(ValueError, match="would close the open top"):
+        simulate_solidification(
+            adiabatic.domain,
+            MATERIALS,
+            initial=InstantFill(1000.0, 300.0),
+            settings=RunSettings(end_time_s=1.0),
+            outer=OuterConditions(plane, open_metal=Adiabatic()),
+        )
 
 
 def test_a_level_mold_is_no_side_without_sand() -> None:

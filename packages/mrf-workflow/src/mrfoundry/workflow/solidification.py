@@ -1374,7 +1374,7 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
             quantity=MOLD_HEIGHT_QUANTITY,
             value=height_m,
             message=(
-                f"the mold ends {height_m:.3g} m above the highest open top, as the sand thickness "
+                f"the mold ends {height_m:.6g} m above the highest open top, as the sand thickness "
                 "says, because its height there was not given. If the open top is "
                 "level with the mold, the mold above it takes up heat that it would not take up in "
                 "reality, and the metal freezes too soon. Give mold_above_open_top_m, 0 for a "
