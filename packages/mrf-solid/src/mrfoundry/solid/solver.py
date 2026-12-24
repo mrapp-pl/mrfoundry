@@ -57,7 +57,7 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
-from mrfoundry.solid.probes import Probe, locate_probe
+from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -82,7 +82,7 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "1"
+SOLVER_VERSION: Final = "2"
 """Version of the method. Bump it whenever the same input would give other results."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
@@ -185,7 +185,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings]
+    warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
     warnings += _box_warnings(run, initial)
     warnings += _unfinished_warnings(run)
     for report in reports.values():

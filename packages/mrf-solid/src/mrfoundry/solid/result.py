@@ -47,7 +47,7 @@ class ThermocoupleRecord:
     Attributes:
         name: name of the thermocouple.
         position_m: its position.
-        cell: the cell it lies in.
+        cell: the cell it lies in; on a face, the last of the cells whose material it shows.
         material: the material of that cell.
         interpolated: ``False`` where the value is that of the cell, because another material
             is near (:mod:`mrfoundry.solid.probes`).
