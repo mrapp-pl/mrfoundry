@@ -295,7 +295,9 @@ prepared = prepare_solidification(
     limits=RunLimits(max_duration_s=1800.0, max_memory_bytes=2 * 10**9),
 )
 estimate = prepared.estimate
-print(f"{estimate.cells} cells, at most {estimate.time_steps} steps of {estimate.time_step_s:.2f} s")
+print(
+    f"{estimate.cells} cells, at most {estimate.time_steps} steps of {estimate.time_step_s:.2f} s"
+)
 print(f"{estimate.memory_bytes / 1e6:.0f} MB")
 ```
 

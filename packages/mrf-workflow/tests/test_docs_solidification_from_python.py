@@ -29,7 +29,7 @@ def test_the_example_of_the_page_prints_what_the_page_shows(
     printed: list[str] = []
     for language, _, text in blocks:
         if language == "python":
-            exec(compile(text, str(PAGE), "exec"), names)  # noqa: S102
+            exec(compile(text, str(PAGE), "exec"), names)
             out = capsys.readouterr().out
             if out:
                 printed.append(out)
