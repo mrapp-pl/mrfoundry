@@ -40,6 +40,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -69,6 +70,7 @@ from mrfoundry.app.wall_text import (
     voxels_across_wall_text,
     wall_not_determined,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -96,6 +98,7 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
+from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
@@ -667,12 +670,27 @@ class FieldPanel(QDockWidget):
                 "inverted, so it gives no reference volume for the voxel volume of the zones. "
                 "Repair the model."
             )
+        if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The solidification modulus cannot be checked: it is not known how much the "
+                "bodies of the model overlap, or the voxel grid counts more overlap than the "
+                "bodies have volume, so the voxel volume has no reference volume. Repair the "
+                "model or give a finer voxel spacing."
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
                 "has no voxel of the casting nearby, so its cooling area is not counted. Give "
                 "a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == SURFACE_BORDER_WIDTH_QUANTITY and warning.value is not None:
+            width, _ = outside_limit_texts(warning.value, 1.0, side="above", value_spec=".3g")
+            return self.tr(
+                "The surface of the casting is large for this voxel spacing: the borders "
+                "between the parts of the surface are resolved to {width} voxel edges instead "
+                "of 1, so the cooling area and the modulus of a small feeding zone can be wrong. "
+                "A finer voxel spacing does not help."
+            ).format(width=self.number(width))
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."

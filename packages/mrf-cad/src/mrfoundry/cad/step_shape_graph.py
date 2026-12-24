@@ -161,6 +161,23 @@ class _ShapeGraph:
                 related.setdefault(ends[1], []).append((relationship, ends[0]))
         return related
 
+    def _representation_ways(self) -> dict[int, list[tuple[int, int]]]:
+        """The ways OCCT takes from each product to the representations it adds up.
+
+        A way is a representation that defines the product and the one reached from it, which is
+        the same one or one a relationship away. Two ways can lead to one representation.
+        """
+        ways: dict[int, list[tuple[int, int]]] = {}
+        for path, definition in self._definitions:
+            own = ways.setdefault(path[2], [])
+            own.append((definition, definition))
+            own.extend(
+                (definition, other)
+                for relationship, other in self._related.get(definition, ())
+                if not self._with_transformation(relationship)
+            )
+        return ways
+
     def _is_part(self, representation: int) -> bool:
         """Whether a representation can be the shape of a part, not a drawing or an aid to one."""
         names = self._names.get(representation)

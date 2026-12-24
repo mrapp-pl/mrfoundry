@@ -103,6 +103,8 @@ Warnings (rule 11)
   faces on grid planes has no staircase, so what is left of the difference is the uncertainty
   itself and no warning is given.
 * The bodies lie so far from the origin that float32 rounding may change their cells.
+* The limit on the surface samples makes the borders of the regions on the surface coarser
+  than the grid (:func:`~mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 
 Memory
 ------
@@ -157,7 +159,11 @@ from mrfoundry.mesh.generate import (
     _FillSource,
 )
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL
-from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_surface_mesh
+from mrfoundry.mesh.surface_attribution import (
+    SurfaceAttribution,
+    attribute_surface_mesh,
+    coarse_samples_warning,
+)
 from mrfoundry.mesh.voxel_grid import (
     _NO_ALIGNMENT,
     VoxelGrid,
@@ -1149,6 +1155,9 @@ def generate_material_domain(
     band = _coordinate_band_warning(bounds, grid.spacing_m)
     if band is not None:
         domain_warnings.append(band)
+    coarse = None if attribution is None else coarse_samples_warning(attribution)
+    if coarse is not None:
+        domain_warnings.append(coarse)
     (xa, xb), (ya, yb), (za, zb) = sand
     return GeneratedMaterialDomain(
         domain=domain,
