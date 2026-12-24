@@ -1360,8 +1360,19 @@ def _symmetry_warnings(
     )
 
 
-_HEIGHT_DIGIT_M: Final = 1e-5
-"""Last digit of the height of the mold in its warning, 0.01 mm: what the app shows of a length."""
+_HEIGHT_DIGITS: Final = 4
+"""Significant digits of the height of the mold in its warning, those the app shows of a length."""
+
+
+def _shown_height_m(height_m: float) -> float:
+    """The height rounded down to what the message and the app show, at least to 0.01 mm.
+
+    A height given as input is rounded up to whole cells, so a copied number that is a little too
+    large would add a layer of them.
+    """
+    decimals = min(5, _HEIGHT_DIGITS - 1 - math.floor(math.log10(height_m)))
+    scale = 10.0**decimals
+    return round(math.floor(round(height_m * scale, 6)) / scale, decimals)
 
 
 def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
@@ -1371,11 +1382,8 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
     top = domain.open_tops[0]
     # The cells above an open top are not in the domain: the highest top has the fewest of them.
     above = np.count_nonzero(domain.domain.material_ids == OUTSIDE_DOMAIN_ID, axis=top.axis)
-    layers_m = int(above[above > 0].min()) * domain.domain.spacing_m[top.axis]
-    # Rounded down to what the message and the app show: a height given as input is rounded up to
-    # whole cells, so a copied number that is a little too large would add one.
-    height_m = math.floor(round(layers_m / _HEIGHT_DIGIT_M, 6)) * _HEIGHT_DIGIT_M
-    height_m = round(height_m, 5)
+    layers = int(above[above > 0].min())
+    height_m = _shown_height_m(layers * domain.domain.spacing_m[top.axis])
     return (
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,

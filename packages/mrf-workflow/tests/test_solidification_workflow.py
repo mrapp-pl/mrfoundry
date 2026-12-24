@@ -91,6 +91,7 @@ from mrfoundry.workflow.solidification import (
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
+    _shown_height_m,
     _step_count,
 )
 
@@ -1784,3 +1785,13 @@ def test_the_height_in_the_warning_can_be_copied(voxels_across: int) -> None:
             CUBE.mesh, inputs(**given, **sand, mold_above_open_top_m=shown)
         )
         assert again.domain.domain.shape == prepared.domain.domain.shape
+
+
+def test_the_height_in_the_warning_is_never_above_the_real_one() -> None:
+    # Four digits, the last one at least 0.01 mm: 113.087 mm would be shown as 113.1 mm.
+    assert _shown_height_m(22 * 0.005140310228) == 0.113
+    assert _shown_height_m(0.0266666667) == 0.02666
+    assert _shown_height_m(0.05) == 0.05
+    assert _shown_height_m(3 * 0.1) == 0.3
+    assert _shown_height_m(1.23456) == 1.234
+    assert _shown_height_m(0.0005) == 0.0005
