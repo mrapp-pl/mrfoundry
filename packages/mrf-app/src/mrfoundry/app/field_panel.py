@@ -725,8 +725,8 @@ class FieldPanel(QDockWidget):
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(
                 "The fill profile does not resolve all the flat or nearly flat parts of the "
-                "casting, so an effective head computed from it can be too high by up to "
-                "{percent} %, and the choke too small."
+                "casting, so an effective head computed from it can be too high or too "
+                "low by up to {percent} %, and the choke too small or too large."
             ).format(percent=self.number(format_significant(100.0 * warning.value, 2)))
         if warning.quantity == RISER_VOLUME_QUANTITY:
             return self.tr(
