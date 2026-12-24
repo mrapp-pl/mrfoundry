@@ -22,11 +22,14 @@ points where one of the two has no cell. Then the grid
   Narrower gaps are not reported, because two bodies that touch on a curved face have such slits
   between their facets.
 
-Either is reported when it holds for more than :data:`GAP_AREA_SHARE` of the area where the bodies
-face each other, and of the voxel faces they share. The second condition leaves out the acute notch
-beside a riser that is sunk into the casting; one that is sunk by about a voxel or less can still
-be reported, because the grid does not show the size of its contact. Bodies whose triangles are not
-consistently oriented are not checked; they have a warning of their own.
+The gap is reported when both together hold for more than :data:`GAP_AREA_SHARE` of the area where
+the bodies face each other, and of the voxel faces they share: as the larger of the two, and as the
+other one too if that alone exceeds the share. The second condition leaves out the acute notch
+beside a riser that is sunk into the casting; one that is sunk by less than about two voxels can
+still be reported, because the grid does not show the size of its contact.
+
+Bodies whose triangles are not consistently oriented are not checked; they have a warning of their
+own. A body that got no cells because it is too thin does not count as being in the gap.
 
 **Bodies without contact.** A chill or a sleeve that shares no voxel face with metal, also not
 through another chill or sleeve, does nothing. A riser or gating that is not connected to a casting
@@ -135,13 +138,14 @@ def check_contacts(
     spacing_m: tuple[float, float, float],
 ) -> tuple[list[PairGap], list[str]]:
     """The gaps between bodies, and the names of the bodies without contact with metal (module
-    docstring). A body with a gap that the grid opened is not listed again as one without contact.
+    docstring). A body is not listed again as one without contact if the grid opened its gap to
+    metal (chill, sleeve) or to a body that has contact.
 
     ``origin_m`` is the corner of the lattice cell (0, 0, 0).
     """
     gaps: list[PairGap] = []
     joined: list[tuple[int, int]] = []  # pairs that share voxel faces
-    listed: set[int] = set()
+    opened: list[tuple[int, int]] = []  # pairs with a gap that the grid opened
     lattice = np.array(origin_m), np.array(spacing_m)
     for i, j in itertools.combinations(range(len(parts)), 2):
         one, other = parts[i], parts[j]
@@ -153,8 +157,19 @@ def check_contacts(
         for gap in _pair_gaps(parts, i, j, shared_m2, lattice):
             gaps.append(gap)
             if gap.opened:
-                listed |= {i, j}
-    return gaps, [parts[k].name for k in _without_metal(parts, joined) if k not in listed]
+                opened.append((i, j))
+    alone = _without_metal(parts, joined)
+    explained = {
+        k
+        for pair in opened
+        for k, partner in (pair, pair[::-1])
+        if (
+            (partner not in alone and parts[partner].is_metal)
+            if parts[k].is_metal
+            else (partner not in alone or parts[partner].is_metal)
+        )
+    }
+    return gaps, [parts[k].name for k in alone if k not in explained]
 
 
 def _without_metal(parts: Sequence[BodyPart], joined: Sequence[tuple[int, int]]) -> list[int]:
@@ -204,13 +219,19 @@ def _pair_gaps(
     facing_m2 = area_m2 * int(np.count_nonzero(counts))
     wide = distance_m > MIN_GAP_VOXELS * (np.abs(normals) @ spacing)
     names = (parts[i].name, parts[j].name)
-    gaps = []
-    for opened, where in ((True, counts & mold), (False, counts & ~mold & wide)):
-        gap_area_m2 = area_m2 * int(np.count_nonzero(where))
-        if gap_area_m2 > GAP_AREA_SHARE * max(facing_m2, shared_m2):
-            gap_m = float(np.median(distance_m[where]))
-            gaps.append(PairGap(names, gap_m, gap_area_m2, facing_m2, opened))
-    return gaps
+    kinds: list[tuple[float, bool, NDArray[np.bool_]]] = [
+        (area_m2 * int(np.count_nonzero(where)), opened, where)
+        for opened, where in ((True, counts & mold), (False, counts & ~mold & wide))
+    ]
+    limit_m2 = GAP_AREA_SHARE * max(facing_m2, shared_m2)
+    if sum(gap_area_m2 for gap_area_m2, _, _ in kinds) <= limit_m2:
+        return []
+    largest_m2 = max(gap_area_m2 for gap_area_m2, _, _ in kinds)
+    return [
+        PairGap(names, float(np.median(distance_m[where])), gap_area_m2, facing_m2, opened)
+        for gap_area_m2, opened, where in kinds
+        if gap_area_m2 > limit_m2 or gap_area_m2 == largest_m2
+    ]
 
 
 def _across(
