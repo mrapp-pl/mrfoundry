@@ -747,8 +747,20 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich jest za duże. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel spacing or the thinnest wall thickness.</source>
-        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
+        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne.</translation>
+    </message>
+    <message>
+        <source>Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Give a voxel spacing of at most {spacing} mm or the thinnest wall thickness.</source>
+        <translation>Podaj rozmiar woksela najwyżej {spacing} mm albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the thinnest wall thickness.</source>
+        <translation>Podaj rozmiar woksela najwyżej {spacing} mm (może być potrzebne dalsze zagęszczenie siatki) albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -843,8 +855,8 @@
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
-        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona lub zaniżona nawet o {percent} %, a przekrój zwężki odpowiednio za mały lub za duży.</translation>
     </message>
     <message>
         <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
