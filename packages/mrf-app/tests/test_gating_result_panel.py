@@ -422,10 +422,10 @@ _ENTERED_AREAS = {
 @pytest.mark.parametrize(
     ("language", "area_m2", "total", "choke", "side", "effect"),
     [
-        ("en", 1.0e-4, "2", "5.23024", "narrower", "more"),
-        ("en", 9.0e-4, "18", "5.23024", "wider", "less"),
-        ("pl", 1.0e-4, "2", "5,23024", "mniejszy", "dłużej"),
-        ("pl", 9.0e-4, "18", "5,23024", "większy", "krócej"),
+        ("en", 1.0e-4, "2", "4.79359", "narrower", "more"),
+        ("en", 9.0e-4, "18", "4.79359", "wider", "less"),
+        ("pl", 1.0e-4, "2", "4,79359", "mniejszy", "dłużej"),
+        ("pl", 9.0e-4, "18", "4,79359", "większy", "krócej"),
     ],
 )
 def test_entered_ingates_too_small_or_too_large_are_told_apart(
@@ -437,10 +437,16 @@ def test_entered_ingates_too_small_or_too_large_are_told_apart(
     side: str,
     effect: str,
 ) -> None:
-    """The choke is at the ingates, so that areas above it change it too."""
+    """The choke is at the ingates, so that areas above it change it too.
+
+    Without risers 21 kg are poured instead of 25 kg, and the choke is sqrt(21 / 25) of that with
+    them, 5.23024 cm2.
+    """
     ingates = (IngateInput(_LEFT, area_m2), IngateInput(_RIGHT, area_m2))
     shown.set_language(language)
-    shown.panel.set_result(_result(gating_ratio=_INGATE_CHOKE, ingates=ingates))
+    shown.panel.set_result(
+        _result(gating_ratio=_INGATE_CHOKE, ingates=ingates, riser_volumes_m3=())
+    )
     sentence = _ENTERED_AREAS[language].format(total=total, choke=choke, side=side, effect=effect)
     assert f"• {sentence}" in _warning_lines(shown.panel)
     assert sentence in shown.panel.summary_label.text()
@@ -533,7 +539,7 @@ def test_entered_ingates_make_the_pour_longer_next_to_one_at_the_top_of_a_full_c
         result = _result(metal_level_m=0.1, ingates=ingates, riser_volumes_m3=risers)
         panel.set_result(result)
         (line,) = [line for line in _warning_lines(panel) if "With the entered areas" in line]
-        # The metal level at the top of the casting does not cover a riser on it.
+        # Whether the metal level reaches the tops of the risers is not checked.
         assert line.endswith(_LESS_FLOW["en"] if risers else longer)
 
 
@@ -656,13 +662,13 @@ def test_entered_ingates_below_a_choke_at_the_sprue_name_the_choke(
     panel: GatingResultPanel,
 ) -> None:
     """The range is then open above, and its lower end is the choke."""
-    result = _result(ingates=_SMALL_INGATES)
+    result = _result(ingates=_SMALL_INGATES, riser_volumes_m3=())
     (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
     assert warning.valid_range is not None
     assert warning.valid_range.max == float("inf")
     panel.set_result(result)
     sentence = _ENTERED_AREAS["en"].format(
-        total="2", choke="5.23024", side="narrower", effect="more"
+        total="2", choke="4.79359", side="narrower", effect="more"
     )
     assert f"• {sentence}" in _warning_lines(panel)
 
