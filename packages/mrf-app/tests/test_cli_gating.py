@@ -256,6 +256,7 @@ def test_an_ingate_above_the_metal_is_left_out_of_every_output(
         assert left_out[key] == {"value": None, "unit": unit}
         assert kept[key]["value"] > 0.0
     assert left_out["exceeds_limit"] is None
+    assert (left_out["left_out"], kept["left_out"]) == (True, False)
     assert "<strong>left out</strong>" in page.read_text("utf-8")
 
 

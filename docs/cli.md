@@ -1159,8 +1159,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   with list entries counted from 1: `riser_volumes_m3[2]` is the second riser volume and
   `ingates[1].area_m2` the area of the first ingate.
 - `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
-  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist: the `area`, `flow` and `velocity` of an ingate that is left
-  out, for example. It also has the
+  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. `left_out` of an ingate is `true` when it is left out, and its
+  `area`, `flow` and `velocity` are then `null`. It also has the
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only

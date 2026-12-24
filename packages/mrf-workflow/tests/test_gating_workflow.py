@@ -848,6 +848,9 @@ def test_a_dry_ingate_is_shown_without_a_pour_time() -> None:
     result = _with_dry_ingates((None, False), (None, True), pour_time=pour_time)
     assert result.value.sizing is None
     assert [placement.left_out for placement in result.value.ingates] == [False, True]
+    # No flow is calculated, so the warning must not say that it was divided.
+    message = _warning(result, INGATE_ABOVE_METAL_QUANTITY).message
+    assert "a calculated flow is divided among the ingates below the metal level" in message
 
 
 def test_a_result_stored_without_the_left_out_ingates_still_reads() -> None:

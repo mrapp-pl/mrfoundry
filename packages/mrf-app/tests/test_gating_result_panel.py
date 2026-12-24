@@ -429,6 +429,47 @@ def test_entered_ingates_too_small_or_too_large_are_told_apart(
     assert sentence in shown.panel.summary_label.text()
 
 
+_OPEN_ENTERED_AREAS = {
+    "en": _ENTERED_AREAS["en"].replace(
+        "the entered ingate areas", "the entered areas of the ingates below the metal level"
+    ),
+    "pl": _ENTERED_AREAS["pl"].replace(
+        "doprowadzających,", "doprowadzających leżących poniżej poziomu metalu,"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "area_m2", "total", "side", "effect"),
+    [
+        ("en", 2.0e-4, "4", "narrower", "more"),
+        ("en", 9.0e-4, "18", "wider", "less"),
+        ("pl", 2.0e-4, "4", "mniejszy", "dłużej"),
+        ("pl", 9.0e-4, "18", "większy", "krócej"),
+    ],
+)
+def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
+    shown: _Window, language: str, area_m2: float, total: str, side: str, effect: str
+) -> None:
+    """Two open ingates of ``area_m2``; the 6 cm2 of the one above the metal do not count."""
+    above = IngateInput((0.1, 0.05, 0.09), 6.0e-4)
+    ingates = (IngateInput(_LEFT, area_m2), above, IngateInput(_RIGHT, area_m2))
+    result = _result(metal_level_m=0.08, gating_ratio=_INGATE_CHOKE, ingates=ingates)
+    (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
+    assert warning.valid_range is not None
+    choke = f"{warning.valid_range.min * 1e4:.6g}"
+    shown.set_language(language)
+    shown.panel.set_result(result)
+    sentence = _OPEN_ENTERED_AREAS[language].format(
+        total=total,
+        choke=choke.replace(".", ",") if language == "pl" else choke,
+        side=side,
+        effect=effect,
+    )
+    assert f"• {sentence}" in _warning_lines(shown.panel)
+    assert sentence in shown.panel.summary_label.text()
+
+
 def test_entered_ingates_below_a_choke_at_the_sprue_name_the_choke(
     panel: GatingResultPanel,
 ) -> None:
