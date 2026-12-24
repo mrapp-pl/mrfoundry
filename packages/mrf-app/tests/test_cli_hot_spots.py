@@ -10,9 +10,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.app import cli
@@ -20,6 +23,7 @@ from mrfoundry.app.cli_hot_spots import (
     _neck_comparison_line,
     _print_convergence,
     _print_convergence_cost,
+    _print_route_comparison,
     _spacing,
     _uncertainty,
     run_hot_spots,
@@ -550,6 +554,78 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     assert not any(line.startswith("convergence") for line in out)
     assert "Heuvers criterion" in captured.err  # the warning of the route goes to stderr
     assert captured.out.replace(str(dumbbell), "").isascii()  # the folder can have any name
+
+
+def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["hot-spots", str(dumbbell), "--convergence", "--riser-zone", "1"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    # the values of the example in docs/cli.md
+    assert captured.out.splitlines()[-4:] == [
+        "unfed zones: none",
+        "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
+        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
+        "route result: converged: every zone is fed on both grids or on none, and no largest "
+        "deficit changes by more than its limit",
+    ]
+
+
+def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    risers = ["--riser-zone", "1", "--riser-zone", "2"]
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence", *risers]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "route result: no zone without a riser, so there is no route to compare"
+    )
+
+
+def test_a_route_that_depends_on_the_grid_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The plate of issue #2491: at h the route of zone 4 takes the way past the largest block.
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.13, 0.13, 0.0084)),
+        ((0.0, 0.0, 0.0), (0.053, 0.053, 0.053)),
+        ((0.0, 0.098, 0.0), (0.032, 0.13, 0.032)),
+        ((0.096, 0.0, 0.0), (0.13, 0.034, 0.034)),
+        ((0.101, 0.101, 0.0), (0.13, 0.13, 0.029)),
+    ]
+    mesh = boxes_union_mesh(boxes)
+    mesh.vertices = Rotation.random(random_state=np.random.default_rng(13)).apply(mesh.vertices)
+    stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
+    mesh.export(stl, file_type="stl")
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4.5"]) == cli.EXIT_OK
+    capsys.readouterr()
+    args = ["hot-spots", str(project), "--convergence", "--riser-zone", "3"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    out = captured.out.splitlines()
+    assert any(line.startswith("result: converged") for line in out)
+    assert any("route 4 -> 1 -> 3 at h, 4 -> 3 at h/2 (zone numbers at h)" in line for line in out)
+    assert out[-1] == "route result: not converged: the feeding depends on the grid (zones: 4)"
+    last = _warning_lines(captured.err)[-1]
+    assert "zone 4: largest deficit " in last
+    assert _warning_total(captured.out) == len(_warning_lines(captured.err))
+
+
+def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixture[str]) -> None:
+    result = FeedingRouteComparison(
+        riser_zones=(3,), fine=None, routes=(), unmatched_zones=(), not_compared="reason"
+    )
+    _print_route_comparison(result, sys.stdout)
+    assert capsys.readouterr().out == "route result: not compared: reason\n"
+    result = dataclasses.replace(
+        result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
+    )
+    _print_route_comparison(result, sys.stdout)
+    assert capsys.readouterr().out.splitlines() == [
+        "unmatched route: zone 2 at h has no counterpart at h/2",
+        "unmatched route: zone 5 at h/2 has no counterpart at h",
+        "route result: not fully checked: see the lines above",
+    ]
 
 
 def test_both_riser_zones_leave_no_route(

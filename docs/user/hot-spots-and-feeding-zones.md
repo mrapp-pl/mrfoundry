@@ -45,6 +45,18 @@ here means *thickest place in the geometric sense*. Whatever you decide from it,
 label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
 carries it already (see below).
 
+**Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
+no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
+Look for such junctions yourself, or check them with a solidification simulation (neither the app
+nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
+grid can miss it; a finer voxel spacing finds it more reliably.
+
+**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
+of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
+a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
+the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
+by hand instead, and do not count the area where the wall joins it as cooling surface.
+
 ## How to read the table
 
 For each zone the step gives:
@@ -183,6 +195,19 @@ the hot spot threshold; it may be a separate hot spot that the grid does not res
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
 
+**The zones share metal in an arbitrary way.** Metal without a hot spot of its own, such as a wall
+that joins several bosses or a bar between two blocks, can go as a whole to one zone. When it is
+joined to several zones equally well, the choice is arbitrary, and equal bosses can get very
+different zones. Equally well means that the radii of the narrowest places on the way differ by no
+more than half a voxel diagonal. A zone with more than 10 % of such volume warns: "N % of the volume
+of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is
+joined best. Equal parts of the casting can get different zones, so do not rely on the volume and
+the modulus of these zones. A finer voxel spacing may not change that."
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones. Their volume and modulus
+depend on the choice too, although only the zone that got the metal warns. For a riser, calculate
+the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
+equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+
 **The voxel volume does not match the model.** This warning is for models whose volume is counted in
 whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the
 model on any grid. If the voxel volume of all zones together differs from the volume enclosed by the
@@ -263,9 +288,10 @@ to each neck radius how much smaller or larger the true one can be, and says so 
 tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
 a voxel diagonal, and a finer grid lowers this limit.
 
-The check does not compare the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
+This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
-the check finds no difference.
+the check finds no difference. `mrf hot-spots` can
+[compare the routes](#compare-the-routes-at-h-and-h2) as well.
 
 When the distances were not measured to the surface (see [the shape
 factor](#the-shape-factor-k-is-a-number-for-comparison-only)), no such limit is known. The change of
@@ -300,10 +326,37 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   be a little thicker, and a very short neck a little thinner, than reported. N lies between half
   a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
   the table. When two routes have necks of nearly the same radius, the grid can also change which
-  one is chosen, and N does not cover that; compare the routes on a finer grid to find out. The
+  one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
+  routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
   sentence is left out when the distances were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
+
+### Compare the routes at h and h/2
+
+`mrf hot-spots` with both `--convergence` and `--riser-zone` finds the routes on the grid at `h / 2`
+as well and compares them zone by zone. The app does not do this yet. A warning is given when
+
+- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own.
+- **the largest deficit of a zone changes by more than the grid error allows.** This can happen when
+  two ways to a riser are nearly equally wide: a small change then turns the route to the other way,
+  which can pass a much larger hot spot. The warning names both routes and both deficits. In it,
+  `past hot spot N` means that the larger deficit comes from the hot spot of zone N on the way, so a
+  riser on zone N can be an alternative. Plan for at least the larger deficit, or check on a finer grid.
+
+A finer grid does not always settle it. At a joint of plates, where several zones meet, a finer grid
+can still change the route. Then plan for at least the larger deficit.
+
+When the route goes through the same zones on both grids, the change may be as large as the errors
+of both grids together. When it goes through other zones, the larger deficit must not exceed the
+smaller one by more than the grid error of the smaller one allows. The `route limit:` line gives the
+limit in both cases. Within it, another route is shown, but it is no warning: where several zones
+meet around a point, the position of the grid decides which of them touch.
+
+When a riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. Any
+other zone that exists on one grid only is listed, and the result is then `not fully checked`. When
+the distances were not measured to the surface, only the first point is checked, and a warning says
+so too. An agreement does not show that there is no second way of nearly the same width.
 
 ## In the desktop app
 
@@ -403,16 +456,19 @@ result, and a new analysis or new zones drop them.
   zone carries a riser, it says "Every zone carries a riser, so there is no route to check." and
   shows no table.
 
-The route table has one row for each zone without a riser, with these columns (Polish headers
-in parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
+The route table has one row for each zone without a riser, with these columns (Polish headers in
+parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
 (mm)" (Najwęższe przewężenie (mm)), "Largest deficit (mm)" (Największy niedobór (mm)) and
 "Inversion (mm)" (Odwrócenie (mm)). The header tooltips explain them: the riser zone is the one
 the route ends at, empty for an unfed zone; the route is the zones from this zone to the riser
 zone, written "2 → 1"; the narrowest neck is the radius of the narrowest neck on the route; the
-largest deficit is how much thinner the worst neck of the route is than the thickest hot spot
-it has to feed, the padding it would need; the inversion is how much thicker a zone farther
-from the riser is than a zone nearer to it, empty when the hot spots grow toward the riser. An
-unfed zone shows an em dash in the last five columns.
+largest deficit is how much thinner the worst neck of the route is than the thickest hot spot it
+has to feed, the padding it would need; the inversion is how much thicker a zone farther from
+the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
+is too small for the grid to tell: at most half a voxel diagonal, or at most the hot spot
+threshold (never more than a whole diagonal) when the distances were not measured to the
+surface. The grid cannot tell then which zone is thicker. The warnings of `mrf hot-spots` name
+that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were

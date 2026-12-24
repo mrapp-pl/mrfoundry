@@ -29,6 +29,7 @@ from mrfoundry.mesh.generate import (
     locate_grid_quality,
 )
 from mrfoundry.mesh.material_domain import (
+    CutFace,
     DomainBody,
     GeneratedMaterialDomain,
     MaterialCategory,
@@ -70,6 +71,7 @@ __all__ = [
     "Alignment",
     "CellLimitError",
     "CutCellFractions",
+    "CutFace",
     "DomainBody",
     "EstimatePass",
     "FaceDirection",

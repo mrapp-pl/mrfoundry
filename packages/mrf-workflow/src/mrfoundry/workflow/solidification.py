@@ -59,6 +59,15 @@ different ones are an error. What the open surface gives off has no default: ``o
 condition for it, :class:`~mrfoundry.solid.Adiabatic` or a
 :class:`~mrfoundry.solid.Convection` with its source. Covers and radiation are not modeled, and
 the result says so.
+
+Half a casting
+--------------
+
+A casting with a plane of symmetry can be given cut there. The sand thickness on that side is then
+0 and the condition of the side a :class:`~mrfoundry.solid.SymmetryPlane`; one without the other is
+an error or, for a plane with mold before it, a warning. Every metal body that reaches the plane
+must end there with a flat face (:mod:`mrfoundry.mesh.material_domain`, "Cut faces"). Volumes,
+areas and heat in the result are those of the part that was given.
 """
 
 from __future__ import annotations
@@ -68,7 +77,7 @@ import math
 import os
 import statistics
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -140,6 +149,7 @@ __all__ = [
     "STAGE_SOLIDIFICATION",
     "SYMMETRY_PLANE_QUANTITY",
     "TRIAL_STEPS",
+    "UNCUT_CASTING_QUANTITY",
     "WORKFLOW_NAME",
     "WORKFLOW_VERSION",
     "BodyRole",
@@ -202,6 +212,13 @@ copy in the result (8 bytes). The times are one more curve."""
 _UP_ATOL: Final = 1e-6
 """Difference per component of two unit vectors that counts as rounding. A numerical tolerance."""
 
+_SIDES: Final = (
+    (Side.X_MIN, Side.X_MAX),
+    (Side.Y_MIN, Side.Y_MAX),
+    (Side.Z_MIN, Side.Z_MAX),
+)
+"""The sides of the box in the order of the sand thickness."""
+
 TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
@@ -210,8 +227,11 @@ PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
 
 SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
-"""Quantity of the warning that a side of the mold box is a symmetry plane, which cannot cut the
+"""Quantity of the warning that a symmetry plane has mold before it, so it does not cut the
 casting."""
+
+UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
+"""Quantity of the warning that a side has no sand, but the casting does not reach it."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -285,7 +305,8 @@ class SolidificationInputs:
         pour_temperature_k: temperature of all metal at time zero.
         mold_temperature_k: temperature of sand, cores, chills and sleeves at time zero.
         sand_thickness_m: sand around all metal: one value, or a pair (minimum side, maximum
-            side) for each axis.
+            side) for each axis. 0 on a side means that the casting is cut there at a plane of
+            symmetry; ``outer`` must then hold a ``SymmetryPlane`` for it.
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
@@ -294,7 +315,7 @@ class SolidificationInputs:
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
             the open tops, which have no default. The mold beside the shaft above an open top
             gives off no heat to it, unless ``Side.OUTSIDE`` has a condition. A ``SymmetryPlane``
-            there lies in the mold and cannot cut the casting; the run warns.
+            cuts the casting where the sand thickness is 0. With mold before it the run warns.
         open_casting_top: whether the top of the casting is open to the air.
         up: the direction that is up, for the open tops; from the mold orientation of the
             project when left out. Without an open top it is not used and not checked.
@@ -663,6 +684,7 @@ def prepare_solidification(
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -920,7 +942,8 @@ class _Given:
         assert mold is not None
         assert materials is not None
         origin = "caller"
-        warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer))
+        cut = _cut_sides(inputs.sand_thickness_m, inputs.outer)
+        warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer, cut))
         if inputs.materials is None and resolver is not None:
             profile = resolver.profile
             origin = "public" if profile is None else "profile"
@@ -1242,10 +1265,38 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
     return tuple(regions)
 
 
-def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]:
-    """The domain has mold between the metal and every side of the box (#2482)."""
+def _cut_sides(sand_thickness_m: ArrayLike, outer: OuterConditions | None) -> frozenset[Side]:
+    """The sides without sand, where the casting is cut; each must be a plane of symmetry."""
+    thickness = np.asarray(sand_thickness_m, dtype=object)
+    if thickness.shape != (len(_SIDES), 2):
+        return frozenset()  # one value for all sides, or an error the domain reports
     conditions = {} if outer is None else outer.sides
-    sides = [side.value for side, given in conditions.items() if isinstance(given, SymmetryPlane)]
+    cut = {
+        side
+        for pair, values in zip(_SIDES, thickness, strict=True)
+        for side, value in zip(pair, values, strict=True)
+        if value == 0
+    }
+    for side in sorted(cut):
+        if not isinstance(conditions.get(side), SymmetryPlane):
+            raise ValueError(
+                f"the sand thickness on {side.value} is 0, so the casting is cut there and the "
+                "side must be a plane of symmetry: give outer.sides a SymmetryPlane for it, or "
+                "give that side sand"
+            )
+    return frozenset(cut)
+
+
+def _symmetry_warnings(
+    outer: OuterConditions | None, cut: Collection[Side]
+) -> tuple[RuleWarning, ...]:
+    """A symmetry plane with mold between it and the metal does not cut the casting (#2482)."""
+    conditions = {} if outer is None else outer.sides
+    sides = [
+        side.value
+        for side, given in conditions.items()
+        if isinstance(given, SymmetryPlane) and side not in cut
+    ]
     if not sides:
         return ()
     return (
@@ -1254,11 +1305,39 @@ def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]
             quantity=SYMMETRY_PLANE_QUANTITY,
             message=(
                 f"the symmetry plane on {', '.join(sides)} lies in the mold, not in the metal: "
-                "there is always mold between the metal and the sides of the mold box. If the "
-                "model is a casting cut in half there, the cut face gives off heat to that mold "
-                "and the calculated times can be much too short; model the whole casting. The "
-                "plane is right only where the mold holds the mirror image of the casting on the "
-                "other side of it"
+                "the sand thickness there is above 0. If the model is a casting cut in half "
+                "there, the cut face gives off heat to that mold and the calculated times can be "
+                "much too short; give the side a sand thickness of 0. The plane is right only "
+                "where the mold holds the mirror image of the casting on the other side of it"
+            ),
+        ),
+    )
+
+
+def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
+    """Another metal body reaches a side without sand, and the casting ends before it (#2482)."""
+    cut = {(face.name, face.axis, face.at_maximum) for face in domain.cut_faces}
+    sides = [
+        (pair[at_maximum], [name for name, *where in sorted(cut) if where == [axis, at_maximum]])
+        for axis, pair in enumerate(_SIDES)
+        for at_maximum in (False, True)
+        if domain.sand_cells[axis][at_maximum] == 0
+        and (CASTING_BODY_NAME, axis, at_maximum) not in cut
+    ]
+    if not sides:
+        return ()
+    found = "; ".join(f"{side.value}: {', '.join(names)}" for side, names in sides)
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=UNCUT_CASTING_QUANTITY,
+            message=(
+                "the casting does not reach a side with a sand thickness of 0, only other metal "
+                f"does ({found}), so the casting is not cut at that plane of symmetry. "
+                "If the casting is cut in half at that plane, cut these bodies there too: the cut "
+                "face of the casting now gives off heat to the mold, and the calculated times can "
+                "be much too short. The run is right only if the plane passes beside the casting "
+                "and cuts these bodies alone"
             ),
         ),
     )
