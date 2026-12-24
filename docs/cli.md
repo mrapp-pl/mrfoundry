@@ -472,8 +472,8 @@ reason. The words are fixed identifiers, not translated:
   program cannot do the step in a project yet) or `not_tracked` (the project file does not store
   the step, so its state is unknown). Step 7 is always `not_available_yet`: `mrf size-riser`
   calculates a riser from the numbers you enter, but the program does not size the risers of a
-  project yet. Steps 5, 8, 9 and 11 are always `not_tracked`: the desktop app and `mrf gating`
-  calculate a gating system and its yield, but the project file stores neither.
+  project yet. Steps 5, 8, 9 and 11 are always `not_tracked`: the program can make a mesh, a
+  gating calculation with its yield, and a report, but the project file stores none of them.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are

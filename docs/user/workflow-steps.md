@@ -134,7 +134,8 @@ right when the code around them moves.
    in `app/cli_gating.py::add_gating_parser`, the input file read by
    `app/gating_input_file.py::read_gating_input_file` and the printed values from
    `app/gating_rows.py::gating_rows`. The app window calls it in
-   `app/main_window_gating.py::calculate`, with the inputs of the panel
+   `app/main_window_gating.py::_run`, a background job that
+   `app/main_window_gating.py::calculate` starts, with the inputs of the panel
    `app/gating_input_panel.py::GatingInputPanel` and the result in
    `app/gating_result_panel.py::GatingResultPanel`; not stored:
    `app/gating_result_panel.py::GatingResultPanel.stored_text`.
@@ -143,7 +144,7 @@ right when the code around them moves.
    from the given density, riser volumes and gating mass; only
    `packages/mrf-workflow/src/mrfoundry/workflow/gating.py::calculate_gating` calls it, so
    the yield of `mrf gating` (`app/cli_gating.py::run_gating`) and that of the app window
-   (`app/main_window_gating.py::calculate`) come from there.
+   (`app/main_window_gating.py::_run`) come from there.
 10. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
     `app/main_window_step.py::export_step`; validity check and read-back check
     `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli_step.py::_export_step`.
