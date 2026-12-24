@@ -205,7 +205,7 @@ def placement_warnings(probes: Sequence[Probe]) -> list[RuleWarning]:
                     "lie in, or on a voxel face the mean of the voxels of their material there. In "
                     "the sand beside the metal this can be hundreds of kelvin too low. Do not "
                     "compare these curves with measurements; use voxels smaller than the distance "
-                    "to the other material"
+                    "to the other material or the open surface"
                 ),
             )
         )

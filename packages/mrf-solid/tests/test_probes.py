@@ -205,6 +205,10 @@ def test_the_warnings_name_every_point_with_its_material() -> None:
     listed = ": 'p' in fictitious_alloy; 'r' in fictitious_sand; 's' in fictitious_sand. "
     assert listed in near.message
     assert "In the sand beside the metal this can be hundreds of kelvin too low" in near.message
+    # The test below checks that this advice is enough.
+    assert "use voxels smaller than the distance to the other material or the open" in near.message
+    assert "Do not compare these curves with measurements" in near.message
+    assert "at least one voxel from the contact" in on_contact.message
 
 
 def test_the_advice_of_the_warnings_is_enough_beside_an_edge_and_a_corner() -> None:
