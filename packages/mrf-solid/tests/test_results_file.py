@@ -1299,8 +1299,9 @@ def test_a_file_that_is_not_hdf5_is_refused(tmp_path: Path, content: bytes) -> N
         load_solidification_result(path)
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX named pipes only")
 def test_a_named_pipe_is_refused_without_waiting(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("POSIX named pipes only")
     path = tmp_path / "results.h5"
     os.mkfifo(path)
     # In a process of its own, because the failure would be to wait forever.
@@ -1665,3 +1666,31 @@ def test_a_name_as_long_as_the_file_system_allows(tmp_path: Path) -> None:
     path = tmp_path / ("é" * 126 + ".h5")  # 255 bytes in UTF-8
     save_solidification_result(result(), path)
     assert load_solidification_result(path).remelted_cells == 1
+
+
+# --- without h5py ---------------------------------------------------------------------------
+
+
+def test_only_saving_and_loading_need_h5py(tmp_path: Path) -> None:
+    path = tmp_path / "results.h5"
+    script = """
+        import sys
+        sys.modules["h5py"] = None  # makes every import of it fail
+        import mrfoundry.solid
+        import mrfoundry.workflow
+        path = sys.argv[2]
+        for call in (
+            lambda: mrfoundry.solid.save_solidification_result(None, path),
+            lambda: mrfoundry.solid.load_solidification_result(path),
+        ):
+            try:
+                call()
+            except ImportError as error:
+                print(error.name, error)
+    """
+    done = in_a_new_process(script, path)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert len(lines) == 2
+    assert all(line.startswith("h5py ") and "extra 'results'" in line for line in lines)
+    assert not path.exists()

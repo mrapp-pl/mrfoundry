@@ -2,7 +2,8 @@
 
 :func:`save_solidification_result` writes a :class:`~mrfoundry.solid.SolidificationResult` to an
 HDF5 file and :func:`load_solidification_result` reads it back without any loss.
-``docs/solidification-results-format.md`` describes the layout.
+``docs/solidification-results-format.md`` describes the layout. Both need h5py, which comes with
+the extra ``results`` of ``mrf-solid``; this module can be imported without it.
 
 Storage
 -------
@@ -37,7 +38,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
 
-import h5py
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import (
@@ -68,6 +68,14 @@ from mrfoundry.solid.result import (
     ThermocoupleRecord,
     TimeStepRecord,
 )
+
+try:
+    import h5py
+except ImportError as _error:  # not installed, or one of its libraries does not load
+    h5py = None
+    _H5PY_ERROR: ImportError | None = _error
+else:
+    _H5PY_ERROR = None
 
 __all__ = [
     "DEFAULT_MAX_RESULTS_BYTES",
@@ -535,6 +543,15 @@ class _Array:
         return (len(self.parts), *shape) if self.stacked else shape
 
 
+def _require_h5py() -> None:
+    if h5py is None:
+        raise ImportError(
+            "saving and loading a solidification run needs h5py: install the extra 'results' of "
+            f"mrf-solid ({_H5PY_ERROR})",
+            name="h5py",
+        ) from _H5PY_ERROR
+
+
 def save_solidification_result(
     result: SolidificationResult,
     path: str | os.PathLike[str],
@@ -555,6 +572,7 @@ def save_solidification_result(
     replaced (:class:`PermissionError`).
 
     Raises:
+        ImportError: h5py is missing (module docstring). Nothing is written.
         ValueError: ``max_uncompressed_bytes`` is not positive, or ``result`` is not one the
             solver could have returned, or its provenance would not come back from strict JSON
             unchanged (NaN, tuples, keys that are not text). Nothing is written.
@@ -565,6 +583,7 @@ def save_solidification_result(
         OSError: the file cannot be written. ``filename`` is ``path``, never the temporary file,
             which is removed.
     """
+    _require_h5py()
     _check_limit(max_uncompressed_bytes)
     _check_result(result)
     arrays = _arrays_of(result)
@@ -843,6 +862,7 @@ def load_solidification_result(
     The arrays are read-only and in memory; the file is closed again.
 
     Raises:
+        ImportError: h5py is missing (module docstring).
         ValueError: ``max_uncompressed_bytes`` is not positive.
         FileNotFoundError: ``path`` does not exist.
         IsADirectoryError: ``path`` is a directory.
@@ -855,6 +875,7 @@ def load_solidification_result(
         UnsupportedResultsVersionError: the format version is unknown or, as the subclass
             :class:`NewerResultsVersionError`, newer than this version of mrFOUNDRY.
     """
+    _require_h5py()
     _check_limit(max_uncompressed_bytes)
     name = os.fspath(path)
     if os.path.isdir(name):
