@@ -111,7 +111,7 @@ whatever the threshold ``analysis.min_prominence_m`` is. That is the tolerance t
 #2524: with the threshold, twice as large by default, a measured one of 4.94 mm was dropped at
 3 mm spacing). The field of a bare grid has no such bound; there the tolerance is the threshold,
 which :func:`find_hot_spots` uses to tell two values of the field apart, but at most its default
-(:data:`~.hot_spots.DEFAULT_MIN_PROMINENCE_DIAGONALS`), so that a larger one hides nothing. A
+(:data:`~.hot_spots.DEFAULT_MIN_PROMINENCE_DIAGONALS`), so that a larger one does not widen it. A
 difference not larger than the tolerance is no inversion, but it is not hidden: the route records
 it (:attr:`FeedingRoute.undecided_inversion`), and the warning names it unless it reads 0.00 mm.
 A small inversion that the grid measures as 0 or the other way round is not seen. The tolerance
