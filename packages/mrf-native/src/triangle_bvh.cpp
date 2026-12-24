@@ -22,16 +22,14 @@
 #include "triangle_bvh.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cfloat>
 #include <cmath>
-#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <system_error>
-#include <thread>
 #include <utility>
+
+#include "parallel_blocks.hpp"
 
 #if defined(__FAST_MATH__) || defined(_M_FP_FAST)
 #error "triangle_bvh.cpp relies on IEEE 754 arithmetic; do not build it with fast-math"
@@ -260,24 +258,6 @@ void check_coordinates(const Vec3& position, const char* what, std::size_t row) 
     }
 }
 
-// Joins the threads when it goes out of scope, also when an exception passes through.
-struct ThreadGroup {
-    std::vector<std::thread> threads;
-
-    explicit ThreadGroup(std::size_t capacity) { threads.reserve(capacity); }
-    ThreadGroup(const ThreadGroup&) = delete;
-    ThreadGroup& operator=(const ThreadGroup&) = delete;
-    ~ThreadGroup() { join(); }
-
-    void join() noexcept {
-        for (std::thread& thread : threads) {
-            if (thread.joinable()) {
-                thread.join();
-            }
-        }
-    }
-};
-
 }  // namespace
 
 TriangleBvh::TriangleBvh(const std::vector<Vec3>& vertices,
@@ -459,54 +439,17 @@ void TriangleBvh::nearest_block(const PointView& points, std::size_t begin, std:
 
 void TriangleBvh::nearest(const PointView& points, std::int64_t threads, double* distance,
                           std::int32_t* triangle) const {
-    if (threads < 1 || threads > kMaxThreads) {
-        throw std::invalid_argument("threads must be from 1 to " + std::to_string(kMaxThreads) +
-                                    ", got " + std::to_string(threads));
-    }
+    const std::size_t most_workers = checked_threads(threads);
     for (std::size_t row = 0; row < points.count; ++row) {
         check_coordinates(points[row], "points_m", row);
     }
 
     const std::size_t blocks = (points.count + kBlockPoints - 1) / kBlockPoints;
-    const std::size_t workers = std::min(static_cast<std::size_t>(threads), blocks);
-    if (workers == 0) {
-        return;
-    }
-    std::atomic<std::size_t> next_block{0};
-    std::vector<std::exception_ptr> errors(workers);
-    // Exceptions must not leave a thread. nearest_block does not throw today; this keeps the
-    // contract if that changes.
-    const auto work = [&](std::size_t worker) noexcept {
-        try {
-            for (;;) {
-                const std::size_t block = next_block.fetch_add(1, std::memory_order_relaxed);
-                if (block >= blocks) {
-                    return;
-                }
-                const std::size_t begin = block * kBlockPoints;
-                nearest_block(points, begin, std::min(begin + kBlockPoints, points.count),
-                              distance, triangle);
-            }
-        } catch (...) {
-            errors[worker] = std::current_exception();
-            next_block.store(blocks, std::memory_order_relaxed);
-        }
-    };
-    ThreadGroup group(workers - 1);
-    try {
-        for (std::size_t worker = 1; worker < workers; ++worker) {
-            group.threads.emplace_back(work, worker);
-        }
-    } catch (const std::system_error&) {
-        // The system gives no more threads. The ones that run, and this one, do all the blocks.
-    }
-    work(0);
-    group.join();
-    for (const std::exception_ptr& error : errors) {
-        if (error) {
-            std::rethrow_exception(error);
-        }
-    }
+    for_each_block(blocks, most_workers, [&](std::size_t, std::size_t block) {
+        const std::size_t begin = block * kBlockPoints;
+        nearest_block(points, begin, std::min(begin + kBlockPoints, points.count), distance,
+                      triangle);
+    });
 }
 
 }  // namespace mrfoundry::native

@@ -21,9 +21,6 @@ using Vec3 = std::array<double, 3>;
 inline constexpr double kMaxCoordinate = 0x1p+240;
 inline constexpr double kMinMeshScale = 0x1p-240;
 
-// Upper limit of the `threads` argument: a guard against a mistyped count.
-inline constexpr std::int64_t kMaxThreads = 1024;
-
 // Read-only view of `count` points in a strided float64 array. Values are copied out with
 // memcpy, so the data does not have to be aligned.
 struct PointView {
@@ -85,8 +82,8 @@ public:
     // For every point, writes the distance to the nearest triangle and the id of that triangle:
     // the lowest id among the triangles with the smallest computed distance. The result does not
     // depend on `threads`. Throws std::invalid_argument for a point that is not finite or
-    // farther than kMaxCoordinate from the origin, or for `threads` outside 1..kMaxThreads;
-    // the output arrays then hold no result.
+    // farther than kMaxCoordinate from the origin, or for `threads` outside 1..kMaxThreads
+    // (parallel_blocks.hpp); the output arrays then hold no result.
     void nearest(const PointView& points, std::int64_t threads, double* distance,
                  std::int32_t* triangle) const;
 
