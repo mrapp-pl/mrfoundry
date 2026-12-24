@@ -3135,6 +3135,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
         <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
     </message>
+    <message>
+        <source>The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not belong to it, delete them in CAD and export the model again.</source>
+        <translation>Plik zawiera bryły ukryte w programie CAD; zostały wczytane jako część odlewu. Jeśli do niego nie należą, usuń je w programie CAD i wyeksportuj model ponownie.</translation>
+    </message>
 </context>
 <context>
     <name>OfferBox</name>

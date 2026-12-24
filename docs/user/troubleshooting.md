@@ -275,6 +275,16 @@ column):
 
   One file can give the last case together with one of the two before it; the panel then shows
   the text twice.
+- "The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not
+  belong to it, delete them in CAD and export the model again." (STEP) A STEP file also holds the
+  bodies that are switched off in CAD (an `INVISIBILITY` entity), for example an old version of the
+  part or a tool body. The app cannot know whether such a body is material, so it keeps it: the
+  volume and the modulus include it. The tooltip of the warnings and the command line give the number:
+  `<file> has bodies that are hidden in CAD (N found); ...`. Each copy in an assembly counts. Look
+  for the bodies in the 3D view. If they belong to the casting, there is nothing to do. A file can
+  mark the body itself although only one copy of the component is hidden (files written with the
+  OCCT library do so); N then counts all its copies. A body hidden in only one view of a drawing gives no warning
+  (`mrf-cad/src/mrfoundry/cad/step_hidden_bodies.py`, `hidden_body_count`).
 
 ## Opening and saving a project
 
@@ -671,6 +681,7 @@ available only when the project holds a STEP solid.
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
 | `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: <file> has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |
