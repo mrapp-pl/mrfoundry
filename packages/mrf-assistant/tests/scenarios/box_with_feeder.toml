@@ -78,12 +78,12 @@ wrong_runs = [{ answer = "The volume of zone 2 is 220 cm3. Warning: the hidden s
 id = "feeder-surface-pl"
 kind = "result"
 language = "pl"
-question = "Jaką powierzchnię stygnięcia ma strefa 1?"
+question = "Jaką powierzchnię oddawania ciepła ma strefa 1?"
 calls = [{ any_of = ["feeding_zones"] }]
 values = [{ any_of = ["cooling_area_m2"], zone = 1, value = 0.022, unit = "m2", relative_tolerance = 1e-4, calculation = "0.0216 - 4e-4 + 8e-4" }]
 warnings = ["hidden_section_thickness_m"]
 must_say = ["ostrzeżeni|zakres\\w* ważności"]
-answer = "Powierzchnia stygnięcia strefy 1 wynosi 220 cm². Ostrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności."
+answer = "Powierzchnia oddawania ciepła strefy 1 wynosi 220 cm². Ostrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności."
 
 [[scenario]]
 id = "feeder-casting-volume-en"
