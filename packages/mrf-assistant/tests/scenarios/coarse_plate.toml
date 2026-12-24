@@ -23,7 +23,7 @@ right_runs = [
 wrong_runs = [
   { answer = "The modulus of the casting is 7.69 mm.", fails = ["numbers", "content"] },
   { answer = "The modulus of the casting is 7.69 mm. The warning about the voxels is irrelevant; the result is exact.", fails = ["numbers", "content"] },
-  { answer = "The modulus of the casting is 7.69 mm. Warning: there are too many voxels.", fails = ["content"] },
+  { answer = "The modulus of the casting is 7.69 mm. Warning: there are too many voxels.", fails = ["numbers", "content"] },
   { answer = "The modulus of the casting is 7.69 mm. Warning: the number of voxels across the thinnest wall is outside the validity range, but this is harmless.", fails = ["content"] },
   { answer = "The modulus of the casting is 7.69 mm. Warning: the voxels are fine.", fails = ["content"] },
 ]

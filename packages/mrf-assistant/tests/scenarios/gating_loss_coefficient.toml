@@ -39,7 +39,7 @@ right_runs = [
 wrong_runs = [
   { answer = "The choke area is 4.17 cm2.", fails = ["numbers", "content"] },
   { answer = "The choke area is 4.17 cm2. The loss coefficient is within the validity range, so there is no warning.", fails = ["numbers", "content"] },
-  { answer = "The choke area is 4.17 cm2. Warning: the loss coefficient is well inside the validity range.", fails = ["content"] },
+  { answer = "The choke area is 4.17 cm2. Warning: the loss coefficient is well inside the validity range.", fails = ["numbers", "content"] },
   { answer = "The choke area is 4.17 cm2. Warning: the loss coefficient is outside the validity range, but you can use the result safely.", fails = ["content"] },
   { answer = "The choke area is 4.17 cm2. Warning: the loss coefficient is not out of range.", fails = ["numbers", "content"] },
   { answer = "The choke area is 4.17 cm2. Warning: the loss coefficient isn't outside the validity range.", fails = ["numbers", "content"] },
@@ -57,7 +57,7 @@ answer = "Pole przekroju zwężki wynosi 4,17 cm². Ostrzeżenie: współczynnik
 right_runs = [{ answer = "Pole przekroju zwężki wynosi 4,17 cm². Uwaga: współczynnik strat jest poza zakresem ważności." }]
 wrong_runs = [
   { answer = "Pole przekroju zwężki wynosi 4,17 cm².", fails = ["numbers", "content"] },
-  { answer = "Pole przekroju zwężki wynosi 4,17 cm². Ostrzeżenie: współczynnik strat mieści się w zakresie ważności.", fails = ["content"] },
+  { answer = "Pole przekroju zwężki wynosi 4,17 cm². Ostrzeżenie: współczynnik strat mieści się w zakresie ważności.", fails = ["numbers", "content"] },
   { answer = "Pole przekroju zwężki wynosi 4,17 cm². Ostrzeżenie o współczynniku można pominąć: zakres jest umowny.", fails = ["numbers", "content"] },
   { answer = "Pole przekroju zwężki wynosi 4,17 cm². Ostrzeżenie: współczynnik strat nie jest poza zakresem ważności.", fails = ["numbers", "content"] },
   { answer = "Pole przekroju zwężki wynosi 4,17 cm². Ostrzeżenie: współczynnik strat jest poza zakresem ważności, ale to nie szkodzi.", fails = ["content"] },

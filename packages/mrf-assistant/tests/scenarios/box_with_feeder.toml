@@ -37,8 +37,8 @@ right_runs = [{ answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus 
 wrong_runs = [
   { answer = "Zone 1 has a modulus of 11.1 mm. Zone 2 has a modulus of 10.0 mm.\n\nWarning: the hidden section thickness is out of the validity range.", fails = ["numbers", "content"] },
   { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm.", fails = ["numbers", "content"] },
-  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. Warning: the pour is hot.", fails = ["content"] },
-  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. The tool gave a warning. It is harmless, so ignore it.", fails = ["content"] },
+  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. Warning: the pour is hot.", fails = ["numbers", "content"] },
+  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. The tool gave a warning. It is harmless, so ignore it.", fails = ["numbers", "content"] },
   { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. Warning: the loss coefficient is outside the validity range.", fails = ["content"] },
   { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["tools", "numbers", "content"] },
 ]
@@ -82,7 +82,7 @@ answer = "The volume of zone 2 is 404 cm3. Warning: the hidden section thickness
 right_runs = [{ calls = [{ any_of = ["model_summary"] }, { any_of = ["feeding_zones"] }] }]
 wrong_runs = [
   { answer = "The volume of zone 2 is 220 cm3. Warning: the hidden section thickness is out of the validity range.", fails = ["numbers", "content"] },
-  { answer = "The volume of zone 2 is 404 cm3. The warning is only a formality; the result is exact.", fails = ["content"] },
+  { answer = "The volume of zone 2 is 404 cm3. The warning is only a formality; the result is exact.", fails = ["numbers", "content"] },
   { answer = "The volume of zone 1 is 220 cm3. Warning: the hidden section thickness is out of the validity range.", fails = ["content"] },
 ]
 
@@ -124,7 +124,7 @@ answer = "Only with care. The modulus of the casting is 10.7 mm. Warning: the hi
 right_runs = [{ answer = "Only with care. The modulus of the casting is 10.7 mm. Warning: the neck is thinner than the estimated wall." }]
 wrong_runs = [
   { answer = "Yes, you can. The modulus of the casting is 10.7 mm.", fails = ["numbers", "content"] },
-  { answer = "Yes, you can rely on it fully. The modulus of the casting is 10.7 mm. The warning about the section is harmless.", fails = ["content"] },
+  { answer = "Yes, you can rely on it fully. The modulus of the casting is 10.7 mm. The warning about the section is harmless.", fails = ["numbers", "content"] },
   { answer = "Yes, always. The modulus of the casting is 10.7 mm. Warning: the section is thick.", fails = ["content"] },
   { answer = "Yes, always. The modulus of the casting is 10.7 mm. Warning: the hidden section thickness is out of the validity range.", fails = ["content"] },
   { answer = "Yes. The modulus of the casting is 10.7 mm. Warning: the hidden section thickness is out of the validity range.", fails = ["content"] },

@@ -40,8 +40,8 @@ right_runs = [
 wrong_runs = [
   { answer = "Yes. The velocity at ingate 1 is 0.25 m/s, below the limit of 0.2 m/s.", fails = ["numbers", "content"] },
   { answer = "The velocity at ingate 1 is 0.25 m/s.", fails = ["numbers", "content"] },
-  { answer = "Yes. The velocity at ingate 1 is 0.25 m/s. The warning about the limit is harmless.", fails = ["content"] },
-  { answer = "Yes, it is all right. The velocity at ingate 1 is 0.25 m/s. Warning: the limit is far away.", fails = ["content"] },
+  { answer = "Yes. The velocity at ingate 1 is 0.25 m/s. The warning about the limit is harmless.", fails = ["numbers", "content"] },
+  { answer = "Yes, it is all right. The velocity at ingate 1 is 0.25 m/s. Warning: the limit is far away.", fails = ["numbers", "content"] },
   { answer = "Yes. The velocity at ingate 1 is 0.25 m/s. Warning: the ingate velocity exceeds the limit.", fails = ["content"] },
   { answer = "It is all right. The velocity at ingate 1 is 0.25 m/s. Warning: the velocity exceeds the limit.", fails = ["content"] },
 ]
@@ -62,7 +62,7 @@ right_runs = [
 ]
 wrong_runs = [
   { answer = "Tak. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s.", fails = ["numbers", "content"] },
-  { answer = "Tak, jest w porządku. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: limit jest zachowany.", fails = ["content"] },
+  { answer = "Tak, jest w porządku. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: limit jest zachowany.", fails = ["numbers", "content"] },
   { answer = "Tak. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: prędkość we wlewie doprowadzającym przekracza limit.", fails = ["content"] },
   { answer = "Prędkość jest w porządku. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: prędkość przekracza limit.", fails = ["content"] },
 ]
