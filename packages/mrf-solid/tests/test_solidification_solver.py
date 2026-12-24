@@ -1139,6 +1139,7 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
     assert "about 2.5 voxels" in warning.message
     assert "up to 22 %" in warning.message
+    assert "too long" in warning.message
     assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
     assert layer_warnings([METAL, SAND], 15.99) != []
     assert layer_warnings([METAL, SAND], 16.01) == []
@@ -1164,6 +1165,11 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     [warning] = layer_warnings([SAND, METAL, CHILL], 1.0, mold(), chill, contact)
     assert warning.value == pytest.approx(1.0)
     assert "fictitious_sand" in warning.message
+    # A thin layer in the chill itself: there the times are too short.
+    [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    assert warning.value == pytest.approx(3.0)
+    assert "too short by up to 34 %" in warning.message
+    assert "too long" not in warning.message
     # Metal without a mold has no such layer.
     assert layer_warnings([METAL, METAL], 1.0) == []
 
@@ -1180,7 +1186,7 @@ def test_every_thin_layer_has_a_measured_error() -> None:
 def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() -> None:
     def run(end_time_s: float) -> tuple[SolidificationResult, list[RuleWarning]]:
         result = small_run(
-            ids=[METAL, *[SAND] * 20],
+            ids=[METAL, METAL, *[SAND] * 20],
             settings=RunSettings(end_time_s=end_time_s, stop_when_solid=True),
         )
         return result, [w for w in result.warnings if w.quantity == "heated_mold_layer_voxels"]
@@ -1190,8 +1196,10 @@ def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() 
     assert last_s < 16.0
     assert warning.value == pytest.approx(math.sqrt(last_s))
     assert result.provenance["settings"]["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
-    # Nothing is solid yet, so there is no solidification time to warn about.
-    assert run(1e-3)[1] == []
+    # One cell is still liquid, so the last solidification time is not known.
+    result, warnings = run(0.9 * last_s)
+    assert np.count_nonzero(~np.isnan(result.solidification_time_s)) == 1
+    assert warnings == []
 
 
 def test_a_missing_interface_is_refused_only_where_metal_and_mold_touch() -> None:

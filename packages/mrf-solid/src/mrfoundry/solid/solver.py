@@ -192,7 +192,7 @@ def simulate_solidification(
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)
-    if run.solidus.reached.any():
+    if run.is_solid:
         last_solid_s = float(np.nanmax(run.solidus.time_s))
         pour_k = initial.pour_temperature_k
         warnings += heated_layer_warnings(grid, setup.problem, pour_k, last_solid_s)
