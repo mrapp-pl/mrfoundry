@@ -43,7 +43,8 @@ def declared_distributions(pyproject: Path, *, extras: bool = False) -> set[str]
         project = tomllib.load(handle)["project"]
     requirements = project.get("dependencies", [])
     if extras:
-        requirements = sum(project.get("optional-dependencies", {}).values(), [])
+        extra = project.get("optional-dependencies", {})
+        requirements = [requirement for listed in extra.values() for requirement in listed]
     names = set()
     for requirement in requirements:
         match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
