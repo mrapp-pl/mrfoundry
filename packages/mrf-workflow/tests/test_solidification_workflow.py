@@ -1131,7 +1131,7 @@ def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:
             CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_duration_s=1e-9)
         )
     settings = RunSettings(end_time_s=0.25, safety_factor=0.01)
-    with pytest.raises(RunRefusedError, match=r"step limit, times the safety factor 0\.01"):
+    with pytest.raises(RunRefusedError, match=r"times the safety factor 0\.01.*a larger safety"):
         run_solidification(CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_time_steps=2))
 
 

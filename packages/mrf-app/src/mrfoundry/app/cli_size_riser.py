@@ -128,7 +128,7 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
         required=True,
         help=(
             "end faces of the riser that give off heat (the side always does); the bottom of a "
-            "riser standing on the casting does not"
+            "riser with its whole base on the casting does not, the ring around a neck does"
         ),
     )
     parser.add_argument(

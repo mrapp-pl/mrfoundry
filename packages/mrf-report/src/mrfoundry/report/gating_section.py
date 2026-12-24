@@ -94,15 +94,17 @@ _LIMITS: Final = (
     "Their mass is in the poured mass; the volume profile, and so the effective head, covers the "
     "casting alone. Whether the metal level reaches the riser tops is not checked.",
     "With a metal level below the top of the casting the effective head is that of the part that "
-    "fills, but the poured mass is still that of the whole casting. The choke, the flow and the "
-    "velocities are then larger than those that fill that part in the pour time.",
+    "fills, but the poured mass is still that of the whole casting. At the calculated "
+    "effective head the choke, the flow and the velocities are then larger than those that fill "
+    "that part in the pour time.",
     "The effective head and the choke use the reference gate level alone, also when the ingates "
     "lie at another level or at several levels. A warning says so.",
     "An ingate at the metal level or above it is left out: it gets no flow and no velocity, and "
     "the flow is divided among the other ingates, by their areas or by the engineer's fractions "
     "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
     "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
-    "ingate area.",
+    "ingate area. Another warning says when the ingates that remain are together narrower than the "
+    "calculated choke.",
     "Entered ingate areas are compared with the surface of the casting only as a whole: a warning "
     "says when they are together larger than it. An area that is wrong but still fits on the "
     "casting is not found, and areas from the gating ratio are not compared with the surface.",
@@ -198,7 +200,11 @@ def render_gating_section(
     else:
         parts.extend(
             [
-                _sizing_table(sizing, areas_entered=_areas_entered(inputs)),
+                _sizing_table(
+                    sizing,
+                    # Without an ingate below the metal level the entered areas have no effect.
+                    areas_entered=_areas_entered(inputs) and sizing.velocities is not None,
+                ),
                 "<h3>Ingate areas and velocities</h3>",
                 _velocities_table(inputs, calculation, sizing),
                 "<h3>Filters</h3>",
