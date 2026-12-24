@@ -29,6 +29,11 @@ What is here today:
   one temperature (`melting_temperature_k`).
 - `mrfoundry.solid.solid_fraction`: conversion of a solid fraction between the volume and the
   mass basis.
+- `mrfoundry.solid.native_step`: the time step in C++20 (`mrf-native`), chosen with
+  `update_step=NativeUpdateStep` or, for four threads,
+  `update_step=functools.partial(NativeUpdateStep, threads=4)`. The enthalpies and temperatures
+  have the same bits as those of the NumPy step, for every number of threads. The module says why,
+  and derives the bound for the outer heat. The NumPy step stays the default and the reference.
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
   HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
@@ -36,6 +41,9 @@ What is here today:
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
   with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
   has been checked (#2435).
+- `mrfoundry.solid.save_xdmf_description`: a small XDMF file next to a results file, so that
+  ParaView can open it. It also needs `h5py`. Only results files with plain names can have one
+  (the same page says which).
 
 ```python
 result = simulate_solidification(
@@ -109,6 +117,9 @@ kelvin up to about 60 % too low or 45 % too high in single cells.
 
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
+How the method works, why the step has a limit and how large the errors are:
+[docs/theory/solidification-solver.md](../../docs/theory/solidification-solver.md).
+
 Limits of the solver:
 
 - The mold is full at time zero; filling and flow are ignored. `result.assumptions` lists what
@@ -143,5 +154,28 @@ that is outside by no more than the rounding of one time step counts as the end 
 The package holds no property values: they come from the material files (format:
 `data/materials/README.md`), and its tests use fictitious materials only.
 
-The solver is written in Python with NumPy for readability, not speed. It stays the reference
-for the tests of a later C++20 core.
+The NumPy step is written for readability, not speed. Every test of the solver also runs with the
+native step and compares each single step with the NumPy one.
+
+`tools/bench_solidification_step.py` measures the time and the resident memory of both steps, alone
+and in a whole run. The liquidus and solidification times are taken between the steps, in NumPy
+for both. The benchmark shows that time as well.
+
+**Threads.** Measured with that tool on an idle machine with 4 CPUs, on 9.94 million cells: the
+median step of the NumPy version took 127 ns per cell. The native one took 32 ns with one thread,
+24 ns with two and 12 ns with four (median of three runs; with two they ranged from 17 to 25 ns).
+
+**Memory.** On the same grid, where a fifth of the cells is metal, a whole run with the native step
+and one output state needed 84 bytes per cell. The target of ADR 0014 is about 61. The arrays:
+
+| Array | Bytes per cell |
+|---|---|
+| Enthalpy and temperature, before and after the step (float64) | 32 |
+| Temperature and solid fraction of one output state | 16 |
+| Liquidus time and solidification time on the whole grid, for the result | 16 |
+| Indices of the cells of each material and of the outer faces | 8.4 |
+| Indices, crossing times and flags of the metal cells (28 bytes per metal cell) | 5.6 |
+| Material IDs, in the domain and in the native step | 2 |
+
+That is about 80. The work memory of the native step is part of the rest. The step alone, material
+IDs included, needs about 2 bytes per cell, the NumPy step 85.

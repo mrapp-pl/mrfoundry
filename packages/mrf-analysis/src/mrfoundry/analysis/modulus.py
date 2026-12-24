@@ -210,13 +210,14 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "6"
+MODULUS_METHOD_VERSION: Final = "7"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
 outer faces of overlapping bodies once; version 4 counts the surface of a void as cooling
 surface when all normals of the model are inverted; version 5 samples long, thin triangles
-of the surface by their area; version 6 keeps bodies that share a complete edge apart."""
+of the surface by their area; version 6 keeps bodies that share a complete edge apart; version 7
+gives the right area for more bodies that were joined and separated the wrong way round."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
