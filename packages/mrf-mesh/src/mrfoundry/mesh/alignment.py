@@ -419,11 +419,19 @@ def _aligned_spacing(
     multiples of a count do), so the planes are searched until none changes the spacing.
 
     Returns:
-        The spacing, or ``None`` when the grid would have more than ``max_cells`` cells first.
+        The spacing, or ``None`` when the grid would have more than ``max_cells`` cells, at
+        ``spacing_m`` already or before the planes fit.
     """
-    if not alignment.bounding_box:
+    if not (alignment.bounding_box and alignment.planes):
         return spacing_m
     extents = [float(e) for e in bounds[1] - bounds[0]]
+
+    def too_many_cells(spacing: float) -> bool:
+        # In floats, since a spacing of 1e-300 m gives more cells than an integer needs to hold.
+        return math.prod(max(e / spacing - 1.0, 1.0) for e in extents) > max_cells
+
+    if too_many_cells(spacing_m):  # searching so many counts for a plane could take forever
+        return None
     largest = max_abs_coordinate_m(bounds)
     settled = False
     while not settled:
@@ -438,7 +446,7 @@ def _aligned_spacing(
                     first = math.ceil((cells - 1) / _MAX_REFINEMENT_FACTOR)
                     spacing_m = extent / first
                     settled = False
-                    if math.prod(max(math.floor(e / spacing_m), 1) for e in extents) > max_cells:
+                    if too_many_cells(spacing_m):
                         return None
                     band = float(coordinate_band_voxels(largest, spacing_m)[plane.axis_index])
                 position = _in_voxels(distance, extent / cells, "reference plane distance")

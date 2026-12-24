@@ -19,7 +19,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.alignment import AXES, _aligned_spacing, layout_voxel_grid
-from mrfoundry.mesh.generate import MIN_REFINEMENT_RATIO, _fit_cell_limit
+from mrfoundry.mesh.generate import MIN_REFINEMENT_RATIO, WALL_ESTIMATE_QUANTITY, _fit_cell_limit
 
 _CORNERS = np.array(
     [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
@@ -254,3 +254,24 @@ def test_planes_on_every_axis_never_repeat_the_grid(part: int) -> None:
     assert all(a != b for a, b in itertools.pairwise(shapes))
     assert generated.estimate_stable
     assert generated.thinnest_wall_m == pytest.approx(CUBE_M, abs=generated.grid.max_spacing_m)
+
+
+@pytest.mark.parametrize(("part", "max_cells"), [(9, 3_000), (10, 10_000), (11, 10_000)])
+def test_a_grid_repeated_by_the_cell_limit_does_not_settle(part: int, max_cells: int) -> None:
+    planes = [ReferencePlane(axis, axis, CUBE_M / part) for axis in AXES]
+    generated = generate_voxel_grid(
+        _CUBE, alignment=Alignment.with_bounding_box(*planes), max_cells=max_cells
+    )
+    first, second = generated.estimate_passes
+    assert first.shape == second.shape
+    assert second.change_voxels is None
+    assert not generated.estimate_stable
+    assert {w.quantity for w in generated.warnings} >= {"spacing_m", WALL_ESTIMATE_QUANTITY}
+
+
+@pytest.mark.parametrize("wall_m", [1e-300, 1e-9])
+def test_a_plane_that_never_fits_ends_with_an_error_that_names_it(wall_m: float) -> None:
+    # The minimum face of the box always lies on a voxel face, never on a voxel center.
+    alignment = Alignment.with_bounding_box(ReferencePlane("p", "x", 0.0, _CENTERS))
+    with pytest.raises(CellLimitError, match=r"reference plane 'p' at x = 0.0 m; drop a"):
+        generate_voxel_grid(_CUBE, alignment=alignment, thinnest_wall_m=wall_m, max_cells=50_000)

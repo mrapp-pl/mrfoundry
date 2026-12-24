@@ -505,13 +505,17 @@ def _fit_cell_limit(
     too_fine, spacing = spacing, float(np.max(bounds[1] - bounds[0]))
     best, used = fitting(spacing)
     if best is None or best.cell_count > max_cells:
+        planes = "".join(
+            f" and the reference plane {p.name!r} at {p.axis} = {p.coordinate_m} m"
+            for p in alignment.planes
+        )
+        advice = "drop a reference plane or the bounding-box alignment, " if planes else ""
         raise CellLimitError(
             f"no grid of at most max_cells={max_cells} cells was found that takes the padding "
-            f"of {padding_voxels} voxels and the alignment; raise max_cells, use less padding "
-            "or drop one of the alignments"
+            f"of {padding_voxels} voxels{planes}; {advice}raise max_cells or use less padding"
         )
     while spacing > too_fine * _CELL_LIMIT_MARGIN:
-        middle = math.sqrt(too_fine * spacing)
+        middle = math.sqrt(too_fine) * math.sqrt(spacing)  # the product can underflow
         candidate, candidate_used = fitting(middle)
         if candidate is not None and candidate.cell_count <= max_cells:
             best, used, spacing = candidate, candidate_used, middle
@@ -885,6 +889,7 @@ def _auto_spacing(
     # The last estimate that had at least min_voxels voxels across: only such an estimate
     # can confirm the next one.
     reference: WallEstimate | None = None
+    reference_shape: tuple[int, int, int] | None = None
     # Whether an earlier pass gave an estimate: from then on the passes only refine.
     estimated_before = False
     # A settled pass finer than needed, kept while one coarser pass is tried.
@@ -901,7 +906,9 @@ def _auto_spacing(
         resolved = _pass_resolved(fill)
         current = _Pass(grid, estimate, fill, spacing, used, limited, index)
         change: float | None = None
-        if estimate is not None and reference is not None:
+        # The cell limit can lead back to the grid of the reference estimate, which then
+        # confirms nothing.
+        if estimate is not None and reference is not None and grid.shape != reference_shape:
             coarser = max(estimate.spacing_m, reference.spacing_m)
             change = abs(estimate.thickness_m - reference.thickness_m) / coarser
         records.append(
@@ -944,6 +951,7 @@ def _auto_spacing(
             )
             if coarsen:
                 finer, reference, spacing = current, estimate, target
+                reference_shape = grid.shape
                 continue
             selected, stable = current, True
             break
@@ -971,7 +979,7 @@ def _auto_spacing(
                 spacing, section_m / min_voxels, grid.max_spacing_m / CONFIRMED_REFINEMENT_RATIO
             )
         elif estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
-            reference = estimate
+            reference, reference_shape = estimate, grid.shape
         h = grid.max_spacing_m
         if spacing > h and h / MIN_REFINEMENT_RATIO < largest_edge(spacing) < (
             h * MIN_REFINEMENT_RATIO * (1.0 - DISTANCE_FIELD_RTOL)
@@ -1110,9 +1118,10 @@ def generate_voxel_grid(
             ``thinnest_wall_m / min_voxels_across_wall`` that underflows to zero or
             overflows, or a ``thinnest_wall_m`` that is not a finite number of voxels of
             the explicit spacing), an alignment that cannot be satisfied, or an explicit
-            spacing that exceeds ``max_cells``. Also when the thinnest wall is estimated
-            (no ``thinnest_wall_m`` is given) and the grid is outside the float32 range of
-            the distance transform (see
+            spacing that exceeds ``max_cells`` (:class:`~mrfoundry.mesh.errors.CellLimitError`,
+            also when no grid within ``max_cells`` is found for the automatic spacing). Also
+            when the thinnest wall is estimated (no ``thinnest_wall_m`` is given) and the grid
+            is outside the float32 range of the distance transform (see
             :func:`~mrfoundry.mesh.resolution.check_edt_float32_range`).
     """
     require_watertight(surface_mesh)
