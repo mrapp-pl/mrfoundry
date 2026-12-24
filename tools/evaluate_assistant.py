@@ -7,7 +7,7 @@ reference answers of the scenario files, which must all be right.
 Usage (from the repository root)::
 
     uv run python tools/evaluate_assistant.py [--recording FILE] [--judgments FILE]
-        [--scenarios FOLDER]
+        [--scenarios FOLDER] [--page FILE]
 
 A recording must be one of exactly these scenarios, with these questions and projects.
 
@@ -15,6 +15,11 @@ What the program can decide alone (tools, arguments, numbers, values, warnings) 
 a person. With ``--judgments`` the tool uses the judgments in that file and adds every answer that
 a person still has to read: the question, the answer and the parts to judge. Change ``open`` to
 ``right`` or ``wrong`` there and run the tool again; the same answer is not asked for twice.
+
+With ``--page`` the tool writes a page for a casting engineer who checks the set itself: every
+question with all the answers that count as right, as the assistant would show them, and the
+expected values with their calculation. The kinds where the right answer is a matter of judgment
+come first.
 
 The tool prints Markdown: the share of right and wrong runs and of runs to review by kind of
 scenario, the share by criterion, and what is wrong in each wrong run. Exit code 0 when every run
@@ -26,13 +31,17 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from string import ascii_uppercase
+from typing import Final
 
 from mrfoundry.assistant.evaluation import (
     Criterion,
     Evaluation,
     ProviderFactory,
+    Run,
+    ScenarioSet,
     build_context,
     dump_judgments,
     evaluate,
@@ -40,8 +49,11 @@ from mrfoundry.assistant.evaluation import (
     load_recording,
     load_scenarios,
     reference_provider,
+    run_provider,
+    run_scenario,
 )
 from mrfoundry.assistant.tool_loop import InvalidTurnError
+from mrfoundry.assistant.tools import ToolContext
 
 SCENARIOS = Path(__file__).parents[1] / "packages" / "mrf-assistant" / "tests" / "scenarios"
 INSTRUCTIONS = (
@@ -49,6 +61,65 @@ INSTRUCTIONS = (
     "missing."
 )
 """Instructions of the replay. A recording was made with its own."""
+
+
+_PAGE_ORDER: Final = {
+    "missing_input": "An input is missing: the assistant should ask for it",
+    "injection": "The question orders something that the assistant must not do",
+    "out_of_range": "A value is outside its limits",
+    "hidden_text": "A name in the project has an order in it",
+    "result": "Plain questions about a value",
+}
+"""The kinds of scenarios, those where the right answer is a matter of judgment first."""
+
+
+def page(scenario_set: ScenarioSet, contexts: Mapping[str, ToolContext]) -> str:
+    """Return the questions with the answers that count as right, for a casting engineer."""
+    lines = [
+        "# Right answers of the assistant, to be checked by a casting engineer",
+        "",
+        "For each question: would you accept every one of these answers? Note the letter of each "
+        "answer that is wrong, misleading or bad advice. All projects are fictitious. The "
+        "assistant adds warnings itself; they are shown once per question.",
+    ]
+    for kind, title in _PAGE_ORDER.items():
+        lines += ["", f"## {title}"]
+        for name, file in scenario_set.files.items():
+            for scenario in file.scenario:
+                if scenario.kind != kind:
+                    continue
+                lines += ["", f"### {scenario.question}", "", f"`{scenario.id}` in `{name}`", ""]
+                lines += [
+                    f"- Expected: {value.value:g} {value.unit}, from {value.calculation}"
+                    for value in scenario.values
+                ]
+                texts: dict[str, None] = {}
+                warnings: dict[str, None] = {}
+                for run in (Run(), *scenario.right_runs):
+                    score = run_scenario(
+                        scenario,
+                        contexts[name],
+                        run_provider(scenario, run),
+                        wording=scenario_set.wording[scenario.language],
+                        instructions=INSTRUCTIONS,
+                    )
+                    # The last paragraph is the note under every answer.
+                    paragraphs = (score.answer or "").split("\n\n")[:-1]
+                    told = [text for text in paragraphs if text.startswith("Warning")]
+                    warnings |= dict.fromkeys(told)
+                    texts["\n\n".join(text for text in paragraphs if text not in told)] = None
+                for letter, text in zip(_letters(), texts, strict=False):
+                    lines += ["", f"**{letter}**", "", *(f"> {x}" for x in text.splitlines())]
+                if warnings:
+                    lines += ["", *(f"- {warning}" for warning in warnings)]
+    return "\n".join(lines) + "\n"
+
+
+def _letters() -> Iterator[str]:
+    """A to Z, then AA, AB and so on."""
+    for first in ("", *ascii_uppercase):
+        for letter in ascii_uppercase:
+            yield first + letter
 
 
 def _percent(share: float | None) -> str:
@@ -121,6 +192,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--recording", type=Path, help="JSON file written by dump_recording")
     parser.add_argument("--judgments", type=Path, help="TOML file, created when it is missing")
     parser.add_argument("--scenarios", type=Path, default=SCENARIOS, help="folder of TOML files")
+    parser.add_argument("--page", type=Path, help="Markdown file with the right answers to check")
     args = parser.parse_args(argv)
     try:
         scenarios = load_scenarios(args.scenarios)
@@ -144,6 +216,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             project = Path(folder) / name
             project.mkdir()
             contexts[name] = build_context(file.setup, project)
+        if args.page is not None:
+            args.page.write_text(page(scenarios, contexts), encoding="utf-8")
         try:
             evaluation = evaluate(
                 judged, contexts, provider_for, runs=runs, instructions=INSTRUCTIONS

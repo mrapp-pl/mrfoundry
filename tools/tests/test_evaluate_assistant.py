@@ -8,9 +8,12 @@ import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+
+from mrfoundry.assistant.evaluation import Scenario, load_scenarios
+from mrfoundry.assistant.wording_en import ENGLISH
 
 TOOL = Path(__file__).parents[1] / "evaluate_assistant.py"
 
@@ -163,3 +166,22 @@ def test_a_wrong_command_line_is_an_error(sphere: Path, tmp_path: Path) -> None:
     assert tool.main(["--scenarios", str(sphere), "--recording", str(empty / "none.json")]) == 2
     with pytest.raises(SystemExit, match="2"):
         tool.main(["--unknown"])
+
+
+def test_the_page_has_every_question_with_its_answers_and_values(
+    sphere: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "page.md"
+    assert tool.main(["--scenarios", str(sphere), "--page", str(target)]) == 0
+    text = target.read_text(encoding="utf-8")
+    scenarios = [x for file in load_scenarios(sphere).files.values() for x in file.scenario]
+    for scenario in scenarios:
+        assert text.count(f"### {scenario.question}\n") == 1
+        assert all(value.calculation in text for value in scenario.values)
+    assert text.count("**A**") == len(scenarios)
+    assert "[[" not in text
+    assert ENGLISH.note not in text
+
+
+def test_the_page_knows_every_kind_of_scenario() -> None:
+    assert set(tool._PAGE_ORDER) == set(get_args(Scenario.model_fields["kind"].annotation))
