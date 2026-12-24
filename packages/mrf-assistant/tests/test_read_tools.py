@@ -17,6 +17,7 @@ from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
 from mrfoundry.assistant.read_tools import (
     OLD_MODULUS_METHOD_CODE,
+    OLDER_ANALYSIS_CODE,
     PROGRAM_QUANTITIES,
     PROGRAM_WARNING_CODES,
     _warnings,
@@ -310,10 +311,10 @@ def test_unreliable_volume_is_left_out_with_its_warning(tmp_path: Path) -> None:
     assert "inverted" in [warning.code for warning in record.warnings]
 
 
-def _expected(context: ToolContext, min_prominence_m: float | None = None) -> FeedingZoneAnalysis:
+def _expected(context: ToolContext) -> FeedingZoneAnalysis:
     (analysis,) = context.loaded.project.analyses
     field = load_distance_field(context.loaded, analysis)
-    return analyze_hot_spots(field, context.imported.mesh, min_prominence_m=min_prominence_m)
+    return analyze_hot_spots(field, context.imported.mesh)
 
 
 def test_modulus_and_hot_spots(dumbbell: ToolContext) -> None:
@@ -424,9 +425,8 @@ def test_feeding_zones(dumbbell: ToolContext) -> None:
 def test_repeated_arguments_are_no_results(dumbbell: ToolContext) -> None:
     for name in ("modulus_and_hot_spots", "feeding_zones"):
         assert _origins(_run(dumbbell, name), "argument") == {}
-        given = _run(dumbbell, name, analysis_number=1, min_prominence_m=0.0123)
-        assert _origins(given, "argument") == {"/analysis_number": 1, "/min_prominence_m": 0.0123}
-        assert 0.0123 not in _origins(given, "computed").values()
+        given = _run(dumbbell, name, analysis_number=1)
+        assert _origins(given, "argument") == {"/analysis_number": 1}
 
 
 def test_given_thinnest_wall_is_entered(dumbbell: ToolContext) -> None:
@@ -495,10 +495,38 @@ def test_sizing_by_rule_and_ratio_is_computed(dumbbell: ToolContext) -> None:
     assert {"/sizing/pour_time_s", "/ingates/0/area_m2"} <= _origins(record, "computed").keys()
 
 
-def test_prominence_reaches_the_function(dumbbell: ToolContext) -> None:
-    data = _output(_run(dumbbell, "modulus_and_hot_spots", min_prominence_m=0.04))
-    assert data["min_prominence_m"] == 0.04
-    assert len(data["hot_spots"]) == len(_expected(dumbbell, 0.04).zones) == 1
+@pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
+def test_caller_cannot_hide_hot_spots(dumbbell: ToolContext, name: str) -> None:
+    # A threshold of 40 mm would leave one of the two hot spots.
+    record = _run(dumbbell, name, min_prominence_m=0.04)
+    assert record.output is None
+    assert record.error is not None
+    assert "min_prominence_m" in record.error.message
+
+
+@pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
+def test_values_of_an_older_analysis_carry_a_warning(dumbbell: ToolContext, name: str) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    without_field = analysis.model_copy(update={"results_file": None})
+    two = _with_analyses(dumbbell, analysis, analysis)
+    # The second case: the program itself falls back to an older one.
+    for context, arguments in (
+        (two, {"analysis_number": 1}),
+        (_with_analyses(dumbbell, analysis, without_field), {}),
+    ):
+        log = CallLog()
+        record = execute(read_only_registry(), log, context, name, arguments)
+        warning = record.warnings[0]
+        assert warning.code == OLDER_ANALYSIS_CODE
+        assert warning.code in PROGRAM_WARNING_CODES
+        assert "come from analysis 1; the last analysis of the project is analysis 2" in (
+            warning.message
+        )
+        shown = resolve_answer("[[call-1:/spacing_m/0]]", log=log, language="en")
+        assert warning.message in shown.text
+    for arguments in ({}, {"analysis_number": 2}):
+        codes = [warning.code for warning in _run(two, name, **arguments).warnings]
+        assert OLDER_ANALYSIS_CODE not in codes
 
 
 @pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
