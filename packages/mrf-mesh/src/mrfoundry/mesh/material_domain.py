@@ -33,6 +33,32 @@ does not resolve. The sand over it is thinner by as much. Every cell of the box 
 body covers holds the filling sand, a closed cavity of the casting included (it can only be
 made with a core); a core of another sand is given as a body of its own.
 
+Open tops
+---------
+
+A riser, or the casting, can have a top that is open to the air. The caller names such a body in
+``open_tops`` and gives the direction that is up. The cells above its highest layer of cells are
+then not in the domain, up to the end of the box (:data:`OUTSIDE_DOMAIN_ID`), so the metal has
+an open surface there. The mold beside this shaft stays as high as the sand thickness makes it.
+What the surface gives off to the air is a condition of the run, not of the domain.
+
+The level of the liquid is flat, so the top must be flat across the up direction, and up must lie
+along an axis of the grid. The top is the part of the surface that lies at most
+:data:`OPEN_TOP_DEPTH_VOXELS` below the highest point of the body and slopes by at most
+:data:`OPEN_TOP_MAX_SLOPE`. The cells of the highest layer must have their centers under it, or lie
+next to such a cell: under a draft or a rounded edge a center can miss the top by less than a cell.
+These are errors: a sloping or domed top, a part too thin for the grid that stands higher, a top of
+less than :data:`OPEN_TOP_MIN_AREA_SHARE` of its voxel faces, and a top so close to a plane of cell
+centers that only part of its cells reach it. A dome whose highest point is just above such a plane
+can still pass over a few cells. A lower shoulder of the body stays under mold. Parts of the body
+that overlap at the top over a cell center inside a triangle are an error too, because the area
+would count twice; other small overlaps are not found. Nothing else may lie above an open top, and
+no other metal beside the shaft.
+
+:class:`OpenTop` gives the area of the voxel faces and of the top itself. A run lets the heat
+out through the voxel faces. The open top is no surface towards the mold, so
+:class:`MetalInterface` does not count it.
+
 Overlapping bodies
 ------------------
 
@@ -102,6 +128,7 @@ Warnings (rule 11)
   riser neck the uncertainty can hide a whole staircase. A region whose bodies have all their
   faces on grid planes has no staircase, so what is left of the difference is the uncertainty
   itself and no warning is given.
+* The voxel faces of an open top differ in area from its flat face by more than rounding.
 * The bodies lie so far from the origin that float32 rounding may change their cells.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`~mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
@@ -127,7 +154,7 @@ import hashlib
 import math
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
 from typing import Any, Final
@@ -187,6 +214,7 @@ __all__ = [
     "INTERFACE_AREA_RTOL",
     "INTERFACE_RATIO_UNCERTAINTY_QUANTITY",
     "MAX_MATERIAL_ID",
+    "OPEN_TOP_AREA_RATIO_QUANTITY",
     "OUTSIDE_DOMAIN_ID",
     "BodyCells",
     "DomainBody",
@@ -196,6 +224,7 @@ __all__ = [
     "MaterialEntry",
     "MaterialTable",
     "MetalInterface",
+    "OpenTop",
     "generate_material_domain",
 ]
 
@@ -217,6 +246,27 @@ INTERFACE_AREA_RTOL: Final = COORDINATE_BAND_ULPS * FLOAT32_EPS
 rounding (about 4e-6): the coordinate band of :mod:`mrfoundry.mesh.alignment`, within which a
 face counts as lying on a grid plane. A numerical tolerance, not a physical constant."""
 
+OPEN_TOP_DEPTH_VOXELS: Final = 0.5
+"""How far below the highest point of a body its open top may reach, in cell heights. The grid
+cannot show a smaller step. A numerical parameter, not a physical constant."""
+
+OPEN_TOP_MAX_SLOPE: Final = 0.02
+"""Steepest slope of an open top (rise over run). It tells a level top that was drawn or rounded a
+little off from a side or a dome, however fine its triangles. A numerical parameter, not a physical
+constant."""
+
+OPEN_TOP_MIN_AREA_SHARE: Final = 0.5
+"""Smallest area of an open top, as a share of its voxel faces. The level spot on a dome is far
+smaller. A numerical parameter, not a physical constant."""
+
+_COLUMN_EDGE_VOXELS: Final = 1e-3
+"""A cell center this close to the edge of a triangle, in cells, lies on the edge. A numerical
+tolerance."""
+
+_ROWS_PER_BLOCK: Final = 1_000_000
+"""Rows of cell centers that the triangles of a block cross; it bounds the memory. A software
+limit."""
+
 CONTACT_BORDER_VOXELS: Final = 1.0
 """Uncertainty of the surface of a metal region along its border with another metal body, in
 voxel edges times the length of the border (module docstring, "Voxel interface and surface").
@@ -234,6 +284,9 @@ with all faces on grid planes, 0.55 with the pair turned and 1.05 with faces alo
 but off its planes; that was the only one of the 1800 values above 1, on a casting of 6 to 13
 cells, where the corners of the border count most. In every group of 100 pairs, 99 % of the
 values were below 0.86."""
+
+OPEN_TOP_AREA_RATIO_QUANTITY: Final = "voxel_open_top_area_ratio"
+"""Quantity of the warning that the voxel faces of an open top differ in area from it."""
 
 BODY_CELLS_QUANTITY: Final = "domain_body_cells"
 """Quantity of the warning that a body has no cell in the domain."""
@@ -744,6 +797,42 @@ SidePairs = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
 
 @dataclass(frozen=True)
+class OpenTop:
+    """The open top of a metal body (module docstring, "Open tops").
+
+    Attributes:
+        name: Name of the body.
+        material_id: Material ID of its cells.
+        axis: Axis of the up direction (0 = x, 1 = y, 2 = z).
+        upwards: Whether up is the positive direction of that axis.
+        voxel_area_m2: Area of its cell faces towards the air.
+        surface_area_m2: Area of the top on the surface mesh, seen from above.
+    """
+
+    name: str
+    material_id: int
+    axis: int
+    upwards: bool
+    voxel_area_m2: float
+    surface_area_m2: float
+
+    @property
+    def area_ratio(self) -> float:
+        """Voxel area over surface area."""
+        return self.voxel_area_m2 / self.surface_area_m2
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record."""
+        return {
+            "name": self.name,
+            "material_id": self.material_id,
+            "up": f"{'+' if self.upwards else '-'}{AXES[self.axis]}",
+            "voxel_area_m2": self.voxel_area_m2,
+            "surface_area_m2": self.surface_area_m2,
+        }
+
+
+@dataclass(frozen=True)
 class GeneratedMaterialDomain:
     """A generated domain with its input, its interface areas and its warnings.
 
@@ -761,6 +850,7 @@ class GeneratedMaterialDomain:
             not known.
         max_cells: Cell limit used.
         warnings: Warnings (rule 11, module docstring).
+        open_tops: The open tops, in the order of the bodies.
     """
 
     domain: MaterialDomain
@@ -772,6 +862,7 @@ class GeneratedMaterialDomain:
     unattributed_area_m2: float | None
     max_cells: int
     warnings: tuple[RuleWarning, ...] = ()
+    open_tops: tuple[OpenTop, ...] = ()
 
     @property
     def has_warnings(self) -> bool:
@@ -789,6 +880,7 @@ class GeneratedMaterialDomain:
             "bodies": [body.to_provenance() for body in self.bodies],
             "interfaces": [interface.to_provenance() for interface in self.interfaces],
             "unattributed_area_m2": self.unattributed_area_m2,
+            "open_tops": [top.to_provenance() for top in self.open_tops],
             "warnings": [
                 {
                     "code": w.code.value,
@@ -1029,6 +1121,8 @@ def generate_material_domain(
     *,
     sand_thickness_m: ArrayLike,
     sand_material: str,
+    open_tops: Collection[str] = (),
+    up: ArrayLike | None = None,
     max_cells: int = MAX_CELLS,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
@@ -1043,6 +1137,9 @@ def generate_material_domain(
         sand_thickness_m: Sand on each side of the box of all metal cells: one value, or a pair
             (minimum side, maximum side) for each of x, y and z. Required; there is no default.
         sand_material: The ``id`` text of the material of the filling sand.
+        open_tops: Names of the metal bodies whose top is open to the air.
+        up: The direction that is up, along an axis of the grid, of any length. Required with
+            ``open_tops``; without them it is not used.
         max_cells: Software limit on the number of cells of the domain; an integer.
 
     Returns:
@@ -1054,7 +1151,8 @@ def generate_material_domain(
         OpenSurfaceError: If the surface of a body is not watertight.
         CellLimitError: If the domain, or the box of one body, exceeds ``max_cells``.
         ValueError: If there is no metal body, no metal cell, a name used twice, more than one
-            alloy, more materials than IDs, or a thickness or a lattice that is not valid.
+            alloy, more materials than IDs, or a thickness or a lattice that is not valid; or if
+            an open top cannot be one (module docstring, "Open tops").
     """
     given = tuple(bodies)
     names = [body.name for body in given]
@@ -1066,6 +1164,8 @@ def generate_material_domain(
     max_cells = _integer(max_cells, "max_cells")
     thickness = _sand_thickness(sand_thickness_m)
     grid = _checked_lattice(lattice)
+    opened = _checked_open_tops(given, open_tops)
+    direction = _up_axis(up) if opened else None
     table = MaterialTable.of(
         [(body.category, body.material) for body in given]
         + [(MaterialCategory.SAND, sand_material)]
@@ -1120,6 +1220,7 @@ def generate_material_domain(
         tags = np.zeros(ids[box].shape, dtype=np.min_scalar_type(len(metal)))
     tag_of = {index: tag for tag, index in enumerate(metal, start=1)}
     # The body that comes first takes its cells first; the others get what is left.
+    tops: dict[int, _Top] = {}
     order = sorted(range(len(given)), key=lambda index: CATEGORY_PRIORITY[given[index].category])
     for index in order:
         body = given[index]
@@ -1132,12 +1233,25 @@ def generate_material_domain(
             region = tuple(slice(int(a), int(a) + n) for a, n in zip(at, free.shape, strict=True))
             tags[region][free] = tag_of[index]
         warnings[index] = _body_warnings(body, fill, cells[index])
+        if index in opened:
+            assert direction is not None
+            tops[index] = _Top.of(body, fill, free, direction, grid)
+    corner = np.array(low, dtype=np.int64)
+    for top in tops.values():
+        top.check_uncovered(ids, corner)
     filling = table.material_id(MaterialCategory.SAND, sand_material)
     for start, stop in _slabs(layout.shape):
         slab = ids[start:stop]
         slab[slab == OUTSIDE_DOMAIN_ID] = filling
+    for top in tops.values():
+        top.open(ids, corner)
     ids.flags.writeable = False
     domain = MaterialDomain(ids, layout.origin_m, layout.spacing_m, table, grid.alignment)
+
+    open_faces = tuple(
+        tops[index].record(cells[index].material_id, grid.spacing_m) for index in sorted(tops)
+    )
+    _check_no_other_open_metal(domain, tops.values())
 
     border = _MetalBorder.of(ids[box], tags, table.metal_ids, layout.spacing_m)
     del tags
@@ -1149,8 +1263,14 @@ def generate_material_domain(
             grid.layout([int(a) - 1 for a in metal_low], ids[box].shape),
             surface,
         )
+        attribution = _without_open_tops(attribution, open_faces)
     interfaces = _metal_interfaces(domain, attribution, border)
     domain_warnings = _interface_warnings(interfaces, attribution, border, stepped)
+    domain_warnings += [
+        _open_top_warning(top)
+        for top in open_faces
+        if abs(top.area_ratio - 1.0) > INTERFACE_AREA_RTOL
+    ]
     bounds = np.stack([body.surface_mesh.bounds_m for body in given])
     band = _coordinate_band_warning(bounds, grid.spacing_m)
     if band is not None:
@@ -1172,6 +1292,277 @@ def generate_material_domain(
             *(warning for index in range(len(given)) for warning in warnings[index]),
             *domain_warnings,
         ),
+        open_tops=open_faces,
+    )
+
+
+def _checked_open_tops(bodies: Sequence[DomainBody], names: Collection[str]) -> frozenset[int]:
+    """Indices of the bodies with an open top."""
+    if isinstance(names, str):
+        raise TypeError("open_tops must be a collection of body names, not a string")
+    names = tuple(names)
+    index = {body.name: number for number, body in enumerate(bodies)}
+    for name in names:
+        if name not in index:
+            raise ValueError(f"open_tops names {name!r}, which is not a body: {list(index)}")
+        category = bodies[index[name]].category
+        if not category.is_metal:
+            raise ValueError(f"only metal has an open top, but {name!r} is a {category.value}")
+    return frozenset(index[name] for name in names)
+
+
+def _up_axis(up: ArrayLike | None) -> tuple[int, bool]:
+    """The axis that is up, and whether up is its positive direction."""
+    if up is None:
+        raise ValueError("open_tops needs up, the direction that is up; there is no default")
+    array = np.asarray(up, dtype=object)
+    if array.shape != (3,):
+        raise ValueError(f"up must be a vector (x, y, z), got the shape {array.shape}")
+    vector = np.array([_real_as_float(value, "up") for value in array])
+    largest = float(np.max(np.abs(vector)))
+    if not math.isfinite(largest) or largest == 0.0:
+        raise ValueError(f"up must be a finite vector other than zero, got {vector.tolist()}")
+    axis = int(np.argmax(np.abs(vector)))
+    across = np.delete(vector, axis) / largest
+    if np.any(np.abs(across) > INTERFACE_AREA_RTOL):
+        raise ValueError(
+            f"up must lie along an axis of the grid for an open top, got {vector.tolist()}: on an "
+            "oblique liquid level the cells form a staircase. Turn the model first"
+        )
+    return axis, bool(vector[axis] > 0.0)
+
+
+@dataclass(frozen=True)
+class _Top:
+    """The highest layer of cells of a body with an open top."""
+
+    name: str
+    axis: int
+    upwards: bool
+    layer: int
+    """Its index on the lattice, along the axis."""
+    low: NDArray[np.int64]
+    """First lattice cell of ``columns``."""
+    columns: NDArray[np.bool_]
+    """The cells of the layer, with length 1 along the axis."""
+    surface_area_m2: float
+
+    @classmethod
+    def of(
+        cls,
+        body: DomainBody,
+        fill: _Fill,
+        free: NDArray[np.bool_],
+        direction: tuple[int, bool],
+        lattice: _Lattice,
+    ) -> _Top:
+        """``free`` marks the cells the body got, in the box of its fill."""
+        axis, upwards = direction
+        if not fill.mask.size:
+            raise ValueError(
+                f"body {body.name!r} has no cell, so it can have no open top; the grid is too "
+                "coarse for it"
+            )
+        last = fill.mask.shape[axis] - 1 if upwards else 0
+        at = tuple(slice(last, last + 1) if a == axis else slice(None) for a in range(3))
+        columns = fill.mask[at]
+        if np.any(columns & ~free[at]):
+            raise ValueError(
+                f"another metal body holds part of the open top of {body.name!r}; join the two "
+                "into one body, or cut away the part where they overlap"
+            )
+        layer = int(fill.low[axis]) + last
+        area = _top_area_m2(body, fill, columns, layer, direction, lattice)
+        return cls(body.name, axis, upwards, layer, fill.low, columns, area)
+
+    def layers(self, ids: NDArray[np.uint8], low: NDArray[np.int64]) -> Iterator[NDArray[np.uint8]]:
+        """The layers of cells above the top in ``ids``, as views, on the box of ``columns``.
+
+        ``ids`` starts at the lattice cell ``low``.
+        """
+        start = self.low - low
+        box = [slice(int(a), int(a) + n) for a, n in zip(start, self.columns.shape, strict=True)]
+        layer = self.layer - int(low[self.axis])
+        above = range(layer + 1, ids.shape[self.axis]) if self.upwards else range(layer)
+        for index in above:
+            box[self.axis] = slice(index, index + 1)
+            yield ids[box[0], box[1], box[2]]
+
+    def check_uncovered(self, ids: NDArray[np.uint8], low: NDArray[np.int64]) -> None:
+        """No body may lie above the top; ``ids`` does not hold the filling sand yet."""
+        if any(np.any(cells[self.columns] != OUTSIDE_DOMAIN_ID) for cells in self.layers(ids, low)):
+            raise ValueError(
+                f"another body lies above the open top of {self.name!r}; a covered top is not open"
+            )
+
+    def open(self, ids: NDArray[np.uint8], low: NDArray[np.int64]) -> None:
+        """Take the cells above the top out of the domain."""
+        for cells in self.layers(ids, low):
+            cells[self.columns] = OUTSIDE_DOMAIN_ID
+
+    def record(self, material_id: int, spacing_m: tuple[float, float, float]) -> OpenTop:
+        face_m2 = math.prod(h for a, h in enumerate(spacing_m) if a != self.axis)
+        return OpenTop(
+            name=self.name,
+            material_id=material_id,
+            axis=self.axis,
+            upwards=self.upwards,
+            voxel_area_m2=int(np.count_nonzero(self.columns)) * face_m2,
+            surface_area_m2=self.surface_area_m2,
+        )
+
+
+def _top_area_m2(
+    body: DomainBody,
+    fill: _Fill,
+    columns: NDArray[np.bool_],
+    layer: int,
+    direction: tuple[int, bool],
+    lattice: _Lattice,
+) -> float:
+    """Area of the top on the surface mesh, seen from above, after the check that it is one
+    (module docstring).
+
+    ``columns`` are the cells of the highest ``layer`` of the lattice, on the box of ``fill``.
+    """
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    axis, upwards = direction
+    sign = 1.0 if upwards else -1.0
+    spacing = np.array(lattice.spacing_m)
+    origin = np.array(lattice.origin_m)
+    corners = body.surface_mesh.vertices_m[fill.faces]
+    heights = sign * corners[:, :, axis]
+    highest = float(heights.max())
+    center = sign * (origin[axis] + (layer + 0.5) * spacing[axis])
+    if highest > center + (1.0 + OPEN_TOP_DEPTH_VOXELS) * spacing[axis]:
+        raise ValueError(
+            f"the highest part of body {body.name!r} is too thin for the grid, so its open top "
+            "cannot be found; use a finer grid, or cut the body at the level of the metal"
+        )
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    upright = sign * normals[:, axis]
+    if not fill.oriented:
+        upright = np.abs(upright)
+    slope = np.linalg.norm(np.delete(normals, axis, axis=1), axis=1)
+    at_top = heights.min(axis=1) >= highest - OPEN_TOP_DEPTH_VOXELS * spacing[axis]
+    top = np.flatnonzero(at_top & (upright > 0.0) & (slope <= OPEN_TOP_MAX_SLOPE * upright))
+    area_m2 = math.fsum((0.5 * upright[top]).tolist())
+
+    # In cells across the axis, counted from the first column.
+    across = [a for a in range(3) if a != axis]
+    flat = (corners[top][:, :, across] - origin[across]) / spacing[across] - fill.low[across] - 0.5
+    opened = columns.any(axis=axis)
+    under, inside = _triangles_over(flat, opened.shape)
+    beside = ndimage.binary_dilation(opened & (under > 0), np.ones((3, 3), dtype=bool))
+    voxel_area_m2 = np.count_nonzero(opened) * float(np.prod(spacing[across]))
+    if np.any(opened & ~beside) or area_m2 < OPEN_TOP_MIN_AREA_SHARE * voxel_area_m2:
+        raise ValueError(
+            f"the top of body {body.name!r} is not flat across the up direction, so it cannot be "
+            "the open surface of a liquid; cut the body at the level of the metal"
+        )
+    # A center on the edge between two triangles is strictly inside neither.
+    covered = (inside > 0) | (under > 1)
+    below = layer - int(fill.low[axis]) + (-1 if upwards else 1)
+    if 0 <= below < fill.mask.shape[axis] and np.any(
+        covered & ~opened & np.take(fill.mask, below, axis=axis)
+    ):
+        raise ValueError(
+            f"the open top of body {body.name!r} lies so close to a plane of cell centers that "
+            "only part of its cells reach it; change the voxel spacing a little"
+        )
+    if np.any((inside > 1) | ((inside > 0) & (under > 1))):
+        raise ValueError(
+            f"parts of body {body.name!r} overlap at its open top, so its area would count twice; "
+            "join them into one solid"
+        )
+    return area_m2
+
+
+def _triangles_over(
+    triangles: NDArray[np.float64], shape: tuple[int, ...]
+) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+    """How many triangles each column has its center under, with their edges and without.
+
+    ``triangles`` holds plane corners in cells; the center of column ``(i, j)`` is at ``(i, j)``.
+    In every row ``i`` a triangle covers one interval of ``j``; the intervals are counted by
+    their ends.
+    """
+    rows, width = shape
+    near = _COLUMN_EDGE_VOXELS
+    ends = np.zeros((2, rows, width + 1), dtype=np.int32)
+    first = np.clip(np.ceil(triangles[:, :, 0].min(axis=1) - near), 0, rows).astype(np.int64)
+    last = np.clip(np.floor(triangles[:, :, 0].max(axis=1) + near) + 1, first, rows)
+    counts = last.astype(np.int64) - first
+    used = np.flatnonzero(counts)
+    cumulative = np.cumsum(counts[used])
+    start = 0
+    while start < len(used):
+        before = int(cumulative[start - 1]) if start else 0
+        end = int(np.searchsorted(cumulative, before + _ROWS_PER_BLOCK, side="right"))
+        part = used[start : max(end, start + 1)]
+        start += len(part)
+        triangle = np.repeat(part, counts[part])
+        rank = np.arange(len(triangle)) - np.repeat(
+            np.cumsum(counts[part]) - counts[part], counts[part]
+        )
+        i = first[triangle] + rank
+        corner = triangles[triangle]
+        ab, ac = corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]
+        turn = np.sign(ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0])
+        for kind, margin in enumerate((-near, near)):
+            # Not past the tips of a sliver, where the lines of its edges stay close together.
+            low = corner[:, :, 1].min(axis=1) - near
+            high = corner[:, :, 1].max(axis=1) + near
+            for number in range(3):
+                p = corner[:, number]
+                edge = corner[:, (number + 1) % 3] - p
+                # The distance of (i, j) from the edge, times its length, is rise * j + rest.
+                rise = turn * edge[:, 0]
+                rest = -rise * p[:, 1] - turn * edge[:, 1] * (i - p[:, 0])
+                rest -= margin * np.hypot(edge[:, 0], edge[:, 1])
+                bound = np.divide(-rest, rise, out=np.zeros_like(rest), where=rise != 0.0)
+                low = np.where(rise > 0.0, np.maximum(low, bound), low)
+                high = np.where(rise < 0.0, np.minimum(high, bound), high)
+                high = np.where((rise == 0.0) & (rest < 0.0), -np.inf, high)
+            begin = np.clip(np.ceil(low), 0, width).astype(np.int64)
+            stop = np.clip(np.floor(high) + 1, begin, width).astype(np.int64)
+            np.add.at(ends[kind], (i, begin), 1)
+            np.add.at(ends[kind], (i, stop), -1)
+    under, inside = np.cumsum(ends, axis=2, dtype=np.int32)[:, :, :width]
+    return under, inside
+
+
+def _check_no_other_open_metal(domain: MaterialDomain, tops: Collection[_Top]) -> None:
+    """The metal must be open at the tops only, not beside a shaft."""
+    if not tops:
+        return
+    faces = sum(
+        int(domain._face_counts[axis, number, OUTSIDE_DOMAIN_ID])
+        for axis in range(3)
+        for number in domain.table.metal_ids
+    )
+    if faces != sum(int(np.count_nonzero(top.columns)) for top in tops):
+        names = ", ".join(repr(top.name) for top in tops)
+        raise ValueError(
+            f"metal lies beside the air above an open top ({names}): it would stand higher than "
+            "the open level without a mold wall between them"
+        )
+
+
+def _without_open_tops(
+    attribution: SurfaceAttribution, tops: Sequence[OpenTop]
+) -> SurfaceAttribution:
+    """The surface towards the mold: that of the metal without its open tops."""
+    areas = dict(attribution.area_by_label_m2)
+    for top in tops:
+        # Not below zero: near a contact, part of the top can go to the neighboring region.
+        areas[top.material_id] = max(areas.get(top.material_id, 0.0) - top.surface_area_m2, 0.0)
+    open_m2 = math.fsum(top.surface_area_m2 for top in tops)
+    return replace(
+        attribution,
+        area_by_label_m2=areas,
+        total_area_m2=attribution.total_area_m2 - open_m2,
     )
 
 
@@ -1378,6 +1769,23 @@ def _ratio_warning(name: str, ratio: float, tolerance: float) -> RuleWarning:
         quantity=INTERFACE_AREA_RATIO_QUANTITY,
         value=ratio,
         valid_range=_numbers(1.0 - tolerance, 1.0 + tolerance),
+        message=message,
+    )
+
+
+def _open_top_warning(top: OpenTop) -> RuleWarning:
+    ratio = top.area_ratio
+    side = "much" if ratio > 1.0 else "little"
+    message = (
+        f"the voxel faces of the open top of body {top.name!r} have {ratio:.6g} times its area, so "
+        f"a run on this domain loses too {side} heat through it by about this factor; a finer "
+        "grid makes the difference smaller"
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=OPEN_TOP_AREA_RATIO_QUANTITY,
+        value=ratio,
+        valid_range=_numbers(1.0 - INTERFACE_AREA_RTOL, 1.0 + INTERFACE_AREA_RTOL),
         message=message,
     )
 
