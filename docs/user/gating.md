@@ -168,7 +168,9 @@ opens with the result:
    "Choke", "Areas by the gating ratio" and, with a filter, "Filters". A row marked "(for comparison
    only)" comes from the literature formula for the effective head; nothing is sized with it.
 4. The table of ingates. The flow and the velocity are means over the pour, and the column "Velocity
-   check" reads "within the limit" or "above the limit".
+   check" reads "within the limit" or "above the limit". An ingate at the metal level or above it
+   reads "left out" there and has no area, flow or velocity; see
+   [below](#an-ingate-that-the-metal-does-not-reach).
 5. The warnings. Read them all: a warning does not stop the calculation, and it can say that a number
    above it has low confidence.
 
@@ -179,6 +181,22 @@ Some inputs are checked only when you calculate, so the panel can say that nothi
 dialog "Gating calculation failed" still opens. It gives the reason, and there is no result. This
 happens, for example, when the gating ratio does not agree with the system type, when the fractions
 of the flow do not add up to 1, or when the metal level does not reach the casting.
+
+### An ingate that the metal does not reach
+
+No metal flows through an ingate that lies at the metal level or above it. The calculation leaves it
+out, and a warning names it:
+
+- The whole flow is divided among the other ingates: by their areas, or by the fractions you
+  entered, scaled so that they add up to 1 again. With the fractions 0.2, 0.5 and 0.3 and the second
+  ingate left out, the first gets 0.4 of the flow and the third 0.6.
+- The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
+  that is left out keeps its share of the total ingate area.
+- When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
+  no ingate velocities.
+
+Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
+the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
 ### Limits of the model
 
@@ -196,8 +214,11 @@ The panels do not show this list. Keep it in mind when you use a result:
   but the poured mass is still that of the whole casting. The choke, the flow and the velocities are
   then larger than those that fill that part in the pour time.
 - The effective head and the choke use the reference gate level alone, also when the ingates lie at
-  another level or at several levels. The flow is split over all ingates, also over one that lies
-  above the metal level. A warning says so in both cases.
+  another level or at several levels. A warning says so.
+- An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
+  is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
+  to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
+  are not adjusted: the left-out ingate keeps its share of the total ingate area.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 
