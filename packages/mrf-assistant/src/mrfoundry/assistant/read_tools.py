@@ -280,7 +280,7 @@ _MAX_RADIUS_SHORTFALL: Final = (
     "was measured to voxels outside the casting: it can then be too large or too small, and no "
     "bound is known."
 )
-_VOXEL_VOLUME: Final = "Volume of the voxels, not of the casting surface."
+_VOXEL_VOLUME: Final = "Volume of the metal on the voxel grid, V of the modulus."
 _MESH_VOLUME: Final = "Volume the casting surface encloses; null when it gives no reliable one."
 
 

@@ -63,6 +63,7 @@ type Array = NDArray[Any]
 type Change = Callable[[h5py.File], None]
 
 NAN = math.nan
+DOCUMENT = "workflow_provenance_json"
 METAL, SAND = 1, 7
 TABLE = MaterialTable(
     (
@@ -128,6 +129,23 @@ WARNINGS = (
 )
 
 
+WORKFLOW: dict[str, Any] = {
+    "workflow": {"name": "fictitious_workflow", "version": "1"},
+    "model_sha256": "0123456789abcdef" * 4,
+    "casting_surface_sha256": "f" * 64,
+    "pour_temperature": {"value_k": 0.1 + 0.2, "source_keys": ["Fake2000"], "origin": "caller"},
+    "mold_temperature": {"value_k": 300.0, "source_keys": [], "origin": "profil 温度"},
+    "estimate": {
+        "cells": 4,
+        "metal_cells": 2,
+        "memory_bytes": 10**12,
+        "time_step_s": 0.7,
+        "time_steps": 3,
+        "limiting_material": "fictitious_alloy",
+    },
+}
+
+
 def result(**changes: Any) -> SolidificationResult:
     """A small result with an awkward value in every place."""
     given: dict[str, Any] = {
@@ -147,6 +165,7 @@ def result(**changes: Any) -> SolidificationResult:
             "float": 1e-320,
             "nested": [{"clé": None}, [], True, "\u2028\x00\\ud800"],
         },
+        "workflow_provenance": WORKFLOW,
         **changes,
     }
     return SolidificationResult(**given)
@@ -221,6 +240,22 @@ def in_a_new_process(script: str, *arguments: object) -> subprocess.CompletedPro
             {"time_step": TimeStepRecord(2.0 / 3.0, math.inf, 0.0, None, 3)}, id="infinite limit"
         ),
         pytest.param({"domain": grid(alignment=Alignment.none())}, id="no alignment"),
+        pytest.param({"workflow_provenance": None}, id="no workflow"),
+        pytest.param(
+            {
+                "workflow_provenance": {
+                    **WORKFLOW,
+                    "model_sha256": None,
+                    "estimate": {
+                        **WORKFLOW["estimate"],
+                        "time_step_s": None,
+                        "time_steps": None,
+                        "limiting_material": None,
+                    },
+                }
+            },
+            id="workflow without a model file",
+        ),
     ],
 )
 def test_a_result_comes_back_bit_for_bit(tmp_path: Path, changes: dict[str, Any]) -> None:
@@ -357,7 +392,7 @@ def test_a_real_run_comes_back_bit_for_bit(tmp_path: Path) -> None:
 def test_the_layout_is_the_documented_one(saved: Path) -> None:
     with h5py.File(saved, "r") as file:
         assert file.attrs["format"] == b"mrfoundry-solidification-results"
-        assert file.attrs["format_version"] == 2
+        assert file.attrs["format_version"] == 3
         units = {
             name: file[name].attrs["units"].decode() for name in file if "units" in file[name].attrs
         }
@@ -393,7 +428,8 @@ def test_the_layout_is_the_documented_one(saved: Path) -> None:
     assert shapes["thermocouple_temperature_k"] == (2, 4)
     page = Path(__file__).parents[3] / "docs" / "solidification-results-format.md"
     text = page.read_text(encoding="utf-8")
-    names = (*units, *axes.values(), "run_json", "warnings_json", "provenance_json")
+    names = (*units, *axes.values(), "run_json", "warnings_json", "provenance_json", DOCUMENT)
+    names = (*names, *WORKFLOW, *WORKFLOW["pour_temperature"], *WORKFLOW["estimate"])
     for name in (*names, "format_version", "axes"):
         assert f"`{name}`" in text
 
@@ -530,7 +566,8 @@ def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:
     values = [np.asarray(value).tobytes() for _, value in expected.values()]
     assert len(set(values)) == len(values), "two datasets with the same values prove nothing"
     with h5py.File(saved, "r") as file:
-        assert set(file) == {*expected, "run_json", "warnings_json", "provenance_json"}
+        assert set(file) == {*expected, "run_json", "warnings_json", "provenance_json", DOCUMENT}
+        assert json.loads(file[DOCUMENT][()]) == WORKFLOW
         for name, (unit, value) in expected.items():
             assert file[name].attrs["units"] == unit.encode(), name
             values = file[name][()]
@@ -865,6 +902,28 @@ BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
         {"source_keys": ("\ud800",)},
         "a source key is not valid text",
     ),
+    "a workflow with a name the format does not have": (
+        {"workflow_provenance": {**WORKFLOW, "project": "x"}},
+        "workflow_provenance: .*unknown name 'project'",
+    ),
+    "a workflow with NaN": (
+        {
+            "workflow_provenance": {
+                **WORKFLOW,
+                "pour_temperature": {"value_k": NAN, "source_keys": [], "origin": "caller"},
+            }
+        },
+        r"workflow_provenance: pour_temperature\.value_k",
+    ),
+    "half a character in the workflow": (
+        {
+            "workflow_provenance": {
+                **WORKFLOW,
+                "workflow": {"name": "\ud800", "version": "1"},
+            }
+        },
+        "workflow_provenance holds a text that is no UTF-8",
+    ),
 }
 
 
@@ -1014,9 +1073,33 @@ def warning_with(**changes: bytes) -> Change:
     return text_of("warnings_json", b"[{%s}]" % text)
 
 
+def workflow_with(way: str, value: bytes) -> Change:
+    """The document of the workflow with ``value`` written as it is at ``way``."""
+
+    def change(file: h5py.File) -> None:
+        document = json.loads(json.dumps(WORKFLOW))
+        *names, last = way.split("__")
+        at = document
+        for name in names:
+            at = at[name]
+        at[last] = "@@"
+        put_text(file, DOCUMENT, json.dumps(document).encode().replace(b'"@@"', value))
+
+    return change
+
+
 def another_attribute(file: h5py.File) -> None:
     del file["run_json"].attrs["sha256"]
     file["run_json"].attrs["md5"] = np.bytes_("0" * 32)
+
+
+def second_version(file: h5py.File) -> None:
+    file.attrs["format_version"] = 2
+
+
+def second_version_with_a_workflow(file: h5py.File) -> None:
+    second_version(file)
+    del file["solid_fraction"]  # so that the number of datasets is allowed
 
 
 def silently_other_data(file: h5py.File) -> None:
@@ -1197,6 +1280,45 @@ DAMAGE: dict[str, tuple[Change, str]] = {
         text_of("warnings_json", b'[{"code":"non_finite","code":"non_finite"}]'),
         "a name twice",
     ),
+    # the part of the workflow
+    "workflow a list": (text_of(DOCUMENT, b"[]"), DOCUMENT),
+    "workflow null": (text_of(DOCUMENT, b"null"), DOCUMENT),
+    "workflow no JSON": (text_of(DOCUMENT, b"{"), "damaged"),
+    "workflow empty": (text_of(DOCUMENT, b"{}"), f"{DOCUMENT}: workflow: Field required"),
+    "workflow numbers for text": (array_of(DOCUMENT, np.zeros(3)), "one text of fixed length"),
+    "workflow a link": (linked(DOCUMENT, h5py.SoftLink("/run_json")), f"{DOCUMENT} is a link"),
+    "workflow other text": (
+        attribute(DOCUMENT, "sha256", np.bytes_("0" * 64)),
+        f"{DOCUMENT} does not match its SHA-256",
+    ),
+    "workflow unknown name": (
+        workflow_with("estimate__more", b"1"),
+        f"{DOCUMENT}: estimate: .*unknown name 'more'",
+    ),
+    "workflow a name twice": (
+        workflow_with("workflow", b'{"name":"a","name":"b","version":"1"}'),
+        "a name twice",
+    ),
+    "workflow NaN literal": (
+        workflow_with("pour_temperature__value_k", b"NaN"),
+        "NaN is not a JSON number",
+    ),
+    "workflow NaN text": (
+        workflow_with("pour_temperature__value_k", b'"NaN"'),
+        rf"{DOCUMENT}: pour_temperature\.value_k",
+    ),
+    "workflow number beyond float": (
+        workflow_with("estimate__time_step_s", b"1e999"),
+        "out of range",
+    ),
+    "workflow bool for a count": (workflow_with("estimate__cells", b"true"), r"estimate\.cells"),
+    "workflow negative count": (workflow_with("estimate__cells", b"-1"), r"estimate\.cells"),
+    "workflow text for the keys": (
+        workflow_with("mold_temperature__source_keys", b'"Fake2000"'),
+        r"mold_temperature\.source_keys",
+    ),
+    "workflow bad hash": (workflow_with("model_sha256", b'"' + b"F" * 64 + b'"'), "model_sha256"),
+    "workflow in version 2": (second_version_with_a_workflow, f"unexpected entries: .*{DOCUMENT}"),
     "unknown name in the run": (edit_run(more=1), "run_json: .*unknown name 'more'"),
     "unknown name inside the run": (
         edit_run(time_step__more=1),
@@ -1254,6 +1376,9 @@ FLOOD: dict[str, Change] = {
     "names in a material": with_raw("materials", b"[" + MANY_NAMES + b"]"),
     "names in a warning": text_of("warnings_json", b"[" + MANY_NAMES + b"]"),
     "names in a range": warning_with(valid_range=MANY_NAMES),
+    "names in the workflow": text_of(DOCUMENT, MANY_NAMES),
+    "source keys of the workflow": workflow_with("pour_temperature__source_keys", EMPTY_ITEMS),
+    "long hash": workflow_with("model_sha256", LONG),
     "long name": with_raw("time_step", b"{" + LONG + b":1}"),
     "long number": with_raw("end_time_s", b"1" * 300_000 + b".0"),
     "long integer": with_raw("end_time_s", b"1" * 300_000),
@@ -1421,6 +1546,19 @@ def test_the_limit_of_a_document_holds_for_reading_and_writing(
     assert saved.read_bytes() == before
 
 
+def test_the_limit_of_a_document_holds_for_the_workflow(tmp_path: Path) -> None:
+    path = tmp_path / "results.h5"
+    keys = ["x" * results_file.MAX_JSON_BYTES]
+    big = {**WORKFLOW, "mold_temperature": {**WORKFLOW["mold_temperature"], "source_keys": keys}}
+    with pytest.raises(ResultsFileTooLargeError, match=DOCUMENT):
+        save_solidification_result(result(workflow_provenance=big), path)
+    save_solidification_result(result(), path)
+    with changed(path) as file:
+        put_text(file, DOCUMENT, b" " * (results_file.MAX_JSON_BYTES + 1))
+    with pytest.raises(ResultsFileTooLargeError, match=DOCUMENT):
+        load_solidification_result(path)
+
+
 @pytest.mark.parametrize("limit", [0, -1])
 def test_a_limit_that_is_not_positive_is_an_error(saved: Path, limit: int) -> None:
     with pytest.raises(ValueError, match="must be positive"):
@@ -1434,11 +1572,23 @@ def test_a_limit_that_is_not_positive_is_an_error(saved: Path, limit: int) -> No
 
 def test_a_newer_version_is_named_before_anything_else(saved: Path) -> None:
     with changed(saved) as file:
-        file.attrs["format_version"] = 3
+        file.attrs["format_version"] = 4
         del file["temperature_k"]
         file.create_group("something_new")
-    with pytest.raises(NewerResultsVersionError, match=r"version 3.*update mrFOUNDRY"):
+    with pytest.raises(NewerResultsVersionError, match=r"version 4.*update mrFOUNDRY"):
         load_solidification_result(saved)
+
+
+def test_a_file_of_the_second_version_still_opens(tmp_path: Path) -> None:
+    """It differs from a file without a part of the workflow only in its number."""
+    path = tmp_path / "results.h5"
+    expected = result(workflow_provenance=None)
+    save_solidification_result(expected, path)
+    with changed(path) as file:
+        assert file.attrs["format_version"] == 3
+        assert DOCUMENT not in file
+        second_version(file)
+    assert_same(load_solidification_result(path), expected)
 
 
 @pytest.mark.parametrize("version", [0, -1])

@@ -208,7 +208,7 @@ spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
-modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
@@ -220,7 +220,18 @@ Spacing, wall thickness and distances are printed in millimeters. The maximum di
 the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
 inscribed sphere: 16.67 mm here, against 20 mm for a block 40 mm high. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
-shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
+shape-factor values `r/k` are only a comparison, not the modulus. The `modulus volume:` line says
+how the volume was taken
+([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
+
+- `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
+  missing from the cooling area. A `modulus interval:` line then gives the two ends between which
+  the modulus lies, and how much of the surface is missing.
+- `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
+  line then gives the difference from the volume of the model, an error that the modulus carries. A
+  warning says what to do.
+
+The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
 until it settles. Instead of an estimate it prints `not determined` when the grid does not
 resolve the whole solid, and `not found` when no voxel center lies inside the solid.
@@ -312,7 +323,7 @@ spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
-modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
@@ -685,10 +696,11 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
-zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
 necks: 1
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
+volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
@@ -802,7 +814,8 @@ modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
 `-`: zone 1 above has no prominence, and the same
 holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
-only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
+only, not a classification of the shape. The `volumes:` line says whether the volumes are exact
+or counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed

@@ -36,8 +36,8 @@ Size of the voxels
 ------------------
 
 After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
-layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
-times.
+layer of the mold with the voxel size, and next to a chill also the layer of metal that the heat
+crosses. It warns when the grid was too coarse for the solidification times.
 
 Size of the mold box
 --------------------
@@ -85,9 +85,13 @@ from mrfoundry.solid.conditions import (
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
-from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
+from mrfoundry.solid.grid_check import (
+    MIN_HEATED_LAYER_VOXELS,
+    MIN_HEATED_METAL_LAYER_VOXELS,
+    heated_layer_warnings,
+)
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
-from mrfoundry.solid.probes import Probe, locate_probe
+from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
 from mrfoundry.solid.result import (
     STOPPED_QUANTITY,
     OutputState,
@@ -114,11 +118,12 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "3"
+SOLVER_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
-latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
+materials in the metal, then in the chill or sleeve, then in the sand."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -245,7 +250,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings]
+    warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
     warnings += _box_warnings(run, initial)
     warnings += _stopped_warnings(run)
     if run.is_solid:
@@ -296,6 +301,7 @@ def simulate_solidification(
                 "stop_when_solid": settings.stop_when_solid,
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
                 "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
+                "min_heated_metal_layer_voxels": MIN_HEATED_METAL_LAYER_VOXELS,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,
