@@ -376,7 +376,9 @@ In practice the error falls more slowly than the square. The observed order was 
 plate and 1.5 to 1.75 for the cube: halving the voxel divides the error by 2 to that power. The
 cause is the sand, not the metal: at first its heated layer is thinner than a voxel, so the first
 sand cells take up heat too slowly (issue
-[#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409)).
+[#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409)). After a run whose metal is all solid,
+the solver warns when that layer is thinner than 4 voxels at the last solidification time
+(`grid_check.py`).
 
 One part has no grid error at all. Assume freezing at one temperature, a held outer temperature, and
 a latent heat so large that sensible heat does not count. Let `dT = T_m - T_b` be the difference
