@@ -381,31 +381,37 @@ class _Material:
     ) -> _Material:
         return cls(triangles_m, inward_normals, _normal_error_rad(triangles_m), on_boundary)
 
-    def exits(
+    def outward_crossings(
         self, starts: NDArray[np.float64], ends: NDArray[np.float64]
     ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
-        """Where the lines from the surface points ``starts`` to ``ends`` leave the material.
-
-        A line leaves it at the first triangle on the boundary of the material that it
-        crosses outward. Bodies that touch or overlap leave no gap between them: the
-        triangles where they meet are not on the boundary
-        (:func:`~mrfoundry.geometry.shells.on_material_boundary`).
+        """The triangles that the lines from ``starts`` to ``ends`` cross outward.
 
         Returns:
-            The lines that leave the material, and the triangle and the point where each
-            does.
+            For every crossing the line, the triangle and the point, sorted by line and
+            along it.
         """
         line, triangle, position = segment_crossings(self.triangles_m, starts, ends)
         along = ends - starts
         outward = np.einsum("ij,ij->i", along[line], self.inward_normals[triangle]) < 0.0
         line, triangle, position = line[outward], triangle[outward], position[outward]
-        points = starts[line] + position[:, None] * along[line]
+        return line, triangle, starts[line] + position[:, None] * along[line]
+
+    def first_exits(
+        self, line: NDArray[np.int64], triangle: NDArray[np.int64], points: NDArray[np.float64]
+    ) -> NDArray[np.int64]:
+        """Which of the :meth:`outward_crossings` is the first of its line to leave the
+        material (positions; none for a line that stays in it).
+
+        That is the first one on the boundary of the material. Bodies that touch or overlap
+        leave no gap between them: the triangles where they meet are not on the boundary
+        (:func:`~mrfoundry.geometry.shells.on_material_boundary`).
+        """
+        on = np.arange(len(line))
         if self.on_boundary is not None and len(line):
-            on = self.on_boundary(points, triangle)
-            line, triangle, points = line[on], triangle[on], points[on]
-        # The crossings are sorted by line and position.
-        leaves, first = np.unique(line, return_index=True)
-        return leaves, triangle[first], points[first]
+            on = np.flatnonzero(self.on_boundary(points, triangle))
+        _, first = np.unique(line[on], return_index=True)
+        exits: NDArray[np.int64] = on[first]
+        return exits
 
     def joins(
         self,
@@ -423,10 +429,18 @@ class _Material:
         here, so that rounding does not remove a section.
         """
         joined = np.ones(len(starts), dtype=bool)
-        line, triangle, _ = self.exits(starts, ends)
+        line, triangle, points = self.outward_crossings(starts, ends)
         cosine = -np.einsum("ij,ij->i", normals[line], self.inward_normals[triangle])
         limit = np.minimum(OPPOSITE_FACE_ANGLE_RAD + self.normal_error_rad[triangle], math.pi)
-        joined[line] = cosine >= np.cos(limit)
+        aside = cosine < np.cos(limit)
+        # Only a line with a crossing that does not face its start can leave the material
+        # there: the boundary test, which is costly, is taken on those lines alone.
+        some = np.zeros(len(starts), dtype=bool)
+        some[line[aside]] = True
+        asked = some[line]
+        line, aside = line[asked], aside[asked]
+        exits = self.first_exits(line, triangle[asked], points[asked])
+        joined[line[exits]] = ~aside[exits]
         return joined
 
     def sections(
@@ -488,8 +502,9 @@ class _Material:
             ahead = rise > 0.0
             query, toward, length, rise = query[ahead], toward[ahead], length[ahead], rise[ahead]
             chord = (2.0 * radius * rise / length**2)[:, None] * toward
-            line, triangle, exit_m = self.exits(at[query], at[query] + chord)
-            query = query[line]
+            line, triangle, exit_m = self.outward_crossings(at[query], at[query] + chord)
+            exits = self.first_exits(line, triangle, exit_m)
+            query, triangle, exit_m = query[line[exits]], triangle[exits], exit_m[exits]
             facing = self.inward_normals[triangle]
             cosine = -np.einsum("ij,ij->i", facing, normals[query])
             facing_rad = limit_rad[query] - self.normal_error_rad[triangle]

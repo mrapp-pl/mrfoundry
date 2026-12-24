@@ -993,3 +993,107 @@ def test_without_a_proposal_the_warning_keeps_its_plain_advice() -> None:
     for bad in (0.0, -1.0, math.nan, math.inf):
         with pytest.raises(ValueError, match="denser_spacing_m"):
             thin_section_warnings(check, denser_spacing_m=bad)
+
+
+BLOCK_M = 0.1
+"""Edge of the two blocks on either side of a gap."""
+BLOCK_GAP_M = 0.003
+"""Width of the gap between them."""
+BLOCK: t0.Box = ((0.0, 0.0, 0.0), (BLOCK_M, BLOCK_M, BLOCK_M))
+RAISED_BLOCK: t0.Box = (
+    (BLOCK_M + BLOCK_GAP_M, 0.0, 0.9 * BLOCK_M),
+    (2.0 * BLOCK_M + BLOCK_GAP_M, BLOCK_M, 1.9 * BLOCK_M),
+)
+"""The second block, 90 mm higher: the top of the first and the bottom of the second face
+each other from 10 mm, with the gap between them."""
+
+
+def _share(mesh: SurfaceMesh, thickness_m: float, spacing_m: float) -> fill_check.SectionShare:
+    source = generate._FillSource.of(mesh)
+    assert source.inward_normals is not None
+    return sections_thinner_than(
+        source.triangles_m,
+        source.inward_normals,
+        thickness_m,
+        (spacing_m,) * 3,
+        on_boundary=source.on_boundary,
+    )
+
+
+@pytest.mark.parametrize("rotation", ROTATIONS)
+def test_two_thick_bodies_across_a_narrow_gap_have_no_thin_section(
+    rotation: tuple[float, tuple[float, float, float]] | None,
+) -> None:
+    # Issue #2247: 3.6 % of the surface counted as lying on a section of 10 mm, and the
+    # automatic spacing took passes of 2 mm voxels before it settled, with a warning.
+    pair = _bodies(BLOCK, RAISED_BLOCK)
+    if rotation is not None:
+        pair = _rotated(pair, *rotation)
+    assert _share(pair, 0.99 * BLOCK_M, 0.025).fraction == 0.0
+    generated = generate_voxel_grid(pair)
+    assert generated.warnings == ()
+    assert min(p.spacing_m for p in generated.estimate_passes) > 0.005
+    given = generate_voxel_grid(pair, 0.008)
+    assert not ({w.quantity for w in given.warnings} & {THIN_SECTION_QUANTITY})
+    assert HIDDEN_SECTION_QUANTITY not in {w.quantity for w in given.warnings}
+
+
+def test_a_gap_inside_one_body_is_no_section_either() -> None:
+    # The same two blocks, joined into one body by a slab under both and a wall under the
+    # raised one, away from the gap: no section is thinner than 80 mm.
+    x1 = RAISED_BLOCK[1][0]
+    foot = (0.0, 0.0, -BLOCK_M), (x1, BLOCK_M, 0.0)
+    wall = (x1 - 0.08, 0.0, -BLOCK_M), (x1, BLOCK_M, BLOCK_M)
+    joined = _mesh([BLOCK, RAISED_BLOCK, foot, wall])
+    assert len(find_shells(joined).shells) == 1
+    assert _share(joined, 0.05, 0.0125).fraction == 0.0
+
+
+@pytest.mark.parametrize("rotation", ROTATIONS)
+def test_a_thin_plate_next_to_a_gap_keeps_its_section(
+    rotation: tuple[float, tuple[float, float, float]] | None,
+) -> None:
+    # A 10 mm plate 3 mm above a block: a section of 10 mm, with the block or without it.
+    plate: t0.Box = ((0.05, 0.0, BLOCK_M + 0.003), (0.15, BLOCK_M, BLOCK_M + 0.013))
+    alone, both = _bodies(plate), _bodies(BLOCK, plate)
+    if rotation is not None:
+        alone, both = _rotated(alone, *rotation), _rotated(both, *rotation)
+    for mesh in (alone, both):
+        share = _share(mesh, 0.03, 0.0075)
+        assert share.section_m == pytest.approx(0.01, rel=1e-6)
+    # The two large faces of the plate, and nothing of the block.
+    area = 2.0 * 0.1 * 0.1
+    whole = 6.0 * BLOCK_M**2 + area + 4.0 * 0.1 * 0.01
+    assert _share(both, 0.03, 0.0075).fraction == pytest.approx(area / whole, abs=0.005)
+
+
+def test_bodies_that_touch_leave_no_gap_between_them() -> None:
+    # Two 10 mm plates on each other are one section of 20 mm where they overlap.
+    lower: t0.Box = ((0.0, 0.0, 0.0), (0.1, 0.1, 0.01))
+    upper: t0.Box = ((0.0, 0.0, 0.01), (0.1, 0.1, 0.02))
+    stack = _bodies(lower, upper)
+    assert _share(stack, 0.015, 0.00375).fraction == 0.0
+    share = _share(stack, 0.03, 0.0075)
+    assert share.section_m == pytest.approx(0.02, rel=1e-6)
+    # The two outer faces, of a surface that holds both plates whole.
+    assert share.fraction == pytest.approx(0.02 / 0.048, abs=0.005)
+
+
+def test_a_section_is_seen_where_its_samples_lie_across_grooves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A plate of 76 x 80 mm, 4 mm thick, with ribs 4 mm wide and high, 4 mm apart: with a
+    # threshold of 90 mm its whole surface lies on thin sections. The samples are about 13 mm
+    # apart, so some points have facing samples only across the grooves.
+    pitch, height = 0.004, 0.004
+    top: t0.Box = ((0.0, 0.0, height), (19 * pitch, 0.08, 2.0 * height))
+    ribs: list[t0.Box] = [
+        ((2 * i * pitch, 0.0, 0.0), ((2 * i + 1) * pitch, 0.08, height)) for i in range(10)
+    ]
+    ribbed = _mesh([top, *ribs])
+    share = _share(ribbed, 0.09, 0.018)
+    assert share.fraction == 1.0
+    assert share.section_m == pytest.approx(0.004, rel=1e-6)
+    # The lines spread over the ball find the section of those points.
+    monkeypatch.setattr(fill_check, "_BALL_LINES", 0)
+    assert _share(ribbed, 0.09, 0.018).fraction < 1.0
