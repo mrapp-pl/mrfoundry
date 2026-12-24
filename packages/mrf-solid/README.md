@@ -17,6 +17,9 @@ What is here today:
   replace it (`update_step=`); the rest of the run stays the same.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
+- `mrfoundry.solid.niyama`: the thermal gradient, the cooling rate and the Niyama value
+  G / sqrt(cooling rate) of every metal cell, as an observer. The evaluation point is a required
+  input with a source; there is no threshold and no verdict.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
@@ -34,6 +37,17 @@ result = simulate_solidification(
 result.solidification_time_s  # one value per cell; NaN outside the metal
 result.warnings  # must be shown with the result (rule 11)
 ```
+
+The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
+
+```python
+niyama = Niyama(EvaluationTemperature(temperature_k=..., source=...))
+simulate_solidification(..., observers=[niyama])
+niyama.result.niyama_sqrt_k_sqrt_s_per_m  # NaN where it is not known
+```
+
+It is too high where the freezing zone is thinner than a cell (the run warns), and unreliable in
+the cells next to the mold, above all at curved walls. The module docstring has the numbers.
 
 Limits of the solver:
 
