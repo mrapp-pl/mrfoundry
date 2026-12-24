@@ -206,6 +206,7 @@ from mrfoundry.mesh.alignment import (
     Alignment,
     GridLayout,
     _aligned_spacing,
+    _fewest_cells,
     _integer,
     _real_as_float,
     _real_triple,
@@ -320,6 +321,10 @@ WALL_ESTIMATE_QUANTITY = "thinnest_wall_estimate_change_voxels"
 # Cells across the smallest bounding-box extent in the first automatic-spacing pass.
 _FIRST_PASS_CELLS_ACROSS_MIN_EXTENT = 8
 # Growth factor margin when coarsening the spacing to meet the cell limit.
+_CELL_LIMIT_SCAN_RATIO = 1.01
+"""Step between the spacings tried when growing by the cell count finds no grid within the
+limit: the grid found is at most about this much coarser than the finest one that fits."""
+
 _CELL_LIMIT_MARGIN = 1.001
 _MAX_CELL_LIMIT_STEPS = 200
 
@@ -491,37 +496,40 @@ def _fit_cell_limit(
         )
         return layout, aligned
 
+    extents = [float(e) for e in bounds[1] - bounds[0]]
     spacing = spacing_m
     for _ in range(_MAX_CELL_LIMIT_STEPS):
         layout, used = fitting(spacing)
         if layout is None:
-            break
-        if layout.cell_count <= max_cells:
+            cells = _fewest_cells(extents, spacing)
+            if cells <= max_cells:  # the spacing itself would do, but not for the planes
+                break
+        elif layout.cell_count <= max_cells:
             return layout, used
-        spacing *= _cube_root_of_ratio(layout.cell_count, max_cells) * _CELL_LIMIT_MARGIN
-    # That growth is too slow where the padding makes up most of the cells (issue #2246), and
-    # it has no cell count to go by where the planes fit no finer grid: bisect up to one voxel
-    # per axis, or as few as the planes allow.
-    too_fine, spacing = spacing, float(np.max(bounds[1] - bounds[0]))
-    best, used = fitting(spacing)
-    if best is None or best.cell_count > max_cells:
-        planes = "".join(
-            f" and the reference plane {p.name!r} at {p.axis} = {p.coordinate_m} m"
-            for p in alignment.planes
-        )
-        advice = "drop a reference plane or the bounding-box alignment, " if planes else ""
-        raise CellLimitError(
-            f"no grid of at most max_cells={max_cells} cells was found that takes the padding "
-            f"of {padding_voxels} voxels{planes}; {advice}raise max_cells or use less padding"
-        )
-    while spacing > too_fine * _CELL_LIMIT_MARGIN:
-        middle = math.sqrt(too_fine) * math.sqrt(spacing)  # the product can underflow
-        candidate, candidate_used = fitting(middle)
-        if candidate is not None and candidate.cell_count <= max_cells:
-            best, used, spacing = candidate, candidate_used, middle
         else:
-            too_fine = middle
-    return best, used
+            cells = layout.cell_count
+        spacing *= _cube_root_of_ratio(cells, max_cells) * _CELL_LIMIT_MARGIN
+    # That growth is too slow where the padding makes up most of the cells (issue #2246), and
+    # it has no cell count to go by where the planes fit no finer grid. Whether they fit does
+    # not change evenly with the spacing, so try one after the other, up to one voxel per axis
+    # or as few as the planes allow.
+    coarsest = max(extents)
+    while True:
+        spacing = min(spacing * _CELL_LIMIT_SCAN_RATIO, coarsest)
+        layout, used = fitting(spacing)
+        if layout is not None and layout.cell_count <= max_cells:
+            return layout, used
+        if spacing >= coarsest:
+            break
+    planes = "".join(
+        f" and the reference plane {p.name!r} at {p.axis} = {p.coordinate_m} m"
+        for p in alignment.planes
+    )
+    advice = "drop a reference plane or the bounding-box alignment, " if planes else ""
+    raise CellLimitError(
+        f"no grid of at most max_cells={max_cells} cells was found that takes the padding "
+        f"of {padding_voxels} voxels{planes}; {advice}raise max_cells or use less padding"
+    )
 
 
 def _cube_root_of_ratio(cells: int, max_cells: int) -> float:
@@ -889,7 +897,7 @@ def _auto_spacing(
     # The last estimate that had at least min_voxels voxels across: only such an estimate
     # can confirm the next one.
     reference: WallEstimate | None = None
-    reference_shape: tuple[int, int, int] | None = None
+    reference_grid: tuple[tuple[int, int, int], tuple[float, float, float]] | None = None
     # Whether an earlier pass gave an estimate: from then on the passes only refine.
     estimated_before = False
     # A settled pass finer than needed, kept while one coarser pass is tried.
@@ -906,9 +914,10 @@ def _auto_spacing(
         resolved = _pass_resolved(fill)
         current = _Pass(grid, estimate, fill, spacing, used, limited, index)
         change: float | None = None
+        laid_out = (grid.shape, grid.spacing_m)
         # The cell limit can lead back to the grid of the reference estimate, which then
         # confirms nothing.
-        if estimate is not None and reference is not None and grid.shape != reference_shape:
+        if estimate is not None and reference is not None and laid_out != reference_grid:
             coarser = max(estimate.spacing_m, reference.spacing_m)
             change = abs(estimate.thickness_m - reference.thickness_m) / coarser
         records.append(
@@ -951,7 +960,7 @@ def _auto_spacing(
             )
             if coarsen:
                 finer, reference, spacing = current, estimate, target
-                reference_shape = grid.shape
+                reference_grid = laid_out
                 continue
             selected, stable = current, True
             break
@@ -979,7 +988,7 @@ def _auto_spacing(
                 spacing, section_m / min_voxels, grid.max_spacing_m / CONFIRMED_REFINEMENT_RATIO
             )
         elif estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
-            reference, reference_shape = estimate, grid.shape
+            reference, reference_grid = estimate, laid_out
         h = grid.max_spacing_m
         if spacing > h and h / MIN_REFINEMENT_RATIO < largest_edge(spacing) < (
             h * MIN_REFINEMENT_RATIO * (1.0 - DISTANCE_FIELD_RTOL)

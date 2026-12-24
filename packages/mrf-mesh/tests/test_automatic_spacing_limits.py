@@ -269,6 +269,15 @@ def test_a_grid_repeated_by_the_cell_limit_does_not_settle(part: int, max_cells:
     assert {w.quantity for w in generated.warnings} >= {"spacing_m", WALL_ESTIMATE_QUANTITY}
 
 
+def test_a_spacing_far_below_the_limit_is_coarsened_to_a_grid_that_fits() -> None:
+    alignment = Alignment.with_bounding_box(ReferencePlane("p", "z", 0.001))
+    generated = generate_voxel_grid(
+        _box(0.2, 0.1, 0.004), alignment=alignment, thinnest_wall_m=0.001, max_cells=20_000
+    )
+    assert generated.grid.shape == (80, 41, 6)
+    assert [w.quantity for w in generated.warnings][:1] == ["spacing_m"]
+
+
 @pytest.mark.parametrize("wall_m", [1e-300, 1e-9])
 def test_a_plane_that_never_fits_ends_with_an_error_that_names_it(wall_m: float) -> None:
     # The minimum face of the box always lies on a voxel face, never on a voxel center.
