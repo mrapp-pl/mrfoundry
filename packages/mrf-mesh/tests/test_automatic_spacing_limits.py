@@ -299,3 +299,16 @@ def test_a_plane_that_never_fits_ends_with_an_error_that_names_it(wall_m: float)
     alignment = Alignment.with_bounding_box(ReferencePlane("p", "x", 0.0, _CENTERS))
     with pytest.raises(CellLimitError, match=r"reference plane 'p' at x = 0.0 m; drop a"):
         generate_voxel_grid(_CUBE, alignment=alignment, thinnest_wall_m=wall_m, max_cells=50_000)
+
+
+@pytest.mark.parametrize("part", [6, 7, 12, 13])
+def test_a_plane_rounded_to_a_micrometer_gets_the_grid_of_the_exact_one(part: int) -> None:
+    # The rounding is within the coordinate band only for a spacing finer than the coarsest
+    # one that reaches this number of cells.
+    alignment = _plane_x(round(CUBE_M / part, 6))
+    explicit = generate_voxel_grid(_CUBE, CUBE_M / part, alignment=alignment)
+    generated = generate_voxel_grid(_CUBE, alignment=alignment)
+    assert explicit.grid.shape == (part + 2,) * 3
+    assert generated.grid.shape[0] - 2 in (part, 2 * part)
+    assert generated.warnings == ()
+    assert generated.estimate_stable
