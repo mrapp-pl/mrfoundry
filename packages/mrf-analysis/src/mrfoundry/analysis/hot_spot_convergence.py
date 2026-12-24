@@ -803,8 +803,9 @@ def _radius_warning(match: NeckMatch) -> RuleWarning | None:
             f"the neck between zones {match.coarse_zones[0]} and {match.coarse_zones[1]} on the "
             f"coarse grid has a radius of {match.coarse_radius_m:.6g} m, but "
             f"{match.fine_radius_m:.6g} m on the fine grid (zones {match.fine_zones[0]} and "
-            f"{match.fine_zones[1]}): the change of {change_text} m is beyond the {limit_text} m that the two voxel sizes "
-            "allow; the radius of the neck depends on the grid"
+            f"{match.fine_zones[1]}): the change of {change_text} m is beyond "
+            f"the {limit_text} m that the two voxel sizes allow; the radius of the neck "
+            "depends on the grid"
         ),
     )
 

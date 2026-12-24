@@ -191,12 +191,16 @@ comparison warnings are:
   the finer grid places it, more than the two voxel sizes allow; its position depends on the
   grid. Use the finer voxel spacing." In front of it stands, for example, "Hot spot 1 at h,
   position X; Y; Z mm, matched with hot spot 2 at h/2".
-- **A neck exists on one grid only**, or its radius changes by more than the two voxel sizes
-  allow. The text of the warning names the zones and the radius on each grid. A thin neck can be
-  closed on the coarser grid, and then its zone cannot be fed through it.
-  The app then also says "Result: the hot spots depend on the grid."
+- **A neck exists on one grid only.** "A neck with a radius of N mm found at one voxel spacing
+  does not exist at the other; the necks depend on the grid. Use the finer voxel spacing." A thin
+  neck can be closed on the coarser grid, and then its zone cannot be fed through it.
+  `mrf hot-spots` also names the zones.
+- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
+  neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
+  voxel spacing."
 
-All of these mean the same thing: the result depends on the grid, so **use the finer voxel
+With any of these the app says "Result: the hot spots depend on the grid.", also when only a neck
+differs. All of them mean the same thing: the result depends on the grid, so **use the finer voxel
 spacing** and check again. A comparison without these warnings means that the set of hot spots
 and the necks did not change between `h` and `h / 2` by more than the grids allow; it does not prove
 that the hot spots are where a casting engineer would put them, nor that the radius of a thin neck
@@ -206,7 +210,8 @@ makes both smaller.
 
 When the distances were not measured to the surface (see [the shape
 factor](#the-shape-factor-k-is-a-number-for-comparison-only)), no such limit is known. The change of
-the neck radius is then not checked, and a warning says so.
+the neck radius is then not checked: "The change of the neck radius between the two voxel spacings
+was not checked (necks: N): ..." This does not change the result.
 
 ## Feeding routes and the Heuvers check
 
