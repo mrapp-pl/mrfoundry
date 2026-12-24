@@ -721,6 +721,7 @@ def test_a_boss_on_a_thin_plate_warns_on_its_zone_and_once_on_the_analysis() -> 
     for warnings in (zone.warnings, result.warnings):
         (warning,) = [w for w in warnings if w.quantity == ZONE_BLOCK_MODULUS_QUANTITY]
         assert warning.value is not None
-        assert warning.value > 1.3
+        assert zone.modulus_m is not None
+        assert warning.value > 1.3 * zone.modulus_m
     # The modulus of the zone stays that of the whole zone.
     assert zone.modulus_m == result.moduli[0].modulus_m

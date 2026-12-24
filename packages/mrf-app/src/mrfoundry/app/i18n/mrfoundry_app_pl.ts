@@ -831,8 +831,8 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
-        <source>The modulus of a feeding zone includes thin walls or bars: its thick part alone has a modulus {percent} % higher. A riser sized from the modulus of the zone can freeze before the thick part, so size it from the thick part.</source>
-        <translation>Moduł strefy zasilania obejmuje cienkie ścianki lub żebra: sama jej gruba część ma moduł większy o {percent} %. Nadlew dobrany na moduł strefy może zakrzepnąć przed grubą częścią, więc dobierz go na grubą część.</translation>
+        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. The volume to feed stays that of the whole zone.</source>
+        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Objętość do zasilenia to nadal cała strefa.</translation>
     </message>
     <message>
         <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>

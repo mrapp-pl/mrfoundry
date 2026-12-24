@@ -748,10 +748,11 @@ class FieldPanel(QDockWidget):
             ).format(prominence=self.mm(warning.value))
         if warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY and warning.value is not None:
             return self.tr(
-                "The modulus of a feeding zone includes thin walls or bars: its thick part alone "
-                "has a modulus {percent} % higher. A riser sized from the modulus of the zone can "
-                "freeze before the thick part, so size it from the thick part."
-            ).format(percent=self.number(f"{(warning.value - 1.0) * 100.0:.0f}"))
+                "The modulus of a feeding zone includes its thinner parts (walls, bars or a "
+                "taper): the thick part alone has a modulus of about {modulus} mm. A riser sized "
+                "from the modulus of the zone can freeze before the thick part, so use the modulus "
+                "of the thick part for the riser. The volume to feed stays that of the whole zone."
+            ).format(modulus=self.mm(warning.value))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "

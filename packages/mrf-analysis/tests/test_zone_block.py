@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_moduli
 from mrfoundry.analysis.zone_block import (
     MAX_BLOCK_MODULUS_RATIO,
@@ -17,7 +19,7 @@ from mrfoundry.analysis.zone_block import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
 Box = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
@@ -81,7 +83,7 @@ def test_a_boss_on_a_thin_plate_warns_with_both_moduli(pose: tuple[float, float,
     warning = block_modulus_warning(1, zone, block)
     assert warning is not None
     assert warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY
-    assert warning.value == pytest.approx(block / zone)
+    assert warning.value == block
     assert f"{zone * 1e3:.2f} mm" in warning.message
     assert f"{block * 1e3:.2f} mm" in warning.message
 
@@ -93,20 +95,105 @@ def test_a_wall_thicker_than_half_the_boss_is_not_split_off() -> None:
 
 
 @pytest.mark.parametrize("pose", POSES)
-def test_a_block_is_split_from_the_bar_to_its_neck(pose: tuple[float, float, float]) -> None:
-    """Two equal blocks of 40 mm and a bar of 12 mm: the bar is not in either block."""
+@pytest.mark.parametrize("bar_mm", [12, 24])
+def test_a_block_is_split_from_the_bar_to_its_neck(
+    bar_mm: float, pose: tuple[float, float, float]
+) -> None:
+    """Two equal blocks of 40 mm and a bar: the bar is not in either block. The bar of 24 mm is
+    thicker than half of the block; there only the neck radius splits it off."""
+    low, high = 20 - bar_mm / 2, 20 + bar_mm / 2
     boxes: list[Box] = [
         ((0, 40), (0, 40), (0, 40)),
-        ((40, 100), (14, 26), (14, 26)),
+        ((40, 100), (low, high), (low, high)),
         ((100, 140), (0, 40), (0, 40)),
     ]
     mesh = _union(boxes, pose)
     analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 2e-3)))
     assert len(analysis.hot_spots) == 2
     # The cut to the bar is not cooling surface.
-    by_hand = 40**3 / (6 * 40**2 - 12**2) / 1e3
+    by_hand = 40**3 / (6 * 40**2 - bar_mm**2) / 1e3
     for modulus in block_moduli(analysis, mesh):
         assert modulus.modulus_m == pytest.approx(by_hand, rel=0.05)
+
+
+def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:
+    """The blocks from the three steps of the module docstring, one voxel at a time, and the voxels
+    that rounding decides (as far from a sphere as its radius)."""
+    grid, zones = analysis.field.grid, analysis.zones
+    spacing = np.array(grid.spacing_m)
+    values = analysis.field.values_m
+    offsets = [o for o in itertools.product((-1, 0, 1), repeat=3) if o != (0, 0, 0)]
+    reach = 0.25 * float(np.linalg.norm(spacing))
+    covered, unsure = np.zeros(zones.shape, dtype=bool), np.zeros(zones.shape, dtype=bool)
+
+    def around(cell: tuple[int, ...]) -> list[tuple[tuple[int, ...], float]]:
+        near = [
+            (tuple(np.add(cell, o).tolist()), float(np.linalg.norm(o * spacing))) for o in offsets
+        ]
+        return [(c, w) for c, w in near if min(c) >= 0 and np.all(np.less(c, zones.shape))]
+
+    for spot in analysis.hot_spots:
+        necks = [c.neck_radius_m for c in analysis.connections if spot.zone in (c.zone_a, c.zone_b)]
+        neck, radius = max(necks, default=0.0), spot.inscribed_radius_m
+        level = neck + 0.5 * (radius - neck)
+        core: set[tuple[int, ...]] = {spot.peak_index}
+        waiting: list[tuple[int, ...]] = [spot.peak_index]
+        while waiting:
+            for cell, _ in around(waiting.pop()):
+                if cell not in core and zones[cell] == spot.zone and values[cell] >= level:
+                    core.add(cell)
+                    waiting.append(cell)
+        centers = np.array(sorted(core))
+        own = np.argwhere(zones == spot.zone)
+        away = np.linalg.norm((own[:, None] - centers[None]) * spacing, axis=2)
+        for sphere in np.linspace(level, radius, 6):
+            wide = values[tuple(centers.T)] >= sphere
+            if wide.any():
+                nearest = away[:, wide].min(axis=1) - (sphere + reach)
+                covered[tuple(own[nearest <= 0.0].T)] = True
+                unsure[tuple(own[np.abs(nearest) < 1e-6 * reach].T)] = True
+
+    blocks, doubt = np.zeros_like(zones), np.zeros(zones.shape, dtype=bool)
+    for start in map(tuple, np.argwhere(zones > 0).tolist()):
+        cell = start
+        while True:
+            doubt[start] |= unsure[cell]
+            if covered[cell]:
+                blocks[start] = zones[start]
+                break
+            here = values[cell]
+            steps = [((values[c] - here) / w, c) for c, w in around(cell) if grid.mask[c]]
+            steepest = max((s for s, _ in steps), default=0.0)
+            if steepest < 0.25:
+                break
+            cell = next(c for s, c in steps if s == steepest)
+    return blocks, doubt
+
+
+@pytest.mark.parametrize("cubic", [True, False])
+def test_the_blocks_match_the_definition_on_random_solids(cubic: bool) -> None:
+    rng = np.random.default_rng(2527)
+    several = partial = 0
+    for number in range(40):
+        shape = rng.integers(10, 20, 3)
+        mask = np.zeros(shape, dtype=bool)
+        for _ in range(int(rng.integers(2, 6))):
+            low = [int(rng.integers(0, s - 3)) for s in shape]
+            mask[tuple(slice(a, a + int(rng.integers(3, 11))) for a in low)] = True
+        spacing = (1e-3, 1e-3, 1e-3) if cubic else tuple(rng.choice([0.7e-3, 1e-3, 1.5e-3], 3))
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=spacing)
+        field = distance_field_m(grid)
+        if number % 2:  # the distance to the surface: about half a voxel less
+            values = np.where(mask, np.maximum(field.values_m - min(spacing) / 2, 1e-6), 0.0)
+            field = DistanceField(grid, values, reference=DistanceReference.SURFACE)
+        analysis = find_hot_spots(field)
+        expected, unsure = _by_definition(analysis)
+        blocks = zone_blocks(analysis)
+        np.testing.assert_array_equal(blocks[~unsure], expected[~unsure])
+        several += len(analysis.hot_spots) > 1
+        partial += bool(0 < np.count_nonzero(blocks) < np.count_nonzero(mask))
+    assert several > 3
+    assert partial > 10
 
 
 def test_the_block_lies_in_its_zone_and_holds_the_peak() -> None:
@@ -125,6 +212,9 @@ def test_the_warning_starts_above_the_limit() -> None:
     warning = block_modulus_warning(3, zone, zone * MAX_BLOCK_MODULUS_RATIO * 1.001)
     assert warning is not None
     assert "the modulus of zone 3, 4.00 mm" in warning.message
-    assert "10.1 % more (at most 10 % allowed)" in warning.message
+    assert "10.1 % more (the program warns above 10 %)" in warning.message
+    assert "the volume to feed stays that of the whole zone" in warning.message
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == pytest.approx(MAX_BLOCK_MODULUS_RATIO * zone)
     assert block_modulus_warning(1, None, zone) is None
     assert block_modulus_warning(1, zone, None) is None

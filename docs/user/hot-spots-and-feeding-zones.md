@@ -143,17 +143,22 @@ the hot spot threshold; it may be a separate hot spot that the grid does not res
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
 
-**A zone holds a thick part and thin walls.** The modulus of a zone counts everything that drains
-into its hot spot, thin walls and bars too, and they pull it down. A block of 40 mm in the middle of
-a plate of 120 x 120 x 8 mm is one zone with a modulus of 4.4 mm, although the block alone has about
-7 mm. When the thick part has a modulus more than 10 % higher than the zone, the zone warns: "The
-modulus of a feeding zone includes thin walls or bars: its thick part alone has a modulus N %
-higher. A riser sized from the modulus of the zone can freeze before the thick part, so size it from
-the thick part." [`mrf hot-spots`](../cli.md#mrf-hot-spots) gives both moduli. The thick part is what
-lies around the hot spot up to the place where the metal becomes a wall or a bar of even thickness.
-The program does not split off a wall that is more than half as thick as the thick part, and then
-does not warn, although the modulus can still be too low: 13 % in the example with a plate of 24 mm.
-For such a casting, calculate the modulus of the thick part by hand.
+**A zone holds a thick part and thinner ones.** The modulus of a zone counts everything that drains
+into its hot spot, thin walls and bars too, and they pull it down. A plate of 120 x 120 x 8 mm with
+a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with a modulus of about 4.4
+mm, although the block alone has about 7 mm. When the thick part has a modulus more than 10 % higher
+than the zone, the zone warns: "The modulus of a feeding zone includes its thinner parts (walls,
+bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the modulus
+of the zone can freeze before the thick part, so use the modulus of the thick part for the riser.
+The volume to feed stays that of the whole zone."
+
+**No warning is no proof.** The program does not split off a wall that is more than about half as
+thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
+It does not warn then, although the modulus can be up to about 30 % too low in our examples: a pad
+of 60 x 60 x 18 mm on a plate of 10 mm, or crossing ribs of 12 mm on a plate of 12 mm. For such a
+casting, calculate the modulus of the thick part by hand, and do not count the area where the wall
+joins it as cooling surface. Near these limits the warning also depends on the voxel size and on how
+the part lies in the grid.
 
 **The voxel volume does not match the model.** The zone moduli take their volume from voxels
 and their cooling area from the surface. If the voxel volume of all zones together differs

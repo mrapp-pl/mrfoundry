@@ -1,13 +1,13 @@
 """The thick part of a feeding zone, and the warning when its modulus is well above that of
 the zone (issue #2527).
 
-A feeding zone is everything that drains toward one hot spot, so it also holds the thin walls
-and bars around the thick place. They cool fast and pull the modulus ``V/A`` of the whole zone
-down: a boss on a thin plate gets a modulus close to that of the plate, and a riser sized from it
-can freeze before the boss. This module finds the **block**, the thick part of the zone, and its
-modulus, and compares the two. It changes no zone and no zone modulus; it only warns
-(:data:`ZONE_BLOCK_MODULUS_QUANTITY`). Which of the two moduli sizes a riser is an open decision
-(issue #2209).
+A feeding zone is everything that drains toward one hot spot, so it also holds the thin walls and
+bars around the thick place, or the thin end of a taper. They cool fast and pull the modulus
+``V/A`` of the whole zone down: a boss on a thin plate gets a modulus close to that of the plate,
+and a riser sized from it can freeze before the boss. This module finds the **block**, the thick
+part of the zone, and its modulus, and compares the two. It changes no zone and no zone modulus; it
+only warns (:data:`ZONE_BLOCK_MODULUS_QUANTITY`). Which of the two moduli sizes a riser is an open
+decision (issue #2209).
 
 The block
 ---------
@@ -24,20 +24,30 @@ The block
    an edge with the angle ``a`` the field rises with the slope ``sin(a / 2)``, so an edge
    sharper than about 29 degrees counts as a thin wall.
 
-The numbers are our own choices for a numerical definition, not physical constants. On solids
-without a thin part (a cube, plates, bars, cylinders, a sphere, a prism with angles of 60
-degrees, in four poses at 2 mm voxels) the modulus of the block is that of the zone within
-0.2 %. On a block of 40 mm on a plate of 120 x 120 mm it was 1.57 to 1.63 times that of the zone
-for a plate of 8 mm, 1.20 to 1.24 for 16 mm.
+The numbers are our own choices for a numerical definition, not physical constants. Solids
+without a thin part (a cube, plates, bars, cylinders, a sphere, a prism with angles of 60 degrees,
+turned against the grid) got no warning: their block had the modulus of the zone within 0.2 %, the
+prism within 2.1 %. On a block of 40 mm on a plate of 120 x 120 mm it was 1.56 to 1.63 times that
+of the zone for a plate of 8 mm, 1.18 to 1.24 for 16 mm.
+
+Compared with our solidification solver on 15 made-up castings that warn, each with a poor and a
+good conductor of heat (2 mm cells), the modulus of the block was 9 % below to 23 % above the
+solver. That of the zone was 6 to 34 % below it.
 
 Limits
 ------
 
 * A wall thicker than half of the thick place (its half thickness above the level of the core)
-  is not split off, so there is no warning although the modulus can be too low: with the plate
-  of 24 mm above it was 13 % below that of our solidification solver.
+  is not split off, and a junction of walls or ribs of similar thickness has no thick part of its
+  own in this sense. There is no warning then, although the modulus can be too low: by up to 32 %
+  against our solver (a pad of 60 x 60 x 18 mm on a plate of 10 mm), 31 % for crossing ribs of 12
+  mm on a plate of 12 mm, 22 % for a T of plates of 16 mm.
+* Near the limit the warning depends on the voxel size and on the pose. With 4 mm voxels, 4 across
+  the wall, the block of 40 mm on a plate of 16 mm warned in 2 of 10 poses, with 2 and 3 mm in all.
 * The block is still a geometric estimate. Heat that flows from the block into a thin wall is
   not in it, so for a metal that conducts heat well the true value lies below it.
+* Only the modulus is that of the thick part. The volume that the riser feeds stays that of the
+  whole zone.
 * No warning is no proof that the modulus of the zone fits its thick part.
 
 All quantities are SI.
@@ -56,6 +66,7 @@ from mrfoundry.analysis.hot_spots import (
     _OFFSETS,
     _STRUCTURE_26,
     HotSpotAnalysis,
+    _body_grid,
     _steepest_ascent_codes,
 )
 from mrfoundry.analysis.modulus import RegionModulus, _region_moduli
@@ -83,16 +94,18 @@ WALL_SLOPE: Final = 0.25
 SPHERE_LEVELS: Final = 6
 """Radii at which the inscribed spheres of the core are taken. Each sphere is drawn with the
 next smaller one, so its radius is low by at most ``(1 - CORE_LEVEL) r / 5``, 10 % of ``r``.
-Step 3 adds what they miss: with 12 radii the moduli were the same."""
+Step 3 adds what they miss: 12 radii changed the moduli by up to 0.2 %."""
 
 MAX_BLOCK_MODULUS_RATIO: Final = 1.1
 """Largest modulus of the block, as a multiple of the modulus of the zone, without a warning.
-Our own choice: twice the 5 % by which the modulus of a block differed from our solidification
-solver (issue #2209); not a physical constant."""
+Our own choice, about the error of the modulus of a block against our solidification solver in a
+poor conductor (9 %; module docstring), and well above the 2 % that plain solids reach; not a
+physical constant."""
 
-ZONE_BLOCK_MODULUS_QUANTITY: Final = "zone_block_modulus_ratio"
+ZONE_BLOCK_MODULUS_QUANTITY: Final = "zone_block_modulus"
 """Quantity name of the warning that the thick part of a zone has a clearly higher modulus than
-the zone; its value is the ratio of the two."""
+the zone; its value is the modulus of the thick part, in meters, and its range ends at
+:data:`MAX_BLOCK_MODULUS_RATIO` times that of the zone."""
 
 
 def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
@@ -157,7 +170,7 @@ def _climbs_to(analysis: HotSpotAnalysis, covered: NDArray[np.bool_]) -> NDArray
     field = analysis.field
     shape = field.grid.shape
     solid = np.flatnonzero(analysis.zones)
-    code = _steepest_ascent_codes(field).ravel()[solid]
+    code = _steepest_ascent_codes(field, _body_grid(field)).ravel()[solid]
     offsets = np.array([*_OFFSETS, (0, 0, 0)], dtype=np.int64)
     lengths = np.linalg.norm(offsets * np.asarray(field.grid.spacing_m), axis=1)
     lengths[-1] = np.inf  # no higher neighbor: slope 0
@@ -203,11 +216,11 @@ def block_modulus_warning(
     :data:`MAX_BLOCK_MODULUS_RATIO` times that of the zone, or ``None``."""
     if zone_modulus_m is None or block_modulus_m is None or zone_modulus_m <= 0.0:
         return None
-    ratio = block_modulus_m / zone_modulus_m
-    if ratio <= MAX_BLOCK_MODULUS_RATIO:
+    limit_m = MAX_BLOCK_MODULUS_RATIO * zone_modulus_m
+    if block_modulus_m <= limit_m:
         return None
     more_text, limit_text = outside_limit_texts(
-        (ratio - 1.0) * 100.0,
+        (block_modulus_m / zone_modulus_m - 1.0) * 100.0,
         (MAX_BLOCK_MODULUS_RATIO - 1.0) * 100.0,
         side="above",
         value_spec=".0f",
@@ -216,12 +229,14 @@ def block_modulus_warning(
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=ZONE_BLOCK_MODULUS_QUANTITY,
-        value=ratio,
-        valid_range=ValidityRange(min=0.0, max=MAX_BLOCK_MODULUS_RATIO, unit="1"),
+        value=block_modulus_m,
+        valid_range=ValidityRange(min=0.0, max=limit_m, unit="m"),
         message=(
-            f"the modulus of zone {zone}, {zone_modulus_m * 1e3:.2f} mm, includes thin walls or "
-            f"bars: its thick part alone has about {block_modulus_m * 1e3:.2f} mm, {more_text} % "
-            f"more (at most {limit_text} % allowed); a riser sized from the modulus of the zone "
-            "can freeze before the thick part, so size it from the thick part"
+            f"the modulus of zone {zone}, {zone_modulus_m * 1e3:.2f} mm, includes its "
+            f"thinner parts (walls, bars or a taper): the thick part alone has about "
+            f"{block_modulus_m * 1e3:.2f} mm, {more_text} % more (the program warns above "
+            f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
+            "thick part, so use the modulus of the thick part for the riser; the volume to feed "
+            "stays that of the whole zone"
         ),
     )
