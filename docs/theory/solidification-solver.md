@@ -14,7 +14,10 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 >
 > - **Voxels.** Four voxels across a wall are coarse. In sand the last solidification time was 3 to
 >   12 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
->   22 % too long at eight. The more compact the body, the finer the grid it needs.
+>   22 % too long at eight. The more compact the body, the finer the grid it needs. These values
+>   need a wall that is a whole number of voxels thick; any other wall is a layer too thick or too
+>   thin on the grid, and at four to five voxels its time was between 14 % too short and 34 % too
+>   long.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
 >   the time too short, by up to 14 % in the cases measured. Finer voxels do not help. The two
 >   errors can hide each other.
@@ -356,15 +359,20 @@ voxel spacing (`test_transient_conduction_converges_to_the_series_at_second_orde
 fixed safety factor also falls about with that square, so the time error, which is proportional to
 the step, keeps pace.
 
-**In sand the last solidification time is too long**, as long as the walls lie along the grid. The
-size depends strongly on the shape. The [accuracy study](../measurements/solid-convergence.md) of
-issue [#2185](https://github.com/mrapp-pl/mrfoundry/issues/2185) found, with fictitious materials
-and contacts from `h` = 300 W/(m2 K) to perfect:
+**In sand the last solidification time is too long**, as long as the walls lie along the grid and
+are a whole number of voxels thick. The size depends strongly on the shape. The
+[accuracy study](../measurements/solid-convergence.md) of issue
+[#2185](https://github.com/mrapp-pl/mrfoundry/issues/2185) found, with fictitious materials and
+contacts from `h` = 300 W/(m2 K) to perfect:
 
 | Voxels across | Plate | Cube of 40 mm |
 |---:|---:|---:|
 | 4 | +3 to +12 % | +29 to +66 % |
 | 8 | +1 to +3 % | +9 to +22 % |
+
+A wall that does not fit the grid becomes one layer thicker or thinner, depending on where it lies.
+A plate of 4.5 voxels had 4 or 5 layers, and its time was 12 to 14 % too short or 23 to 34 % too
+long.
 
 In practice the error falls more slowly than the square. The observed order was 1.7 to 1.9 for the
 plate and 1.5 to 1.75 for the cube: halving the voxel divides the error by 2 to that power. The
