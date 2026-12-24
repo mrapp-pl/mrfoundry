@@ -49,6 +49,10 @@ _ON_PLANE_RTOL = 1e-9
 """Distance from the plane of a triangle, as a fraction of the contact reach, that is
 rounding noise. A numerical tolerance, not a physical constant."""
 
+_DIRECTION_DECIMALS = 9
+"""Unit vectors that agree to this many decimals count as one. A numerical tolerance, not a
+physical constant."""
+
 _FIRST_BATCH = 256
 """Triangles measured exactly in the first batch, nearest bounding boxes first; every next
 batch is twice as large. For speed only."""
@@ -63,6 +67,9 @@ def growth_rate(directions: NDArray[np.float64]) -> float:
     """
     from scipy.optimize import nnls  # heavy: keep it off the import path of the CLI
 
+    # A finely divided face gives the same vector many times; one of each is enough.
+    _, first = np.unique(np.round(directions, _DIRECTION_DECIMALS), axis=0, return_index=True)
+    directions = directions[first]
     system = np.vstack([directions.T, np.ones(len(directions))])
     weights, _ = nnls(system, np.array([0.0, 0.0, 0.0, 1.0]))
     return float(np.linalg.norm(directions.T @ weights) / weights.sum())

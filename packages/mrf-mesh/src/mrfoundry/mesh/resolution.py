@@ -60,15 +60,15 @@ stated uncertainty also falls below the 4 voxels required across the thinnest wa
 and the estimate unreliable (:func:`wall_resolution_check`), unless the caller lowered that
 requirement.
 
-Measured accuracy. On explicit grids of 3 to 12 voxels across a T0 wall (the plate and the
-L, T and X junctions axis-aligned and rotated by 15, 30 and 45 degrees about x, about y,
-about x then y and about the diagonal of x and y, and in three oblique orientations; the
-cylinder and the sphere), every estimate of at least four voxels lies within 1.2 voxels of
-the wall on the plates and junctions, 1.3 voxels on the cylinder and 1.7 voxels on the
-sphere; the estimates below four voxels reach 3 voxels too small. The tests of
-``mrf-mesh`` check, on a subset of those solids and orientations, that every estimate of at
-least four voxels lies within 1.65 voxels of the wall and that every smaller one has no
-stated uncertainty and comes with the warning.
+Measured accuracy, by the ridge test on the grid alone. On explicit grids of 3 to 12 voxels
+across a T0 wall (the plate and the L, T and X junctions axis-aligned and rotated by 15, 30
+and 45 degrees about x, about y, about x then y and about the diagonal of x and y, and in
+three oblique orientations; the cylinder and the sphere), every estimate of at least four
+voxels lies within 1.2 voxels of the wall on the plates and junctions, 1.3 voxels on the
+cylinder and 1.7 voxels on the sphere; the estimates below four voxels reach 3 voxels too
+small. The tests of ``mrf-mesh`` check, on a subset of those solids and orientations, that
+every estimate of at least four voxels lies within 1.65 voxels of the wall and that every
+smaller one has no stated uncertainty and comes with the warning.
 
 Ridge points. A plain local maximum in the 3 x 3 x 3 neighborhood is not enough: where a
 surface is oblique to the grid axes, or at a sharp edge, the voxelized surface is a
@@ -108,7 +108,8 @@ leaves out every local maximum at which the exact depth grows along the medial s
 rate ``s`` (:mod:`mrfoundry.mesh.medial_growth`) above ``e / m``
 (:data:`EDGE_GROWTH_RATE`, 1/3). This is the ridge test itself, on the exact depth and at its
 most permissive: such a point rises by more than ``e h`` within ``m h`` at any depth. Since
-``s = sin(angle / 2)`` at an edge, it concerns faces that open by more than 38.9 degrees.
+``s = sin(angle / 2)`` at an edge, it concerns faces that open by more than 38.9 degrees,
+right-angled and obtuse edges included.
 
 This reads "hidden ridge" as follows: a hidden ridge is the ridge of a section of its own
 that the window reaches out of. A point whose exact depth rises faster than the ridge

@@ -49,7 +49,9 @@ the grid it is taken from, so the grid is refined until the estimate settles. Ea
 lays out and voxelizes the grid exactly as it would be returned (same alignment, padding
 and cell limit) and estimates the thinnest wall on it: the central estimate ``t``, the
 smallest ridge value ``D_max``, and any hidden ridge (a thinner section next to a thicker
-one that the ridge test rejected). The first pass uses ``min(bounding-box extent) / 8``.
+one that the ridge test rejected). Both leave out the flanks of acute edges, which the
+generator tells by the surface mesh ("Acute edges" in :mod:`mrfoundry.mesh.resolution`, issue
+#2034). The first pass uses ``min(bounding-box extent) / 8``.
 From an estimate on a grid with largest voxel edge ``h`` the next spacing is
 
 * ``s = (2 D_max - h) / (N + 1)`` with ``N = min_voxels_across_wall``; because
@@ -131,6 +133,11 @@ a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and a 1
 boss, whose walls fall between the voxel centers of the first passes, and a 200 mm block
 with a 5 mm fin are refined until the thin wall is on the grid and estimated (see the
 tests).
+
+A 50 mm wedge of 45 degrees (right isosceles) settles without a warning and below 10,000
+cells in each of 24 random orientations; without the edge test 10 of them end at a limit of
+1 million cells. Edges below 45 degrees still refine to the limit: the thin-section measure counts
+them as sections with too few voxels at any spacing.
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant. Automatic spacing is coarsened to respect it, with a warning; an explicit
