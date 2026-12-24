@@ -5,6 +5,7 @@ a real alloy, foundry or filter, and source keys that name no real source.
 """
 
 import dataclasses
+import errno
 import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -961,6 +962,40 @@ def test_saving_first_stops_at_changes_of_another_program(
     assert panel.is_modified
 
 
+def test_inputs_that_another_program_replaced_in_the_file_are_unsaved_after_cancel(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    _edit_outside(path)
+    assert not panel.save_file(path)  # nothing was edited in the panel
+    assert panel.is_modified
+    assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == ["The gating inputs have unsaved changes. Save them?"]
+    dialogs.loss_answers = [_REPLACE]
+    assert panel.save_file(path)
+    assert not panel.is_modified
+
+
+def test_a_name_that_is_too_long_gives_the_error_only(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enter_full(panel)
+
+    def refuse(_path: Path) -> bytes:
+        raise OSError(errno.ENAMETOOLONG, "File name too long")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert not panel.save_file(tmp_path / f"{'x' * 300}.toml")
+    assert dialogs.losses == []
+    assert len(dialogs.errors) == 1
+
+
+def test_every_hash_counts_in_a_text_that_is_not_toml() -> None:
+    assert _toml_comments("note = it's 5 # don't lose\n") == {"# don't lose"}
+
+
 def test_a_file_without_a_loss_is_replaced_without_a_question(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
@@ -1003,7 +1038,8 @@ def test_a_save_asks_before_it_removes_comments(
     assert len(dialogs.losses) == 2
     dialogs.loss_answers = [_REPLACE]
     assert panel.save_dialog()
-    assert dialogs.questions == []  # asked once, not also whether to replace the file
+    assert dialogs.questions == []  # asked once, in the same question
+    assert "in.toml already exists. Do you want to replace it?" in dialogs.losses[-1]
     assert read_gating_input_file(path).to_inputs() == _SMALL
 
 
