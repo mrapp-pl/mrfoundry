@@ -298,12 +298,12 @@ _BINARY_TRIANGLE_BYTES = 50
 # Lines of an ASCII STL that open or close a solid, or open a facet.
 _ASCII_KEYWORD_LINE = re.compile(rb"^[ \t]*(solid|endsolid|facet)\b", re.MULTILINE | re.IGNORECASE)
 
-# A line that opens or closes a solid: the keyword, then free text. A line that also holds a
-# vertex with its three coordinates does not match: it lost its line ends, and the text after
-# the keyword is geometry.
+# A line that opens or closes a solid: the keyword, then free text. A line that also holds
+# the end of a facet or a vertex with its three coordinates does not match: it lost its line
+# ends, and the text after the keyword is geometry.
 _ASCII_SOLID_LINE = re.compile(
     rb"^([ \t]*(?:solid|endsolid)\b)"
-    rb"(?![^\r\n]*vertex[ \t]+[-+.\d]\S*[ \t]+[-+.\d]\S*[ \t]+[-+.\d])[^\r\n]*",
+    rb"(?![^\r\n]*(?:endfacet|vertex[ \t]+[-+.\d]\S*[ \t]+[-+.\d]\S*[ \t]+[-+.\d]))[^\r\n]*",
     re.MULTILINE | re.IGNORECASE,
 )
 

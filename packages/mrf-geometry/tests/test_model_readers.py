@@ -413,6 +413,16 @@ def test_ascii_stl_with_a_solid_on_a_single_line_is_refused(
         StlReader().read(path, "mm")
 
 
+def test_ascii_stl_with_an_unreadable_body_on_the_solid_line_is_refused(tmp_path: Path) -> None:
+    casting, riser = _two_solid_ascii_mm()
+    corner = "vertex nan nan nan"
+    line = f"solid a facet normal 0 0 1 outer loop {corner} {corner} {corner} endloop endfacet"
+    path = tmp_path / "joined.stl"
+    path.write_text(f"{line}\nendsolid a\n{casting}{riser}", encoding="ascii")
+    with pytest.raises(ModelImportError):
+        StlReader().read(path, "mm")
+
+
 def _ascii_block_stl() -> bytes:
     return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
 
