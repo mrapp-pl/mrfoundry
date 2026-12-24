@@ -463,7 +463,11 @@ class ModulusRecord(_FiniteFrozenModel):
         default=0.0, description="Casting surface area with no region voxel near it."
     )
     reference_volume_m3: _PositiveNumber | None = Field(
-        default=None, description="Volume enclosed by the surface mesh, for the check."
+        default=None,
+        description=(
+            "Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, "
+            "the overlap counts once."
+        ),
     )
 
     def is_older_than(self, current_version: str) -> bool:

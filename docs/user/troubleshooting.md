@@ -178,13 +178,15 @@ line prints the reason itself after `error:`. The reason is one of:
 | `cannot parse STEP file: <path>` or `STEP file produced an empty shape: <path>` | OCCT cannot read the file, or it holds no geometry. | `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `STEP file contains no transferable shape: <path>` | The file can be parsed, but OCCT finds no shape in it, for example because its data section is empty or holds only loose entities that no shape uses. Check that you picked the right file and that the model in CAD holds a body, then export it again. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_read_step_in_process`) |
 | `the length unit of STEP file <path> has an invalid conversion factor (... mm per file unit); it must be positive and finite` | The file declares its own length unit with a conversion factor that is zero, negative or not finite, so the size of the model is unknown. The message gives the factor. `--unit` does not help: for a STEP file it applies only when the file declares no unit. Check the length unit in CAD and export the file again. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_declared_length_unit`) |
-| `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | An entity in the file is damaged, for example a coordinate written as `NaN`. The message gives the line. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`) |
+| `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | The file has a syntax error, for example a coordinate written as `NaN`, or an entity the model is built from is damaged or refers to a type OCCT does not know. The message names the line or the first such entity. Export the file again from CAD. (An annotation or a drawing text that OCCT does not know does not cause this message; it is left out and the part is read.) | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`) |
+| `STEP file needs entities from its REFERENCE section (N found, first: ...); the reader does not follow such references, which usually point to another file, so export the model as one file: <path>` | The data of the file uses entities or values from outside its data section, usually from another STEP file, so they are not in this file. The file is refused whatever uses them, because a part of the model could be missing. The file itself need not be damaged. The message gives the first such name and the address it stands for. In CAD, export the model as one STEP file that holds all the data, then import that file. (An `ANCHOR` section, which gives names to faces and other entities, and a `REFERENCE` section that the data does not use do not cause a message; they are left out and the part is read.) | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`), `step_sections.py` (`_outside_references`) |
 | `STEP file has invalid geometry (N found, first: ...); OCCT cannot read it: <path>` | The file has no syntax error, but OCCT would crash on its geometry: an edge does not end in a `VERTEX_POINT`, the point of a `VERTEX_POINT` is not a 3D point, or entities refer to each other in a circle (`reference cycle`). The message names the first entity or the cycle. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`, `_vertex_problems`, `_shape_reference_cycle`) |
 | `STEP file has geometry OCCT could not transfer (N reported, first: ...); the geometry would be incomplete: <path>` | OCCT could not build a solid or a face of the model, for example because a surface has a negative radius or a point lies extremely far away, so a part of the model would be missing and its volume and modulus would be wrong. The message names the first entity and gives its position in the file. Check and repair that body in CAD, then export the file again. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_transfer_losses`) |
 | `STEP file has solids of a type OCCT does not translate (N found, first: ...); the geometry would be incomplete: <path>` | The file describes a solid by the way it is made, for example as a primitive (`BLOCK`), an extrusion or a revolution (`EXTRUDED_AREA_SOLID`, `REVOLVED_AREA_SOLID`) or a Boolean combination (`CSG_SOLID`), not by its faces. OCCT leaves such a solid out, so the file is refused, also when the same part is in the file with its faces too. The file itself need not be damaged. The message names the type of the first such solid and gives its position in the file. (A `BOOLEAN_RESULT` or `CSG_SOLID` made of primitives gives the syntax error message above instead.) Export the model from CAD as a boundary representation (B-rep), without the construction history, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_dropped_solids`) |
 | `STEP file has components whose shape is in another file (N found, first: ...); their geometry is not in this file, so export the assembly as one file: <path>` | The file is an assembly, and at least one of its components is only a reference to another file. That component would be missing from the volume, so the file is refused. The message names the first such component and, when the file gives it, the name of the other file. In CAD, export the assembly as one STEP file that holds all parts (turn off an option such as external references or one file per part), then import that file. A component without a shape that refers to no file, or only to a text, a picture or a drawing known by its suffix, such as `.pdf` or `.dwg`, is no reason to refuse: the assembly is read without it and without a message. If the component named has no body at all, remove it or its link to the file in CAD before you export. | `mrf-cad/src/mrfoundry/cad/step_missing_bodies.py` (`external_components`) |
 | `STEP file has solids behind entities OCCT does not follow (N found, first: ...); the geometry would be incomplete: <path>` | The file ties a solid to the part in a way OCCT does not follow, for example through an `ELEMENTARY_BREP_SHAPE_REPRESENTATION`, a `MAPPED_ITEM` written as a complex entity, a component of an assembly that has no placement OCCT can read (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`), or a chain of relationships between the part and the solid (`SHAPE_REPRESENTATION_RELATIONSHIP`, `REPRESENTATION_RELATIONSHIP`). OCCT leaves the solid out, so its volume would be missing and the file is refused. The file itself need not be damaged. The message names the type of the first such entity and gives its position in the file. Export the model from CAD again as one part instead of an assembly, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_ShapeGraph`), `step_missing_bodies.py` (`distant_solids`) |
 | `STEP file places a shape with a transformation OCCT does not apply correctly (N found, first: ...); the geometry would be wrong: <path>` | The file places a shape with a `MAPPED_ITEM` or an assembly placement (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`) that scales or mirrors it, or whose transformation is written in a form OCCT does not read (for example as a complex entity, with a 2D operator or a 2D origin, or as a relationship that is not exactly the kind OCCT expects). OCCT would build the shape with the wrong size, orientation or position, or leave a part of the assembly out, so the file is refused. The file itself need not be damaged. Export the model from CAD without a scaled or mirrored placement, or as one part instead of an assembly, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`, `_placement_operator_problems`, `_operator_problems`, `_mapped_shape_problems`, `_component_problems`) |
+| `STEP file has faces that OCCT reads on the wrong side of their edges (N found, first: ...); the shape and its volume would be wrong, so export the model as STL instead: <path>` | OCCT, the library that reads STEP files, confuses the two sides of an edge on a closed surface, mostly on a ball with a hole or a boss that crosses its seam (the line on a ball where its surface starts and ends). A hole could be read as filled. mrFOUNDRY compares each such face with the file and reads the file again with other settings; this message means that no setting gave a shape that agrees with the file. The file itself need not be damaged. In rare cases a face much narrower than a micrometer, left over from a boolean operation, causes the message too; remove it in CAD. The message names the kind of the first such face. Export the model from CAD as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_face_sides.py` (`transfer_on_right_side`) |
 | `STEP file could not be read within N s; the reader was stopped ...: <path>` | OCCT did not finish reading the file within the time limit (`STEP_READ_TIMEOUT_S`, 300 s). On some damaged files OCCT never finishes. The app and `mrf` cannot set a longer limit. Export the file again from CAD, or export the model as STL instead (the STL reader has no time limit). An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadTimeoutError`) |
 | `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadCrashError`) |
 | `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
@@ -213,8 +215,11 @@ line prints the reason itself after `error:`. The reason is one of:
   in CAD before the analysis. If the model has several separate bodies, overlaps between them
   were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
-- **Cause:** holes, or edges that are not shared by exactly two triangles.
-- **What to do:** repair the model in CAD. The analysis cannot run on an open surface; the
+- **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
+  part in two forms gives this too, although the model is sound: the import then also warns about two
+  shape representations in the same place, see [Other import warnings](#other-import-warnings).
+- **What to do:** with that other warning, export the part again with only one of the two forms.
+  Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
   analyzed. Repair it in CAD first." The English message "voxelization needs a watertight surface
   mesh; repair the model in CAD first" is under **Show Details...**, in the log file, and printed
@@ -275,6 +280,28 @@ column):
 
   One file can give the last case together with one of the two before it; the panel then shows
   the text twice.
+- "The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not
+  belong to it, delete them in CAD and export the model again." (STEP) A STEP file also holds the
+  bodies that are switched off in CAD (an `INVISIBILITY` entity), for example an old version of the
+  part or a tool body. The app cannot know whether such a body is material, so it keeps it: the
+  volume and the modulus include it. The tooltip of the warnings and the command line give the number:
+  `<file> has bodies that are hidden in CAD (N found); ...`. Each copy in an assembly counts. Look
+  for the bodies in the 3D view. If they belong to the casting, there is nothing to do. A file can
+  mark the body itself although only one copy of the component is hidden (files written with the
+  OCCT library do so); N then counts all its copies. A body hidden in only one view of a drawing gives no warning
+  (`mrf-cad/src/mrfoundry/cad/step_hidden_bodies.py`, `hidden_body_count`).
+- "The file has a part with two shape representations in the same place; both were read. If they
+  show the same part, the model has it twice: export the part again with only one of them." (STEP) A
+  STEP file can store a part in several forms: its exact faces and a mesh of triangles, or the exact
+  shape and a simplified one. When the file lists the same body in both forms, or links the triangles
+  to the exact body, the part is read once and there is no warning. Otherwise the app cannot know whether the second form is the same part or
+  another body, so it reads both. The volume is then too large, and the import can also say that the
+  surface is not watertight or that bodies overlap. In that case do not repair the model: look in the
+  export settings of the CAD program for the shape forms it writes, choose one, and export again. If
+  the two shapes are different bodies, for example a pin in a recess, there is nothing to do. The
+  tooltip of the warnings and the command line name the two:
+  `<file> has a part with two shape representations in the same place (N found, first: ... and ...); ...`
+  (`mrf-cad/src/mrfoundry/cad/step_repeated_shapes.py`, `overlapping_representations`).
 
 ## Opening and saving a project
 
@@ -449,6 +476,10 @@ cell-limit messages: they keep the text before the first `;` and replace the hin
 `; try giving the voxel spacing with --spacing-mm` when it was not
 (`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
 `error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
+`mrf hot-spots --convergence` has a text of its own for the finer grid of the check (h/2): it
+prints the results at h, then an `error:` line that asks for a coarser analysis or a run without
+`--convergence` (`cli_hot_spots.py`, `_convergence_cell_limit_text`; see
+[cli.md](../cli.md#mrf-hot-spots)).
 When the field was computed but the project could not be written, the dialog is "Analysis could not
 be stored" instead; see
 [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
@@ -479,21 +510,23 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution".
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
-- "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside
-  the solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
+- "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
+  solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. The text says that the distance field next to the gap is
-  too large. That holds for a gap between two separate bodies, where the distance is measured on the
-  grid. Next to a slot in one body it is measured to the faces of the slot and is right. Separate
-  bodies that touch on a curved face give this warning too, because their surface meshes leave
-  narrow slits between them: merge them in CAD.
-- "Separate bodies of the model lie less than one voxel diagonal (D mm) apart ..." The distances of
-  the whole casting, also far from the gap, are then measured to voxel centers outside it and not to
-  its surface. They can be too large by up to about one voxel diagonal, and by more next to
-  gaps, holes, voids and notches that the grid does not resolve, because the metal on both sides may
-  count as one. If the gap is real, try
-  a finer voxel spacing. If the bodies form one casting, for example a riser cut to the round of a
-  cylinder, merge them in CAD.
+  helps; giving the thinnest wall does not. The text says that the distance field next to the gap
+  can be too large. That holds for a gap between two separate bodies, where the distance is measured
+  on the grid. Next to a slot in one body it is measured to the faces of the slot and is right.
+  Separate bodies that touch on a curved face give this warning too, because their surface meshes
+  leave narrow slits between them: merge them in CAD.
+- "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
+  and meet in a sharp notch ..." The distances of the whole casting, also far from the gap, are then
+  measured to voxel centers outside it and not to its surface. They can be too large by up to about
+  one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not
+  resolve, because the metal on both sides may count as one. If the gap is real, try a finer voxel
+  spacing. Where two bodies that touch or overlap meet in a notch sharper than about 45 degrees, a
+  finer spacing makes the error smaller but does not bring the distance to the surface back: next to
+  its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
+  cut to the round of a cylinder, merge them in CAD.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
@@ -508,6 +541,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.
+- "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
+  and its modulus are less certain. A finer spacing does not help; a coarser one
+  removes the warning, but the borders are then as coarse as its voxels.
 - "The solidification modulus is undefined: ..." The region has no voxel or touches no casting
   surface.
 - "No voxel center lies inside the solid; the spacing is too coarse."
@@ -655,6 +691,17 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
   error.
 
+### The convergence check exceeds the cell limit
+
+- **You see:** the results at h, then `error: the convergence check needs a finer grid (h/2), which
+  would exceed the cell limit: ...` and exit code 1.
+- **Cause:** `--convergence` builds a second grid at half the voxel spacing, about eight times as
+  many cells, so it can exceed the limit of 100 million cells when the analysis did not.
+- **What to do:** the printed results at h are complete. To check the convergence, run
+  `mrf analyze` with a larger `--spacing-mm` and then `mrf hot-spots --convergence` on that new
+  analysis.
+- **Code:** `cli_hot_spots.py` (`_convergence_cell_limit_text`).
+
 ## STEP and the command line
 
 Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong command line gives
@@ -682,6 +729,8 @@ available only when the project holds a STEP solid.
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
 | `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: <file> has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: <file> has a part with two shape representations in the same place (N found, first: ... and ...); both were read, ...` | A STEP file that stores a part in two forms, for example exact and simplified. If both show the same part, export it again with only one of them; do not repair the model. See [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |

@@ -1004,7 +1004,6 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     ratio: tuple[float, float, float], system_type: str, total_share: float, side: str | None
 ) -> None:
     gating_ratio = GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=("F2000",))
-    # Without risers: whether the metal level reaches their tops is not known.
     plain = _inputs(gating_ratio=gating_ratio, riser_volumes_m3=())
     choke = _sizing(calculate_gating(BOX, UP_Z, plain)).choke_area_m2
     area = total_share * choke / 2.0
@@ -1017,8 +1016,7 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     assert warning.valid_range is not None
     assert not warning.valid_range.contains(total_share * choke)
     assert f"is {side} than the calculated choke" in warning.message
-    time = "more" if side == "narrower" else "less"
-    assert f"the pour takes {time} time than the requested pour time" in warning.message
+    assert (_LESS_FLOW if side == "narrower" else _MORE_FLOW) in warning.message
 
 
 # ---------------------------------------------------------------------------
@@ -1031,8 +1029,8 @@ _PRESSURIZED = GatingRatioInput(
 _WIDE_INGATES = GatingRatioInput(
     ratio=(1.0, 2.0, 3.0), system_type="unpressurized", source_keys=("FakeRatio2000",)
 )
-_LONGER = "the pour takes more time than the requested pour time"
 _LESS_FLOW = "at the calculated effective head the flow is smaller than the calculated flow"
+_MORE_FLOW = "at the calculated effective head the flow is larger than the calculated flow"
 _AT_THE_TOP = 7.5e-4 * math.sqrt(2.0)
 """Choke in m2 for :data:`BOX` with the metal level at its top, without risers.
 
@@ -1060,7 +1058,7 @@ def _filled_to_the_top(
     return calculate_gating(BOX, UP_Z, dataclasses.replace(inputs, **changes))
 
 
-def _too_narrow(result: Result[GatingCalculation]) -> list[str]:
+def _entered_area_warnings(result: Result[GatingCalculation]) -> list[str]:
     """The quantities of the warnings that compare ingate areas with the choke."""
     both = (OPEN_INGATE_AREA_QUANTITY, ENTERED_INGATE_AREA_QUANTITY)
     return [w.quantity for w in result.warnings if w.quantity in both]
@@ -1088,7 +1086,7 @@ def _too_narrow(result: Result[GatingCalculation]) -> list[str]:
     ],
     ids=["4:3:1", "1:2:2"],
 )
-def test_ratio_ingates_that_are_left_and_too_narrow_give_a_warning(
+def test_ratio_ingates_that_are_left_and_entered_area_warnings_give_a_warning(
     ratio: GatingRatioInput | None, dry: tuple[bool, ...], share: float, areas: str
 ) -> None:
     """The two rows of the table of issue #2312: the casting fills, and the pour time is 8 s."""
@@ -1097,7 +1095,7 @@ def test_ratio_ingates_that_are_left_and_too_narrow_give_a_warning(
     assert result.value.fill_head.filled_volume_fraction == 1.0
     assert _sizing(result).choke_area_m2 == pytest.approx(_AT_THE_TOP)
 
-    assert _too_narrow(result) == [OPEN_INGATE_AREA_QUANTITY]
+    assert _entered_area_warnings(result) == [OPEN_INGATE_AREA_QUANTITY]
     warning = _warning(result, OPEN_INGATE_AREA_QUANTITY)
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == pytest.approx(share * _AT_THE_TOP)
@@ -1132,7 +1130,7 @@ def test_ratio_ingates_that_are_wide_enough_or_absent_give_no_such_warning(
     ratio: GatingRatioInput | None, dry: tuple[bool, ...]
 ) -> None:
     changes = {} if ratio is None else {"gating_ratio": ratio}
-    assert not _too_narrow(_filled_to_the_top(*((None, out) for out in dry), **changes))
+    assert not _entered_area_warnings(_filled_to_the_top(*((None, out) for out in dry), **changes))
 
 
 def test_the_new_warning_explains_the_one_about_the_filter() -> None:
@@ -1178,7 +1176,7 @@ def test_a_partial_fill_does_not_say_that_a_narrow_ingate_makes_the_pour_longer(
     assert _sizing(result).choke_area_m2 == pytest.approx(1.5e-3)
     # Half of the casting has 8 kg, and with the 5 kg of the gating system 13 kg are poured. They
     # take 13 / (7000 * 0.5 * 0.5 * 1.2e-3) = 6.19 s through the ingate, less than the 8 s.
-    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
+    assert _entered_area_warnings(result) == [ENTERED_INGATE_AREA_QUANTITY]
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
     assert message == (
         "with the entered ingate areas, 0.0012 m2 in total, the smallest element of the gating "
@@ -1188,17 +1186,59 @@ def test_a_partial_fill_does_not_say_that_a_narrow_ingate_makes_the_pour_longer(
     )
 
 
-def test_a_wider_ingate_in_a_casting_with_risers_does_not_make_the_pour_shorter() -> None:
-    # The effective head leaves out the risers, which fill at a lower head than the casting.
-    wide = _entered(9e-4, 9e-4)
-    pressurized = {"gating_ratio": _PRESSURIZED, "ingates": wide}
-    shorter = "the pour takes less time than the requested pour time"
-    larger = "at the calculated effective head the flow is larger than the calculated flow"
-    for risers, text in (((), shorter), ((0.0005,), larger)):
-        result = calculate_gating(BOX, UP_Z, _inputs(riser_volumes_m3=risers, **pressurized))
-        message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
-        assert "wider than the calculated choke" in message
-        assert text in message
+def _hand_time_s(
+    result: Result[GatingCalculation], filled_m: float, ingate_level_m: float, choke_m2: float
+) -> float:
+    """The least time in which the metal rises to ``filled_m`` in :data:`BOX`.
+
+    From dV/dt = 0.5 choke sqrt(2 g h), where h is the depth of the ingate below the metal level
+    or, once the metal covers the ingate, that of the metal surface. The section of the box is
+    0.02 m2, and the 5 kg of the gating system flow at the full head, so in the least time.
+    """
+    head = result.value.head_m
+    submerged = 2.0 * (math.sqrt(head - ingate_level_m) - math.sqrt(head - filled_m))
+    box = 0.02 * (ingate_level_m / math.sqrt(head - ingate_level_m) + submerged)
+    system = 5.0 / 8000.0 / math.sqrt(head)
+    return (box + system) / (0.5 * choke_m2 * math.sqrt(20.0))
+
+
+def test_a_wider_ingate_above_the_gate_level_does_not_read_as_a_shorter_pour() -> None:
+    # Issue #2375: the effective head is that of the reference gate level, this ingate has less.
+    high = IngateInput((0.0, 0.05, 0.08))
+    inputs = _inputs(
+        metal_level_m=0.1,
+        density_liquid_kg_per_m3=SourcedValue(8000.0, ("FakeAlloy2000",)),
+        gating_ratio=_PRESSURIZED,
+        ingates=(high,),
+        riser_volumes_m3=(),
+        filters=None,
+    )
+    choke = _sizing(calculate_gating(BOX, UP_Z, inputs)).choke_area_m2
+    area = 1.1 * choke
+    ingates = (IngateInput(high.point_m, area),)
+    result = calculate_gating(BOX, UP_Z, dataclasses.replace(inputs, ingates=ingates))
+    assert _hand_time_s(result, 0.1, 0.08, area) > _sizing(result).pour_time_s
+    message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
+    assert "is wider than the calculated choke" in message
+    assert message.endswith(f"{_MORE_FLOW}, for which the ingate velocities are given")
+
+
+def test_the_choke_of_a_partial_fill_is_compared_at_the_calculated_effective_head() -> None:
+    # Issue #2375: through an ingate at 0.08 m the calculated choke is too small for this part.
+    inputs = _inputs(
+        metal_level_m=0.098,
+        density_liquid_kg_per_m3=SourcedValue(8000.0, ("FakeAlloy2000",)),
+        ingates=(IngateInput((0.0, 0.05, 0.08)),),
+        riser_volumes_m3=(),
+        filters=None,
+    )
+    result = calculate_gating(BOX, UP_Z, inputs)
+    sizing = _sizing(result)
+    assert _hand_time_s(result, 0.098, 0.08, sizing.choke_area_m2) > sizing.pour_time_s
+    assert _warning(result, POURED_MASS_QUANTITY).message.endswith(
+        ": at the calculated effective head the choke, the flow and the ingate velocities are "
+        "larger than those that fill this part in the pour time"
+    )
 
 
 def test_a_wider_ingate_in_a_partial_fill_has_a_larger_flow() -> None:
@@ -1207,26 +1247,23 @@ def test_a_wider_ingate_in_a_partial_fill_has_a_larger_flow() -> None:
     assert "the flow is larger than the calculated flow, for which" in message
 
 
+@pytest.mark.parametrize("risers", [(), (0.0005,)])
+@pytest.mark.parametrize("dry", [False, True])
 @pytest.mark.parametrize(
-    ("dry", "risers", "longer"),
-    [
-        (False, (), True),
-        (True, (), True),
-        # Whether the metal level reaches the tops of the risers is not checked.
-        (False, (0.0005,), False),
-        (True, (0.0005,), False),
-    ],
+    ("area_m2", "text"), [(3e-4, "narrower"), (3e-3, "wider")], ids=["narrow", "wide"]
 )
-def test_entered_ingates_make_the_pour_longer_only_when_the_poured_mass_can_fill(
-    dry: bool, risers: tuple[float, ...], longer: bool
+def test_entered_ingates_change_the_flow_at_the_calculated_effective_head(
+    area_m2: float, text: str, dry: bool, risers: tuple[float, ...]
 ) -> None:
-    # 2 * 3e-4 m2 are less than the choke of at least 1.06e-3 m2, with or without the second one.
-    result = _filled_to_the_top((3e-4, False), (3e-4, dry), riser_volumes_m3=risers)
-    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
+    # The choke is 1.06e-3 m2, or with the risers 25 / 21 of that.
+    result = _filled_to_the_top(
+        (area_m2, False), (area_m2, dry), riser_volumes_m3=risers, gating_ratio=_PRESSURIZED
+    )
+    assert _entered_area_warnings(result) == [ENTERED_INGATE_AREA_QUANTITY]
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
-    assert (_LONGER in message) is longer
-    assert (_LESS_FLOW in message) is not longer
-    assert result.value.whole_poured_mass_can_fill is longer
+    assert f"{text} than the calculated choke" in message
+    assert (_LESS_FLOW if text == "narrower" else _MORE_FLOW) in message
+    assert "the pour takes" not in message
 
 
 @pytest.mark.parametrize("entered", [False, True])
@@ -1278,16 +1315,16 @@ def test_the_partial_fill_warning_names_only_what_the_result_has() -> None:
 
     larger = "are larger than those that fill this part in the pour time"
     assert ending(_with_dry_ingates((None, False), (None, True))) == (
-        f": the choke, the flow and the ingate velocities {larger}"
+        f": at the calculated effective head the choke, the flow and the ingate velocities {larger}"
     )
     assert ending(_with_dry_ingates((None, True), (None, True))) == (
-        f": the choke and the flow {larger}"
+        f": at the calculated effective head the choke and the flow {larger}"
     )
     for dry in (False, True):
         result = _with_dry_ingates((None, dry), pour_time=no_time)
         assert result.value.sizing is None
         assert not ending(result)
-        assert not _too_narrow(result)
+        assert not _entered_area_warnings(result)
 
 
 # ---------------------------------------------------------------------------

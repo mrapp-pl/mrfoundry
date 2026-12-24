@@ -618,6 +618,8 @@ class MainWindow(QMainWindow):
             self.tr("Choose how many processor threads the distance field of the analysis uses")
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        if self.plotter is not None:
+            self.plotter.setAccessibleName(self.tr("3D view"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))
         self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))

@@ -87,6 +87,30 @@ def test_misplaced_or_differently_cased_profile_fails(tmp_path: Path, path: str)
     assert path in completed.stderr
 
 
+def test_fixture_folder_that_starts_with_a_dot_fails_and_says_so(tmp_path: Path) -> None:
+    """The loop over ``tests/fixtures/profiles/*/`` in ci.yml never opens such a folder."""
+    hidden = "tests/fixtures/profiles/.acme/profile.toml"
+    repo = _make_repo(tmp_path, [hidden, "tests/fixtures/profiles/ok/profile.toml"])
+    completed = _run(repo)
+    assert completed.returncode == 1
+    assert f"{hidden}: the <id> folder" in completed.stderr
+    assert "must not start with a dot" in completed.stderr
+    assert "profiles/ok/" not in completed.stderr
+
+
+def test_dot_folder_outside_the_fixtures_gets_the_location_message(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, ["docs/.acme/profile.toml"])
+    completed = _run(repo)
+    assert completed.returncode == 1
+    assert "docs/.acme/profile.toml: a profile.toml is only allowed under" in completed.stderr
+
+
+def test_dot_inside_the_fixture_folder_name_passes(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, ["tests/fixtures/profiles/a.b/profile.toml"])
+    completed = _run(repo)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_other_toml_files_are_not_profiles(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path, ["docs/profile.toml.md", "data/constants/profile_x.toml"])
     assert _run(repo).returncode == 0

@@ -198,7 +198,8 @@ seldom lies on the ridge. It is counted as ``d_peak + d_1 + h``, where ``d_1`` i
 the neighbor across the ridge (on the axis on which the field falls fastest from the voxel, the
 higher of the two face neighbors) and ``h`` the voxel edge along that axis. Across a flat wall
 parallel to a grid plane the two centers lie on both sides of the mid-plane, one voxel edge
-apart, so the sum is the thickness of the wall wherever its faces lie. Across a wall tilted
+apart, so the sum is the thickness of the wall wherever its faces lie. A wall of one voxel has no
+neighbor inside (``d_1 = 0``), so the sum is too large by less than ``h``. Across a wall tilted
 against the grid the neighbor lies only ``h cos(t)`` further across, with ``t`` the angle between
 the axis and the normal of the wall, so the sum is too large by ``h (1 - cos(t))``: 0 to
 ``(1 - 1/sqrt(3)) h = 0.42 h``, the most for a normal along the space diagonal of a cubic voxel. A
@@ -1267,8 +1268,10 @@ def zone_moduli(
         analysis: Result of :func:`find_hot_spots`.
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
-        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
-            ``None`` skips it. The ``reference_volume_m3`` of every returned modulus stays
+        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check
+            (where bodies overlap, that of
+            :func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); ``None`` skips
+            it. The ``reference_volume_m3`` of every returned modulus stays
             ``None``: it would compare one zone with the whole casting.
 
     Returns:

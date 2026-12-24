@@ -40,6 +40,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -69,6 +70,7 @@ from mrfoundry.app.wall_text import (
     voxels_across_wall_text,
     wall_not_determined,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -96,6 +98,7 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
+from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
@@ -619,16 +622,18 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them is too large. Give a finer voxel "
+                "closed and the distance field next to them can be too large. Give a finer voxel "
                 "spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
             return self.tr(
                 "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
-                "apart, so the distance field of the whole casting is measured to voxel centers "
+                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
+                "the whole casting is measured to voxel centers "
                 "outside it and not to its surface: distances can be too large by up to about "
                 "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
-                "grid does not resolve. A finer voxel spacing may help. Merge the bodies in CAD "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
                 "if they form one casting."
             ).format(diagonal=self.mm(warning.valid_min))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
@@ -667,12 +672,27 @@ class FieldPanel(QDockWidget):
                 "inverted, so it gives no reference volume for the voxel volume of the zones. "
                 "Repair the model."
             )
+        if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The solidification modulus cannot be checked: it is not known how much the "
+                "bodies of the model overlap, or the voxel grid counts more overlap than the "
+                "bodies have volume, so the voxel volume has no reference volume. Repair the "
+                "model or give a finer voxel spacing."
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
                 "has no voxel of the casting nearby, so its cooling area is not counted. Give "
                 "a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == SURFACE_BORDER_WIDTH_QUANTITY and warning.value is not None:
+            width, _ = outside_limit_texts(warning.value, 1.0, side="above", value_spec=".3g")
+            return self.tr(
+                "The surface of the casting is large for this voxel spacing: the borders "
+                "between the parts of the surface are resolved to {width} voxel edges instead "
+                "of 1, so the cooling area and the modulus of a small feeding zone can be wrong. "
+                "A finer voxel spacing does not help."
+            ).format(width=self.number(width))
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."

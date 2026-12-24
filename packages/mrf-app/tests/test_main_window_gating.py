@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.alloy_choice import require_alloy
 from mrfoundry.app.cli import main
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -70,6 +71,8 @@ _USABLE_VIEW_PX = 400
 _LOW_PANEL_HEIGHT_PX = 300
 _DEFAULT_WINDOW_WIDTH_PX = 1280
 _Z_UP = (0.0, 0.0, 1.0)
+_PROFILE_A = Path(__file__).resolve().parents[3] / "tests/fixtures/profiles/fictitious_foundry_a"
+"""A FICTITIOUS foundry."""
 
 _INPUTS = GatingInputs(
     gate_level_m=0.0,
@@ -1801,6 +1804,159 @@ def test_placing_goes_on_in_an_undocked_panel(session: _Session) -> None:
     assert picker.is_active
 
 
+def _start_placing(session: _Session, language: str = "en") -> MainWindow:
+    """Start placing with the keyboard in a project with two ingates."""
+    window = session.start(language=language, view_3d=True)
+    session.new_project()
+    session.load(ingates=_ingates([(0.0, 0.05, 0.05), (0.2, 0.05, 0.05)]))
+    window.gating_inputs_action.trigger()
+    session.settle()
+    button = window.gating_input_panel.place_button
+    button.setFocus()
+    QTest.keyClick(button, Qt.Key.Key_Space)
+    assert button.isChecked()
+    assert _focused(window) is window.plotter
+    return window
+
+
+def _press_escape(session: _Session) -> None:
+    QTest.keyClick(_focused(session.window), Qt.Key.Key_Escape)
+    session.settle()
+    assert not session.window.gating_input_panel.place_button.isChecked()
+
+
+@needs_3d
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_esc_gives_the_focus_back_to_the_button_that_started_the_placing(
+    session: _Session, language: str
+) -> None:
+    window = _start_placing(session, language)
+    panel = window.gating_input_panel
+    _press_escape(session)
+    assert _focused(window) is panel.place_button
+    assert not panel.place_button.visibleRegion().isEmpty()
+    QTest.keyClick(_focused(window), Qt.Key.Key_Space)
+    assert panel.place_button.isChecked(), "the next Space starts the placing again"
+
+
+@needs_3d
+def test_esc_brings_the_button_back_into_view(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    bar = panel.scroll_area.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    assert panel.place_button.visibleRegion().isEmpty()
+    _press_escape(session)
+    assert _focused(window) is panel.place_button
+    assert not panel.place_button.visibleRegion().isEmpty()
+
+
+@needs_3d
+def test_esc_leaves_the_focus_in_the_3d_view_when_the_panel_is_behind_another_tab(
+    session: _Session,
+) -> None:
+    window = _start_placing(session)
+    window.model_panel.raise_()
+    session.settle()
+    assert not _is_in_front(window.gating_input_panel)
+    assert window.gating_input_panel.place_button.isChecked()
+    _press_escape(session)
+    assert _focused(window) is window.plotter
+    assert not _is_in_front(window.gating_input_panel)
+
+
+@needs_3d
+def test_esc_leaves_the_focus_in_a_field_entered_during_the_placing(session: _Session) -> None:
+    window = _start_placing(session)
+    field = window.gating_input_panel.manual_time.edit
+    field.setFocus()
+    _press_escape(session)
+    assert _focused(window) is field
+
+
+@needs_3d
+def test_esc_leaves_the_focus_in_a_field_of_a_floating_panel(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    panel.activateWindow()
+    field = panel.manual_time.edit
+    field.setFocus()
+    session.settle()
+    if not panel.isActiveWindow():
+        pytest.skip("the platform did not activate the floating panel")
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    session.settle()
+    assert not panel.place_button.isChecked()
+    assert _focused(panel) is field
+
+
+@needs_3d
+def test_esc_in_the_3d_view_goes_back_to_a_floating_panel(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    window.activateWindow()
+    session.settle()
+    if not window.isActiveWindow():
+        pytest.skip("the platform did not activate the main window")
+    _press_escape(session)
+    assert _focused(panel) is panel.place_button
+    assert panel.isActiveWindow()
+
+
+@needs_3d
+def test_esc_in_another_floating_panel_does_not_activate_the_inputs(session: _Session) -> None:
+    window = _start_placing(session)
+    panel, other = window.gating_input_panel, window.model_panel
+    panel.setFloating(True)
+    other.setFloating(True)
+    session.settle()
+    other.activateWindow()
+    session.settle()
+    if not other.isActiveWindow():
+        pytest.skip("the platform did not activate the floating panel")
+    QTest.keyClick(other, Qt.Key.Key_Escape)
+    session.settle()
+    assert not panel.place_button.isChecked()
+    assert other.isActiveWindow()
+    assert _focused(window) is window.plotter
+
+
+@needs_3d
+def test_another_model_does_not_activate_a_floating_input_panel(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    window.activateWindow()
+    session.settle()
+    if not window.isActiveWindow():
+        pytest.skip("the platform did not activate the main window")
+    session.new_project("second")
+    assert not panel.place_button.isChecked()
+    assert window.isActiveWindow()
+    assert _focused(window) is window.plotter
+
+
+@needs_3d
+@pytest.mark.parametrize("end", ["button", "panel", "model"])
+def test_placing_that_ends_without_esc_moves_no_focus(session: _Session, end: str) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    if end == "button":
+        panel.place_button.click()  # leaves the focus in the view, as a click does on macOS
+    elif end == "panel":
+        panel.close()
+    else:
+        session.new_project("second")
+    session.settle()
+    assert not panel.place_button.isChecked()
+    assert _focused(window) is window.plotter
+
+
 @needs_3d
 def test_no_input_can_be_entered_while_another_casting_loads(session: _Session) -> None:
     window = session.start(view_3d=True)
@@ -1979,3 +2135,60 @@ def test_the_language_changes_while_both_panels_show_data(session: _Session) -> 
     session.settle()
     assert results.result is before
     assert (results.note_label.text(), results.warnings_label.full_text()) == english
+
+
+# -- foundry profile -------------------------------------------------------------------
+
+
+def test_the_values_of_the_foundry_profile_are_offered_and_calculated(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    session.load()
+    assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+
+    # The profile alone, then the alloy of the project: both reach the panel at once.
+    window.set_profile_dir(_PROFILE_A)
+    assert "Alloy: not chosen" in panel.profile_label.full_text()
+    assert not panel.loss_offer.offer.candidates
+    check = window._profile_check
+    assert check is not None
+    assert check.profile is not None
+    assert window.set_alloy(require_alloy(check.profile.materials, "fictitious_steel_a"))
+    # The box has 0.002 m3: 16 kg of the solid metal, and 5 kg are in the gating system.
+    assert "Casting mass: 16 kg\nGross poured mass: 21 kg" in panel.profile_label.full_text()
+    assert panel.inputs() == _INPUTS
+
+    session.calculate()
+    assert _shown(session) is not None
+    (loss,) = panel.loss_offer.offer.candidates
+    panel.loss_offer.choose(loss.id)
+    assert _shown(session) is not None
+    panel.loss_offer.button.click()
+    assert _shown(session) is None  # the result of the other loss coefficient is gone
+    inputs = panel.inputs()
+    assert isinstance(loss.value, LossCoefficientInput)
+    assert inputs == dataclasses.replace(_INPUTS, loss_coefficient=loss.value)
+    session.calculate()
+    assert inputs is not None
+    _assert_same(_shown(session), _expected(session, inputs))
+
+    window.forget_profile_dir()
+    assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+    assert panel.inputs() == inputs
+    assert _shown(session) is not None
+
+
+def test_the_mass_of_an_unreliable_volume_is_not_known(session: _Session) -> None:
+    overlapping = trimesh.util.concatenate(
+        trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]]),
+        trimesh.creation.box(bounds=[[50.0, 20.0, 20.0], [250.0, 80.0, 80.0]]),
+    )
+    assert isinstance(overlapping, trimesh.Trimesh)
+    overlapping.export(session.model, file_type="stl")
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_profile_dir(_PROFILE_A)
+    text = window.gating_input_panel.profile_label.full_text()
+    assert "Casting mass: not known yet" in text

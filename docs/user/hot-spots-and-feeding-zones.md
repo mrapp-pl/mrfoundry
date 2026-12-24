@@ -80,13 +80,15 @@ to one voxel diagonal; run **Analyze** again and use the new analysis (the old e
 list).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
-cylinder, is still measured the old way, and so is any model whose separate bodies are less than
-one voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
+cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
+voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
 between them would look like cuts through the metal. With a voxel spacing close to the width of the
 slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
-CAD to avoid both. Bodies that overlap or that touch on flat faces are not affected. The analysis
-warns when it measured the old way: "Separate bodies of the model lie less than one voxel diagonal
-..." ([troubleshooting.md](troubleshooting.md#analysis-warnings)).
+CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
+surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
+the error smaller but does not bring the distance to the surface back. The analysis warns when it measured the old way: "Separate
+bodies of the model lie less than one voxel diagonal ..."
+([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 
 ## Settings
 
@@ -148,6 +150,12 @@ model by N % (at most 8 % allowed), and the modulus carries this error. Give a f
 spacing." If the surface is open or inverted, the volume cannot be checked at all: "The moduli
 of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no
 reference volume for the voxel volume of the zones. Repair the model."
+Where separate bodies of the model overlap, the overlap counts once, as the voxel grid counts it.
+If one body lies inside another, a coarse grid can give the first warning although the voxel volume
+is right; a finer spacing clears it. "The solidification modulus cannot be checked: it is not
+known how much the bodies of the model overlap, or the voxel grid counts more overlap than the
+bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer
+voxel spacing."
 
 **Surface without a zone.** "The solidification modulus may be too large: N % of the casting
 surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer
