@@ -21,10 +21,10 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_UNMATCHED_QUANTITY,
     HotSpotComparison,
     HotSpotConvergence,
-    _position_regions_m,
     compare_hot_spots,
     hot_spot_convergence,
     position_reach_m,
+    position_regions_m,
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
@@ -587,7 +587,7 @@ def test_core_and_position_region_do_not_depend_on_the_voxel_size(seed: int) -> 
         cores = tuple(spot.core_voxel_count for spot in analysis.hot_spots)
         for spot in analysis.hot_spots:
             assert spot.unresolved_saddle_m in (None, *analysis.field.values_m[mask].tolist())
-        assert tuple(len(region) for region in _position_regions_m(analysis)) == cores
+        assert tuple(len(region) for region in position_regions_m(analysis)) == cores
         counts.add(cores)
     assert len(counts) == 1
 
@@ -608,7 +608,7 @@ def test_a_threshold_below_the_rounding_of_the_field_works(threshold_m: float, s
     field = dataclasses.replace(distance_field_m(grid), values_m=values)
     analysis = find_hot_spots(field, min_prominence_m=threshold_m)
     assert len(analysis.hot_spots) == 1  # the two peaks cannot be told apart
-    [region] = _position_regions_m(analysis)
+    [region] = position_regions_m(analysis)
     assert analysis.hot_spots[0].position_m in [tuple(center) for center in region.tolist()]
 
 
