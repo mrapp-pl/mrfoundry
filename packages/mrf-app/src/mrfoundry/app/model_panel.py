@@ -310,5 +310,10 @@ class ModelPanel(QDockWidget):
                 "casting. If they do not belong to it, delete them in CAD and export the model "
                 "again."
             ),
+            ImportWarningCode.SEVERAL_REPRESENTATIONS: self.tr(
+                "The file has a part with two shape representations in the same place; both were "
+                "read. If they show the same part, the model has it twice: export the part again "
+                "with only one of them."
+            ),
         }
         return messages.get(known)

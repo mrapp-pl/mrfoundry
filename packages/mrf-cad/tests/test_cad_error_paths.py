@@ -40,6 +40,7 @@ from mrfoundry.cad import step_io as step_io_module
 from mrfoundry.cad import step_read as step_read_module
 from mrfoundry.cad import step_reader as step_reader_module
 from mrfoundry.cad import tessellation as tessellation_module
+from mrfoundry.cad.step_read import StepFindings
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import CastingModelRef, Project, load_project, save_project
@@ -265,8 +266,8 @@ def test_step_reader_rejects_a_shape_with_an_empty_bounding_box(
     path = _write_step_in_unit(_box(), tmp_path / "box.step", "MM")
     monkeypatch.setattr(
         step_reader_module,
-        "_read_step_with_hidden_bodies",
-        lambda _path, _unit: (TopoDS_Shape(), MM_UNIT, 0),
+        "_read_step_with_findings",
+        lambda _path, _unit: (TopoDS_Shape(), MM_UNIT, StepFindings()),
     )
     with pytest.raises(ModelImportError, match="empty bounding box"):
         StepReader().read(path, None)
