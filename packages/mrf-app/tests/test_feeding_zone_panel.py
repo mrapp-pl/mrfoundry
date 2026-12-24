@@ -946,6 +946,119 @@ def test_a_warning_about_the_whole_casting_names_no_zone(
     assert not item.startswith("Zone")
 
 
+# Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
+_TWO_CUBES = (
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.041, 0.0, 0.0), (0.081, 0.04, 0.04)),
+)
+# Two 60 mm legs with 13 mm walls: at 9 mm the voxel volume is far from the model volume.
+_ANGLE = (
+    ((0.0, 0.0, 0.0), (0.06, 0.013, 0.06)),
+    ((0.0, 0.013, 0.0), (0.013, 0.06, 0.06)),
+)
+# Two 40 mm cubes joined by a 10 mm bar: at 4 mm both steps find the bar too thin.
+_THIN_BAR = (
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+)
+# A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
+_TINY_CUBE = (((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004)),)
+
+_Boxes = tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...]
+
+
+def _zones_of(window: MainWindow, boxes: _Boxes, spacing_mm: float) -> FeedingZonePanel:
+    mesh = t0.boxes_union_mesh(boxes)
+    window.show_surface(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False))
+    assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
+    _wait_idle(window)
+    _find(window)
+    return _panel(window)
+
+
+def _project_of(window: MainWindow, folder: Path, boxes: _Boxes, spacing_mm: float) -> None:
+    """Import ``boxes`` into a new project of ``window`` and analyze them."""
+    model = folder / "model.stl"
+    t0.boxes_union_mesh(boxes).export(model, file_type="stl")
+    assert window.create_project(model, "m", folder / "model.mrcast")
+    _wait_idle(window)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
+    _wait_idle(window)
+
+
+def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:
+    """Issue #2262: the panel said "No warnings." although the grid had closed the gap."""
+    panel = _zones_of(window, _TWO_CUBES, 4.5)
+    assert panel.analysis is not None
+    assert len(panel.analysis.zones) == 1  # the two cubes became one
+    assert panel.analysis.warnings == ()  # the hot spot step cannot see it
+    for language, start in (
+        ("en", "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface"),
+        ("pl", "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni"),
+    ):
+        window.set_language(language)
+        (item,) = _warning_items(panel.warnings_label.text())
+        assert item.startswith(start)
+        assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
+
+
+def test_the_stored_warnings_are_those_of_the_selected_analysis(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    _project_of(window, tmp_path, _TWO_CUBES, 4.5)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.9))
+    _wait_idle(window)
+    panel = _panel(window)
+    for index, zones, warnings in ((0, 1, 1), (1, 2, 0), (0, 1, 1)):
+        window.show_stored_analysis(index)
+        _wait_idle(window)
+        assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
+        _find(window)
+        assert panel.analysis is not None
+        assert len(panel.analysis.zones) == zones
+        assert len(_warning_items(panel.warnings_label.text())) == warnings
+        assert (panel.warnings_label.text() == "No warnings.") is (warnings == 0)
+
+
+def test_stored_warnings_come_first_and_the_same_text_once(window: MainWindow) -> None:
+    panel = _zones_of(window, _ANGLE, 9.0)
+    shown, analysis = window.shown_analysis, panel.analysis
+    assert shown is not None
+    assert analysis is not None
+    # Both steps check the voxel volume; the messages differ, the translated sentence does not.
+    for warnings in (shown.warnings, analysis.warnings):
+        assert MODULUS_VOLUME_DEVIATION_QUANTITY in [w.quantity for w in warnings]
+    items = _warning_items(panel.warnings_label.text())
+    assert len(items) == len(set(items))
+    stored = _warning_items(window.field_panel.warnings_label.text())
+    kept = [item for item in stored if "across the thinnest wall" not in item]
+    assert items[: len(kept)] == kept
+    assert len([item for item in items if "across the thinnest wall" in item]) <= 1
+
+
+def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:
+    panel = _zones_of(window, _THIN_BAR, 4.0)
+    shown, analysis = window.shown_analysis, panel.analysis
+    assert shown is not None
+    assert analysis is not None
+    assert len(shown.warnings) == len(analysis.warnings) == 1
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert item.startswith("Only 2.00 voxels across the thinnest wall")
+
+
+def test_a_stored_import_warning_is_shown_with_the_zones(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    _project_of(window, tmp_path, _TINY_CUBE, 0.05)
+    _find(window)
+    panel = _panel(window)
+    for language in ("en", "pl"):
+        window.set_language(language)
+        (item,) = _warning_items(panel.warnings_label.text())
+        assert [item] == _warning_items(window.field_panel.warnings_label.text())
+
+
 def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
     from mrfoundry.analysis.feeding import feeding_routes
     from mrfoundry.analysis.hot_spot_convergence import HOT_SPOT_POSITION_OFFSET_QUANTITY
@@ -1246,6 +1359,34 @@ def test_new_zones_are_shown_from_the_top_after_a_result_scrolled_the_panel(
     _find_and_lay_out(window)
     assert bar.maximum() > 0
     assert bar.value() == 0
+
+
+def test_several_long_stored_warnings_leave_the_height_and_can_be_scrolled_to(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 200)
+    panel = _panel(window)
+    bar = panel.scroll_area.verticalScrollBar()
+    before = bar.maximum()
+    warning = _shared_warning("other")
+    warnings = [
+        warning.model_copy(update={"message": f"Warning {number}. " + 40 * "long text "})
+        for number in range(8)
+    ]
+    panel.set_analysis(panel.analysis, warnings)
+    # The label gets its new height in the first pass and the scroll area its range in the next.
+    for _pass in range(3):
+        QApplication.processEvents()
+    assert len(_warning_items(panel.warnings_label.text())) == len(warnings)
+    assert panel.height() == 200
+    assert bar.value() == 0
+    label = panel.warnings_label
+    assert label.height() >= label.heightForWidth(label.width())  # nothing is cut off
+    assert bar.maximum() > before
+    bar.setValue(bar.maximum())
+    assert label.visibleRegion().boundingRect().bottom() == label.height() - 1
 
 
 # -- a parting height typed without Enter ----------------------------------------------

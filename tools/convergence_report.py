@@ -335,7 +335,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
     )
-    parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=1,
+        help="threads for the analysis; the edt package always runs on one",
+    )
     parser.add_argument("--out", type=Path, help="write the provenance of all studies as JSON")
     parser.add_argument(
         "--check",

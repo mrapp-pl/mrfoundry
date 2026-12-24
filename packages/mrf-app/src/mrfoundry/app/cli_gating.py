@@ -38,7 +38,7 @@ through a temporary file as the other outputs of ``mrf``; an existing one is rep
 ``--html`` writes the same result as one self-contained page
 (:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
 print variant of that page, with the exact SI values in the text, through the draft PDF writer of
-the project report (:func:`mrfoundry.app.report_pdf.html_to_pdf_bytes`).
+the project report (:func:`mrfoundry.app.report_export.render_pdf_bytes`).
 
 Two outputs of one call are never the same file. The content of every file is made before the first
 one is written, in the order JSON, HTML, PDF. When one then fails, those written before it stay,
@@ -403,20 +403,15 @@ def _warning_lines(warnings: Sequence[ImportWarning | RuleWarning]) -> list[str]
 def _pdf_bytes(page: str) -> bytes:
     """The draft PDF of ``page``. Without the Qt libraries or a font the error is a ``ValueError``,
     which ``cli.main`` reports like any other."""
-    from mrfoundry.app.report_export import PdfFontsMissingError
+    from mrfoundry.app.report_export import (
+        PdfFontsMissingError,
+        PdfQtMissingError,
+        render_pdf_bytes,
+    )
 
     try:
-        from mrfoundry.app.report_pdf import html_to_pdf_bytes
-    except ImportError as exc:
-        if (exc.name or "").startswith("mrfoundry"):
-            raise  # our own module is broken: a program error, not the environment
-        detail = " ".join(str(exc).split())  # one line, whatever the loader printed
-        raise ValueError(
-            f"the PDF file needs the Qt libraries, and one could not be loaded: {detail}"
-        ) from exc
-    try:
-        return html_to_pdf_bytes(page)
-    except PdfFontsMissingError as exc:
+        return render_pdf_bytes(page, subject="the PDF file")
+    except (PdfFontsMissingError, PdfQtMissingError) as exc:
         raise ValueError(str(exc)) from exc
 
 

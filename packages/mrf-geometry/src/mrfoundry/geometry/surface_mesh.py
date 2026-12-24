@@ -218,7 +218,7 @@ class SurfaceMesh:
         Only meaningful when :attr:`is_watertight` is true. Computed once, like
         :attr:`is_watertight`.
         """
-        return float(self.to_trimesh().volume)
+        return _signed_volume_m3(self.to_trimesh())
 
     def precompute_properties(self) -> None:
         """Compute and keep :attr:`is_watertight`, :attr:`area_m2` and :attr:`volume_m3`.
@@ -234,7 +234,18 @@ class SurfaceMesh:
         cache["is_watertight"] = watertight = bool(tri.is_watertight)
         cache["area_m2"] = float(tri.area)
         if watertight:
-            cache["volume_m3"] = float(tri.volume)
+            cache["volume_m3"] = _signed_volume_m3(tri)
+
+
+def _signed_volume_m3(tri: trimesh.Trimesh) -> float:
+    """Signed volume of a trimesh surface, without NumPy warnings when it is exactly zero.
+
+    trimesh computes the center of mass together with the volume and divides by the volume.
+    For a volume of zero, for example two equal bodies of opposite orientation, that prints a
+    ``RuntimeWarning`` about a center nobody asked for. The volume itself is not affected.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return float(tri.volume)
 
 
 def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:
@@ -293,7 +304,7 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
         from mrfoundry.geometry.shells import find_shells
 
         structure = find_shells(mesh)
-        if tri.volume <= 0.0:
+        if _signed_volume_m3(tri) <= 0.0:
             found.append(
                 ImportWarning(
                     ImportWarningCode.INVERTED,
