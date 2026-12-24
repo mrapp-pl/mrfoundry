@@ -866,6 +866,76 @@ def test_a_dragged_point_is_sent_with_its_number(
     assert picker.points_m[0] != (x_m, y_m, z_m)
 
 
+@pytest.mark.parametrize("end", ["release", "Esc"])
+def test_a_drag_goes_on_when_the_list_still_has_the_point_from_before_it(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector, end: str
+) -> None:
+    placed: list[tuple[int, object]] = []
+    picker.point_placed.connect(lambda number, point: placed.append((number, point)))
+    top, back = (_point(_place(corner_m, fractions)) for fractions in (_TOP, _BACK))
+    half_way, target = (_place(corner_m, (x, 0.5, 1.0)) for x in (0.5, 0.7))
+    listed = [None, back, top]
+    picker.set_points(listed)
+    _press(view, _pixel(view, np.array(top)))
+    picker.set_points(listed)  # also before the mouse has moved
+    _move(view, _pixel(view, half_way))
+    dragged = picker.points_m
+    _assert_near(view, dragged[1], half_way)
+
+    picker.set_points(listed)
+    assert picker.points_m == dragged, "the marker stays under the mouse"
+    assert picker.selected_index == 1
+    _move(view, _pixel(view, target))
+    picker.set_points(listed)
+    assert not placed, "the drag has not ended"
+    if end == "Esc":
+        _key(view, "Key_Escape")
+    _release(view, _pixel(view, target))
+
+    assert placed == [(3, picker.points_m[1])]
+    _assert_near(view, picker.points_m[1], target)
+    assert picker.points_m[0] == back
+    np.testing.assert_allclose(picker._spheres[1].center, picker.points_m[1], rtol=0, atol=1e-6)
+
+    # After the drag the list decides again, also when it takes the old point back.
+    picker.set_points(listed)
+    assert picker.points_m == (back, top)
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param("BC", id="the dragged row removed"),
+        pytest.param("AB", id="another row removed"),
+        pytest.param("DBC", id="the dragged row edited"),
+        pytest.param("ABD", id="another row edited"),
+        pytest.param("ABCD", id="a row added"),
+        pytest.param("D", id="a file with another ingate"),
+        pytest.param("", id="no points"),
+    ],
+)
+def test_a_change_of_the_list_ends_the_drag(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector, after: str
+) -> None:
+    placed: list[object] = []
+    picker.point_placed.connect(lambda *sent: placed.append(sent))
+    fractions = {"A": _TOP, "B": _BACK, "C": _RIGHT, "D": (0.7, 0.2, 1.0)}
+    points = {name: _point(_place(corner_m, place)) for name, place in fractions.items()}
+    picker.set_points([points[name] for name in "ABC"])
+    _press(view, _pixel(view, np.array(points["A"])))
+    _move(view, _pixel(view, _place(corner_m, (0.5, 0.5, 1.0))))
+    assert picker.points_m[0] != points["A"]
+
+    picker.set_points([points[name] for name in after])
+    target = _pixel(view, _place(corner_m, (0.6, 0.5, 1.0)))
+    _move(view, target)
+    _release(view, target)
+
+    assert list(picker.points_m) == [points[name] for name in after]
+    _assert_markers_match(picker)
+    assert not placed
+
+
 def test_a_point_far_from_the_casting_has_no_marker_and_does_not_move_the_view(
     window: "MainWindow", view: "View3D", picker: "IngatePicker", corner_m: Vector
 ) -> None:

@@ -13,6 +13,10 @@ field of the calculation. Nothing is stored in the project; the file is only rea
 The gate level is the one input the project can give: when the file has no ``gate_level_m``, the
 offset of the parting plane of the project is used, and the output says which of the two it was.
 
+The levels are heights along the mold top. When the file names the mold top they were entered for
+(``mold_top``) and the project has another one, the command stops with an error: the result would be
+for other heights than the entered ones. A file without the key is calculated as it is.
+
 The calculation moves every ingate point to the nearest point of the casting surface and gives no
 warning about it, so the output has the distance for every ingate: a point given in millimeters
 instead of meters shows there.
@@ -253,7 +257,11 @@ def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
 def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Run ``mrf gating``; errors are raised as the exceptions ``cli.main`` reports."""
     from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
-    from mrfoundry.app.gating_input_file import GatingInputFileError, read_gating_input_file
+    from mrfoundry.app.gating_input_file import (
+        GatingInputFileError,
+        read_gating_input_file,
+        same_mold_top,
+    )
     from mrfoundry.app.gating_rows import gating_rows
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.app.report_export import write_report_bytes
@@ -289,6 +297,16 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             "the project has no mold top, which the levels are measured along: set it with "
             f"mrf set-mold {project} --top AXIS"
         )
+    mold_top = reference.mold_orientation
+    if given.mold_top is not None and not same_mold_top(given.mold_top, mold_top):
+        entered, present = _mold_top_text(given.mold_top), _mold_top_text(mold_top)
+        if entered == present:  # they differ only in digits that are not shown
+            entered, present = str(given.mold_top.up), str(mold_top.up)
+        raise ValueError(
+            f"{inputs_path}: mold_top: the levels were entered for the mold top {entered}, but the "
+            f"mold top of the project is {present}, where the same numbers mean other heights in "
+            f"the casting: correct the levels and set mold_top = {list(mold_top.up)}"
+        )
     plane = reference.parting_plane
     if given.gate_level_m is None and plane is None:
         raise ValueError(
@@ -302,7 +320,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     imported = import_casting_model_from_project(loaded, build_reader_registry())
     print_progress("calculating the gating system...", err)
     try:
-        result = calculate_gating(imported.mesh, reference.mold_orientation.up, inputs)
+        result = calculate_gating(imported.mesh, mold_top.up, inputs)
     except ValueError as exc:
         raise ValueError(
             f"gating calculation with {inputs_path}: {_with_file_keys(str(exc))}"
@@ -311,7 +329,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     rows = gating_rows(result.value, missing=MISSING_ASCII)
     snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
     # Every text is made before the first one is printed, so an error leaves no partial output.
-    mold_top_text = _mold_top_text(reference.mold_orientation)
+    mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
     lines = gating_lines(
         rows,
@@ -338,7 +356,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             inputs=inputs,
             snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
-            mold_top=reference.mold_orientation.up,
+            mold_top=mold_top.up,
             source_keys=result.source_keys,
             import_warnings=import_warnings,
             warnings=result.warnings,
