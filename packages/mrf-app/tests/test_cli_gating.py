@@ -29,7 +29,7 @@ from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing,
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
-from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.project import MoldOrientation, Project, load_project, save_project
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import FilterCriterion, GatingElement
@@ -646,6 +646,62 @@ def test_the_mold_top_of_the_project_is_used(
     assert code == cli.EXIT_OK
     assert _lines(out)["casting height"] == "120 mm"
     assert _lines(out)["mold top"] == "+x"
+
+
+def _with_mold_top(value: str) -> str:
+    return _changed((GATE_LEVEL, f"{GATE_LEVEL}mold_top = {value}\n"))
+
+
+def test_levels_for_another_mold_top_are_an_error_that_names_both(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _with_mold_top("[0.0, 0.0, 1.0]"))
+    _set_mold(capsys, project, "--top=-z")
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == (
+        f"error: {inputs}: mold_top: the levels were entered for the mold top +z, but the mold top "
+        "of the project is -z, where the same numbers mean other heights in the casting: correct "
+        "the levels and set mold_top = [0.0, 0.0, -1.0]\n"
+    )
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("value", ["[0.0, 0.0, 1.0]", "[6.1e-17, -0.0, 1.0]"])
+def test_levels_for_the_mold_top_of_the_project_give_the_result_of_a_file_without_the_key(
+    project: Path, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    without = _main(capsys, "gating", project, "--inputs", _write(project))
+    assert without[0] == cli.EXIT_OK
+    inputs = _write(project, _with_mold_top(value))
+    assert _main(capsys, "gating", project, "--inputs", inputs) == without
+
+
+@pytest.mark.parametrize(
+    ("value", "named"),
+    [
+        ("[0.0, 0.0, 1.0]", "+z, but the mold top of the project is (0, 0.6, 0.8),"),
+        (  # the same with the digits that are shown otherwise
+            "[0.0, 0.60000008, 0.79999994]",
+            "(0.0, 0.60000008, 0.79999994), but the mold top of the project is (0.0, 0.6, 0.8),",
+        ),
+    ],
+)
+def test_an_oblique_mold_top_of_the_project_is_compared(
+    project: Path, capsys: pytest.CaptureFixture[str], value: str, named: str
+) -> None:
+    loaded = load_project(project)
+    reference = loaded.project.casting_model
+    assert reference is not None
+    oblique = MoldOrientation(up=(0.0, 0.6, 0.8))
+    model = reference.model_copy(update={"mold_orientation": oblique})
+    save_project(loaded.project.model_copy(update={"casting_model": model}), project, loaded.files)
+    inputs = _write(project, _with_mold_top(value))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert f"for the mold top {named}" in err
+    assert err.endswith("set mold_top = [0.0, 0.6, 0.8]\n")
 
 
 def test_the_gate_level_of_the_file_wins_over_the_parting_plane(
@@ -1551,6 +1607,16 @@ def test_docs_say_that_the_pdf_is_a_draft_and_what_a_failed_file_leaves() -> Non
     assert "writes the content of that page as a **draft PDF**" in section
     assert "The files are written in the order JSON, HTML, PDF." in section
     assert "the files written before it are complete and stay" in section
+
+
+def test_docs_name_the_mold_top_of_the_levels(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    section = " ".join(_section().split())
+    assert "`mold_top = [0.0, 0.0, 1.0]` is +Z" in section
+    assert "stops with an `error:` line that names both directions (exit code 1)" in section
+    inputs = _write(project, _with_mold_top("[0.0, 0.0, 1.0]"))
+    assert _main(capsys, "gating", project, "--inputs", inputs)[0] == cli.EXIT_OK
 
 
 @pytest.mark.usefixtures("pdf_fonts")
