@@ -867,8 +867,16 @@
         <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
     </message>
     <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so at the calculated effective head the flow is not the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest inny niż obliczony.</translation>
+    </message>
+    <message>
+        <source>The ingates below the metal level, with their areas from the gating ratio, are together narrower than the calculated choke. They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
+        <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, mają łącznie przekrój mniejszy niż obliczona zwężka. Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
     </message>
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
@@ -881,10 +889,6 @@
     <message>
         <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
         <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
-    </message>
-    <message>
-        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>
     <message>
         <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
@@ -1779,6 +1783,26 @@
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
     </message>
     <message>
+        <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
+        <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, łącznie {total} cm², mają przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm². Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
+    </message>
+    <message>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so at the calculated effective head the flow is smaller than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so at the calculated effective head the flow is larger than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so at the calculated effective head the flow is smaller than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so at the calculated effective head the flow is larger than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
+    </message>
+    <message>
         <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
         <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
     </message>
@@ -1793,6 +1817,14 @@
     <message>
         <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
         <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
         <source>density of the liquid metal, {value} kg/m³</source>

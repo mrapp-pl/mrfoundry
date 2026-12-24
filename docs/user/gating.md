@@ -193,6 +193,12 @@ out, and a warning names it:
   ingate left out, the first gets 0.4 of the flow and the third 0.6.
 - The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
   that is left out keeps its share of the total ingate area.
+- The ingates that remain can together be narrower than the calculated choke. They are then the smallest
+  element of the gating system, and less metal flows than calculated: the calculated flow, for which
+  the velocities are given, does not pass through them. A warning gives both areas. With areas from
+  the gating ratio it does not say that the pour takes longer, because a casting that fills only in
+  part needs less metal. With entered areas it says so only when the casting fills completely and has
+  no risers.
 - When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
   no ingate velocities.
 
@@ -240,7 +246,8 @@ The panels do not show this list. Keep it in mind when you use a result:
 - An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
   is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
-  are not adjusted: the left-out ingate keeps its share of the total ingate area.
+  are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
+  when the ingates that remain are together narrower than the calculated choke.
 - Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
   when they are together larger than it. An area that is wrong but still fits on the casting is not
   found, and areas from the gating ratio are not compared with the surface.
