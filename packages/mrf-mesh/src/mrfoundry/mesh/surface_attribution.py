@@ -17,9 +17,20 @@ Surface attribution
 Every triangle of the surface mesh is split into ``s x s`` congruent sub-triangles, with
 ``s`` chosen so that a sub-triangle edge is at most the smallest voxel edge
 (:data:`SURFACE_SAMPLES_PER_VOXEL_EDGE` per edge); the centroid of each sub-triangle carries
-its area. The areas of all sub-triangles add up to the triangle area exactly, so a region
+its area. A long, thin triangle would get far more sub-triangles than its area needs, because
+``s`` follows from its length alone. A triangle whose squared longest edge is more than
+:data:`_SLENDER_RATIO` times its area is therefore cut across that edge into strips first,
+about as wide as they are high or, for a lower triangle, as long as a voxel edge
+(:func:`_strips`); the triangles of the strips are then split in the same way. So the number of
+samples follows the area, or the length where a triangle is thinner than a voxel edge.
+The areas of all sub-triangles add up to the triangle area exactly, so a region
 that owns the whole surface gets exactly the mesh area: the only discretization error of
 ``A`` is the attribution along the borders between regions, at most about one voxel wide.
+When this takes more than :data:`MAX_SURFACE_SAMPLES` samples, all of them are made larger
+alike, and the borders are resolved to the edge of the larger samples
+(``SurfaceAttribution.border_width_voxels``); :func:`coarse_samples_warning` then gives a
+warning.
+
 A sample point is attributed to the region of the nearest voxel center with a nonzero
 label among the 27 voxels around it. A point with no labeled voxel among them lies on a
 part of the solid the grid does not resolve (a wall thinner than a voxel, compare
@@ -70,13 +81,14 @@ those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both outer surfac
 Memory
 ------
 
-The attribution keeps two numbers per surface sample: the area it carries and the region
-it goes to (8 bytes each); while the areas are built, their parts and the joined array are
-alive together (16 bytes). The sample points, their voxels, the labels around them and the
-internal-surface test are computed for at most ``_CHUNK`` samples at a time, and the 27
-voxels around a point are visited one after the other. The label array is used as given,
-without a copy (a boolean mask as a ``uint8`` view); checking it takes a few one-byte arrays
-of the grid. The measured memory is in :mod:`mrfoundry.analysis.modulus`, "Memory".
+The attribution keeps nothing per surface sample. The sample points, their areas, their
+voxels, the labels around them and the internal-surface test are computed for at most
+``_CHUNK`` samples at a time, and the 27 voxels around a point are visited one after the
+other; only a running sum of the area is kept per region. The strips of the long, thin
+triangles are built for about ``_SPLIT_PIECES`` pieces at a time, or for one triangle.
+The label array is used as given, without a copy (a boolean mask as a ``uint8`` view);
+checking it takes a few one-byte arrays of the grid. The measured memory is in
+:mod:`mrfoundry.analysis.modulus`, "Memory".
 
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
@@ -92,6 +104,8 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.shells import ShellStructure, find_shells, on_material_boundary
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -99,6 +113,7 @@ from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "MAX_SURFACE_SAMPLES",
+    "SURFACE_BORDER_WIDTH_QUANTITY",
     "SURFACE_SAMPLES_PER_VOXEL_EDGE",
     "SurfaceAttribution",
     "attribute_labels",
@@ -106,6 +121,7 @@ __all__ = [
     "attribute_surface_mesh",
     "checked_labels",
     "checked_triangles",
+    "coarse_samples_warning",
 ]
 
 SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
@@ -113,14 +129,13 @@ SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
 parameter, not a physical constant."""
 
 MAX_SURFACE_SAMPLES: Final = 4_000_000
-"""Target number of surface sample points; above it the subdivision is made coarser (the
-total area stays exact, only the attribution along region borders gets coarser). It is not
-a hard bound: every subdivision is scaled by one common factor and rounded down, but every
-triangle keeps at least one sample, so the samples are at most this many plus the number of
-triangles kept at one sample. A mesh with more triangles than this gets at least one sample
-per triangle, so its samples grow with the triangle count, up to the number of triangles
-plus this many, because large triangles still keep a coarser subdivision. A software limit,
-not a physical constant."""
+"""Largest number of surface sample points beyond one for each triangle; above it all samples
+are made larger alike (the total area stays exact, only the attribution along region borders
+gets coarser). A software limit, not a physical constant."""
+
+SURFACE_BORDER_WIDTH_QUANTITY: Final = "surface_border_width_voxels"
+"""Quantity of the warning that the limit on the surface samples makes the borders of the
+regions on the surface coarser than the grid."""
 
 # Number of surface sample points attributed at once: it bounds the working memory of the
 # attribution that does not grow with the surface (module docstring, "Memory"). A software
@@ -182,12 +197,17 @@ class SurfaceAttribution:
             material (faces where separate bodies touch or overlap, and the second copy of
             a face that two overlapping bodies share, module docstring); not casting
             surface.
+        border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
+            :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
+            regions and around the internal surface are resolved to this width. 1 also when
+            there is no such border, because one region owns the whole surface of one shell.
     """
 
     area_by_label_m2: dict[int, float]
     unattributed_area_m2: float
     total_area_m2: float
     internal_area_m2: float = 0.0
+    border_width_voxels: float = 1.0
 
     @property
     def casting_area_m2(self) -> float:
@@ -201,6 +221,27 @@ class SurfaceAttribution:
         if casting <= 0.0:
             return 0.0
         return self.unattributed_area_m2 / casting
+
+
+def coarse_samples_warning(attribution: SurfaceAttribution) -> RuleWarning | None:
+    """The warning that the borders on the surface are coarser than the grid (rule 11), or
+    ``None``."""
+    width = attribution.border_width_voxels
+    if width <= 1.0:
+        return None
+    width_text, limit_text = outside_limit_texts(width, 1.0, side="above", value_spec=".3g")
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=SURFACE_BORDER_WIDTH_QUANTITY,
+        value=width,
+        valid_range=ValidityRange(min=0.0, max=1.0, unit="1"),
+        message=(
+            f"the surface of the casting is large for this voxel spacing: the limit of "
+            f"{MAX_SURFACE_SAMPLES} surface samples resolves the borders between the parts of "
+            f"the surface to {width_text} voxel edges instead of {limit_text}, so the cooling "
+            f"area of a small region can be wrong; a finer voxel spacing does not help"
+        ),
+    )
 
 
 def checked_triangles(triangles_m: ArrayLike) -> NDArray[np.float64]:
@@ -913,7 +954,8 @@ def _attribute(
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
-    samples = _SurfaceSamples.of(triangles, min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE)
+    edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
+    samples = _SurfaceSamples.of(triangles, edge)
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
     sums: dict[int, float] = {}
@@ -940,6 +982,7 @@ def _attribute(
         partial = np.array([sums.get(k, 0.0) for k in owners.tolist()])
         np.add.at(partial, position.ravel(), block.weights)
         sums.update(zip(owners.tolist(), partial.tolist(), strict=True))
+    has_borders = boundary is not None or len(sums) > 1
     internal_area = sums.pop(_INTERNAL, 0.0)
     unattributed = sums.pop(0, 0.0)
     return SurfaceAttribution(
@@ -947,6 +990,7 @@ def _attribute(
         unattributed_area_m2=unattributed,
         total_area_m2=float(math.fsum(samples.areas)),
         internal_area_m2=internal_area,
+        border_width_voxels=samples.edge_m / edge if has_borders else 1.0,
     )
 
 

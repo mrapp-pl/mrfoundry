@@ -508,7 +508,8 @@ def test_a_mesh_outside_the_grid_is_unattributed_and_warns(name: str) -> None:
     result = casting_modulus(grid, MISPLACED_MESHES[name](solid.mesh.triangles_m))
     assert result.modulus_m is None
     assert result.cooling_area_m2 == 0.0
-    assert result.unattributed_area_m2 == result.surface_area_m2 > 0.0
+    assert result.surface_area_m2 > 0.0
+    assert result.unattributed_area_m2 == pytest.approx(result.surface_area_m2, rel=AREA_RTOL)
     assert {w.quantity for w in result.warnings} == {
         MODULUS_SURFACE_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
