@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from mrfoundry.app.cli import main
+from mrfoundry.assistant import answering
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import (
     MAX_ANSWER_LINES,
@@ -28,7 +29,7 @@ from mrfoundry.assistant.answering import (
     AnswerPartKind,
     answer_question,
 )
-from mrfoundry.assistant.call_log import CallLog
+from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.comparison import UNKNOWN_ERROR
 from mrfoundry.assistant.languages import UnsupportedLanguageError
 from mrfoundry.assistant.provider import (
@@ -626,6 +627,50 @@ def _with_stored(context: ToolContext, *analyses: list[AnalysisWarning]) -> Tool
 def _warning_texts(result: AnsweredQuestion) -> list[str]:
     assert result.answer is not None
     return [part.text for part in result.answer.parts if part.kind is AnswerPartKind.WARNING]
+
+
+def test_every_line_of_the_program_is_in_the_words_of_the_language(
+    coarse: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(
+        ENGLISH,
+        message="<{}>",
+        no_message="(empty)",
+        program_warning="P{times} {message}",
+        stored_warning="S{times} {message}",
+        times=" x{}",
+        not_listed="hidden {}",
+        no_result="failed {}",
+        unknown_tool="unknown",
+    )
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    messages = ["\u200b", "{twice}", "{twice}", *(f"note {n}" for n in range(MAX_STORED_WARNINGS))]
+    context = _with_stored(coarse, [AnalysisWarning(code="x", message=m) for m in messages])
+    calls = [_call(name) for name in ("feeding_zones", "gating_calculation", "made_up")]
+    texts = _warning_texts(_ask(context, *calls, DONE))
+    own = [text for text in texts if text.startswith("P <")]
+    assert own
+    assert texts == [
+        *own,
+        "S (empty)",
+        "S x2 <{twice}>",
+        *(f"S <note {n}>" for n in range(MAX_STORED_WARNINGS - 2)),
+        "hidden 2",
+        "P failed gating_calculation",
+        "P failed unknown",
+    ]
+
+
+def test_repeated_warning_of_the_program_is_counted(fine: ToolContext) -> None:
+    warning = LoggedWarning(code="x", message="too few cells")
+
+    def warn(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        return ToolResult(output=NoOutput(), warnings=(warning, warning))
+
+    result = _ask(fine, _call("wait"), DONE, registry=ToolRegistry([_interrupting(warn)]))
+    assert _warning_texts(result) == [
+        "Warning from the program, 2 times: \u201ctoo few cells\u201d"
+    ]
 
 
 def test_stored_copy_does_not_hide_a_warning_of_the_program(coarse: ToolContext) -> None:
