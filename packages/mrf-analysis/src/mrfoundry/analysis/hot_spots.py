@@ -12,6 +12,10 @@ review found no literature for it, so it needs validation on the T0 and T3 casti
 Method
 ------
 
+A **body** is one connected piece of metal. Every step works within one body: "neighbor" below
+means one of the 26 voxels around a voxel that lies in the same body, and a voxel of another body
+counts as outside (see "Bodies").
+
 1. **Steepest ascent.** Every voxel inside the solid points to the neighbor (26-connected)
    with the steepest ascent ``(d_neighbor - d_voxel) / distance``, among the neighbors with
    a strictly larger distance. A voxel with no such neighbor lies on a plateau of equal
@@ -32,8 +36,7 @@ Method
    the highest pass (the largest ``min(d_u, d_v)`` over neighboring voxels ``u``, ``v`` of
    two basins) on the way to a higher maximum. It is computed by merging basins in the
    order of decreasing pass height, the lower maximum dying into the higher one (0-dimensional
-   persistence). The highest maximum of each connected body never dies: its prominence is
-   ``None``.
+   persistence). The highest maximum of each body never dies: its prominence is ``None``.
 3. **Hot spots.** A maximum is a hot spot when its prominence is larger than
    ``min_prominence_m``, or it is the highest maximum of its body. The default threshold is
    :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals (see "Threshold").
@@ -45,7 +48,101 @@ Method
 5. **Necks.** Two zones that touch are connected by a neck. Its radius is the highest pass
    between them, the radius of the largest sphere that can move from one zone to the
    other. A riser on one zone feeds the other only through this neck (the Heuvers
-   criterion, ``lit_modulus.md``).
+   criterion, ``lit_modulus.md``). How far the radius can be from the true one is in "Neck
+   radius".
+
+Neck radius
+-----------
+
+The radius ``k`` of a neck is read at voxel centers. This section compares it with the **true
+radius** ``n``: the radius of the largest ball whose center can move from the peak voxel center of
+the one hot spot to that of the other inside the solid, by whatever way, and 0 when there is no way.
+The solid is the surface mesh; how far the mesh lies from the CAD model is not included, nor is the
+rounding error of the field (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`).
+``g`` is the voxel diagonal ``|spacing|``. On a field measured to the surface both sides are
+bounded (own derivation):
+
+* **The true radius can be smaller**, by at most ``k - sqrt(k^2 - g^2 / 4)``, and by ``k`` for
+  ``k <= g / 2`` (:attr:`ZoneConnection.neck_radius_uncertainty_m`). The voxels of the two zones
+  hold a chain of neighboring voxel centers from one hot spot to the other on which the field is
+  nowhere below ``k``, because each zone was flooded in the order of decreasing pass height. Join
+  the centers by straight links. Somewhere on this way is a point ``m`` with a surface point ``p``
+  no farther than ``n``; otherwise a larger ball could move along it. ``m`` lies on the link of two
+  centers ``u`` and ``v``, at the distances ``s`` and ``t`` from them, with ``s + t <= g``, also
+  for neighbors across a voxel corner. The mean of ``|u - p|^2`` and ``|v - p|^2``, weighted by
+  ``t`` and ``s``, is ``|m - p|^2 + s t <= n^2 + g^2 / 4``, and ``k^2`` is not larger than the
+  smaller of the two. For ``k <= g / 2`` this leaves ``n = 0`` possible: the two centers can lie
+  in parts of the solid that do not touch at all, closer together than the grid can separate, and
+  the neck exists only on the grid. The
+  grid cannot tell such a neck from a real one (:attr:`ZoneConnection.connection_shown`).
+* **The true radius can be larger**, by at most ``b - k + g / 2``
+  (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`), where ``b`` is the narrowest neck on
+  the widest way between the two hot spots through any zones. Follow the center of the largest ball
+  and take the voxel that holds it at every moment. Voxels that follow each other share at least a
+  corner, and for ``n > g / 2`` their centers lie inside the ball, so in the same piece of the
+  casting: they are neighbors. The center of each is at most ``g / 2`` from the way, and the
+  distance to the surface changes by no more than the distance moved, so the field on this chain
+  is at least ``n - g / 2``. Hence ``b >= n - g / 2``. (For ``n <= g / 2`` the chain may leave the
+  solid, but then the bound says nothing more than ``n <= g / 2``.) For a neck that is itself the
+  narrowest place of the widest way, ``b = k`` and the bound is ``g / 2``. Every neck of a feeding
+  route (:mod:`.feeding`) is one. Beside a wider way through other zones ``b`` is larger than
+  ``k``: a ball that takes the direct way cannot be larger than one that may take any.
+
+Both bounds also hold for the largest ball that stays on the direct way of a neck beside a wider
+one: the chain of the first bound lies in the two zones, so a ball of the lower radius passes along
+it, and no ball on the direct way is larger than the largest on any way. The upper bound is wide
+there, because it is the bound of the wider way.
+
+So the whole error is at most half a voxel diagonal to either side for a neck on the widest way,
+and on the side where the true neck is smaller it falls as ``g^2 / (8 k)`` once ``k`` is well above
+``g``. Both values are limits, not estimates, and the radius is not corrected. Not covered are:
+
+* the field of a bare grid, also where a casting falls back to it (:mod:`.edt_field`). It can be too
+  high by more than a diagonal at a re-entrant edge or in a narrow gap ("Threshold"), and a neck
+  is such a place. Both values are ``None`` there;
+* a real neck of at most half a diagonal that the grid closes: it is not in the list at all.
+
+Bodies
+------
+
+Two bodies with mold between them can have voxels that touch at an edge or a corner, up to
+``sqrt(3)`` voxel edges apart on a cubic grid. Up to method version 3 those voxels were
+neighbors, so the analysis gave a neck, and :mod:`.feeding` a feeding route, through the mold
+(issue #2190). The voxels alone do not tell such a gap from metal that is thinner than a voxel
+or from the tip of a corner tilted against the grid, whose voxels touch in the same way. The
+surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_mesh`):
+
+* Voxels connected through voxel faces are one body. Bodies closer together than the grid can
+  separate are therefore joined, as before, and can have a neck between them. Where faces of the
+  bodies lie opposite each other, the warning
+  :data:`~mrfoundry.analysis.distance_analysis.BODY_GAP_QUANTITY` of the distance field names
+  that gap. Where only their edges come close, nothing warns: 4 of 24 tilted grids of two cubes,
+  with gaps of 0.13 to 0.5 voxels, gave such a neck (issue #2190). A finer grid tells them apart.
+* Two voxels that touch only at an edge or a corner are in the same body when they lie in the
+  same body of the surface mesh (:func:`mrfoundry.geometry.separate_bodies.separate_bodies`:
+  shells that touch or overlap are one body, a cavity belongs to the body around it). The body
+  of a voxel is that of the surface triangle nearest to its center: a straight way from the
+  center into another body leaves the first one through its own surface.
+
+No tolerance on the grid enters. This rule never splits a casting that is one body: it gives the
+result of version 3, also with voxels that touch only at an edge or a corner at a tilted corner or
+in a thin tilted web. A web whose voxels do not touch at all is still lost, as in version 3: at 0.6
+voxels of thickness that split 3 of the 60 tilted grids of two blocks described below. Measured at
+2 mm voxels:
+
+* A 40 mm and a 30 mm cube 0.5 to 2 voxels apart, 60 random rotations: of the 49 grids that
+  separate the cubes by faces, version 3 gave a neck on 24 and this version on none.
+* 171 random rotations each of a cube, a plate and an L, T and X junction: 11 of the 855 grids
+  hold a corner voxel without a face link to the rest. All 855 results are those of version 3.
+
+**Without a surface mesh** (a bare voxel grid, or a mesh that is not watertight) a body is a part
+of the solid connected through voxel faces only. The choice is between two errors. Joining voxels
+at edges and corners can feed a zone through the mold, without any warning. Not joining them can
+split one casting: at 0.6 voxels of web thickness, 45 of 60 tilted grids of two blocks joined by a
+web lost the neck between the blocks. Each fragment is then a hot spot of its own, however small,
+and an unfed zone in :mod:`.feeding`. That error can be seen, so it is the one taken. The
+analyses of a casting always have the mesh; :func:`mrfoundry.workflow.analyze_hot_spots` adds it to
+a field read from a file.
 
 Threshold
 ---------
@@ -282,6 +379,20 @@ adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0
 measured to the surface it also runs the distance transform of the grid (13 bytes per grid cell
 and the time of one ``edt`` call more).
 
+The surface mesh is read only when voxels without a face link touch and the mesh has several
+shells. Most of the time goes into finding the triangles of different shells whose bounding boxes
+come close, so it depends on how many boxes overlap, not only on the number of triangles. On top of
+the rest of the analysis:
+
+* two tilted boxes, 24 triangles, 6.8 million cells: 0.3 s (1.7 s without);
+* three nested spheres, 1 million triangles, 4.3 million cells: 10 s and a peak of 640 MB (2 s and
+  115 MB without);
+* a tilted cylinder in a sleeve, whose long thin triangles lie side by side: 0.5 s with 4320
+  triangles. The search for the bodies alone takes 2.4 s with 12000 triangles and 9 s with 24000.
+
+A field without its nearest triangles (one read from a file, or one of bodies that nearly touch)
+takes up to 0.7 s more.
+
 Feeding-zone moduli
 -------------------
 
@@ -300,6 +411,7 @@ import itertools
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from typing import Any, Final
 
 import numpy as np
@@ -315,6 +427,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.mesh.resolution import (
@@ -324,6 +437,7 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall_range,
     wall_resolution_check,
 )
+from mrfoundry.mesh.surface_distance import nearest_triangle
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
@@ -332,6 +446,7 @@ __all__ = [
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
     "UNRESOLVED_PROMINENCE_FRACTION",
+    "BodyRule",
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
@@ -342,7 +457,7 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "3"
+HOT_SPOT_METHOD_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
@@ -382,6 +497,16 @@ _BLOCK_CELLS: Final = 1 << 18
 constant. It does not change the result."""
 
 
+class BodyRule(StrEnum):
+    """What decides whether voxels that touch only at an edge or a corner lie in one body
+    (module docstring, "Bodies")."""
+
+    SURFACE_MESH = "surface_mesh"
+    """The bodies of the surface mesh."""
+    VOXEL_FACES = "voxel_faces"
+    """No usable surface mesh: only voxels connected through voxel faces are one body."""
+
+
 @dataclass(frozen=True)
 class HotSpot:
     """One hot spot and the feeding zone that drains toward it.
@@ -413,7 +538,7 @@ class HotSpot:
             (module docstring, "Warnings"); this value is not corrected.
         peak_index: Voxel index of the highest voxel of the zone.
         prominence_m: ``d_peak - d_saddle`` toward a higher hot spot; ``None`` for the
-            highest hot spot of a connected body.
+            highest hot spot of a body (module docstring, "Bodies").
         core_voxel_count: Number of voxels in the core (module docstring).
         core_centroid_m: Centroid of the core voxel centers, in meters (it can lie outside
             the core when the core is curved, and far from the hot spot when the core
@@ -469,22 +594,46 @@ class ZoneConnection:
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
             distance field, with the grid error of :attr:`HotSpot.inscribed_radius_m`. On a
-            field measured to the surface it is mostly low, by up to about half a voxel diagonal.
-            It can be high where the neck is shorter than about a voxel, because the centers of
-            two neighboring voxels can lie on both sides of it. On the field of a bare grid the
+            field measured to the surface it is mostly low. It can be high where the neck is
+            shorter than about a voxel, because the centers of two neighboring voxels can lie on
+            both sides of it. The next two attributes bound both errors. On the field of a bare
+            grid the
             error has either sign: high by up to about one voxel diagonal where the field
             overestimates the distance to the surface, more at a re-entrant edge (0 to ``h / 2``
             where the faces of the neck lie on voxel faces), low by up to half a voxel diagonal
             where the voxel centers lie off the axis of the neck. Not corrected.
+        neck_radius_uncertainty_m: How much smaller than ``neck_radius_m`` the true radius can
+            be at most, because of the voxel grid (module docstring, "Neck radius"). Equal to
+            ``neck_radius_m`` when the grid does not show that the neck exists. ``None`` on the
+            field of a bare grid, which has no such bound.
+        neck_radius_uncertainty_above_m: How much larger than ``neck_radius_m`` the true radius
+            can be at most (same section); ``None`` on the field of a bare grid.
     """
 
     zone_a: int
     zone_b: int
     neck_radius_m: float
+    neck_radius_uncertainty_m: float | None = None
+    neck_radius_uncertainty_above_m: float | None = None
+
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here: the true radius cannot
+        be 0, as the reported one is above half a voxel diagonal. ``False`` means that the grid
+        cannot tell a neck from no connection, ``None`` that no bound is known."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the neck."""
-        return {"zones": [self.zone_a, self.zone_b], "neck_radius_m": self.neck_radius_m}
+        return {
+            "zones": [self.zone_a, self.zone_b],
+            "neck_radius_m": self.neck_radius_m,
+            "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
+        }
 
 
 @dataclass(frozen=True, eq=False)
@@ -517,11 +666,17 @@ class HotSpotAnalysis:
         """Whether the analysis carries at least one warning."""
         return bool(self.warnings)
 
+    @property
+    def body_rule(self) -> BodyRule:
+        """What told the bodies apart (module docstring, "Bodies")."""
+        return _body_rule(self.field)
+
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the method, the parameters and the results."""
         return {
             "method": HOT_SPOT_METHOD,
             "version": HOT_SPOT_METHOD_VERSION,
+            "body_rule": self.body_rule.value,
             "min_prominence_m": self.min_prominence_m,
             "regional_maxima": self.regional_maxima,
             "hot_spots": [spot.to_provenance() for spot in self.hot_spots],
@@ -570,10 +725,13 @@ def _shifted[T: np.generic](block: NDArray[T], offset: tuple[int, int, int]) -> 
     return block[i : i + m, j : j + ny, k : k + nz]
 
 
-def _steepest_ascent_codes(field: DistanceField) -> NDArray[np.uint8]:
+def _steepest_ascent_codes(
+    field: DistanceField, bodies: NDArray[np.int32] | None
+) -> NDArray[np.uint8]:
     """Per grid cell, the index in :data:`_OFFSETS` of the steepest ascending neighbor
-    (module docstring, step 1), or :data:`_FLAT`. Cells outside the solid get a code too;
-    the caller ignores it."""
+    (module docstring, step 1), or :data:`_FLAT`. ``bodies`` holds the body label of every
+    cell, or is ``None`` when the solid is one body. Cells outside the solid can get a code
+    too; the caller ignores it."""
     grid = field.grid
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     lengths = [float(np.linalg.norm(np.asarray(offset) * spacing)) for offset in _OFFSETS]
@@ -587,15 +745,101 @@ def _steepest_ascent_codes(field: DistanceField) -> NDArray[np.uint8]:
         best = np.zeros(center.shape, dtype=np.float64)
         slope = np.empty(center.shape, dtype=np.float64)
         better = np.empty(center.shape, dtype=bool)
+        body = None if bodies is None else _padded_block(bodies, i0, i1, 0)
         code = codes[i0:i1]
         for k, (offset, length) in enumerate(zip(_OFFSETS, lengths, strict=True)):
             np.subtract(_shifted(block, offset), center, out=slope)
             slope /= length
             # Positive only toward a strictly higher neighbor; ties keep the first offset.
             np.greater(slope, best, out=better)
+            if body is not None:
+                better &= _shifted(body, offset) == _shifted(body, (0, 0, 0))
             np.copyto(best, slope, where=better)
             np.copyto(code, np.uint8(k), where=better)
     return codes
+
+
+def _body_rule(field: DistanceField) -> BodyRule:
+    """What tells the bodies of ``field`` apart: its mesh, unless it has none or an open one."""
+    mesh = field.surface_mesh
+    if mesh is None or not mesh.is_watertight:
+        return BodyRule.VOXEL_FACES
+    return BodyRule.SURFACE_MESH
+
+
+def _body_grid(field: DistanceField) -> NDArray[np.int32] | None:
+    """Label of the body of every inside voxel, 0 outside (module docstring, "Bodies"), or
+    ``None`` when no voxel has a neighbor in another body."""
+    # heavy: keep them off the import path of the CLI
+    from scipy import ndimage
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    grid = field.grid
+    parts: NDArray[np.int32]
+    parts, count = ndimage.label(grid.mask, output=np.int32)
+    if count < 2:
+        return None
+    cell_a, cell_b = _touching_parts(parts)
+    if cell_a.size == 0:
+        return None
+    first, second = parts.reshape(-1)[cell_a], parts.reshape(-1)[cell_b]
+    joined = _same_mesh_body(field, cell_a, cell_b)
+    links = coo_array(
+        (np.ones(np.count_nonzero(joined), dtype=bool), (first[joined], second[joined])),
+        shape=(count + 1, count + 1),
+    )
+    _, label = connected_components(links, directed=False)
+    if np.array_equal(label[first], label[second]):
+        return None
+    # Part 0 is the outside and has no link, so its label is its own.
+    bodies: NDArray[np.int32] = np.where(label == label[0], 0, label + 1).astype(np.int32)[parts]
+    return bodies
+
+
+def _touching_parts(
+    parts: NDArray[np.int32],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Flat grid indices of the voxel pairs that touch at an edge or a corner and lie in
+    different parts (labels above 0)."""
+    _, ny, nz = parts.shape
+    cells_a: list[NDArray[np.int64]] = []
+    cells_b: list[NDArray[np.int64]] = []
+    for i0, i1 in _blocks(parts.shape):
+        block = _padded_block(parts, i0, i1, 0)
+        here = _shifted(block, (0, 0, 0))
+        for offset in _HALF_OFFSETS:
+            if sum(map(abs, offset)) == 1:
+                continue  # voxels that share a face lie in one part
+            there = _shifted(block, offset)
+            cell = i0 * ny * nz + np.flatnonzero((here > 0) & (there > 0) & (there != here))
+            cells_a.append(cell)
+            cells_b.append(cell + (offset[0] * ny + offset[1]) * nz + offset[2])
+    return np.concatenate(cells_a), np.concatenate(cells_b)
+
+
+def _same_mesh_body(
+    field: DistanceField, cell_a: NDArray[np.int64], cell_b: NDArray[np.int64]
+) -> NDArray[np.bool_]:
+    """Whether the two voxels of each pair (flat grid indices) lie in the same body of the
+    surface mesh; ``False`` when no mesh tells (module docstring, "Bodies")."""
+    mesh = field.surface_mesh
+    if mesh is None or _body_rule(field) is BodyRule.VOXEL_FACES:
+        return np.zeros(cell_a.size, dtype=bool)
+    body_of_face = separate_bodies(mesh)
+    if not body_of_face.any():
+        return np.ones(cell_a.size, dtype=bool)
+    # The surface point nearest to a point of the solid lies on the body that holds the point.
+    cells, row = np.unique(np.concatenate([cell_a, cell_b]), return_inverse=True)
+    if field.triangle is not None:
+        triangle = field.triangle.reshape(-1)[cells]
+    else:
+        index = np.unravel_index(cells, field.grid.shape)
+        centers = [field.grid.centers_m(axis)[index[axis]] for axis in range(3)]
+        triangle = nearest_triangle(mesh, np.column_stack(centers))
+    body = body_of_face[triangle][row]
+    same: NDArray[np.bool_] = body[: cell_a.size] == body[cell_a.size :]
+    return same
 
 
 def _basin_passes(
@@ -656,6 +900,47 @@ def _pair_maxima(
     return key // n, key % n, value
 
 
+def _widest_ways_m(necks: list[tuple[int, int, float]], zone_count: int) -> list[float]:
+    """For every neck ``(zone, zone, radius)``, zones from 0, the narrowest neck on the widest
+    way between its two zones through any zones (module docstring, "Neck radius")."""
+    widest = [radius for _, _, radius in necks]
+    of_zone: list[list[int]] = [[] for _ in range(zone_count)]
+    for e, (a, b, _) in enumerate(necks):
+        of_zone[a].append(e)
+        of_zone[b].append(e)
+    group = list(range(zone_count))
+    members = [[zone] for zone in range(zone_count)]
+    for e in sorted(range(len(necks)), key=lambda e: -necks[e][2]):
+        a, b, radius = necks[e]
+        small, large = sorted((group[a], group[b]), key=lambda i: len(members[i]))
+        if small == large:
+            continue
+        # The widest way between a zone of the one group and one of the other uses this neck.
+        for zone in members[small]:
+            for other in of_zone[zone]:
+                if large in (group[necks[other][0]], group[necks[other][1]]):
+                    widest[other] = radius
+        for zone in members[small]:
+            group[zone] = large
+        members[large] += members[small]
+    return widest
+
+
+def _neck_uncertainties_m(
+    field: DistanceField, neck_radius_m: float, widest_way_m: float
+) -> tuple[float | None, float | None]:
+    """How much smaller and how much larger than ``neck_radius_m`` the true radius of a neck can
+    be at most (module docstring, "Neck radius")."""
+    if field.reference is not DistanceReference.SURFACE:
+        return None, None
+    half_diagonal_m = math.hypot(*field.grid.spacing_m) / 2
+    lowest_m = math.sqrt(max(0.0, neck_radius_m**2 - half_diagonal_m**2))
+    # Exactly half a diagonal, also when the single-precision field puts it a rounding error above.
+    if neck_radius_m <= half_diagonal_m * (1.0 + field.rounding_rtol(neck_radius_m)):
+        lowest_m = 0.0
+    return neck_radius_m - lowest_m, widest_way_m - neck_radius_m + half_diagonal_m
+
+
 type _Neighbors = Callable[
     [NDArray[np.integer[Any]] | None, tuple[int, int, int]], NDArray[np.integer[Any]]
 ]
@@ -694,6 +979,32 @@ def _spread(
                 parent[target] = frontier[ok]
             reached.append(target)
         frontier = np.concatenate(reached)
+
+
+def _plateau_labels(
+    stuck: NDArray[np.integer[Any]], open_: NDArray[np.bool_], neighbors: _Neighbors
+) -> tuple[NDArray[np.int32], int]:
+    """Label (1, 2, ...) of the plateau of every voxel of ``stuck`` (the open voxels, sorted)
+    and the number of plateaus. A plateau is connected through ``neighbors``, which does not
+    join two bodies: labeling the voxels on the grid would, where bodies touch at an edge or
+    a corner."""
+    # heavy: keep them off the import path of the CLI
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    first: list[NDArray[np.integer[Any]]] = []
+    second: list[NDArray[np.integer[Any]]] = []
+    for offset in _HALF_OFFSETS:
+        other = neighbors(stuck, offset)
+        ok = (other >= 0) & open_[other]  # other = -1 reads a voxel that ok masks out
+        first.append(np.flatnonzero(ok))
+        second.append(np.searchsorted(stuck, other[ok]))
+    row, column = np.concatenate(first), np.concatenate(second)
+    links = coo_array(
+        (np.ones(row.size, dtype=bool), (row, column)), shape=(stuck.size, stuck.size)
+    )
+    count, labels = connected_components(links, directed=False)
+    return np.asarray(labels, dtype=np.int32) + 1, int(count)
 
 
 def _zone_centroids(
@@ -892,18 +1203,28 @@ def find_hot_spots(
     # Before the steps below, so its working memory does not add to theirs.
     wall_warnings = _thin_wall_warnings(field, values)
 
+    # Bodies: None when no two neighboring voxels lie in different bodies, and then nothing
+    # below looks at them.
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    body_grid = _body_grid(field)
+    body: NDArray[np.int32] | None = None if body_grid is None else body_grid[grid.mask]
+
     def neighbors(
         ids: NDArray[np.integer[Any]] | None, offset: tuple[int, int, int]
     ) -> NDArray[np.integer[Any]]:
         """Compact index of the neighbor at ``offset`` of the voxels ``ids`` (all if None),
-        -1 outside the solid."""
+        -1 outside the body of the voxel."""
         delta = offset[0] * strides[0] + offset[1] * strides[1] + offset[2] * strides[2]
         cell = inside if ids is None else inside[ids]
         found: NDArray[np.integer[Any]] = lookup[cell + delta]
+        if body is not None:
+            found[body[found] != (body if ids is None else body[ids])] = -1
         return found
 
     # 1. Steepest ascent pointers, computed blockwise on the grid.
-    code = _steepest_ascent_codes(field)[grid.mask]
+    code = _steepest_ascent_codes(field, body_grid)[grid.mask]
+    del body_grid
     step: NDArray[np.integer[Any]] = np.zeros(_FLAT + 1, dtype=index_dtype)
     step[: len(_OFFSETS)] = [
         o[0] * strides[0] + o[1] * strides[1] + o[2] * strides[2] for o in _OFFSETS
@@ -932,18 +1253,20 @@ def find_hot_spots(
 
     # Plateaus that do not drain are the regional maxima: all their voxels point to the
     # lowest voxel index of the plateau, its root.
-    stuck = np.flatnonzero(open_).astype(index_dtype)
-    del open_, flat
-    coords = np.unravel_index(inside[stuck], padded_shape)
-    low = [int(c.min()) for c in coords]
-    local = tuple(c - lo for c, lo in zip(coords, low, strict=True))
-    box = np.zeros([int(c.max()) + 1 for c in local], dtype=bool)
-    box[local] = True
-    from scipy import ndimage  # heavy: keep it off the import path of the CLI
-
-    labels, plateau_count = ndimage.label(box, structure=_STRUCTURE_26, output=np.int32)
-    plateau = labels[local]
-    del box, labels, coords, local
+    stuck: NDArray[np.integer[Any]] = np.flatnonzero(open_).astype(index_dtype)
+    del flat
+    if body is None:
+        coords = np.unravel_index(inside[stuck], padded_shape)
+        low = [int(c.min()) for c in coords]
+        local = tuple(c - lo for c, lo in zip(coords, low, strict=True))
+        box = np.zeros([int(c.max()) + 1 for c in local], dtype=bool)
+        box[local] = True
+        labels, plateau_count = ndimage.label(box, structure=_STRUCTURE_26, output=np.int32)
+        plateau = labels[local]
+        del box, labels, coords, local
+    else:
+        plateau, plateau_count = _plateau_labels(stuck, open_, neighbors)
+    del open_
     root_of = np.full(plateau_count + 1, n, dtype=index_dtype)
     np.minimum.at(root_of, plateau, stuck)
     pointer[stuck] = root_of[plateau]
@@ -969,6 +1292,10 @@ def find_hot_spots(
     basin_grid = np.full(grid.shape, -1, dtype=np.int32)
     basin_grid[grid.mask] = basin
     edge_a, edge_b, edge_v = _basin_passes(basin_grid, field.values_m, basin_count)
+    if body is not None:
+        # Every basin lies in one body: no pass between voxels of two bodies.
+        same_body = body[roots[edge_a]] == body[roots[edge_b]]
+        edge_a, edge_b, edge_v = edge_a[same_body], edge_b[same_body], edge_v[same_body]
     edge_order = np.lexsort((edge_b, edge_a, -edge_v))
 
     # Rank of the peaks: higher value first, ties by voxel order.
@@ -1184,15 +1511,24 @@ def find_hot_spots(
     zones = np.append(basin_zone + 1, 0).astype(np.int32)[basin_grid]
     del basin_grid
     zones.flags.writeable = False
-    connections = tuple(
-        ZoneConnection(zone_a=int(a) + 1, zone_b=int(b) + 1, neck_radius_m=float(v))
-        for a, b, v in zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True)
-    )
+    necks = list(zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True))
+    connections = []
+    for (a, b, radius), widest in zip(necks, _widest_ways_m(necks, zone_count), strict=True):
+        below_m, above_m = _neck_uncertainties_m(field, radius, widest)
+        connections.append(
+            ZoneConnection(
+                zone_a=a + 1,
+                zone_b=b + 1,
+                neck_radius_m=radius,
+                neck_radius_uncertainty_m=below_m,
+                neck_radius_uncertainty_above_m=above_m,
+            )
+        )
     return HotSpotAnalysis(
         field=field,
         zones=zones,
         hot_spots=tuple(hot_spots),
-        connections=connections,
+        connections=tuple(connections),
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
         warnings=(*all_warnings, *wall_warnings),
