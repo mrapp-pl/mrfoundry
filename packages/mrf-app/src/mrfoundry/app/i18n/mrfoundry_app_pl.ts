@@ -839,6 +839,10 @@
         <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Objętość do zasilenia to nadal cała strefa.</translation>
     </message>
     <message>
+        <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
+        <translation>{share} % objętości strefy zasilania mogłoby równie dobrze należeć do innej strefy: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
+    </message>
+    <message>
         <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
         <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
     </message>

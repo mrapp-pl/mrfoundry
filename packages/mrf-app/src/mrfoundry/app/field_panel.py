@@ -39,6 +39,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
     NECK_UNMATCHED_QUANTITY,
 )
 from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
@@ -756,6 +757,13 @@ class FieldPanel(QDockWidget):
                 "from the modulus of the zone can freeze before the thick part, so use the modulus "
                 "of the thick part for the riser. The volume to feed stays that of the whole zone."
             ).format(modulus=self.mm(warning.value))
+        if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
+            return self.tr(
+                "{share} % of the volume of a feeding zone could as well belong to another zone: "
+                "the grid cannot tell to which one it is joined best. Equal parts of the casting "
+                "can get different zones, so do not rely on the volume and the modulus of these "
+                "zones. A finer voxel spacing may not change that."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
