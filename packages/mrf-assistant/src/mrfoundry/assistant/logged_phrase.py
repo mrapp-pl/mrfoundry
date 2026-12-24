@@ -33,7 +33,8 @@ _NUMBERED_BY_ZONE: Final = ("zones", "hot_spots")
 """Lists whose items have the number of their zone: each zone has one hot spot."""
 
 _LIMIT_WORD_RE: Final = re.compile(
-    r"(?:^|_)(?:limit|required|allowed|min|max|minimum|maximum)(?=_|$)"
+    r"(?:^|_)(?:limit|required|allowed|permissible|critical|target|threshold|bound|min|max|minimum|"
+    r"maximum|lower|upper)(?=_|$)"
 )
 _VECTOR_RE: Final = re.compile(r"(?:^|_)(?:position|point|bounds|extent|spacing|mold_top)(?:_|$)")
 _AXES: Final = ("x", "y", "z")
@@ -65,6 +66,12 @@ class Entry:
     def value(self) -> object:
         """The value at the entry."""
         return self.levels[-1].value
+
+    @property
+    def path(self) -> str:
+        """The JSON Pointer of the entry."""
+        keys = (level.key.replace("~", "~0").replace("/", "~1") for level in self.levels)
+        return "".join(f"/{key}" for key in keys)
 
     @property
     def item(self) -> tuple[str, ...]:
@@ -135,6 +142,44 @@ class CallView:
             and is_same_unit(other.unit, number.unit)
         ]
         return (*self._range_ends, *dict.fromkeys(others))
+
+    def repeats_an_input(self, entry: Entry) -> bool:
+        """Return whether a yes/no result has the key of an input: the model chose it."""
+
+        def keys(node: object) -> Iterator[str]:
+            if isinstance(node, Mapping):
+                for key, value in node.items():
+                    yield key
+                    yield from keys(value)
+            elif isinstance(node, tuple):
+                for value in node:
+                    yield from keys(value)
+
+        return self.record.inputs is not None and entry.key in keys(self.record.inputs.data)
+
+    def has_arguments(self, path: str) -> bool:
+        """Return whether a list holds numbers that the model chose."""
+        return any(
+            number.origin == "argument" and other.startswith(f"{path}/")
+            for other, number in self._outputs.items()
+        )
+
+    def quantities(self) -> set[str]:
+        """Return the keys of all numbers of the output."""
+        return {_last_name(path) for path in self._outputs}
+
+    def out_of_range(self) -> list[Entry]:
+        """Return the numbers of the output outside their validity range."""
+        paths = [path for path, n in self._outputs.items() if n.in_valid_range is False]
+        return [entry for path in paths if (entry := self.entry(path)) is not None]
+
+    def chosen_parts(self, wording: Wording) -> list[str]:
+        """Return the parts that the call was made for: ``zone 3``."""
+        if self.record.inputs is None:
+            return []
+        entries = [_entry(self.record.inputs, self._inputs, path) for path in self._inputs]
+        names = [part_name(x, wording) for x in entries if x is not None and x.key in _PART_KEYS]
+        return [name for name in names if name is not None]
 
     def result(self) -> Any:
         """Return the inputs and the output, to compare two calls."""
@@ -209,8 +254,21 @@ def _is_number(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _own_key(item: object, list_key: str) -> str | None:
-    """Return the key with the number that an item of the list ``list_key`` gives itself."""
+def _own_key(items: object, index: int, list_key: str) -> str | None:
+    """Return the key with the number that an item of the list ``list_key`` gives itself.
+
+    Raises:
+        UnclearPartError: if a position or that number could mean two items.
+    """
+    assert isinstance(items, tuple)
+    keys = [_number_key(item, list_key) for item in items]
+    numbers = [item[key] for item, key in zip(items, keys, strict=True) if key is not None]
+    if numbers and len(set(numbers)) != len(items):
+        raise UnclearPartError("the items have no numbers of their own")
+    return keys[index]
+
+
+def _number_key(item: object, list_key: str) -> str | None:
     if not isinstance(item, Mapping):
         return None
     keys = (*_ID_KEYS, _ZONE_KEY) if list_key in _NUMBERED_BY_ZONE else _ID_KEYS
@@ -236,7 +294,7 @@ def _parts(entry: Entry, wording: Wording) -> Iterator[str]:
             yield _part(level.key, wording).of
             continue
         list_key = levels[index - 1].key if index else ""
-        own = _own_key(level.value, list_key)
+        own = _own_key(levels[index - 1].value, int(level.key), list_key) if index else None
         number = int(level.key) + 1 if own is None else level.value[own]
         yield f"{_part(list_key, wording).of} {number}"
         if own is None and _is_number(level.value.get(_ZONE_KEY)):
@@ -255,7 +313,7 @@ def entry_name(
     entry: Entry, wording: Wording, tool_name: str = "", *, with_part: bool = True
 ) -> str:
     """Return the name of the quantity of an entry, and the parts it belongs to."""
-    name = quantity_name(entry.quantity, wording)
+    name = wording.quantities.get(entry.key, quantity_name(entry.quantity, wording))
     count = next((i for i, x in enumerate(reversed(entry.levels)) if not x.is_index), 0)
     indexes = [int(level.key) for level in entry.levels[len(entry.levels) - count :]]
     shown = [str(index + 1) for index in indexes]
@@ -288,4 +346,4 @@ def names_its_item(entry: Entry) -> bool:
     if len(entry.levels) < 3 or not entry.levels[-2].is_index:
         return False
     list_level, item, level = entry.levels[-3:]
-    return _own_key(item.value, list_level.key) == level.key
+    return _own_key(list_level.value, int(item.key), list_level.key) == level.key

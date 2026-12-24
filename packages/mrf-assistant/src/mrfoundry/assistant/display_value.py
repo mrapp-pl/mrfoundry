@@ -29,7 +29,9 @@ _ALL_DIGITS: Final = 17
 _PLAIN_EXPONENTS: Final = range(-4, 7)
 """Powers of ten that are written out; others look like ``1.23e-7``."""
 
-_TEMPERATURE_RE: Final = re.compile(r"(?:^|(?<!delta)_)temperature$")
+_TEMPERATURE_RE: Final = re.compile(
+    r"^(?!.*(?:delta|difference|superheat|drop|rise)).*(?<![a-z])temperature$"
+)
 _PERCENT_RE: Final = re.compile(r"(?:^|_)(?:fraction|yield|yield_ratio)$")
 
 type _Unit = tuple[str, Callable[[float], float]]
@@ -123,7 +125,10 @@ def write_value(
 
     try:
         exact = shown(value)
+        is_shown = exact.is_finite()
     except ValueError:  # below absolute zero: a wrong result, but not a reason to hide it
+        is_shown = False
+    if not is_shown:
         symbol, convert = unit, _same
         exact = shown(value)
     if isinstance(value, int) and convert is _same:
@@ -135,9 +140,11 @@ def write_value(
         for limit in limits:
             if is_same_unit(limit.unit, unit) and math.isfinite(limit.value):
                 try:
-                    compared.append((shown(limit.value), limit.is_exact))
+                    end = shown(limit.value)
                 except ValueError:  # the limit of a difference, not of this temperature
                     continue
+                if end.is_finite():
+                    compared.append((end, limit.is_exact))
         digits = DIGITS
         while digits < _ALL_DIGITS and not all(
             _is_clear(exact, digits, limit, is_exact=is_exact) for limit, is_exact in compared

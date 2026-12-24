@@ -8,7 +8,7 @@ import math
 import re
 import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -129,9 +129,17 @@ def _one(key: str, value: object, unit: str = "m", **spec: Any) -> CallLog:
     return _log(_record(data={key: value}, specs=specs))
 
 
-def _shown(answer: str, log: CallLog, *user_texts: str, wording: Wording = ENGLISH) -> str:
+def _shown(
+    answer: str,
+    log: CallLog,
+    *user_texts: str,
+    wording: Wording = ENGLISH,
+    stand_ins: Sequence[str] = (),
+) -> str:
     """Return the text without the note at the end, which every answer must have."""
-    result = resolve_answer(answer, log=log, wording=wording, user_texts=user_texts)
+    result = resolve_answer(
+        answer, log=log, wording=wording, user_texts=user_texts, stand_ins=stand_ins
+    )
     assert result.is_accepted, result.explanation()
     assert result.segments[-1].kind is SegmentKind.NOTE
     return result.text.removesuffix(f"\n\n{wording.note}")
@@ -148,7 +156,7 @@ def _problems(answer: str, log: CallLog, *user_texts: str) -> list[ReferenceProb
 @pytest.mark.parametrize("case", RIGHT, ids=lambda case: case["text"][:40])
 def test_right_answers_are_shown(case: dict[str, Any]) -> None:
     log = LOGS[case.get("log", "plain")]
-    shown = _shown(case["text"], log, *case.get("user_texts", ()))
+    shown = _shown(case["text"], log, stand_ins=case.get("stand_ins", ()))
     assert shown == case["shown"]
 
 
@@ -182,7 +190,7 @@ def test_every_number_of_a_log_is_shown_true(name: str, wording: Wording) -> Non
 
 
 def test_segments_say_who_wrote_what() -> None:
-    answer = "You wrote [[quote:80 kg]]. [[call-3:/pour_time_s]]"
+    answer = "Your request: [[quote:80 kg]]. [[call-3:/pour_time_s]]"
     result = resolve_answer(
         answer, log=LOGS["warned"], wording=ENGLISH, user_texts=["I pour 80 kg of metal."]
     )
@@ -326,6 +334,7 @@ def test_the_number_of_a_zone_is_a_name() -> None:
         ("pour_temperature_k", 1623, "K", "pour temperature: 1350 \u00b0C"),
         ("yield_ratio", 1, "1", "yield: 100%"),
         ("pour_temperature_k", -1.0, "K", "pour temperature: \u22121.00 K"),
+        ("superheat_temperature_k", 85.0, "K", "superheat temperature: 85.0 K"),
         ("delta_temperature_k", 40.0, "K", "delta temperature: 40.0 K"),
         ("offset_m", -6.9e-18, "m", "offset: 0 mm"),
         ("cell_count", 12000000, "1", "cell count: 12000000"),
@@ -409,26 +418,127 @@ def test_runs_of_one_tool_are_told_apart() -> None:
 
 
 @pytest.mark.parametrize(
-    ("quote", "user_text", "is_quoted"),
+    ("quote", "user_text", "shown"),
     [
-        ("12 mm", "The wall is 12 mm thick.", True),
-        ("12 mm", "The wall is 12 mm.", True),
-        ("2 mm", "The wall is 12 mm thick.", False),
-        ("2 mm", "The wall is 1.2 mm thick.", False),
-        ("2 mm", "The wall is 1,2 mm thick.", False),
-        ("12", "The wall is 12.5 mm thick.", False),
-        ("12 m", "The wall is 12 mm thick.", False),
-        ("5 mm", "It is -5 mm.", False),
-        ("002 mm", "It is 1 002 mm.", False),
-        ("10", "It is 10 000 mm.", False),
-        ("10", "It is 10^3 mm.", False),
-        ("12 mm", "Nothing.", False),
+        ("12 mm", "The wall is 12 mm thick.", "The wall is 12 mm thick."),
+        ("2 mm", "Hello. The wall is 1.2 mm.\nWhy?", "The wall is 1.2 mm."),
+        ("12 s", "Use not less than 12 s! Is that ok?", "Use not less than 12 s!"),
+        ("12 mm", "It is approx. 12 mm thick.", "It is approx. 12 mm thick."),
+        ("5 mm", "It is \u2212 5 mm.", "It is \u2212 5 mm."),
+        ("2 mm", "The wall is 12 mm thick.", None),
+        ("12 m", "The wall is 12 mm thick.", None),
+        ("12", "Nothing.", None),
     ],
 )
-def test_a_quote_is_a_whole_part_of_a_message(quote: str, user_text: str, is_quoted: bool) -> None:
-    answer = f"You wrote [[quote:{quote}]] here."
+def test_a_quote_brings_its_whole_sentence(quote: str, user_text: str, shown: str | None) -> None:
+    answer = f"Your request: [[quote:{quote}]]"
     result = resolve_answer(answer, log=CallLog(), wording=ENGLISH, user_texts=[user_text])
-    assert result.is_accepted == is_quoted
+    if shown is None:
+        assert [f.problem for f in result.findings] == [ReferenceProblem.NOT_QUOTED]
+    else:
+        assert f"Your request: you wrote: \u201c{shown}\u201d" in result.text
+
+
+def test_a_quote_is_no_answer_inside_a_sentence() -> None:
+    answer = "The modulus is [[quote:12 mm]]."
+    question = "Is the modulus 12 mm?"
+    assert _problems(answer, CallLog(), question) == [ReferenceProblem.PLACE]
+
+
+def test_the_last_message_with_the_words_is_quoted() -> None:
+    result = resolve_answer(
+        "[[quote:12 mm]]", log=CallLog(), wording=ENGLISH, user_texts=["Take 12 mm.", "Not 12 mm."]
+    )
+    assert "Not 12 mm." in result.text
+
+
+@pytest.mark.parametrize("stand_in", ["[text A]", "[text TWELVE]", "[text XII]"])
+def test_only_stand_ins_that_were_given_out_are_allowed(stand_in: str) -> None:
+    answer = f"The part is {stand_in}."
+    assert _problems(answer, CallLog()) == [ReferenceProblem.BROKEN]
+    result = resolve_answer(answer, log=CallLog(), wording=ENGLISH, stand_ins={"[text A]": "x"})
+    assert result.is_accepted == (stand_in == "[text A]")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "It is [[call-1:/zones/0/label]]O.",
+        "It is Z[[call-1:/zones/0/label]].",
+        "[[call-1:/zones/0/label]][[call-1:/zones/1/label]]",
+        "[[call-1:/zones/0/label]].[[call-1:/zones/1/label]]",
+        "[[call-1:/zones/0/label]].O",
+    ],
+)
+def test_nothing_extends_the_number_of_a_part(answer: str) -> None:
+    assert ReferenceProblem.PLACE in _problems(answer, LOGS["plain"])
+
+
+def test_the_name_of_a_part_brings_the_warnings_of_its_call() -> None:
+    warning = LoggedWarning(code="rough", message="Look.")
+    spec = NumberSpec(path="/zones/0/zone", unit="1", origin="computed")
+    log = _log(_record(data={"zones": [{"zone": 3}]}, specs=(spec,), warnings=(warning,)))
+    assert "Warning: Look." in _shown("The metal freezes in [[call-1:/zones/0/zone]].", log)
+
+
+def test_a_yes_or_no_brings_the_warning_of_a_value_outside_its_range() -> None:
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/modulus_m", unit="m", origin="computed", valid_range=limits)
+    log = _log(_record(data={"modulus_m": 0.06, "needs_riser": True}, specs=(spec,)))
+    text = _shown("[[call-1:/needs_riser]]", log)
+    assert text.startswith("needs riser: yes (see the warning)")
+    assert "Warning: modulus: 60.0 mm, validity range: 0 mm to 50 mm" in text
+
+
+def test_what_the_model_chose_is_no_result() -> None:
+    chosen = NumberSpec(path="/risers/0/zone", unit="1", origin="argument")
+    log = _log(
+        _record(
+            data={"risers": [{"zone": 7}], "is_open": True},
+            specs=(chosen,),
+            inputs=LoggedData(data={"mold": [{"is_open": True}]}),
+        )
+    )
+    assert _problems("[[call-1:/risers:count]]", log) == [ReferenceProblem.ARGUMENT]
+    assert _problems("[[call-1:/is_open]]", log) == [ReferenceProblem.ARGUMENT]
+
+
+def test_the_part_that_a_call_was_made_for_is_named() -> None:
+    chosen = NumberSpec(path="/zone", unit="1", origin="argument")
+    inputs = LoggedData(number_specs=(chosen,), data={"zone": 3})
+    output = NumberSpec(path="/height_m", unit="m", origin="computed")
+    log = _log(_record(data={"height_m": 0.1}, specs=(output,), inputs=inputs))
+    assert _shown("[[call-1:/height_m]]", log) == "height: 100 mm (zone 3)"
+
+
+def test_values_of_one_name_from_two_tools_name_the_tool() -> None:
+    spec = NumberSpec(path="/pour_time_s", unit="s", origin="computed")
+    log = _log(
+        _record(1, {"pour_time_s": 10.0}, (spec,), tool="plan_pouring"),
+        _record(2, {"pour_time_s": 20.0}, (spec,), tool="calculate_gating"),
+    )
+    assert _shown("[[call-1:/pour_time_s]]", log) == "pour time: 10.0 s (plan pouring)"
+
+
+@pytest.mark.parametrize(
+    "zones",
+    [
+        [{"label": 2}, {}, {"label": 1}],
+        [{"number": 4}, {"number": 4}],
+        [{"label": "3"}, {"label": "1"}],
+    ],
+)
+def test_parts_with_unclear_numbers_are_not_shown(zones: list[dict[str, Any]]) -> None:
+    log = _nested({"zones": [zone | {"modulus_m": 0.01} for zone in zones]})
+    for index in range(len(zones)):
+        answer = f"[[call-1:/zones/{index}/modulus_m]]"
+        assert _problems(answer, log) == [ReferenceProblem.UNCLEAR_PART]
+
+
+def test_an_area_is_only_named_so_with_the_unit_of_an_area() -> None:
+    spec = NumberSpec(path="/runner", unit="1", origin="computed")
+    log = _log(_record(data={"runner": 2.0}, specs=(spec,)))
+    assert _shown("[[call-1:/runner]]", log) == "runner: 2.00"
 
 
 def test_an_answer_that_is_too_long_is_rejected() -> None:
@@ -445,7 +555,7 @@ def test_the_explanation_quotes_only_the_answer() -> None:
     answer = "[[call-1:/name]] [[call-1:/a]] [[call-1:/x]] [[call-7:/x]] twelve mm 7 larger"
     explanation = resolve_answer(answer, log=log, wording=ENGLISH).explanation()
     assert secret not in explanation
-    assert len(explanation.splitlines()) == 9
+    assert len(explanation.splitlines()) == 10
     for part in ("[[call-1:/name]]", "[[call-7:/x]]", "twelve", "mm", "'7'", "larger"):
         assert part in explanation
 
@@ -495,7 +605,7 @@ def test_a_language_without_a_wording_gets_no_answer() -> None:
 
 def test_the_check_for_the_loop_returns_the_reason() -> None:
     check = answer_check(LOGS["plain"], "en", ["The wall is 12 mm thick."])
-    assert check("You wrote [[quote:12 mm]] here.") is None
+    assert check("Your request: [[quote:12 mm]]") is None
     assert check("[[call-2:/riser/height_m]]") is None
     assert check("The height is 12 mm.") == (
         "'12' may not be in an answer; write no digits and no symbols\n"
@@ -556,17 +666,23 @@ def test_the_name_of_a_part_comes_from_the_item_itself() -> None:
     data = {
         "zones": [{"zone": 7, "modulus_m": 0.01}],
         "hot_spots": [{"zone": 4, "necks": 2, "radius_m": 0.02}],
-        "filters": [{"zone": 5, "width_m": 0.03}, {"id": 9, "width_m": 0.04}],
+        "filters": [{"zone": 5, "width_m": 0.03}],
+        "chills": [{"id": 9, "width_m": 0.04}],
         "risers": [{"label": "7", "height_m": 0.05}],
     }
-    paths = ["/zones/0/modulus_m", "/hot_spots/0/radius_m", "/filters/0/width_m"]
+    paths = [
+        "/zones/0/modulus_m",
+        "/hot_spots/0/radius_m",
+        "/filters/0/width_m",
+        "/chills/0/width_m",
+    ]
     log = _nested(data)
-    shown = [_shown(f"[[call-1:{path}]]", log) for path in [*paths, "/filters/1/width_m"]]
+    shown = [_shown(f"[[call-1:{path}]]", log) for path in paths]
     assert shown == [
         "modulus of zone 7: 10.0 mm",
         "radius of hot spot 4: 20.0 mm",
         "width of filters 1 of zone 5: 30.0 mm",
-        "width of filters 9: 40.0 mm",
+        "width of chills 9: 40.0 mm",
     ]
     assert _problems("[[call-1:/risers/0/height_m]]", log) == [ReferenceProblem.UNCLEAR_PART]
 
@@ -640,12 +756,13 @@ def test_a_value_and_what_it_needs_are_never_shown_as_equal() -> None:
     assert _shown("[[call-1:/required_modulus_m]]", log) == "required modulus: 27.71 mm"
 
 
-@pytest.mark.parametrize("value", [1e29, 1e300, 5e-324, 1e-30])
+@pytest.mark.parametrize("value", [1e29, 1e306, 5e-324, 1e-30])
 def test_extreme_values_are_shown(value: float) -> None:
     limits = ValidityRange(min=0.0, max=1e30, unit="kg")
     for origin in ("computed", "entered"):
         log = _one("mass_kg", value, "kg", origin=origin, valid_range=limits)
         assert _shown("[[call-1:/mass_kg]]", log).startswith("mass: ")
+        assert _shown("[[call-1:/a_m]]", _one("a_m", value, origin=origin)).startswith("a: ")
 
 
 def test_a_warning_without_a_usable_range_or_value_is_told_by_its_message() -> None:
@@ -688,11 +805,11 @@ def test_a_value_outside_its_range_has_one_warning_when_the_tool_gave_it() -> No
 
 def test_windows_line_ends_are_line_ends() -> None:
     answer = "[[call-2:/riser/height_m]]\r\nThis is the height.\r\n"
-    assert _shown(answer, LOGS["plain"]).startswith("height of the riser: 180 mm\nThis")
+    assert _shown(answer, LOGS["plain"]).startswith("height of the riser: 180 mm (zone 3)\nThis")
 
 
 def test_a_long_quote_says_so() -> None:
-    text = "word " * 20
+    text = "word " * 70
     assert _problems(f"[[quote:{text}]]", CallLog(), text) == [ReferenceProblem.LONG_QUOTE]
 
 

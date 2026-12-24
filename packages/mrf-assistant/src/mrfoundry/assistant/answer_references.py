@@ -8,20 +8,21 @@ The model writes no number. It writes references, and the program writes the phr
 ``[[call-2:/zones:count]]``            ``number of feeding zones: 2``
 ``[[call-2:/zones/0/modulus_m:min]]``  ``modulus of zone 1, lower validity limit: 5 mm``
 ``[[call-3:/exceeds_limit]]``          ``exceeds limit: yes``
-``[[quote:12 mm]]``                    ``"12 mm" (from your question)``
+``[[quote:12 mm]]``                    ``you wrote: "Is it 12 mm?"``
 =====================================  ==================================================
 
 The part before the colon is the id of a successful call, then comes the JSON Pointer of an
 entry in its output. Numbers with the origin ``computed`` or ``entered``, yes/no results and
 the lengths of lists can be shown; a repeated argument, a text, an empty entry, an infinite limit
-and the number of coordinates cannot. A quote stands word for word in a message of the user.
+and the number of coordinates cannot. A quote stands word for word in a message of the user; the
+program shows the whole sentence, so that "not less than 12 s" does not become "12 s".
 
 An answer is rejected as a whole when one reference is broken or unknown, or when the text
 between the references has a number, a unit or a judging word (:mod:`.answer_text`).
 
 A phrase is a statement of its own, so its reference stands on its own as well: at the start of a
 line, a sentence or a table cell, or after a colon, comma, dash or bracket. "Raise the riser by
-[[...]]" is rejected. Parts and quotes may stand inside a sentence. Values that follow the name of
+[[...]]" is rejected. Only parts may stand inside a sentence. Values that follow the name of
 their part on the same line are written without it: ``zone 1: modulus 16.2 mm``.
 
 Warnings (AGENTS.md rule 11): a value outside its validity range, and every value of a call with
@@ -31,13 +32,13 @@ table, whether the model mentions it or not.
 What this does not find: a wrong claim in words around a phrase ("this zone freezes last"). The
 phrase names its own quantity and part, so the reader can see what the number is about. When a
 tool gave different results or got different inputs, the phrase names the calculation with its
-inputs, also those that the model chose. The last
-line of every answer says that its sentences are not checked.
+inputs, also those that the model chose; when another tool has a value of the same name, it names
+the tool. The last line of every answer says that its sentences are not checked.
 """
 
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -62,19 +63,25 @@ from mrfoundry.assistant.wording import Wording
 MAX_ANSWER_LENGTH: Final = 10_000
 """Longer answers are rejected unread."""
 MAX_REFERENCES: Final = 200
-MAX_QUOTE_LENGTH: Final = 80
+MAX_QUOTE_LENGTH: Final = 300
+"""Of the sentence of the user around a quote."""
+MAX_FINDING_LENGTH: Final = 80
 
 _REFERENCE_RE: Final = re.compile(r"\[\[([^\[\]\n]*)\]\]")
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 """What :mod:`mrfoundry.assistant.tool_loop` shows instead of a text from a file."""
 _LOG_RE: Final = re.compile(r"(?P<call>call-\d{1,9}):(?P<path>/[^:]*)(?::(?P<what>min|max|count))?")
 _QUOTE_RE: Final = re.compile(r"quote:(?P<text>.*\S.*)")
+_USER_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+(?=[^\W\d_a-z])|\n")
 _BEFORE_RE: Final = re.compile(
     r"(?:\A|\n|[.:;,!?(|\u2013\u2014])[ *_]*(?:(?:\A|(?<=\n))[ *_]*(?:[-#]+|\d+[.)]) +[*_]*)?\Z"
 )
 _AFTER_RE: Final = re.compile(r"[ *_]*(?:\Z|\n|[.;,!?)|]|[\u2013\u2014] )")
-_SAME_PART_RE: Final = re.compile(r"[ *_]*[:,;(|\u2013\u2014][ *_]*")
+_SAME_PART_RE: Final = re.compile(r"\x00[ *_]*[:,;(|\u2013\u2014][ *_]*")
 """Between the name of a part and its values: nothing but one mark on the same line."""
+_GLUED_BEFORE_RE: Final = re.compile(r"(?:[^\W_]|\x00|(?<!\s)[.,])\Z")
+_GLUED_AFTER_RE: Final = re.compile(r"[^\W_]|\x00|[.,](?![\s*_)]|\Z)")
+"""What would change the number of a part: ``zone 1O``."""
 
 
 class SegmentKind(StrEnum):
@@ -146,7 +153,9 @@ _EXPLANATIONS: Final = {
     ReferenceProblem.UNCLEAR_PART: "belongs to a part without a number; it cannot be shown",
     ReferenceProblem.NO_RANGE: "asks for a validity limit that the value does not have",
     ReferenceProblem.NOT_QUOTED: "is not in a message of the user, word for word",
-    ReferenceProblem.LONG_QUOTE: f"has more than {MAX_QUOTE_LENGTH} characters; quote less",
+    ReferenceProblem.LONG_QUOTE: (
+        f"stands in a sentence with more than {MAX_QUOTE_LENGTH} characters; do not quote it"
+    ),
     ReferenceProblem.PLACE: (
         "is inside a sentence; it becomes a phrase such as 'modulus of zone 1: 16.2 mm', so put it "
         "on its own: before it the start of a line or a sentence, a colon, a comma or a bracket, "
@@ -209,7 +218,7 @@ class _RejectedError(Exception):
 
 
 def answer_check(
-    log: CallLog, language: str, user_texts: Sequence[str]
+    log: CallLog, language: str, user_texts: Sequence[str], stand_ins: Container[str] = ()
 ) -> Callable[[str], str | None]:
     """Return a check of answers in ``language``: the reason against an answer, or ``None``.
 
@@ -219,14 +228,21 @@ def answer_check(
     wording = wording_for(language)
 
     def check(answer: str) -> str | None:
-        result = resolve_answer(answer, log=log, wording=wording, user_texts=user_texts)
+        result = resolve_answer(
+            answer, log=log, wording=wording, user_texts=user_texts, stand_ins=stand_ins
+        )
         return None if result.is_accepted else result.explanation()
 
     return check
 
 
 def resolve_answer(
-    answer: str, *, log: CallLog, wording: Wording, user_texts: Sequence[str] = ()
+    answer: str,
+    *,
+    log: CallLog,
+    wording: Wording,
+    user_texts: Sequence[str] = (),
+    stand_ins: Container[str] = (),
 ) -> ResolvedAnswer:
     """Replace the references of ``answer`` and check the text around them.
 
@@ -235,12 +251,13 @@ def resolve_answer(
         log: The calls of the conversation.
         wording: The words of the language of the answer.
         user_texts: The messages of the user, for quotes.
+        stand_ins: The stand-ins that the model got, e.g. ``[text A]``. Any other is rejected.
 
     """
     answer = answer.replace("\r\n", "\n")
     pieces = _REFERENCE_RE.split(answer) if len(answer) <= MAX_ANSWER_LENGTH else []
     if not pieces or len(pieces) // 2 > MAX_REFERENCES:
-        finding = ReferenceFinding(ReferenceProblem.TOO_LONG, answer[:MAX_QUOTE_LENGTH])
+        finding = ReferenceFinding(ReferenceProblem.TOO_LONG, answer[:MAX_FINDING_LENGTH])
         return ResolvedAnswer((), (finding,))
     texts, references = pieces[::2], pieces[1::2]
     resolver = _Resolver(log, wording, user_texts)
@@ -252,13 +269,17 @@ def resolve_answer(
         lines += [[Segment(SegmentKind.MODEL_TEXT, line)] for line in others]
         if index < len(references):
             try:
-                lines[-1].append(resolver.segment(references[index], text, texts[index + 1]))
+                before = f"\x00{text}" if index else text
+                after = texts[index + 1] + ("\x00" if index + 1 < len(references) else "")
+                lines[-1].append(resolver.segment(references[index], before, after))
             except _RejectedError as error:
                 findings.append(ReferenceFinding(error.problem, f"[[{references[index]}]]"))
-    typed = _STAND_IN_RE.sub("\x00", "\x00".join(texts))
+    typed = _STAND_IN_RE.sub(
+        lambda match: "\x00" if match[0] in stand_ins else match[0], "\x00".join(texts)
+    )
     if "\x00" in answer or "[" in typed or "]" in typed:
         line = next((x for x in "".join(texts).split("\n") if "[" in x or "]" in x), "")
-        findings.append(ReferenceFinding(ReferenceProblem.BROKEN, line[:MAX_QUOTE_LENGTH]))
+        findings.append(ReferenceFinding(ReferenceProblem.BROKEN, line[:MAX_FINDING_LENGTH]))
         typed = re.sub(r"[\[\]]", " ", typed)
     findings += text_findings(typed, wording)
     if findings:
@@ -321,9 +342,10 @@ class _Resolver:
         return self._views[call_id]
 
     def segment(self, reference: str, before: str, after: str) -> Segment:
-        """Return the phrase for the text between the double brackets."""
+        """Return the phrase for a reference; a zero byte around it stands for another one."""
         named, self._named_part = self._named_part, None
         if match := _QUOTE_RE.fullmatch(reference):
+            self._require_place(before, after)
             return self._quote(match["text"].strip())
         match = _LOG_RE.fullmatch(reference)
         if match is None:
@@ -341,16 +363,31 @@ class _Resolver:
             if entry.number is not None and what is None:
                 part = part_name(entry, self._wording)
                 if part is not None:
+                    if _GLUED_BEFORE_RE.search(before) or _GLUED_AFTER_RE.match(after):
+                        raise _RejectedError(ReferenceProblem.PLACE)
                     self._named_part = item if names_its_item(entry) else None
-                    return Segment(SegmentKind.LOGGED_VALUE, part, call_id, path)
+                    return self._part(part, view, path)
             phrase = self._phrase(view, entry, what, with_part=not follows_part)
         except UnclearPartError:
             raise _RejectedError(ReferenceProblem.UNCLEAR_PART) from None
-        if not (_BEFORE_RE.search(before) and _AFTER_RE.match(after)):
-            raise _RejectedError(ReferenceProblem.PLACE)
+        self._require_place(before, after)
         if follows_part:
             self._named_part = item
         return self._with_marks(phrase, view, entry, path, what)
+
+    @staticmethod
+    def _require_place(before: str, after: str) -> None:
+        if not (_BEFORE_RE.search(before) and _AFTER_RE.match(after)):
+            raise _RejectedError(ReferenceProblem.PLACE)
+
+    def _part(self, name: str, view: CallView, path: str) -> Segment:
+        """Return the name of a part, with the warnings of its call but without a mark."""
+        call_id, warnings = view.record.call_id, self._call_warnings(view)
+        kind, has_warning = SegmentKind.LOGGED_VALUE, bool(warnings)
+        segment = Segment(kind, name, call_id, path, has_warning=has_warning)
+        if warnings:
+            self.warnings[segment] = warnings
+        return segment
 
     def _phrase(self, view: CallView, entry: Entry, what: str | None, *, with_part: bool) -> str:
         """Return the phrase of an entry without its marks."""
@@ -360,6 +397,8 @@ class _Resolver:
             if name is None:
                 raise _RejectedError(ReferenceProblem.NO_COUNT)
             assert isinstance(entry.value, tuple)
+            if view.has_arguments(entry.path):
+                raise _RejectedError(ReferenceProblem.ARGUMENT)
             return f"{name}: {len(entry.value)}"
         name = entry_name(entry, words, tool, with_part=with_part)
         if what is not None:
@@ -370,6 +409,8 @@ class _Resolver:
             of = words.lower_limit if what == "min" else words.upper_limit
             return f"{name}, {of}: {write_value(end, number.unit, entry.quantity, words)}"
         if isinstance(entry.value, bool):
+            if view.repeats_an_input(entry):
+                raise _RejectedError(ReferenceProblem.ARGUMENT)
             return f"{name}: {words.yes if entry.value else words.no}"
         if number is None:
             raise _RejectedError(ReferenceProblem.NOT_SHOWABLE)
@@ -391,7 +432,11 @@ class _Resolver:
             marks.append(words.entered)
         if run := self._run(view):
             marks.append(run)
-        warnings = [self._warning(record.call_id, warning) for warning in record.warnings]
+        else:
+            marks += [x for x in view.chosen_parts(words) if x not in phrase]
+        if self._is_in_other_tool(view, entry):
+            marks.append(record.tool_name.replace("_", " "))
+        warnings = self._call_warnings(view)
         if number is not None and number.in_valid_range is False:
             if what is None:
                 marks.append(words.outside_range)
@@ -401,7 +446,13 @@ class _Resolver:
             )
             if not is_told:
                 warnings.insert(0, self._range_warning(view, entry, number))
-        if record.warnings:
+        if isinstance(entry.value, bool):  # it can come from a value outside its range
+            warnings += [
+                self._range_warning(view, other, other.number)
+                for other in view.out_of_range()
+                if other.number is not None
+            ]
+        if record.warnings or (warnings and number is None):
             marks.append(words.see_warning)
         segment = Segment(
             SegmentKind.LOGGED_VALUE,
@@ -413,6 +464,21 @@ class _Resolver:
         if warnings:
             self.warnings[segment] = warnings
         return segment
+
+    def _call_warnings(self, view: CallView) -> list[Segment]:
+        record = view.record
+        return [self._warning(record.call_id, warning) for warning in record.warnings]
+
+    def _is_in_other_tool(self, view: CallView, entry: Entry) -> bool:
+        """Return whether an entry without a part has the name of a value of another tool."""
+        has_part = len(entry.levels) > 1 or view.record.tool_name in self._wording.of_tool
+        if has_part or self._run(view):
+            return False
+        return entry.number is not None and any(
+            entry.key in self._view(other.call_id).quantities()
+            for other in self._records.values()
+            if other.tool_name != view.record.tool_name and other.output is not None
+        )
 
     def _run(self, view: CallView) -> str:
         """Return the mark of one of several calls that differ, else ``""``."""
@@ -432,18 +498,16 @@ class _Resolver:
         return self._runs[record.call_id]
 
     def _quote(self, text: str) -> Segment:
-        if len(text) > MAX_QUOTE_LENGTH:
-            raise _RejectedError(ReferenceProblem.LONG_QUOTE)
-        # Not a part of a number: "2 mm" is no quote of "12 mm", "1.2 mm" or "1 002 mm".
-        digit_before = r"(?<!\d[ \u00a0\u202f])" if text[0].isdigit() else ""
-        digit_after = r"(?![ \u00a0\u202f]\d)" if text[-1].isdigit() else ""
-        whole = re.compile(
-            rf"(?<![\w.,/^\-\u2212\u2013]){digit_before}{re.escape(text)}"
-            rf"{digit_after}(?!\w|[.,/^\-\u2212\u2013]\w)"
-        )
-        if not any(whole.search(user_text) for user_text in self._user_texts):
-            raise _RejectedError(ReferenceProblem.NOT_QUOTED)
-        return Segment(SegmentKind.USER_QUOTE, self._wording.quote.format(text))
+        """Return the sentence of the user around ``text``, from the last message that has it."""
+        whole = re.compile(rf"(?<!\w){re.escape(text)}(?!\w)")
+        for user_text in reversed(self._user_texts):
+            for sentence in _USER_SENTENCE_END_RE.split(user_text):
+                if whole.search(sentence):
+                    if len(sentence) > MAX_QUOTE_LENGTH:
+                        raise _RejectedError(ReferenceProblem.LONG_QUOTE)
+                    shown = self._wording.quote.format(sentence.strip())
+                    return Segment(SegmentKind.USER_QUOTE, shown)
+        raise _RejectedError(ReferenceProblem.NOT_QUOTED)
 
     def _range_warning(self, view: CallView, entry: Entry, number: LoggedNumber) -> Segment:
         assert number.valid_range is not None

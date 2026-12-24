@@ -6,15 +6,18 @@ of its words, all from a :class:`~mrfoundry.assistant.wording.Wording`:
 * **Characters:** letters of the language, spaces, line breaks and common punctuation. A digit
   of any script, a percent or degree sign, a letter that only looks like one of the language, an
   invisible character, HTML and strikethrough are all outside the set. The only digits are the
-  numbers of a list that counts 1, 2, 3 at the start of its lines.
+  numbers of a list that counts 1, 2, 3 at the start of its lines and has two items or more.
+  A sign or a letter three times in a row is a tally.
 * **Language:** a sentence of :data:`FOREIGN_WORDS` words or more, one less when no sentence of
   the answer is known to be in the language, has at least one of its most frequent words.
   Otherwise it is in another language, whose number words are not known.
-* **Number words:** "twelve", "half", "both", also spelled "t-w-e-l-v-e".
+* **Number words:** "twelve", "half", "both", also spelled "t-w-e-l-v-e", split "twel ve" or with
+  its unit "tenmm".
 * **Unit words:** "mm", "hours". Without numbers an answer needs none.
 * **Judging words:** what compares ("larger", "enough", "limit") or calculates ("twice", "per",
   "reduce"). A comparison comes from a tool, as a reference to a yes/no result.
-* **Warning words:** the program adds the warnings itself, so the model cannot deny them.
+* **Warning words:** the program adds the warnings itself, so the model cannot deny them or
+  call a value valid.
 
 It rejects harmless sentences too ("one of the zones"); the model then gets the word and tries
 again. It does not find a number in a paraphrase ("as many as the fingers of a hand") or in a
@@ -58,7 +61,18 @@ _BEFORE_LIST_RE: Final = re.compile(r"(?:\A|\n *\n *|[.:!?][ *_]*\n? *)\Z")
 "1. fine" on the next line is no list."""
 _MARKUP_RE: Final = re.compile(r"[*_#|]+")
 _SENTENCE_END_RE: Final = re.compile(r"[.!?:;\n|\x00]+")
-_ROMAN_RE: Final = re.compile(r"(?<!\w)(?:[IVXLCDM]{2,}|[VXLCDM])(?!\w)")
+_ROMAN_RE: Final = re.compile(r"(?<!\w)(?:[IVXLCDM]{2,}|[VXLCDM]|[IVXivx]{2,}|[vx])(?!\w)")
+_LOOK_ALIKE_RE: Final = re.compile(r"(?<!\w)[IlOSZB]{2,}(?!\w)|\w*[a-z][A-Z]\w*")
+"""Letters in the place of digits ("lO"), or a capital letter inside a word."""
+_RULE_RE: Final = re.compile(r"(?m)(?:(?<=\|\n)[ |:-]+$|^ *-{3,} *$)")
+"""The line under the head of a table, or a horizontal line."""
+_TALLY_RE: Final = re.compile(
+    r"([^\W\d_])\1{2,}|([-*_#:;,!?/'\"\u2013\u2014])(?:\s*\2){2,}|\.(?:\s*\.){3,}|"
+    r"(?m:^ *\|(?: *\|){2,} *$)|\|{3,}"
+)
+_NOT_LETTERS_RE: Final = re.compile(r"[^\w\x00]{1,3}")
+_SPLIT_PIECES: Final = 4
+"""A number word is found in so many pieces or fewer."""
 
 
 class _Patterns:
@@ -78,6 +92,8 @@ class _Patterns:
             rf"(?<!{letter}){letter}(?:[ .,/-]{{1,3}}{letter}(?!{letter})){{2,}}"
         )
         self.suffix = re.compile(rf"(?<={letter})['\u2019](?:{wording.suffixes})(?!\w)")
+        self.number_in_pieces = re.compile(rf"(?:{wording.number_words})", re.IGNORECASE)
+        self.number_with_unit = _whole(rf"(?:{wording.number_words})(?:{wording.unit_words})")
         self.known_word = _whole(wording.known_words)
         self.lists = {
             TextProblem.NUMBER: _whole(wording.number_words),
@@ -95,19 +111,39 @@ _patterns = lru_cache(_Patterns)
 
 
 def _without_list_numbers(text: str, list_number: re.Pattern[str]) -> str:
-    """Blank the numbers of lists that count from 1 without a gap."""
-    expected = 1
+    """Blank the numbers of lists that count from 1 without a gap or other text between."""
+    runs: list[list[re.Match[str]]] = []
+    for match in list_number.finditer(text):
+        is_next = (
+            bool(runs)
+            and match[1] == str(len(runs[-1]) + 1)
+            # After the line of the item before: empty and indented lines only.
+            and re.fullmatch(r"[^\n]*(?:\n(?: [^\n]*)?)*", text[runs[-1][-1].end() : match.start()])
+        )
+        if is_next:
+            runs[-1].append(match)
+        elif match[1] == "1" and _BEFORE_LIST_RE.search(text, 0, match.start()):
+            runs.append([match])
+    for match in (match for run in runs if len(run) > 1 for match in run):
+        text = text[: match.start()] + " " * len(match[0]) + text[match.end() :]
+    return text
 
-    def blank(match: re.Match[str]) -> str:
-        nonlocal expected
-        number = match[1]
-        is_first = number == "1" and _BEFORE_LIST_RE.search(text, 0, match.start()) is not None
-        if not is_first and (number != str(expected) or number == "1"):
-            return match[0]
-        expected = int(number) + 1
-        return " " * len(match[0])
 
-    return list_number.sub(blank, text)
+def _in_pieces(text: str, patterns: _Patterns) -> list[TextFinding]:
+    """Return number words that are cut into pieces: "twel ve", "(tw)elve"."""
+    words = list(patterns.word.finditer(text))
+    found = []
+    for first in range(len(words)):
+        joined = words[first][0]
+        for last in range(first + 1, min(first + _SPLIT_PIECES, len(words))):
+            between = text[words[last - 1].end() : words[last].start()]
+            if not _NOT_LETTERS_RE.fullmatch(between):
+                break
+            joined += words[last][0]
+            if len(joined) > 2 and patterns.number_in_pieces.fullmatch(joined):
+                shown = text[words[first].start() : words[last].end()]
+                found.append(TextFinding(TextProblem.NUMBER, shown))
+    return found
 
 
 def _foreign(text: str, patterns: _Patterns) -> list[TextFinding]:
@@ -133,6 +169,10 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
         TextFinding(TextProblem.CHARACTER, match[0])
         for match in patterns.not_allowed.finditer(text.replace("\x00", " "))
     ]
+    found += [
+        TextFinding(TextProblem.CHARACTER, match[0].strip())
+        for match in _TALLY_RE.finditer(_RULE_RE.sub("", text))
+    ]
     # A word can be split by markup, a line break or a hyphen: "tw**el**ve", "twenty-one".
     readings = {
         re.sub(r"\s+", " ", reading)
@@ -143,7 +183,9 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
     for reading in sorted(readings):
         for problem, words in patterns.lists.items():
             found += [TextFinding(problem, match[0]) for match in words.finditer(reading)]
-        for numeral in (_ROMAN_RE, patterns.spelled):
+        for numeral in (_ROMAN_RE, _LOOK_ALIKE_RE, patterns.spelled, patterns.number_with_unit):
             found += [TextFinding(TextProblem.NUMBER, m[0]) for m in numeral.finditer(reading)]
+    for reading in (text, patterns.suffix.sub("", text)):
+        found += _in_pieces(reading, patterns)
     found += _foreign(_MARKUP_RE.sub(" ", text.replace("|", "\n")), patterns)
     return tuple(dict.fromkeys(found))
