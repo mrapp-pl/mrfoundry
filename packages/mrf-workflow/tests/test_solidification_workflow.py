@@ -1589,3 +1589,38 @@ def test_an_error_of_the_progress_report_reaches_the_caller() -> None:
 
     with pytest.raises(Cancelled):
         run_solidification(CUBE.mesh, inputs(), report_progress=fail)
+
+
+def test_the_callbacks_of_a_step_come_in_the_stated_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    given = inputs(settings=RunSettings(end_time_s=1.0, time_step_s=0.1))
+    prepared = prepare_solidification(CUBE.mesh, given)
+
+    def calls(interval_s: float) -> list[str]:
+        monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", interval_s)
+        log: list[str] = []
+
+        def stop() -> bool:
+            log.append("stop?")
+            return log.count("stop?") == 3
+
+        prepared.run(
+            check_cancelled=lambda: log.append("check"),
+            report_progress=lambda progress: log.append(f"step {progress.step_count}"),
+            stop_requested=stop,
+        )
+        return log
+
+    # The first check comes before the run.
+    steps = ["check", "step 1", "stop?", "check", "step 2", "stop?", "check", "step 3", "stop?"]
+    assert calls(0.0) == ["check", *steps]
+    seldom = ["check", "step 1", "stop?", "check", "stop?", "check", "stop?", "step 3"]
+    assert calls(3600.0) == ["check", *seldom]
+
+
+@pytest.mark.parametrize("name", ["report_progress", "stop_requested"])
+def test_a_wrong_callback_is_an_error_before_the_preparation(name: str) -> None:
+    stages: list[str] = []
+    wrong: dict[str, Any] = {name: 3}
+    with pytest.raises(TypeError, match=f"{name} must be a function"):
+        run_solidification(CUBE.mesh, inputs(), report_stage=stages.append, **wrong)
+    assert stages == []

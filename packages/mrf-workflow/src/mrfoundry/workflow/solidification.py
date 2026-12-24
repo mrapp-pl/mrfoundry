@@ -57,7 +57,8 @@ Progress and stopping
 ``True``, the run ends there and returns its result up to that time, with a warning and
 ``result.stopped_by_caller``. Before the first step there is no result, so only
 ``check_cancelled`` ends the preparation. In a step the order is ``check_cancelled``, the step,
-``report_progress``, ``stop_requested``: a cancel that comes after its check in the step in which
+``report_progress``, ``stop_requested``; the report of the last step can also come after the
+answer that stops the run. A cancel that comes after its check in the step in which
 the run ends has no effect. All of them are called in the thread of the run, which waits for them;
 ``threading.Event().is_set`` will do as ``stop_requested``. An error raised by any of them reaches
 the caller, without a result, even when all steps are done.
@@ -94,7 +95,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
@@ -476,7 +477,8 @@ class RegionTimes:
         category: casting, riser or gating.
         volume_m3: volume of its cells.
         last_solidification_time_s: when its last cell became fully solid; ``None`` when part of
-            it was not solid at the end of the run.
+            it was not solid at the end of the run. If the run ended before all metal was solid, a
+            region that was solid by then can still have melted again later.
         unfinished_volume_m3: volume of the cells that were not fully solid at the end.
     """
 
@@ -566,6 +568,7 @@ class PreparedSolidification:
             report_progress: called with the progress (module docstring).
             stop_requested: asked after a step whether to end the run with the result so far.
         """
+        _check_callable(report_progress=report_progress, stop_requested=stop_requested)
         stages = _Stages(check_cancelled, report_stage, dict(self._timings_s))
         stages.start(STAGE_SOLIDIFICATION)
         progress = None
@@ -621,6 +624,7 @@ def run_solidification(
     The arguments and errors are those of :func:`prepare_solidification` and
     :meth:`PreparedSolidification.run`.
     """
+    _check_callable(report_progress=report_progress, stop_requested=stop_requested)
     prepared = prepare_solidification(
         model,
         inputs,
@@ -1170,21 +1174,14 @@ class _Progress:
         self._step_count = 0
         self._started_s = time.perf_counter()
         self._reported_s = -math.inf
-        self._waiting: RunProgress | None = None
+        self._waiting: tuple[float, float, NDArray[np.float64]] | None = None
 
     def observe(self, step: ObservedStep) -> None:
         self._step_count += 1
-        enthalpy = step.new.enthalpy_j_per_m3.reshape(-1)[self._metal_cells]
         now_s = time.perf_counter()
-        per_step_s = (now_s - self._started_s) / self._step_count
-        self._waiting = RunProgress(
-            time_s=step.end_s,
-            end_time_s=self._end_time_s,
-            step_count=self._step_count,
-            max_step_count=self._max_step_count,
-            solid_share=int(np.count_nonzero(enthalpy <= self._solid_j_per_m3)) / enthalpy.size,
-            max_remaining_s=per_step_s * (self._max_step_count - self._step_count),
-        )
+        # Counting the solid cells takes a few percent of a step, so only for a report. The state
+        # of the last step may be read in ``finish`` too.
+        self._waiting = (step.end_s, now_s, step.new.enthalpy_j_per_m3)
         if now_s - self._reported_s >= PROGRESS_INTERVAL_S:
             self._report_waiting()
             self._reported_s = time.perf_counter()  # so that a slow report does not follow another
@@ -1195,8 +1192,28 @@ class _Progress:
 
     def _report_waiting(self) -> None:
         waiting, self._waiting = self._waiting, None
-        if waiting is not None:
-            self._report(waiting)
+        if waiting is None:
+            return
+        time_s, now_s, enthalpy_j_per_m3 = waiting
+        enthalpy = enthalpy_j_per_m3.reshape(-1)[self._metal_cells]
+        per_step_s = (now_s - self._started_s) / self._step_count
+        self._report(
+            RunProgress(
+                time_s=time_s,
+                end_time_s=self._end_time_s,
+                step_count=self._step_count,
+                max_step_count=self._max_step_count,
+                solid_share=int(np.count_nonzero(enthalpy <= self._solid_j_per_m3)) / enthalpy.size,
+                max_remaining_s=per_step_s * (self._max_step_count - self._step_count),
+            )
+        )
+
+
+def _check_callable(**functions: object) -> None:
+    """A wrong callback is an error before the grid is made, not after it."""
+    for name, function in functions.items():
+        if function is not None and not callable(function):
+            raise TypeError(f"{name} must be a function, not {function!r}")
 
 
 class _CheckedStep:

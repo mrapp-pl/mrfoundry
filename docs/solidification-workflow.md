@@ -24,7 +24,7 @@ run = run_solidification(
 )
 ```
 
-`prepare_solidification` takes the same arguments, stops before the run and gives the estimate; its `run()` starts the run.
+`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two.
 
 ## Inputs
 
@@ -59,7 +59,7 @@ A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carr
 
 `report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and about how long the rest of the steps would take. With `stop_when_solid` the run usually ends much earlier, so show the solid share. These functions are called in the thread of the run, which waits for them; an error they raise ends the run without a result.
 
-`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time. If a cancel and a stop are requested in the same step, the stop wins.
+`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time, and solid metal could still have melted again later. If a cancel and a stop are requested in the same step, the stop wins.
 
 ## Warnings
 

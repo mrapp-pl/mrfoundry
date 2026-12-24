@@ -71,7 +71,8 @@ class ObservedStep:
     """One step that was just taken.
 
     The arrays of both states are read-only and hold these values only until ``observe``
-    returns: the run uses their memory again. An observer copies what it keeps.
+    returns: the run uses their memory again. An observer copies what it keeps. Only the state
+    ``new`` of the last step holds its values until the ``finish`` of the observer returns.
     Values outside the domain have no meaning.
 
     Attributes:
