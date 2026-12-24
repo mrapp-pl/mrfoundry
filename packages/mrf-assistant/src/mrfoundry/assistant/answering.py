@@ -40,6 +40,7 @@ from typing import Final
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.languages import wording_for
+from mrfoundry.assistant.logged_phrase import CallView
 from mrfoundry.assistant.provider import (
     LLMProvider,
     Message,
@@ -88,8 +89,13 @@ _INGATE_RE: Final = re.compile(
 )
 """The path of an ingate or of a value of one ingate."""
 
-_INSCRIBED_RADIUS_RE: Final = re.compile(r"/(?:hot_spots|zones)/\d+/inscribed_radius_m\Z")
-_NECK_RADIUS_RE: Final = re.compile(r"/necks/\d+/neck_radius_m\Z")
+_INSCRIBED_RADIUS_RE: Final = re.compile(
+    r"/(?:(?:hot_spots|zones)/\d+/inscribed_radius_m|routes/\d+/necks/\d+/far_peak_radius_m)\Z"
+)
+_NECK_RADIUS_RE: Final = re.compile(
+    r"(?:/routes/\d+)?/necks/\d+/neck_radius_m\Z|/routes/\d+/bottleneck_radius_m\Z"
+)
+_DEFICIT_RE: Final = re.compile(r"(/routes/\d+/(?:max_|necks/\d+/)deficit)_m\Z")
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
@@ -118,7 +124,8 @@ class AnswerPartKind(StrEnum):
     stored analysis comes from the project, or a tool that gave no result."""
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
-    an inscribed radius or the radius of a neck in it can be from the true one."""
+    an inscribed radius or the radius of a neck in it can be from the true one, or a
+    deficit from them."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -266,6 +273,7 @@ def answer_question(
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
                 *_neck_errors(accepted),
+                *_deficit_errors(accepted, log, wording, user_texts),
             ],
             {definition["name"] for definition in registry.definitions()},
         ),
@@ -517,6 +525,31 @@ def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
         for segment in resolved.segments
         if segment.path is not None and _NECK_RADIUS_RE.match(segment.path)
     ][:1]
+
+
+def _deficit_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every deficit of a feeding route in an answer how much larger it can be."""
+    records = {record.call_id: record for record in log.records}
+    paths = dict.fromkeys(
+        (segment.call_id, f"{match[1]}_error_m")
+        for segment in resolved.segments
+        if segment.path is not None and (match := _DEFICIT_RE.match(segment.path))
+    )
+    parts = []
+    for call_id, path in paths:
+        entry = CallView(records[call_id]).entry(path) if call_id in records else None
+        if entry is None or entry.value is None:
+            text = (
+                "Deficit of radius: taken from the voxel grid. The true one can be larger, and no "
+                "bound for that is known."
+            )
+            parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
+        else:
+            text = "Deficit of radius: the voxel grid can make it too small on this route; {}"
+            parts.append(_remark(text, call_id, path, log, wording, user_texts))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
 def _remark(

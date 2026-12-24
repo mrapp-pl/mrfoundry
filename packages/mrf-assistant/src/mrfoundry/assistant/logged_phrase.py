@@ -29,8 +29,9 @@ _PART_KEYS: Final[Mapping[str, str]] = {
 """Keys with the number of a part, and the key of that part in the wording."""
 _ZONE_KEY: Final = "zone"
 """The only one of them that says where an item belongs: a neck joins two zones."""
-_NUMBERED_BY_ZONE: Final = ("zones", "hot_spots")
-"""Lists whose items have the number of their zone: each zone has one hot spot."""
+_NUMBERED_BY_ZONE: Final = ("zones", "hot_spots", "routes")
+"""Lists whose items have the number of their zone: each zone has one hot spot, and one route to
+a riser at most."""
 
 _OTHER_ID_RE: Final = re.compile(r"(?:^|_)(?:number|no|id|label|index)$")
 """Other keys with a number that an item gives itself. Its position must not be shown then."""
