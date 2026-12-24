@@ -673,6 +673,82 @@ def test_without_an_entered_level_nothing_is_asked(session: _Session, dialogs: _
     _assert_does_not_wait(window)
 
 
+def _start_with_levels_to_check(session: _Session, language: str = "en") -> MainWindow:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    window.set_mold_top("-z")
+    session.settle()
+    _assert_waits(window)
+    return window
+
+
+def _press_levels_are_right(session: _Session, how: str) -> None:
+    """Confirm the levels as the user does, with the focus where that puts it."""
+    button = session.window.gating_input_panel.confirm_levels_button
+    button.setFocus()  # as the click does, but not on macOS
+    if how == "mouse":
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    else:
+        QTest.keyClick(button, Qt.Key.Key_Space)
+    session.settle()
+    assert button.isHidden()
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_confirmed_levels_are_not_replaced_by_the_next_digit(
+    session: _Session, how: str, language: str
+) -> None:
+    window = _start_with_levels_to_check(session, language)
+    panel = window.gating_input_panel
+    _press_levels_are_right(session, how)
+    _assert_does_not_wait(window)
+    assert _focused(window) is panel.calculate_button
+    assert not panel.calculate_button.visibleRegion().isEmpty()
+    QTest.keyClicks(_focused(window), "7")
+    assert panel.inputs() == _INPUTS
+    assert not panel.is_modified
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_confirmed_levels_with_a_missing_value_give_no_field_the_focus(
+    session: _Session, how: str
+) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.gating_mass.edit.clear()
+    _press_levels_are_right(session, how)
+    assert not panel.calculate_button.isEnabled()
+    assert _focused(window) is panel.scroll_area
+    QTest.keyClicks(_focused(window), "7")
+    assert (panel.gate_level.value, panel.metal_level.value) == (0.0, 0.2)
+    assert panel.gating_mass.edit.text() == ""
+
+
+def test_levels_confirmed_without_the_focus_leave_it_where_it_is(session: _Session) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.manual_time.edit.setFocus()
+    panel.confirm_levels_button.click()  # as a click on macOS, which does not move the focus
+    session.settle()
+    _assert_does_not_wait(window)
+    assert _focused(window) is panel.manual_time.edit
+
+
+def test_the_former_mold_top_does_not_pass_the_focus_to_a_level(session: _Session) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.confirm_levels_button.setFocus()
+    window.set_mold_top("+z")
+    session.settle()
+    _assert_does_not_wait(window)
+    assert _focused(window) is panel.scroll_area
+    QTest.keyClicks(_focused(window), "7")
+    assert panel.gate_level.value == 0.0
+
+
 def test_an_entered_metal_level_alone_has_to_be_checked(session: _Session) -> None:
     window = session.start()
     session.new_project()
