@@ -24,7 +24,7 @@ class PartName:
 class Wording:
     """The words of one language. Two of them are equal only when they are the same object."""
 
-    # Phrases that the program writes. A missing quantity, part or count is shown by its key.
+    # Phrases that the program writes. A missing quantity, part, count or tool is shown by its key.
     decimal_mark: str
     has_space_before_percent: bool
     quantities: Mapping[str, str]
@@ -37,6 +37,8 @@ class Wording:
     """The name of the length of a list: ``number of {}``."""
     counted: Mapping[str, str]
     """The lists by their keys, as they follow :attr:`count`."""
+    tools: Mapping[str, str]
+    """The names of the tools, by their names in the log."""
     of_tool: Mapping[str, str]
     """What the values of a tool belong to when they stand in no part."""
     yes: str
@@ -53,6 +55,8 @@ class Wording:
     at_least: str
     at_most: str
     between: str
+    message: str
+    """The message of a warning, with ``{}`` for it: in quotes, as it can hold any sentence."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str

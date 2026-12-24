@@ -36,16 +36,17 @@ inputs, also those that the model chose; when another tool has a value of the sa
 the tool. The last line of every answer says that its sentences are not checked.
 """
 
-import math
 import re
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
+from itertools import islice
 from typing import Final
 
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
-from mrfoundry.assistant.display_value import Limit, write_range, write_value
+from mrfoundry.assistant.display_value import Limit, is_finite, write_range, write_value
 from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.logged_phrase import (
     CallView,
@@ -56,6 +57,7 @@ from mrfoundry.assistant.logged_phrase import (
     names_its_item,
     part_name,
     quantity_name,
+    tool_name,
     without_unit,
 )
 from mrfoundry.assistant.wording import Wording
@@ -66,13 +68,20 @@ MAX_REFERENCES: Final = 200
 MAX_QUOTE_LENGTH: Final = 300
 """Of the sentence of the user around a quote."""
 MAX_FINDING_LENGTH: Final = 80
+MAX_EXPLAINED: Final = 30
+"""So many findings go to the model at once."""
 
 _REFERENCE_RE: Final = re.compile(r"\[\[([^\[\]\n]*)\]\]")
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
-"""What :mod:`mrfoundry.assistant.tool_loop` shows instead of a text from a file."""
+"""What the model gets instead of a text from a file."""
 _LOG_RE: Final = re.compile(r"(?P<call>call-\d{1,9}):(?P<path>/[^:]*)(?::(?P<what>min|max|count))?")
+_BRACKET_RE: Final = re.compile(r"[^\n]{0,30}[\[\]][^\n]{0,30}")
+"""A bracket that is left over, with the text around it."""
+_TYPED_NUMBER_RE: Final = re.compile(r"(?a:\d{1,20}(?:[.,]\d{1,20})?)")
+_MAX_TYPED_NUMBERS: Final = 100
+"""So many numbers of the user are compared with a value."""
 _QUOTE_RE: Final = re.compile(r"quote:(?P<text>.*\S.*)")
-_USER_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+(?=[^\W\d_a-z])|\n")
+_USER_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+|\n")
 _BEFORE_RE: Final = re.compile(
     r"(?:\A|\n|[.:;,!?(|\u2013\u2014])[ *_]*(?:(?:\A|(?<=\n))[ *_]*(?:[-#]+|\d+[.)]) +[*_]*)?\Z"
 )
@@ -126,6 +135,7 @@ class ReferenceProblem(StrEnum):
     NOT_QUOTED = "not_quoted"
     LONG_QUOTE = "long_quote"
     PLACE = "place"
+    GLUED = "glued"
     TOO_LONG = "too_long"
 
 
@@ -161,6 +171,7 @@ _EXPLANATIONS: Final = {
         "on its own: before it the start of a line or a sentence, a colon, a comma or a bracket, "
         "after it the end of the line, a period, a comma or a bracket"
     ),
+    ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
         f"is the start of an answer with more than {MAX_ANSWER_LENGTH} characters or "
         f"{MAX_REFERENCES} references; write a shorter one"
@@ -208,7 +219,8 @@ class ResolvedAnswer:
 
         It quotes nothing but the answer: the model must not see texts of the log this way.
         """
-        return "\n".join(f"{f.text!r} {_EXPLANATIONS[f.problem]}" for f in self.findings)
+        shown = self.findings[:MAX_EXPLAINED]
+        return "\n".join(f"{f.text!r} {_EXPLANATIONS[f.problem]}" for f in shown)
 
 
 class _RejectedError(Exception):
@@ -277,10 +289,12 @@ def resolve_answer(
     typed = _STAND_IN_RE.sub(
         lambda match: "\x00" if match[0] in stand_ins else match[0], "\x00".join(texts)
     )
-    if "\x00" in answer or "[" in typed or "]" in typed:
-        line = next((x for x in "".join(texts).split("\n") if "[" in x or "]" in x), "")
-        findings.append(ReferenceFinding(ReferenceProblem.BROKEN, line[:MAX_FINDING_LENGTH]))
-        typed = re.sub(r"[\[\]]", " ", typed)
+    if "\x00" in answer:
+        findings.append(ReferenceFinding(ReferenceProblem.BROKEN, "\x00"))
+    for match in _BRACKET_RE.finditer(typed):
+        place = match[0].replace("\x00", "\u2026").strip()
+        findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
+    typed = re.sub(r"[\[\]]", " ", typed)
     findings += text_findings(typed, wording)
     if findings:
         return ResolvedAnswer((), tuple(dict.fromkeys(findings)))
@@ -294,7 +308,7 @@ def _with_warnings(
     """Join the lines, with every warning once, under the first line or table that needs it."""
     result: list[Segment] = []
     waiting: dict[Segment, None] = {}
-    told: set[Segment] = set()
+    told: set[str] = set()
 
     def add(segment: Segment) -> None:
         last = result[-1] if result else None
@@ -312,10 +326,34 @@ def _with_warnings(
             waiting |= dict.fromkeys(warnings.get(segment, ()))
         if is_row[index] and index + 1 < len(lines) and is_row[index + 1]:
             continue  # a table is not cut
-        result += [warning for warning in waiting if warning not in told]
-        told |= waiting.keys()
+        for warning in waiting:
+            if warning.text not in told:
+                result.append(warning)
+                told.add(warning.text)
         waiting.clear()
     return result
+
+
+def _sentences(text: str) -> list[str]:
+    """Split a text of the user. "approx. 12 mm" is no end of a sentence: no capital follows."""
+    sentences, start = [], 0
+    for match in _USER_SENTENCE_END_RE.finditer(text):
+        if "\n" in match[0] or text[match.end() : match.end() + 1].isupper():
+            sentences.append(text[start : match.start()])
+            start = match.end()
+    return [*sentences, text[start:]]
+
+
+def _typed_numbers(texts: Iterable[str]) -> frozenset[Decimal]:
+    """Return the numbers in the texts of the user, whatever their unit.
+
+    Asked "is it at least 12 mm?", the answer must not round 11.97 mm to 12.0 mm. A number of
+    another unit only adds digits.
+    """
+    found = (match[0] for text in texts for match in _TYPED_NUMBER_RE.finditer(text))
+    return frozenset(
+        Decimal(number.replace(",", ".")) for number in islice(found, _MAX_TYPED_NUMBERS)
+    )
 
 
 class _Resolver:
@@ -327,6 +365,7 @@ class _Resolver:
         self._runs: dict[str, str] = {}
         self._wording = wording
         self._user_texts = user_texts
+        self._typed = _typed_numbers(user_texts)
         self._named_part: tuple[str, tuple[str, ...]] | None = None
         """The part that the text right before names: the call and the keys of the item."""
         self.warnings: dict[Segment, list[Segment]] = {}
@@ -364,7 +403,7 @@ class _Resolver:
                 part = part_name(entry, self._wording)
                 if part is not None:
                     if _GLUED_BEFORE_RE.search(before) or _GLUED_AFTER_RE.match(after):
-                        raise _RejectedError(ReferenceProblem.PLACE)
+                        raise _RejectedError(ReferenceProblem.GLUED)
                     self._named_part = item if names_its_item(entry) else None
                     return self._part(part, view, path)
             phrase = self._phrase(view, entry, what, with_part=not follows_part)
@@ -393,7 +432,7 @@ class _Resolver:
         """Return the phrase of an entry without its marks."""
         words, number, tool = self._wording, entry.number, view.record.tool_name
         if what == "count":
-            name = count_name(entry, words, tool)
+            name = count_name(entry, words, tool, view.unit_of_items(entry.path))
             if name is None:
                 raise _RejectedError(ReferenceProblem.NO_COUNT)
             assert isinstance(entry.value, tuple)
@@ -404,7 +443,7 @@ class _Resolver:
         if what is not None:
             limits = None if number is None else number.valid_range
             end = None if limits is None else limits.min if what == "min" else limits.max
-            if number is None or end is None or not math.isfinite(end):
+            if number is None or end is None or not is_finite(end):
                 raise _RejectedError(ReferenceProblem.NO_RANGE)
             of = words.lower_limit if what == "min" else words.upper_limit
             return f"{name}, {of}: {write_value(end, number.unit, entry.quantity, words)}"
@@ -414,13 +453,15 @@ class _Resolver:
             return f"{name}: {words.yes if entry.value else words.no}"
         if number is None:
             raise _RejectedError(ReferenceProblem.NOT_SHOWABLE)
-        if not math.isfinite(number.value):
+        if not is_finite(number.value):
             raise _RejectedError(ReferenceProblem.NOT_FINITE)
         return f"{name}{': ' if with_part else ' '}{self._value(view, entry, number)}"
 
     def _value(self, view: CallView, entry: Entry, number: LoggedNumber) -> str:
         limits = None if number.origin == "entered" else view.limits(number)
-        return write_value(number.value, number.unit, entry.quantity, self._wording, limits)
+        return write_value(
+            number.value, number.unit, entry.quantity, self._wording, limits, self._typed
+        )
 
     def _with_marks(
         self, phrase: str, view: CallView, entry: Entry, path: str, what: str | None
@@ -433,25 +474,19 @@ class _Resolver:
         if run := self._run(view):
             marks.append(run)
         else:
-            marks += [x for x in view.chosen_parts(words) if x not in phrase]
+            chosen = view.chosen_parts(words)
+            # The name and not the phrase, because a short phrase leaves its part out.
+            name = f"{entry_name(entry, words)} " if chosen else ""
+            marks += [x for x in chosen if f"{x} " not in name]
         if self._is_in_other_tool(view, entry):
-            marks.append(record.tool_name.replace("_", " "))
+            marks.append(tool_name(record, words))
         warnings = self._call_warnings(view)
         if number is not None and number.in_valid_range is False:
             if what is None:
                 marks.append(words.outside_range)
-            is_told = any(
-                w.quantity in (entry.key, entry.quantity) and w.value == number.value
-                for w in record.warnings
-            )
-            if not is_told:
-                warnings.insert(0, self._range_warning(view, entry, number))
+            warnings = [*self._range_warning(view, entry), *warnings]
         if isinstance(entry.value, bool):  # it can come from a value outside its range
-            warnings += [
-                self._range_warning(view, other, other.number)
-                for other in view.out_of_range()
-                if other.number is not None
-            ]
+            warnings += [w for x in view.out_of_range() for w in self._range_warning(view, x)]
         if record.warnings or (warnings and number is None):
             marks.append(words.see_warning)
         segment = Segment(
@@ -466,8 +501,7 @@ class _Resolver:
         return segment
 
     def _call_warnings(self, view: CallView) -> list[Segment]:
-        record = view.record
-        return [self._warning(record.call_id, warning) for warning in record.warnings]
+        return [self._warning(view, warning) for warning in view.record.warnings]
 
     def _is_in_other_tool(self, view: CallView, entry: Entry) -> bool:
         """Return whether an entry without a part has the name of a value of another tool."""
@@ -501,7 +535,7 @@ class _Resolver:
         """Return the sentence of the user around ``text``, from the last message that has it."""
         whole = re.compile(rf"(?<!\w){re.escape(text)}(?!\w)")
         for user_text in reversed(self._user_texts):
-            for sentence in _USER_SENTENCE_END_RE.split(user_text):
+            for sentence in _sentences(user_text):
                 if whole.search(sentence):
                     if len(sentence) > MAX_QUOTE_LENGTH:
                         raise _RejectedError(ReferenceProblem.LONG_QUOTE)
@@ -509,33 +543,47 @@ class _Resolver:
                     return Segment(SegmentKind.USER_QUOTE, shown)
         raise _RejectedError(ReferenceProblem.NOT_QUOTED)
 
-    def _range_warning(self, view: CallView, entry: Entry, number: LoggedNumber) -> Segment:
+    def _range_warning(self, view: CallView, entry: Entry) -> list[Segment]:
+        """Return the warning about a value outside its range, unless the call has it already."""
+        number, words = entry.number, self._wording
+        assert number is not None
         assert number.valid_range is not None
-        words = self._wording
-        text = words.is_outside.format(
-            name=entry_name(entry, words, view.record.tool_name),
-            value=self._value(view, entry, number) if math.isfinite(number.value) else "?",
-            range=write_range(number.valid_range, entry.quantity, words),
-        )
-        return self._warning_segment(text, view.record.call_id, None)
+        shown = self._value(view, entry, number) if is_finite(number.value) else "?"
+        for warning in view.record.warnings:
+            is_same = warning.value == number.value or (shown == "?" and warning.value is not None)
+            if is_same and warning.quantity in (entry.key, entry.quantity):
+                return []
+        try:
+            name = entry_name(entry, words, view.record.tool_name)
+        except UnclearPartError:
+            name = entry_name(entry, words, with_part=False)
+        text = self._outside(name, shown, write_range(number.valid_range, entry.quantity, words))
+        return [self._warning_segment(text, view.record.call_id, None)]
 
-    def _warning(self, call_id: str, warning: LoggedWarning) -> Segment:
-        """Return what a warning says in the language of the answer, then its own message."""
+    def _outside(self, name: str, value: str, valid_range: str | None) -> str:
+        if valid_range is None:  # not a number is outside an unlimited range too
+            return f"{name}: {value}"
+        return self._wording.is_outside.format(name=name, value=value, range=valid_range)
+
+    def _warning(self, view: CallView, warning: LoggedWarning) -> Segment:
+        """Return what a warning says in the language of the answer, then its own message.
+
+        A stored analysis can hold any quantity and message, so an unknown quantity is left out
+        and the message stands in quotes.
+        """
         words, limits = self._wording, warning.valid_range
-        text = warning.message
+        text = words.message.format(" ".join(warning.message.split()))
         if warning.quantity is not None and limits is not None:
             name = without_unit(warning.quantity, limits.unit)
+            is_known = name in words.quantities or warning.quantity in view.quantities()
             shown_range = write_range(limits, name, words)
-            if shown_range is not None:
+            if is_known and shown_range is not None:
                 value = "?"
-                if warning.value is not None and math.isfinite(warning.value):
+                if warning.value is not None and is_finite(warning.value):
                     ends = [Limit(end, limits.unit, True) for end in (limits.min, limits.max)]
                     value = write_value(warning.value, limits.unit, name, words, ends)
-                outside = words.is_outside.format(
-                    name=quantity_name(name, words), value=value, range=shown_range
-                )
-                text = f"{outside}. {text}"
-        return self._warning_segment(text, call_id, warning)
+                text = f"{self._outside(quantity_name(name, words), value, shown_range)}. {text}"
+        return self._warning_segment(text, view.record.call_id, warning)
 
     def _warning_segment(self, text: str, call_id: str, warning: LoggedWarning | None) -> Segment:
         return Segment(

@@ -6,7 +6,6 @@ true statement about something else, not a false value. Units and rounding are i
 """
 
 import contextlib
-import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -14,7 +13,7 @@ from functools import cached_property
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import LoggedData, LoggedNumber, ToolCallRecord
-from mrfoundry.assistant.display_value import Limit, is_same_unit, write_value
+from mrfoundry.assistant.display_value import Limit, is_finite, is_same_unit, write_value
 from mrfoundry.assistant.wording import PartName, Wording
 from mrfoundry.core import units
 
@@ -36,6 +35,8 @@ _LIMIT_WORD_RE: Final = re.compile(
     r"(?:^|_)(?:limit|required|allowed|permissible|critical|target|threshold|bound|min|max|minimum|"
     r"maximum|lower|upper)(?=_|$)"
 )
+_BOUNDS: Final = "bounds"
+"""The smallest and the largest coordinates limit nothing."""
 _VECTOR_RE: Final = re.compile(r"(?:^|_)(?:position|point|bounds|extent|spacing|mold_top)(?:_|$)")
 _AXES: Final = ("x", "y", "z")
 
@@ -139,6 +140,7 @@ class CallView:
             for other, bare, is_limit in self._named
             if other is not number
             and (is_limit or (own != name and bare == own))
+            and bare != _BOUNDS
             and is_same_unit(other.unit, number.unit)
         ]
         return (*self._range_ends, *dict.fromkeys(others))
@@ -163,6 +165,11 @@ class CallView:
             number.origin == "argument" and other.startswith(f"{path}/")
             for other, number in self._outputs.items()
         )
+
+    def unit_of_items(self, path: str) -> str | None:
+        """Return the unit of the numbers in a list, ``None`` for other items."""
+        number = self._outputs.get(f"{path}/0")
+        return None if number is None else number.unit
 
     def quantities(self) -> set[str]:
         """Return the keys of all numbers of the output."""
@@ -190,10 +197,10 @@ class CallView:
 
     def run_name(self, number: int, wording: Wording) -> str:
         """Return the mark of this call as the call ``number`` of its tool, with its inputs."""
-        tool = self.record.tool_name.replace("_", " ")
+        tool = tool_name(self.record, wording)
         given = []
         for path, value in self._inputs.items():
-            if math.isfinite(value.value) and self.record.inputs is not None:
+            if is_finite(value.value) and self.record.inputs is not None:
                 entry = _entry(self.record.inputs, self._inputs, path)
                 assert entry is not None
                 shown = write_value(value.value, value.unit, entry.quantity, wording)
@@ -243,6 +250,11 @@ def without_unit(key: str, unit: str | None) -> str:
     with contextlib.suppress(ValueError):  # a unit without a suffix
         return key.removesuffix(f"_{units.si_unit_id_suffix(unit)}")
     return key
+
+
+def tool_name(record: ToolCallRecord, wording: Wording) -> str:
+    """Return the words for the tool of a call."""
+    return wording.tools.get(record.tool_name, record.tool_name.replace("_", " "))
 
 
 def quantity_name(name: str, wording: Wording) -> str:
@@ -323,11 +335,14 @@ def entry_name(
     return name + _place(entry, wording, tool_name) if with_part else name
 
 
-def count_name(entry: Entry, wording: Wording, tool_name: str) -> str | None:
-    """Return the name of the length of a list, ``None`` for coordinates and for no list."""
+def count_name(entry: Entry, wording: Wording, tool_name: str, unit: str | None) -> str | None:
+    """Return the name of the length of a list, ``None`` for coordinates and for no list.
+
+    ``unit`` is that of the numbers in the list.
+    """
     if not isinstance(entry.value, tuple) or is_vector(entry.key) or entry.levels[-1].is_index:
         return None
-    counted = wording.counted.get(entry.key, entry.key.replace("_", " "))
+    counted = wording.counted.get(entry.key, without_unit(entry.key, unit).replace("_", " "))
     return wording.count.format(counted) + _place(entry, wording, tool_name)
 
 
