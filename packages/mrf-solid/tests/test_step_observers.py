@@ -231,3 +231,43 @@ def test_an_observer_can_serve_one_run_after_the_other() -> None:
     second = run(seen, end_time_s=1.0).time_step.step_count
     assert second < first
     assert seen.calls.count("observe") == second
+
+
+def test_the_steps_have_their_true_length_also_the_last_one() -> None:
+    class Lengths(Recorder):
+        def observe(self, step: ObservedStep) -> None:
+            super().observe(step)
+            assert step.end_s - step.start_s == pytest.approx(step.length_s, rel=1e-9)
+            lengths.append(step.length_s)
+
+    lengths: list[float] = []
+    step_s = run().time_step.time_step_s
+    result = run(Lengths("a"), end_time_s=3.4 * step_s)
+    assert lengths == pytest.approx([step_s, step_s, step_s, 0.4 * step_s])
+    assert result.end_time_s == pytest.approx(3.4 * step_s)
+
+
+def test_observers_may_come_from_a_generator() -> None:
+    seen = Recorder("a")
+    ids = np.full((3, 3, 3), SAND, dtype=np.uint8)
+    ids[1, 1, 1] = METAL
+    given: Any = (observer for observer in [seen])
+    result = simulate_solidification(
+        MaterialDomain(ids, (0.0, 0.0, 0.0), (0.01, 0.01, 0.01), TABLE),
+        materials(),
+        initial=InstantFill(1000.0, 300.0),
+        settings=RunSettings(end_time_s=1.0),
+        observers=given,
+    )
+    assert "a" in result.provenance["observers"]
+
+
+def test_a_name_that_changes_during_the_run_loses_no_report() -> None:
+    class Renamed(Recorder):
+        def finish(self) -> ObserverReport:
+            report = super().finish()
+            self.name = "b"
+            return report
+
+    result = run(Renamed("a"), Recorder("b"))
+    assert list(result.provenance["observers"]) == ["a", "b"]
