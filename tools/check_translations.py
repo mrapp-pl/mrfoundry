@@ -3,7 +3,12 @@
 Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from them (see
 ``mrfoundry.app.translation_build``). This check, run in CI, fails when a ``.ts`` file:
 
-* misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it),
+* misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it); the same text
+  with another disambiguation (``<comment>``) is another message,
+* has a plural message (``numerus="yes"``) for a text that is not a plural in the code, or the
+  other way round,
+* has a plural message with fewer forms than ``pyside6-lupdate`` writes for the language of the
+  file,
 * still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
 * has a message that is not translated (``unfinished``, or a translation that is empty or
   holds only whitespace),
@@ -33,7 +38,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import TypeIs
+from typing import NamedTuple, TypeIs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_I18N_DIRS = (REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n",)
@@ -76,8 +81,38 @@ def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
         raise _CheckError(f"{reported_as or ts_path}: cannot be read: {error}") from error
 
 
-def _messages(root: ET.Element) -> list[tuple[str, str, ET.Element]]:
-    """Return ``(context, source, translation element)`` for every message of a ``.ts`` root."""
+class _Message(NamedTuple):
+    """One message of a ``.ts`` file."""
+
+    context: str
+    source: str
+    comment: str
+    """The disambiguation, empty when the message has none."""
+    is_plural: bool
+    translation: ET.Element
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """What identifies the message, for ``pyside6-lupdate`` and for ``QTranslator``."""
+        return self.context, self.source, self.comment
+
+    @property
+    def is_gone(self) -> bool:
+        """Whether the message is marked as no longer in the code."""
+        return self.translation.get("type") in _GONE
+
+    @property
+    def form_count(self) -> int:
+        """The number of plural forms of the translation."""
+        return len(self.translation.findall("numerusform"))
+
+    def __str__(self) -> str:
+        comment = f" (disambiguation {self.comment!r})" if self.comment else ""
+        return f"{self.context}: {self.source!r}{comment}"
+
+
+def _messages(root: ET.Element) -> list[_Message]:
+    """Return every message of a ``.ts`` root."""
     result = []
     for context in root.iter("context"):
         name = context.findtext("name", default="")
@@ -85,7 +120,15 @@ def _messages(root: ET.Element) -> list[tuple[str, str, ET.Element]]:
             translation = message.find("translation")
             if translation is None:
                 translation = ET.Element("translation", {"type": "unfinished"})
-            result.append((name, message.findtext("source", default=""), translation))
+            result.append(
+                _Message(
+                    context=name,
+                    source=message.findtext("source", default=""),
+                    comment=message.findtext("comment", default=""),
+                    is_plural=message.get("numerus") == "yes",
+                    translation=translation,
+                )
+            )
     return result
 
 
@@ -212,18 +255,17 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     problems: list[str] = []
     root = _parse(source)
     messages = _messages(root)
-    for context, text, translation in messages:
-        kind = translation.get("type")
-        if kind in _GONE:
-            problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
+    for message in messages:
+        kind = message.translation.get("type")
+        if message.is_gone:
+            problems.append(f"{source}: {message} is no longer in the code ({kind})")
         elif kind is not None:
-            problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
-        elif _is_blank(translation):
-            problems.append(f"{source}: {context}: {text!r} has an empty translation")
-    known = {(context, text): tr.get("type") for context, text, tr in messages}
+            problems.append(f"{source}: {message} is not finished ({kind})")
+        elif _is_blank(message.translation):
+            problems.append(f"{source}: {message} has an empty translation")
     if code:
         try:
-            problems += _compare_with_code(source, root, code, tmp_dir, known)
+            problems += _compare_with_code(source, root, code, tmp_dir, messages)
         except _CheckEnded as error:
             return [*problems, str(error)]
         except _CheckError as error:
@@ -244,20 +286,38 @@ def _compare_with_code(
     root: ET.Element,
     code: list[Path],
     tmp_dir: Path,
-    known: dict[tuple[str, str], str | None],
+    messages: list[_Message],
 ) -> list[str]:
     """Return the ``tr()`` texts that differ between the code and ``source``.
 
+    ``messages`` are the messages of ``source``. The copy updated by ``pyside6-lupdate`` says
+    what the code needs: which messages, which of them are plurals and with how many forms.
     Raise ``_CheckError`` when ``pyside6-lupdate`` fails or writes a file that is not XML.
     """
     problems: list[str] = []
     updated = _updated_copy(source, root, code, tmp_dir)
     updated_root = _parse(updated, reported_as=f"{source}: the file written by pyside6-lupdate")
-    for context, text, translation in _messages(updated_root):
-        if (context, text) not in known:
-            problems.append(f"{source}: {context}: {text!r} is in the code but not in the file")
-        elif translation.get("type") in _GONE and known[(context, text)] not in _GONE:
-            problems.append(f"{source}: {context}: {text!r} is no longer in the code")
+    known: dict[tuple[str, str, str], list[_Message]] = {}
+    for message in messages:
+        known.setdefault(message.key, []).append(message)
+    for needed in _messages(updated_root):
+        if needed.key not in known:
+            problems.append(f"{source}: {needed} is in the code but not in the file")
+            continue
+        for message in known[needed.key]:
+            if message.is_gone:
+                continue  # reported by the caller
+            if needed.is_gone:
+                problems.append(f"{source}: {message} is no longer in the code")
+            elif needed.is_plural and not message.is_plural:
+                problems.append(f"{source}: {message} is a plural in the code but not in the file")
+            elif message.is_plural and not needed.is_plural:
+                problems.append(f"{source}: {message} is a plural in the file but not in the code")
+            elif message.form_count < needed.form_count:
+                problems.append(
+                    f"{source}: {message} has {message.form_count} plural form(s), "
+                    f"the language needs {needed.form_count}"
+                )
     return problems
 
 

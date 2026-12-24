@@ -253,6 +253,114 @@ def test_a_blank_plural_form_is_reported_as_empty(tmp_path: Path, blank: str) ->
     assert problems == [f"{i18n / 'app_pl.ts'}: Panel: '%n file(s)' has an empty translation"]
 
 
+def _app_with(tmp_path: Path, calls: str, messages: str, language: str = "pl_PL") -> Path:
+    """Write an app module that returns ``[calls]`` and a ``.ts`` file with ``messages``.
+
+    ``messages`` is the XML of the ``<message>`` elements. Return the ``i18n`` directory.
+    """
+    i18n = tmp_path / "app" / "i18n"
+    i18n.mkdir(parents=True)
+    (i18n.parent / "panel.py").write_text(
+        "from PySide6.QtWidgets import QWidget\n\n\nclass Panel(QWidget):\n"
+        f"    def texts(self, n: int) -> list[str]:\n        return [{calls}]\n",
+        encoding="utf-8",
+    )
+    (i18n / "app_pl.ts").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n'
+        f'<TS version="2.1" language="{language}" sourcelanguage="en">\n'
+        f"<context>\n<name>Panel</name>\n{messages}</context>\n</TS>\n",
+        encoding="utf-8",
+    )
+    return i18n
+
+
+def _open(translation: str, attributes: str = "", comment: str = "", kind: str = "") -> str:
+    """Return the XML of a message with the source text ``Open``."""
+    comment_xml = f"<comment>{comment}</comment>" if comment else ""
+    type_xml = f' type="{kind}"' if kind else ""
+    return (
+        f"<message{attributes}><source>Open</source>{comment_xml}"
+        f"<translation{type_xml}>{translation}</translation></message>\n"
+    )
+
+
+_PLURAL = ' numerus="yes"'
+_PLAIN_CALL = 'self.tr("Open")'
+_VERB_CALL = 'self.tr("Open", "verb")'
+_PLURAL_CALL = 'self.tr("Open", "", n)'
+
+
+@pytest.mark.parametrize(
+    ("calls", "messages", "expected"),
+    [
+        pytest.param(
+            f"{_PLAIN_CALL}, {_VERB_CALL}",
+            _open("Otwarte"),
+            "'Open' (disambiguation 'verb') is in the code but not in the file",
+            id="missing disambiguation",
+        ),
+        pytest.param(
+            _PLAIN_CALL,
+            _open("Otwarte") + _open("Otwórz", comment="verb"),
+            "'Open' (disambiguation 'verb') is no longer in the code",
+            id="disambiguation gone from the code",
+        ),
+        pytest.param(
+            _PLURAL_CALL,
+            _open("Otwarte"),
+            "'Open' is a plural in the code but not in the file",
+            id="plural only in the code",
+        ),
+        pytest.param(
+            _PLAIN_CALL,
+            _open(_numerus("a", "b", "c"), _PLURAL),
+            "'Open' is a plural in the file but not in the code",
+            id="plural only in the file",
+        ),
+        pytest.param(
+            _PLURAL_CALL,
+            _open(_numerus("a"), _PLURAL),
+            "'Open' has 1 plural form(s), the language needs 3",
+            id="one form of three",
+        ),
+        pytest.param(
+            _PLURAL_CALL,
+            _open(_numerus("a", "b", "c"), _PLURAL) + _open("Otwarte"),
+            "'Open' is a plural in the code but not in the file",
+            id="second message with the same text",
+        ),
+    ],
+)
+def test_a_message_unlike_the_code_is_reported(
+    tmp_path: Path, calls: str, messages: str, expected: str
+) -> None:
+    tool = _load_tool()
+    i18n = _app_with(tmp_path, calls, messages)
+    assert tool.check_directory(i18n) == [f"{i18n / 'app_pl.ts'}: Panel: {expected}"]
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_the_same_text_with_and_without_a_disambiguation_passes(tmp_path: Path) -> None:
+    tool = _load_tool()
+    messages = _open("Otwarte") + _open("Otwórz", comment="verb")
+    i18n = _app_with(tmp_path, f"{_PLAIN_CALL}, {_VERB_CALL}", messages)
+    assert tool.check_directory(i18n) == []
+
+
+def test_the_number_of_plural_forms_depends_on_the_language(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app_with(tmp_path, _PLURAL_CALL, _open(_numerus("a"), _PLURAL), language="ja")
+    assert tool.check_directory(i18n) == []
+
+
+def test_a_gone_message_is_reported_once_when_its_text_is_a_plural_again(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app_with(tmp_path, _PLURAL_CALL, _open("Otwarte", kind="vanished"))
+    assert tool.check_directory(i18n) == [
+        f"{i18n / 'app_pl.ts'}: Panel: 'Open' is no longer in the code (vanished)"
+    ]
+
+
 def test_a_directory_without_ts_files_is_reported(tmp_path: Path) -> None:
     tool = _load_tool()
     problems = tool.check_directory(tmp_path)
