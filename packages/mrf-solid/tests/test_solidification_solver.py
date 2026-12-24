@@ -17,6 +17,7 @@ import json
 import math
 import pickle
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from itertools import pairwise, product
 from pathlib import Path
 from typing import Any
@@ -1098,6 +1099,72 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
         large.outputs[-1].temperature_k, 10
     )
     assert np.max(np.abs(difference)) < 0.01 * (POUR_K - MOLD_K)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box(axis: int, upwards: bool) -> None:
+    # The accepted box of the test above without the sand over the metal. The sand around this
+    # shaft warms next to the metal, which says nothing about the size of the box.
+    closed = box((4, 4, 4), 5)
+    ids = closed.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    turned = np.moveaxis(ids if upwards else ids[:, :, ::-1], 2, axis)
+    result = simulate_solidification(
+        replace(closed, material_ids=turned),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=Adiabatic()),
+    )
+    beside_k = np.moveaxis(result.outputs[-1].temperature_k, axis, 2)[4, 6, 9 if upwards else 4]
+    assert beside_k > MOLD_K + 0.1 * (POUR_K - MOLD_K)
+    assert "outer_mold_temperature_rise_k" not in quantities(result)
+    [warning] = [w for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert "Radiation is not modeled" in warning.message
+    # Empty cells on the other side of the sand do not make a small box large: the same shaft in
+    # sand of two cells, with a layer of empty cells around the box, still gets the warning.
+    small = box((4, 4, 4), 2)
+    ids = small.material_ids.copy()
+    ids[2:6, 2:6, 6:] = 0
+    for padded in (ids, np.pad(ids, 1)):
+        result = simulate_solidification(
+            replace(small, material_ids=padded),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+            outer=OuterConditions(open_metal=Adiabatic()),
+        )
+        assert "outer_mold_temperature_rise_k" in quantities(result)
+
+
+def test_an_open_top_may_be_cut_by_a_symmetry_plane() -> None:
+    whole = box((4, 4, 4), 5)
+    ids = whole.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    open_metal = Convection(50.0, MOLD_K, "fictitious")
+
+    def run(ids: NDArray[np.uint8], sides: dict[Side, SymmetryPlane]) -> SolidificationResult:
+        return simulate_solidification(
+            grid(ids),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, time_step_s=0.01, stop_when_solid=True),
+            outer=OuterConditions(sides, open_metal=open_metal),
+        )
+
+    result, half = run(ids, {}), run(ids[7:], {Side.X_MIN: SymmetryPlane()})
+    np.testing.assert_allclose(
+        half.solidification_time_s, result.solidification_time_s[7:], rtol=1e-9
+    )
+    assert half.outputs[-1].outer_heat_j == pytest.approx(0.5 * result.outputs[-1].outer_heat_j)
+    [area] = [w.value for w in half.warnings if w.quantity == "open_metal_surface_area_m2"]
+    [both] = [w.value for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert area is not None
+    assert both is not None
+    assert area == pytest.approx(0.5 * both)
+    assert quantities(half) == quantities(result)
+    assert "outer_mold_temperature_rise_k" not in quantities(half)
 
 
 @pytest.mark.parametrize("side", [side for side in Side if side is not Side.OUTSIDE])
