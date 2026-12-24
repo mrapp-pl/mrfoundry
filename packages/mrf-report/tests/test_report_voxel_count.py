@@ -111,6 +111,18 @@ def test_the_print_variant_keeps_the_exact_count(
     assert f", {shown} voxels across)" in row
 
 
+@pytest.mark.parametrize(
+    ("voxels", "shown"),
+    [
+        (999.92, "999.92"),
+        (999.6, "999.60 (999.6)"),  # the text of the mrf command, then the exact value
+    ],
+)
+def test_the_print_variant_near_a_large_minimum(voxels: float, shown: str) -> None:
+    row = _wall_row(voxels, quantity=WALL_QUANTITY, minimum=1000.0, for_print=True)
+    assert f", {shown} voxels across)" in row
+
+
 def test_the_warning_quantity_is_that_of_the_mesh_package() -> None:
     from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
     from mrfoundry.report.html import _VOXELS_ACROSS_WALL_QUANTITY

@@ -1122,9 +1122,9 @@ _VOXEL_COUNT_DECIMALS: Final = 2
 
 
 def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
-    """The voxels across the thinnest wall, with three significant digits or more.
+    """The voxels across the thinnest wall: three significant digits, more when too few.
 
-    The same text as in the ``mrf`` command and the mesh figures of the app
+    The same digits as in the ``mrf`` command and the mesh figures of the app
     (mrfoundry.app.wall_text.voxels_across_significant_text): a count that the analysis flags
     as too few never reads as the required minimum. Where three significant digits would show
     it so, it has two decimals, or more until the shown number is below the minimum (``3.996``
@@ -1133,8 +1133,8 @@ def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
 
     The info line of the app differs on purpose: it has one decimal
     (mrfoundry.app.wall_text.voxels_across_wall_text), so 10 voxels read ``10`` here and
-    ``10.0`` there, and a flagged count always has the two decimals or more (3.5 reads
-    ``3.50`` there).
+    ``10.0`` there, and a flagged count below the minimum always has at least two decimals
+    (3.5 reads ``3.50`` there).
     """
     text = format_significant(voxels, _VOXEL_COUNT_DIGITS)
     minimum = record.min_voxels_across_wall
