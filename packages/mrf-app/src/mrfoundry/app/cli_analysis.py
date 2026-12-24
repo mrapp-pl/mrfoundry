@@ -253,7 +253,7 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, UNRESOLVED_GAP_QUANTITY
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 
@@ -267,7 +267,13 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if UNRESOLVED_GAP_QUANTITY in quantities:
+    if SURFACE_ORIENTATION_QUANTITY in quantities:
+        print(
+            "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
+            "the overlap of bodies without it",
+            file=err,
+        )
+    elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
             "spacing with --spacing-mm (the thinnest wall does not change this)",

@@ -649,8 +649,8 @@ status bar and in the project list.
   the length unit); the surface is not watertight; some triangles faced the other way than their
   neighbors and were turned; neighboring triangles have opposite orientation and could not be
   repaired, so the voxel grid is empty where bodies overlap; the surface, or one of its separate
-  bodies, is closed but its normals point inwards; separate bodies overlap; the file declares its own unit and the chosen one was
-  ignored; the file declares no unit or inconsistent units, so an assumption was made; the
+  bodies, is closed but its normals point inwards; separate bodies overlap; the file declares its
+  own unit and the chosen one was ignored; the file declares no unit or inconsistent units, so an assumption was made; the
   file has bodies that are hidden in CAD, which were read as part of the casting; the file has a
   part with two shape representations in the same place, which were both read. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)

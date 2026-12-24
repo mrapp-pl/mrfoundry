@@ -21,12 +21,17 @@ finely divided fillet that faces the wrong way can be most of the triangles. A s
 is always the minority, as no triangle of a closed shell has more area than all the others
 together. What this decides depends on where the shell lies:
 
-* A shell **outside all others** is a body either way, so its direction does not change the
-  metal. Any majority will do. When the two areas differ by no more than rounding can explain, it
-  is a tie and there is no repair: the choice would depend on the rounding of the file.
-* A shell **inside another one**, or partly inside, is a cavity or a body, and only its direction
-  tells. At least :data:`INNER_SHELL_MAJORITY` of its area must agree. The warning then names the
-  shell and what it was taken for.
+* A shell **apart from all others** (it may touch them) is a body either way, so its direction
+  does not change the metal. Any majority will do. When the two areas differ by no more than
+  rounding can explain, it is a tie and there is no repair: the choice would depend on the
+  rounding of the file.
+* A shell that **lies in, contains or crosses another one**: directions tell cavities from bodies,
+  that of an outer shell for the shells inside it as much as their own. At least
+  :data:`RELATED_SHELL_MAJORITY` of its area must agree. The warning then names the shell, what
+  it was taken for and what the shells inside it were taken for.
+* A shell apart from all others can still decide whether the model counts as **inverted as a
+  whole** (:mod:`mrfoundry.geometry.shells`), and with that whether a shell elsewhere is a cavity.
+  Where it does, it is treated like the shells of the second case.
 
 Only shells with triangles of both directions are looked at. A shell that is wrong as a whole is
 consistent and stays as it is: an inverted body, or a cavity whose normals point the wrong way.
@@ -48,7 +53,7 @@ when any shell cannot be oriented or has no sufficient majority.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 import numpy as np
@@ -66,30 +71,83 @@ from mrfoundry.geometry.shells import (
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode, SurfaceMesh
 
-__all__ = ["INNER_SHELL_MAJORITY", "OrientedSurface", "TurnedInnerShell", "orient_triangles"]
+__all__ = ["RELATED_SHELL_MAJORITY", "OrientedSurface", "RepairedShell", "orient_triangles"]
 
-INNER_SHELL_MAJORITY: Final = 2.0 / 3.0
-"""Smallest share of the area of a shell inside another one that must face one way for a repair.
+RELATED_SHELL_MAJORITY: Final = 2.0 / 3.0
+"""Smallest share of the area of a shell that must face one way for a repair, when the shell lies
+in, contains or crosses another one.
 
 A numerical parameter: a careful choice, not a measurement and not a physical constant. Below it
 the direction, which decides between cavity and metal, is not taken from the file."""
 
+_SHELLS_NAMED: Final = 3
+"""Number of repaired shells the warning describes; it gives the number of the others."""
+
 
 @dataclass(frozen=True)
-class TurnedInnerShell:
-    """A shell inside another one, or partly inside, some triangles of which were turned.
+class RepairedShell:
+    """A repaired shell whose direction decides between cavity and metal.
 
     Attributes:
         role: What the shell was taken for: a body, or the wall of a cavity (void).
         triangles_turned: Number of its triangles that were turned.
+        agreeing_area_fraction: Share of its area that has the chosen direction in the file.
         center_m: Center of its bounding box.
         extent_m: Edge lengths of its bounding box.
+        inside_another: Whether it lies completely inside another shell.
+        crosses_another: Whether it lies partly inside another shell.
+        bodies_inside: Number of shells completely inside it that were taken for bodies.
+        cavities_inside: Number of shells completely inside it that were taken for cavities.
     """
 
     role: ShellRole
     triangles_turned: int
+    agreeing_area_fraction: float
     center_m: tuple[float, float, float]
     extent_m: tuple[float, float, float]
+    inside_another: bool
+    crosses_another: bool
+    bodies_inside: int
+    cavities_inside: int
+
+    def description(self) -> str:
+        """The shell, what it was taken for and what to check."""
+        center = ", ".join(f"{x:.4g}" for x in self.center_m)
+        extent = " x ".join(f"{x:.4g}" for x in self.extent_m)
+        void = self.role is ShellRole.VOID
+        taken, other = ("a cavity", "a body") if void else ("a body", "a cavity")
+        found = []
+        if self.inside_another:
+            found.append(
+                f"lies inside another one and was taken for {taken} (check that it is not {other})"
+            )
+        if self.crosses_another:
+            found.append(
+                "crosses another one and was taken for a cavity (check that it is not a body)"
+                if void
+                else "overlaps another one, as a riser sunk into a casting does, and was taken for "
+                "metal like it"
+            )
+        if self.bodies_inside or self.cavities_inside:
+            counts = [
+                f"{count} {one if count == 1 else many}"
+                for count, one, many in (
+                    (self.cavities_inside, "cavity", "cavities"),
+                    (self.bodies_inside, "body", "bodies"),
+                )
+                if count
+            ]
+            found.append(
+                f"contains other shells, which were taken for {' and '.join(counts)} (check that "
+                "no cavity was taken for a body and no body for a cavity)"
+            )
+        if not found:
+            found.append(
+                "lies apart from the others, but its direction decides whether the normals of the "
+                "whole model count as inverted (check that the cavities of the other shells are "
+                "empty)"
+            )
+        return f"the shell of {extent} m around ({center}) m {', and '.join(found)}"
 
 
 @dataclass(frozen=True, eq=False)
@@ -99,33 +157,31 @@ class OrientedSurface:
     Attributes:
         mesh: The surface; the object that was given when no triangle was turned.
         triangles_turned: Number of triangles turned.
-        inner_shells: The repaired shells that lie inside another one.
+        shells_to_check: The repaired shells whose direction decides between cavity and metal,
+            the one with the smallest majority first.
     """
 
     mesh: SurfaceMesh
     triangles_turned: int = 0
-    inner_shells: tuple[TurnedInnerShell, ...] = ()
+    shells_to_check: tuple[RepairedShell, ...] = ()
 
     def warnings(self) -> list[ImportWarning]:
         """The warning that triangles were turned; none when there are none."""
         if self.triangles_turned == 0:
             return []
-        message = (
+        parts = [
             f"{self.triangles_turned} of the {len(self.mesh.faces)} triangles of the surface "
             f"{'was' if self.triangles_turned == 1 else 'were'} turned to match the neighboring "
             "triangles; each closed shell now faces the way most of its area does in the file"
-        )
-        for shell in self.inner_shells:
-            taken, other = (
-                ("a cavity", "a body") if shell.role is ShellRole.VOID else ("a body", "a cavity")
+        ]
+        parts += [shell.description() for shell in self.shells_to_check[:_SHELLS_NAMED]]
+        others = len(self.shells_to_check) - _SHELLS_NAMED
+        if others > 0:
+            parts.append(
+                f"the same kind of check is needed for {others} more repaired "
+                f"{'shell' if others == 1 else 'shells'}: look at the model in CAD"
             )
-            center = ", ".join(f"{x:.4g}" for x in shell.center_m)
-            extent = " x ".join(f"{x:.4g}" for x in shell.extent_m)
-            message += (
-                f"; the shell of {extent} m around ({center}) m, inside another one or partly "
-                f"inside, was taken for {taken}: check that it is not {other}"
-            )
-        return [ImportWarning(ImportWarningCode.TRIANGLES_TURNED, message)]
+        return [ImportWarning(ImportWarningCode.TRIANGLES_TURNED, "; ".join(parts))]
 
 
 def orient_triangles(mesh: SurfaceMesh) -> OrientedSurface:
@@ -176,16 +232,21 @@ def orient_triangles(mesh: SurfaceMesh) -> OrientedSurface:
     rounding = 0.5 * math.sqrt(3.0) * corner_m * np.bincount(shell, weights=perimeter)
     if np.any(mixed & (np.abs(difference) <= rounding)):
         return unchanged
-    turned ^= np.where(mixed, difference > 0.0, number_turned > 0)[shell]
+    turned ^= (difference > 0.0)[shell]
     repaired = replace(mesh, faces=np.where(turned[:, None], faces[:, ::-1], faces))
-    inner: list[int] = []
-    for k in np.flatnonzero(mixed).tolist():
-        if _reaches_into_another(repaired, shell, k):
-            if max(wrong[k], total[k] - wrong[k]) < INNER_SHELL_MAJORITY * total[k]:
-                return unchanged
-            inner.append(k)
+    agreeing = np.maximum(wrong, total - wrong) / total
+    relations = _Relations(repaired, shell)
+    rows = np.flatnonzero(mixed).tolist()
+    related = {k: relation for k in rows if (relation := relations.of(k)) is not None}
+    apart = [k for k in rows if k not in related]
+    if _decide_the_roles(repaired, shell, apart):
+        related |= {k: _Relation() for k in apart}
+    if any(agreeing[k] < RELATED_SHELL_MAJORITY for k in related):
+        return unchanged
     return OrientedSurface(
-        repaired, int(np.count_nonzero(turned)), _described(repaired, shell, turned, inner)
+        repaired,
+        int(np.count_nonzero(turned)),
+        _described(repaired, relations, related, turned, agreeing),
     )
 
 
@@ -220,63 +281,126 @@ def _consistent_shells(
     return shell.ravel().astype(np.int64), as_is > reverse
 
 
-def _reaches_into_another(mesh: SurfaceMesh, shell: NDArray[np.int64], k: int) -> bool:
-    """Whether shell ``k`` lies inside another shell or partly inside.
+@dataclass
+class _Relation:
+    """Where a shell lies in relation to the others."""
 
-    Partly inside when a test point of :mod:`.shells` lies in another shell, or when the two
-    surfaces cross. Shells that only touch do neither.
+    inside: bool = False
+    crosses: bool = False
+    contains: list[int] = field(default_factory=list)
+
+
+class _Relations:
+    """The tests of :mod:`.shells` between pairs of shells, with what they share kept."""
+
+    def __init__(self, mesh: SurfaceMesh, shell: NDArray[np.int64]) -> None:
+        self.mesh = mesh
+        self.corners = mesh.triangles_m
+        self.diagonal_m = mesh.diagonal_m
+        order = np.argsort(shell, kind="stable")
+        starts = np.flatnonzero(np.diff(shell[order], prepend=-1))
+        self.members = np.split(order, starts[1:])
+        self.low = np.minimum.reduceat(self.corners.min(axis=1)[order], starts)
+        self.high = np.maximum.reduceat(self.corners.max(axis=1)[order], starts)
+        self.known: dict[int, tuple[_ShellGeometry, NDArray[np.float64]]] = {}
+
+    def shell(self, k: int) -> tuple[_ShellGeometry, NDArray[np.float64]]:
+        """Shell ``k`` and its test points."""
+        if k not in self.known:
+            rows = self.members[k]
+            corners = self.corners[rows]
+            volume = float(np.linalg.det(corners - corners[0, 0]).sum()) / 6.0
+            self.known[k] = (
+                _ShellGeometry(self.mesh.vertices_m, self.mesh.faces[rows], corners, volume),
+                _test_points(corners, volume, self.diagonal_m),
+            )
+        return self.known[k]
+
+    def of(self, k: int) -> _Relation | None:
+        """How shell ``k`` lies to the others, or ``None`` when it is apart from all of them.
+
+        Shells that only touch are apart.
+        """
+        tolerance = _PIERCE_TOLERANCE_FRACTION * self.diagonal_m
+        offset = _INSIDE_OFFSET_FRACTION * self.diagonal_m
+        near = np.all(
+            (self.low <= self.high[k] + tolerance) & (self.low[k] <= self.high + tolerance), axis=1
+        )
+        near[k] = False
+        found = _Relation()
+        for j in np.flatnonzero(near).tolist():
+            own, points = self.shell(k)
+            other, other_points = self.shell(j)
+            within = _enclosures(points, other, self.diagonal_m) != 0
+            around = _enclosures(other_points, own, self.diagonal_m) != 0
+            if (
+                (within.any() and not within.all())
+                or (around.any() and not around.all())
+                or _surfaces_cross(own, other, tolerance, offset)
+                or _surfaces_cross(other, own, tolerance, offset)
+            ):
+                found.crosses = True
+            elif within.any():
+                found.inside = True
+            elif around.any():
+                found.contains.append(j)
+        return found if found.crosses or found.inside or found.contains else None
+
+
+def _decide_the_roles(mesh: SurfaceMesh, shell: NDArray[np.int64], apart: list[int]) -> bool:
+    """Whether the direction of the shells ``apart`` changes the role of any shell.
+
+    They have nothing to do with the others, but one of them that faces outwards tells that the
+    model is not inverted as a whole.
     """
-    diagonal = mesh.diagonal_m
-    tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
-    offset = _INSIDE_OFFSET_FRACTION * diagonal
-    corners = mesh.triangles_m
-    low = np.full((int(shell.max()) + 1, 3), np.inf)
-    high = -low
-    np.minimum.at(low, shell, corners.min(axis=1))
-    np.maximum.at(high, shell, corners.max(axis=1))
-    near = np.all((low <= high[k] + tolerance) & (low[k] <= high + tolerance), axis=1)
-    near[k] = False
-    if not near.any():
+    if not apart:
         return False
-
-    def geometry(j: int) -> _ShellGeometry:
-        rows = np.flatnonzero(shell == j)
-        volume = float(np.linalg.det(corners[rows] - corners[rows[0], 0]).sum()) / 6.0
-        return _ShellGeometry(mesh.vertices_m, mesh.faces[rows], corners[rows], volume)
-
-    own = geometry(k)
-    points = _test_points(own.triangles, own.orientation, diagonal)
-    for j in np.flatnonzero(near).tolist():
-        other = geometry(j)
-        if (
-            np.any(_enclosures(points, other, diagonal) != 0)
-            or _surfaces_cross(own, other, tolerance, offset)
-            or _surfaces_cross(other, own, tolerance, offset)
-        ):
-            return True
-    return False
+    own = np.isin(shell, apart)
+    roles = []
+    volumes = np.linalg.det(mesh.triangles_m - mesh.bounds_m.mean(axis=0)) / 6.0
+    signs = np.sign(np.bincount(shell, weights=volumes))
+    others = np.delete(signs, apart)
+    if not (np.any(others > 0.0) and np.any(others < 0.0)):
+        return False  # no cavity among the others, whichever way they are read
+    for sign in (1.0, -1.0):
+        turn = own & (signs[shell] != sign)
+        faces = np.where(turn[:, None], mesh.faces[:, ::-1], mesh.faces)
+        roles.append([s.role for s in find_shells(replace(mesh, faces=faces)).shells])
+    return roles[0] != roles[1]
 
 
 def _described(
-    mesh: SurfaceMesh, shell: NDArray[np.int64], turned: NDArray[np.bool_], inner: list[int]
-) -> tuple[TurnedInnerShell, ...]:
-    """The shells ``inner`` with the roles they have in the repaired mesh."""
-    if not inner:
+    mesh: SurfaceMesh,
+    relations: _Relations,
+    related: dict[int, _Relation],
+    turned: NDArray[np.bool_],
+    agreeing: NDArray[np.float64],
+) -> tuple[RepairedShell, ...]:
+    """The shells ``related`` with the roles the shells have in the repaired mesh."""
+    if not related:
         return ()
     structure = find_shells(mesh)
+
+    def role(k: int) -> ShellRole:
+        return structure.shells[int(structure.face_shell[relations.members[k][0]])].role
+
     found = []
-    for k in inner:
-        rows = np.flatnonzero(shell == k)
-        corners = mesh.vertices_m[mesh.faces[rows]].reshape(-1, 3)
-        low, high = corners.min(axis=0), corners.max(axis=0)
+    for k, relation in sorted(related.items(), key=lambda item: float(agreeing[item[0]])):
+        inside = [role(j) for j in relation.contains]
+        low, high = relations.low[k], relations.high[k]
         cx, cy, cz = (0.5 * (low + high)).tolist()
         dx, dy, dz = (high - low).tolist()
         found.append(
-            TurnedInnerShell(
-                role=structure.shells[structure.face_shell[rows[0]]].role,
-                triangles_turned=int(np.count_nonzero(turned[rows])),
+            RepairedShell(
+                role=role(k),
+                triangles_turned=int(np.count_nonzero(turned[relations.members[k]])),
+                agreeing_area_fraction=float(agreeing[k]),
                 center_m=(cx, cy, cz),
                 extent_m=(dx, dy, dz),
+                inside_another=relation.inside,
+                crosses_another=relation.crosses,
+                bodies_inside=inside.count(ShellRole.BODY),
+                cavities_inside=inside.count(ShellRole.VOID),
             )
         )
     return tuple(found)

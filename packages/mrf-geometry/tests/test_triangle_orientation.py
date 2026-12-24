@@ -14,7 +14,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader, SurfaceMeshReadResult
 from mrfoundry.geometry.shells import ShellRole, find_shells
-from mrfoundry.geometry.triangle_orientation import INNER_SHELL_MAJORITY, orient_triangles
+from mrfoundry.geometry.triangle_orientation import RELATED_SHELL_MAJORITY, orient_triangles
 
 Part = trimesh.Trimesh
 
@@ -132,29 +132,33 @@ def _klein_bottle() -> SurfaceMesh:
     return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
 
 
-def _cube_with_an_uneven_split(excess: float) -> SurfaceMesh:
-    """A box of 0.1 x 0.1 x 0.1 (1 + excess) m whose faces z = 0, z = top and x = 0 are turned.
+def _cube_with_an_uneven_split(excess: float, corner_m: float) -> SurfaceMesh:
+    """A box of 0.1 x 0.1 x 0.1 (1 + excess) m whose faces z = low, z = top and x = low are turned.
 
-    The area turned is ``2 (0.1 m)^2 excess`` smaller than the rest."""
-    box = _box([0.0, 0.0, 0.0], [0.1, 0.1, 0.1 * (1.0 + excess)])
+    The area turned is ``2 (0.1 m)^2 excess`` smaller than the rest. ``corner_m`` is the lower
+    corner of the box in x and y."""
+    box = _box([corner_m, corner_m, 0.0], [corner_m + 0.1, corner_m + 0.1, 0.1 * (1.0 + excess)])
     normals = np.asarray(box.face_normals)
     mesh = _joined(box)
     return _flipped(mesh, np.flatnonzero((normals[:, 2] != 0.0) | (normals[:, 0] < 0.0)))
 
 
-def test_only_a_split_within_the_rounding_of_the_file_is_a_tie() -> None:
-    # The bound of the module docstring: half a float32 ulp of 0.1 m, and the perimeters of
-    # twelve right triangles with legs of 0.1 m.
-    corner_m = 0.5 * float(np.finfo(np.float32).eps) * 0.1
-    bound_m2 = 0.5 * 3**0.5 * corner_m * 12 * 0.1 * (2 + 2**0.5)
+@pytest.mark.parametrize(("corner_m", "largest_m"), [(0.0, 0.1), (-0.5, 0.5), (0.4, 0.5)])
+def test_only_a_split_within_the_rounding_of_the_file_is_a_tie(
+    corner_m: float, largest_m: float
+) -> None:
+    # The bound of the module docstring: half a float32 ulp of the largest coordinate, and the
+    # perimeters of twelve right triangles with legs of 0.1 m.
+    rounding_m = 0.5 * float(np.finfo(np.float32).eps) * largest_m
+    bound_m2 = 0.5 * 3**0.5 * rounding_m * 12 * 0.1 * (2 + 2**0.5)
     excess = bound_m2 / (2 * 0.1**2)
-    for inside_bound in (0.0, 0.5 * excess, -0.5 * excess):
-        tie = _cube_with_an_uneven_split(inside_bound)
+    for inside_bound in (0.0, 0.9 * excess, -0.9 * excess):
+        tie = _cube_with_an_uneven_split(inside_bound, corner_m)
         assert orient_triangles(tie).mesh is tie
-    for outside_bound, volume_sign in ((2.0 * excess, 1.0), (-2.0 * excess, -1.0)):
-        result = orient_triangles(_cube_with_an_uneven_split(outside_bound))
+    for outside_bound, volume_sign in ((1.1 * excess, 1.0), (-1.1 * excess, -1.0)):
+        result = orient_triangles(_cube_with_an_uneven_split(outside_bound, corner_m))
         assert result.triangles_turned == 6
-        assert result.inner_shells == ()
+        assert result.shells_to_check == ()
         assert result.mesh.volume_m3 == pytest.approx(volume_sign * 1e-3, rel=1e-3)
 
 
@@ -190,39 +194,155 @@ def test_a_shell_inside_another_one_is_named_with_its_role(
 ) -> None:
     result = orient_triangles(_with_turned_void_faces(sides))
     assert result.triangles_turned == 2 * min(sides, 6 - sides)
-    (shell,) = result.inner_shells
+    (shell,) = result.shells_to_check
     assert shell.role is taken_for
     assert shell.triangles_turned == result.triangles_turned
+    assert shell.agreeing_area_fraction == pytest.approx(max(sides, 6 - sides) / 6)
     assert shell.center_m == pytest.approx((0.06, 0.04, 0.02))
     assert shell.extent_m == pytest.approx((0.02, 0.02, 0.02))
+    assert (shell.inside_another, shell.crosses_another) == (True, False)
     (warning,) = result.warnings()
     taken, other = ("a cavity", "a body") if sides < 3 else ("a body", "a cavity")
     assert (
-        "the shell of 0.02 x 0.02 x 0.02 m around (0.06, 0.04, 0.02) m, inside another one or "
-        f"partly inside, was taken for {taken}: check that it is not {other}"
+        "the shell of 0.02 x 0.02 x 0.02 m around (0.06, 0.04, 0.02) m lies inside another one "
+        f"and was taken for {taken} (check that it is not {other})"
     ) in warning.message
 
 
-def test_an_inner_shell_needs_two_thirds_of_its_area_and_an_outer_one_does_not() -> None:
-    # Seven of twelve triangles of equal area: 58 %.
-    cube = _box([0.05, 0.03, 0.01], [0.07, 0.05, 0.03])
-    assert INNER_SHELL_MAJORITY > 7 / 12
-    alone = _flipped(_joined(cube), np.arange(5))
-    assert orient_triangles(alone).triangles_turned == 5
-    inside = _flipped(_joined(BLOCK, _inward(cube)), np.arange(12, 17))
-    assert orient_triangles(inside).mesh is inside
+def _subdivided(part: Part) -> Part:
+    return part.subdivide().subdivide()
 
 
-def test_a_shell_that_is_only_partly_inside_counts_as_inside() -> None:
+CUBE = _subdivided(_box([0.0, 0.0, 0.0], [0.12, 0.12, 0.12]))
+CAVITY = _subdivided(_inward(_box([0.02, 0.02, 0.02], [0.1, 0.1, 0.1])))
+CORE = _subdivided(_box([0.04, 0.04, 0.04], [0.08, 0.08, 0.08]))
+BESIDE = _subdivided(_box([0.2, 0.0, 0.0], [0.26, 0.06, 0.06]))
+HOLLOW = _joined(CUBE, CAVITY)
+COUNT = len(CUBE.faces)  # of equal area
+
+
+@pytest.mark.parametrize("first", [0, COUNT], ids=["outer", "inner"])
+def test_a_shell_needs_two_thirds_of_its_area_when_it_contains_or_lies_in_another(
+    first: int,
+) -> None:
+    assert COUNT == 192
+    assert RELATED_SHELL_MAJORITY == 2 / 3
+    # 65.6 % agree: too few. 66.7 %: enough.
+    few = _flipped(HOLLOW, np.arange(first, first + 66))
+    assert orient_triangles(few).mesh is few
+    enough = orient_triangles(_flipped(HOLLOW, np.arange(first, first + 63)))
+    np.testing.assert_array_equal(_cyclic(enough.mesh.faces), _cyclic(HOLLOW.faces))
+    assert len(enough.shells_to_check) == 1
+    # Without another shell inside or around it any majority will do.
+    beside = orient_triangles(_flipped(_joined(CUBE, BESIDE), np.arange(first, first + 95)))
+    assert beside.triangles_turned == 95
+    assert beside.shells_to_check == ()
+
+
+def test_an_outer_shell_is_named_with_what_the_shells_inside_it_were_taken_for() -> None:
+    mesh = _joined(CUBE, CAVITY, CORE)
+    (shell,) = orient_triangles(_flipped(mesh, np.arange(50))).shells_to_check
+    assert shell.role is ShellRole.BODY
+    assert (shell.cavities_inside, shell.bodies_inside) == (1, 1)
+    # Most of the outer shell turned: its cavity becomes a body, and the warning says so.
+    result = orient_triangles(_flipped(HOLLOW, np.arange(150)))
+    assert result.triangles_turned == COUNT - 150
+    (shell,) = result.shells_to_check
+    assert (shell.cavities_inside, shell.bodies_inside) == (0, 1)
+    (warning,) = result.warnings()
+    assert (
+        "the shell of 0.12 x 0.12 x 0.12 m around (0.06, 0.06, 0.06) m contains other shells, "
+        "which were taken for 1 body (check that no cavity was taken for a body"
+    ) in warning.message
+
+
+def test_a_shell_apart_that_decides_whether_the_model_is_inverted_needs_two_thirds() -> None:
+    # All normals inverted. The shell beside, turned outwards, would make a body of the cavity.
+    mesh = _joined(_inward(CUBE), _inward(CAVITY), _inward(BESIDE))
+    few = _flipped(mesh, 2 * COUNT + np.arange(COUNT // 2 + 5))
+    assert orient_triangles(few).mesh is few
+    result = orient_triangles(_flipped(mesh, 2 * COUNT + np.arange(150)))
+    (shell,) = result.shells_to_check
+    assert not shell.inside_another
+    assert not shell.crosses_another
+    (warning,) = result.warnings()
+    assert "its direction decides whether the normals of the whole model count" in warning.message
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (CUBE, CAVITY),
+        (CUBE, CAVITY, CORE),
+        (CUBE, _inward(CAVITY)),
+        (CUBE, CAVITY, BESIDE),
+        (_inward(CUBE), _inward(CAVITY), _inward(BESIDE)),
+        (_subdivided(BLOCK), _subdivided(SUNK_RISER)),
+        (_subdivided(BLOCK), _subdivided(STANDING)),
+    ],
+    ids=["cavity", "core", "body-inside", "beside", "inverted", "sunk-riser", "standing-riser"],
+)
+def test_no_role_changes_without_a_warning_that_names_the_shell(parts: tuple[Part, ...]) -> None:
+    clean = _joined(*parts)
+    reference = find_shells(clean)
+    roles = [shell.role for shell in reference.shells]
+    rng = np.random.default_rng(2520)
+    for _ in range(60):
+        share = rng.uniform(0.0, 0.9, len(parts)) * (rng.random(len(parts)) < 0.6)
+        chosen = np.flatnonzero(rng.random(len(clean.faces)) < share[reference.face_shell])
+        result = orient_triangles(_flipped(clean, chosen))
+        structure = find_shells(result.mesh)
+        if not structure.oriented or [shell.role for shell in structure.shells] == roles:
+            continue
+        (warning,) = result.warnings()
+        reversed_shells = []
+        for shell, before in zip(structure.shells, reference.shells, strict=True):
+            if shell.volume_m3 * before.volume_m3 < 0.0:
+                corners = clean.triangles_m[before.face_indices].reshape(-1, 3)
+                reversed_shells.append(0.5 * (corners.min(axis=0) + corners.max(axis=0)))
+        assert reversed_shells
+        for x, y, z in reversed_shells:
+            if x > 0.2 and len(reversed_shells) > 1:
+                continue  # the shell apart: the other one explains the change of a role
+            assert f"around ({x:.4g}, {y:.4g}, {z:.4g}) m" in warning.message
+
+
+def test_a_shell_that_crosses_another_one_is_named() -> None:
     # Two crossing bars: no triangle center of the one lies in the other.
     bar = _box([-0.1, -0.01, -0.01], [0.1, 0.01, 0.01])
     across = _box([-0.009, -0.1, -0.009], [0.009, 0.1, 0.009])
     result = orient_triangles(_flipped(_joined(bar, across), [0]))
-    (shell,) = result.inner_shells
+    (shell,) = result.shells_to_check
     assert shell.role is ShellRole.BODY
+    assert (shell.inside_another, shell.crosses_another) == (False, True)
+    (warning,) = result.warnings()
+    assert "overlaps another one, as a riser sunk into a casting does" in warning.message
+    assert "cavity" not in warning.message
     touching = orient_triangles(_flipped(CLEAN["touching-bodies"], [0, 15]))
     assert touching.triangles_turned == 2
-    assert touching.inner_shells == ()
+    assert touching.shells_to_check == ()
+
+
+@pytest.mark.parametrize("flipped", [0, 12], ids=["plate", "needle"])
+def test_a_crossing_is_found_from_both_shells(flipped: int) -> None:
+    # Only the edges of the needle pass through the other surface, and no triangle center of
+    # the one lies in the other.
+    plate = _box([-0.05, -0.05, -0.002], [0.05, 0.05, 0.002])
+    needle = _box([0.029, -0.011, -0.1], [0.031, -0.009, 0.1])
+    (shell,) = orient_triangles(_flipped(_joined(plate, needle), [flipped])).shells_to_check
+    assert shell.crosses_another
+
+
+def test_the_warning_names_a_few_shells_and_counts_the_others() -> None:
+    cavities = [
+        _inward(_box([x, 0.02, 0.01], [x + 0.005, 0.03, 0.02])) for x in np.arange(1, 11) / 100
+    ]
+    mesh = _joined(BLOCK, *cavities)
+    result = orient_triangles(_flipped(mesh, 12 * np.arange(1, 11)))
+    assert len(result.shells_to_check) == 10
+    (warning,) = result.warnings()
+    assert warning.message.count("lies inside another one") == 3
+    assert "check is needed for 7 more repaired shells" in warning.message
 
 
 def test_a_surface_without_an_inside_is_left_alone() -> None:

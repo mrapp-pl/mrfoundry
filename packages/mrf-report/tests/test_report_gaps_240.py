@@ -85,6 +85,16 @@ def test_import_warnings_are_shown_in_a_block_and_counted(tmp_path: Path) -> Non
     assert "Import warnings</th><td>" + _count(2) in report
 
 
+def test_the_number_of_triangles_turned_at_import_is_shown(tmp_path: Path) -> None:
+    parameters: dict[str, str | int | float | bool | None] = {
+        "warnings": "triangles_turned,unit_unknown",
+        "reader_triangles_turned": 17,
+    }
+    report = _report(tmp_path, [], import_parameters=parameters)
+    assert "metal for a cavity. Triangles turned: 17.</li>" in report
+    assert report.count("Triangles turned: ") == 1
+
+
 def test_no_import_warnings_leaves_the_report_without_the_block(tmp_path: Path) -> None:
     cases: list[dict[str, str | int | float | bool | None] | None] = [
         None,

@@ -251,9 +251,10 @@ column):
   the modulus; the file is not changed. The tooltip of the warnings and the command line give the
   number of triangles. In a closed part of the surface, neighbors fix each other's orientation, but
   not which side is the outside: the import takes the side that most of the area has in the file.
-  For a part inside a body, this side decides between cavity and metal. Then at least two thirds of
-  the area must agree, and the tooltip and the command line give the size and the position of the
-  part and say what it was taken for: check it in CAD. The import does not turn a whole body or the
+  For a part that contains, lies in or crosses another one, this side decides between cavity and
+  metal. Then at least two thirds of its area must agree, and the tooltip and the command line give
+  the size and the position of up to three such parts and say what they, and the parts inside them,
+  were taken for: check them in CAD. The import does not turn a whole body or the
   wall of a cavity whose normals all point the wrong way. An older version left the overlap of two
   bodies empty in such a model, so analyze such a project again.
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,

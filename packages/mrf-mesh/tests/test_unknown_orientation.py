@@ -12,6 +12,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.voxel_grid import GENERATOR_VERSION
 
 
 def _overlapping_blocks(turned: int) -> SurfaceMesh:
@@ -87,3 +88,8 @@ def test_the_automatic_spacing_does_not_depend_on_the_orientation_of_one_body(tu
     assert found.grid.spacing_m == clean.grid.spacing_m
     assert found.thinnest_wall_m == clean.thinnest_wall_m
     np.testing.assert_array_equal(found.grid.mask, clean.grid.mask)
+
+
+def test_the_generator_version_tells_these_grids_from_older_ones() -> None:
+    # Version 16 took the signed volume as the reference, so the automatic spacing differs.
+    assert int(GENERATOR_VERSION) >= 17

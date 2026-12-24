@@ -265,7 +265,12 @@ class ModelPanel(QDockWidget):
 
     def warning_message(self, warning: ImportWarning) -> str:
         """Return a translated message for an import warning."""
-        return self.message_for_code(warning.code.value) or warning.message
+        message = self.message_for_code(warning.code.value) or warning.message
+        if warning.code is ImportWarningCode.TRIANGLES_TURNED and self._result is not None:
+            count = self._result.provenance.parameters.get("reader_triangles_turned")
+            if count is not None:
+                message += " " + self.tr("Triangles turned: {count}.").format(count=count)
+        return message
 
     def message_for_code(self, code: str) -> str | None:
         """Return the translated message of an import warning code, or ``None`` if unknown.
@@ -293,8 +298,8 @@ class ModelPanel(QDockWidget):
             ImportWarningCode.TRIANGLES_TURNED: self.tr(
                 "Some triangles of the surface faced the other way than their neighbors and were "
                 "turned at import. Each closed part of the surface now faces the way most of its "
-                "area does in the file. If a repaired part lies inside a body, check that a cavity "
-                "was not taken for metal, or metal for a cavity."
+                "area does in the file. If a repaired part contains, lies in or crosses another "
+                "one, check that a cavity was not taken for metal, or metal for a cavity."
             ),
             ImportWarningCode.INVERTED: self.tr(
                 "The surface, or one of the separate bodies of the model, is closed but its "

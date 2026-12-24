@@ -258,6 +258,21 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     assert "cm³" not in text
 
 
+def test_model_panel_gives_the_number_of_triangles_turned_at_import(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.faces[:2] = block.faces[:2, ::-1]
+    path = tmp_path / "turned.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    assert "Triangles turned: 2." in window.model_panel.warnings_text()
+    assert "Volume: not available" not in window.model_panel.info_text()
+
+
 def test_model_panel_withholds_the_volume_of_a_model_with_an_inverted_body(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

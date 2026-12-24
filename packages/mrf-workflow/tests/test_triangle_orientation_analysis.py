@@ -8,10 +8,11 @@ import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.modulus import MODULUS_REFERENCE_VOLUME_QUANTITY
-from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.workflow.distance_analysis import CastingModelAnalysis, analyze_casting_model
+from mrfoundry.workflow.hot_spots import analyze_hot_spots
 
 SPACING_M = 2e-3
 
@@ -73,6 +74,37 @@ def test_a_block_with_half_of_its_triangles_turned_is_analyzed(
     assert SURFACE_ORIENTATION_QUANTITY in quantities
     assert MODULUS_REFERENCE_VOLUME_QUANTITY in quantities
     assert VOLUME_DEVIATION_QUANTITY not in quantities
+    # The zones name the same reason, not an open or inverted surface.
+    if spacing_m is not None:
+        for zone in analyze_hot_spots(casting, mesh).zones:
+            (reason,) = (w for w in zone.warnings if "cannot be checked" in w.message)
+            assert "the triangles of the surface mesh are not consistently oriented" in (
+                reason.message
+            )
+
+
+@pytest.mark.parametrize("inner", ["cavity", "core", "body"])
+def test_a_weak_majority_of_a_hollow_casting_is_not_repaired(tmp_path: Path, inner: str) -> None:
+    # 55 % of the outer triangles face the wrong way: its direction would decide
+    # whether the cavity is filled.
+    def cube(low: float, high: float) -> trimesh.Trimesh:
+        box: trimesh.Trimesh = trimesh.creation.box(bounds=[[low] * 3, [high] * 3])
+        return box.subdivide().subdivide()
+
+    parts = [cube(0.0, 120.0), cube(20.0, 100.0)]
+    if inner != "body":
+        parts[1].faces = parts[1].faces[:, ::-1]
+    if inner == "core":
+        parts.append(cube(40.0, 80.0))
+    vertices = np.vstack([part.vertices for part in parts])
+    faces = np.vstack([part.faces + k * len(parts[0].vertices) for k, part in enumerate(parts)])
+    rows = np.random.default_rng(0).choice(192, 106, replace=False)
+    faces[rows] = faces[rows][:, ::-1]
+    path = tmp_path / "hollow.stl"
+    trimesh.Trimesh(vertices, faces, process=False).export(path)
+    read = StlReader().read(path, "mm")
+    assert read.parameters["triangles_turned"] == 0
+    assert [w.code for w in read.warnings] == [ImportWarningCode.INCONSISTENT_WINDING]
 
 
 SPHERE = trimesh.creation.icosphere(subdivisions=3, radius=30.0)

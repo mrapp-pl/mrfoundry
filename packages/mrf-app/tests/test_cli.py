@@ -350,6 +350,27 @@ def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_pat
     assert "hint: give the thinnest wall with --thinnest-wall-mm" in analyzed.stderr
 
 
+def test_analyze_hints_at_the_repair_of_an_unknown_orientation(tmp_path: Path) -> None:
+    # Issue #2520: half of the casting block faces the wrong way, so the overlap is empty.
+    block = trimesh.creation.box(bounds=[[0, 0, 0], [120, 80, 40]])
+    riser = trimesh.creation.box(bounds=[[30, 10, 0], [90, 70, 120]])
+    vertices = np.vstack([block.vertices, riser.vertices])
+    faces = np.vstack([block.faces, riser.faces + len(block.vertices)])
+    faces[:6] = faces[:6, ::-1]
+    model = tmp_path / "block.stl"
+    trimesh.Trimesh(vertices, faces, process=False).export(model, file_type="stl")
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "4", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "warning: the voxel volume was not checked against the model" in analyzed.stderr
+    (hint,) = [line for line in analyzed.stderr.splitlines() if line.startswith("hint:")]
+    assert "repair the orientation of the triangles in CAD first" in hint
+    assert "--spacing-mm" not in hint
+
+
 def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Path) -> None:
     # A 2 mm fin on the block falls between the voxel centers of a 10 mm grid (issue #21).
     from mrfoundry.geometry import t0

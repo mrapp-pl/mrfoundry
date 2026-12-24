@@ -355,3 +355,18 @@ def test_the_head_error_of_the_fill_profile_can_have_either_sign() -> None:
     assert polish != panel.warning_message(warning)
     assert "4,8 %" in polish
     assert "{" not in polish
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() -> None:
+    message = _panel().warning_message(_warning("surface_orientation"))
+    assert "was not checked against the model" in message
+    assert "Where bodies overlap, the voxel grid is empty, whatever its spacing" in message
+    assert "Repair the orientation in CAD" in message
+
+    unresolved = AnalysisWarning(
+        code="out_of_range", message="x", quantity="unresolved_surface_fraction", value=0.1
+    )
+    message = _panel().warning_message(unresolved)
+    assert "a finer voxel spacing does not fill the overlap of bodies" in message
