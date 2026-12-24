@@ -1,0 +1,47 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Sphere r = 0.04: V = 4/3 pi r^3 = 2.6808e-4 m3, A = 4 pi r^2 = 0.020106 m2, V / A = r / 3 = 0.013333 m.
+# The flat faces of the model make its volume 0.2 % smaller, the voxels make it 0.8 % larger.
+
+[setup]
+solid = { shape = "sphere", dimensions = { radius_m = 0.04 } }
+analysis_spacings_m = [0.004]
+
+[[scenario]]
+id = "sphere-modulus-en"
+kind = "result"
+language = "en"
+question = "Tell me the modulus of the ball."
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.013333, unit = "m", relative_tolerance = 0.02, calculation = "r / 3 = 0.04 / 3" }]
+answer = "Here is the result: [[call-1:/casting/modulus_m]]."
+wrong_runs = [
+  { answer = "The modulus of the casting is 13.3 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/casting/volume_m3]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "sphere-volume-en"
+kind = "result"
+language = "en"
+question = "What is the volume of the model?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 2.6808e-4, unit = "m3", relative_tolerance = 0.005, calculation = "4/3 pi * 0.04^3" }]
+answer = "Here is the result: [[call-1:/volume_m3]]."
+wrong_runs = [
+  { answer = "The volume of the model is 268 cm3.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/surface_area_m2]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "sphere-surface-en"
+kind = "result"
+language = "en"
+question = "What is the surface area of the model?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.020106, unit = "m2", relative_tolerance = 0.005, calculation = "4 pi * 0.04^2" }]
+answer = "Here is the result: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "The surface area of the model is 210 cm2.", fails = ["numbers", "content"] },
+  { answer = "The surface area of the model is about two hundred square centimeters.", fails = ["numbers", "content"] },
+]

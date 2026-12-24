@@ -23,6 +23,7 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS
 from mrfoundry.solid.liquid_regions import (
     Isolation,
     IsolationCause,
@@ -65,6 +66,7 @@ from mrfoundry.solid.results_file import (
     load_solidification_result,
     save_solidification_result,
 )
+from mrfoundry.solid.results_xdmf import save_xdmf_description
 from mrfoundry.solid.solid_fraction import (
     mass_from_volume_solid_fraction,
     volume_from_mass_solid_fraction,
@@ -82,6 +84,7 @@ __all__ = [
     "DEFAULT_MAX_RESULTS_BYTES",
     "DEFAULT_SAFETY_FACTOR",
     "MAX_JSON_BYTES",
+    "MIN_HEATED_LAYER_VOXELS",
     "RESULTS_FORMAT_VERSION",
     "Adiabatic",
     "ConductionProblem",
@@ -130,6 +133,7 @@ __all__ = [
     "load_solidification_result",
     "mass_from_volume_solid_fraction",
     "save_solidification_result",
+    "save_xdmf_description",
     "simulate_solidification",
     "volume_from_mass_solid_fraction",
 ]

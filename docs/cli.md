@@ -662,7 +662,8 @@ options:
                         voxels: slower, needs more memory)
   --riser-zone N        also print the feeding routes and the Heuvers check
                         for a riser at zone N, as numbered in the zone list;
-                        repeat for several risers (no default)
+                        repeat for several risers (no default); with
+                        --convergence, also compare the routes at h and h/2
 ```
 
 `--analysis N` is 1-based, as `mrf info` lists the analyses (`analysis 1:`, ...). Without it,
@@ -685,12 +686,18 @@ zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 necks: 1
-neck: zones 1-2, radius 3 mm
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
 warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
+
+Each neck line says how much smaller and how much larger than the printed radius the true one can be
+because of the voxel grid. These are limits for any shape of neck, not estimates. A radius of
+at most half a voxel diagonal can also come from two parts that do not touch; the line then says
+that the grid cannot tell whether the zones are connected here. When the distances were not
+measured to the surface, the line says `uncertainty not known` instead.
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
 and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2
@@ -705,7 +712,16 @@ counterpart on the other grid and, for every match, the offset (the distance fro
 h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
 glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
-grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
+grid`. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
+radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
+limit and the true radii that each grid allows. What is compared is the widest way between the two
+zones, through any zones; the line prints it when it is not the neck itself. Where several zones
+meet around a point, the position of the grid decides which of them touch, so a neck on one grid
+only is no disagreement while a way as wide exists on the other. `(joined on one grid only)` means
+that there is no way at all on the other grid; that counts as not converged. The limit is the
+largest change with which both grids allow the same true radius, so a change within it does not show
+that a radius is accurate. A neck without a known uncertainty is listed with `no limit known, not
+checked`; it does not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
 memory, and says the figures come from one computer only. The time part has the meaning of the
 window's text: "the whole check took about L to H s on the measurement computer for 1 million
@@ -717,6 +733,28 @@ surface (unless it warns about bodies less than one voxel diagonal apart). The c
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
+
+With both options the feeding routes at h/2 are found as well, with the risers in the matched zones.
+Each `route match:` line gives both routes in the zone numbers at h (a zone without a match as
+`[N at h/2]`) and both largest deficits. The `route limit:` line below it gives the largest change of
+the deficit that is no difference, and the true deficits that each grid allows for its own route. For
+the same route on both grids, the limit is the change with which both allow the same true deficit.
+For another route it is how much more than the smaller deficit the grid with that deficit allows at
+most.
+
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
+`not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
+its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
+of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
+on a finer grid. When the route changed and the larger deficit comes from the hot spot of another
+zone on the way, the warning names that hot spot (`past hot spot N`). It names the cause when the
+grids show it: two ways that are nearly equally wide, a zone that exists on one grid only, or zones
+that touch on one grid only. Another route with a deficit within the limit is printed but is no
+difference. The routes are `not compared` when a riser zone has no match at h/2, or when the check
+finds other zones at h than the stored analysis has. They are `not fully checked` when another zone
+of either grid has no match (an `unmatched route:` line names it) or the distances were not measured
+to the surface.
+
 For the dumbbell above (only stdout is shown; the run also prints warnings):
 
 ```text
@@ -726,12 +764,16 @@ convergence: spacing h = 4 mm, h/2 = 2 mm
 hot spots: 2 at h, 2 at h/2, 2 matched
 match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
+neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm (limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
-result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
-neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
+route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm
+route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
+route result: converged: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
 ```
 
 The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
@@ -892,11 +934,15 @@ has low confidence. A source key for a value that is not given is a usage error.
   contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
   modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
   figures are volume over cooling area only, without the side of the neck.
-- `--zone-modulus-mm`: used as given. The contact with the riser takes cooling surface from the
-  zone, so with the riser on it the zone has a higher modulus than the `M` of the casting alone that
-  `mrf hot-spots` lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm
-  diameter on one face. The command does not correct for this, so the real margin is smaller than the
-  one entered, and counting the bottom does not always make up for it.
+- `--zone-modulus-mm`: used as given. The `M` of a zone that `mrf hot-spots` lists includes the thin
+  walls of the zone, so for a thick part on a thin wall it is too low, and the riser can freeze
+  before the thick part
+  ([limits](user/hot-spots-and-feeding-zones.md#geometric-method-what-is-not-modeled)). The contact
+  with the riser takes cooling surface from the zone, so with the riser on it the zone has a higher
+  modulus than the `M` of the casting alone that `mrf hot-spots` lists. A cube of 100 mm has 16.67
+  mm, and 18.19 mm with a riser contact of 80 mm diameter on one face. The command does not correct
+  for this, so the real margin is smaller than the one entered, and counting the bottom does not
+  always make up for it.
 
 Which values are checked against a range:
 

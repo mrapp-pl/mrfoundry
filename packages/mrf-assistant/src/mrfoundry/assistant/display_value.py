@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Final
 
+from mrfoundry.assistant.call_log import LoggedNumber
 from mrfoundry.assistant.wording import Wording
 from mrfoundry.core import units
 from mrfoundry.core.validity import ValidityRange
@@ -116,6 +117,25 @@ def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) ->
     return _side(rounded, _rounded(limit, digits)) == side and (
         not is_exact or _side(rounded, limit) == side
     )
+
+
+def is_beyond_rounding(first: LoggedNumber, second: LoggedNumber) -> bool:
+    """Return whether two finite values of one unit differ by more than one step of the last digit.
+
+    A computed value has :data:`DIGITS` significant digits here, also when it is shown with more
+    before the decimal mark. The larger step of the two counts. Integers are exact.
+    """
+    values = []
+    steps = [Decimal(0)]
+    for number in (first, second):
+        is_length = is_same_unit(number.unit, "m")
+        zero = (units.LENGTH_ZERO_BELOW_M,) if is_length else ()
+        exact = Decimal(repr(units.display_zero(float(number.value), *zero)))
+        values.append(exact)
+        if exact != 0 and not isinstance(number.value, int):
+            digits = EXACT_DIGITS if number.origin == "entered" else DIGITS
+            steps.append(Decimal(1).scaleb(exact.adjusted() - digits + 1))
+    return abs(values[1] - values[0]) > max(steps)
 
 
 def write_value(

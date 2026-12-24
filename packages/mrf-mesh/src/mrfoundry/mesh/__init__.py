@@ -29,6 +29,7 @@ from mrfoundry.mesh.generate import (
     locate_grid_quality,
 )
 from mrfoundry.mesh.material_domain import (
+    CutFace,
     DomainBody,
     GeneratedMaterialDomain,
     MaterialCategory,
@@ -36,6 +37,7 @@ from mrfoundry.mesh.material_domain import (
     MaterialEntry,
     MaterialTable,
     MetalInterface,
+    OpenTop,
     generate_material_domain,
 )
 from mrfoundry.mesh.resolution import (
@@ -63,6 +65,7 @@ __all__ = [
     "Alignment",
     "CellLimitError",
     "CutCellFractions",
+    "CutFace",
     "DomainBody",
     "EstimatePass",
     "FaceDirection",
@@ -76,6 +79,7 @@ __all__ = [
     "MaterialTable",
     "MetalInterface",
     "OpenSurfaceError",
+    "OpenTop",
     "PlanePlacement",
     "ReferencePlane",
     "SurfaceAttribution",

@@ -48,11 +48,26 @@ Cancelling
 included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
 single stage or step is not interrupted.
 
-An open riser
--------------
+Open tops
+---------
 
-The domain puts sand around all metal, also above a riser. A riser that is open to the air cannot
-be described yet; ``outer`` acts on the outer sides of the mold box only.
+The mold covers all metal unless a body has an open top: ``open_top`` of a riser or a gating body,
+``open_casting_top`` for the casting. The highest part of such a body is a flat face, the level of
+the liquid, and there is no mold above it (:mod:`mrfoundry.mesh.material_domain`, "Open tops").
+The direction that is up comes from the inputs or from the mold orientation of the project; two
+different ones are an error. What the open surface gives off has no default: ``outer`` must hold a
+condition for it, :class:`~mrfoundry.solid.Adiabatic` or a
+:class:`~mrfoundry.solid.Convection` with its source. Covers and radiation are not modeled, and
+the result says so.
+
+Half a casting
+--------------
+
+A casting with a plane of symmetry can be given cut there. The sand thickness on that side is then
+0 and the condition of the side a :class:`~mrfoundry.solid.SymmetryPlane`; one without the other is
+an error or, for a plane with mold before it, a warning. Every metal body that reaches the plane
+must end there with a flat face (:mod:`mrfoundry.mesh.material_domain`, "Cut faces"). Volumes,
+areas and heat in the result are those of the part that was given.
 """
 
 from __future__ import annotations
@@ -62,10 +77,11 @@ import math
 import os
 import statistics
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from numbers import Real
 from pathlib import Path
 from typing import Any, Final
 
@@ -96,6 +112,7 @@ from mrfoundry.solid import (
     NumpyUpdateStep,
     OuterConditions,
     RunSettings,
+    Side,
     SolidificationResult,
     SymmetryPlane,
     ThermalState,
@@ -132,6 +149,7 @@ __all__ = [
     "STAGE_SOLIDIFICATION",
     "SYMMETRY_PLANE_QUANTITY",
     "TRIAL_STEPS",
+    "UNCUT_CASTING_QUANTITY",
     "WORKFLOW_NAME",
     "WORKFLOW_VERSION",
     "BodyRole",
@@ -191,6 +209,16 @@ _CURVE_BYTES_PER_STEP: Final = 40
 """Memory of one value of a thermocouple curve: a Python float in a list (24 + 8 bytes) and its
 copy in the result (8 bytes). The times are one more curve."""
 
+_UP_ATOL: Final = 1e-6
+"""Difference per component of two unit vectors that counts as rounding. A numerical tolerance."""
+
+_SIDES: Final = (
+    (Side.X_MIN, Side.X_MAX),
+    (Side.Y_MIN, Side.Y_MAX),
+    (Side.Z_MIN, Side.Z_MAX),
+)
+"""The sides of the box in the order of the sand thickness."""
+
 TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
@@ -199,8 +227,11 @@ PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
 
 SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
-"""Quantity of the warning that a side of the mold box is a symmetry plane, which cannot cut the
+"""Quantity of the warning that a symmetry plane has mold before it, so it does not cut the
 casting."""
+
+UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
+"""Quantity of the warning that a side has no sand, but the casting does not reach it."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -235,6 +266,11 @@ class BodyRole(StrEnum):
         return MaterialCategory.SAND if self is BodyRole.CORE else MaterialCategory(self.value)
 
 
+def _require_bool(name: str, value: object) -> None:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a bool, not {value!r}")
+
+
 @dataclass(frozen=True, eq=False)
 class MoldAssemblyBody:
     """A body besides the casting.
@@ -244,15 +280,18 @@ class MoldAssemblyBody:
         role: what it is.
         surface_mesh: its closed surface in meters, in the coordinates of the casting.
         material: id of its material; left out for metal, which is the alloy of the casting.
+        open_top: whether its top is open to the air; for metal only.
     """
 
     name: str
     role: BodyRole
     surface_mesh: SurfaceMesh
     material: str | None = None
+    open_top: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "role", BodyRole(self.role))
+        _require_bool("open_top", self.open_top)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -266,14 +305,20 @@ class SolidificationInputs:
         pour_temperature_k: temperature of all metal at time zero.
         mold_temperature_k: temperature of sand, cores, chills and sleeves at time zero.
         sand_thickness_m: sand around all metal: one value, or a pair (minimum side, maximum
-            side) for each axis.
+            side) for each axis. 0 on a side means that the casting is cut there at a plane of
+            symmetry; ``outer`` must then hold a ``SymmetryPlane`` for it.
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
         spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
-        outer: conditions on the outer sides of the mold box; adiabatic when left out. A
-            ``SymmetryPlane`` there lies in the mold and cannot cut the casting; the run warns.
+        outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
+            the open tops, which have no default. The mold beside the shaft above an open top
+            gives off no heat to it, unless ``Side.OUTSIDE`` has a condition. A ``SymmetryPlane``
+            cuts the casting where the sand thickness is 0. With mold before it the run warns.
+        open_casting_top: whether the top of the casting is open to the air.
+        up: the direction that is up, for the open tops; from the mold orientation of the
+            project when left out. Without an open top it is not used and not checked.
         thermocouples: points where the temperature of every step is recorded.
     """
 
@@ -290,6 +335,11 @@ class SolidificationInputs:
     thinnest_wall_m: float | None = None
     outer: OuterConditions | None = None
     thermocouples: Sequence[Thermocouple] = ()
+    open_casting_top: bool = False
+    up: ArrayLike | None = None
+
+    def __post_init__(self) -> None:
+        _require_bool("open_casting_top", self.open_casting_top)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -582,7 +632,11 @@ def prepare_solidification(
         project = model if isinstance(model, LoadedProject) else load_project(Path(model))
     alloy_id = _alloy_id(inputs, project)
     _check_bodies(inputs.bodies, alloy_id)
-    given = _Given.collect(inputs, alloy_id, resolver)
+    open_tops = _open_tops(inputs)
+    up = _up(inputs, project) if open_tops else None
+    given = _Given.collect(
+        inputs, alloy_id, resolver, _missing_for_open_tops(inputs, open_tops, up)
+    )
 
     imported: ImportResult | None = None
     if project is not None:
@@ -617,6 +671,8 @@ def prepare_solidification(
         grid.grid,
         sand_thickness_m=given.sand_thickness_m,
         sand_material=given.sand_material,
+        open_tops=open_tops,
+        up=up,
         max_cells=limits.max_cells,
     )
     _require_contacts(domain.domain, given)
@@ -628,6 +684,7 @@ def prepare_solidification(
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -639,7 +696,18 @@ def prepare_solidification(
         _update_step=update_step,
         _warnings=_unique(warnings),
         _provenance=_provenance(
-            created_at, project, imported, bodies, inputs, given, grid, limits, estimate, resolver
+            created_at,
+            project,
+            imported,
+            bodies,
+            open_tops,
+            up,
+            inputs,
+            given,
+            grid,
+            limits,
+            estimate,
+            resolver,
         ),
         _timings_s=stages.timings_s,
     )
@@ -696,11 +764,80 @@ def _check_bodies(bodies: Sequence[MoldAssemblyBody], alloy_id: str | None) -> N
                 f"{CASTING_BODY_NAME!r} is the name of the casting itself"
             )
         names.add(body.name)
+        if body.open_top and not body.role.category.is_metal:
+            raise ValueError(
+                f"only metal has an open top, but {body.name!r} is a {body.role.value}"
+            )
         if body.role.category.is_metal and alloy_id and body.material not in (None, alloy_id):
             raise ValueError(
                 f"the {body.role.value} {body.name!r} is of {body.material!r}, but the casting is "
                 f"of {alloy_id!r}: all metal of a run is one alloy"
             )
+
+
+def _open_tops(inputs: SolidificationInputs) -> tuple[str, ...]:
+    """Names of the bodies with an open top."""
+    names = tuple(body.name for body in inputs.bodies if body.open_top)
+    if inputs.open_casting_top:
+        names = (CASTING_BODY_NAME, *names)
+    if not names and inputs.outer is not None and inputs.outer.open_metal is not None:
+        raise ValueError(
+            "outer gives a condition for open metal, but no body has an open top; set open_top of "
+            "the riser or open_casting_top, or leave the condition out"
+        )
+    if not names and inputs.outer is not None and Side.OUTSIDE in inputs.outer.sides:
+        raise ValueError(
+            "outer gives a condition for the side 'outside', which is the mold beside the shaft "
+            "above an open top, but no body has an open top; set open_top of the riser or "
+            "open_casting_top, or leave the condition out"
+        )
+    return names
+
+
+def _up(
+    inputs: SolidificationInputs, project: LoadedProject | None
+) -> tuple[float, float, float] | None:
+    """The direction that is up as a unit vector, from the inputs or the project."""
+    model = None if project is None else project.project.casting_model
+    orientation = None if model is None else model.mold_orientation
+    stored = None if orientation is None else orientation.up
+    if inputs.up is None:
+        return None if stored is None else (stored[0], stored[1], stored[2])
+    given = np.asarray(inputs.up, dtype=object)
+    numbers = given.shape == (3,) and all(
+        isinstance(value, Real) and not isinstance(value, bool) for value in given
+    )
+    values = given.astype(np.float64) if numbers else np.zeros(3)
+    length = float(np.linalg.norm(values))
+    if not (math.isfinite(length) and length > 0.0):
+        raise ValueError(f"up must be a finite vector (x, y, z) other than zero, got {inputs.up!r}")
+    x, y, z = (values / length).tolist()
+    if stored is not None and not np.allclose((x, y, z), stored, rtol=0.0, atol=_UP_ATOL):
+        raise ValueError(
+            f"the inputs give up = {(x, y, z)}, but the mold orientation of the project is "
+            f"{tuple(stored)}; give that of the project or leave it out"
+        )
+    return x, y, z
+
+
+def _missing_for_open_tops(
+    inputs: SolidificationInputs, open_tops: Sequence[str], up: object | None
+) -> list[str]:
+    if not open_tops:
+        return []
+    missing = []
+    names = ", ".join(repr(name) for name in open_tops)
+    if up is None:
+        missing.append(
+            f"up: the direction that is up, for the open top of {names} (or the mold orientation "
+            "of the project)"
+        )
+    if inputs.outer is None or inputs.outer.open_metal is None:
+        missing.append(
+            f"outer.open_metal: the condition of the open top of {names}: adiabatic, or a heat "
+            "transfer coefficient and the temperature of the environment with a source"
+        )
+    return missing
 
 
 @dataclass(frozen=True, eq=False)
@@ -722,6 +859,7 @@ class _Given:
         inputs: SolidificationInputs,
         alloy_id: str | None,
         resolver: ProfileResolver | None,
+        missing_for_open_tops: Sequence[str],
     ) -> _Given:
         """Take every input from the caller or the profile.
 
@@ -770,6 +908,7 @@ class _Given:
             )
         if inputs.sand_thickness_m is None:
             missing.append("sand_thickness_m: the thickness of the sand around the metal")
+        missing += missing_for_open_tops
         for body in inputs.bodies:
             if body.material is None and not body.role.category.is_metal:
                 missing.append(f"material of the {body.role.value} {body.name!r}")
@@ -803,7 +942,8 @@ class _Given:
         assert mold is not None
         assert materials is not None
         origin = "caller"
-        warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer))
+        cut = _cut_sides(inputs.sand_thickness_m, inputs.outer)
+        warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer, cut))
         if inputs.materials is None and resolver is not None:
             profile = resolver.profile
             origin = "public" if profile is None else "profile"
@@ -1125,10 +1265,38 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
     return tuple(regions)
 
 
-def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]:
-    """The domain has mold between the metal and every side of the box (#2482)."""
+def _cut_sides(sand_thickness_m: ArrayLike, outer: OuterConditions | None) -> frozenset[Side]:
+    """The sides without sand, where the casting is cut; each must be a plane of symmetry."""
+    thickness = np.asarray(sand_thickness_m, dtype=object)
+    if thickness.shape != (len(_SIDES), 2):
+        return frozenset()  # one value for all sides, or an error the domain reports
     conditions = {} if outer is None else outer.sides
-    sides = [side.value for side, given in conditions.items() if isinstance(given, SymmetryPlane)]
+    cut = {
+        side
+        for pair, values in zip(_SIDES, thickness, strict=True)
+        for side, value in zip(pair, values, strict=True)
+        if value == 0
+    }
+    for side in sorted(cut):
+        if not isinstance(conditions.get(side), SymmetryPlane):
+            raise ValueError(
+                f"the sand thickness on {side.value} is 0, so the casting is cut there and the "
+                "side must be a plane of symmetry: give outer.sides a SymmetryPlane for it, or "
+                "give that side sand"
+            )
+    return frozenset(cut)
+
+
+def _symmetry_warnings(
+    outer: OuterConditions | None, cut: Collection[Side]
+) -> tuple[RuleWarning, ...]:
+    """A symmetry plane with mold between it and the metal does not cut the casting (#2482)."""
+    conditions = {} if outer is None else outer.sides
+    sides = [
+        side.value
+        for side, given in conditions.items()
+        if isinstance(given, SymmetryPlane) and side not in cut
+    ]
     if not sides:
         return ()
     return (
@@ -1137,11 +1305,39 @@ def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]
             quantity=SYMMETRY_PLANE_QUANTITY,
             message=(
                 f"the symmetry plane on {', '.join(sides)} lies in the mold, not in the metal: "
-                "there is always mold between the metal and the sides of the mold box. If the "
-                "model is a casting cut in half there, the cut face gives off heat to that mold "
-                "and the calculated times can be much too short; model the whole casting. The "
-                "plane is right only where the mold holds the mirror image of the casting on the "
-                "other side of it"
+                "the sand thickness there is above 0. If the model is a casting cut in half "
+                "there, the cut face gives off heat to that mold and the calculated times can be "
+                "much too short; give the side a sand thickness of 0. The plane is right only "
+                "where the mold holds the mirror image of the casting on the other side of it"
+            ),
+        ),
+    )
+
+
+def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
+    """Another metal body reaches a side without sand, and the casting ends before it (#2482)."""
+    cut = {(face.name, face.axis, face.at_maximum) for face in domain.cut_faces}
+    sides = [
+        (pair[at_maximum], [name for name, *where in sorted(cut) if where == [axis, at_maximum]])
+        for axis, pair in enumerate(_SIDES)
+        for at_maximum in (False, True)
+        if domain.sand_cells[axis][at_maximum] == 0
+        and (CASTING_BODY_NAME, axis, at_maximum) not in cut
+    ]
+    if not sides:
+        return ()
+    found = "; ".join(f"{side.value}: {', '.join(names)}" for side, names in sides)
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=UNCUT_CASTING_QUANTITY,
+            message=(
+                "the casting does not reach a side with a sand thickness of 0, only other metal "
+                f"does ({found}), so the casting is not cut at that plane of symmetry. "
+                "If the casting is cut in half at that plane, cut these bodies there too: the cut "
+                "face of the casting now gives off heat to the mold, and the calculated times can "
+                "be much too short. The run is right only if the plane passes beside the casting "
+                "and cuts these bodies alone"
             ),
         ),
     )
@@ -1172,6 +1368,8 @@ def _provenance(
     project: LoadedProject | None,
     imported: ImportResult | None,
     bodies: Sequence[MoldAssemblyBody],
+    open_tops: Sequence[str],
+    up: Sequence[float] | None,
     inputs: SolidificationInputs,
     given: _Given,
     grid: GeneratedVoxelGrid,
@@ -1227,6 +1425,8 @@ def _provenance(
                 }
                 for body in bodies
             ],
+            "open_tops": list(open_tops),
+            "up": None if up is None else list(up),
             "thermocouples": [
                 {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples

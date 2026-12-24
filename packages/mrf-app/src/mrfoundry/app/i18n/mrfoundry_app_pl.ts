@@ -412,6 +412,10 @@
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
+        <source>Result: the necks depend on the grid.</source>
+        <translation>Wynik: przewężenia zależą od siatki.</translation>
+    </message>
+    <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
@@ -604,8 +608,8 @@
         <translation>Odwrócenie (mm)</translation>
     </message>
     <message>
-        <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when the hot spots grow toward the riser</source>
-        <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy gorące węzły rosną w kierunku nadlewu</translation>
+        <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
+        <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
     </message>
 </context>
 <context>
@@ -807,8 +811,24 @@
         <translation>Materiały pochodzą z profilu odlewni, który jest wersją roboczą: jego wartości nie zostały sprawdzone i wydane.</translation>
     </message>
     <message>
-        <source>The symmetry plane of the solidification simulation lies in the mold, not in the metal. If the model is a casting cut in half there, the calculated times can be much too short. Model the whole casting. The plane is right only where the mold holds the mirror image of the casting on the other side of it.</source>
-        <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie. Zamodeluj cały odlew. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
+        <source>The symmetry plane of the solidification simulation lies in the mold, not in the metal. If the model is a casting cut in half there, the calculated times can be much too short: give that side a sand thickness of 0. The plane is right only where the mold holds the mirror image of the casting on the other side of it.</source>
+        <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie: ustaw po tej stronie grubość masy równą 0. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
+    </message>
+    <message>
+        <source>A body, or a part of it, ends just before the plane where metal is cut, with mold between them. If it is cut at the same plane, make the faces of the cut lie in one plane.</source>
+        <translation>Bryła albo jej część kończy się tuż przed płaszczyzną, w której przecięty jest metal, a między nimi jest masa formierska. Jeśli jest przecięta w tej samej płaszczyźnie, wyrównaj powierzchnie przecięcia do jednej płaszczyzny.</translation>
+    </message>
+    <message>
+        <source>A body is too thin for the grid at the plane where metal is cut, so it has no voxels there. Use a finer grid.</source>
+        <translation>Bryła jest zbyt cienka dla siatki przy płaszczyźnie, w której przecięty jest metal, więc nie ma tam wokseli. Użyj gęstszej siatki.</translation>
+    </message>
+    <message>
+        <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, the calculated times are wrong: cut all metal bodies there. If it is not, ignore this warning.</source>
+        <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
+        <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>
     <message>
         <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or repair the orientation of the triangles.</source>
@@ -831,12 +851,28 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
+        <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
+        <translation>{share} % objętości strefy zasilania mogłoby równie dobrze należeć do innej strefy: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
+    </message>
+    <message>
         <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
         <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
     </message>
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
         <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. This can happen when two ways to a riser are nearly equally wide. Plan for at least the larger deficit, or check on a finer grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę największy niedobór na drodze zasilania strefy zmienia się o {change} mm, bardziej niż pozwala błąd siatki. Może tak być, gdy dwie drogi do nadlewu są prawie równie szerokie. Przyjmij co najmniej większy niedobór albo sprawdź na drobniejszej siatce.</translation>
+    </message>
+    <message>
+        <source>A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone a riser of its own.</source>
+        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie. Daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>The change of the feeding between the two voxel spacings was not checked (zones: {count}).</source>
+        <translation>Nie sprawdzono zmiany zasilania między dwoma rozmiarami woksela (strefy: {count}).</translation>
     </message>
     <message>
         <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
@@ -849,6 +885,18 @@
     <message>
         <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
         <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid. Use the finer voxel spacing.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>The change of the neck radius between the two voxel spacings was not checked (necks: {count}): the distances were not measured to the surface of the casting, so the uncertainty of the radius is not known.</source>
+        <translation>Nie sprawdzono zmiany promienia przewężenia między dwoma rozmiarami woksela (przewężenia: {count}): odległości nie były mierzone do powierzchni odlewu, więc niepewność promienia nie jest znana.</translation>
     </message>
     <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
@@ -873,6 +921,10 @@
     <message>
         <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
+    </message>
+    <message>
+        <source>The voxel faces of an open riser or casting top have {ratio} times its area, so a solidification simulation takes the heat lost through it wrong by about this factor. A finer voxel spacing makes the difference smaller.</source>
+        <translation>Ściany wokseli na otwartej górnej powierzchni nadlewu lub odlewu mają {ratio} razy pole tej powierzchni, więc symulacja krzepnięcia przyjmuje oddawane przez nią ciepło błędnie o mniej więcej taki czynnik. Mniejszy rozmiar woksela zmniejsza tę różnicę.</translation>
     </message>
     <message>
         <source>Where metal bodies meet, the metal surface is known only to {percent} %, so the area of the voxel faces between the metal and the mold cannot be checked against it. A solidification simulation may take the heat transfer coefficient there wrong without a number for the error. Give a finer voxel spacing.</source>
@@ -909,6 +961,34 @@
     <message>
         <source>The ingates below the metal level, with their areas from the gating ratio, are together narrower than the calculated choke. They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
         <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, mają łącznie przekrój mniejszy niż obliczona zwężka. Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
+    </message>
+    <message>
+        <source>Hot spots of the geometry near which no metal froze last in the simulation: {count}. The two disagree there.</source>
+        <translation>Gorące węzły z geometrii, przy których w symulacji żaden metal nie zakrzepł jako ostatni: {count}. Geometria i symulacja są tam niezgodne.</translation>
+    </message>
+    <message>
+        <source>Regions that froze last in the simulation, away from every hot spot of the geometry: {count}. The two disagree there.</source>
+        <translation>Obszary, które w symulacji zakrzepły jako ostatnie z dala od gorących węzłów z geometrii: {count}. Geometria i symulacja są tam niezgodne.</translation>
+    </message>
+    <message>
+        <source>Pairs of hot spots in which the larger one froze earlier than the smaller one in the simulation: {count}.</source>
+        <translation>Pary gorących węzłów, w których większy zakrzepł w symulacji wcześniej niż mniejszy: {count}.</translation>
+    </message>
+    <message>
+        <source>Hot spots whose match with the simulation proves nothing: {count}. The geometry gives a plane or an axis there, most of the metal is within the tolerance, the size of the cells decides the match, or the metal melted again.</source>
+        <translation>Gorące węzły, których zgodność z symulacją niczego nie dowodzi: {count}. Geometria daje tam płaszczyznę lub oś, większość metalu leży w granicach tolerancji, o zgodności decyduje rozmiar komórek albo metal stopił się ponownie.</translation>
+    </message>
+    <message>
+        <source>Regions of the simulation that melted again as a whole: {count}. They do not show where metal froze last.</source>
+        <translation>Obszary, które w symulacji w całości stopiły się ponownie: {count}. Nie pokazują, gdzie metal zakrzepł jako ostatni.</translation>
+    </message>
+    <message>
+        <source>Regions that were not solid when the simulation ended: {count}. Where they freeze last is not known.</source>
+        <translation>Obszary, które nie zakrzepły do końca symulacji: {count}. Nie wiadomo, gdzie zakrzepną jako ostatnie.</translation>
+    </message>
+    <message>
+        <source>The comparison of the hot spots with the simulation depends on whether liquid cells that touch only at an edge or a corner count as connected.</source>
+        <translation>Porównanie gorących węzłów z symulacją zależy od tego, czy ciekłe komórki stykające się tylko krawędzią lub narożem uznaje się za połączone.</translation>
     </message>
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
