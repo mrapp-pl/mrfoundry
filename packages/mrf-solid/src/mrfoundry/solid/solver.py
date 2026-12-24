@@ -82,8 +82,19 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "1"
-"""Version of the method. Bump it whenever the same input would give other results."""
+SOLVER_VERSION: Final = "2"
+"""Version of the method. Bump it whenever the same input would give other results. Version 2
+takes the liquidus time of an alloy that freezes at one temperature a little below the liquid end
+of its latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+
+FREEZING_BEGUN_SHARE: Final = 1e-6
+"""Share of the latent heat that a cell must have given off to count as freezing, for an alloy
+that freezes at one temperature. A numerical parameter.
+
+A cell between neighbors at the melting temperature loses its superheat ever more slowly and never
+quite passes the liquid end. Whether rounding puts it on that end or just above it was chance, and
+the liquidus time jumped with it. The share lies far above rounding, so the time is always the
+later one, when the cell really begins to give off latent heat."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
@@ -368,8 +379,11 @@ class _Run:
             )
         )
         self.metal_cells.setflags(write=False)
-        self.liquidus = _Crossing(table.fully_liquid_enthalpy_j_per_m3, self.metal_cells.size)
-        self.solidus = _Crossing(table.fully_solid_enthalpy_j_per_m3, self.metal_cells.size)
+        liquid, solid = table.fully_liquid_enthalpy_j_per_m3, table.fully_solid_enthalpy_j_per_m3
+        if table.plateau_temperature_k is not None:
+            liquid -= FREEZING_BEGUN_SHARE * (liquid - solid)
+        self.liquidus = _Crossing(liquid, self.metal_cells.size)
+        self.solidus = _Crossing(solid, self.metal_cells.size)
         self.time_s = 0.0
         self.step_count = 0
         self.outputs: list[OutputState] = []
