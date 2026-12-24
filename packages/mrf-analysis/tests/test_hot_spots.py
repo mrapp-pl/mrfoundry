@@ -1184,7 +1184,13 @@ def test_provenance_is_json() -> None:
     assert len(record["hot_spots"]) == 2
     assert record["hot_spots"][0]["prominence_m"] is None
     assert record["connections"] == [
-        {"zones": [1, 2], "neck_radius_m": analysis.connections[0].neck_radius_m}
+        {
+            "zones": [1, 2],
+            "neck_radius_m": analysis.connections[0].neck_radius_m,
+            "neck_radius_uncertainty_m": None,  # the field of a bare grid
+            "neck_radius_uncertainty_above_m": None,
+            "connection_shown": None,
+        }
     ]
 
 
