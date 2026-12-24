@@ -189,6 +189,7 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_result_panel.warning_text = window.field_panel.warning_message
     window.gating_inputs_action = QAction(window)
     window.calculate_gating_action = QAction(window)
+    window.export_gating_action = QAction(window)
     window.gating_input_panel.inputs_changed.connect(window._update_gating)
     window.gating_input_panel.calculation_requested.connect(window.calculate_gating)
     window.gating_input_panel.placing_requested.connect(window._place_ingates)
@@ -346,6 +347,16 @@ def retranslate_gating_actions(window: MainWindow) -> None:
     )
     window.calculate_gating_action.setText(
         QCoreApplication.translate("MainWindow", "Calculate gating &system")
+    )
+    window.export_gating_action.setText(
+        QCoreApplication.translate("MainWindow", "&Export gating calculation...")
+    )
+    window.export_gating_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Write the shown gating calculation to an HTML or PDF file "
+            "(available when the panel Gating calculation has a result)",
+        )
     )
 
 
@@ -507,6 +518,7 @@ def update_gating(window: MainWindow) -> None:
             "in the project",
         )
     )
+    window.export_gating_action.setEnabled(state.shown is not None and not window.is_busy)
     _show_markers(window)
 
 

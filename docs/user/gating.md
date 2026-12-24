@@ -259,9 +259,25 @@ and when the mold is a "permanent mold": "The choke formula is stated for gravit
 molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
 not checked, and no warning reminds you of the other limits.
 
-To keep the list with a result, write the calculation to a file with `mrf gating` (see
-[The same example with `mrf gating`](#the-same-example-with-mrf-gating)): the option `--html` writes
-an HTML page and `--pdf` a draft PDF, both with the inputs, the result, the warnings and this list.
+To keep the list with a result, write the calculation to a file; see
+[Export the result](#export-the-result).
+
+### Export the result
+
+The result is not stored in the project. To keep it, choose **Analysis > Export gating
+calculation...** while it is shown, and choose an HTML page or a PDF. The file has the inputs, the
+result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
+when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
+it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
+result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
+replace a project or the file of the inputs.
+
+[`mrf gating`](#the-same-example-with-mrf-gating) writes the same page with `--html` and the same PDF
+with `--pdf`. Two things can differ: the line that says where the gate level comes from, and the
+warnings of reading the casting model. After you create a project, the window has the warnings of the
+import, and the command has those of reading the model stored in the project.
 
 ### What removes a result
 
