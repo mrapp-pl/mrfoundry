@@ -346,6 +346,15 @@ def test_a_value_without_a_validity_range_changes_the_riser_without_a_warning(
     assert diameters[0] != diameters[1]
 
 
+def test_the_help_and_the_guide_say_that_the_base_around_a_neck_cools(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _main(["size-riser", "--help"]) == cli.EXIT_OK
+    texts = (capsys.readouterr().out, CLI_DOC.read_text(encoding="utf-8"))
+    for text in texts:
+        assert "the ring around a neck does" in " ".join(text.split())
+
+
 @pytest.mark.parametrize("option", list(SIZING))
 def test_a_missing_required_option_is_a_usage_error_that_names_it(
     option: str, capsys: pytest.CaptureFixture[str]
