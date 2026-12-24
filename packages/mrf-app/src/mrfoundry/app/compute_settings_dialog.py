@@ -14,7 +14,11 @@ is the number of logical cores, unless the caller gives the number this process 
 neither is known, any number from 1 is accepted; where the operating system does not
 report the total memory, a custom value is not compared.
 
-A choice that will not be used as given says so (AGENTS.md rule 11): a stored number of threads
+The threads group says that the number has no effect on the analysis at present: the distance
+transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`. Change that text when a step of
+the analysis uses the number.
+
+A choice that is not kept as given says so (AGENTS.md rule 11): a stored number of threads
 above the available count is shown reduced, with the warning of
 :func:`~mrfoundry.app.compute_settings.threads_to_use`, and a custom memory value above the
 total memory shows a warning but is accepted, because
@@ -27,7 +31,7 @@ The dialog reads and writes no ``QSettings``. OK gives the choice in
 :func:`choose_compute_settings_dialog` opens the dialog for the main window (Analysis >
 Computation settings) and stores the choice. It hides the memory group, because no computation
 uses the memory mode yet and a choice without an effect would mislead; the stored memory mode
-stays as it is.
+stays as it is. The threads group stays visible and says that it has no effect.
 """
 
 from __future__ import annotations
@@ -197,6 +201,7 @@ class ComputeSettingsDialog(QDialog):
         self.memory_label = _wrapping_label()
         self.devices_label = _wrapping_label()
         self.threads_box = QGroupBox()
+        self.threads_hint_label = _wrapping_label()
         self.all_threads_radio = QRadioButton()
         self.threads_radio = QRadioButton()
         self.threads_edit = QLineEdit()
@@ -236,6 +241,7 @@ class ComputeSettingsDialog(QDialog):
         threads_row.addWidget(self.threads_radio)
         threads_row.addWidget(self.threads_edit, 1)
         threads_layout = QVBoxLayout(self.threads_box)
+        threads_layout.addWidget(self.threads_hint_label)
         threads_layout.addWidget(self.all_threads_radio)
         threads_layout.addLayout(threads_row)
         threads_layout.addWidget(self.threads_warning_label)
@@ -361,6 +367,9 @@ class ComputeSettingsDialog(QDialog):
             )
         )
         self.threads_box.setTitle(self.tr("Threads"))
+        self.threads_hint_label.setText(
+            self.tr("The number of threads has no effect on the analysis at present.")
+        )
         self.all_threads_radio.setText(self.tr("&All available threads"))
         self.threads_radio.setText(self.tr("&Number of threads:"))
         self.memory_box.setTitle(self.tr("Memory"))
@@ -413,7 +422,7 @@ class ComputeSettingsDialog(QDialog):
             return ""
         return self.tr(
             "The chosen number of threads ({chosen}) is above the number available "
-            "({available}); {available} will be used."
+            "({available}); it is reduced to {available}."
         ).format(chosen=chosen, available=available)
 
     def _memory_warning(self) -> str:

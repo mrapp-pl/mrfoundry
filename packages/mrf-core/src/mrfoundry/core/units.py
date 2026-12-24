@@ -29,6 +29,7 @@ import math
 import re
 from collections.abc import Mapping
 from decimal import Decimal
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final, Literal, get_args
 
@@ -67,6 +68,7 @@ __all__ = [
     "mm_to_m",
     "s_to_h",
     "s_to_min",
+    "si_unit_exponents",
     "si_unit_id_suffix",
     "temperature_difference_degc_to_k",
     "temperature_difference_k_to_degc",
@@ -369,6 +371,32 @@ def is_si_unit(unit: str) -> bool:
         inner = denominator[1:-1]
         return bool(_PRODUCT_SEPARATORS_RE.search(inner)) and _is_si_product(inner)
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
+
+
+def si_unit_exponents(unit: str) -> dict[str, Fraction]:
+    """Return the exponent of each symbol in ``unit``, whatever way the unit is written.
+
+    Two spellings of one unit give equal mappings: ``"s/kg^0.5"``, ``"s*kg^-0.5"`` and
+    ``"s2/(s*kg^0.5)"`` all give ``{"s": 1, "kg": -1/2}``. A symbol that cancels out is left
+    out, so ``"1"`` and ``"m/m"`` give an empty mapping. Symbols are compared as written: a
+    named derived unit is not taken apart into base units (``"Pa"`` differs from ``"N/m2"``).
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`).
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} is not an SI unit")
+    exponents: dict[str, Fraction] = {}
+    numerator, _, denominator = unit.partition("/")
+    for product, sign in ((numerator, 1), (denominator.strip("()"), -1)):
+        for term in _PRODUCT_SEPARATORS_RE.split(product):
+            match = _TERM_RE.fullmatch(term)
+            if match is None:  # the "1" of "1" and "1/K", or no denominator
+                continue
+            symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+            power = sign * Fraction(exponent or half or 1)
+            exponents[symbol] = exponents.get(symbol, Fraction(0)) + power
+    return {symbol: power for symbol, power in exponents.items() if power}
 
 
 _AMBIGUOUS_ID_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(

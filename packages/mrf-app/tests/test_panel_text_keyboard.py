@@ -81,18 +81,19 @@ def _tab_chain(host: QMainWindow, qapp: QApplication) -> list[QWidget | None]:
     field = host.centralWidget()
     assert field is not None
     host.show()
-    host.activateWindow()
     field.setFocus()
     qapp.processEvents()
-    assert qapp.focusWidget() is field
+    # Not qapp.focusWidget(), which also needs the window to be active: not guaranteed on
+    # Windows CI. Tab moves the focus inside the window either way.
+    assert host.focusWidget() is field
     reached: list[QWidget | None] = []
     # One press per widget of the window goes once around the whole chain.
     for _press in range(len(host.findChildren(QWidget))):
-        widget = qapp.focusWidget()
+        widget = host.focusWidget()
         assert widget is not None
         QTest.keyClick(widget, Qt.Key.Key_Tab)
         qapp.processEvents()
-        reached.append(qapp.focusWidget())
+        reached.append(host.focusWidget())
     # Tab left the line edit and came back to it: the chain went all the way around.
     assert reached[0] is not field
     assert field in reached
