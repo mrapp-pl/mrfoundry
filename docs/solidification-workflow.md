@@ -52,13 +52,13 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | --- | --- | --- | --- |
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
 | Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
-| Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
 | Outer sides of the mold box warm up before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
 | Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Open metal surface without a cover | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | cannot occur here: the domain puts sand around all metal. In the solver: `test_metal_next_to_a_cell_outside_the_domain_is_open` in `packages/mrf-solid/tests/test_solidification_solver.py` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
 | Symmetry plane in the mold, so it cannot cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
