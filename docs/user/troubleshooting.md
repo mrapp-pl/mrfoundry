@@ -251,17 +251,23 @@ column):
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
-  panel shows this one text for three cases. The tooltip of the warnings and the command line
+  panel shows this one text for four cases. The tooltip of the warnings and the command line
   (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
   - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
     panel.
-  - `<file> declares a length unit for some parts only; ...`: the numbers of the parts without a
-    unit were read as meters, so those parts may be 1000 times too large if the author meant
-    millimeters. Check their size in CAD.
+  - `<file> declares a length unit for some parts only; the parts without one were not converted
+    ...`: the numbers of the parts without a unit, or their positions, were read as meters, so
+    those parts may be 1000 times too large or too far away if the author meant millimeters.
+    Check their size in CAD.
+  - `<file> declares a length unit for some parts only; any numbers of the model without one, such
+    as the positions of parts, were read in the unit of other parts ...`: for example, an assembly
+    gives no unit for the positions of its parts. Check the size of the model and the distances
+    between its parts in the 3D view.
   - `<file> declares different length units in different parts; ...`: each part was converted
     with its own unit.
 
-  One file can give both of the last two cases; the panel then shows the text twice.
+  One file can give the last case together with one of the two before it; the panel then shows
+  the text twice.
 
 ## Opening and saving a project
 
