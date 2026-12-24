@@ -66,6 +66,12 @@ struct Triangle {
 
 struct Node {
     Box box;
+    // The triangles of the node also lie in the slab low <= normal . x <= high. The normal is the
+    // mean normal of the triangles, a little shorter than 1, or 0 where they have none. On a
+    // surface that is oblique to the axes the slab is much thinner than the box.
+    Vec3 normal;
+    double low;
+    double high;
     // Leaf: triangles_[first] to triangles_[first + count - 1]. Inner node (count == 0): the
     // children are nodes_[first] and nodes_[first + 1].
     std::int32_t first;
@@ -96,6 +102,7 @@ private:
 
     std::vector<Triangle> triangles_;
     std::vector<Node> nodes_;
+    double scale_ = 0.0;  // largest absolute coordinate of the vertices
 };
 
 }  // namespace mrfoundry::native

@@ -2,14 +2,20 @@
 //
 // Method, in our own words. Every node of a binary tree holds an axis-aligned box around its
 // triangles. A query walks down the tree, nearer child first, keeps the best triangle found so
-// far, and skips a node when its box is farther away than that triangle. What makes the result
-// exact, and independent of the shape of the tree and of the number of threads:
+// far, and skips a node when its box, or the slab around its triangles, is farther away than that
+// triangle. What makes the result exact, and independent of the shape of the tree and of the
+// number of threads:
 //
 // 1. The computed distance d(p, T) is a function of the point and of the triangle alone.
 // 2. The answer is the smallest pair (d(p, T), id of T) over all triangles T. Such a minimum does
 //    not depend on the order in which the triangles are visited.
-// 3. A node is skipped only when d(p, T) > best for every T in it (proof at prune_limit_sq), so
-//    neither a nearer triangle nor a tie with a lower id is ever lost.
+// 3. A node is skipped only when d(p, T) > best for every T in it (proofs at prune_limit_sq and
+//    slab_margin), so neither a nearer triangle nor a tie with a lower id is ever lost.
+//
+// The slab is for curved and oblique surfaces. The box of a small triangle that is oblique to the
+// axes reaches out of the surface by about the size of the triangle, so the boxes of many triangles
+// around the nearest one come closer than that one. The slab is as thin as the part of the surface
+// in the node is flat.
 //
 // Rounding. The code needs IEEE 754 binary64 arithmetic rounded to nearest, without
 // value-changing optimizations. One of these is on by default in some compilers: fusing a
@@ -219,13 +225,49 @@ double prune_limit_sq(double best) noexcept {
     return best * best * (1.0 + 0x1p-48) + 0x1p-1000;
 }
 
+double largest_coordinate(const Vec3& position) noexcept {
+    return std::max(std::max(std::abs(position[0]), std::abs(position[1])), std::abs(position[2]));
+}
+
+// How much farther away than `best` a slab must be before its triangles are skipped. `scale` is
+// the largest absolute coordinate of the vertices.
+//
+// Claim: if the computed distance of the point to the slab of a node N is above the rounded sum
+// best + slab_margin, then d(p, T) > best for every triangle T in N.
+//
+// Proof. Let e = 2^-53, let S be the sum of `scale` and the largest coordinate of the point, and
+// let D be the exact distance from p to T.
+// (a) The normal n has a length of at most 1, so |n . p - n . x| <= D for the nearest point x of T,
+//     and n . x lies between the smallest and the largest n . vertex of T. With exact arithmetic
+//     the distance to the slab is therefore at most D.
+// (b) Each computed product n . p, n . vertex has an error below 8 * e * S, and the subtraction one
+//     below 4 * e * S. So the computed distance to the slab is at most D + 20 * e * S.
+// (c) d(p, T) is at least D minus a small multiple of e * s, where s <= 8 * S (accuracy at
+//     raw_distance_sq; an edge or a height that is left out can only make d larger), and it is
+//     never below the computed distance to the box, which only makes it larger.
+// (d) best <= 4 * S, so the rounded sum is at least best + slab_margin - 5 * e * S.
+// Together d(p, T) > best + slab_margin - k * e * S, where k is some hundreds at most. The margin
+// is 2^-40 * S = 8192 * e * S. It costs nothing: it is far below the size of any triangle that
+// matters. What vanishes in the squares, lengths below 2^-500 m, is far below the margin too: a mesh
+// with a slab has scale >= 2^-240 m, and where all normals are 0, every slab is at the distance 0.
+double slab_margin(const Vec3& point, double scale) noexcept {
+    return 0x1p-40 * (scale + largest_coordinate(point));
+}
+
 // The best triangle so far of one query point.
 struct Search {
     Vec3 point;
+    double margin;
     double best = kInfinity;
     double limit_sq = kInfinity;
+    double slab_limit = kInfinity;
     std::int32_t id = -1;
     std::size_t position = 0;
+
+    [[nodiscard]] bool can_skip(const Node& node) const noexcept {
+        const double along = dot(node.normal, point);
+        return along - node.high > slab_limit || node.low - along > slab_limit;
+    }
 
     void visit(const Triangle& triangle, std::size_t at) noexcept {
         const double lower_sq = box_distance_sq(point, triangle_box(triangle));
@@ -242,6 +284,7 @@ struct Search {
         if (distance < best) {
             best = distance;
             limit_sq = prune_limit_sq(best);
+            slab_limit = best + margin;
         } else if (!(distance == best && triangle.id < id)) {
             return;
         }
@@ -289,14 +332,11 @@ TriangleBvh::TriangleBvh(const std::vector<Vec3>& vertices,
     if (count > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
         throw std::invalid_argument("faces has more rows than a 32-bit index can count");
     }
-    double scale = 0.0;
     for (std::size_t i = 0; i < vertices.size(); ++i) {
         check_coordinates(vertices[i], "vertices_m", i);
-        for (const double x : vertices[i]) {
-            scale = std::max(scale, std::abs(x));
-        }
+        scale_ = std::max(scale_, largest_coordinate(vertices[i]));
     }
-    if (scale > 0.0 && scale < kMinMeshScale) {
+    if (scale_ > 0.0 && scale_ < kMinMeshScale) {
         throw std::invalid_argument(
             "vertices_m has no coordinate of at least 2^-240 m; squared lengths would underflow");
     }
@@ -338,10 +378,12 @@ TriangleBvh::TriangleBvh(const std::vector<Vec3>& vertices,
         std::size_t end;
     };
     nodes_.emplace_back();
+    std::vector<Range> ranges;
     std::vector<Range> open{{0, 0, count}};
     while (!open.empty()) {
         const Range range = open.back();
         open.pop_back();
+        ranges.push_back(range);
         const std::size_t size = range.end - range.begin;
         if (size <= kMaxLeafTriangles) {
             nodes_[range.node].first = static_cast<std::int32_t>(range.begin);
@@ -402,6 +444,33 @@ TriangleBvh::TriangleBvh(const std::vector<Vec3>& vertices,
             }
         }
     }
+
+    // The slabs. This takes one pass over all triangles for each level of the tree.
+    for (const Range& range : ranges) {
+        Vec3 sum{};
+        for (std::size_t i = range.begin; i < range.end; ++i) {
+            const auto [a, b, c] = corners(order[i]);
+            const Vec3 u = difference(b, a);
+            const Vec3 v = difference(c, a);
+            sum[0] += u[1] * v[2] - u[2] * v[1];
+            sum[1] += u[2] * v[0] - u[0] * v[2];
+            sum[2] += u[0] * v[1] - u[1] * v[0];
+        }
+        // The factor below 1 keeps the length at or below 1 after the rounding. Too short a sum has
+        // no accurate length, and one that is too long has the inverse 0: the normal is then 0.
+        const double factor = std::sqrt(inverse_or_zero(dot(sum, sum))) * (1.0 - 0x1p-48);
+        Node& node = nodes_[range.node];
+        node.normal = {factor * sum[0], factor * sum[1], factor * sum[2]};
+        node.low = kInfinity;
+        node.high = -kInfinity;
+        for (std::size_t i = range.begin; i < range.end; ++i) {
+            for (const Vec3& vertex : triangles_[i].vertex) {
+                const double along = dot(node.normal, vertex);
+                node.low = std::min(node.low, along);
+                node.high = std::max(node.high, along);
+            }
+        }
+    }
 }
 
 void TriangleBvh::nearest_block(const PointView& points, std::size_t begin, std::size_t end,
@@ -413,7 +482,8 @@ void TriangleBvh::nearest_block(const PointView& points, std::size_t begin, std:
     std::array<Waiting, kMaxDepth> waiting;
     std::size_t start = 0;
     for (std::size_t row = begin; row < end; ++row) {
-        Search search{points[row]};
+        const Vec3 point = points[row];
+        Search search{point, slab_margin(point, scale_)};
         // Neighboring points usually have the same nearest triangle, so the one of the previous
         // point is a good first bound. It cannot change the result (points 2 and 3 at the top).
         search.visit(triangles_[start], start);
@@ -423,7 +493,9 @@ void TriangleBvh::nearest_block(const PointView& points, std::size_t begin, std:
         for (;;) {
             const Node& node = nodes_[current];
             const auto first = static_cast<std::size_t>(node.first);
-            if (node.count == 0) {
+            if (search.can_skip(node)) {
+                // Go on with the nodes that wait.
+            } else if (node.count == 0) {
                 Waiting nearer{first, box_distance_sq(search.point, nodes_[first].box)};
                 Waiting farther{first + 1, box_distance_sq(search.point, nodes_[first + 1].box)};
                 if (farther.distance_sq < nearer.distance_sq) {

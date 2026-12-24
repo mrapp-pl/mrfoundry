@@ -180,6 +180,23 @@ def points_on(rng: np.random.Generator, vertices: Floats, faces: Ints) -> Floats
     )
 
 
+def oblique_plane(rows: int) -> tuple[Floats, Ints]:
+    """A flat square of triangles that is oblique to all axes."""
+    steps = np.linspace(-0.05, 0.05, rows + 1)
+    x, y = np.meshgrid(steps, steps, indexing="ij")
+    along_x, along_y = np.array([0.8, 0.36, 0.48]), np.array([-0.6, 0.48, 0.64])
+    vertices = x.reshape(-1, 1) * along_x + y.reshape(-1, 1) * along_y
+    corner = (np.arange(rows)[:, None] * (rows + 1) + np.arange(rows)).reshape(-1)
+    right, below = corner + 1, corner + rows + 1
+    faces = np.stack([corner, below, right, right, below, below + 1], axis=1).reshape(-1, 3)
+    return vertices, faces.astype(np.int32)
+
+
+def turned_at_random(rng: np.random.Generator, faces: Ints) -> Ints:
+    """The same triangles, about half of them with the opposite normal."""
+    return np.where(rng.random((len(faces), 1)) < 0.5, faces, faces[:, ::-1])
+
+
 def meshes() -> dict[str, tuple[Floats, Ints]]:
     rng = np.random.default_rng(1067)
     plate = box_mesh((-0.1, -0.1, 0.0), (0.1, 0.1, 1e-6))
@@ -193,6 +210,9 @@ def meshes() -> dict[str, tuple[Floats, Ints]]:
         "thin_plate": plate,
         "sphere": sphere,
         "far_from_the_origin": (sphere[0] + np.array([1e3, -2e3, 5e2]), sphere[1]),
+        # The mean normal of a group of triangles then says little or nothing.
+        "turned_at_random": (sphere[0], turned_at_random(rng, sphere[1])),
+        "oblique_plane": oblique_plane(12),
         # Every triangle several times, so that every nearest triangle has a tie.
         "repeated": (sphere[0], np.repeat(sphere[1], 3, axis=0)),
         # No two centers differ, so the split along the centers has nothing to go by.
@@ -343,6 +363,21 @@ def test_the_order_of_the_points_does_not_change_the_result() -> None:
     distance, triangle = bvh.nearest(points)
     order = np.random.default_rng(4).permutation(len(points))
     np.testing.assert_array_equal(bvh.nearest(points[order]), (distance[order], triangle[order]))
+
+
+@pytest.mark.parametrize("offset_m", [0.0, 1e3, 1e6])
+def test_ties_above_a_plane_are_not_lost(offset_m: float) -> None:
+    """Above a vertex of a flat mesh up to six triangles tie, in several nodes of the tree, and
+    all nodes are as far away as the nearest triangle, up to rounding."""
+    vertices, faces = oblique_plane(12)
+    vertices = vertices + offset_m * np.array([1.0, -0.7, 0.3])
+    normal = np.array([0.0, -0.8, 0.6])
+    points = np.concatenate([vertices + height * normal for height in (-0.3, 0.001, 0.02, 5.0)])
+    alone = single_triangle_distances(points, vertices, faces)
+    distance, triangle = TriangleBvh(vertices, faces).nearest(points)
+    assert np.count_nonzero(np.sum(alone == alone.min(axis=1)[:, None], axis=1) > 1) > 100
+    np.testing.assert_array_equal(distance, alone.min(axis=1))
+    np.testing.assert_array_equal(triangle, alone.argmin(axis=1))
 
 
 def test_ties_go_to_the_lowest_triangle() -> None:
