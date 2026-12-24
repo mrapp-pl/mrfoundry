@@ -28,6 +28,13 @@ closest point of the triangle to the center.
 Where bodies overlap, a triangle counts only when its closest point is on the boundary of
 the material. A triangle that is on the boundary elsewhere but buried at that point is left
 out.
+
+**Fewer boundary tests.** On a finely divided curved body most triangles are contacts, and
+that boundary test would take most of the time. The rate does not need all of them. The hull
+point nearest to the origin lies on a face of the hull with a few contacts as corners. If these
+are on the boundary, leaving out any other contact cannot change it: a hull of fewer vectors
+is not nearer to the origin, and this point is still in it. So only these few are tested. If
+one of them is not on the boundary, all contacts are tested and the buried ones left out.
 """
 
 from __future__ import annotations
@@ -59,13 +66,23 @@ _FIRST_BATCH = 256
 """Triangles measured exactly in the first batch, nearest bounding boxes first; every next
 batch is twice as large. For speed only."""
 
+_FIRST_TESTED = 64
+"""Contacts tested at once for lying on the boundary of the material while the nearest one is
+looked for; every next batch is 16 times as large. For speed only."""
+
 
 def growth_rate(directions: NDArray[np.float64]) -> float:
-    """Distance from the origin to the convex hull of unit vectors, shape ``(n, 3)``.
+    """Distance from the origin to the convex hull of unit vectors, shape ``(n, 3)``."""
+    return _nearest_hull_point(directions)[0]
+
+
+def _nearest_hull_point(directions: NDArray[np.float64]) -> tuple[float, NDArray[np.int64]]:
+    """Distance from the origin to the hull of unit vectors, and the vectors that span the point.
 
     With ``U`` the matrix of the vectors, ``|U^T w|^2 + (sum(w) - 1)^2`` is smallest over
     the weights ``w >= 0`` when ``w`` is a multiple of the weights of the hull point nearest
-    to the origin, so one non-negative least-squares problem gives the point exactly.
+    to the origin, so one non-negative least-squares problem gives the point exactly. The
+    vectors that span it are those with a weight above zero, given by their indices.
     """
     from scipy.optimize import nnls  # heavy: keep it off the import path of the CLI
 
@@ -74,7 +91,8 @@ def growth_rate(directions: NDArray[np.float64]) -> float:
     directions = directions[first]
     system = np.vstack([directions.T, np.ones(len(directions))])
     weights, _ = nnls(system, np.array([0.0, 0.0, 0.0, 1.0]))
-    return float(np.linalg.norm(directions.T @ weights) / weights.sum())
+    distance = float(np.linalg.norm(directions.T @ weights) / weights.sum())
+    return distance, first[weights > 0.0]
 
 
 def _closest_points(
@@ -98,6 +116,50 @@ def _closest_points(
         toward_third = np.cross(np.cross(edge, triangles[:, (corner + 2) % 3] - start), edge)
         inside &= np.einsum("ij,ij->i", foot - start, toward_third) >= 0.0
     return np.where(inside[:, None], foot, closest), height
+
+
+@dataclass
+class _Contacts:
+    """The contacts of a voxel center, in the order in which they were found.
+
+    Attributes:
+        distance_m: Distance of the closest point of every triangle.
+        direction: Unit vector along which it pushes the center.
+        point_m: That closest point.
+        triangle: Index of the triangle.
+        tested: Whether the point is known to lie on the boundary of the material.
+    """
+
+    distance_m: NDArray[np.float64]
+    direction: NDArray[np.float64]
+    point_m: NDArray[np.float64]
+    triangle: NDArray[np.int64]
+    tested: NDArray[np.bool_]
+
+    @classmethod
+    def join(cls, parts: list[_Contacts]) -> _Contacts:
+        return cls(
+            np.concatenate([part.distance_m for part in parts]),
+            np.concatenate([part.direction for part in parts]),
+            np.concatenate([part.point_m for part in parts]),
+            np.concatenate([part.triangle for part in parts]),
+            np.concatenate([part.tested for part in parts]),
+        )
+
+    def of(self, keep: NDArray[np.bool_]) -> _Contacts:
+        return _Contacts(
+            self.distance_m[keep],
+            self.direction[keep],
+            self.point_m[keep],
+            self.triangle[keep],
+            self.tested[keep],
+        )
+
+    def buried(self, asked: NDArray[np.int64], on_boundary: BoundaryTest) -> NDArray[np.int64]:
+        """Test the given contacts and return those that are not on the boundary."""
+        flags = on_boundary(self.point_m[asked], self.triangle[asked])
+        self.tested[asked[flags]] = True
+        return asked[~flags]
 
 
 @dataclass(frozen=True)
@@ -126,16 +188,11 @@ class SurfaceContacts:
         triangles = self.triangles_m[self._with_area]
         return triangles.min(axis=1), triangles.max(axis=1)
 
-    def directions(self, point_m: NDArray[np.float64], voxel_m: float) -> NDArray[np.float64]:
-        """Unit vectors along which the contacts push a voxel center, shape ``(n, 3)``.
+    def _contacts(self, point_m: NDArray[np.float64], voxel_m: float) -> _Contacts | None:
+        """The contacts of a voxel center (module docstring), ``None`` when it has none.
 
-        Args:
-            point_m: The voxel center, inside the solid.
-            voxel_m: The voxel edge.
-
-        Returns:
-            One vector per contact (module docstring); none when no triangle has a closest
-            point on the boundary of the material.
+        The nearest one is on the boundary of the material. Of the others, those that were
+        not tested may be buried.
         """
         reach = CONTACT_REACH_VOXELS * voxel_m
         low, high = self._boxes
@@ -145,7 +202,7 @@ class SurfaceContacts:
         at_least = np.sqrt(np.einsum("ij,ij->i", off, off))
         order = np.argsort(at_least, kind="stable")
         nearest = math.inf
-        found: list[tuple[NDArray[np.float64], NDArray[np.float64]]] = []
+        found: list[_Contacts] = []
         first, size = 0, _FIRST_BATCH
         while first < len(order) and at_least[order[first]] <= nearest + reach:
             index = self._with_area[order[first : first + size]]
@@ -154,30 +211,67 @@ class SurfaceContacts:
             closest, height = _closest_points(point_m, self.triangles_m[index], normals)
             away = point_m - closest
             distance = np.linalg.norm(away, axis=1)
-            taken = distance <= nearest + reach
-            if self.on_boundary is not None and taken.any():
-                taken[taken] = self.on_boundary(closest[taken], index[taken])
-            if not taken.any():
-                continue
-            distance, away = distance[taken], away[taken]
-            nearest = min(nearest, float(distance.min()))
-            by_normal = (height[taken] >= -_ON_PLANE_RTOL * reach) | (
-                distance <= _ON_PLANE_RTOL * reach
-            )
+            by_normal = (height >= -_ON_PLANE_RTOL * reach) | (distance <= _ON_PLANE_RTOL * reach)
             length = np.where(by_normal, 1.0, distance)[:, None]
-            found.append((distance, np.where(by_normal[:, None], normals[taken], away / length)))
-        if not found:
-            return np.empty((0, 3))
-        distance = np.concatenate([d for d, _ in found])
-        directions = np.concatenate([u for _, u in found])
-        contacts: NDArray[np.float64] = directions[distance <= nearest + reach]
-        return contacts
+            batch = _Contacts(
+                distance_m=distance,
+                direction=np.where(by_normal[:, None], normals, away / length),
+                point_m=closest,
+                triangle=index,
+                tested=np.zeros(len(index), dtype=bool),
+            )
+            nearest, buried = self._nearest(batch, nearest)
+            keep = distance <= nearest + reach
+            keep[buried] = False
+            if keep.any():
+                found.append(batch.of(keep))
+        if not math.isfinite(nearest):
+            return None
+        contacts = _Contacts.join(found)
+        return contacts.of(contacts.distance_m <= nearest + reach)
+
+    def _nearest(self, batch: _Contacts, nearest_m: float) -> tuple[float, NDArray[np.int64]]:
+        """Smallest distance on the boundary of the material, and the contacts found buried.
+
+        ``nearest_m`` is the smallest distance so far, returned when no contact is nearer.
+        """
+        nearer = np.flatnonzero(batch.distance_m < nearest_m)
+        if self.on_boundary is None:
+            distances = batch.distance_m[nearer]
+            return float(distances.min(initial=nearest_m)), nearer[:0]
+        nearer = nearer[np.argsort(batch.distance_m[nearer], kind="stable")]
+        buried: list[NDArray[np.int64]] = [nearer[:0]]
+        first, size = 0, _FIRST_TESTED
+        while first < len(nearer):
+            asked = nearer[first : first + size]
+            first, size = first + size, 16 * size
+            buried.append(batch.buried(asked, self.on_boundary))
+            on_boundary = asked[batch.tested[asked]]
+            if len(on_boundary):
+                nearest_m = float(batch.distance_m[on_boundary[0]])
+                break
+        return nearest_m, np.concatenate(buried)
 
     def growth_rate(self, point_m: NDArray[np.float64], voxel_m: float) -> float | None:
         """Growth rate ``s`` of the depth along the medial surface near a voxel center.
 
+        Args:
+            point_m: The voxel center, inside the solid.
+            voxel_m: The voxel edge.
+
         Returns:
-            The rate, or ``None`` without a contact. Arguments as in :meth:`directions`.
+            The rate, or ``None`` without a contact: when no triangle has a closest point on
+            the boundary of the material.
         """
-        directions = self.directions(point_m, voxel_m)
-        return growth_rate(directions) if len(directions) else None
+        contacts = self._contacts(point_m, voxel_m)
+        if contacts is None:
+            return None
+        rate, spanning = _nearest_hull_point(contacts.direction)
+        asked = spanning[~contacts.tested[spanning]]
+        if self.on_boundary is None or len(asked) == 0:
+            return rate
+        if len(contacts.buried(asked, self.on_boundary)) == 0:
+            return rate
+        # A buried contact is seldom alone: test all the others at once.
+        contacts.buried(np.flatnonzero(~contacts.tested), self.on_boundary)
+        return growth_rate(contacts.direction[contacts.tested])

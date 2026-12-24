@@ -9,6 +9,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
+    MaterialBoundary,
     ShellRole,
     find_shells,
     on_material_boundary,
@@ -440,6 +441,53 @@ def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
     )
     assert internal.sum() == 4
     np.testing.assert_array_equal(boundary, ~internal)
+
+
+def test_a_kept_material_boundary_prepares_the_shells_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #2329: the generator asks about a few points many times.
+    ball = t0.sphere(0.05).mesh
+    vertices, faces = np.asarray(ball.vertices_m), np.asarray(ball.faces)
+    shift = np.array([0.04, 0.003, 0.002])
+    mesh = _mesh((vertices, faces), (vertices + shift, faces), _box([0.2] * 3, [0.3] * 3))
+    structure = find_shells(mesh)
+    points = mesh.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    expected = on_material_boundary(mesh, structure, points, index)
+    assert 0 < np.count_nonzero(expected) < len(expected)
+
+    built = 0
+    geometry = shells_module._ShellGeometry
+
+    def counted(*args: object) -> object:
+        nonlocal built
+        built += 1
+        return geometry(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shells_module, "_ShellGeometry", counted)
+    boundary = MaterialBoundary(mesh, structure)
+    parts = [boundary(points[i::7], index[i::7]) for i in range(7)]
+    assert built == len(structure.shells) == 3
+    for i, part in enumerate(parts):
+        np.testing.assert_array_equal(part, expected[i::7])
+
+
+@pytest.mark.parametrize("max_entries", [None, 50], ids=["grid", "no-grid"])
+def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
+    monkeypatch: pytest.MonkeyPatch, max_entries: int | None
+) -> None:
+    ball = t0.sphere(0.05).mesh
+    if max_entries is not None:
+        monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", max_entries)
+    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m)
+    points = np.random.default_rng(2329).uniform(-0.06, 0.06, (2000, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    plain = shells_module._inside(points, shell, ball.diagonal_m)
+    kept = shells_module._inside(points, shell, ball.diagonal_m, keep_columns=True)
+    assert 0 < np.count_nonzero(plain) < len(points)
+    np.testing.assert_array_equal(kept, plain)
+    assert (shell.columns is None) == (max_entries is not None)
 
 
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:

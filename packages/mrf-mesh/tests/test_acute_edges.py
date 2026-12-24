@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import GeneratedVoxelGrid, estimate_thinnest_wall, generate_voxel_grid
 from mrfoundry.mesh.generate import _FillSource
-from mrfoundry.mesh.medial_growth import SurfaceContacts, growth_rate
+from mrfoundry.mesh.medial_growth import SurfaceContacts, _closest_points, growth_rate
 from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE
 
 MAX_CELLS = 1_000_000
@@ -380,3 +380,59 @@ def test_a_triangle_without_area_is_no_contact() -> None:
     assert with_flat.growth_rate(point, 0.001) == mesh.growth_rate(point, 0.001)
     nothing = SurfaceContacts(flat, np.zeros((1, 3)))
     assert nothing.growth_rate(point, 0.001) is None
+
+
+def _spheres(offset_m: float) -> SurfaceMesh:
+    """Two finely divided spheres of 50 and 40 mm radius, the second one shifted in x."""
+    first = trimesh.creation.icosphere(subdivisions=4, radius=0.05)
+    second = trimesh.creation.icosphere(subdivisions=4, radius=0.04)
+    vertices = np.vstack([first.vertices, second.vertices + np.array([offset_m, 0.0, 0.0])])
+    faces = np.vstack([first.faces, second.faces + len(first.vertices)])
+    return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+
+
+@pytest.mark.parametrize(
+    "mesh",
+    [_spheres(0.06), _turned(_plate_through_block(), 2)],
+    ids=["spheres", "plate-through-block"],
+)
+def test_growth_rate_equals_the_rate_with_every_contact_tested(mesh: SurfaceMesh) -> None:
+    source = _FillSource.of(mesh)
+    assert source.on_boundary is not None
+    assert source.inward_normals is not None
+    contacts = source.contacts
+    assert contacts is not None
+    voxel = 0.004
+    low, high = mesh.vertices_m.min(axis=0), mesh.vertices_m.max(axis=0)
+    points = np.random.default_rng(SEED).uniform(low, high, (60, 3))
+    different = 0
+    for point in points:
+        closest, _ = _closest_points(point, source.triangles_m, source.inward_normals)
+        flags = source.on_boundary(closest, np.arange(len(closest)))
+        rates = []
+        for kept in (flags, np.ones_like(flags)):
+            subset = SurfaceContacts(source.triangles_m[kept], source.inward_normals[kept])
+            rates.append(subset.growth_rate(point, voxel))
+        rate = contacts.growth_rate(point, voxel)
+        assert rate is not None
+        assert rate == pytest.approx(rates[0], abs=1e-9)
+        different += rates[0] != pytest.approx(rates[1], abs=1e-9)
+    assert different > 0  # buried contacts do change the rate of some of these points
+
+
+def test_few_contacts_are_tested_where_none_is_buried() -> None:
+    # Issue #2329: every triangle of the sphere is a contact of a point near its center.
+    source = _FillSource.of(_spheres(0.2))
+    on_boundary = source.on_boundary
+    assert on_boundary is not None
+    assert source.inward_normals is not None
+    asked = 0
+
+    def counted(points: np.ndarray, index: np.ndarray) -> np.ndarray:
+        nonlocal asked
+        asked += len(points)
+        return on_boundary(points, index)
+
+    contacts = SurfaceContacts(source.triangles_m, source.inward_normals, counted)
+    assert contacts.growth_rate(np.array([0.0003, 0.0002, 0.0001]), 0.004) is not None
+    assert 0 < asked < len(source.triangles_m) / 10
