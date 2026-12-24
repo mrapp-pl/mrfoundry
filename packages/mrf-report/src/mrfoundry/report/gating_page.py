@@ -112,5 +112,8 @@ def _render(
     ]
     if items := [f"<li>{_e(message)}</li>" for message in import_warnings]:
         parts.append(_notice_block("Warnings of reading the casting model", items))
-    parts += [render_gating_section(inputs, result), _DOCUMENT_END]
+    parts += [
+        render_gating_section(inputs, result, has_other_warnings=bool(items)),
+        _DOCUMENT_END,
+    ]
     return "\n".join(parts)
