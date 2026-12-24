@@ -24,6 +24,7 @@ from mrfoundry.app.gating_rows import (
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.rules.gating import IngateFlow
 from mrfoundry.workflow import (
     ChartPourTime,
     FilterInput,
@@ -93,6 +94,12 @@ def _calculation(bottom_m: float = 0.0, **changes: Any) -> GatingCalculation:
 def _sizing(calculation: GatingCalculation) -> GatingSizing:
     assert calculation.sizing is not None
     return calculation.sizing
+
+
+def _flows(calculation: GatingCalculation) -> tuple[IngateFlow, ...]:
+    velocities = _sizing(calculation).velocities
+    assert velocities is not None
+    return velocities.ingates
 
 
 def _shown(rows: GatingRows, group: GatingRowGroup) -> list[tuple[GatingQuantity, str, str]]:
@@ -259,7 +266,7 @@ def test_the_choke_element_is_that_of_the_ratio_with_entered_areas() -> None:
 
 
 def test_a_velocity_at_its_limit_does_not_exceed_it() -> None:
-    velocity = _sizing(_calculation()).velocities.ingates[0].velocity_m_per_s
+    velocity = _flows(_calculation())[0].velocity_m_per_s
     limit = VelocityLimitInput(
         velocity_limit_m_per_s=SourcedValue(velocity, ("FakeLimit2000",)), verified=True
     )
@@ -369,7 +376,7 @@ def test_entered_ingates_have_their_own_level_area_flow_and_velocity() -> None:
         (i.level_above_gate.text, i.area.text, i.flow.text, i.velocity.text, i.exceeds_limit)
         for i in rows.ingates
     ] == [("0", "4", "223.2", "0.558", True), ("50", "8", "223.2", "0.279", False)]
-    flows = _sizing(calculation).velocities.ingates
+    flows = _flows(calculation)
     assert [
         (i.area.value_si, i.flow.value_si, i.velocity.value_si, i.velocity_limit.value_si)
         for i in rows.ingates
@@ -378,11 +385,35 @@ def test_entered_ingates_have_their_own_level_area_flow_and_velocity() -> None:
     assert _row(rows, _Q.INGATE_TOTAL_AREA).cell.text == "10.46"
 
 
+def test_a_left_out_ingate_has_a_level_but_no_flow_and_no_velocity() -> None:
+    above = (0.0, 0.05, 0.08)
+    ingates = (IngateInput(above, 4.0e-4), IngateInput(_RIGHT, 8.0e-4))
+    calculation = _calculation(metal_level_m=0.05, ingates=ingates)
+    left_out, open_ingate = gating_rows(calculation).ingates
+    assert (left_out.number, left_out.level_above_gate.text) == (1, "80")
+    for cell in (left_out.area, left_out.flow, left_out.velocity, left_out.velocity_limit):
+        assert (cell.value_si, cell.text) == (None, MISSING)
+    assert left_out.exceeds_limit is None
+    assert (left_out.left_out, open_ingate.left_out) == (True, False)
+    # All of 4.4642857e-4 m3/s through 8 cm2.
+    assert (open_ingate.number, open_ingate.area.text) == (2, "8")
+    assert (open_ingate.flow.text, open_ingate.velocity.text) == ("446.4", "0.558")
+    assert open_ingate.exceeds_limit is True
+
+
+def test_without_an_ingate_below_the_metal_the_other_rows_stay() -> None:
+    above = (IngateInput((0.0, 0.05, 0.08)), IngateInput((0.2, 0.05, 0.08)))
+    rows = gating_rows(_calculation(metal_level_m=0.05, ingates=above))
+    assert [ingate.velocity.value_si for ingate in rows.ingates] == [None, None]
+    assert rows.missing_sizing is None
+    assert _row(rows, _Q.CHOKE_AREA).cell.text == "17.86"
+
+
 @pytest.mark.parametrize(("factor", "exceeds"), [(1.0 - 1e-6, True), (1.0 + 1e-6, False)])
 def test_a_velocity_next_to_its_limit_does_not_read_as_the_limit(
     factor: float, exceeds: bool
 ) -> None:
-    velocity = _sizing(_calculation()).velocities.ingates[0].velocity_m_per_s
+    velocity = _flows(_calculation())[0].velocity_m_per_s
     limit = VelocityLimitInput(
         velocity_limit_m_per_s=SourcedValue(velocity * factor, ("FakeLimit2000",)), verified=True
     )

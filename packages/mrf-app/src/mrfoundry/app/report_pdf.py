@@ -58,6 +58,8 @@ _MM_PER_INCH = 25.4
 _DEFAULT_TITLE = "mrFOUNDRY report"
 _CONTEXTUAL_ALTERNATES = "calt"
 """The OpenType feature with which a font replaces characters by their context."""
+_STANDARD_LIGATURES = "liga"
+"""The OpenType feature with which a font joins letters, such as "ti", into one glyph."""
 
 
 def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
@@ -84,10 +86,13 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
     writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
     document = QTextDocument()
     # Contextual alternates off: Inter, for example, replaces the hyphen of "SHA-256" by a glyph
-    # with a private-use code, and the text of the PDF can then not be searched or copied. All
-    # text takes this from the default font, also where the HTML names another font family.
+    # with a private-use code, and the text of the PDF can then not be searched or copied.
+    # Standard ligatures off: Lato and Carlito join "ti" and "tt" into one glyph, for which the
+    # PDF has a control character. All text takes both settings from the default font, also
+    # where the HTML names another font family.
     font = document.defaultFont()
     font.setFeature(QFont.Tag(_CONTEXTUAL_ALTERNATES), 0)
+    font.setFeature(QFont.Tag(_STANDARD_LIGATURES), 0)
     document.setDefaultFont(font)
     document.setHtml(html)
     if title is None:
