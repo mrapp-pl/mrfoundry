@@ -1474,6 +1474,7 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
 def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MAX: Adiabatic()})
+    both = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: SymmetryPlane()})
     whole = run_solidification(
         box((-0.04, 0.0, 0.0), (0.04, 0.04, 0.04)), inputs(settings=settings)
     )
@@ -1490,6 +1491,11 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     assert "x_min" in warning.message
     assert "y_max" not in warning.message
     assert "model the whole casting" in warning.message
+    recorded = [w["quantity"] for w in half.provenance["warnings"]]
+    assert recorded.count(SYMMETRY_PLANE_QUANTITY) == 1
+    run = run_solidification(CUBE.mesh, inputs(outer=both))
+    [warning] = [w for w in run.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
+    assert "x_min, z_max" in warning.message
     # Only a symmetry plane gives it.
     assert SYMMETRY_PLANE_QUANTITY not in quantities(whole)
     adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
