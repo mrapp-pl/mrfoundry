@@ -247,7 +247,12 @@ column):
   [is not watertight](#the-surface-is-not-watertight).
 - "The surface, or one of the separate bodies of the model, is closed but its normals point
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
-  in CAD.
+  in CAD. When all normals of the model are reversed, the analysis reads the model as if they
+  were correct: a closed cavity inside a body stays empty. An older version filled it with
+  metal, so analyze such a project again. If only some of the bodies are inverted, or if a cavity
+  reaches out of its body, the cavity of an inverted body can still be filled with metal. A
+  separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
+  cases correct the orientation before you use the results.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
@@ -428,8 +433,8 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v2,
-current v3); run the analysis again": the analysis was computed with an earlier version of the
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v3,
+current v4); run the analysis again": the analysis was computed with an earlier version of the
 modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
@@ -676,6 +681,8 @@ available only when the project holds a STEP solid.
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
 | `error: unknown STEP file suffix (use .step or .stp): <path>` or `the STEP file is a link to a project file: <path>` | `mrf export-step` writes only to a name that ends in `.step` or `.stp`, also with `--force`. Give the full name; the suffix is not added. A symbolic link to a `.mrcast` file is refused too, because the file it points to would be replaced. | `step_export.py` (`check_step_arguments`) |
 | `error: a report file cannot end in .mrcast, the suffix of a project (nor be a link to such a file): <path>` | `mrf report` does not write over a project, also with `--force`. Choose another name, for example with `.html` or `.pdf`. | `report_export.py` (`check_report_arguments`) |
+| `error: the JSON file cannot end in .mrcast, the suffix of a project (nor be a link to such a file): <path>` (also `the HTML file` or `the PDF file`) | `mrf gating` does not write over a project, also with `--force`. No file is written. Choose another name, for example with `.json`, `.html` or `.pdf`. | `cli_gating.py` (`_require_replaceable`) |
+| `error: the surface file is a link to a project file: <path>` | `mrf mesh --surface-out` does not write through a link to a `.mrcast` file, also with `--force`, because the project it points to would be replaced. Choose another name. | `cli_mesh.py` (`_require_replaceable`) |
 
 ## Hot spots in the desktop app
 

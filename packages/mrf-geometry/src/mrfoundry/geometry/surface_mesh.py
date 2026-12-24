@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
@@ -272,10 +273,15 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
     diagonal_m = mesh.diagonal_m
     if not PLAUSIBLE_DIAGONAL_RANGE_M.contains(diagonal_m):
         limits = PLAUSIBLE_DIAGONAL_RANGE_M
+        diagonal_text, _ = (
+            outside_limit_texts(diagonal_m, limits.max, side="above")
+            if diagonal_m > limits.max
+            else outside_limit_texts(diagonal_m, limits.min, side="below")
+        )
         found.append(
             ImportWarning(
                 ImportWarningCode.IMPLAUSIBLE_SIZE,
-                f"the model's bounding-box diagonal is {diagonal_m:.6g} m when read in "
+                f"the model's bounding-box diagonal is {diagonal_text} m when read in "
                 f"'{source_unit}', outside the plausible range {limits.min:g} m to "
                 f"{limits.max:g} m; check the length unit of the file",
             )
