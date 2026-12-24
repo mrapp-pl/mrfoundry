@@ -49,7 +49,9 @@ the grid it is taken from, so the grid is refined until the estimate settles. Ea
 lays out and voxelizes the grid exactly as it would be returned (same alignment, padding
 and cell limit) and estimates the thinnest wall on it: the central estimate ``t``, the
 smallest ridge value ``D_max``, and any hidden ridge (a thinner section next to a thicker
-one that the ridge test rejected). The first pass uses ``min(bounding-box extent) / 8``.
+one that the ridge test rejected). Both leave out the flanks of acute edges, which the
+generator tells by the surface mesh ("Acute edges" in :mod:`mrfoundry.mesh.resolution`, issue
+#2034). The first pass uses ``min(bounding-box extent) / 8``.
 From an estimate on a grid with largest voxel edge ``h`` the next spacing is
 
 * ``s = (2 D_max - h) / (N + 1)`` with ``N = min_voxels_across_wall``; because
@@ -132,6 +134,15 @@ boss, whose walls fall between the voxel centers of the first passes, and a 200 
 with a 5 mm fin are refined until the thin wall is on the grid and estimated (see the
 tests).
 
+A 50 mm wedge of 45 degrees (right isosceles) settles without a warning and below 10,000
+cells in each of 24 random orientations; without the edge test 10 of them end at a limit of
+1 million cells. Two kinds of solids can still refine to the limit, with warnings. Edges
+below 45 degrees do because the thin-section measure counts them as sections with too few
+voxels at any spacing. Corners of three or more faces can, even when every edge opens by more
+than 45 degrees, because the edge test does not reach all of them: a tetrahedron with three
+50 mm legs at right angles does in each of 24 random orientations (what "Acute edges" does
+not cover, in :mod:`mrfoundry.mesh.resolution`).
+
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant. Automatic spacing is coarsened to respect it, with a warning; an explicit
 spacing that exceeds it is an error, so a requested resolution is never changed silently.
@@ -171,6 +182,7 @@ import math
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import cached_property
 from typing import Any, Literal
 
 import numpy as np
@@ -204,8 +216,10 @@ from mrfoundry.mesh.fill_check import (
     sections_thinner_than,
     thin_section_warnings,
 )
+from mrfoundry.mesh.medial_growth import SurfaceContacts
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
+    EDGE_GROWTH_RATE,
     EXPLICIT_INPUT_ADVICE,
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
@@ -626,6 +640,13 @@ class _FillSource:
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
 
+    @cached_property
+    def contacts(self) -> SurfaceContacts | None:
+        """The surface for the edge test; ``None`` when the material side is not known."""
+        if self.inward_normals is None:
+            return None
+        return SurfaceContacts(self.triangles_m, self.inward_normals, self.on_boundary)
+
     @classmethod
     def of(cls, surface_mesh: SurfaceMesh) -> _FillSource:
         structure = find_shells(surface_mesh)
@@ -654,6 +675,25 @@ class _FillSource:
 
     def fill(self, layout: GridLayout) -> MaterialFill:
         return fill_material(self.triangles_m, layout, self.face_weights)
+
+    def estimate(self, grid: VoxelGrid, parallel: int) -> WallEstimate | None:
+        """The thinnest-wall estimate on ``grid``, without the flanks of acute edges.
+
+        See "Acute edges" in :mod:`mrfoundry.mesh.resolution`. When the material side of
+        the triangles is not known, or a voxel center has no contact, the ridge test on the
+        grid alone decides.
+        """
+        contacts = self.contacts
+        if contacts is None:
+            return estimate_thinnest_wall(grid, parallel=parallel)
+        origin_m, spacing_m = np.asarray(grid.origin_m), np.asarray(grid.spacing_m)
+
+        def is_edge(index: tuple[int, int, int]) -> bool:
+            center_m = origin_m + (np.asarray(index) + 0.5) * spacing_m
+            rate = contacts.growth_rate(center_m, grid.max_spacing_m)
+            return rate is not None and rate > EDGE_GROWTH_RATE
+
+        return estimate_thinnest_wall(grid, parallel=parallel, is_edge=is_edge)
 
     def check(self, filled: MaterialFill, thin_section_m: float | None) -> FillCheck:
         """The fill check; ``thin_section_m`` as in :func:`check_fill`."""
@@ -799,7 +839,7 @@ def _auto_spacing(
         limited = used > spacing * (1.0 + COUNT_RTOL)
         filled = fill_source.fill(layout)
         grid = filled.grid
-        estimate = estimate_thinnest_wall(grid, parallel=parallel)
+        estimate = fill_source.estimate(grid, parallel)
         fill = fill_source.check(filled, min_voxels * grid.max_spacing_m)
         resolved = _pass_resolved(fill)
         current = _Pass(grid, estimate, fill, spacing, used, limited, index)
@@ -1063,7 +1103,7 @@ def generate_voxel_grid(
         filled = fill_source.fill(layout)
         grid = filled.grid
         if thickness is None:
-            estimate = estimate_thinnest_wall(grid, parallel=parallel)
+            estimate = fill_source.estimate(grid, parallel)
     elif thickness is not None:
         mode = "auto"
         target = thickness / min_voxels_across_wall

@@ -1,0 +1,19 @@
+[project]
+name = "mrf-solid"
+version = "0.0.0"
+description = "Solidification simulation on the voxel grid with the enthalpy method."
+requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "numpy>=2.2",
+    "mrf-core",
+    "mrf-mesh",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mrfoundry"]
