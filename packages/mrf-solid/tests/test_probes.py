@@ -94,7 +94,8 @@ def test_the_band_of_rounding_is_that_of_the_axis(axis: int) -> None:
     np.moveaxis(ids, axis, 0)[0] = METAL
     spacing_m = [0.01, 0.01, 0.01]
     spacing_m[axis] = 0.001
-    grid = MaterialDomain(np.asarray(ids, dtype=np.uint8), (1.0,) * 3, tuple(spacing_m), TABLE)
+    spacing = (spacing_m[0], spacing_m[1], spacing_m[2])
+    grid = MaterialDomain(np.asarray(ids, dtype=np.uint8), (1.0, 1.0, 1.0), spacing, TABLE)
     for off_m, on_face in ((2e-6, True), (-2e-6, True), (2e-5, False), (-2e-5, False)):
         point = [1.0 + 0.4 * h for h in spacing_m]
         point[axis] = 1.001 + off_m
