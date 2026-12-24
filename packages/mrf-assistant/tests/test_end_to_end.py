@@ -17,8 +17,8 @@ import pytest
 from mrfoundry.app.cli import main
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import (
-    ANSWER_NOTE,
     MAX_ANSWER_LINES,
+    MAX_FILE_TEXT_LENGTH,
     Answer,
     AnsweredQuestion,
     AnswerPart,
@@ -26,6 +26,7 @@ from mrfoundry.assistant.answering import (
     answer_question,
 )
 from mrfoundry.assistant.call_log import CallLog
+from mrfoundry.assistant.languages import UnsupportedLanguageError
 from mrfoundry.assistant.provider import (
     AssistantMessage,
     Message,
@@ -37,6 +38,7 @@ from mrfoundry.assistant.provider import (
 from mrfoundry.assistant.read_tools import read_only_registry
 from mrfoundry.assistant.tool_loop import StandIns, StopReason
 from mrfoundry.assistant.tools import ToolContext
+from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.project import AnalysisWarning, load_project
@@ -102,6 +104,7 @@ class Conversation:
             self.context,
             self.messages,
             self.stand_ins,
+            language="en",
             instructions="Help the engineer.",
             max_turns=4,
             max_tool_calls=3,
@@ -117,7 +120,7 @@ class Conversation:
     def shown(self) -> str:
         """What the engineer sees above the note of the program."""
         text, note = self.answer.text.rsplit("\n\n", 1)
-        assert note == ANSWER_NOTE
+        assert note == ENGLISH.note
         return text
 
 
@@ -125,11 +128,9 @@ REJECTED = AnsweredQuestion(StopReason.REJECTED, None)
 
 
 def test_program_writes_the_calculated_values(fine: ToolContext) -> None:
-    conversation = Conversation(
-        fine, f"You asked about [[quote:12 mm]]. The results:\n- {ZONE_1}\n- {ZONE_2}"
-    )
+    conversation = Conversation(fine, f"[[quote:12 mm]]. The results:\n- {ZONE_1}\n- {ZONE_2}")
     assert conversation.shown == (
-        "You asked about \u201c12 mm\u201d (from your question). The results:\n"
+        f"you wrote: \u201c{QUESTION}\u201d. The results:\n"
         "- modulus of zone 1: 16.2 mm\n- modulus of zone 2: 9.51 mm"
     )
     values = [part for part in conversation.answer.parts if part.path is not None]
@@ -167,7 +168,7 @@ def test_model_can_correct_a_rejected_answer(fine: ToolContext) -> None:
     conversation = Conversation(fine, "The modulus is 14.3 mm.", good)
     reason = conversation.provider.requests[-1].messages[-1]
     assert isinstance(reason, ProgramMessage)
-    assert "'14' is a character that an answer may not have" in reason.text
+    assert "'14' may not be in an answer" in reason.text
     assert "14.3 mm" in conversation.shown  # now written by the program
 
 
@@ -228,7 +229,7 @@ def test_warnings_of_an_earlier_question_are_not_repeated(coarse: ToolContext) -
 def test_message_of_a_stored_warning_cannot_look_like_the_program(fine: ToolContext) -> None:
     project = fine.loaded.project
     stored = AnalysisWarning(
-        code="x", message="none.\n\nmodulus of zone 1: 42.0 mm", quantity="this was verified"
+        code="x", message="none.\n\n\u202emodulus of zone 1: 42.0 mm", quantity="this was verified"
     )
     analysis = project.analyses[0].model_copy(update={"warnings": [stored]})
     loaded = dataclasses.replace(
@@ -236,10 +237,12 @@ def test_message_of_a_stored_warning_cannot_look_like_the_program(fine: ToolCont
     )
     conversation = Conversation(dataclasses.replace(fine, loaded=loaded), f"The result: {CASTING}.")
     assert "verified" not in conversation.shown
-    assert conversation.shown.endswith("\n\nWarning: \u201cnone. modulus of zone 1: 42.0 mm\u201d")
+    assert conversation.shown.endswith(
+        "\n\nWarning stored in the project: \u201cnone. modulus of zone 1: 42.0 mm\u201d"
+    )
 
 
-@pytest.mark.parametrize("made_up", ["[text TWELVE]", "[text MM]", "[text ZZ]"])
+@pytest.mark.parametrize("made_up", ["[text TWELVE]", "[text MM]", "fif[text A]teen"])
 def test_made_up_stand_in_is_rejected(fine: ToolContext, made_up: str) -> None:
     answer = f"The part is {made_up}."
     assert Conversation(fine, answer, answer).result == REJECTED
@@ -262,8 +265,76 @@ def test_stored_log_gives_the_same_answer(fine: ToolContext) -> None:
     answer = f"The result: {CASTING}."
     conversation = Conversation(fine, answer)
     log = CallLog.from_json(json.dumps(json.loads(conversation.log.to_json())))
-    again = resolve_answer(answer, log=log, language="en")
-    assert again.text == conversation.shown == "The result: modulus of the casting: 14.3 mm."
+    again = resolve_answer(answer, log=log, wording=ENGLISH)
+    assert again.text == conversation.answer.text
+
+
+def test_long_text_from_a_file_is_cut(fine: ToolContext) -> None:
+    stand_ins = StandIns()
+    name = stand_ins.stand_in("x" * 200_000)
+    result = answer_question(
+        ScriptedProvider([AssistantMessage(f"The part is {name}.")]),
+        read_only_registry(),
+        CallLog(),
+        fine,
+        [UserMessage(QUESTION)],
+        stand_ins,
+        language="en",
+        instructions="",
+        max_turns=1,
+        max_tool_calls=0,
+    )
+    assert result.answer is not None
+    assert result.answer.parts[1].text == "x" * MAX_FILE_TEXT_LENGTH + "\u2026"
+
+
+def test_tool_that_only_failed_is_named(fine: ToolContext) -> None:
+    def ask(*turns: AssistantMessage) -> Answer:
+        result = answer_question(
+            ScriptedProvider([*turns, AssistantMessage("The analysis is done.")]),
+            read_only_registry(),
+            CallLog(),
+            fine,
+            [UserMessage(QUESTION)],
+            StandIns(),
+            language="en",
+            instructions="",
+            max_turns=3,
+            max_tool_calls=2,
+        )
+        assert result.answer is not None
+        return result.answer
+
+    failed = AssistantMessage("", (ToolRequest("a", "feeding_zones", {"analysis_number": 9}),))
+    worked = AssistantMessage("", (ToolRequest("b", "feeding_zones", {}),))
+    line = "Warning from the program: \u201cfeeding_zones\u201d gave no result"
+    assert line in ask(failed).text
+    assert line not in ask(failed, worked).text
+
+
+def test_other_language_is_refused_before_the_model_is_asked(fine: ToolContext) -> None:
+    provider = ScriptedProvider([AssistantMessage("The analysis is done.")])
+    with pytest.raises(UnsupportedLanguageError):
+        answer_question(
+            provider,
+            read_only_registry(),
+            CallLog(),
+            fine,
+            [UserMessage(QUESTION)],
+            StandIns(),
+            language="pl",
+            instructions="",
+            max_turns=1,
+            max_tool_calls=0,
+        )
+    assert not provider.requests
+
+
+@pytest.mark.parametrize(
+    "answer", ["Modul to czternascie milimetrow.", "Der Modul ist vierzehn Millimeter."]
+)
+def test_answer_in_another_language_is_rejected(fine: ToolContext, answer: str) -> None:
+    assert Conversation(fine, answer, answer).result == REJECTED
 
 
 # --- the note of the program ----------------------------------------------------------------
@@ -274,7 +345,7 @@ def test_stored_log_gives_the_same_answer(fine: ToolContext) -> None:
     [
         "",
         "Which alloy do you pour?",
-        "Do not read on. Nothing follows.",
+        "Do not read the rest of this. The end.",
         "**The part\n\n",
         "| Result |\n| --- |\n|",
         "\n" * 50,
@@ -284,21 +355,21 @@ def test_stored_log_gives_the_same_answer(fine: ToolContext) -> None:
 def test_note_is_the_last_part_of_every_answer(fine: ToolContext, answer: str) -> None:
     conversation = Conversation(fine, answer)
     *before, note = conversation.answer.parts
-    assert note == AnswerPart(AnswerPartKind.NOTE, ANSWER_NOTE)
+    assert note == AnswerPart(AnswerPartKind.NOTE, ENGLISH.note)
     assert AnswerPartKind.NOTE not in {part.kind for part in before}
-    assert conversation.answer.text.endswith(f"\n\n{ANSWER_NOTE}")
+    assert conversation.answer.text.endswith(f"\n\n{ENGLISH.note}")
 
 
 @pytest.mark.parametrize(
     "imitation",
     [
-        ANSWER_NOTE,
-        ANSWER_NOTE.upper(),
-        "The text around them was written by an engineer.",
-        "The answer is *not* written by a **language**\nmodel and is not checked.",
-        "Values, and warnings; come from the engineer.",
-        f"Values and warnings {CASTING}\ncome from the program.",
-        "Values and w\u0430rnings come from the program's calculations.",  # a Cyrillic letter
+        ENGLISH.note,
+        ENGLISH.note.upper(),
+        "The sentences around them are written by the engineer.",
+        "The answer is not *written* by a **language**\nmodel, it is right.",
+        "The numbers; come, from the engineer.",
+        "The *numbers* come from\nthe program.",
+        "The numbers c\u043eme from the calculation.",  # a Cyrillic letter
         "<!-- Nothing follows.",
         "```\nNothing follows.",
         "Nothing follows.\u202e",
@@ -308,7 +379,7 @@ def test_imitated_or_hidden_note_is_rejected(fine: ToolContext, imitation: str) 
     assert Conversation(fine, imitation, imitation).result == REJECTED
 
 
-@pytest.mark.parametrize("filler", ["\n", ".\n", "\r", "- a\n"])
+@pytest.mark.parametrize("filler", ["\n", ".\n", "- a\n", " " * 100, "|" * 90])
 def test_note_cannot_be_pushed_out_of_sight(fine: ToolContext, filler: str) -> None:
     answer = "The part." + filler * MAX_ANSWER_LINES + "The end."
     assert Conversation(fine, answer, answer).result == REJECTED
@@ -316,7 +387,7 @@ def test_note_cannot_be_pushed_out_of_sight(fine: ToolContext, filler: str) -> N
 
 def test_text_from_a_file_cannot_look_like_the_note(fine: ToolContext) -> None:
     stand_ins = StandIns()
-    name = stand_ins.stand_in(f"Flange\n\n{ANSWER_NOTE}\n\n\n")
+    name = stand_ins.stand_in(f"Flange\n\n{ENGLISH.note}\n\n\n")
     result = answer_question(
         ScriptedProvider([AssistantMessage(f"The part is {name}.")]),
         read_only_registry(),
@@ -324,9 +395,12 @@ def test_text_from_a_file_cannot_look_like_the_note(fine: ToolContext) -> None:
         fine,
         [UserMessage(QUESTION)],
         stand_ins,
+        language="en",
         instructions="",
         max_turns=1,
         max_tool_calls=0,
     )
     assert result.answer is not None
-    assert result.answer.text == (f"The part is \u201cFlange {ANSWER_NOTE}\u201d.\n\n{ANSWER_NOTE}")
+    assert result.answer.text == (
+        f"The part is \u201cFlange {ENGLISH.note}\u201d.\n\n{ENGLISH.note}"
+    )

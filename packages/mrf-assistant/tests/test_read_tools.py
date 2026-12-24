@@ -16,6 +16,7 @@ import pytest
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
 from mrfoundry.assistant.read_tools import (
+    INCONSISTENT_MODULUS_CODE,
     OLD_MODULUS_METHOD_CODE,
     OLDER_ANALYSIS_CODE,
     PROGRAM_QUANTITIES,
@@ -26,7 +27,7 @@ from mrfoundry.assistant.read_tools import (
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, reply_content
 from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
-from mrfoundry.assistant.wording_types import AnswerLanguage
+from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -407,6 +408,24 @@ def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None
     assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
 
 
+def test_changed_modulus_has_a_warning(dumbbell: ToolContext) -> None:
+    project = dumbbell.loaded.project
+    modulus = project.analyses[-1].modulus
+    assert modulus is not None
+    changed = project.analyses[-1].model_copy(
+        update={"modulus": modulus.model_copy(update={"modulus_m": 0.042})}
+    )
+    loaded = dataclasses.replace(
+        dumbbell.loaded, project=project.model_copy(update={"analyses": [changed]})
+    )
+    codes = [
+        {warning.code for warning in _run(context, "modulus_and_hot_spots").warnings}
+        for context in (dumbbell, dataclasses.replace(dumbbell, loaded=loaded))
+    ]
+    assert [INCONSISTENT_MODULUS_CODE in found for found in codes] == [False, True]
+    assert INCONSISTENT_MODULUS_CODE in PROGRAM_WARNING_CODES
+
+
 def test_feeding_zones(dumbbell: ToolContext) -> None:
     record = _run(dumbbell, "feeding_zones")
     data, expected = _output(record), _expected(dumbbell)
@@ -522,7 +541,7 @@ def test_values_of_an_older_analysis_carry_a_warning(dumbbell: ToolContext, name
         assert "come from analysis 1; the last analysis of the project is analysis 2" in (
             warning.message
         )
-        shown = resolve_answer("[[call-1:/spacing_m/0]]", log=log, language="en")
+        shown = resolve_answer("[[call-1:/spacing_m/0]]", log=log, wording=ENGLISH)
         assert warning.message in shown.text
     for arguments in ({}, {"analysis_number": 2}):
         codes = [warning.code for warning in _run(two, name, **arguments).warnings]
@@ -642,17 +661,14 @@ def test_gating_calculation(dumbbell: ToolContext, inputs: GatingInputs) -> None
 @pytest.mark.parametrize(
     "name", ["model_summary", "modulus_and_hot_spots", "feeding_zones", "gating_calculation"]
 )
-@pytest.mark.parametrize("language", ["en", "pl"])
-def test_every_reference_in_a_reply_can_be_in_an_answer(
-    dumbbell: ToolContext, name: str, language: AnswerLanguage
-) -> None:
+def test_every_reference_in_a_reply_can_be_in_an_answer(dumbbell: ToolContext, name: str) -> None:
     log = CallLog()
     record = execute(read_only_registry(), log, _with_mold(dumbbell, gating=_entered()), name, {})
     _output(record)
     references = re.findall(r"\[\[.*?\]\]", reply_content(record, StandIns()))
     assert len(references) > 5
     answer = "\n".join(references)
-    resolved = resolve_answer(answer, log=log, language=language)
+    resolved = resolve_answer(answer, log=log, wording=ENGLISH)
     assert resolved.is_accepted, resolved.explanation()
 
 

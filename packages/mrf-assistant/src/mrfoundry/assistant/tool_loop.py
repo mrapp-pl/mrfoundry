@@ -110,17 +110,18 @@ ANSWER_NOTICE: Final = (
     "at the start of a line or a sentence, or after a colon or a comma, and followed by a full "
     "stop, a comma, a semicolon or the end of the line. Write 'The result: "
     "[[call-2:/zones/0/modulus_m]].' and not 'The modulus is [[call-2:/zones/0/modulus_m]].' Only "
-    "the reference of the number of a zone, the field zone, zone_a or zone_b, and a quote may "
-    "stand inside a sentence. Never make up a reference. Use only results of calls that you made "
-    "after the last message of the engineer; the project may have changed, so call a tool again "
-    "when you need an older result. A number without one, also in an error or a text, cannot be "
-    "in the answer; describe it without the number. To repeat a number or a name that the "
-    "engineer wrote, quote it exactly: [[quote:12 mm]]. Do not calculate, estimate, judge or "
-    "compare, and use no words that do, such as larger, above, compare, enough, limit, total or "
-    "too: when a result says yes or no to a comparison, put the reference of that yes or no; when "
-    "none does, write 'No tool answers this question.' and give the values. If no tool gives a "
-    "value, say that it is not available. If there is none of something, put the count_ref of its "
-    "list. Do not write about warnings; the program shows those of the results itself. Use only "
+    "the reference of the number of a zone, the field zone, zone_a or zone_b, may stand inside a "
+    "sentence. Never make up a reference. Use only results of calls that you made after the last "
+    "message of the engineer; the project may have changed, so call a tool again when you need an "
+    "older result. A number without one, also in an error or a text, cannot be in the answer; "
+    "describe it without the number. To repeat a number or a name that the engineer wrote, quote "
+    "it exactly and on its own, such as [[quote:12 mm]]; the program shows the whole sentence of "
+    "the engineer. Do not calculate, estimate, judge or compare, and use no words that do, such "
+    "as larger, above, compare, enough, limit, total or too: when a result says yes or no to a "
+    "comparison, put the reference of that yes or no; when none does, write 'No tool answers this "
+    "question.' and give the values. If no tool gives a value, say that it is not available. If "
+    "there is none of something, put the count_ref of its list. Do not write about warnings, "
+    "notes or messages of the program; the program shows those of the results itself. Use only "
     "letters and common punctuation, no HTML, no code formatting, and no square brackets except "
     "in references and stand-ins. The program checks every answer. When it rejects one, it tells "
     "you why; then answer again."
@@ -175,10 +176,9 @@ class StandIns:
             self._stand_ins[text] = stand_in
         return self._stand_ins[text]
 
-    def unknown(self, answer: str) -> tuple[str, ...]:
-        """Return the stand-ins in ``answer`` that no text has: the model made them up."""
-        found = _STAND_IN_RE.findall(answer)
-        return tuple(dict.fromkeys(part for part in found if part not in self._texts))
+    def __contains__(self, stand_in: object) -> bool:
+        """Return whether a text has this stand-in; else the model made it up."""
+        return stand_in in self._texts
 
     def segments(self, answer: str) -> tuple[Segment, ...]:
         """Split ``answer`` and put the texts in place of their stand-ins.

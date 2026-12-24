@@ -56,6 +56,7 @@ from mrfoundry.assistant.tools import (
     ToolRegistry,
     ToolResult,
 )
+from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.project import LoadedProject, Project, Provenance
@@ -593,9 +594,9 @@ def test_answer_notice_shows_the_form_of_a_real_reference() -> None:
     assert " [[quote:12 mm]]. " in ANSWER_NOTICE
     # The examples are what the check accepts and rejects.
     good, bad, no_comparison = re.findall(r"'([A-Z][^']*)'", ANSWER_NOTICE)
-    assert resolve_answer(no_comparison, log=log, language="en").is_accepted
-    assert resolve_answer(good, log=log, language="en").is_accepted
-    assert not resolve_answer(bad, log=log, language="en").is_accepted
+    assert resolve_answer(no_comparison, log=log, wording=ENGLISH).is_accepted
+    assert resolve_answer(good, log=log, wording=ENGLISH).is_accepted
+    assert not resolve_answer(bad, log=log, wording=ENGLISH).is_accepted
 
 
 # --- content of a reply -------------------------------------------------------------------

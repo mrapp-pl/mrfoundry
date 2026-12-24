@@ -1,11 +1,12 @@
-"""The English words for answers of the assistant; see :mod:`mrfoundry.assistant.wording_types`."""
+"""The English words for answers of the assistant; see :mod:`mrfoundry.assistant.wording`."""
 
 from typing import Final
 
-from mrfoundry.assistant.wording_types import PartName, Wording
+from mrfoundry.assistant.wording import PartName, Wording
 
 ENGLISH: Final = Wording(
     decimal_mark=".",
+    has_space_before_percent=False,
     quantities={
         "bounds_max": "largest coordinate",
         "bounds_min": "smallest coordinate",
@@ -19,20 +20,25 @@ ENGLISH: Final = Wording(
         "is_watertight": "watertight",
         "density_liquid": "density of the liquid metal",
         "density_solid": "density of the casting",
-        "exceeds_velocity_limit": "velocity above its limit",
-        "left_out": "no metal flows through it",
+        "contact_area": "contact section",
+        "cooling_area": "cooling surface",
+        "exceeds_velocity_limit": "exceeded velocity limit",
+        "head": "metal head",
+        "gate_level": "reference gate level",
+        "left_out": "lack of metal flow",
         "loss_coefficient_max": "largest valid loss coefficient",
         "loss_coefficient_min": "smallest valid loss coefficient",
         "level_above_gate": "level relative to the gate",
         "level_reached_above_gate": "level reached above the gate",
         "literature_choke_area": "area of the choke by the literature",
         "literature_effective_head": "effective head by the literature",
-        "min_prominence": "smallest prominence of a hot spot",
+        "min_prominence": "hot spot threshold",
         "min_voxels_across_wall": "voxels needed across a wall",
         "neck_radius": "radius",
         "peak_to_mean_flow_ratio": "peak-to-mean flow ratio",
-        "runner": "area of the runner",
-        "sprue_bottom": "area of the sprue at the bottom",
+        "runner_m2": "area of the runner",
+        "spacing": "voxel spacing",
+        "sprue_bottom_m2": "area of the sprue at the bottom",
         "sprue_top_area": "area of the sprue at the top",
         "thinnest_wall": "thickness of the thinnest wall",
         "thinnest_wall_uncertainty": "uncertainty of the thinnest wall",
@@ -52,7 +58,6 @@ ENGLISH: Final = Wording(
         "riser": PartName("riser", "of the riser"),
         "risers": PartName("riser", "of riser"),
         "sizing": PartName("", ""),
-        "zone": PartName("zone", "of zone"),
         "zones": PartName("zone", "of zone"),
     },
     of_unknown_part="of {}",
@@ -80,29 +85,52 @@ ENGLISH: Final = Wording(
     at_least="at least {}",
     at_most="at most {}",
     between="{} to {}",
-    from_question="from your question",
+    quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
+    note=(
+        "The numbers come from the calculation. The sentences around them are written by a "
+        "language model and are not checked."
+    ),
+    letters="A-Za-z",
+    suffixes="s|t|re|ve|ll|d|m",
+    # Without words that look like one of a neighboring language, such as "a", "to" and "was".
+    known_words=(
+        r"the|an|is|are|were|been|of|and|or|for|with|without|from|as|it|its|this|that|these|"
+        r"those|there|here|you|your|yours|our|have|has|had|does|did|can|cannot|could|would|"
+        r"should|must|not|which|what|who|how|where|when|why|if|but|because|then|please|be|into|"
+        r"about|yet|only|also|"
+        r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|pour(?:ed)?|"
+        r"results?|risers?|sized?|speeds?|velocity|zones?"
+    ),
     number_words=(
         r"zero\w*|nil|nought|naught|ones?|two\w*|three\w*|four\w*|fif\w+|five\w*|six\w*|seven\w*|"
         r"eight\w*|nine\w*|nint\w+|ten|tens|tenth\w*|tenfold|eleven\w*|twel\w+|twent\w+|"
         r"thir(?:d|t)\w*|for(?:ty|tieth)\w*|\w+teen\w*|hundred\w*|thousand\w*|"
         r"\w*(?:m|b|tr)illion\w*|"
         r"dozens?|scores?|couple|pairs?|half|halves|halv\w+|quarter\w*|doubl\w+|twice|thrice|"
-        r"tripl\w+|treble\w*|quadrupl\w+|twofold|both|single|sole|trio|duo|unity|handful\w*|\w+uple[ds]?|"
+        r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|sole|lone|solitary|dual|twin\w*|"
+        r"trio|triad|trinity|duo|deuce|quartet|quintet|sextet|septet|octet|grand|unity|handful\w*|"
+        r"nothing|none|neither|zilch|null|void|tenths?|\w+uple[ds]?|"
         # A count of zero.
-        r"no (?:\w+ )?(?:zones?|spots?|necks?|ingates?|risers?|chills?|filters?)"
+        r"(?:no|any|without|free of) (?:\w+ )?(?:zones?|spots?|necks?|ingates?|risers?|feeders?|"
+        r"chills?|filters?)"
     ),
     unit_words=(
-        r"(?:milli|centi|deci|kilo|micro|nano)?(?:met(?:er|re)s?|grams?|lit(?:er|re)s?)|microns?|"
-        r"inch(?:es)?|foot|feet|ft|yards?|miles?|tons?|tonnes?|pounds?|lbs?|ounces?|oz|"
-        r"gallons?|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|"
-        r"fortnights?|degrees?|deg|celsius|kelvins?|fahrenheit|per ?cent\w*|pct|bars?|"
-        r"pascals?|newtons?|watts?|joules?|"
-        # Not "w", the Polish "in", and not the "m" of the Polish "m.in.".
-        r"[kcdm]m|m(?!\.in\b)|[km]?g|kgs|[mcd]?l|ms|s|h|hr|min|cc|cu|sq|k|c|f|[mk]?pa|[mk][nwj]"
+        r"(?:milli|centi|deci|deca|hecto|kilo|mega|giga|micro|nano)?"
+        r"(?:met(?:er|re)s?|grams?|lit(?:er|re)s?|sec(?:ond)?s?|pascals?|newtons?|watts?|joules?|"
+        r"bars?|kelvins?|hertz|volts?|amps?|tons?|tonnes?)|microns?|thous?|mils?|centigrade|"
+        r"hundredweights?|cwt|quarts?|pints?|hectares?|acres?|atmospheres?|atm|psi|ksi|mbar|hpa|"
+        r"msecs?|rpm|[mk]ph|[km]?hz|pp[mb]|per ?mille?|decades?|centur(?:y|ies)|"
+        r"inch(?:es)?|foot|feet|ft|yards?|miles?|pounds?|lbs?|ounces?|oz|"
+        r"gallons?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|"
+        r"fortnights?|degrees?|deg|celsius|fahrenheit|per ?cent\w*|pct|"
+        r"[kcdmnu]?m|[km]?g|kgs|[mcd]?l|ms|s|h|hr|min|cc|cu|sq|k|c|f|[mk]?pa|[mk]?[nwj]"
     ),
-    warning_words=r"warn\w*|caution\w*",
-    shared_words=r"(?!)",
+    warning_words=(
+        r"warn\w*|caution\w*|not(?:e|es|ice|ices)|alerts?|remarks?|messages?|ignor\w+|"
+        r"disregard\w*|(?:in)?valid\w*|(?:un)?safe\w*|(?:un)?reliab\w+|mistakes?|mistaken|wrong\w*|"
+        r"(?:in)?correct\w*|errors?|ranges?"
+    ),
     judging_words=(
         # Comparing words. "First" and "last" say an order in time and stay allowed.
         r"more|less|lesser|few(?:er|est)|great(?:er|est)|larg(?:er|est)|big(?:ger|gest)|"
@@ -115,10 +143,12 @@ ENGLISH: Final = Wording(
         r"outside|exceed\w*|surpass\w*|equals?|equal\w+|same|identical\w*|similar\w*|enough|"
         r"sufficien\w+|insufficien\w+|suffice\w*|adequate\w*|inadequate\w*|too|"
         r"max|min|maxim\w+|minim\w+|limit\w*|threshold\w*|compar\w+|match\w*|meets?|met|"
-        r"satisf\w+|fulfil\w*|"
+        r"satisf\w+|as \w+ as|superior|inferior|excessive\w*|outrank\w*|outperform\w*|"
+        r"pass(?:es|ed)|fail\w*|huge|tiny|fulfil\w*|"
         # Calculating words.
         r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|ratios?|"
         r"average\w*|mean|median|totals?|totall\w+|per|squared?|cubed|negative|"
+        r"inside|enlarg\w+|shorten\w*|beats?|(?:un)?acceptabl\w+|(?:und|ov)er\w+|drops?|"
         r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
     ),
 )
