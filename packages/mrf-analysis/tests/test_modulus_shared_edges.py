@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots, zone_moduli
 from mrfoundry.analysis.modulus import casting_modulus
 from mrfoundry.geometry import SurfaceMesh
@@ -225,9 +225,11 @@ def test_bodies_separated_the_wrong_way_round_keep_the_field_and_the_zones() -> 
         SurfaceMesh.from_arrays(separate.vertices_m, separate.faces)
     )
     analyses = [
-        find_hot_spots(distance_field_m(generate_voxel_grid(mesh, SPACING_M).grid))
+        # The generated grid, not the bare one: that has no mesh to measure to.
+        find_hot_spots(distance_field_m(generate_voxel_grid(mesh, SPACING_M)))
         for mesh in (separate, wrong)
     ]
+    assert analyses[1].field.reference is DistanceReference.SURFACE
     np.testing.assert_allclose(analyses[1].field.values_m, analyses[0].field.values_m, atol=1e-9)
     moduli = [
         [zone.modulus_m for zone in zone_moduli(analysis, mesh)]

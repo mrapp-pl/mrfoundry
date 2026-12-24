@@ -136,7 +136,7 @@ def material_surface(mesh: SurfaceMesh, structure: ShellStructure | None = None)
     if len(structure.shells) < 2 or structure.face_weights is None:
         return whole
 
-    # The triangles no other shell cuts first, as whole triangles; then the pieces.
+    # The triangles without a cut first, as whole triangles; then the pieces.
     noise_m = _noise_m(mesh)
     cuts = _cuts(mesh, structure, triangles, noise_m)
     # A cut within the contact tolerance of a border would leave a strip that lies in the
