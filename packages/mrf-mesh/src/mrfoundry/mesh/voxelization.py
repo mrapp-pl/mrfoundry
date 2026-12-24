@@ -18,14 +18,24 @@ triangles are not consistently oriented the roles are unknown and the parity rul
 of overlapping bodies, and the import reports the inconsistent orientation.
 
 Ties are broken by sampling every voxel center a small, fixed distance off its nominal
-position, in the +x, +y and +z directions. In x and y this keeps the rays off mesh edges and
-vertices (which would count a crossing twice or not at all). In z it decides a center that
+position, in the +x, +y and +z directions. In x and y this moves the rays off the mesh edges
+and vertices that lie on or near voxel center planes. In z it decides a center that
 lies on a face plane, or near one, always the same way: a face crossing at the height of a
 center counts as below it. Together this is one half-open ``[min, max)`` rule on all three
 axes: a center on a lower (-x, -y, -z) face of the solid is inside, a center on an upper
 face is outside. So a face on a voxel-center plane gives a whole layer, set or clear, never
 a layer decided by rounding, and a box whose faces lie on voxel-center planes keeps its
 exact voxel count.
+
+**A ray through a mesh edge.** The shift slides a sample along an edge that runs in the
+direction of the shift, so an edge through a voxel center can still meet its ray to within
+rounding. The two triangles at the edge must then agree on the side the ray passes, or the
+crossing counts twice or not at all and the whole column above it is wrong (issue #2245). So
+a pair of a triangle and a column whose edge functions are not larger than their rounding
+error is decided in exact rational arithmetic (:func:`_exact_crossing`), and a ray exactly on
+an edge or a vertex counts as moved by an infinitesimal step in +x and a still smaller one in
++y, in line with the ``[min, max)`` rule. Every ray then crosses a closed mesh consistently.
+Such pairs are rare; all others use float64 only.
 
 **Float64 and float32 input give the same mask.** The same model may come with float64
 coordinates (a STEP import, a T0 solid) or rounded to float32 (an STL file). Rounding moves
@@ -72,6 +82,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 from numpy.typing import NDArray
@@ -97,13 +108,20 @@ __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "v
 
 # Shift of the sampled voxel centers in x, y and z in units of the coordinate band (see
 # the module docstring; numerical tie-breaking factors, not physical constants). In x and
-# y it moves the parity rays; in z it decides centers on (or within the band of) a face
-# plane. Irrational ratios keep the shifted samples off mesh edges, vertices and faces
-# that lie on grid planes; every factor is at least 1, so the shift exceeds the band.
+# y it moves the rays; in z it decides centers on (or within the band of) a face plane.
+# Irrational ratios keep the shifted samples off mesh edges, vertices and faces that lie
+# on grid planes; every factor is at least 1, so the shift exceeds the band. An edge that
+# runs in the direction of the shift is left to _exact_crossing.
 _SAMPLE_SHIFT_FACTORS = (math.sqrt(2.0), math.sqrt(3.0), math.sqrt(5.0) - 1.0)
 # Upper bound on (triangle, column) candidate pairs processed at once. It bounds the working
 # memory of the fill that does not grow with the grid (see the module docstring).
 _PAIR_CHUNK = 262_144
+# Bound on the rounding error of an edge function, in units of the area of the bounding box
+# of the triangle in x and y. Each of the two products has at most that area, and four
+# roundings (two differences, the product, the final difference) of at most eps / 2 each act
+# on it: 2 * 4 * eps / 2 = 4 eps to first order. Twice that covers the higher orders and the
+# rounding of the bound itself. A larger value only sends more pairs to the exact test.
+_EDGE_FUNCTION_ERROR = 8.0 * float(np.finfo(np.float64).eps)
 
 
 def require_watertight(surface_mesh: SurfaceMesh) -> None:
@@ -304,17 +322,32 @@ def _z_crossing_counts(
             x[:, 2] - x[:, 0]
         )
     _check_edge_functions(spacing, area2)
-    i0 = np.clip(np.ceil(x.min(axis=1)), 0, nx).astype(np.int64)
-    i1 = np.clip(np.floor(x.max(axis=1)), -1, nx - 1).astype(np.int64)
-    j0 = np.clip(np.ceil(y.min(axis=1)), 0, ny).astype(np.int64)
-    j1 = np.clip(np.floor(y.max(axis=1)), -1, ny - 1).astype(np.int64)
-    ni = np.maximum(i1 - i0 + 1, 0)
-    nj = np.maximum(j1 - j0 + 1, 0)
+    x_min, x_max = x.min(axis=1), x.max(axis=1)
+    i0 = np.clip(np.ceil(x_min), 0, nx).astype(np.int64)
+    ni = np.maximum(np.clip(np.floor(x_max), -1, nx - 1).astype(np.int64) - i0 + 1, 0)
+    y_min, y_max = y.min(axis=1), y.max(axis=1)
+    j0 = np.clip(np.ceil(y_min), 0, ny).astype(np.int64)
+    nj = np.maximum(np.clip(np.floor(y_max), -1, ny - 1).astype(np.int64) - j0 + 1, 0)
     counts = ni * nj
-    counts[area2 == 0.0] = 0  # triangles seen edge-on by the rays
-    # A triangle counterclockwise in the (x, y) projection faces +z: the ray leaves there.
-    signed = None if face_weights is None else -np.sign(area2) * face_weights
-    corners = _Corners(x, y, z, i0, j0, nj, area2, signed, spacing)
+    del ni
+    # Triangles seen exactly edge-on by the rays have no crossing: all corners on one line
+    # along x or y, or two corners at one place in x and y. Any other zero may be a rounded
+    # area; the pairs of such a triangle are tested as all others.
+    flat = np.flatnonzero((area2 == 0.0) & (counts > 0))
+    edge_on = (x_min[flat] == x_max[flat]) | (y_min[flat] == y_max[flat])
+    xf, yf = x[flat], y[flat]
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        edge_on |= (xf[:, a] == xf[:, b]) & (yf[:, a] == yf[:, b])
+    counts[flat[edge_on]] = 0
+    del flat, xf, yf, edge_on
+    # The factor goes in before the second extent, so the bound overflows only where the
+    # edge functions do. The smallest normal number covers products that underflow.
+    with np.errstate(over="ignore", invalid="ignore"):
+        error = _EDGE_FUNCTION_ERROR * np.subtract(x_max, x_min, out=x_max)
+        error *= np.subtract(y_max, y_min, out=y_max)
+    error += np.finfo(np.float64).tiny
+    del x_min, x_max, y_min, y_max
+    corners = _Corners(x, y, z, i0, j0, nj, area2, error, face_weights, spacing)
 
     result = np.zeros((nx, ny, nz + 1), dtype=np.int64)
     flat_result = result.reshape(-1)
@@ -386,7 +419,9 @@ class _Corners:
     j0: NDArray[np.int64]
     nj: NDArray[np.int64]
     area2: NDArray[np.float64]
-    signed: NDArray[np.float64] | None
+    # Bound on the rounding error of area2 and of the edge functions of the columns.
+    error: NDArray[np.float64]
+    weights: NDArray[np.float64] | None
     spacing: NDArray[np.float64]
 
 
@@ -413,6 +448,45 @@ def _check_edge_functions(
         "voxels to test the voxel columns against it; use a coarser spacing or split the "
         "triangle"
     )
+
+
+def _exact_crossing(
+    x: NDArray[np.float64], y: NDArray[np.float64], z: NDArray[np.float64], px: float, py: float
+) -> tuple[int, float] | None:
+    """Orientation and height of the crossing of one ray with one triangle, or ``None``.
+
+    The signs of the edge functions are computed without rounding, so the triangles that
+    share an edge or a vertex always agree on the side the ray passes. A ray exactly on the
+    line of an edge counts as moved by an infinitesimal step in +x and a still smaller one
+    in +y (see the module docstring).
+
+    Args:
+        x: Corners of the triangle on x in voxel units, shape ``(3,)``; ``y`` and ``z``
+            likewise.
+        px: Position of the ray on x in voxel units; ``py`` likewise.
+
+    Returns:
+        1 where the triangle is counterclockwise in the (x, y) projection and -1 where it
+        is clockwise, and the height of the crossing in voxel units; ``None`` where the ray
+        misses the triangle.
+    """
+    xs, ys, zs = ([Fraction(float(value)) for value in values] for values in (x, y, z))
+    qx, qy = Fraction(px), Fraction(py)
+    edge_functions = []
+    orientation = 0
+    for a, b in ((1, 2), (2, 0), (0, 1)):
+        dx, dy = xs[b] - xs[a], ys[b] - ys[a]
+        value = dx * (qy - ys[a]) - dy * (qx - xs[a])
+        # On the line, the first derivative that is not zero decides: -dy in x, dx in y.
+        side = value or -dy or dx
+        sign = (side > 0) - (side < 0)
+        if sign == 0 or sign == -orientation:
+            return None
+        orientation = sign
+        edge_functions.append(value)
+    # The ray, moved by a small enough step, is inside, so the area is not zero.
+    height = sum((w * zc for w, zc in zip(edge_functions, zs, strict=True)), Fraction(0))
+    return orientation, float(height / sum(edge_functions))
 
 
 def _add_crossings(
@@ -455,21 +529,38 @@ def _add_crossings(
         wc = (xb - xa) * (py - ya) - (yb - ya) * (px - xa)
     del xa, xb, xc, ya, yb, yc
     _check_edge_functions(corners.spacing, wa, wb, wc)
-    inside = ((wa > 0) & (wb > 0) & (wc > 0)) | ((wa < 0) & (wb < 0) & (wc < 0))
+    # Every pair that may be inside within the rounding error of its edge functions.
+    error = corners.error[t]
+    inside = (wa < error) & (wb < error) & (wc < error)
+    np.negative(error, out=error)
+    inside |= (wa > error) & (wb > error) & (wc > error)
+    del error
     if not inside.any():
         return
 
     t = t[inside]
+    px, py = px[inside], py[inside]
     z = corners.z
     wa, wb, wc = wa[inside], wb[inside], wc[inside]
     area2 = corners.area2[t]
+    # The pairs whose signs (or the sign of the area) rounding could change.
+    smallest = np.minimum(np.minimum(np.abs(wa), np.abs(wb)), np.abs(wc))
+    np.minimum(smallest, np.abs(area2), out=smallest)
+    unsure = np.flatnonzero(smallest <= corners.error[t])
+    del smallest
     # The weighted sum overflows where the corner heights are near the float64 limit in
     # voxels (an origin far from the triangles in z, issue #1605): to +-inf, or to NaN
     # where weighted heights of both signs overflow. Those crossings are recomputed below
     # from the barycentric weights, whose combination of the heights cannot overflow; the
     # others keep the weighted sum, so every grid that did not overflow stays the same.
-    with np.errstate(over="ignore", invalid="ignore"):
+    # (The area is zero only in a pair that the exact test below decides.)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         z_hit = (wa * z[t, 0] + wb * z[t, 1] + wc * z[t, 2]) / area2
+    # A triangle counterclockwise in the (x, y) projection faces +z: the ray leaves there.
+    orientation = np.sign(wa)
+    for n in unsure:
+        crossing = _exact_crossing(x[t[n]], y[t[n]], z[t[n]], float(px[n]), float(py[n]))
+        orientation[n], z_hit[n] = (0, 0.0) if crossing is None else crossing
     overflowed = ~np.isfinite(z_hit)
     if overflowed.any():
         o, to = overflowed, t[overflowed]
@@ -479,22 +570,27 @@ def _add_crossings(
             + (wc[o] / area2[o]) * z[to, 2]
         )
     del wa, wb, wc, area2, overflowed
+    if len(unsure) > 0:
+        hit = orientation != 0
+        t, px, py, z_hit, orientation = t[hit], px[hit], py[hit], z_hit[hit], orientation[hit]
+        if len(t) == 0:
+            return
     # Index of the first (shifted) voxel center strictly above the crossing. With the z
     # shift, a crossing at (or within the band of) a center height is below that center.
     # Clipped as a float before the cast: a crossing far outside the grid (beyond the
     # int64 range) would otherwise wrap in the cast, with a numpy warning (issue #1605).
     k0 = (np.clip(np.floor(z_hit), -1.0, float(nz - 1)) + 1.0).astype(np.int64)
     del z_hit
-    flat = (px[inside].astype(np.int64) * ny + py[inside].astype(np.int64)) * (nz + 1) + k0
+    flat = (px.astype(np.int64) * ny + py.astype(np.int64)) * (nz + 1) + k0
     del px, py, k0
     # Bin over the range of cells this chunk touches only, not the whole grid.
     low = int(flat.min())
     high = int(flat.max()) + 1
     flat -= low
     target = result[low:high]
-    if corners.signed is None:
+    if corners.weights is None:
         target += np.bincount(flat, minlength=high - low)
         return
     # The weights are small integers: the float sums are exact.
-    binned = np.bincount(flat, weights=corners.signed[t], minlength=high - low)
+    binned = np.bincount(flat, weights=-orientation * corners.weights[t], minlength=high - low)
     np.add(target, np.rint(binned, out=binned), out=target, casting="unsafe")
