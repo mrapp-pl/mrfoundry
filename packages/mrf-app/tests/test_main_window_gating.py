@@ -1801,6 +1801,124 @@ def test_placing_goes_on_in_an_undocked_panel(session: _Session) -> None:
     assert picker.is_active
 
 
+def _start_placing(session: _Session) -> MainWindow:
+    """Start placing with the keyboard in a project with two ingates."""
+    window = session.start(view_3d=True)
+    session.new_project()
+    session.load(ingates=_ingates([(0.0, 0.05, 0.05), (0.2, 0.05, 0.05)]))
+    window.gating_inputs_action.trigger()
+    session.settle()
+    button = window.gating_input_panel.place_button
+    button.setFocus()
+    QTest.keyClick(button, Qt.Key.Key_Space)
+    assert button.isChecked()
+    assert _focused(window) is window.plotter
+    return window
+
+
+def _press_escape(session: _Session) -> None:
+    QTest.keyClick(_focused(session.window), Qt.Key.Key_Escape)
+    session.settle()
+    assert not session.window.gating_input_panel.place_button.isChecked()
+
+
+@needs_3d
+def test_esc_gives_the_focus_back_to_the_button_that_started_the_placing(
+    session: _Session,
+) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    _press_escape(session)
+    assert _focused(window) is panel.place_button
+    assert not panel.place_button.visibleRegion().isEmpty()
+    QTest.keyClick(_focused(window), Qt.Key.Key_Space)
+    assert panel.place_button.isChecked(), "the next Space starts the placing again"
+
+
+@needs_3d
+def test_esc_brings_the_button_back_into_view(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    bar = panel.scroll_area.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    assert panel.place_button.visibleRegion().isEmpty()
+    _press_escape(session)
+    assert _focused(window) is panel.place_button
+    assert not panel.place_button.visibleRegion().isEmpty()
+
+
+@needs_3d
+def test_esc_leaves_the_focus_in_the_3d_view_when_the_panel_is_behind_another_tab(
+    session: _Session,
+) -> None:
+    window = _start_placing(session)
+    window.model_panel.raise_()
+    session.settle()
+    assert not _is_in_front(window.gating_input_panel)
+    assert window.gating_input_panel.place_button.isChecked()
+    _press_escape(session)
+    assert _focused(window) is window.plotter
+    assert not _is_in_front(window.gating_input_panel)
+
+
+@needs_3d
+def test_esc_leaves_the_focus_in_a_field_entered_during_the_placing(session: _Session) -> None:
+    window = _start_placing(session)
+    field = window.gating_input_panel.manual_time.edit
+    field.setFocus()
+    _press_escape(session)
+    assert _focused(window) is field
+
+
+@needs_3d
+def test_esc_leaves_the_focus_in_a_field_of_a_floating_panel(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    panel.activateWindow()
+    field = panel.manual_time.edit
+    field.setFocus()
+    session.settle()
+    if not panel.isActiveWindow():
+        pytest.skip("the platform did not activate the floating panel")
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    session.settle()
+    assert not panel.place_button.isChecked()
+    assert _focused(panel) is field
+
+
+@needs_3d
+def test_esc_in_the_3d_view_goes_back_to_a_floating_panel(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    window.activateWindow()
+    session.settle()
+    if not window.isActiveWindow():
+        pytest.skip("the platform did not activate the main window")
+    _press_escape(session)
+    assert _focused(panel) is panel.place_button
+    assert panel.isActiveWindow()
+
+
+@needs_3d
+@pytest.mark.parametrize("end", ["button", "panel", "model"])
+def test_placing_that_ends_without_esc_moves_no_focus(session: _Session, end: str) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    if end == "button":
+        panel.place_button.click()  # leaves the focus in the view, as a click does on macOS
+    elif end == "panel":
+        panel.close()
+    else:
+        session.new_project("second")
+    session.settle()
+    assert not panel.place_button.isChecked()
+    assert _focused(window) is window.plotter
+
+
 @needs_3d
 def test_no_input_can_be_entered_while_another_casting_loads(session: _Session) -> None:
     window = session.start(view_3d=True)
