@@ -737,7 +737,8 @@ def pour_time_chart_s(
         mass_kg: Mass ``m`` on the basis ``mass_basis``.
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
         chart: Pour time over mass, ``x_unit`` ``"kg"`` and ``y_unit`` ``"s"``, every time
-            positive.
+            positive and no mass negative. A point at 0 kg is allowed, because a chart may
+            start at the origin of the mass axis; its time must be positive too.
         chart_mass_basis: The mass basis of the chart's abscissae.
         chart_source_keys: Source keys of the chart; ``()`` when it has none.
 
@@ -748,11 +749,11 @@ def pour_time_chart_s(
         no source keys.
 
     Raises:
-        ValueError: if ``m`` is not a positive finite number, the chart has other units or
-            a time that is not positive or is subnormal, a mass basis is unknown, the two
-            mass bases differ, a source key is invalid, or the interpolated time overflows
-            (chart points so far apart that the linear interpolation leaves the float
-            range).
+        ValueError: if ``m`` is not a positive finite number, the chart has other units,
+            a time that is not positive or is subnormal, or a negative mass, a mass basis
+            is unknown, the two mass bases differ, a source key is invalid, or the
+            interpolated time overflows (chart points so far apart that the linear
+            interpolation leaves the float range).
         TypeError: if ``m`` is not a number or the source keys are a string.
     """
     mass = _positive(mass_kg, name="mass_kg")
@@ -765,6 +766,12 @@ def pour_time_chart_s(
     # The times are finite (the table checks that) and positive here, so a subnormal one
     # is the smallest. The message is the one of every other subnormal input.
     _not_subnormal(min(chart.y), name="min(chart.y)")
+    # The table allows any abscissa, but a time interpolated from a negative mass has no
+    # meaning. The masses increase, so the first one is the smallest.
+    if chart.x_min < 0.0:
+        raise ValueError(
+            f"the masses of the pour time chart must not be negative, got {chart.x_min} kg"
+        )
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
     result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)

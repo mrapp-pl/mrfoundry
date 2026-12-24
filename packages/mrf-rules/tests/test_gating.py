@@ -630,6 +630,56 @@ def test_chart_rejects_wrong_units_and_times() -> None:
             )
 
 
+@pytest.mark.parametrize(
+    ("masses_kg", "smallest_kg"),
+    [
+        ((-10.0, 20.0), "-10.0"),
+        ((-10.0, -5.0, 20.0), "-10.0"),
+        # The mass of 8 kg lies between two correct points; the chart is still wrong.
+        ((-10.0, 5.0, 20.0), "-10.0"),
+        ((-5e-324, 20.0), "-5e-324"),
+    ],
+)
+def test_chart_rejects_a_negative_mass(masses_kg: tuple[float, ...], smallest_kg: str) -> None:
+    times_s = tuple(4.0 + index for index in range(len(masses_kg)))
+    chart = PiecewiseLinearTable.from_points(masses_kg, times_s, x_unit="kg", y_unit="s")
+    match = rf"^the masses of the pour time chart must not be negative, got {smallest_kg} kg$"
+    with pytest.raises(ValueError, match=match):
+        pour_time_chart_s(
+            8.0,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
+
+
+@pytest.mark.parametrize("origin_kg", [0.0, -0.0])
+def test_chart_may_start_at_zero_mass(origin_kg: float) -> None:
+    chart = PiecewiseLinearTable.from_points((origin_kg, 20.0), (4.0, 6.0), x_unit="kg", y_unit="s")
+    result = pour_time_chart_s(
+        10.0,
+        mass_basis=MassBasis.CASTING,
+        chart=chart,
+        chart_mass_basis=MassBasis.CASTING,
+        chart_source_keys=KEY,
+    )
+    assert result.value == 5.0
+    assert result.warnings == ()
+
+
+def test_chart_rejects_a_zero_time_at_zero_mass() -> None:
+    chart = PiecewiseLinearTable.from_points((0.0, 20.0), (0.0, 6.0), x_unit="kg", y_unit="s")
+    with pytest.raises(ValueError, match=r"must have positive times, got 0\.0 s"):
+        pour_time_chart_s(
+            10.0,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
+
+
 def test_a_chart_interpolation_that_overflows_is_rejected() -> None:
     # The exact time at 1e299 kg is about 1e299 s, but the table's partial product
     # (y1 - y0) (at - x0) overflows to inf; the rule raises instead of returning it.

@@ -1,0 +1,303 @@
+# Gating calculation
+
+This page explains how to calculate a gating system in the window: the panel for the inputs, the
+ingates in the 3D view, the panel with the result, and the file that holds the inputs. The command
+[`mrf gating`](../cli.md#mrf-gating) does the same calculation with the same file.
+
+Read this first:
+
+- **The model is not validated against measured pours.** It is a quasi-steady hydraulic
+  calculation, not a filling simulation.
+- **The program has no default for any physical value.** Densities, the loss coefficient, the
+  gravitational acceleration, the gating ratio, the velocity limit and the filter data are yours to
+  enter, each with the key of its source. The program suggests none of them and does not judge
+  whether a value is plausible.
+- **Neither the inputs nor the result are stored in the project.** Save the inputs to a file of their
+  own (see [Save the inputs to a file](#save-the-inputs-to-a-file)). The result is gone when you
+  close the window; calculate it again from the file.
+
+Terms follow the [glossary](../GLOSSARY.md).
+
+## What you need
+
+1. A project with a casting model whose surface is closed. A model opened without a project is not
+   enough, because the mold top belongs to a project; **File > Save as...** makes a project from it.
+2. The mold top, chosen in the **Orientation** menu. All levels are heights along this direction, in
+   the coordinates of the model.
+3. A parting plane, if the calculation is to take the gate level from it (see
+   [The gate level](#the-gate-level)).
+
+[Getting started](getting-started.md) shows how to set up all three.
+
+## Enter the inputs
+
+**Analysis > Gating inputs** opens the panel "Gating inputs" on the right, as a tab beside the
+"Casting model" panel. In a narrow window the "Workflow steps" panel is closed to make room for the
+3D view; the **View** menu shows it again.
+
+Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of the panel are:
+
+| Section | What it holds |
+| --- | --- |
+| "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
+| "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
+| "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
+| "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
+| "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
+| "Ingate velocity" | The velocity limit, and whether its source is verified for this alloy family. |
+| "Ingates" | One point per ingate, and optionally its area and its fraction of the flow. |
+| "Risers" | The volume of each riser, if there are any. |
+| "Filters" | The filter data, if the gating system has a filter. |
+
+A value that is missing or wrong is named below its field, and a line of the panel counts them. A
+value without a source key is accepted, but the calculation warns about it. The exception is a
+velocity limit marked "verified": it needs the key of its source.
+
+The loss coefficient belongs to the way the effective head was determined. This calculation takes
+the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
+determined with" is "from the real shape".
+
+### The gate level
+
+"Reference gate level (mm)" is the height from which the metal head is measured. There are two ways
+to give it:
+
+- **Type it.** The calculation then uses this height, and the parting plane does not matter.
+- **Leave the field empty.** The calculation then takes the height of the parting plane of the
+  project. The panel says so below the field: "Empty: the calculation takes the height of the parting
+  plane of the project, \<level> mm. The file is saved without a gate level." When you move the
+  parting plane, the gate level moves with it.
+
+With an empty field and no parting plane the gate level is a missing value. Choosing another mold top
+removes the parting plane, so set it again then. The panel with the result says which of the two
+levels was used.
+
+### The levels and the mold top
+
+The reference gate level and the metal level are heights along the mold top, from the origin of the
+model. The line above the two fields says where the casting lies along it: "The bottom of the casting
+is at \<low> mm, its top at \<high> mm."
+
+With another mold top the same numbers mean other heights in the casting. If a level is entered when
+you change the mold top, "Calculate" therefore waits until you edit a level, or press "The levels are
+right" to confirm both. The program never changes a level by itself.
+
+The input file names the mold top that its levels were entered for, if one was chosen when you saved
+it. "Calculate" waits in the same way after you load a file that was saved for another mold top, and
+`mrf gating` stops with an error that names both. A file that names no mold top is used without a
+question: compare its levels with the line above the fields after you load it, and before you use it
+with `mrf gating`.
+
+### Ingates in the 3D view
+
+An ingate is the point where the metal enters the casting. Type its coordinates into "X (mm)",
+"Y (mm)" and "Z (mm)", or place it in the 3D view:
+
+1. Press "Place in the 3D view" in the section "Ingates".
+2. **Place:** click on the casting. The point fills the first ingate that has no point yet, or a new
+   one. A marker shows it with the number of the ingate in the panel. The marker you placed or
+   clicked last is red, the others are orange. A click beside the casting places nothing.
+3. **Move:** drag the marker over the casting. The coordinates in the panel follow when you release
+   it.
+4. **Delete:** click the marker, so that it is red, and press Delete. The ingates after it move up by
+   one number. The panel always keeps one ingate, so deleting the only one empties its fields.
+5. Press Esc, or the button again, to end the placing. The markers stay.
+
+You can still turn the view while you place ingates: drag anywhere but on a marker.
+
+"Add an ingate" adds one without a point, and "Remove" beside an ingate deletes it. The calculation
+moves every point to the nearest point of the casting surface, however far away that is. The result
+says how far each one was moved: check that distance, because no warning judges it. A point far away
+from the casting, for example after a typing error, has no marker in the 3D view.
+
+## Calculate and read the result
+
+Press "Calculate" in the panel, or choose **Analysis > Calculate gating system**. While something is
+missing both are disabled, and the panel says what to do next. The panel "Gating calculation" then
+opens with the result:
+
+1. Where the gate level comes from, and how far each ingate point was moved.
+2. The method of the pour time, which element is the choke by the gating ratio, and the number of
+   warnings.
+3. The table of values: "Levels and heights", "Effective head", "Masses" (with the yield), "Pour",
+   "Choke", "Areas by the gating ratio" and, with a filter, "Filters". A row marked "(for comparison
+   only)" comes from the literature formula for the effective head; nothing is sized with it.
+4. The table of ingates. The flow and the velocity are means over the pour, and the column "Velocity
+   check" reads "within the limit" or "above the limit".
+5. The warnings. Read them all: a warning does not stop the calculation, and it can say that a number
+   above it has low confidence.
+
+A pour time chart is never extrapolated. When it does not cover the mass, the result has no pour time
+and nothing that follows from it: no choke, no areas and no ingate velocities.
+
+Some inputs are checked only when you calculate, so the panel can say that nothing is wrong and the
+dialog "Gating calculation failed" still opens. It gives the reason, and there is no result. This
+happens, for example, when the gating ratio does not agree with the system type, when the fractions
+of the flow do not add up to 1, or when the metal level does not reach the casting.
+
+### What removes a result
+
+A result never stands next to inputs that it does not belong to. It is removed as soon as one of
+these changes:
+
+- any input in the panel, also a source key or an ingate moved in the 3D view;
+- the mold top. With an entered level you also have to check the levels before you calculate again (see
+  [The levels and the mold top](#the-levels-and-the-mold-top));
+- the parting plane, if the gate level is taken from it.
+
+The panel then says "The result was removed: an input, the model, the mold top or the parting plane
+has changed since." and "Calculate again." Typing the old value again does not bring the result back.
+
+Another casting model or project empties both panels. The program asks about unsaved inputs first.
+
+## Save the inputs to a file
+
+"Save to a file..." writes the inputs to a TOML file, and "Load from a file..." reads one. The panel
+shows the name of the file and whether there are unsaved changes.
+
+- All values in the file are in SI units (meters, square meters, cubic meters, kilograms, seconds),
+  not in the units of the panel.
+- An empty gate level is not written, so the file takes that of the parting plane of the project it is
+  used with. Any other value that is missing or wrong has to be corrected before the file can be
+  saved.
+- The parting plane and the casting model are in the project, not in this file. The calculation uses
+  the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
+- You can also write the file by hand. Saving from the panel does not keep comments.
+
+## Worked example
+
+**Every input in this example is invented.** None is a value of a real alloy, foundry or gating
+system, and the source keys name no real source. Do not copy them into a calculation of yours.
+
+The casting is a block of 120 x 80 x 40 mm with one corner at the origin of the model, saved as
+`block.stl`. Create the project `block.mrcast` from it with **File > New project from model...** and
+the unit millimeter, choose **Orientation > Mold top: +Z**, and in the "Parting plane" panel tick
+"Flat parting plane" and set the height to 20 mm.
+
+Open **Analysis > Gating inputs** and enter these values. Leave every field that is not in the table
+as it is, also the reference gate level.
+
+| Section | Field | Value | Source key |
+| --- | --- | --- | --- |
+| "Levels and mold" | "Metal level in the pouring basin (mm)" | 170 | |
+| "Levels and mold" | "Mold" | "sand mold" | |
+| "Metal and gravity" | "Density of the liquid metal (kg/m³)" | 7000 | FakeLiquid2000 |
+| "Metal and gravity" | "Density of the solid metal (kg/m³)" | 8000 | FakeSolid2000 |
+| "Metal and gravity" | "Gravitational acceleration (m/s²)" | 10 | FakeGravity2000 |
+| "Metal and gravity" | "Mass of the gating system (kg)" | 1 | |
+| "Loss coefficient" | "Loss coefficient μ" | 0.5 | FakeMu2000 |
+| "Loss coefficient" | "Effective head that μ was determined with" | "from the real shape" | |
+| "Pour time" | "Method" | "entered by the engineer" | |
+| "Pour time" | "Pour time (s)" | 4 | |
+| "Gating ratio" | "Sprue bottom (relative area)" | 1 | |
+| "Gating ratio" | "Runner (relative area)" | 2 | |
+| "Gating ratio" | "All ingates in total (relative area)" | 2 | FakeRatio2000 |
+| "Gating ratio" | "System type" | "unpressurized" | |
+| "Ingate velocity" | "Ingate velocity limit (m/s)" | 0.4 | FakeLimit2000 |
+| "Ingate velocity" | "Source of the limit for this alloy family" | "verified" | |
+| "Ingate 1" | "X (mm)" | 0 | |
+| "Ingate 1" | "Y (mm)" | 40 | |
+| "Ingate 1" | "Z (mm)" | 20 | |
+
+Then press "Add an ingate" and enter the second one:
+
+| Section | Field | Value | Source key |
+| --- | --- | --- | --- |
+| "Ingate 2" | "X (mm)" | 120 | |
+| "Ingate 2" | "Y (mm)" | 40 | |
+| "Ingate 2" | "Z (mm)" | 20 | |
+
+Above the two levels the panel says "The bottom of the casting is at 0 mm, its top at 40 mm.", and
+below the empty gate level it names the 20 mm of the parting plane. Press "Calculate". Both
+ingates are above the velocity limit, and there is one warning for each: "Ingate 1: the velocity of
+0.4254 m/s is above the limit of 0.4 m/s."
+
+Now set "All ingates in total (relative area)" to 3. The result is removed at once. Press "Calculate"
+again: with larger ingates the same flow is slower, and there is no warning now. The two results
+side by side:
+
+| Quantity | Ratio 1 : 2 : 2 | Ratio 1 : 2 : 3 | Unit |
+| --- | --- | --- | --- |
+| "Reference gate level" | 20 | 20 | mm |
+| "Metal head" | 150 | 150 | mm |
+| "Effective head from the real shape" | 144.8 | 144.8 | mm |
+| "Casting mass" | 3.072 | 3.072 | kg |
+| "Gross poured mass" | 4.072 | 4.072 | kg |
+| "Yield" | 75.44 | 75.44 | % |
+| "Pour time" | 4 | 4 | s |
+| "Mean volume flow" | 145.4 | 145.4 | cm³/s |
+| "Choke area" | 1.709 | 1.709 | cm² |
+| "Runner area" | 3.419 | 3.419 | cm² |
+| "Total ingate area by the gating ratio" | 3.419 | 5.128 | cm² |
+
+The two ingates have the same values, because they share the total area and the flow equally:
+
+| Each ingate | Ratio 1 : 2 : 2 | Ratio 1 : 2 : 3 | Unit |
+| --- | --- | --- | --- |
+| Area | 1.709 | 2.564 | cm² |
+| Flow | 72.71 | 72.71 | cm³/s |
+| Velocity | 0.4254 | 0.2836 | m/s |
+| "Velocity check" | "above the limit" | "within the limit" | |
+
+This shows how the panels work, not how to choose a gating ratio.
+
+### The same example with `mrf gating`
+
+Save the inputs with "Save to a file..." as `gating.toml`. With the second ratio the file holds, below
+a comment line:
+
+```toml
+metal_level_m = 0.17
+mold_top = [0.0, 0.0, 1.0]
+gating_mass_kg = 1.0
+mold_class = "sand"
+density_liquid_kg_per_m3 = { value = 7000.0, source_keys = ["FakeLiquid2000"] }
+density_solid_kg_per_m3 = { value = 8000.0, source_keys = ["FakeSolid2000"] }
+gravity_m_per_s2 = { value = 10.0, source_keys = ["FakeGravity2000"] }
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[pour_time.manual]
+pour_time_s = 4.0
+
+[gating_ratio]
+ratio = [1.0, 2.0, 3.0]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.4, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.02]
+
+[[ingates]]
+point_m = [0.12, 0.04, 0.02]
+```
+
+Save the project too (**File > Save**): the command reads the mold top and the parting plane from the
+project file. Then run it in a terminal, in the folder of the two files. On Windows `mrf.exe` is in the
+installation folder and not on `PATH`, so give its full path instead of `mrf`.
+
+```text
+$ mrf gating block.mrcast --inputs gating.toml
+model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
+stored: nothing is stored in the project
+mold top: +z
+reference gate level from: the parting plane of the project (the input file gives no gate_level_m)
+...
+choke area: 1.709 cm2
+...
+total ingate area by the gating ratio: 5.128 cm2
+ingate 1: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 2.564 cm2, mean flow 72.71 cm3/s, mean velocity 0.2836 m/s, velocity limit 0.4 m/s, within the limit
+...
+warnings: 0
+```
+
+The lines `...` stand for lines left out here: the command prints the inputs and all values of the
+result. Its count of warnings also includes those of reading the casting model. It is described in
+[cli.md](../cli.md#mrf-gating).

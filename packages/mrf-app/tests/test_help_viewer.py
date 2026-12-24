@@ -544,6 +544,29 @@ def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) ->
     assert "\\<" not in viewer.browser.toPlainText()
 
 
+@pytest.mark.parametrize("page", sorted(path.name for path in _REPO_GUIDE.glob("*.md")))
+def test_every_paragraph_of_a_page_is_drawn(
+    qapp: "QApplication", viewer: "HelpViewer", page: str
+) -> None:
+    """The text of a paragraph with a height of 0 is in the document but not on the screen."""
+    _click(viewer, page)
+    qapp.processEvents()
+    assert viewer.current_page() == _REPO_GUIDE / page
+    document = viewer.browser.document()
+    layout = document.documentLayout()
+    paragraphs = 0
+    not_drawn = []
+    block = document.begin()
+    while block.isValid():
+        if block.text().strip():
+            paragraphs += 1
+            if layout.blockBoundingRect(block).height() <= 0:
+                not_drawn.append(block.text())
+        block = block.next()
+    assert paragraphs > 0
+    assert not_drawn == []
+
+
 def test_a_placeholder_in_the_text_is_shown(viewer: "HelpViewer") -> None:
     _click(viewer, "troubleshooting.md")
     assert '"Log file: <path>"' in " ".join(viewer.browser.toPlainText().split())

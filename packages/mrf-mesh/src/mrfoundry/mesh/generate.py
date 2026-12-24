@@ -96,7 +96,10 @@ almost a whole coarse voxel: the box with a 60 mm tall cylinder below gave 32.2 
 A curved wall is estimated too small by up to about one voxel on any grid, see
 :mod:`mrfoundry.mesh.resolution`, so the coarsest grid that still has ``N`` voxels across it
 is where that error weighs most.) The
-grid that is returned is always the grid its estimate was taken on. When no pass is
+grid that is returned is always the grid its estimate was taken on. These comparisons
+allow the rounding of the single-precision distance field
+(:data:`~mrfoundry.mesh.resolution.DISTANCE_FIELD_RTOL`), so an estimate that meets a limit
+exactly gives the same decision at any size of the model. When no pass is
 accepted, the passes stop after :data:`MAX_ESTIMATE_PASSES` or when the cell limit prevents
 a finer grid, and the last grid is returned with a warning (rule 11) that the estimate is
 unreliable and that the thinnest wall or the spacing should be given explicitly, plus a
@@ -114,11 +117,11 @@ Measured accuracy with the default parameters, each number checked by the tests 
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
 four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
 voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
-wall faces lie on voxel faces. The T0 cube gets 6 voxels across and an exact estimate; the
-cylinder and the sphere of 100 mm diameter get 7 voxels and an estimate at most 0.6 voxels
-too small (a curved ridge is missed by voxel centers by up to ``sqrt(3) / 2 h``, so the
-bound tested for curved walls on any grid is 2 voxels, the stated uncertainty of an
-estimate of at least four voxels). A box of
+wall faces lie on voxel faces. The T0 cube gets 6 voxels across, whatever its edge length, and
+an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels and an
+estimate at most 0.6 voxels too small (a curved ridge is missed by voxel centers by up to
+``sqrt(3) / 2 h``, so the bound tested for curved walls on any grid is 2 voxels, the
+stated uncertainty of an estimate of at least four voxels). A box of
 100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
 voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
 cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
@@ -165,13 +168,16 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -468,6 +474,24 @@ def _cube_root_of_ratio(cells: int, max_cells: int) -> float:
         return math.exp((math.log(cells) - math.log(max_cells)) / 3.0)
 
 
+def _count_above_limit_text(cells: int, max_cells: int) -> str:
+    """The cell count ``cells``, which is above ``max_cells``, as written in a message.
+
+    In full below :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX`, from there on with up to
+    six significant digits in exponent notation: a spacing of 1e-303 m gives a count of about
+    900 digits (issue #2204). Such a count can be beyond the float range, so it is formatted as a
+    ``Decimal`` and not with ``format_significant``. It gets more digits only where six would
+    round it to the limit or below it.
+    """
+    if cells < PLAIN_DECIMAL_MAX:
+        return str(cells)
+    digits = 6
+    while Decimal(text := f"{Decimal(cells):.{digits}g}") <= max_cells:
+        digits += 1
+    # Trailing zeros dropped as in format_significant; "g" keeps them for a Decimal.
+    return re.sub(r"\.?0+e", "e", text)
+
+
 @dataclass(frozen=True)
 class _Pass:
     """A pass grid of the automatic spacing with its estimate."""
@@ -490,14 +514,31 @@ class _Refinement:
     stable: bool
 
 
+# Rounding in the comparisons of the automatic spacing. On faces that lie on voxel faces the
+# distance field takes whole multiples of the voxel edge, so an estimate often meets a limit
+# exactly (a cube on N + 2 voxels has h = s). A comparison with a value of the field therefore
+# allows DISTANCE_FIELD_RTOL, the precision of the single-precision field; with less, rounding
+# decides, and with it the absolute size of the model (issue #2203). COUNT_RTOL stays where
+# both sides are spacings in double precision (the cell limit).
+
+
 def _hidden_ridge_open(estimate: WallEstimate) -> bool:
     depth = estimate.hidden_voxels_deep
-    return depth is not None and depth < HIDDEN_RIDGE_RESOLVED_VOXELS
+    resolved = HIDDEN_RIDGE_RESOLVED_VOXELS * (1.0 - DISTANCE_FIELD_RTOL)
+    return depth is not None and depth < resolved
 
 
 def _flat_wall_spacing(estimate: WallEstimate, min_voxels: float) -> float:
     """``s = (2 D_max - h) / (N + 1)`` (see the module docstring)."""
     return (2.0 * estimate.max_distance_m - estimate.spacing_m) / (min_voxels + 1.0)
+
+
+def _stable(estimate: WallEstimate, change_voxels: float | None) -> bool:
+    """Whether the estimate agrees with the reference estimate (see the module docstring)."""
+    if change_voxels is None:
+        return False
+    rounding_voxels = DISTANCE_FIELD_RTOL * estimate.voxels_across
+    return change_voxels <= ESTIMATE_STABILITY_VOXELS + rounding_voxels
 
 
 def _settled(
@@ -512,13 +553,15 @@ def _settled(
     The coarser try after a settled but finer than needed pass only has to confirm the
     estimate with at least ``min_voxels`` voxels across it.
     """
-    if change_voxels is None or change_voxels > ESTIMATE_STABILITY_VOXELS:
+    if not _stable(estimate, change_voxels):
         return False
     if _hidden_ridge_open(estimate):
         return False
     if coarser_try:
         return estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL)
-    return estimate.spacing_m <= _flat_wall_spacing(estimate, min_voxels) * (1.0 + COUNT_RTOL)
+    return estimate.spacing_m <= _flat_wall_spacing(estimate, min_voxels) * (
+        1.0 + DISTANCE_FIELD_RTOL
+    )
 
 
 def _confirms_finer(coarser: WallEstimate, finer: WallEstimate) -> bool:
@@ -529,7 +572,8 @@ def _confirms_finer(coarser: WallEstimate, finer: WallEstimate) -> bool:
     resolution.
     """
     allowed = ESTIMATE_STABILITY_VOXELS * finer.spacing_m
-    return abs(coarser.thickness_m - finer.thickness_m) <= allowed * (1.0 + COUNT_RTOL)
+    rounding = DISTANCE_FIELD_RTOL * finer.thickness_m
+    return abs(coarser.thickness_m - finer.thickness_m) <= allowed + rounding
 
 
 def _next_spacing(
@@ -555,7 +599,9 @@ def _next_spacing(
         target = min(target, h / HIDDEN_RIDGE_REFINEMENT_RATIO)
     if refining:
         target = min(target, h / MIN_REFINEMENT_RATIO)
-    if h / MIN_REFINEMENT_RATIO < target < h * MIN_REFINEMENT_RATIO:
+    coarser_limit = h * MIN_REFINEMENT_RATIO * (1.0 - DISTANCE_FIELD_RTOL)
+    # At the lower limit both outcomes are the same spacing, so it needs no tolerance.
+    if h / MIN_REFINEMENT_RATIO < target < coarser_limit:
         # A grid this close to the current one would not be an independent check.
         target = h / MIN_REFINEMENT_RATIO
     return target
@@ -785,7 +831,7 @@ def _auto_spacing(
             target = _flat_wall_spacing(estimate, min_voxels)
             # A coarser grid would hide a hidden ridge again, so keep the grid that shows it.
             coarsen = (
-                estimate.spacing_m * MAX_OVERRESOLUTION < target
+                estimate.spacing_m * MAX_OVERRESOLUTION * (1.0 + DISTANCE_FIELD_RTOL) < target
                 and estimate.hidden_max_distance_m is None
                 and index + 1 < MAX_ESTIMATE_PASSES
             )
@@ -797,12 +843,7 @@ def _auto_spacing(
         selected = current
         if limited:
             break
-        confirmed = (
-            change is not None
-            and change <= ESTIMATE_STABILITY_VOXELS
-            and not _hidden_ridge_open(estimate)
-            and resolved
-        )
+        confirmed = _stable(estimate, change) and not _hidden_ridge_open(estimate) and resolved
         spacing = _next_spacing(
             estimate, min_voxels, refining=estimated_before, confirmed=confirmed
         )
@@ -1009,8 +1050,8 @@ def generate_voxel_grid(
         layout = layout_voxel_grid(bounds, requested, alignment, padding_voxels=padding_voxels)
         if layout.cell_count > max_cells:
             raise CellLimitError(
-                f"the grid would have {layout.cell_count} cells, more than max_cells="
-                f"{max_cells}; use a coarser spacing or raise max_cells"
+                f"the grid would have {_count_above_limit_text(layout.cell_count, max_cells)} "
+                f"cells, more than max_cells={max_cells}; use a coarser spacing or raise max_cells"
             )
         filled = fill_source.fill(layout)
         grid = filled.grid
