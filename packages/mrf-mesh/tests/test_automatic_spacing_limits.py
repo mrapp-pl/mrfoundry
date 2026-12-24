@@ -228,6 +228,21 @@ def test_the_layout_takes_every_aligned_spacing() -> None:
             layout_voxel_grid(bounds, aligned, alignment)
 
 
+def test_a_plane_at_the_edge_of_the_band_is_judged_as_by_the_layout() -> None:
+    # The plane misses a voxel face by the whole band of 0.01 voxels, so the last bit of the
+    # division decides, and it has to decide alike in the search and in the layout.
+    bounds = np.array(
+        [
+            [10.147978547360538, -2.0556577327378003, 11.371339869242952],
+            [10.229109025259731, -1.8963932774125858, 11.399096318888464],
+        ]
+    )
+    alignment = Alignment.with_bounding_box(ReferencePlane("p", "x", 10.203958577110981))
+    aligned = _aligned_spacing(bounds, 0.003706582549758266, alignment, 10**6)
+    assert aligned is not None
+    assert layout_voxel_grid(bounds, aligned, alignment).shape == (73, 71, 14)
+
+
 @pytest.mark.parametrize(
     ("mesh", "wall_m", "max_cells"),
     [(_hollow_cube(), None, 20_000), (_CUBE, 0.4 / 22.0, 25_000)],

@@ -320,11 +320,11 @@ WALL_ESTIMATE_QUANTITY = "thinnest_wall_estimate_change_voxels"
 
 # Cells across the smallest bounding-box extent in the first automatic-spacing pass.
 _FIRST_PASS_CELLS_ACROSS_MIN_EXTENT = 8
-# Growth factor margin when coarsening the spacing to meet the cell limit.
 _CELL_LIMIT_SCAN_RATIO = 1.01
 """Step between the spacings tried when growing by the cell count finds no grid within the
 limit: the grid found is at most about this much coarser than the finest one that fits."""
 
+# Growth factor margin when coarsening the spacing to meet the cell limit.
 _CELL_LIMIT_MARGIN = 1.001
 _MAX_CELL_LIMIT_STEPS = 200
 

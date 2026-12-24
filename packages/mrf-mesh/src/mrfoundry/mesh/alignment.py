@@ -451,7 +451,7 @@ def _aligned_spacing(
             band = min(band_m / spacing_m, MAX_COORDINATE_BAND_VOXELS)
             first = _cells_to_cover(extent, spacing_m, band)
             last = _MAX_REFINEMENT_FACTOR * first + 1
-            if _counts_that_fit(plane, distance / extent, np.arange(first, last + 1), band).any():
+            if _counts_that_fit(plane, distance, extent, np.arange(first, last + 1), band).any():
                 continue
             settled = False
             start = last + 1
@@ -459,7 +459,7 @@ def _aligned_spacing(
                 counts = np.arange(start, start + _COUNT_BLOCK)
                 firsts = np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR)
                 bands = np.minimum(band_m / (extent / firsts), MAX_COORDINATE_BAND_VOXELS)
-                hits = np.flatnonzero(_counts_that_fit(plane, distance / extent, counts, bands))
+                hits = np.flatnonzero(_counts_that_fit(plane, distance, extent, counts, bands))
                 index = int(hits[0]) if hits.size else _COUNT_BLOCK - 1
                 spacing_m = extent / float(firsts[index])
                 if _fewest_cells(extents, spacing_m) > max_cells:
@@ -472,13 +472,15 @@ def _aligned_spacing(
 
 def _counts_that_fit(
     plane: ReferencePlane,
-    fraction: float,
+    distance_m: float,
+    extent_m: float,
     counts: NDArray[np.int64],
     band_voxels: float | NDArray[np.float64],
 ) -> NDArray[np.bool_]:
-    """The cell counts of an axis that put the plane, at this fraction of the extent, on the
-    grid: :func:`_is_whole` for many counts at once."""
-    value = fraction * counts - _plane_offset(plane)
+    """The cell counts of an axis that put the plane, at this distance from the start, on
+    the grid: :func:`_is_whole` for many counts at once, with the arithmetic of
+    :func:`_layout_axis`, so that both decide alike at the edge of the band."""
+    value = distance_m / (extent_m / counts) - _plane_offset(plane)
     tolerance = np.maximum(ALIGN_TOL * np.maximum(1.0, np.abs(value)), band_voxels)
     return np.asarray(np.abs(value - np.round(value)) <= tolerance)
 
