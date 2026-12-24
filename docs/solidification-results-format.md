@@ -1,6 +1,6 @@
 # The solidification results file format
 
-Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 1** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
+Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 2** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
 
 ```python
 from mrfoundry.solid import load_solidification_result, save_solidification_result
@@ -20,28 +20,34 @@ Attributes of the root group:
 | Attribute | Type | Value |
 |---|---|---|
 | `format` | text of fixed length | `mrfoundry-solidification-results` |
-| `format_version` | integer | `1` |
+| `format_version` | integer | `2` |
 
 These two attributes keep their name, type and place in every later version, so an older mrFOUNDRY can always tell that a file is newer.
 
+Version 1 had the arrays of the grid in the order `(nx, ny, nz)` and no attribute `axes`. No release wrote it, so there is no reader for it: loading such a file fails with a message that says to run the simulation again.
+
 ## 2. Arrays
 
-Little-endian, SI units. `(nx, ny, nz)` is the shape of the grid, `n` the number of output states, `c` the number of virtual thermocouples and `s` the number of steps of the run.
+Little-endian, SI units. `nx`, `ny` and `nz` are the numbers of cells along x, y and z, `n` the number of output states, `c` the number of virtual thermocouples and `s` the number of steps of the run.
 
 | Dataset | Type | `units` | Shape | Content |
 |---|---|---|---|---|
-| `material_ids` | uint8 | `1` | `(nx, ny, nz)` | Material ID of each cell; 0 is outside the domain. |
+| `material_ids` | uint8 | `1` | `(nz, ny, nx)` | Material ID of each cell; 0 is outside the domain. |
 | `origin_m` | float64 | `m` | `(3,)` | Minimum corner of cell `(0, 0, 0)`. |
 | `spacing_m` | float64 | `m` | `(3,)` | Cell edges along x, y and z. |
 | `output_time_s` | float64 | `s` | `(n,)` | Times of the output states, strictly increasing; the last one is the end of the run. |
-| `temperature_k` | float64 | `K` | `(n, nx, ny, nz)` | Temperature at these times; NaN outside the domain, and only there. |
-| `solid_fraction` | float64 | `1` | `(n, nx, ny, nz)` | Solid fraction by mass; NaN outside the metal, and only there. Missing for an alloy that has none. |
+| `temperature_k` | float64 | `K` | `(n, nz, ny, nx)` | Temperature at these times; NaN outside the domain, and only there. |
+| `solid_fraction` | float64 | `1` | `(n, nz, ny, nx)` | Solid fraction by mass; NaN outside the metal, and only there. Missing for an alloy that has none. |
 | `stored_heat_change_j` | float64 | `J` | `(n,)` | Change of the stored heat since time zero. |
 | `outer_heat_j` | float64 | `J` | `(n,)` | Heat that entered through the outer faces since time zero. |
-| `liquidus_time_s` | float64 | `s` | `(nx, ny, nz)` | When each metal cell began to freeze; NaN outside the metal and where it is not known. |
-| `solidification_time_s` | float64 | `s` | `(nx, ny, nz)` | When each metal cell became fully solid; NaN outside the metal and where it is not known. |
+| `liquidus_time_s` | float64 | `s` | `(nz, ny, nx)` | When each metal cell began to freeze; NaN outside the metal and where it is not known. |
+| `solidification_time_s` | float64 | `s` | `(nz, ny, nx)` | When each metal cell became fully solid; NaN outside the metal and where it is not known. |
 | `thermocouple_time_s` | float64 | `s` | `(s + 1,)` | Time zero and the end of every step. Missing without thermocouples. |
 | `thermocouple_temperature_k` | float64 | `K` | `(c, s + 1)` | One curve per thermocouple, in the order of `run_json`. Missing without thermocouples. |
+
+**Order of the axes.** Five datasets are arrays over the cells of the grid: `material_ids`, `temperature_k`, `solid_fraction`, `liquidus_time_s` and `solidification_time_s`. In the file their last axis is x, so x varies fastest: the value of cell `(i, j, k)` at output `m` is `temperature_k[m, k, j, i]`. XDMF and VTK expect this order for a regular grid. They would show a file with x as the first axis as a mirrored casting, with x and z swapped and without any error. In memory the arrays of `SolidificationResult` stay `(nx, ny, nz)`; saving and loading turn them. Points and lengths (`origin_m`, `spacing_m`, `position_m`, `cell`) are always x, y, z.
+
+These five datasets name their axes in the attribute `axes`, a text of fixed length: `z y x`, or `output z y x` for `temperature_k` and `solid_fraction`.
 
 A dataset has no other attributes than the ones named here, and neither has the root group. Every dataset, the JSON documents included, has the attribute `sha256`: the SHA-256 of its bytes in C order, as 64 hexadecimal digits. HDF5 does not protect the data of a contiguous dataset, so without it a damaged field would load as other temperatures.
 
@@ -84,9 +90,9 @@ A file may come from anywhere, so everything it declares is checked before its d
 | The file cannot be opened, or the disk or network share fails while it is read | `OSError` that names `path` |
 | Not a regular file (a named pipe, a device), not an HDF5 file, or an HDF5 file without the right `format` | `CorruptedResultsFileError` |
 | `format_version` newer than the code knows; checked before anything but `format` | `NewerResultsVersionError` |
-| Any other unknown `format_version` | `UnsupportedResultsVersionError` |
+| `format_version` 1, or any other that the code does not know | `UnsupportedResultsVersionError` |
 | A dataset is missing or unexpected, is a group or a soft or external link, or is not one contiguous block in this file (chunked, compressed, virtual, stored in another file) | `CorruptedResultsFileError` |
-| Wrong data type or unit, or an attribute that is missing or that the format does not have | `CorruptedResultsFileError` |
+| Wrong data type, unit or axes, or an attribute that is missing or that the format does not have | `CorruptedResultsFileError` |
 | All datasets together declare more than `max_uncompressed_bytes`, or a JSON document more than `MAX_JSON_BYTES` | `ResultsFileTooLargeError` with `size_bytes` and `limit_bytes` |
 | The datasets declare more bytes than the file has | `CorruptedResultsFileError` |
 | A shape does not match the grid, the number of outputs, thermocouples or steps | `CorruptedResultsFileError` |
@@ -98,12 +104,23 @@ A message names the first problem only and quotes at most a short piece of the f
 
 Limits, both software safety limits and not physical constants:
 
-- `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens with the default. A file saved with a raised limit needs the raised limit to load as well.
+- `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory, and a load needs memory for one more field while it turns the axes. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens with the default. A file saved with a raised limit needs the raised limit to load as well.
 - `MAX_JSON_BYTES`, 16 MiB per document, because parsed JSON can take tens of times the memory of its text. The documents grow with the materials, the thermocouples, the warnings and the requested output times (they are in the provenance): a run with a million irregular output times gives 18 MB and is refused when it is saved. This limit cannot be raised.
 
 What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
 
-## 6. Not in the file
+## 6. Opening it in a viewer
 
-- No XDMF description for viewers such as ParaView.
+`save_xdmf_description("results.h5")` writes `results.h5.xdmf` next to the results file: a small XML file (XDMF 2) with the grid, the times, the fields and their units, for viewers such as ParaView. It holds no field values and refers to the datasets of the results file.
+
+- Open the `.xdmf` file in ParaView and choose **XDMF Reader** when it asks for a reader. The two readers called Xdmf3 leave out `temperature_k` and `solid_fraction`. ParaView 5.11.2 was tested.
+- **Keep both files in one folder, do not rename them, and call the function again after the results file has been replaced.** Otherwise the viewer shows wrong values, often without an error: new temperatures in the wrong cells or at the old times, or random numbers if it does not find the results file.
+- The name of the results file has to end with `.h5`. Before that it may have only the letters A to Z and a to z, digits, spaces and `_ . ( ) + -`, and may not start with a space. With some other names, such as one with Polish letters, viewers do not find the file, so the function refuses all others. The folder can have any name, but on Linux and macOS no backslash.
+- Writing the description does not read the fields, and viewers do not check them. Only loading the file finds damage inside a field.
+- The fields have the names of the datasets, so the unit is in the name; the description also gives it as `Information`. Lengths are in m, temperatures in K, times in s. NaN means that there is no value, as in the results file.
+- mrFOUNDRY never reads the description: a missing or outdated one does not matter for loading.
+- XDMF has its origin and spacing in the order z, y, x, unlike `origin_m` and `spacing_m`.
+
+## 7. Not in the file
+
 - No link to a `.mrcast` project; how a project refers to a results file is not defined yet.
