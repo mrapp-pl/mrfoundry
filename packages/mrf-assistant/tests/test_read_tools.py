@@ -832,8 +832,13 @@ def test_model_that_cannot_be_read_is_an_error(dumbbell: ToolContext) -> None:
 FAR_INGATES = (IngateInput((0.05, 0.05, 0.0)), IngateInput((0.05, 0.05, -0.5)))
 
 
-def _answer_about_ingates(dumbbell: ToolContext, answer: str) -> Answer:
-    gating = _entered(_gating(ingates=FAR_INGATES))
+def _answer_about_ingates(
+    dumbbell: ToolContext,
+    answer: str,
+    question: str = "How fast is the metal?",
+    ingates: tuple[IngateInput, ...] = FAR_INGATES,
+) -> Answer:
+    gating = _entered(_gating(ingates=ingates))
     result = answer_question(
         ScriptedProvider(
             [
@@ -844,7 +849,7 @@ def _answer_about_ingates(dumbbell: ToolContext, answer: str) -> Answer:
         read_only_registry(),
         CallLog(),
         _with_mold(dumbbell, gating=gating),
-        [UserMessage("How fast is the metal?")],
+        [UserMessage(question)],
         StandIns(),
         language="en",
         instructions="",
@@ -862,6 +867,7 @@ def _answer_about_ingates(dumbbell: ToolContext, answer: str) -> Answer:
         "/ingates/1/exceeds_velocity_limit",
         "/ingates/1/level_above_gate_m",
         "/sizing/ingate_areas_m2/1",
+        "/entered/ingates/1/point_m/2",
     ],
 )
 def test_moved_point_is_shown_with_every_value_of_an_ingate(
@@ -890,3 +896,14 @@ def test_moved_point_is_shown_once_for_each_ingate(
 ) -> None:
     kinds = [part.kind for part in _answer_about_ingates(dumbbell, text).parts]
     assert kinds.count(AnswerPartKind.REMARK) == count
+
+
+def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: ToolContext) -> None:
+    answer = _answer_about_ingates(
+        dumbbell,
+        "The result: [[call-1:/ingates/0/velocity_m_per_s]].",
+        question="Is the point moved by less than 12 mm?",
+        ingates=(IngateInput((0.05, 0.05, -0.01197)),),
+    )
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert "11.97 mm" in remark.text

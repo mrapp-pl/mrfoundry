@@ -456,9 +456,9 @@ def _modulus_and_hot_spots(
             ),
         ),
         warnings=(
-            *warnings,
             *_old_modulus_warnings(record),
             *_inconsistent_modulus_warnings(record),
+            *warnings,  # the stored ones last
         ),
         origins=origins,
     )
