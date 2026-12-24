@@ -1,0 +1,260 @@
+"""Tests of closed shells whose surface runs through itself (issue #2519).
+
+The overlaps are worked out by hand: arms of a bar with a square section that cross at a right
+angle share a cube with the edge length of the section.
+"""
+
+from collections.abc import Sequence
+
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import NDArray
+
+from mrfoundry.geometry import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarningCode,
+    SurfaceMesh,
+    check_surface_mesh,
+    self_crossing,
+)
+from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
+from mrfoundry.geometry.self_crossing import SelfCrossing, find_self_crossings
+from mrfoundry.geometry.shells import find_shells
+
+BAR_M = 0.02
+CUBE_M3 = BAR_M**3
+VOLUME_RTOL = 0.03
+"""Error of a volume found by the rays. A numerical tolerance, not a physical constant."""
+
+Path = Sequence[tuple[float, float]]
+LOOP: Path = ((0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.1, 0.1))
+
+
+def _bar(path: Path, section_m: float = BAR_M, *, twisted: bool = False) -> SurfaceMesh:
+    """A square bar along a path in the xy plane, with mitered corners, as one closed shell.
+
+    ``twisted`` turns the last end by half a turn, so that the last arm is turned inside out
+    behind the place where its sides cross.
+    """
+    points = np.array([(*point, 0.0) for point in path])
+    steps = np.diff(points, axis=0)
+    steps /= np.linalg.norm(steps, axis=1)[:, None]
+    up = np.array([0.0, 0.0, 1.0])
+    sides = np.cross(up, steps)
+    rings = []
+    for k, point in enumerate(points):
+        before, after = sides[max(k - 1, 0)], sides[min(k, len(sides) - 1)]
+        side = (before + after) / (1.0 + before @ after)
+        if twisted and k == len(points) - 1:
+            side = -side
+        corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        rings.append([point + section_m / 2 * (x * side + z * up) for x, z in corners])
+    count = len(rings)
+    faces = [(0, 2, 1), (0, 3, 2)]
+    for k in range(4 * (count - 1)):
+        near, far = k, k + 1 if k % 4 < 3 else k - 3
+        faces += [(near, far, far + 4), (near, far + 4, near + 4)]
+    last = 4 * (count - 1)
+    faces += [(last, last + 1, last + 2), (last, last + 2, last + 3)]
+    mesh = SurfaceMesh.from_arrays(np.array(rings).reshape(-1, 3), np.array(faces))
+    if mesh.volume_m3 < 0.0:
+        mesh = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1])
+    assert mesh.is_watertight
+    assert len(find_shells(mesh).shells) == 1
+    return mesh
+
+
+def _crossings(mesh: SurfaceMesh) -> tuple[SelfCrossing, ...]:
+    return find_self_crossings(mesh, find_shells(mesh))
+
+
+def _codes(mesh: SurfaceMesh) -> list[ImportWarningCode]:
+    return [warning.code for warning in check_surface_mesh(mesh, source_unit="mm")]
+
+
+def _joined(*meshes: SurfaceMesh) -> SurfaceMesh:
+    offsets = np.cumsum([0] + [len(mesh.vertices_m) for mesh in meshes[:-1]])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([mesh.vertices_m for mesh in meshes]),
+        np.concatenate([mesh.faces + n for mesh, n in zip(meshes, offsets, strict=True)]),
+    )
+
+
+def _moved(mesh: SurfaceMesh, rotation: NDArray[np.float64], shift_m: float) -> SurfaceMesh:
+    return SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T + shift_m, mesh.faces)
+
+
+CROSSED = _bar((*LOOP, (0.1, -0.08)))
+
+
+def test_a_bar_that_passes_through_itself_is_reported_with_the_overlap() -> None:
+    # 580 mm along the middle line, of which the crossing takes one cube twice.
+    assert CROSSED.volume_m3 == pytest.approx(0.58 * BAR_M**2, rel=1e-9)
+    (crossing,) = _crossings(CROSSED)
+    assert crossing.shell == 0
+    assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3, rel=VOLUME_RTOL)
+    assert crossing.inside_out_volume_m3 == 0.0
+    assert crossing.wrong_volume_m3 == crossing.repeated_volume_m3
+
+
+def test_the_import_names_the_crossing_and_the_volume_is_withheld() -> None:
+    (warning,) = check_surface_mesh(CROSSED, source_unit="mm")
+    assert warning.code is ImportWarningCode.SELF_CROSSING
+    assert warning.code in VOLUME_UNRELIABLE_CODES
+    assert warning.message.startswith("the surface runs through itself; ")
+    assert "(0.000232 m3) counts about 8e-06 m3 more than once" in warning.message
+    assert "into one solid in CAD" in warning.message
+    assert "merge the bodies" not in warning.message
+
+
+@pytest.mark.parametrize("end_m", [0.02, 0.01], ids=["apart", "touching"])
+def test_a_bar_that_ends_before_or_on_its_first_arm_is_sound(end_m: float) -> None:
+    mesh = _bar((*LOOP, (0.1, end_m)))
+    assert _crossings(mesh) == ()
+    assert _codes(mesh) == []
+
+
+def test_the_direction_of_the_bar_does_not_matter() -> None:
+    rng = np.random.default_rng(2519)
+    for _ in range(5):
+        rotation, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+        mesh = _moved(CROSSED, rotation * np.linalg.det(rotation), 0.3)
+        (crossing,) = _crossings(mesh)
+        assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3, rel=VOLUME_RTOL)
+
+
+def test_an_inverted_bar_has_the_same_crossing() -> None:
+    mesh = SurfaceMesh.from_arrays(CROSSED.vertices_m, CROSSED.faces[:, ::-1])
+    (crossing,) = _crossings(mesh)
+    assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3, rel=VOLUME_RTOL)
+    assert _codes(mesh) == [ImportWarningCode.INVERTED, ImportWarningCode.SELF_CROSSING]
+
+
+def test_a_place_enclosed_three_times_counts_twice_too_often() -> None:
+    # The path goes round twice, so that the first arm is crossed twice in the same cube.
+    path = (
+        *LOOP,
+        *((0.1, -0.1), (-0.1, -0.1), (-0.1, 0.0), (0.05, 0.0)),
+    )
+    # The last arm runs along the first from x = 0 to 0.05.
+    (crossing,) = _crossings(_bar(path))
+    assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3 + 0.05 * BAR_M**2, rel=VOLUME_RTOL)
+
+
+def test_an_end_that_is_turned_inside_out_is_reported() -> None:
+    # The sides of the last arm cross in the middle of its length: behind that it is inside out.
+    mesh = _bar(((0.0, 0.0), (0.1, 0.0), (0.2, 0.0)), twisted=True)
+    (crossing,) = _crossings(mesh)
+    assert crossing.inside_out_volume_m3 > 0.1 * mesh.volume_m3
+    assert _codes(mesh) == [ImportWarningCode.SELF_CROSSING]
+
+
+def test_a_thick_crossing_is_found_in_a_large_casting() -> None:
+    # The cube is less than 0.1 % of the volume, but the modulus is wrong around it.
+    long = _bar(((0.0, 0.0), (0.9, 0.0), (0.9, 0.1), (0.1, 0.1), (0.1, -0.08)))
+    block = trimesh.creation.box(bounds=[[0.0, 0.2, -0.3], [0.9, 0.9, 0.3]])
+    mesh = _joined(long, SurfaceMesh.from_arrays(block.vertices, block.faces))
+    (crossing,) = _crossings(mesh)
+    assert crossing.shell == 0
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert warning.message.startswith("1 of the 2 closed shells of the surface run")
+
+
+def _tube(outer_m: float, wall_m: float, sides: tuple[int, int]) -> SurfaceMesh:
+    """A tube whose outer and inner walls have facets that do not match."""
+    height_m = 0.2
+    rings = []
+    for radius, count, turn in ((outer_m, sides[0], 0.0), (outer_m - wall_m, sides[1], 0.01)):
+        angle = 2 * np.pi * np.arange(count) / count + turn
+        rings.append(np.stack([radius * np.cos(angle), radius * np.sin(angle)], axis=1))
+    a, b = sides
+    vertices = np.vstack(
+        [np.column_stack([ring, np.full(len(ring), z)]) for ring in rings for z in (0.0, height_m)]
+    )
+    faces: list[tuple[int, ...]] = []
+    for start, count, step in ((0, a, 1), (2 * a, b, -1)):
+        for k in range(count):
+            lower, following = (start + k, start + (k + 1) % count)[::step]
+            faces += [
+                (lower, following, following + count),
+                (lower, following + count, lower + count),
+            ]
+    i = j = 0
+    while i < a or j < b:
+        # The end faces, zipped by the angle.
+        if j == b or (i < a and (i + 1) / a <= (j + 1) / b + 0.01 / (2 * np.pi)):
+            top = (a + i % a, a + (i + 1) % a, 2 * a + b + j % b)
+            i += 1
+        else:
+            top = (2 * a + b + (j + 1) % b, 2 * a + b + j % b, a + i % a)
+            j += 1
+        faces.append(top)
+        faces.append(tuple(v - (a if v < 2 * a else b) for v in top[::-1]))
+    return SurfaceMesh.from_arrays(vertices, np.array(faces))
+
+
+def test_facets_that_barely_cut_through_a_thin_wall_give_no_warning() -> None:
+    # The chords of 24 sides lie up to 0.86 mm inside a circle of 100 mm.
+    sound, cut = _tube(0.1, 0.003, (24, 25)), _tube(0.1, 0.0008, (24, 25))
+    for mesh in (sound, cut):
+        assert mesh.is_watertight
+        assert _codes(mesh) == []
+    # The second one does cut through itself, by less than is worth a warning.
+    found = [
+        self_crossing._count_along(mesh.triangles_m, find_shells(mesh), 0) for mesh in (sound, cut)
+    ]
+    assert found[0].wrong[0] == 0.0
+    assert 0.0 < found[1].wrong[0] < 1e-3 * cut.volume_m3
+
+
+@pytest.mark.parametrize("count", [2, 5])
+def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(count: int) -> None:
+    # Boxes that stand on each other share the edges of the contact face.
+    boxes = [
+        trimesh.creation.box(bounds=[[0.0, 0.0, 0.05 * k], [0.05, 0.05, 0.05 * (k + 1)]])
+        for k in range(count)
+    ]
+    mesh, separated = separate_touching_bodies(
+        _joined(*(SurfaceMesh.from_arrays(box.vertices, box.faces) for box in boxes))
+    )
+    assert separated > 0
+    assert _codes(mesh) == []
+
+
+@pytest.mark.parametrize("sections", [500, 4000])
+def test_long_narrow_triangles_cost_as_much_as_their_area(sections: int) -> None:
+    # Their bounding boxes hold most of the rays each. The rays tested have to stay near those
+    # that hit: two per ray of the grid here, whatever the number of triangles.
+    cylinder = trimesh.creation.cylinder(radius=0.05, height=0.12, sections=sections)
+    mesh = SurfaceMesh.from_arrays(cylinder.vertices, cylinder.faces)
+    tested = 0
+    real = self_crossing._span
+
+    def counting(
+        corners: NDArray[np.float64], *rows: NDArray[np.int64]
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        nonlocal tested
+        row, start, stop = rows
+        first, last = real(corners, row, start, stop)
+        tested += int(np.maximum(last - first + 1, 0).sum())
+        return first, last
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(self_crossing, "_span", counting)
+        assert _crossings(mesh) == ()
+    assert 0.5 * self_crossing.RAYS < tested < 2.1 * self_crossing.RAYS
+
+
+def test_a_flat_closed_shell_has_no_crossing() -> None:
+    corners = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]])
+    assert _crossings(SurfaceMesh.from_arrays(corners, np.array([[0, 1, 2], [0, 2, 1]]))) == ()
+
+
+def test_the_crossing_is_found_among_many_bodies() -> None:
+    sphere = trimesh.creation.icosphere(subdivisions=1, radius=0.01)
+    spheres = [
+        SurfaceMesh.from_arrays(sphere.vertices + np.array([0.03 * k, 1.0, 0.0]), sphere.faces)
+        for k in range(300)
+    ]
+    assert [crossing.shell for crossing in _crossings(_joined(*spheres, CROSSED))] == [300]

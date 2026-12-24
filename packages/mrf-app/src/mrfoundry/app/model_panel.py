@@ -299,6 +299,12 @@ class ModelPanel(QDockWidget):
                 "volume of the surface counts the overlap more than once. Merge the bodies in "
                 "CAD if they form one casting."
             ),
+            ImportWarningCode.SELF_CROSSING: self.tr(
+                "The surface of the model runs through itself; the analysis fills these places "
+                "once, but the volume of the surface is wrong, and faces inside the metal count "
+                "as cooling surface, so the modulus is too small there. Join the parts that run "
+                "through each other into one solid in CAD."
+            ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."
             ),

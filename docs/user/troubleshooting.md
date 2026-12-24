@@ -260,6 +260,12 @@ column):
   cases correct the orientation before you use the results.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
+- "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
+  swept bar whose last arm passes through the first. The volume and the mass are withheld, because
+  the place where the parts cross counts twice, and the modulus is too small there. Join the parts
+  into one solid in CAD (a Boolean union, not only a common file) and import the model again. The
+  command line says how much volume counts wrongly. A crossing is not reported when it is smaller
+  than 0.1 % of the volume of the body and also thinner than 0.5 % of its bounding-box diagonal.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The

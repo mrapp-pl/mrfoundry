@@ -9,9 +9,10 @@ solids, imported STL and STEP models and the meshes handed to ``mrfoundry.mesh``
 
 This module also holds the one check run on every imported surface mesh: plausibility of the
 overall size (a common sign of a wrong length unit), watertightness, orientation (of the
-whole surface and of each separate body) and overlapping bodies. The overlap check needs a
-watertight, consistently oriented surface; when it is skipped and the surface has several
-shells, the warning about the surface says so.
+whole surface and of each separate body), bodies that run through themselves and overlapping
+bodies. The last two checks need a watertight, consistently oriented surface; when they are skipped
+and the surface has several shells, the warning about the surface says that overlaps were not
+checked.
 """
 
 from __future__ import annotations
@@ -64,6 +65,8 @@ class ImportWarningCode(StrEnum):
     (negative volume)."""
     OVERLAPPING_SHELLS = "overlapping_shells"
     """Closed shells (separate bodies) intersect or lie inside one another."""
+    SELF_CROSSING = "self_crossing"
+    """The surface of a single body runs through itself."""
     UNIT_IGNORED = "unit_ignored"
     """The caller passed a length unit, but the file declares its own unit."""
     UNIT_UNKNOWN = "unit_unknown"
@@ -79,11 +82,13 @@ VOLUME_UNRELIABLE_CODES: Final = frozenset(
         ImportWarningCode.INCONSISTENT_WINDING,
         ImportWarningCode.INVERTED,
         ImportWarningCode.OVERLAPPING_SHELLS,
+        ImportWarningCode.SELF_CROSSING,
     }
 )
 """Import warnings after which :attr:`SurfaceMesh.volume_m3`, the signed volume enclosed by
-the surface, is not the volume of the casting (inverted bodies subtract, overlaps count
-twice). The CLI and the GUI withhold the volume after them."""
+the surface, is not the volume of the casting (inverted bodies subtract, overlaps and the places
+where a body runs through itself count twice). The CLI and the GUI withhold the volume after
+them."""
 
 
 @dataclass(frozen=True)
@@ -261,8 +266,9 @@ def _signed_volume_m3(tri: trimesh.Trimesh) -> float:
 def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:
     """Run the plausibility and integrity checks on an imported surface mesh.
 
-    Overlapping bodies are looked for only in a watertight, consistently oriented surface:
-    on any other the test is not reliable (:func:`~mrfoundry.geometry.shells.overlapping_shells`).
+    Bodies that overlap or run through themselves are looked for only in a watertight,
+    consistently oriented surface: on any other the test is not reliable
+    (:func:`~mrfoundry.geometry.shells.overlapping_shells`).
     The message of the ``NOT_WATERTIGHT`` or ``INCONSISTENT_WINDING`` warning then says that
     overlaps were not checked, if the surface has more than one shell.
 
@@ -311,15 +317,18 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
         )
     else:
         # Imported here: the shells module builds on SurfaceMesh.
-        from mrfoundry.geometry.shells import find_shells
+        from mrfoundry.geometry.shells import find_shells, overlapping_shells
 
         structure = find_shells(mesh)
         inverted = _inverted_warning(mesh, structure)
         if inverted is not None:
             found.append(inverted)
-        overlap = _overlap_warning(mesh, structure)
-        if overlap is not None:
-            found.append(overlap)
+        overlapping = overlapping_shells(mesh, structure)
+        crossing = _self_crossing_warning(mesh, structure, overlapping)
+        if crossing is not None:
+            found.append(crossing)
+        if overlapping:
+            found.append(_overlap_warning(mesh, structure, overlapping))
     return found
 
 
@@ -377,14 +386,50 @@ def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
     )
 
 
-def _overlap_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
-    """Warning that closed shells overlap, for a watertight, consistently oriented mesh."""
-    # Imported here: the shells module builds on SurfaceMesh.
-    from mrfoundry.geometry.shells import overlapping_shells
+def _self_crossing_warning(
+    mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...]
+) -> ImportWarning | None:
+    """Warning that a closed shell runs through itself, for a watertight, consistently oriented
+    mesh.
 
-    overlapping = overlapping_shells(mesh, structure)
-    if not overlapping:
+    ``overlapping`` are the shells the overlap warning names. One of them that crosses itself only
+    because the edges it shares with another body were paired the wrong way round is left to that
+    warning: in CAD the bodies overlap, and neither runs through itself.
+    """
+    # Imported here: these modules build on SurfaceMesh.
+    from mrfoundry.geometry.self_crossing import find_self_crossings
+    from mrfoundry.geometry.shells import self_crossing_shells
+
+    crossings = find_self_crossings(mesh, structure)
+    if crossings and overlapping:
+        paired_wrongly = self_crossing_shells(mesh, structure)
+        crossings = tuple(
+            crossing
+            for crossing in crossings
+            if not (crossing.shell in overlapping and paired_wrongly[crossing.shell])
+        )
+    if not crossings:
         return None
+    count = len(structure.shells)
+    subject = (
+        "the surface runs through itself"
+        if count == 1
+        else f"{len(crossings)} of the {count} closed shells of the surface run through themselves"
+    )
+    wrong_m3 = sum(crossing.wrong_volume_m3 for crossing in crossings)
+    return ImportWarning(
+        ImportWarningCode.SELF_CROSSING,
+        f"{subject}; the analysis fills these places once, but the volume enclosed by the surface "
+        f"({mesh.volume_m3:.6g} m3) counts about {wrong_m3:.3g} m3 more than once or inside out, "
+        "and the faces inside the metal count as cooling surface, so the modulus is too small "
+        "there; join the parts that run through each other into one solid in CAD",
+    )
+
+
+def _overlap_warning(
+    mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...]
+) -> ImportWarning:
+    """Warning that closed shells overlap, for a watertight, consistently oriented mesh."""
     return ImportWarning(
         ImportWarningCode.OVERLAPPING_SHELLS,
         f"{len(overlapping)} of the {len(structure.shells)} closed shells of the surface "

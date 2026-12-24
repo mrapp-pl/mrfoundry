@@ -504,6 +504,12 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "volume of the surface counts the overlap more than once. Merge the bodies in "
             "CAD if they form one casting."
         ),
+        "self_crossing": (
+            "The surface of the model runs through itself; the analysis fills these places once, "
+            "but the volume of the surface is wrong, and faces inside the metal count as cooling "
+            "surface, so the modulus is too small there. Join the parts that run through each "
+            "other into one solid in CAD."
+        ),
         "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
         "unit_unknown": (
             "The file declares no length unit or inconsistent units; an assumption was made."

@@ -303,14 +303,16 @@ def _layer_count(value: object) -> int:
 
 
 def _overlap_warnings(mesh: SurfaceMesh) -> tuple[RuleWarning, ...]:
-    """Return the warning about overlapping bodies; raise when the volume has no meaning."""
+    """Return the warnings about bodies that overlap or run through themselves; raise when the
+    volume has no meaning."""
     problems = [
         warning
         for warning in check_surface_mesh(mesh, source_unit=mesh.source_unit or "m")
         if warning.code is ImportWarningCode.NOT_WATERTIGHT
         or warning.code in VOLUME_UNRELIABLE_CODES
     ]
-    fatal = [w for w in problems if w.code is not ImportWarningCode.OVERLAPPING_SHELLS]
+    counted_twice = (ImportWarningCode.OVERLAPPING_SHELLS, ImportWarningCode.SELF_CROSSING)
+    fatal = [w for w in problems if w.code not in counted_twice]
     if fatal:
         details = "; ".join(warning.message for warning in fatal)
         raise ValueError(f"the surface mesh does not enclose the casting volume: {details}")
@@ -320,8 +322,8 @@ def _overlap_warnings(mesh: SurfaceMesh) -> tuple[RuleWarning, ...]:
             quantity=FILL_VOLUME_QUANTITY,
             message=(
                 "the fill volume profile adds the bodies and subtracts the voids one by one, so "
-                "where they overlap its volumes, and an effective head from them, are not those "
-                f"of the casting: {warning.message}"
+                "where they overlap or run through themselves its volumes, and an effective head "
+                f"from them, are not those of the casting: {warning.message}"
             ),
         )
         for warning in problems
