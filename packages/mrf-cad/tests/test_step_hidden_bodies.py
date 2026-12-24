@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 from OCP.BRep import BRep_Builder
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
+from OCP.Interface import Interface_Static
 from OCP.STEPCAFControl import STEPCAFControl_Writer
-from OCP.STEPControl import STEPControl_AsIs
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDocStd import TDocStd_Document
 from OCP.TopAbs import TopAbs_SHELL
@@ -298,6 +300,127 @@ def test_a_hidden_component_counts_its_own_copies_only(
         "#9602=INVISIBILITY((#9601));",
     )
     assert volume_m3(read_step(path)) == pytest.approx((4 if nested else 2) * BOX_M3)
+    assert _hidden(path) == count
+
+
+@pytest.mark.parametrize(("placement", "count"), [(0, 2), (3, 2)])
+def test_a_subassembly_hidden_by_its_own_shape_counts_its_bodies(
+    tmp_path: Path, placement: int, count: int
+) -> None:
+    """The style names the representation of the subassembly, for one of its two placements."""
+    path = _assembly(tmp_path, nested=True)
+    text = path.read_text()
+    subassembly = _names(text, "SHAPE_REPRESENTATION")[1]
+    context = _names(text, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")[placement]
+    _with_entities(
+        path,
+        f"#9600=STYLED_ITEM('',(),{subassembly});",
+        f"#9601=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('',(),{subassembly},#9600,({context}));",
+        "#9602=INVISIBILITY((#9601));",
+    )
+    assert _hidden(path) == count
+
+
+def test_the_shell_of_a_body_hidden_in_one_placement_counts_once(tmp_path: Path) -> None:
+    path = _assembly(tmp_path)
+    text = path.read_text()
+    (shell,) = _names(text, "CLOSED_SHELL")
+    context = _names(text, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")[1]
+    _with_entities(
+        path,
+        f"#9600=STYLED_ITEM('',(),{shell});",
+        f"#9601=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('',(),{shell},#9600,({context}));",
+        "#9602=INVISIBILITY((#9601));",
+    )
+    assert _hidden(path) == 1
+
+
+@pytest.mark.parametrize("in_context", [False, True])
+def test_a_style_written_as_a_complex_entity_counts(tmp_path: Path, in_context: bool) -> None:
+    """The types are in alphabetical order there, so the item comes last."""
+    path = _assembly(tmp_path)
+    text = path.read_text()
+    (solid,) = _names(text, "MANIFOLD_SOLID_BREP")
+    context = _names(text, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")[1]
+    first = f"CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM(({context}))" if in_context else ""
+    _with_entities(
+        path,
+        f"#9600=STYLED_ITEM('',(),{solid});",
+        f"#9601=({first}OVER_RIDING_STYLED_ITEM(#9600)REPRESENTATION_ITEM('')"
+        f"STYLED_ITEM((),{solid}));",
+        "#9602=INVISIBILITY((#9601));",
+    )
+    assert _hidden(path) == (1 if in_context else 2)
+
+
+def test_a_component_hidden_deep_in_an_assembly_gives_a_warning(tmp_path: Path) -> None:
+    """One of four copies is hidden; the count is too high, as the module documents."""
+    path = _assembly(tmp_path, nested=True)
+    text = path.read_text()
+    (solid,) = _names(text, "MANIFOLD_SOLID_BREP")
+    uses = dict(
+        re.findall(r"(#\d+) = NEXT_ASSEMBLY_USAGE_OCCURRENCE\('[^']*','[^']*','',(#\d+)", text)
+    )
+    assemblies = list(uses.values())
+    outer = next(use for use, top in uses.items() if top == assemblies[0])
+    inner = next(use for use, top in uses.items() if top != assemblies[0])
+    products = _names(text, "PRODUCT_DEFINITION")
+    relationship = re.findall(r"= CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\((#\d+),", text)[1]
+    _with_entities(
+        path,
+        "#9500=SPECIFIED_HIGHER_USAGE_OCCURRENCE"
+        f"('1','','',{products[0]},{products[2]},$,{outer},{inner});",
+        "#9501=PRODUCT_DEFINITION_SHAPE('','',#9500);",
+        f"#9502=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION({relationship},#9501);",
+        f"#9600=STYLED_ITEM('',(),{solid});",
+        f"#9601=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('',(),{solid},#9600,(#9502));",
+        "#9602=INVISIBILITY((#9601));",
+    )
+    assert _hidden(path) == 2
+
+
+def test_the_shape_of_a_part_without_a_definition_counts(tmp_path: Path) -> None:
+    """Only the placement leads to the shape: nothing ties it to the product of the component."""
+    path, _solids = _two_boxes(tmp_path)
+    text = path.read_text()
+    part = _names(text, "ADVANCED_BREP_SHAPE_REPRESENTATION")[1]
+    text, removed = re.subn(rf"#\d+ = SHAPE_DEFINITION_REPRESENTATION\(#\d+,\s*{part}\);", "", text)
+    assert removed == 1
+    path.write_text(text)
+    _with_entities(path, f"#9600=INVISIBILITY(({part}));")
+    assert volume_m3(read_step(path)) == pytest.approx(2 * BOX_M3)
+    assert _hidden(path) == 1
+
+
+@pytest.mark.parametrize(
+    ("hidden", "count"),
+    [
+        pytest.param(["TESSELLATED_SOLID"], 0, id="triangles"),
+        pytest.param(["TESSELLATED_SOLID", "MANIFOLD_SOLID_BREP"], 1, id="both forms"),
+    ],
+)
+def test_the_triangles_of_a_body_are_not_a_second_body(
+    tmp_path: Path, hidden: list[str], count: int
+) -> None:
+    """An AP242 file can hold a body with its exact faces and with triangles."""
+    shape = _compound(_box(scale=1.0), _box(100.0, scale=1.0))
+    BRepMesh_IncrementalMesh(shape, 1.0)
+    settings = {"write.step.schema": "AP242DIS", "write.step.tessellated": "On"}
+    before = {name: Interface_Static.CVal_s(name) for name in settings}
+    path = tmp_path / "ap242.step"
+    try:
+        for name, value in settings.items():
+            assert Interface_Static.SetCVal_s(name, value)
+        writer = STEPControl_Writer()
+        writer.Transfer(shape, STEPControl_AsIs)
+        writer.Write(str(path))
+    finally:
+        for name, value in before.items():
+            Interface_Static.SetCVal_s(name, value)
+    items = [_names(path.read_text(), entity)[1] for entity in hidden]
+    _with_entities(path, f"#99600=PRESENTATION_LAYER_ASSIGNMENT('a','',({','.join(items)}));")
+    _with_entities(path, "#99601=INVISIBILITY((#99600));")
+    assert volume_m3(read_step(path)) == pytest.approx(2 * BOX_M3)
     assert _hidden(path) == count
 
 

@@ -9,15 +9,25 @@ An ``INVISIBILITY`` entity lists what is hidden: a ``STYLED_ITEM``, which names 
 A ``CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`` hides its item in some components of an assembly
 only.
 
-Not counted: a ``CONTEXT_DEPENDENT_INVISIBILITY``, which hides something in one view only, and a
-context of an over-riding style that is not the placement of a component.
+Not counted: a ``CONTEXT_DEPENDENT_INVISIBILITY``, which hides something in one view only; a
+context of an over-riding style that is not the placement of a component; and the surfaces of a
+``GEOMETRIC_SET``.
+
+The count can be too high in two rare cases, where a body is hidden in a part of its places only:
+one component deep in a nested assembly (``SPECIFIED_HIGHER_USAGE_OCCURRENCE``) counts in every copy
+of its subassembly, and one of several mapped items, hidden in one placement of a component, counts
+as if the whole component were hidden there.
 """
 
 from __future__ import annotations
 
 from typing import Literal
 
-from OCP.StepRepr import StepRepr_NextAssemblyUsageOccurrence, StepRepr_ProductDefinitionShape
+from OCP.StepRepr import (
+    StepRepr_NextAssemblyUsageOccurrence,
+    StepRepr_ProductDefinitionShape,
+    StepRepr_SpecifiedHigherUsageOccurrence,
+)
 from OCP.StepShape import (
     StepShape_ConnectedFaceSet,
     StepShape_ContextDependentShapeRepresentation,
@@ -37,13 +47,9 @@ from OCP.StepVisual import (
 
 from mrfoundry.cad.step_shape_graph import _COMPONENT_USE, _path_counts, _ShapeGraph
 
-# Items of a representation, besides solids, that OCCT builds faces from.
-_SURFACE_BODY_TYPES = (
-    StepShape_ShellBasedSurfaceModel,
-    StepShape_FaceBasedSurfaceModel,
-    StepVisual_TessellatedShell,
-    StepVisual_TessellatedSolid,
-)
+# Items of a representation, besides solids, that stand for a body.
+_SURFACE_BODY_TYPES = (StepShape_ShellBasedSurfaceModel, StepShape_FaceBasedSurfaceModel)
+_TESSELLATED_BODY_TYPES = (StepVisual_TessellatedShell, StepVisual_TessellatedSolid)
 
 _CONTEXT_STYLE = "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM"
 
@@ -62,17 +68,31 @@ def hidden_body_count(graph: _ShapeGraph) -> int:
     hidden, hidden_in = _hidden_entities(graph)
     if not hidden and not hidden_in:
         return 0
-    bodies = graph._built & (graph._solids | graph._of_kind(_SURFACE_BODY_TYPES))
     faces = graph._of_kind(StepShape_Face)
     shells = graph._of_kind(StepShape_ConnectedFaceSet)
+    exact = graph._solids | graph._of_kind(_SURFACE_BODY_TYPES)
+    # Triangles that refer to an exact body or shell are only another form of it.
+    tessellated = {
+        body
+        for body in graph._of_kind(_TESSELLATED_BODY_TYPES)
+        if exact.isdisjoint(graph._references[body]) and shells.isdisjoint(graph._references[body])
+    }
+    bodies = graph._built & (exact | tessellated)
     # A shell or a body is hidden too when everything it is made of is hidden.
     for wholes, parts in ((shells, faces), (bodies, faces | shells)):
-        hidden |= {
-            whole for whole in wholes if (own := graph._targets(whole, parts)) and hidden >= {*own}
-        }
+        for whole in wholes:
+            own = graph._targets(whole, parts)
+            if own and hidden.issuperset(own):
+                hidden.add(whole)
+            elif own and all(part in hidden_in for part in own):
+                uses = set.intersection(*(hidden_in[part] for part in own))
+                hidden_in[whole] = hidden_in.get(whole, set()) | uses
     # Hiding the shape of an assembly, which holds only the places of its components, hides them.
     shown = {path[2] for path, shape in graph._definitions if shape not in hidden}
     hidden |= {path[2] for path, shape in graph._definitions if shape in hidden} - shown
+    for path, shape in graph._definitions:
+        if shape in hidden_in:
+            hidden_in[path[2]] = hidden_in.get(path[2], set()) | hidden_in[shape]
     parents = _parents(graph, bodies)
     # Bodies in the same places are hidden alike, so each such group is counted once.
     groups: dict[object, list[int]] = {}
@@ -117,11 +137,15 @@ def _hidden_entities(graph: _ShapeGraph) -> tuple[set[int], dict[int, set[int]]]
         # The attributes are the styles, the item, the style that is replaced (another
         # ``STYLED_ITEM``) and the contexts; a plain ``STYLED_ITEM`` ends with the item.
         end = next((i for i, target in enumerate(references) if target in styles), len(references))
-        if not end:
+        contexts = references[end + 1 :]
+        if not end or len(graph._names.get(style, ())) > 1:
+            # A complex entity lists its types in alphabetical order, so the item is the last one.
+            end, contexts = len(references), references[:-1]
+        if not references:
             continue
         item = references[end - 1]
         if style in in_context:
-            for context in references[end + 1 :]:
+            for context in contexts:
                 hidden_in.setdefault(item, set()).update(placed_uses.get(context, ()))
         else:
             hidden.add(item)
@@ -132,11 +156,20 @@ def _placed_uses(graph: _ShapeGraph) -> dict[int, set[int]]:
     """The uses of a component that each ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`` places."""
     shapes = graph._of_kind(StepRepr_ProductDefinitionShape, "PRODUCT_DEFINITION_SHAPE")
     uses = graph._of_kind(StepRepr_NextAssemblyUsageOccurrence, _COMPONENT_USE)
+    higher_uses = graph._of_kind(
+        StepRepr_SpecifiedHigherUsageOccurrence, "SPECIFIED_HIGHER_USAGE_OCCURRENCE"
+    )
     return {
         placement: {
             use
             for shape in graph._targets(placement, shapes)
             for use in graph._targets(shape, uses)
+            + [
+                # The attributes end with the use of the subassembly and the use inside it.
+                graph._targets(higher, uses)[-1]
+                for higher in graph._targets(shape, higher_uses)
+                if graph._targets(higher, uses)
+            ]
         }
         for placement in graph._of_kind(
             StepShape_ContextDependentShapeRepresentation, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
@@ -199,7 +232,7 @@ def _hidden_copies(
                 above.add(parent)
                 pending.append(parent)
     off = {use for entity in entities & hidden_in.keys() for use in hidden_in[entity]}
-    off = (off | hidden) & entities
+    off = (off & entities) | (hidden & entities)
     if not off:
         return 0
 
@@ -212,5 +245,6 @@ def _hidden_copies(
         start = {node: 1 for node in above if node[1] in tops and node[1] not in skipped}
         return _path_counts(above, children, start)[0][target]
 
+    every = copies(set())
     # OCCT also builds a representation without a product; the graph has no way to its bodies.
-    return copies(set()) - copies(off) or int(body in hidden)
+    return every - copies(off) if every else 1
