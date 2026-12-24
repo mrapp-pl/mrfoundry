@@ -177,6 +177,7 @@ __all__ = [
     "compare_hot_spots",
     "hot_spot_convergence",
     "position_reach_m",
+    "position_regions_m",
 ]
 
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
@@ -218,7 +219,7 @@ def _voxel_diagonal_m(analysis: HotSpotAnalysis) -> float:
     return math.sqrt(math.fsum(step * step for step in analysis.field.grid.spacing_m))
 
 
-def _position_regions_m(
+def position_regions_m(
     analysis: HotSpotAnalysis,
 ) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
     """Voxel centers of the position region of every hot spot (module docstring, "Match
@@ -273,7 +274,7 @@ def position_reach_m(analysis: HotSpotAnalysis) -> tuple[float, ...]:
     Returns:
         One reach in meters per hot spot, in the order of the zone labels.
     """
-    return _reach_m(analysis, _position_regions_m(analysis))
+    return _reach_m(analysis, position_regions_m(analysis))
 
 
 @dataclass(frozen=True)
@@ -638,8 +639,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
             of the two grids do not overlap (module docstring, "Grids").
     """
     _check_pair(coarse, fine)
-    coarse_regions = _position_regions_m(coarse)
-    fine_regions = _position_regions_m(fine)
+    coarse_regions = position_regions_m(coarse)
+    fine_regions = position_regions_m(fine)
     coarse_reach = _reach_m(coarse, coarse_regions)
     fine_reach = _reach_m(fine, fine_regions)
     coarse_positions = _positions(coarse.hot_spots)

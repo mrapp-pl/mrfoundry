@@ -118,6 +118,8 @@ Add new terms here in the same PR that first uses them.
 | smukłość nadlewu | height-to-diameter ratio | `height_to_diameter` | H/D of a cylindrical riser. |
 | sprawność nadlewu | riser feed efficiency | `feed_efficiency` | Largest fraction of the riser volume the pipe may take up. |
 | skurcz objętościowy | volumetric shrinkage | `shrinkage` | Fraction of the volume lost on solidification; input to the feed volume check. |
+| TODO(term) | hot spot check | `check_hot_spots`, `HotSpotCheckResult` | Comparison of the hot spots of the geometry with the last-to-freeze regions of a solidification run of the same casting (`mrfoundry.workflow.hot_spot_check`), with the verdict "agrees", "disagrees" or "undecided". Neither side is the truth, and agreement is not a verdict on soundness. |
+| TODO(term) | extended hot spot | `HotSpotPair.extended`, `Circumstance.EXTENDED` | A hot spot that is a middle plane or an axis, as in a plate or a bar, on which the geometry prefers no place. |
 
 ## Grid convergence of hot spots
 
