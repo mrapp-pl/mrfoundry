@@ -863,6 +863,18 @@
         <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
     </message>
     <message>
+        <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. This can happen when two ways to a riser are nearly equally wide. Plan for at least the larger deficit, or check on a finer grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę największy niedobór na drodze zasilania strefy zmienia się o {change} mm, bardziej niż pozwala błąd siatki. Może tak być, gdy dwie drogi do nadlewu są prawie równie szerokie. Przyjmij co najmniej większy niedobór albo sprawdź na drobniejszej siatce.</translation>
+    </message>
+    <message>
+        <source>A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone a riser of its own.</source>
+        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie. Daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>The change of the feeding between the two voxel spacings was not checked (zones: {count}).</source>
+        <translation>Nie sprawdzono zmiany zasilania między dwoma rozmiarami woksela (strefy: {count}).</translation>
+    </message>
+    <message>
         <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
         <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>

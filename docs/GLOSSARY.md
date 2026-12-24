@@ -138,6 +138,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
 | TODO(term) | widest way | `NeckComparison.coarse_way_m`, `NeckComparison.fine_way_m` | Between two feeding zones: the way through any zones whose narrowest neck is the widest; its radius is that of this neck, 0 when no way joins the zones. A feeding route is the widest way to a riser zone. |
 | TODO(term) | radius limit | `NeckComparison.limit_m` | The largest change of the widest way between two zones from h to h/2 with which both grids allow the same true radius. A change within it does not show that a radius is accurate. |
+| TODO(term) | deficit limit | `RouteComparison.limit_m` | The largest change of the largest deficit of a zone from h to h/2 that is no difference. On the same route: the change with which both grids allow the same true deficit. On another route: how much more than the smaller deficit its own grid allows at most. |
 
 ## Gating
 
