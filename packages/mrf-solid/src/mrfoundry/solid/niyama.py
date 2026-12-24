@@ -308,7 +308,7 @@ class Niyama:
         below_after = step.new.enthalpy_j_per_m3.reshape(-1)[cells] <= self._enthalpy
         warmed = np.flatnonzero(below_before & ~below_after)
         self._gradient[warmed] = self._rate[warmed] = np.nan
-        self._one_sided[warmed] = self._mixed[warmed] = False
+        self._one_sided[warmed] = False
         passed = np.flatnonzero(below_after & ~below_before)
         if passed.size:
             at = cells[passed]

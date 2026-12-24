@@ -292,6 +292,15 @@ def test_an_adiabatic_side_is_a_mirror(axis: int, flipped: bool) -> None:
     assert not result.one_sided[tuple(at)]
 
 
+def test_a_hole_in_the_domain_is_a_mirror_too() -> None:
+    # No heat passes to the cells outside the domain (ID 0): 10 K over two cell widths.
+    stage = Stage(np.array([0, METAL, METAL, SAND]).reshape(4, 1, 1), alloy(HOT_FREEZING), AT_800)
+    stage.step(along_x([300.0, 805.0, 815.0, 300.0]), along_x([300.0, 795.0, 805.0, 300.0]), 1.0)
+    result = stage.close()
+    assert result.gradient_k_per_m[1, 0, 0] == pytest.approx(500.0, rel=1e-9)
+    np.testing.assert_array_equal(result.surface_layer[:, 0, 0], [0, 2, 1, 0])
+
+
 def test_metal_between_a_mirror_and_the_mold_has_no_gradient() -> None:
     stage = Stage(np.array([METAL, SAND]).reshape(2, 1, 1), alloy(HOT_FREEZING), AT_800)
     stage.step(820.0, 780.0, 1.0)
@@ -335,6 +344,11 @@ def test_metal_one_cell_thick_has_no_gradient(axis: int) -> None:
     (warning,) = [w for w in stage.report.warnings if w.quantity == "niyama_unresolved_volume_m3"]
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == pytest.approx(9e-6)
+    # Where there is no value, nothing is said about its quality.
+    stage = Stage(ids, alloy(MUSHY), EvaluationTemperature(710.0, SOURCE))
+    stage.step(750.0, 650.0, 1.0)
+    stage.close()
+    assert set(quantities(stage.report.warnings)) == {"niyama_unresolved_volume_m3"}
 
 
 def test_metal_that_warms_again_gets_its_last_passage() -> None:
@@ -362,14 +376,16 @@ def test_a_cell_that_only_reaches_the_point_has_passed_it() -> None:
 def test_a_cell_that_creeps_through_the_point_has_no_value() -> None:
     # The enthalpy falls by one unit in the last place, too little to change the temperature.
     stage = Stage(np.full((2, 2, 2), METAL), alloy(HOT_FREEZING), AT_800)
-    # The next cell is 20 K hotter, so there is a gradient and the value would be infinite.
-    new = stage._state(along_x([800.0, 820.0]))
+    # The next cell is 100 K hotter, so there is a gradient and the value would be infinite.
+    new = stage._state(along_x([800.0, 900.0]))
     old = ThermalState(np.nextafter(new.enthalpy_j_per_m3, np.inf), new.temperature_k)
     stage.observe(ObservedStep(0.0, 1.0, 1.0, old, new))
     result = stage.close()
     np.testing.assert_array_equal(result.cooling_rate_k_per_s[0], 0.0)
-    # 20 K over two cell widths, because x = 0 is a mirror.
-    np.testing.assert_allclose(result.gradient_k_per_m[0], 1000.0, rtol=1e-9)
+    # 100 K over two cell widths, because x = 0 is a mirror. That is 50 K from cell to cell, more
+    # than the freezing range of 30 K, but there is no value that could be unusable.
+    np.testing.assert_allclose(result.gradient_k_per_m[0], 5000.0, rtol=1e-9)
+    assert np.all(result.cell_step_over_freezing_width[0] > 1.0)
     assert np.all(np.isnan(result.niyama_sqrt_k_sqrt_s_per_m))
     assert not np.any(result.unusable)
     assert "niyama_unresolved_volume_m3" in quantities(stage.report.warnings)
@@ -429,6 +445,7 @@ def test_the_freezing_width_of_an_alloy_with_an_enthalpy_table() -> None:
 def test_an_alloy_that_freezes_at_one_temperature_is_never_resolved() -> None:
     point = EvaluationTemperature(790.0, SOURCE)
     stage = Stage(np.full((3, 2, 2), METAL), alloy(800.0), point)
+    assert np.all(np.isnan(stage.close().cell_step_over_freezing_width))
     field = 790.0 + along_x([-5.0, 0.0, 5.0])
     stage.step(field + 6.0, field - 6.0, 1.0)
     result = stage.close()
