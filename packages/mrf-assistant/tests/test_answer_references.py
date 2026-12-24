@@ -84,7 +84,13 @@ INVENTED = Wording(
     radius_bound="Radiuso {analysis}: {value}",
     radius_to_voxels="Radiuso {analysis} al voksoloj",
     radius_without_bound="Radiuso {analysis}",
-    neck_without_bound="Radiuso de kolo",
+    joined_zones="(inter {} kaj {})",
+    neck_bound="Radiuso de kolo: {shortfall}, {excess}",
+    neck_without_bound="Radiuso de kolo {value}",
+    neck_not_shown="Kolo ne certa: {value}",
+    deficit_bound="Manko ({risers}): {value}",
+    deficit_without_bound="Manko ({risers})",
+    riser_selection="Vojoj ({risers})",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",
@@ -341,7 +347,7 @@ def test_the_number_of_a_zone_is_a_name() -> None:
     answer = "[[call-1:/analysis_number]]: the neck joins [[call-1:/necks/0/zone_a]] and "
     answer += "[[call-1:/necks/0/zone_b]]; [[call-1:/necks/0/neck_radius_m]]."
     assert _shown(answer, log) == (
-        "analysis 4: the neck joins zone 1 and zone 3; radius of neck 1: 10.0 mm."
+        "analysis 4: the neck joins zone 1 and zone 3; radius of neck 1 (zones 1 and 3): 10.0 mm."
     )
 
 
@@ -663,7 +669,10 @@ def test_the_check_for_the_loop_returns_the_reason() -> None:
         ("[[{0}/zone]]\n[[{0}/modulus_m]]", "zone 7\nmodulus of zone 7: 10.0 mm"),
         ("[[{1}/zone]]: [[{0}/modulus_m]]", "zone 3: modulus of zone 7: 10.0 mm"),
         ("[[{0}/zone]] here: [[{0}/modulus_m]]", "zone 7 here: modulus of zone 7: 10.0 mm"),
-        ("[[{2}/zone_a]]: [[{2}/neck_radius_m]]", "zone 3: radius of neck 1: 5.00 mm"),
+        (
+            "[[{2}/zone_a]]: [[{2}/neck_radius_m]]",
+            "zone 10: radius of neck 1 (zones 7 and 10): 5.00 mm",
+        ),
         ("[[{0}/zone]]: [[{1}/modulus_m]]", "zone 7: modulus of zone 3: 20.0 mm"),
     ],
 )
@@ -672,7 +681,7 @@ def test_a_value_after_the_name_of_its_own_part_has_no_second_colon(
 ) -> None:
     data = {
         "zones": [{"zone": 7, "modulus_m": 0.01}, {"zone": 3, "modulus_m": 0.02}],
-        "necks": [{"zone_a": 3, "zone_b": 7, "neck_radius_m": 0.005}],
+        "necks": [{"zone_a": 10, "zone_b": 7, "neck_radius_m": 0.005}],
     }
     units = {"modulus_m": "m", "neck_radius_m": "m"}
     specs = tuple(
@@ -1222,3 +1231,25 @@ def test_a_percentage_is_not_rounded_to_a_fraction_of_the_user() -> None:
         user_texts=["Is it at least 0.7?"],
     )
     assert result.segments[0].text == "yield: 69.97%"
+
+
+def _zones_of(number: int, analysis_number: int, tool: str) -> ToolCallRecord:
+    data = {"analysis_number": analysis_number, "zones": [{"zone": 2, "volume_m3": 0.001}]}
+    units = {"/analysis_number": "1", "/zones/0/zone": "1", "/zones/0/volume_m3": "m3"}
+    specs = tuple(NumberSpec(path=x, unit=unit, origin="computed") for x, unit in units.items())
+    return _record(number, data, specs, tool=tool)
+
+
+@pytest.mark.parametrize("tools", [("feeding_zones", "feeding_routes"), ("feeding_zones",) * 2])
+def test_zones_of_several_analyses_name_their_analysis(tools: tuple[str, str]) -> None:
+    """Zone 2 of one analysis can be another zone in the next one."""
+    log = _log(_zones_of(1, 2, tools[0]), _zones_of(2, 1, tools[1]))
+    for call_id, analysis in (("call-1", "analysis 2"), ("call-2", "analysis 1")):
+        assert _shown(f"[[{call_id}:/zones/0/zone]]", log) == f"zone 2 ({analysis})"
+        assert analysis in _shown(f"[[{call_id}:/zones/0/volume_m3]]", log)
+        assert _shown(f"[[{call_id}:/analysis_number]]", log) == analysis
+
+
+def test_zones_of_one_analysis_do_not_name_it() -> None:
+    log = _log(_zones_of(1, 1, "feeding_zones"), _zones_of(2, 1, "feeding_routes"))
+    assert _shown("[[call-1:/zones/0/zone]]", log) == "zone 2"

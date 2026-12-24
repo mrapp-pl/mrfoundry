@@ -36,10 +36,11 @@ The roles are casting, riser, gating, chill, sleeve and core. All metal is of th
 
 The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
 
-The mold always stands above an open top, by the sand thickness on that side and at least by one cell. This has two effects:
+`mold_above_open_top_m` says how far the mold stands above the highest open top. 0 means that they are level, the usual case for an open riser. It replaces the sand thickness on that side, which must still be above 0. It is counted from the highest voxels of that top and rounded up to whole voxels. All other metal needs at least one voxel of mold above it, and no core, chill or sleeve may lie above the open top, otherwise the run stops with an error.
 
-- If the top is really level with the mold, the mold above it takes up heat that it would not take up in reality, so the metal freezes too soon: by about 10 % for a block of 80 mm with 80 mm of sand (fictitious materials, issue #2503). How much depends on the materials and the shape, and a finer grid does not help. A smaller sand thickness on that side makes the error smaller. A time that is too short is on the safe side for a riser, but not for an open casting.
-- If the mold really stands higher, it gives off heat to the shaft above the metal. The calculation leaves that out unless `outer.sides` has a condition for it (`Side.OUTSIDE`), so the metal freezes slightly too late.
+If it is left out, the sand thickness on that side sets the height, and the run warns (`mold_height_above_open_top_m`). A top that is really level with the mold then freezes too soon, because the mold above it takes up heat: by about 10 % for a block of 80 mm with 80 mm of sand (fictitious materials, issue #2503). A finer grid does not help. A time that is too short is on the safe side for a riser, but not for an open casting.
+
+Two faces of the mold give off no heat unless `outer.sides` has a condition for them: the wall of the shaft above an open top (`Side.OUTSIDE`) and the upper side of the mold. Without them the metal freezes too late: by less than 2 % when the mold stands 40 mm or more above the top, but by up to 16 % when it is level with the top (blocks of 80 mm with an adiabatic top, heat transfer coefficients of the mold from 10 to 100 W/(m² K)). With three sets of fictitious materials the error at 100 W/(m² K) was 3 %, 8 % and 16 %, so it depends strongly on the materials. A time that is too long is on the unsafe side for a riser, so give the upper side a condition when the mold ends at or near the top, for example `OuterConditions({Side.Z_MAX: Convection(...)}, open_metal=...)`. The run warns when the sand at the end of the box gets warm (`outer_mold_temperature_rise_k`). It leaves out the upper side when both `mold_above_open_top_m` and a `Convection` for that side are given, because the mold really ends there; otherwise it always warns beside a level top. That side cannot be a `SymmetryPlane` then.
 
 Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
 
@@ -68,12 +69,26 @@ inputs = SolidificationInputs(
 | Figure | How it is found |
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
-| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for the NumPy step of the solver |
-| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs |
+| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
+| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
-A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
+A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
 `check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
+
+### Speed
+
+The steps are calculated in C++ with one thread. More threads give exactly the same result. They are faster on an idle machine, but can be slower when other programs use the processors, so they are a choice of the caller:
+
+```python
+from functools import partial
+
+from mrfoundry.solid import NativeUpdateStep
+
+run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
+```
+
+`NumpyUpdateStep`, the reference in plain NumPy, gives the same temperatures and times bit for bit and takes about three times as long.
 
 ## Warnings
 
@@ -91,6 +106,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Open metal surface: covers and radiation are left out | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | `test_a_plate_cools_through_its_open_top_as_calculated_by_hand` |
+| Height of the mold above an open top not given | `mrfoundry.workflow.solidification` | `mold_height_above_open_top_m` | `test_the_mold_can_end_level_with_an_open_top` |
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |

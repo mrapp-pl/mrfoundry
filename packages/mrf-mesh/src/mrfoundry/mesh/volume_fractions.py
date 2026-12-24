@@ -79,6 +79,21 @@ the volume of crossing overlapping bodies is biased low (see
 **Not handled here.** A mesh without consistent orientation has no material count (the
 mask then uses the parity rule) and is rejected.
 
+**A shell that encloses a region more than once.** The rule above takes the count of a single
+shell to be 0 or 1 everywhere. Where the surface of a shell crosses itself it can be 2 or -1
+(two bodies separated the wrong way round, :mod:`mrfoundry.geometry.shells`, "Material"). In a
+mesh without overlapping shells only the count of all shells together matters, so there it is
+the sum that must be 0 or 1. The fractions of the cells next to such a region can be wrong, and
+no bound is known for them. :attr:`CutCellFractions.count_out_of_range` says that a cell with
+such a count was seen: its value lies nearer to another integer than to 0 or 1, which no
+rounding can cause. A region that nowhere fills half a cell is not seen.
+
+**Tiles.** Every column is computed on its own, so the grid can be split into rectangles of
+whole columns (*tiles*) and computed one after the other: :func:`cut_cell_fraction_tiles`
+yields them, and the memory below is then that of one tile instead of the grid. The values
+are those of the whole grid up to rounding, because the coordinates are shifted by a whole
+number of voxels.
+
 **Memory** (peak, measured with ``tracemalloc`` on 1 to 10 million cells; issue #1578).
 For one shell, two float64 arrays and an int32 array of the grid size: 20 bytes per cell.
 The scatter-adds into them need memory of the size of a chunk, not of the range of cells
@@ -116,7 +131,13 @@ from mrfoundry.mesh.alignment import (
 from mrfoundry.mesh.voxel_grid import _checked_spacing, _checked_volume_m3, _triple
 from mrfoundry.mesh.voxelization import require_watertight
 
-__all__ = ["CutCellFractions", "cut_cell_fractions", "cut_cell_fractions_of_triangles"]
+__all__ = [
+    "CutCellFractions",
+    "FractionTile",
+    "cut_cell_fraction_tiles",
+    "cut_cell_fractions",
+    "cut_cell_fractions_of_triangles",
+]
 
 Band = tuple[float, float, float]
 """The coordinate band in voxels along x, y and z."""
@@ -125,6 +146,11 @@ Band = tuple[float, float, float]
 # processed at once. It bounds the working memory that does not grow with the grid (about
 # 1.7 kB per pair, measured; module docstring).
 _PAIR_CHUNK = 65_536
+
+# Cells of a tile of :func:`cut_cell_fraction_tiles`, unless one column has more. It bounds the
+# memory per tile (at most about 115 bytes per cell, module docstring) near that of a chunk of
+# pairs. A software parameter.
+_TILE_CELLS = 1 << 20
 
 # A triangle whose bounding box spans at most this many rows of columns (in y) is paired
 # with every column of its bounding box: the y range per x strip can leave out at most one
@@ -148,12 +174,19 @@ class CutCellFractions:
             overlap.
         undetermined_upper: The upper bound of the fraction of each undetermined cell.
         cell_volume_m3: Volume of one voxel.
+        overlap_cells: Material that the bodies count more than once, in cells: the sum of the
+            material counts minus the sum of the fractions. 0 unless bodies overlap. As
+            uncertain as the fractions where there are undetermined cells.
+        count_out_of_range: Whether a shell encloses part of the grid more than once or inside
+            out, so that the fractions near it can be wrong (see the module docstring).
     """
 
     fractions: NDArray[np.float64]
     undetermined_cells: NDArray[np.int64]
     undetermined_upper: NDArray[np.float64]
     cell_volume_m3: float
+    overlap_cells: float = 0.0
+    count_out_of_range: bool = False
 
     @property
     def volume_m3(self) -> float:
@@ -188,6 +221,21 @@ class CutCellFractions:
         upper_m3 = self.volume_m3 + excess * self.cell_volume_m3
         cells = float(self.fractions.sum()) + excess
         return _checked_volume_m3(upper_m3, cells, self.cell_volume_m3, "upper_volume_m3")
+
+
+@dataclass(frozen=True)
+class FractionTile:
+    """The volume fractions of a rectangle of whole columns of the grid.
+
+    Attributes:
+        columns: The columns ``(i, j)`` of the tile, as slices of the first two axes of the
+            grid.
+        result: Their fractions, shape ``(columns along x, columns along y, nz)``; the
+            undetermined cells are flat indices into this array.
+    """
+
+    columns: tuple[slice, slice]
+    result: CutCellFractions
 
 
 def cut_cell_fractions(surface_mesh: SurfaceMesh, layout: GridLayout) -> CutCellFractions:
@@ -244,35 +292,138 @@ def cut_cell_fractions_of_triangles(
         TypeError: If an entry of the layout's shape is not an integer, as when the mask
             is built.
     """
-    origin, spacing, shape = _checked_layout(layout)
-    weights = shells.face_weights
-    if weights is None:
-        raise ValueError(
-            "volume fractions need a consistently oriented surface mesh: without it the "
-            "material count is not defined"
+    surface = _GridSurface.of(triangles_m, layout, shells, overlapping, band_voxels)
+    nx, ny, _ = surface.shape
+    return surface.fractions(slice(0, nx), slice(0, ny))
+
+
+def cut_cell_fraction_tiles(
+    triangles_m: NDArray[np.float64],
+    layout: GridLayout,
+    shells: ShellStructure,
+    overlapping: Sequence[int] = (),
+) -> Iterator[FractionTile]:
+    """The fractions of :func:`cut_cell_fractions_of_triangles`, a part of the grid at a time.
+
+    The tiles hold about a million cells or one column, cover every column once and come in
+    the order of the columns (see "Tiles" in the module docstring). Arguments and errors are
+    those of :func:`cut_cell_fractions_of_triangles`; the errors are raised with the first
+    tile.
+    """
+    surface = _GridSurface.of(triangles_m, layout, shells, overlapping, None)
+    for columns in _tiles(surface.shape, _TILE_CELLS):
+        yield FractionTile(columns, surface.fractions(*columns))
+
+
+def _tiles(shape: tuple[int, int, int], cells: int) -> Iterator[tuple[slice, slice]]:
+    """Rectangles of whole columns with at most ``cells`` cells, or one column, each.
+
+    Whole x planes where one fits, otherwise parts of one x plane.
+    """
+    nx, ny, nz = shape
+    if min(shape) == 0:
+        return
+    columns = max(cells // nz, 1)
+    step_x = max(columns // ny, 1)
+    step_y = min(columns, ny)
+    for i in range(0, nx, step_x):
+        for j in range(0, ny, step_y):
+            yield slice(i, min(i + step_x, nx)), slice(j, min(j + step_y, ny))
+
+
+@dataclass(frozen=True)
+class _GridSurface:
+    """The triangles of a surface in voxel units, checked, with what a tile needs of them."""
+
+    corners: NDArray[np.float64]
+    """Voxel units: cell ``(i, j, k)`` is ``[i, i + 1] x [j, j + 1] x [k, k + 1]``."""
+    weights: NDArray[np.float64]
+    low: NDArray[np.float64]
+    """Smallest x and y of every triangle."""
+    high: NDArray[np.float64]
+    """Largest x and y of every triangle."""
+    shells: ShellStructure
+    overlapping: frozenset[int]
+    shape: tuple[int, int, int]
+    band: Band
+    cell_volume_m3: float
+
+    @classmethod
+    def of(
+        cls,
+        triangles_m: NDArray[np.float64],
+        layout: GridLayout,
+        shells: ShellStructure,
+        overlapping: Sequence[int],
+        band_voxels: ArrayLike | None,
+    ) -> _GridSurface:
+        origin, spacing, shape = _checked_layout(layout)
+        weights = shells.face_weights
+        if weights is None:
+            raise ValueError(
+                "volume fractions need a consistently oriented surface mesh: without it the "
+                "material count is not defined"
+            )
+        triangles = np.asarray(triangles_m, dtype=np.float64)
+        if triangles.ndim != 3 or triangles.shape[1:] != (3, 3):
+            raise ValueError(f"triangles_m must have shape (m, 3, 3), got {triangles.shape}")
+        if not np.all(np.isfinite(triangles)):
+            raise ValueError("triangles_m must be finite: a NaN or infinite corner has no volume")
+        if weights.shape != (len(triangles),):
+            raise ValueError("the shells must have one shell index per triangle")
+        corners = (triangles - origin) / spacing
+        band = _band_voxels(triangles, spacing) if band_voxels is None else _band_of(band_voxels)
+        return cls(
+            corners=corners,
+            weights=weights.astype(np.float64),
+            low=corners[:, :, :2].min(axis=1),
+            high=corners[:, :, :2].max(axis=1),
+            shells=shells,
+            overlapping=frozenset(int(index) for index in overlapping),
+            shape=shape,
+            band=band,
+            cell_volume_m3=float(np.prod(spacing)),
         )
-    triangles = np.asarray(triangles_m, dtype=np.float64)
-    if triangles.ndim != 3 or triangles.shape[1:] != (3, 3):
-        raise ValueError(f"triangles_m must have shape (m, 3, 3), got {triangles.shape}")
-    if not np.all(np.isfinite(triangles)):
-        raise ValueError("triangles_m must be finite: a NaN or infinite corner has no volume")
-    if weights.shape != (len(triangles),):
-        raise ValueError("the shells must have one shell index per triangle")
-    cell_volume = float(np.prod(spacing))
-    # Voxel units: cell (i, j, k) is [i, i + 1] x [j, j + 1] x [k, k + 1].
-    corners = (triangles - origin) / spacing
-    band = _band_voxels(triangles, spacing) if band_voxels is None else _band_of(band_voxels)
-    overlapping_set = {int(index) for index in overlapping}
-    if not overlapping_set:
-        fractions = _shell_fractions(corners, weights.astype(np.float64), shape, band)
+
+    def fractions(self, along_x: slice, along_y: slice) -> CutCellFractions:
+        """The fractions of the columns ``along_x`` and ``along_y``."""
+        shape = (along_x.stop - along_x.start, along_y.stop - along_y.start, self.shape[2])
+        # A whole number of voxels, so no corner moves relative to the grid.
+        shift = np.array([along_x.start, along_y.start, 0], dtype=np.float64)
+        near = (
+            (self.high[:, 0] >= along_x.start)
+            & (self.low[:, 0] <= along_x.stop)
+            & (self.high[:, 1] >= along_y.start)
+            & (self.low[:, 1] <= along_y.stop)
+        )
+        if self.overlapping:
+            return _combine_shells(
+                self.corners,
+                near,
+                shift,
+                self.shells,
+                self.overlapping,
+                shape,
+                self.band,
+                self.cell_volume_m3,
+            )
+        fractions = _shell_fractions(
+            self.corners[near] - shift, self.weights[near], shape, self.band
+        )
+        out_of_range = _count_out_of_range(fractions)
         np.clip(fractions, 0.0, 1.0, out=fractions)
         return CutCellFractions(
             fractions=fractions,
             undetermined_cells=np.zeros(0, dtype=np.int64),
             undetermined_upper=np.zeros(0, dtype=np.float64),
-            cell_volume_m3=cell_volume,
+            cell_volume_m3=self.cell_volume_m3,
+            count_out_of_range=out_of_range,
         )
-    return _combine_shells(corners, shells, overlapping_set, shape, band, cell_volume)
+
+
+def _count_out_of_range(counts: NDArray[np.float64]) -> bool:
+    """Whether the mean count of a cell lies nearer to another integer than to 0 or 1."""
+    return bool(counts.size) and not (counts.min() >= -0.5 and counts.max() <= 1.5)
 
 
 def _checked_layout(
@@ -317,13 +468,19 @@ def _band_voxels(triangles_m: NDArray[np.float64], spacing_m: NDArray[np.float64
 
 def _combine_shells(
     corners: NDArray[np.float64],
+    near: NDArray[np.bool_],
+    shift: NDArray[np.float64],
     shells: ShellStructure,
-    overlapping: set[int],
+    overlapping: frozenset[int],
     shape: tuple[int, int, int],
     band: Band,
     cell_volume_m3: float,
 ) -> CutCellFractions:
-    """The material-count rule over shells that overlap (see the module docstring)."""
+    """The material-count rule over shells that overlap (see the module docstring).
+
+    For the ``shape`` cells from the cell ``shift`` on; ``near`` are the triangles that reach
+    into their columns.
+    """
     stacked = np.zeros(shape, dtype=np.float64)  # sum of role sign * shell fraction
     full_count = np.zeros(shape, dtype=np.int16)  # material count of the shells at 1
     partial_bodies = np.zeros(shape, dtype=np.int16)
@@ -333,8 +490,12 @@ def _combine_shells(
     void_sum = np.zeros(shape, dtype=np.float64)
     overlapping_bodies = np.zeros(shape, dtype=np.int16)  # with a nonzero fraction
     overlapping_voids = np.zeros(shape, dtype=np.int16)
+    out_of_range = False
     for index, shell in enumerate(shells.shells):
-        shell_corners = corners[shell.face_indices]
+        faces = shell.face_indices[near[shell.face_indices]]
+        if not len(faces):
+            continue
+        shell_corners = corners[faces] - shift
         low = np.clip(np.floor(shell_corners.min(axis=(0, 1))), 0, shape).astype(np.int64)
         high = np.clip(np.ceil(shell_corners.max(axis=(0, 1))), 0, shape).astype(np.int64)
         if np.any(high <= low):
@@ -345,6 +506,7 @@ def _combine_shells(
         orientation = 1.0 if shell.volume_m3 >= 0.0 else -1.0
         weights = np.full(len(shell_corners), orientation)
         fraction = _shell_fractions(shell_corners - low, weights, sub_shape, band)
+        out_of_range |= _count_out_of_range(fraction)
         np.clip(fraction, 0.0, 1.0, out=fraction)
         sign = shell.role_sign
         stacked[box] += sign * fraction
@@ -368,6 +530,7 @@ def _combine_shells(
     # Where at most one overlapping body and no overlapping void reaches into a cell, the
     # material count there is 0 or 1 and its integral, the stacked fraction, is exact.
     fractions = np.clip(stacked, 0.0, 1.0)
+    count_sum = float(stacked.sum())
     del stacked
     rule = (overlapping_bodies > 1) | (overlapping_voids > 0)
     del overlapping_bodies, overlapping_voids
@@ -410,6 +573,8 @@ def _combine_shells(
         undetermined_cells=undetermined.astype(np.int64),
         undetermined_upper=upper[open_cells & (upper > lower)],
         cell_volume_m3=cell_volume_m3,
+        overlap_cells=count_sum - float(fractions.sum()),
+        count_out_of_range=out_of_range,
     )
 
 
