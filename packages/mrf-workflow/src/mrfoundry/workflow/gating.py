@@ -513,8 +513,9 @@ class GatingCalculation:
         """Whether the whole gross poured mass is known to have its place below the metal level.
 
         ``False`` when the casting fills only in part, and with risers: whether the metal level
-        reaches their tops is not checked. The pour time belongs to the gross poured mass, so only
-        with ``True`` does a narrower or wider choke mean a longer or shorter pour.
+        reaches their tops is not checked. The warning on entered ingate areas speaks of the pour
+        time only with ``True``: in a partial fill a narrower choke need not mean a longer pour,
+        and the effective head leaves the risers out, so with them neither direction is certain.
         """
         return _whole_poured_mass_can_fill(self.fill_head, self.masses)
 
@@ -1266,8 +1267,8 @@ def _entered_area_warnings(
 ) -> list[RuleWarning]:
     """Warn when the entered ingates move or resize the choke, the smallest element.
 
-    Only when the whole poured mass is known to go into the mold does another choke mean another
-    pour time. Risers leave that open in both directions: the effective head leaves them out.
+    The message speaks of the pour time only when the whole poured mass is known to go into the
+    mold; see :attr:`GatingCalculation.whole_poured_mass_can_fill`.
     """
     total = _open_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)

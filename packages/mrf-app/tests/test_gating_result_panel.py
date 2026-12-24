@@ -518,22 +518,35 @@ def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
-def test_entered_ingates_in_a_partial_fill_do_not_make_the_pour_longer(
-    shown: _Window, language: str
+@pytest.mark.parametrize(
+    ("area_m2", "total", "less", "changes"),
+    [
+        # The metal level is below the top of the box.
+        (1.0e-4, "2", True, {"metal_level_m": 0.08, "riser_volumes_m3": ()}),
+        (9.0e-4, "18", False, {"metal_level_m": 0.08, "riser_volumes_m3": ()}),
+        # The box fills completely, but it has risers.
+        (1.0e-4, "2", True, {}),
+        (9.0e-4, "18", False, {}),
+    ],
+)
+def test_entered_ingates_change_the_flow_when_the_pour_time_is_not_known(
+    shown: _Window, language: str, area_m2: float, total: str, less: bool, changes: dict[str, Any]
 ) -> None:
-    """No ingate is left out, but the metal level is below the top of the box."""
-    result = _result(metal_level_m=0.08, ingates=_SMALL_INGATES)
+    """No ingate is left out."""
+    ingates = (IngateInput(_LEFT, area_m2), IngateInput(_RIGHT, area_m2))
+    result = _result(gating_ratio=_INGATE_CHOKE, ingates=ingates, **changes)
     assert result.value.sizing is not None
     choke = f"{result.value.sizing.choke_area_m2 * 1e4:.6g}"
     shown.set_language(language)
     shown.panel.set_result(result)
+    side = {"en": ("narrower", "wider"), "pl": ("mniejszy", "większy")}[language][not less]
     sentence = _ENTERED_AREAS[language].format(
-        total="2",
+        total=total,
         choke=choke.replace(".", ",") if language == "pl" else choke,
-        side={"en": "narrower", "pl": "mniejszy"}[language],
+        side=side,
         effect="",
     )
-    assert f"• {_with_the_flow(sentence, language)}" in _warning_lines(shown.panel)
+    assert f"• {_with_the_flow(sentence, language, less=less)}" in _warning_lines(shown.panel)
 
 
 def test_entered_ingates_make_the_pour_longer_next_to_one_at_the_top_of_a_full_casting(

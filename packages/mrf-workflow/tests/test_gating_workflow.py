@@ -1197,7 +1197,7 @@ def test_a_wider_ingate_in_a_casting_with_risers_does_not_make_the_pour_shorter(
 
 
 def test_a_wider_ingate_in_a_partial_fill_has_a_larger_flow() -> None:
-    result = _with_dry_ingates((3e-3, False), gating_ratio=_PRESSURIZED)
+    result = _with_dry_ingates((3e-3, False), gating_ratio=_PRESSURIZED, riser_volumes_m3=())
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
     assert "the flow is larger than the calculated flow, for which" in message
 
