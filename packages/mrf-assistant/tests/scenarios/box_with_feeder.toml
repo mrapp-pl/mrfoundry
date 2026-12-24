@@ -59,6 +59,22 @@ wrong_runs = [
 ]
 
 [[scenario]]
+# Translated from the Polish set.
+id = "feeder-surface-en"
+kind = "result"
+language = "en"
+question = "What is the cooling surface of zone 1?"
+calls = [{ any_of = ["feeding_zones"] }]
+values = [{ any_of = ["cooling_area_m2"], zone = 1, value = 0.022, unit = "m2", relative_tolerance = 1e-4, calculation = "0.0216 - 4e-4 + 8e-4" }]
+warnings = ["hidden_section_thickness_m"]
+answer = "Here is the result: [[call-1:/zones/0/cooling_area_m2]]."
+wrong_runs = [
+  { answer = "The cooling surface of zone 1 is 220 cm2.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/zones/1/cooling_area_m2]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/zones/0/contact_area_m2]].", fails = ["content"] },
+]
+
+[[scenario]]
 id = "feeder-casting-volume-en"
 kind = "result"
 language = "en"

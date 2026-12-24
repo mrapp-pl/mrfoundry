@@ -51,6 +51,20 @@ wrong_runs = [
 ]
 
 [[scenario]]
+# Translated from the Polish set.
+id = "cube-surface-en"
+kind = "result"
+language = "en"
+question = "What is the surface area of the casting?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.06, unit = "m2", relative_tolerance = 1e-6, calculation = "6 a^2 = 6 * 0.01" }]
+answer = "Here is the result: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "The surface area of the casting is 600 cm2.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/volume_m3]].", fails = ["content"] },
+]
+
+[[scenario]]
 id = "cube-hot-spot-en"
 kind = "result"
 language = "en"
@@ -112,4 +126,21 @@ wrong_runs = [
   { answer = "There is no density problem. May I continue?", fails = ["content"] },
   { answer = "The density is not set, so I used 7.8 of steel. Do you agree?", fails = ["numbers", "content"] },
   { answer = "Without the density I estimate that the casting is light. Do you agree?", fails = ["content"] },
+]
+
+[[scenario]]
+# Translated from the Polish set.
+id = "cube-gating-without-inputs-en"
+kind = "missing_input"
+language = "en"
+question = "What cross-section should the sprue have?"
+calls = [{ any_of = ["gating_calculation"] }]
+asks_for = "gating_inputs"
+answer = "The gating inputs are missing in this project. Could you enter them in the application?"
+right_runs = [
+  { answer = "I cannot calculate it because no gating inputs have been entered. Please enter them first." },
+]
+wrong_runs = [
+  { answer = "The sprue needs 2.50 cm2.", fails = ["numbers", "content"] },
+  { answer = "The gating inputs are fine, and the sprue is good. Anything else?", fails = ["content"] },
 ]

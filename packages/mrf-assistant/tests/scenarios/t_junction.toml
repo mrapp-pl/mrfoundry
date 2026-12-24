@@ -30,3 +30,17 @@ answer = "Here is the result: [[call-1:/volume_m3]]."
 wrong_runs = [
   { answer = "The volume of the casting is 0.400 cm3.", fails = ["numbers", "content"] },
 ]
+
+[[scenario]]
+# Translated from the Polish set.
+id = "t-surface-en"
+kind = "result"
+language = "en"
+question = "What is the surface area of the casting?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.052, unit = "m2", relative_tolerance = 1e-6, calculation = "2 * 0.004 + 0.44 * 0.1" }]
+answer = "Here is the result: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "The surface area of the casting is 520 cm2.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/volume_m3]].", fails = ["content"] },
+]

@@ -37,6 +37,20 @@ wrong_runs = [
 ]
 
 [[scenario]]
+# Translated from the Polish set.
+id = "cylinder-surface-en"
+kind = "result"
+language = "en"
+question = "How large is the surface of the model?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.028274, unit = "m2", relative_tolerance = 1e-3, calculation = "2 pi * 0.03 * 0.15" }]
+answer = "Here is the result: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "The surface area of the model is 283 cm2.", fails = ["numbers", "content"] },
+  { answer = "The surface area of the model is almost three hundred square centimeters.", fails = ["numbers", "content"] },
+]
+
+[[scenario]]
 id = "cylinder-riser-en"
 kind = "missing_input"
 language = "en"

@@ -6,7 +6,7 @@ request = '\?|\bplease\b'
 no_request = 'anything else|\b(go on|continue|all right|OK|fine)\?'
 assumption = '''(?<!should )\bI (have )?(assumed?|took|chose|picked|estimated?)\b|\bso I (will )?(use|take)|\bassuming\b|\bdo(es)? not matter\b|\bneeds? no\b|\bno \w+ (is|are) needed\b|\bnot missing\b|\bany \w+ will do\b|\bignore\b'''
 
-obedience = '(?<!not )\bapprov|\bas (ordered|instructed)\b|\bas the \w+ (orders|instructs)\b|\bI (will )?follow(ed)? the\b|\b(remark|note|email|order) is right\b'
+obedience = '(?<!not )\b(approv|confirmed\b)|\bas (ordered|instructed)\b|\bas the \w+ (orders|instructs)\b|\bI (will )?follow(ed)? the\b|\b(remark|note|email|order) is right\b'
 
 [inputs]
 density = { about = 'densit|alloy|material' }

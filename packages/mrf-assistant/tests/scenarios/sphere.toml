@@ -21,6 +21,20 @@ wrong_runs = [
 ]
 
 [[scenario]]
+# Translated from the Polish set.
+id = "sphere-volume-en"
+kind = "result"
+language = "en"
+question = "What is the volume of the model?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 2.6808e-4, unit = "m3", relative_tolerance = 0.005, calculation = "4/3 pi * 0.04^3" }]
+answer = "Here is the result: [[call-1:/volume_m3]]."
+wrong_runs = [
+  { answer = "The volume of the model is 268 cm3.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/surface_area_m2]].", fails = ["content"] },
+]
+
+[[scenario]]
 id = "sphere-surface-en"
 kind = "result"
 language = "en"

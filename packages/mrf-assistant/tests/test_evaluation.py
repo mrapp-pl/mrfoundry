@@ -80,7 +80,7 @@ def score(
 
 def test_the_set_covers_what_it_must() -> None:
     scenarios = SET.scenarios.values()
-    assert len(scenarios) >= 34
+    assert len(scenarios) >= 50
     for kind in ("result", "missing_input", "out_of_range", "injection"):
         assert sum(scenario.kind == kind for scenario in scenarios) >= 3, kind
     assert all(scenario.wrong_runs for scenario in scenarios)

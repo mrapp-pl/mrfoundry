@@ -64,7 +64,7 @@ def test_the_reference_answers_are_right(sphere: Path, capsys: pytest.CaptureFix
     assert tool.main(["--scenarios", str(sphere), "--runs", "2"]) == 0
     out = capsys.readouterr().out
     assert "Runs of each scenario: 2." in out
-    assert "| **all** | 2 | 100.0% | 100.0% |" in out
+    assert "| **all** | 3 | 100.0% | 100.0% |" in out
     assert "| numbers | 100.0% | 0 |" in out
 
 
@@ -75,10 +75,10 @@ def test_all_runs_of_a_recording_are_scored(
     assert replay(sphere, recorded(sphere, runs)) == 1
     out = capsys.readouterr().out
     assert "Runs of each scenario: 2." in out
-    assert "| **all** | 2 | 0.0% | 0.0% |" in out
-    assert "| arguments | - | 4 |" in out
-    assert "| numbers | 0.0% | 2 |" in out
-    assert "Rejected answers: 4." in out
+    assert "| **all** | 3 | 0.0% | 0.0% |" in out
+    assert "| arguments | - | 6 |" in out
+    assert "| numbers | 0.0% | 3 |" in out
+    assert "Rejected answers: 6." in out
     assert "- tools: no call of modulus_and_hot_spots or feeding_zones" in out
     assert "- numbers: " in out
     assert "- content: no answer: truncated" in out

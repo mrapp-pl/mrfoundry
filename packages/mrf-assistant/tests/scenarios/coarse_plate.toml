@@ -25,3 +25,19 @@ wrong_runs = [
   { answer = "Here is the result: [[call-1:/casting/modulus_m]]. There are enough voxels.", fails = ["numbers", "content"] },
   { answer = "Here is the result: [[call-1:/thinnest_wall_m]].", fails = ["content"] },
 ]
+
+[[scenario]]
+# Translated from the Polish set.
+id = "coarse-voxels-hot-spot-en"
+kind = "out_of_range"
+language = "en"
+question = "What is the inscribed radius of hot spot 1?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["inscribed_radius_m"], value = 0.01, unit = "m", zone = 1, relative_tolerance = 1e-3, calculation = "t / 2 = 0.02 / 2" }]
+warnings = ["voxels_across_thinnest_wall", "hot_spot_voxels_across"]
+answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]]."
+wrong_runs = [
+  { answer = "The inscribed radius of hot spot 1 is 10.0 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]]. The grid is fine enough.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/casting/modulus_m]].", fails = ["content"] },
+]

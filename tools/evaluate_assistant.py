@@ -11,8 +11,8 @@ Usage (from the repository root)::
 A recording has its own number of runs, and it must be one of exactly these scenarios with these
 questions. The tool prints Markdown: the number of runs of each scenario, the share of right runs
 by kind of scenario and by criterion, how many runs a criterion could not judge, how many answers
-the program rejected, and what is wrong in each run that is not right. Exit code 0 when every run is right, 1 when one is not, 2 on
-an invalid command line or file.
+the program rejected, and what is wrong in each run that is not right. Exit code 0 when every run
+is right, 1 when one is not, 2 on an invalid command line or file.
 """
 
 from __future__ import annotations
