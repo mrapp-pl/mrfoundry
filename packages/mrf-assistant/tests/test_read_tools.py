@@ -13,16 +13,28 @@ from typing import Any
 
 import pytest
 
+from mrfoundry.assistant.answer_references import resolve_answer
+from mrfoundry.assistant.answering import Answer, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
+from mrfoundry.assistant.provider import (
+    AssistantMessage,
+    ScriptedProvider,
+    ToolRequest,
+    UserMessage,
+)
 from mrfoundry.assistant.read_tools import (
+    INCONSISTENT_MODULUS_CODE,
     OLD_MODULUS_METHOD_CODE,
+    OLDER_ANALYSIS_CODE,
     PROGRAM_QUANTITIES,
     PROGRAM_WARNING_CODES,
     _warnings,
     read_only_registry,
 )
 from mrfoundry.assistant.tool_data import logged_warning
+from mrfoundry.assistant.tool_loop import StandIns, reply_content
 from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
+from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -147,7 +159,7 @@ def test_warnings_of_every_step_reach_the_record(warned: ToolContext, name: str)
     calculated = [logged_warning(warning) for warning in _expected(warned).warnings]
     assert imported
     assert calculated
-    assert list(record.warnings) == [logged_warning(own), *imported, *calculated]
+    assert list(record.warnings) == [*imported, *calculated, logged_warning(own)]
 
 
 def test_zone_names_its_warnings(warned: ToolContext) -> None:
@@ -307,10 +319,10 @@ def test_unreliable_volume_is_left_out_with_its_warning(tmp_path: Path) -> None:
     assert "inverted" in [warning.code for warning in record.warnings]
 
 
-def _expected(context: ToolContext, min_prominence_m: float | None = None) -> FeedingZoneAnalysis:
+def _expected(context: ToolContext) -> FeedingZoneAnalysis:
     (analysis,) = context.loaded.project.analyses
     field = load_distance_field(context.loaded, analysis)
-    return analyze_hot_spots(field, context.imported.mesh, min_prominence_m=min_prominence_m)
+    return analyze_hot_spots(field, context.imported.mesh)
 
 
 def test_modulus_and_hot_spots(dumbbell: ToolContext) -> None:
@@ -335,7 +347,7 @@ def test_modulus_and_hot_spots(dumbbell: ToolContext) -> None:
     for shown, zone in zip(data["hot_spots"], expected.zones, strict=True):
         assert {key: getattr(zone, key) for key in shown} == shown
     assert record.warnings == _warnings(
-        analysis.warnings, dumbbell.imported.warnings, expected.warnings
+        dumbbell.imported.warnings, expected.warnings, analysis.warnings
     )
 
 
@@ -403,6 +415,22 @@ def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None
     assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
 
 
+@pytest.mark.parametrize(
+    ("factor", "has_warning"), [(1.0, False), (1.0 + 2.0**-52, False), (1.01, True), (3.0, True)]
+)
+def test_changed_modulus_has_a_warning(
+    dumbbell: ToolContext, factor: float, has_warning: bool
+) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    assert analysis.modulus is not None
+    assert analysis.modulus.modulus_m is not None
+    modulus = analysis.modulus.model_copy(update={"modulus_m": analysis.modulus.modulus_m * factor})
+    context = _with_analyses(dumbbell, analysis.model_copy(update={"modulus": modulus}))
+    codes = {warning.code for warning in _run(context, "modulus_and_hot_spots").warnings}
+    assert (INCONSISTENT_MODULUS_CODE in codes) is has_warning
+    assert INCONSISTENT_MODULUS_CODE in PROGRAM_WARNING_CODES
+
+
 def test_feeding_zones(dumbbell: ToolContext) -> None:
     record = _run(dumbbell, "feeding_zones")
     data, expected = _output(record), _expected(dumbbell)
@@ -421,9 +449,8 @@ def test_feeding_zones(dumbbell: ToolContext) -> None:
 def test_repeated_arguments_are_no_results(dumbbell: ToolContext) -> None:
     for name in ("modulus_and_hot_spots", "feeding_zones"):
         assert _origins(_run(dumbbell, name), "argument") == {}
-        given = _run(dumbbell, name, analysis_number=1, min_prominence_m=0.0123)
-        assert _origins(given, "argument") == {"/analysis_number": 1, "/min_prominence_m": 0.0123}
-        assert 0.0123 not in _origins(given, "computed").values()
+        given = _run(dumbbell, name, analysis_number=1)
+        assert _origins(given, "argument") == {"/analysis_number": 1}
 
 
 def test_given_thinnest_wall_is_entered(dumbbell: ToolContext) -> None:
@@ -492,10 +519,38 @@ def test_sizing_by_rule_and_ratio_is_computed(dumbbell: ToolContext) -> None:
     assert {"/sizing/pour_time_s", "/ingates/0/area_m2"} <= _origins(record, "computed").keys()
 
 
-def test_prominence_reaches_the_function(dumbbell: ToolContext) -> None:
-    data = _output(_run(dumbbell, "modulus_and_hot_spots", min_prominence_m=0.04))
-    assert data["min_prominence_m"] == 0.04
-    assert len(data["hot_spots"]) == len(_expected(dumbbell, 0.04).zones) == 1
+@pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
+def test_caller_cannot_hide_hot_spots(dumbbell: ToolContext, name: str) -> None:
+    # A threshold of 40 mm would leave one of the two hot spots.
+    record = _run(dumbbell, name, min_prominence_m=0.04)
+    assert record.output is None
+    assert record.error is not None
+    assert "min_prominence_m" in record.error.message
+
+
+@pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
+def test_values_of_an_older_analysis_carry_a_warning(dumbbell: ToolContext, name: str) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    without_field = analysis.model_copy(update={"results_file": None})
+    two = _with_analyses(dumbbell, analysis, analysis)
+    # The second case: the program itself falls back to an older one.
+    for context, arguments in (
+        (two, {"analysis_number": 1}),
+        (_with_analyses(dumbbell, analysis, without_field), {}),
+    ):
+        log = CallLog()
+        record = execute(read_only_registry(), log, context, name, arguments)
+        warning = record.warnings[0]
+        assert warning.code == OLDER_ANALYSIS_CODE
+        assert warning.code in PROGRAM_WARNING_CODES
+        assert "come from analysis 1; the last analysis of the project is analysis 2" in (
+            warning.message
+        )
+        shown = resolve_answer("[[call-1:/spacing_m/0]]", log=log, wording=ENGLISH)
+        assert warning.message in shown.text
+    for arguments in ({}, {"analysis_number": 2}):
+        codes = [warning.code for warning in _run(two, name, **arguments).warnings]
+        assert OLDER_ANALYSIS_CODE not in codes
 
 
 @pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
@@ -606,6 +661,20 @@ def test_gating_calculation(dumbbell: ToolContext, inputs: GatingInputs) -> None
     else:
         for key, number in shown["filter_areas"].items():
             assert number == getattr(sizing.filters, key), key
+
+
+@pytest.mark.parametrize(
+    "name", ["model_summary", "modulus_and_hot_spots", "feeding_zones", "gating_calculation"]
+)
+def test_every_reference_in_a_reply_can_be_in_an_answer(dumbbell: ToolContext, name: str) -> None:
+    log = CallLog()
+    record = execute(read_only_registry(), log, _with_mold(dumbbell, gating=_entered()), name, {})
+    _output(record)
+    references = re.findall(r"\[\[.*?\]\]", reply_content(record, StandIns()))
+    assert len(references) > 5
+    answer = "\n".join(references)
+    resolved = resolve_answer(answer, log=log, wording=ENGLISH)
+    assert resolved.is_accepted, resolved.explanation()
 
 
 def _attribute(parts: tuple[object, ...], key: str) -> object:
@@ -755,3 +824,86 @@ def test_model_that_cannot_be_read_is_an_error(dumbbell: ToolContext) -> None:
     record = _run(context, "model_summary")
     assert record.error is not None
     assert ".stl" in record.error.message
+
+
+# --- what an answer says about an ingate -----------------------------------------------------
+
+# The first point is on the bottom face, the second one 500 mm below it.
+FAR_INGATES = (IngateInput((0.05, 0.05, 0.0)), IngateInput((0.05, 0.05, -0.5)))
+
+
+def _answer_about_ingates(
+    dumbbell: ToolContext,
+    answer: str,
+    question: str = "How fast is the metal?",
+    ingates: tuple[IngateInput, ...] = FAR_INGATES,
+) -> Answer:
+    gating = _entered(_gating(ingates=ingates))
+    result = answer_question(
+        ScriptedProvider(
+            [
+                AssistantMessage("", (ToolRequest("x", "gating_calculation", {}),)),
+                AssistantMessage(answer),
+            ]
+        ),
+        read_only_registry(),
+        CallLog(),
+        _with_mold(dumbbell, gating=gating),
+        [UserMessage(question)],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=2,
+        max_tool_calls=1,
+    )
+    assert result.answer is not None
+    return result.answer
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/ingates/1/velocity_m_per_s",
+        "/ingates/1/exceeds_velocity_limit",
+        "/ingates/1/level_above_gate_m",
+        "/sizing/ingate_areas_m2/1",
+        "/entered/ingates/1/point_m/2",
+    ],
+)
+def test_moved_point_is_shown_with_every_value_of_an_ingate(
+    dumbbell: ToolContext, path: str
+) -> None:
+    answer = _answer_about_ingates(dumbbell, f"The result: [[call-1:{path}]].")
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert remark.path == "/ingates/1/snap_distance_m"
+    assert remark.text.startswith("Entered point moved to the casting: ")
+    assert "ingate 2" in remark.text
+    assert "500 mm" in remark.text
+    assert f"\n\n{remark.text}\n" in answer.text
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("[[call-1:/ingates/0/velocity_m_per_s]]\n[[call-1:/ingates/1/velocity_m_per_s]]", 2),
+        ("[[call-1:/ingates/1/velocity_m_per_s]]\n[[call-1:/ingates/1/flow_m3_per_s]]", 1),
+        ("[[call-1:/ingates/1/snap_distance_m]]", 0),  # the answer says it itself
+        ("[[call-1:/sizing/choke_area_m2]]", 0),
+    ],
+)
+def test_moved_point_is_shown_once_for_each_ingate(
+    dumbbell: ToolContext, text: str, count: int
+) -> None:
+    kinds = [part.kind for part in _answer_about_ingates(dumbbell, text).parts]
+    assert kinds.count(AnswerPartKind.REMARK) == count
+
+
+def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: ToolContext) -> None:
+    answer = _answer_about_ingates(
+        dumbbell,
+        "The result: [[call-1:/ingates/0/velocity_m_per_s]].",
+        question="Is the point moved by less than 12 mm?",
+        ingates=(IngateInput((0.05, 0.05, -0.01197)),),
+    )
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert "11.97 mm" in remark.text

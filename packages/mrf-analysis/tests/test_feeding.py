@@ -5,13 +5,16 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import json
+import math
 from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis import feeding as feeding_module
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_METHOD,
@@ -27,7 +30,8 @@ from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.alignment import AXES, PlanePlacement, ReferencePlane
 
 H = 0.0025
 """Grid spacing of the tests, in meters."""
@@ -443,6 +447,7 @@ def _reference_route_records(
                     "zones": [zone],
                     "bottleneck_radius_m": None,
                     "max_deficit_m": 0.0,
+                    "max_deficit_error_m": None,
                     "inversion": None,
                     "inversion_m": 0.0,
                     "necks": [],
@@ -473,6 +478,7 @@ def _reference_route_records(
                     "far_peak_zone": peak,
                     "far_peak_radius_m": radius[peak],
                     "deficit_m": max(0.0, radius[peak] - tree[edge]),
+                    "deficit_error_m": feeding_module._deficit_error_m(analysis, tree[edge]),
                 }
             )
         inversion, inversion_m = feeding_module._inversion(
@@ -486,12 +492,20 @@ def _reference_route_records(
                 "zones": path,
                 "bottleneck_radius_m": min(n["neck_radius_m"] for n in necks),
                 "max_deficit_m": max(n["deficit_m"] for n in necks),
+                "max_deficit_error_m": _route_error(necks),
                 "inversion": None if inversion is None else list(inversion),
                 "inversion_m": inversion_m,
                 "necks": necks,
             }
         )
     return records
+
+
+def _route_error(necks: list[dict[str, Any]]) -> float | None:
+    if necks[0]["deficit_error_m"] is None:
+        return None
+    worst: float = max(n["deficit_m"] for n in necks)
+    return float(max(n["deficit_m"] + n["deficit_error_m"] for n in necks) - worst)
 
 
 def _without_warnings(record: dict[str, Any]) -> dict[str, Any]:
@@ -694,3 +708,102 @@ def test_a_neck_radius_that_is_not_on_the_zone_boundary_is_refused() -> None:
     broken = dataclasses.replace(analysis, connections=(wrong,))
     with pytest.raises(ValueError, match="is not the smaller distance of any voxel pair"):
         feeding_routes(broken, {big})
+
+
+def _two_spheres(neck_m: float, sphere_m: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    """Two spheres that meet in a circle of radius ``neck_m`` around the origin."""
+    half = math.sqrt(sphere_m**2 - neck_m**2)
+    angles = np.linspace(math.asin(neck_m / sphere_m), math.pi, 60)
+    profile = [(sphere_m * math.sin(a), half - sphere_m * math.cos(a)) for a in angles]
+    profile[-1] = (0.0, half + sphere_m)
+    below = [(r, -z) for r, z in reversed(profile)]
+    # In millimeters: trimesh merges vertices closer than 1e-8.
+    line = np.array(below + profile[1:]) * 1e3
+    solid = trimesh.creation.revolve(line, sections=128)
+    solid.merge_vertices()
+    solid.update_faces(solid.nondegenerate_faces())
+    solid.remove_unreferenced_vertices()
+    if solid.volume < 0:
+        solid.invert()
+    rotation, _ = Rotation.align_vectors([axis], [[0.0, 0.0, 1.0]])
+    vertices = rotation.apply(np.asarray(solid.vertices) / 1e3)
+    return SurfaceMesh.from_arrays(vertices, np.asarray(solid.faces), merge_vertices=False)
+
+
+@pytest.mark.parametrize("axis", [(0.0, 0.0, 1.0), (0.0, 1.0, 1.0), (1.0, 1.0, 1.0)])
+@pytest.mark.parametrize("placement", list(PlanePlacement))
+def test_the_true_deficit_is_within_the_grid_error(
+    axis: tuple[float, float, float], placement: PlanePlacement
+) -> None:
+    # The neck has no length, and with voxel faces at the origin two voxel centers straddle it
+    # along (1, 1, 1): the reported neck is 9 % too large, so the reported deficit is too small.
+    neck_m, sphere_m, h = 0.002, 0.006, 0.001
+    planes = tuple(ReferencePlane(a, a, 0.0, placement) for a in AXES)
+    grid = generate_voxel_grid(
+        _two_spheres(neck_m, sphere_m, axis), h, alignment=Alignment(planes=planes)
+    )
+    analysis = find_hot_spots(distance_field_m(grid))
+    assert analysis.field.reference is DistanceReference.SURFACE
+    (route,) = feeding_routes(analysis, [1]).routes
+    (neck,) = route.necks
+    if placement is PlanePlacement.VOXEL_FACES and axis == (1.0, 1.0, 1.0):
+        assert neck.neck_radius_m > 1.08 * neck_m
+
+    assert neck.deficit_error_m is not None
+    assert route.max_deficit_error_m == pytest.approx(neck.deficit_error_m)
+    true_deficit_m = sphere_m - neck_m
+    assert neck.deficit_m <= true_deficit_m * (1 + 1e-6)
+    assert true_deficit_m <= neck.deficit_m + neck.deficit_error_m
+    half_diagonal_m = math.sqrt(3) / 2 * h
+    # The part of the neck alone, without that of the hot spot.
+    assert neck.neck_radius_m - neck_m <= neck.deficit_error_m - half_diagonal_m
+    assert half_diagonal_m < neck.deficit_error_m < 2 * half_diagonal_m
+    (warning,) = route.warnings
+    assert warning.value == neck.deficit_m
+    error_text = warning.message.split("by at most ")[1].removesuffix(" mm)")
+    assert 0.0 <= float(error_text) - neck.deficit_error_m * 1e3 < 0.01 + 1e-9
+
+
+def test_a_bare_grid_names_no_grid_error() -> None:
+    generated = generate_voxel_grid(DUMBBELL, H)
+    analysis = find_hot_spots(distance_field_m(generated.grid))
+    (route,) = feeding_routes(analysis, [1]).routes
+    assert route.max_deficit_error_m is None
+    assert route.necks[0].deficit_error_m is None
+    assert "at most" not in route.warnings[0].message
+
+
+def test_the_grid_error_on_voxels_of_unequal_edges() -> None:
+    # Edges of 2, 3 and 6 mm: a diagonal of 7 mm. Neck radius 12.5 mm: sqrt(12.5^2 - 3.5^2) = 12.
+    grid = VoxelGrid(
+        mask=np.ones((3, 3, 3), dtype=bool),
+        origin_m=(0.0, 0.0, 0.0),
+        spacing_m=(0.002, 0.003, 0.006),
+    )
+    field = DistanceField(
+        grid=grid, values_m=np.full((3, 3, 3), 0.0125), reference=DistanceReference.SURFACE
+    )
+    analysis = find_hot_spots(field)
+    assert feeding_module._deficit_error_m(analysis, 0.0125) == pytest.approx(0.0035 + 0.0005)
+
+
+def test_the_grid_error_of_a_neck_thinner_than_half_a_diagonal() -> None:
+    generated = generate_voxel_grid(DUMBBELL, H)
+    analysis = find_hot_spots(distance_field_m(generated))
+    half_diagonal_m = math.hypot(*generated.grid.spacing_m) / 2
+    error_m = feeding_module._deficit_error_m(analysis, half_diagonal_m / 2)
+    assert error_m == pytest.approx(1.5 * half_diagonal_m)
+
+
+def test_the_error_of_a_route_covers_all_its_necks() -> None:
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(CHAIN, H)))
+    route = feeding_routes(analysis, [_zone_at(analysis, 0.0, 0.1)]).routes[-1]
+    assert len(route.necks) == 2
+    errors = [neck.deficit_error_m for neck in route.necks]
+    assert route.max_deficit_error_m is not None
+    for neck, error_m in zip(route.necks, errors, strict=True):
+        assert error_m is not None
+        covered_m = route.max_deficit_m + route.max_deficit_error_m
+        assert neck.deficit_m + error_m <= covered_m * (1 + 1e-12)
+    # The true deficits, 10 mm and 15 mm.
+    assert route.max_deficit_m + route.max_deficit_error_m >= 0.015
