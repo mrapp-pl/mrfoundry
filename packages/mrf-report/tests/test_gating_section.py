@@ -408,6 +408,73 @@ def test_an_ingate_above_the_limit_is_marked() -> None:
     assert [row[-1] for row in fast[header + 1 : header + 3]] == ["no", "yes"]
 
 
+@pytest.mark.parametrize("area", [None, 8e-4], ids=["area from the ratio", "entered area"])
+def test_a_left_out_ingate_keeps_its_row_without_a_flow(area: float | None) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.08), area), IngateInput((0.2, 0.05, 0.0), area))
+    inputs = _inputs(metal_level_m=0.05, ingates=ingates)
+    result = _calculate(inputs)
+    assert result.value.sizing is not None
+    velocities = result.value.sizing.velocities
+    assert velocities is not None
+    (flow,) = velocities.ingates
+    parsed = _parsed(render_gating_section(inputs, result))
+    left_out, kept = (
+        [row for row in parsed.rows if row[0] == number and len(row) == 6][-1]
+        for number in ("1", "2")
+    )
+    assert left_out[2:] == ["\N{EM DASH}"] * 3 + ["left out"]
+    assert kept[5] in ("yes", "no")
+    (exact,) = [row for row in parsed.exact_rows if f"{flow.velocity_m_per_s!r} m/s" in row]
+    assert exact[2:] == [
+        f"{flow.area_m2!r} m2",
+        f"{flow.flow_m3_per_s!r} m3/s",
+        f"{flow.velocity_m_per_s!r} m/s",
+    ]
+
+
+def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> None:
+    out = _render(_inputs(metal_level_m=0.05, ingates=(IngateInput((0.0, 0.05, 0.08)),)))
+    (row,) = [row for row in _parsed(out).rows if row[-1] == "left out"]
+    assert row[0] == "1"
+    assert "No ingate lies below the metal level, so there is no velocity to check" in out
+    assert "Velocity limit: " not in out
+    assert _row(out, "Ingate velocity limit (not used)")[0] == "0.5 m/s"
+    assert "count only for an ingate below the metal level, and there is none" in out
+    assert _row(out, "Gravity g")[0] == "10.0 m/s2"
+    assert "The mean flow is split" not in out
+    compared = "The entered ingate areas were still compared with the surface of the casting."
+    assert compared not in out
+    entered = IngateInput((0.0, 0.05, 0.08), area_m2=5e-4)
+    assert compared in _render(_inputs(metal_level_m=0.05, ingates=(entered,)))
+
+
+@pytest.mark.parametrize(
+    ("flow_split", "split"),
+    [
+        (None, "in proportion to the ingate areas (G6)"),
+        ((0.4, 0.6), "by the given fractions, scaled to add up to 1 (G6)"),
+    ],
+)
+def test_a_left_out_ingate_is_named_in_the_inputs_and_the_method(
+    flow_split: tuple[float, float] | None, split: str
+) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.08), 8e-4), IngateInput((0.2, 0.05, 0.0), 7e-4))
+    out = _render(_inputs(metal_level_m=0.05, ingates=ingates, flow_split=flow_split))
+    assert _row(out, "Ingate areas")[0] == "8 cm2 (not used), 7 cm2"
+    assert "is that of an ingate at the metal level or above it, which is left out" in out
+    assert f"The mean flow is split over the ingates below the metal level {split}." in out
+
+
+def test_entered_areas_of_other_ingates_are_refused_also_next_to_a_left_out_one() -> None:
+    def inputs(open_area_m2: float) -> GatingInputs:
+        above, below = (0.0, 0.05, 0.08), (0.2, 0.05, 0.0)
+        ingates = (IngateInput(above, 8e-4), IngateInput(below, open_area_m2))
+        return _inputs(metal_level_m=0.05, ingates=ingates)
+
+    with pytest.raises(ValueError, match="ingate areas differs"):
+        render_gating_section(inputs(7e-4), _calculate(inputs(8e-4)))
+
+
 def test_a_rounding_residue_of_a_level_reads_zero() -> None:
     inputs = _inputs()
     result = _calculate(inputs)
@@ -562,6 +629,8 @@ def test_every_result_stands_at_its_label_with_its_unit(
     masses, sizing = value.masses, value.sizing
     assert sizing is not None
     assert sizing.filters is not None
+    velocities = sizing.velocities
+    assert velocities is not None
     areas = sizing.areas
     for label, number, unit in (
         ("Casting height", heights.casting_height_m, "m"),
@@ -617,7 +686,7 @@ def test_every_result_stands_at_its_label_with_its_unit(
     )
     for number, found in enumerate(by_ingate):
         assert len(found) == 2
-        placed, flow = value.ingates[number], sizing.velocities.ingates[number]
+        placed, flow = value.ingates[number], velocities.ingates[number]
         lengths = (
             *placed.snapped.given_point_m,
             *placed.snapped.snapped_point_m,
@@ -720,8 +789,15 @@ _DOCSTRING_LIMITS = (
     "fills, but the poured mass is still that of the whole casting. The choke, the flow and the "
     "velocities are then larger than those that fill that part in the pour time;",
     "the effective head and the choke use the reference gate level alone, also when the ingates "
-    "lie at another level or at several levels. The flow is split over all ingates, also over "
-    "one that lies above the metal level. A warning says so in both cases;",
+    "lie at another level or at several levels. A warning says so;",
+    "an ingate at the metal level or above it is left out: it gets no flow and no velocity, and "
+    "the flow is divided among the other ingates, by their areas or by the engineer's fractions "
+    "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
+    "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
+    "ingate area;",
+    "entered ingate areas are compared with the surface of the casting only as a whole: a warning "
+    "says when they are together larger than it. An area that is wrong but still fits on the "
+    "casting is not found, and areas from the gating ratio are not compared with the surface;",
     "the layout checks of the rules that need more than these inputs (velocity reducer, filter "
     "in free fall, one-sided runner) and the sprue taper (``G5``) are not called.",
 )

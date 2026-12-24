@@ -155,11 +155,17 @@ def _chart_too_small() -> Result[GatingCalculation]:
     )
 
 
+def _areas_too_large() -> Result[GatingCalculation]:
+    """Entered ingates that are together larger than the whole surface of the box."""
+    return _result(ingates=(IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0)))
+
+
 _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _result,
     _without_sources,
     _low_metal,
     _chart_too_small,
+    _areas_too_large,
 )
 
 
@@ -429,6 +435,47 @@ def test_entered_ingates_too_small_or_too_large_are_told_apart(
     assert sentence in shown.panel.summary_label.text()
 
 
+_OPEN_ENTERED_AREAS = {
+    "en": _ENTERED_AREAS["en"].replace(
+        "the entered ingate areas", "the entered areas of the ingates below the metal level"
+    ),
+    "pl": _ENTERED_AREAS["pl"].replace(
+        "doprowadzających,", "doprowadzających leżących poniżej poziomu metalu,"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "area_m2", "total", "side", "effect"),
+    [
+        ("en", 2.0e-4, "4", "narrower", "more"),
+        ("en", 9.0e-4, "18", "wider", "less"),
+        ("pl", 2.0e-4, "4", "mniejszy", "dłużej"),
+        ("pl", 9.0e-4, "18", "większy", "krócej"),
+    ],
+)
+def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
+    shown: _Window, language: str, area_m2: float, total: str, side: str, effect: str
+) -> None:
+    """Two open ingates of ``area_m2``; the 6 cm2 of the one above the metal do not count."""
+    above = IngateInput((0.1, 0.05, 0.09), 6.0e-4)
+    ingates = (IngateInput(_LEFT, area_m2), above, IngateInput(_RIGHT, area_m2))
+    result = _result(metal_level_m=0.08, gating_ratio=_INGATE_CHOKE, ingates=ingates)
+    (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
+    assert warning.valid_range is not None
+    choke = f"{warning.valid_range.min * 1e4:.6g}"
+    shown.set_language(language)
+    shown.panel.set_result(result)
+    sentence = _OPEN_ENTERED_AREAS[language].format(
+        total=total,
+        choke=choke.replace(".", ",") if language == "pl" else choke,
+        side=side,
+        effect=effect,
+    )
+    assert f"• {sentence}" in _warning_lines(shown.panel)
+    assert sentence in shown.panel.summary_label.text()
+
+
 def test_entered_ingates_below_a_choke_at_the_sprue_name_the_choke(
     panel: GatingResultPanel,
 ) -> None:
@@ -474,6 +521,49 @@ def test_entered_ingates_without_a_direction_keep_the_general_sentence(
         "• With the entered ingate areas the smallest element of the gating system is not the "
         "calculated choke, so the pour does not take the requested pour time."
     )
+
+
+_ABOVE_SURFACE = {
+    "en": (
+        "• The entered areas of all ingates together, {total} cm², are larger than the whole "
+        "surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit "
+        "in which the areas were entered (cm² in the input panel, m² in the input file). An "
+        "ingate velocity calculated from a wrong area, and its velocity check, have no meaning "
+        "until the areas are corrected."
+    ),
+    "pl": (
+        "• Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są "
+        "większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości "
+        "nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych "
+        "układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z "
+        "błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione."
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_entered_areas_larger_than_the_casting_are_shown_with_both_areas(
+    shown: _Window, language: str
+) -> None:
+    """The box has 2 (20 * 10 + 20 * 10 + 10 * 10) = 1000 cm2; 5 and 6 m2 are 110000 cm2."""
+    ingates = (IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0))
+    shown.set_language(language)
+    shown.panel.set_result(_result(ingates=ingates))
+    assert _ABOVE_SURFACE[language].format(total="110000", surface="1000") in _warning_lines(
+        shown.panel
+    )
+
+
+def test_areas_too_large_for_the_casting_and_the_choke_give_both_sentences(
+    panel: GatingResultPanel,
+) -> None:
+    ingates = (IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0))
+    panel.set_result(_result(gating_ratio=_INGATE_CHOKE, ingates=ingates))
+    lines = _warning_lines(panel)
+    surface = lines.index(_ABOVE_SURFACE["en"].format(total="110000", surface="1000"))
+    assert lines[surface + 1].startswith("• With the entered ingate areas, 110000 cm² in total, ")
+    # The line below the choke is about the choke alone.
+    assert "whole surface" not in panel.summary_label.text()
 
 
 def test_without_a_sizing_the_rows_that_exist_and_the_reason(panel: GatingResultPanel) -> None:
@@ -582,15 +672,20 @@ def test_the_warnings_of_the_loss_coefficient_are_not_those_of_a_calibration(
 
 
 def test_each_ingate_of_a_warning_is_named(panel: GatingResultPanel) -> None:
-    # Two equal velocities above the limit, and the second ingate above the metal level.
-    panel.set_result(_low_metal())
+    # Two equal velocities above the limit, and an ingate above the metal level between them.
+    first, last = _SMALL_INGATES
+    above = IngateInput((0.2, 0.05, 0.09), 1.0e-4)
+    panel.set_result(_result(metal_level_m=0.08, ingates=(first, above, last)))
     lines = _warning_lines(panel)
     assert [line[:11] for line in lines if "is above the limit" in line] == [
         "• Ingate 1:",
-        "• Ingate 2:",
+        "• Ingate 3:",
     ]
-    (above,) = [line for line in lines if "at the metal level or above it" in line]
-    assert above.startswith("• Ingate 2:")
+    (line,) = [line for line in lines if "at the metal level or above it" in line]
+    assert line.startswith("• Ingate 2:")
+    assert "left out" in line
+    # Its row stays, with its level only.
+    assert _cells(panel.ingate_table)[1] == ["2", "90", *[MISSING] * 4, "left out"]
 
 
 def test_a_head_next_to_the_top_does_not_read_as_the_top(panel: GatingResultPanel) -> None:

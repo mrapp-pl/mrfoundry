@@ -58,6 +58,43 @@ The loss coefficient belongs to the way the effective head was determined. This 
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
 determined with" is "from the real shape".
 
+### The pour time
+
+- **"from the square root of the mass"** multiplies the "Pour time coefficient (s/√kg)" by the square
+  root of a mass in kg. "Mass the coefficient is stated for" says which mass: the "casting mass" alone,
+  or the "gross poured mass", which adds the risers and the gating system.
+- **"from the chart of the foundry"** reads the pour time from points that you enter, each with a mass
+  and a time. A chart needs at least two points, and the mass must rise from each point to the next.
+  "Mass the chart is stated for" is the same choice between the two masses.
+- **"entered by the engineer"** takes the time you type into "Pour time (s)".
+
+Take the mass from the source of the coefficient or of the chart. The other one gives another pour
+time, and so other areas, and no warning says that the choice is wrong.
+
+### The gating ratio and the system type
+
+The three numbers of the ratio must agree with the "System type":
+
+- "pressurized": the ingates in total have the smallest area. It must be smaller than that of the
+  sprue bottom, but may be equal to that of the runner.
+- "unpressurized": the sprue bottom has the smallest area, and the runner and the ingates in total are
+  both larger than it.
+- "naturally pressurized": the sprue bottom has the smallest area, but the others may be equal to it.
+
+This is checked only when you calculate: a ratio that does not agree opens the dialog "Gating
+calculation failed".
+
+### Filters
+
+Tick "The gating system has a filter" to show the fields. Besides the "Number of filters" the
+calculation needs one of two criteria: "Filter capacity (kg/m², one criterion is enough)" or "Ratio of
+the filter area to the choke area (one criterion is enough)". With both, the larger filter area counts.
+
+With a filter the sprue bottom must be the choke, that is, the smallest area of the gating system. A
+"pressurized" system with a filter is therefore calculated with a warning, unless you enter areas for
+the ingates: then the warning depends on whether the entered areas make the ingates the smallest
+element.
+
 ### The gate level
 
 "Reference gate level (mm)" is the height from which the metal head is measured. There are two ways
@@ -111,6 +148,13 @@ moves every point to the nearest point of the casting surface, however far away 
 says how far each one was moved: check that distance, because no warning judges it. A point far away
 from the casting, for example after a typing error, has no marker in the 3D view.
 
+### Areas and fractions of the ingates
+
+"Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
+or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
+of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
+add up to 1.
+
 ## Calculate and read the result
 
 Press "Calculate" in the panel, or choose **Analysis > Calculate gating system**. While something is
@@ -124,7 +168,9 @@ opens with the result:
    "Choke", "Areas by the gating ratio" and, with a filter, "Filters". A row marked "(for comparison
    only)" comes from the literature formula for the effective head; nothing is sized with it.
 4. The table of ingates. The flow and the velocity are means over the pour, and the column "Velocity
-   check" reads "within the limit" or "above the limit".
+   check" reads "within the limit" or "above the limit". An ingate at the metal level or above it
+   reads "left out" there and has no area, flow or velocity; see
+   [below](#an-ingate-that-the-metal-does-not-reach).
 5. The warnings. Read them all: a warning does not stop the calculation, and it can say that a number
    above it has low confidence.
 
@@ -135,6 +181,43 @@ Some inputs are checked only when you calculate, so the panel can say that nothi
 dialog "Gating calculation failed" still opens. It gives the reason, and there is no result. This
 happens, for example, when the gating ratio does not agree with the system type, when the fractions
 of the flow do not add up to 1, or when the metal level does not reach the casting.
+
+### An ingate that the metal does not reach
+
+No metal flows through an ingate that lies at the metal level or above it. The calculation leaves it
+out, and a warning names it:
+
+- The whole flow is divided among the other ingates: by their areas, or by the fractions you
+  entered, scaled so that they add up to 1 again. With the fractions 0.2, 0.5 and 0.3 and the second
+  ingate left out, the first gets 0.4 of the flow and the third 0.6.
+- The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
+  that is left out keeps its share of the total ingate area.
+- When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
+  no ingate velocities.
+
+Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
+the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
+
+### Entered ingate areas that do not fit on the casting
+
+The metal enters the casting through its surface, so the ingates together cannot be larger than the
+whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
+of all ingates together, 50000 cm², are larger than the whole surface of the casting, 600 cm². Ingates
+of this size cannot exist: check the unit in which the areas were entered".
+
+The usual reason is a wrong unit. The panel takes ingate areas in cm², the input file in m²: 5 cm² is
+`area_m2 = 0.0005` in the file, not `area_m2 = 5.0`. The calculation still uses the areas as entered.
+The velocity can then be far too low, and the column "Velocity check" can read "within the limit" although
+the velocity in the real ingates is above it. Correct the areas and calculate again. If the
+areas are right, check the size of the casting model: it may have been read in the wrong unit.
+
+- The areas of all ingates count, also of an ingate that is left out because the metal does not reach
+  it.
+- The warning finds only areas that are impossible. An area that is ten times too large usually still
+  fits on the casting, so compare the areas in the table of ingates with your drawing.
+- Without entered areas the calculation takes them from the gating ratio and does not compare them
+  with the surface.
+- Without a pour time the areas are not used, so they are not checked either.
 
 ### Limits of the model
 
@@ -152,8 +235,14 @@ The panels do not show this list. Keep it in mind when you use a result:
   but the poured mass is still that of the whole casting. The choke, the flow and the velocities are
   then larger than those that fill that part in the pour time.
 - The effective head and the choke use the reference gate level alone, also when the ingates lie at
-  another level or at several levels. The flow is split over all ingates, also over one that lies
-  above the metal level. A warning says so in both cases.
+  another level or at several levels. A warning says so.
+- An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
+  is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
+  to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
+  are not adjusted: the left-out ingate keeps its share of the total ingate area.
+- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
+  when they are together larger than it. An area that is wrong but still fits on the casting is not
+  found, and areas from the gating ratio are not compared with the surface.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 
@@ -193,7 +282,13 @@ shows the name of the file and whether there are unsaved changes.
   saved.
 - The parting plane and the casting model are in the project, not in this file. The calculation uses
   the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
-- You can also write the file by hand. Saving from the panel does not keep comments.
+- You can also write or change the file by hand. The easiest way is to save a file from the panel and
+  change that one: it has the right keys for the methods you chose. Its words are not those of the
+  panel: "from the real shape", for example, is `fill_profile` in the file. All keys and words are
+  listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
+  read it in a web browser at
+  `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- Saving from the panel does not keep comments.
 
 ## Worked example
 
