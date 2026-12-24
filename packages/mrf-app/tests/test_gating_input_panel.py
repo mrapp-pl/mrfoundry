@@ -1433,6 +1433,125 @@ def test_tab_goes_down_the_panel(shown: _Window, tmp_path: Path) -> None:
     assert len(places) > len(fields)
 
 
+def _tab_stops(shown: _Window) -> list[QWidget]:
+    """The widgets that Tab reaches, from the file name to the check box for the filter."""
+    panel = shown.panel
+    last: QWidget = panel.filters_check
+    panel.file_label.setFocus()
+    panel.scroll_area.verticalScrollBar().setValue(0)
+    stops: list[QWidget] = []
+    while not stops or stops[-1] is not last:
+        widget = shown.window.focusWidget()
+        assert widget is not None
+        assert widget not in stops
+        _assert_focus_in_view(shown, widget)
+        stops.append(widget)
+        QTest.keyClick(widget, Qt.Key.Key_Tab)
+        shown.settle()
+    return stops
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_tab_reaches_the_texts_of_the_panel_in_their_place(shown: _Window, language: str) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    texts: set[QLabel] = {
+        panel.status_label,
+        panel.calculate_label,
+        panel.levels_note,
+        panel.levels_check_label,
+    }
+    always: set[QLabel] = {
+        panel.file_label,
+        panel.status_label,
+        panel.levels_note,
+        panel.profile_label,
+    }
+
+    def assert_reached(expected: set[QLabel]) -> None:
+        stops = _tab_stops(shown)
+        # No heading, and no problem or note that a field has as its description.
+        assert {stop for stop in stops if isinstance(stop, QLabel)} == expected
+        body = panel.scroll_area.widget()
+        assert body is not None
+        places = [stop.mapTo(body, QPoint(0, 0)) for stop in stops]
+        assert places == sorted(places, key=lambda place: (place.y(), place.x()))
+
+    # The two texts that are not shown are no Tab stops.
+    assert panel.calculate_label.isHidden()
+    assert panel.levels_check_label.isHidden()
+    assert_reached(always)
+
+    # They get their place when they are shown, without a new row that sets the order again.
+    panel.set_calculation_state(False, "Reason")
+    panel.gate_level.edit.setText("10")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), (0.0, 0.1))
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), (-0.1, 0.0))
+    shown.settle()
+    assert_reached(always | texts)
+
+    for change in (panel.ingates.add_button, panel.ingates.rows[0].remove_button):
+        change.click()
+        shown.settle()
+        assert_reached(always | texts)
+
+    panel.confirm_levels()
+    panel.set_calculation_state(True, "")
+    shown.settle()
+    assert_reached(always)
+
+
+def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    panel.set_calculation_state(False, "Reason")
+    panel.gate_level.edit.setText("10")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), (0.0, 0.1))
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), (-0.1, 0.0))
+    shown.settle()
+    stops = _tab_stops(shown)
+    for label in (
+        panel.status_label,
+        panel.calculate_label,
+        panel.levels_note,
+        panel.levels_check_label,
+    ):
+        # Without this the test would pass for any label: one gets the keys sent to it here.
+        assert label in stops
+        label.setFocus()
+        QTest.keyClick(label, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        assert label.selectedText() == label.text() != ""
+
+
+def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    panel.gate_level.edit.setText("10")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    panel.levels_check_label.setFocus()
+    assert shown.window.focusWidget() is panel.levels_check_label
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    assert panel.levels_check_label.isHidden()
+    # A field would select its text, and the next key would replace it.
+    assert shown.window.focusWidget() is panel.scroll_area
+
+
+def test_the_focus_goes_to_no_field_when_the_reason_hides(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    panel.set_calculation_state(False, "Reason")
+    panel.calculate_label.setFocus()
+    assert shown.window.focusWidget() is panel.calculate_label
+    panel.set_calculation_state(True, "")
+    assert panel.calculate_label.isHidden()
+    # The next text takes the focus: a key pressed there changes no input.
+    assert shown.window.focusWidget() is panel.levels_note
+
+
 def test_the_focus_stays_in_view_when_rows_come_and_go(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
@@ -1499,6 +1618,118 @@ def test_an_offered_gate_level_stands_in_for_an_empty_field_only(
     panel.gate_level.edit.setText("")
     panel.set_offered_gate_level(None)
     assert panel.inputs() is None
+
+
+_EMPTY_LEVEL = {
+    "en": (
+        "Empty: the calculation takes the height of the parting plane of the project, 12.5 mm. "
+        "The file is saved without a gate level."
+    ),
+    "pl": (
+        "Puste pole: obliczenie przyjmuje wysokość płaszczyzny podziału z projektu, 12,5 mm. "
+        "Plik jest zapisywany bez poziomu odniesienia."
+    ),
+}
+_CHECK_START = {
+    "en": "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
+    "pl": "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
+}
+_PLACING_START = {
+    "en": "Click on the casting to place an ingate.",
+    "pl": "Kliknij odlew, aby umieścić wlew doprowadzający.",
+}
+
+
+def _other(language: str) -> str:
+    return "pl" if language == "en" else "en"
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_which_level_an_empty_field_stands_for(
+    shown: _Window, tmp_path: Path, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL, gate_level_m=None))
+    editor = panel.gate_level.editor
+    assert editor.accessibleDescription() == panel.gate_level.problem != ""
+    panel.set_offered_gate_level(0.0125)
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[language]
+    assert panel.gate_level_note.text() == _EMPTY_LEVEL[language]
+    shown.set_language(_other(language))
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[_other(language)]
+    shown.set_language(language)
+
+    panel.gate_level.edit.setText("-10")
+    assert editor.accessibleDescription() == ""
+    panel.gate_level.edit.setText("")
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[language]
+    panel.set_offered_gate_level(None)
+    assert editor.accessibleDescription() == panel.gate_level.problem != ""
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_what_is_confirmed_about_the_levels(
+    shown: _Window, tmp_path: Path, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    controls = (panel.confirm_levels_button, panel.gate_level.editor, panel.metal_level.editor)
+    assert [control.accessibleDescription() for control in controls] == ["", "", ""]
+
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    for now in (_other(language), language):
+        shown.set_language(now)
+        check = panel.levels_check_label.text()
+        assert check.startswith(_CHECK_START[now])
+        assert [control.accessibleDescription() for control in controls] == [check] * 3
+
+    # A problem, the note about a reading and the note about the empty field stay.
+    panel.gate_level.edit.setText("100")
+    panel.metal_level.edit.setText("1,200")
+    entry = panel.metal_level
+    assert entry.problem
+    assert entry.note
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.set_mold_top(MoldOrientation.from_axis("-x"), None)
+    check = panel.levels_check_label.text()
+    assert check
+    assert entry.editor.accessibleDescription() == f"{entry.problem} {entry.note} {check}"
+    panel.gate_level.edit.setText("")
+    panel.set_offered_gate_level(0.0125)
+    panel.set_mold_top(MoldOrientation.from_axis("+x"), None)
+    check = panel.levels_check_label.text()
+    assert check
+    empty = _EMPTY_LEVEL[language]
+    assert panel.gate_level.editor.accessibleDescription() == f"{empty} {check}"
+
+    panel.confirm_levels_button.click()
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.accessibleDescription() == ""
+    assert panel.gate_level.editor.accessibleDescription() == empty
+    assert panel.metal_level.editor.accessibleDescription() == " ".join(
+        filter(None, (entry.problem, entry.note))
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_how_to_place_while_placing(shown: _Window, language: str) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    button = panel.place_button
+    panel.set_placing_state(available=True, active=False)
+    assert button.accessibleDescription() == ""
+    panel.set_placing_state(available=True, active=True)
+    for now in (_other(language), language):
+        shown.set_language(now)
+        assert button.accessibleDescription() == panel.place_note.text()
+        assert button.accessibleDescription().startswith(_PLACING_START[now])
+    panel.set_placing_state(available=True, active=False)
+    assert button.accessibleDescription() == ""
+    shown.set_language(_other(language))
+    assert button.accessibleDescription() == "", "a language switch brings no hidden note back"
 
 
 def test_ingate_points_come_and_go_from_outside(panel: GatingInputPanel, tmp_path: Path) -> None:

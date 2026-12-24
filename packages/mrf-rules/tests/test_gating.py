@@ -284,7 +284,10 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     assert stated is not None
     assert float(stated.group(1)) == pytest.approx(filled_m, rel=1e-14)
     # The low-head warning uses the given P, and so does the one about the gate level.
-    assert warning_on(result, HEAD_RATIO_QUANTITY).value == head_m / above_m
+    low_head = warning_on(result, HEAD_RATIO_QUANTITY)
+    assert low_head.value == head_m / above_m
+    # It draws no conclusion on the pour time: only a part of the metal is poured (issue #2336).
+    assert low_head.message.endswith("a constant cross-section too small")
     quantities = {HEAD_QUANTITY, HEAD_RATIO_QUANTITY}
     if above_m > height_m:
         quantities.add(CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
@@ -1065,6 +1068,26 @@ def test_a_bad_ingate_split_is_rejected(split: tuple[float, ...], count: int, ma
             system_type=SystemType.UNPRESSURIZED,
             ratio_source_keys=KEY,
             ingate_count=count,
+            ingate_split=split,
+        )
+
+
+@pytest.mark.parametrize(
+    ("split", "text"),
+    [
+        ((0.3, 0.6), "add up to 0.9, not 1"),  # the float sum is 0.8999999999999999
+        ((0.5, 0.50000001), "add up to 1.00000001, not 1"),
+        ((0.5, 0.49999999), "add up to 0.99999999, not 1"),
+    ],
+)
+def test_the_sum_of_a_bad_split_is_readable(split: tuple[float, ...], text: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(text)):
+        gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
             ingate_split=split,
         )
 

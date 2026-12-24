@@ -246,6 +246,13 @@ def cylinder_modulus_m(
     section, not a cooling surface), the top of a blind riser cools into the mold, while
     the top of an open riser under an insulating cover is taken as not cooling.
 
+    ``bottom_cools=False`` is exact only when the whole base is on metal. On a riser neck,
+    or on a pad narrower than the riser, the ring of the base around the contact cools too.
+    The modulus then lies between the values for ``bottom_cools=True`` and ``False``: with
+    ``False`` it is too high (for ``H = D`` with a cooling top, by 15 % at a contact of half
+    the riser diameter), so ``True`` is the choice on the safe side for the riser modulus.
+    This is ``V/A`` only: the side of the neck is left out.
+
     Derivation, with ``n`` the number of cooling end faces (0, 1 or 2)::
 
         V = pi D^2 H / 4
@@ -309,7 +316,10 @@ def required_riser_modulus_m(
     BibTeX keys of its source. The same holds for the exponent on the ``"time"`` basis.
 
     Args:
-        zone_modulus_m: Modulus ``M_C`` of the fed zone (hot spot or feeding zone).
+        zone_modulus_m: Modulus ``M_C`` of the fed zone (hot spot or feeding zone). It is
+            used as given. The contact with the riser takes cooling surface from the zone,
+            so with the riser on it the zone has a higher modulus than the casting alone;
+            this function does not correct for that, so the result is then too low.
         margin: Safety margin, dimensionless; 1 means no margin.
         basis: ``"modulus"`` or ``"time"``, see above.
         source_keys: BibTeX keys of the source of ``margin``; ``()`` when it has none.
@@ -462,7 +472,8 @@ def size_cylindrical_riser(
             when it has none.
         top_cools: Whether the top face of the riser is part of its cooling surface.
         bottom_cools: Whether the bottom face is part of it (not for a riser standing on
-            the casting).
+            the casting with its whole base; for one on a neck see
+            :func:`cylinder_modulus_m`).
 
     Returns:
         A :class:`CylindricalRiser`; the result unit ``"m"`` is that of its lengths (the
