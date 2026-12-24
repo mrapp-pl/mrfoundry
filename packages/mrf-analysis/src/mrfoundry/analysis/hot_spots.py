@@ -285,9 +285,10 @@ per grid cell more for a field that is not 0 outside the solid, less than the lo
 adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
 0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
 measured to the surface it also runs the distance transform of the grid (13 bytes per grid cell
-and the time of one ``edt`` call more). Drawing the borders again took 0.9 s of 8.2 s on 25 blocks
-joined by 40 bars (30 million cells, 1.5 million of them inside) and did not raise the peak memory
-there.
+and the time of one ``edt`` call more). Drawing the borders
+again took 1.6 s of 11 s on 25 blocks joined by 40 bars (30 million cells, 1.5 million of them
+inside) and 4 s of 10 s on a plate of 700 x 700 x 8 mm with nine bosses at 1 mm (4 million inside).
+It did not raise the peak memory of either.
 
 Feeding-zone moduli
 -------------------
@@ -649,14 +650,6 @@ def _split_at_narrowest_stretch(
     result = np.full(n, -1, dtype=np.int32)
     result[peak_voxels] = zone[peak_voxels]
 
-    def follow_ascent(above: float) -> None:
-        """Give the free voxels above ``above`` the zone that their steepest ascent reaches."""
-        jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
-        while not np.array_equal(following := jump[jump], jump):
-            jump = following
-        free = np.flatnonzero((result < 0) & (values > above))
-        result[free] = result[jump[free]]
-
     def grow(above: NDArray[np.bool_]) -> None:
         """Divide the free voxels of ``above`` that are connected to a zone among the zones."""
         free = np.flatnonzero((result < 0) & above)
@@ -682,10 +675,13 @@ def _split_at_narrowest_stretch(
         top = levels[0]
         step = [level for level in levels if level >= top - tolerance]
         levels = levels[len(step) :]
-        follow_ascent(top + tolerance)
         grow(values > top + tolerance)
         grow(values >= step[-1])
-    follow_ascent(-math.inf)
+    # The zone that the steepest ascent of each free voxel reaches.
+    jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
+    while not np.array_equal(following := jump[jump], jump):
+        jump = following
+    result = result[jump]
     grow(np.ones(n, dtype=bool))
     return result
 
@@ -747,38 +743,48 @@ def _nearest_zone(
     strides: tuple[int, int, int],
     spacing: NDArray[np.float64],
 ) -> NDArray[np.int32]:
-    """The zone nearest to each of ``voxels`` (free, ``zone`` -1) along paths through them."""
-    from scipy import sparse
-    from scipy.sparse.csgraph import dijkstra
+    """The zone nearest to each of ``voxels`` (free, ``zone`` -1) along paths through them.
 
+    Of two zones at the same distance, the one with the lower label. The shortest paths grow
+    from the zones in rounds as long as the shortest link: no link can lead back into the round,
+    so every voxel is final when its round comes.
+    """
+    links = [
+        (int(np.dot(o, strides)), float(np.linalg.norm(np.asarray(o) * spacing))) for o in _OFFSETS
+    ]
+    shortest = min(length for _, length in links)
     node = np.full(zone.size, -1, dtype=np.int32)
     node[voxels] = np.arange(voxels.size, dtype=np.int32)
-    links = []
-    for o in _OFFSETS:
-        other = lookup[inside[voxels] + int(np.dot(o, strides))]
-        at = np.flatnonzero((other >= 0) & ((node[other] >= 0) | (zone[other] >= 0)))
-        length = float(np.linalg.norm(np.asarray(o) * spacing))
-        links.append((at, other[at], length))
-    border = np.unique(np.concatenate([other[zone[other] >= 0] for _, other, _ in links]))
-    node[border] = np.arange(border.size, dtype=np.int32) + voxels.size
-    size = voxels.size + border.size
-    graph = sparse.csr_matrix(
-        (
-            np.concatenate([np.full(at.size, length) for at, _, length in links]),
-            (  # from the neighbor to the voxel
-                np.concatenate([node[other] for _, other, _ in links]),
-                np.concatenate([at for at, _, _ in links]),
-            ),
-        ),
-        shape=(size, size),
-    )
-    _, _, source = dijkstra(
-        graph,
-        indices=np.arange(voxels.size, size),
-        min_only=True,
-        return_predecessors=True,
-    )
-    return np.asarray(zone[border[source[: voxels.size] - voxels.size]], dtype=np.int32)
+    distance = np.full(voxels.size, np.inf)
+    nearest = np.full(voxels.size, np.iinfo(np.int32).max, dtype=np.int32)
+
+    def offer(
+        to: NDArray[np.integer[Any]], length: NDArray[np.float64], label: NDArray[np.int32]
+    ) -> NDArray[np.integer[Any]]:
+        """Take the offers that are nearer (``to`` without repeats); return who took one."""
+        better = (length < distance[to]) | ((length == distance[to]) & (label < nearest[to]))
+        to = to[better]
+        distance[to] = length[better]
+        nearest[to] = label[better]
+        return to
+
+    waiting = []
+    for step, length in links:
+        other = lookup[inside[voxels] + step]
+        at = np.flatnonzero((other >= 0) & (zone[other] >= 0))
+        waiting.append(offer(at, np.full(at.size, length), zone[other[at]]))
+    open_ = np.unique(np.concatenate(waiting))
+    while open_.size:
+        now = distance[open_] < distance[open_].min() + shortest
+        source, waiting = open_[now], [open_[~now]]
+        cells = inside[voxels[source]]
+        for step, length in links:
+            other = lookup[cells + step]
+            to = np.where(other >= 0, node[other], -1)
+            at = np.flatnonzero(to >= 0)
+            waiting.append(offer(to[at], distance[source[at]] + length, nearest[source[at]]))
+        open_ = np.unique(np.concatenate(waiting))
+    return nearest
 
 
 def _neck_voxels(

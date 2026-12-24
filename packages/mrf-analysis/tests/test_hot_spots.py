@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
@@ -1330,3 +1331,63 @@ def test_an_unresolved_maximum_is_named_for_the_zone_that_holds_it() -> None:
                     assert analysis.zones[i, j, k] == spot.zone
                     named += 1
     assert named >= 12
+
+
+def _border_mm(ends_mm: tuple[float, float], first_mm: float, second_mm: float) -> list[float]:
+    """Where the border of the zones cuts the axis of a 200 mm round bar between two cylinders as
+    long as wide, from the first one, for freely turned poses. ``ends_mm``: diameters of the bar."""
+    profile = [(0.0, -first_mm), (first_mm / 2, -first_mm), (first_mm / 2, 0.0)]
+    profile += [(ends_mm[0] / 2, 0.0), (ends_mm[1] / 2, 200.0), (second_mm / 2, 200.0)]
+    profile += [(second_mm / 2, 200.0 + second_mm), (0.0, 200.0 + second_mm)]
+    solid = trimesh.creation.revolve(np.array(profile), sections=48)
+    solid.merge_vertices()
+    if solid.volume < 0:
+        solid.invert()
+    rng = np.random.default_rng(7)
+    borders = []
+    for _ in range(4):
+        turn = Rotation.random(random_state=rng).as_matrix()
+        mesh = SurfaceMesh.from_arrays(
+            np.asarray(solid.vertices) @ turn.T / 1e3, np.asarray(solid.faces), merge_vertices=False
+        )
+        field = distance_field_m(generate_voxel_grid(mesh, 2.5e-3))
+        analysis = find_hot_spots(field)
+        assert len(analysis.hot_spots) == 2
+        grid = field.grid
+        index = np.argwhere(analysis.zones > 0)
+        points = (np.asarray(grid.origin_m) + (index + 0.5) * grid.spacing_m) @ turn * 1e3
+        near_axis = np.hypot(points[:, 0], points[:, 1]) < 4.0
+        zone, x = analysis.zones[tuple(index[near_axis].T)], points[near_axis, 2]
+        left = zone == zone[np.argmin(x)]
+        borders.append(float(x[left].max() + x[~left].min()) / 2)
+    return borders
+
+
+def test_the_border_lies_in_the_middle_of_a_bar_between_unequal_blocks() -> None:
+    assert _border_mm((20.0, 20.0), 60.0, 40.0) == pytest.approx([100.0] * 4, abs=4.0)
+
+
+def test_the_border_of_a_tapered_bar_lies_in_its_thin_part() -> None:
+    # Half a voxel diagonal is 2.2 mm, so the narrowest stretch is where the radius is below
+    # 12.2 mm: the first 108 mm of the bar. Its middle is at 54 mm; the field is off by up to
+    # half a diagonal, so only the thin half is checked.
+    borders = _border_mm((20.0, 28.0), 40.0, 40.0)
+    assert all(20.0 < border < 85.0 for border in borders), borders
+
+
+def test_the_nearest_zone_counts_lengths_not_voxels() -> None:
+    """One step of 3 mm along x against two steps of 1 mm along y."""
+    mask = np.zeros((4, 5, 3), dtype=bool)
+    mask[1:3, 1, 1] = True
+    mask[1, 1:4, 1] = True
+    inside = np.flatnonzero(mask)
+    lookup = np.full(mask.size, -1)
+    lookup[inside] = np.arange(inside.size)
+    zone = np.full(inside.size, -1, dtype=np.int32)
+    zone[lookup[np.ravel_multi_index((2, 1, 1), mask.shape)]] = 0
+    zone[lookup[np.ravel_multi_index((1, 3, 1), mask.shape)]] = 1
+    free = np.flatnonzero(zone < 0)
+    nearest = hot_spots_module._nearest_zone(
+        free, zone, inside, lookup, (15, 3, 1), np.array([3e-3, 1e-3, 1e-3])
+    )
+    assert nearest.tolist() == [1, 1]
