@@ -147,15 +147,17 @@ class NeckRow:
         zone_b: Label of the zone with the larger label.
         neck_radius_mm: Highest pass between the zones in millimeters
             (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.neck_radius_m`).
+        warning_count: Number of warnings of the neck.
     """
 
     zone_a: str
     zone_b: str
     neck_radius_mm: str
+    warning_count: str
 
     def cells(self) -> tuple[str, ...]:
-        """The cells in column order: zone A, zone B, neck radius."""
-        return (self.zone_a, self.zone_b, self.neck_radius_mm)
+        """The cells in column order: zone A, zone B, neck radius, warnings."""
+        return (self.zone_a, self.zone_b, self.neck_radius_mm, self.warning_count)
 
 
 def _number(
@@ -262,6 +264,7 @@ def neck_rows(
             zone_a=str(neck.zone_a),
             zone_b=str(neck.zone_b),
             neck_radius_mm=length_mm_text(neck.neck_radius_m, decimal_point, missing),
+            warning_count=str(len(neck.warnings)),
         )
         for neck in necks
     )

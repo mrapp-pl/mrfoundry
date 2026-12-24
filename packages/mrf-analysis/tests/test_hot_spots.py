@@ -25,6 +25,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD_VERSION,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+    NECK_VOXELS_ACROSS_QUANTITY,
     UNRESOLVED_PROMINENCE_FRACTION,
     HotSpotAnalysis,
     find_hot_spots,
@@ -727,7 +728,8 @@ def test_spurious_maxima_of_a_tilted_cylinder_merge() -> None:
         assert spot.prominence_m is not None
         assert 0.0 < spot.prominence_m <= math.sqrt(3) / 2 * h
     _assert_partition(every)
-    assert not every.has_warnings
+    # The necks along the axis are as thin as the cylinder; nothing else warns.
+    assert {w.quantity for w in every.warnings} == {NECK_VOXELS_ACROSS_QUANTITY}
 
     assert default.min_prominence_m == pytest.approx(
         DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3) * h
@@ -1151,6 +1153,7 @@ def test_provenance_is_json() -> None:
             "neck_radius_uncertainty_m": None,  # the field of a bare grid
             "neck_radius_uncertainty_above_m": None,
             "connection_shown": None,
+            "warnings": [],
         }
     ]
 

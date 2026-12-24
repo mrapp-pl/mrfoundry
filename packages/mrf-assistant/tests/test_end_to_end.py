@@ -86,14 +86,20 @@ def _project(folder: Path, spacing_mm: str) -> ToolContext:
 
 @pytest.fixture(scope="module")
 def fine(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
-    """The analysis has no warning."""
-    return _project(tmp_path_factory.mktemp("fine"), "5")
+    """The analysis has no warning: the bar has enough voxels across for its neck too."""
+    return _project(tmp_path_factory.mktemp("fine"), "2.5")
 
 
 @pytest.fixture(scope="module")
 def coarse(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
     """One voxel across the bar: the analysis warns."""
     return _project(tmp_path_factory.mktemp("coarse"), "20")
+
+
+@pytest.fixture(scope="module")
+def thin_neck(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    """Enough voxels across the bar for a wall, but not for a neck."""
+    return _project(tmp_path_factory.mktemp("thin_neck"), "5")
 
 
 class Conversation:
@@ -206,6 +212,40 @@ def test_answer_against_the_rules_is_never_returned(
     last = conversation.messages[-1]
     assert isinstance(last, ProgramMessage)
     assert reason in last.text
+
+
+def test_thin_neck_marks_the_neck_and_not_the_modulus(thin_neck: ToolContext) -> None:
+    neck = "[[call-3:/necks/0/neck_radius_m]]"
+    contact = "[[call-3:/zones/0/contact_area_m2]]"
+    conversation = Conversation(thin_neck, f"- {CASTING}\n- {ZONE_1}\n- {contact}\n- {neck}")
+    casting_line, zone_line, contact_line, *_ = conversation.shown.splitlines()
+    assert casting_line.endswith("14.3 mm")
+    assert zone_line.endswith("16.2 mm")
+    assert contact_line.endswith(f"({ENGLISH.see_warning})")
+    assert conversation.shown.count(ENGLISH.see_warning) == 2
+    assert conversation.shown.count("the neck between zones 1 and 2 is only 3.00") == 1
+
+
+def test_thin_neck_marks_the_prominence_and_not_the_radius(thin_neck: ToolContext) -> None:
+    radius, prominence, threshold = (
+        f"[[call-2:/{path}]]"
+        for path in (
+            "hot_spots/1/inscribed_radius_m",
+            "hot_spots/1/prominence_m",
+            "min_prominence_m",
+        )
+    )
+    answer = f"- {CASTING}\n- {radius}\n- {threshold}\n- {prominence}"
+    conversation = Conversation(thin_neck, answer)
+    lines = conversation.shown.splitlines()
+    assert [ENGLISH.see_warning in line for line in lines[:4]] == [False, False, False, True]
+    assert conversation.shown.count("the neck between zones 1 and 2 is only 3.00") == 1
+
+
+def test_warning_about_a_neck_is_not_left_out_without_a_neck(thin_neck: ToolContext) -> None:
+    conversation = Conversation(thin_neck, f"The result: {ZONE_1}.")
+    assert conversation.shown.startswith("The result: modulus of zone 1: 16.2 mm.\n")
+    assert conversation.shown.count("the neck between zones 1 and 2 is only 3.00") == 1
 
 
 def test_model_can_correct_a_rejected_answer(fine: ToolContext) -> None:

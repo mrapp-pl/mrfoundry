@@ -392,6 +392,7 @@ def _hot_spots(
     # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
         imported.warnings,
+        # Those about thin necks too: a prominence is measured down to a neck.
         result.warnings,
         *(zone.warnings for zone in result.zones),
         record.warnings,

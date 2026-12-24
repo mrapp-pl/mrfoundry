@@ -38,7 +38,12 @@ after the zones and store nothing either:
 
 Every neck line says how much smaller and larger than the printed radius the true one can be
 because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.
-neck_radius_uncertainty_m`), or that this is not known.
+neck_radius_uncertainty_m`), or that this is not known. One warning collects all necks with too
+few voxels across, so the line of each such neck gives the number of voxels, and says when the grid
+cannot tell whether the two zones are connected there.
+
+The convergence check makes its own grids at h and h/2, whose zone numbers can differ from those of
+the zone list, so a warning about one of them starts with the grid.
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
@@ -240,9 +245,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         without_repeated_wall(record.warnings, result.warnings),
         imported.warnings,
         result.warnings,
-        convergence.warnings if convergence is not None else (),
-        routes.warnings if routes is not None else (),
     )
+    if convergence is not None:
+        messages += _convergence_messages(convergence, messages)
+    if routes is not None:
+        messages = list(dict.fromkeys([*messages, *(w.message for w in routes.warnings)]))
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
     print(f"zones: {len(result.zones)}", file=out)
@@ -255,7 +262,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     ):
         print(
             f"neck: zones {neck_row.zone_a}-{neck_row.zone_b}, radius {neck_row.neck_radius_mm} mm "
-            f"{_uncertainty(neck)}",
+            f"{_uncertainty(neck)}{_too_thin(neck)}",
             file=out,
         )
     print("k = r / M is a number for comparison only, not a classification", file=out)
@@ -433,24 +440,38 @@ def _uncertainty(neck: ZoneConnection | NeckCheck) -> str:
     below_m, above_m = neck.neck_radius_uncertainty_m, neck.neck_radius_uncertainty_above_m
     if below_m is None or above_m is None:
         return "(uncertainty not known: the distances were not measured to the surface)"
-    text = (
-        f"the true radius can be up to {_mm(below_m)} mm smaller or {_mm(above_m)} mm larger "
-        "because of the voxel grid"
+    return (
+        f"(the true radius can be up to {_mm(below_m)} mm smaller or {_mm(above_m)} mm larger "
+        "because of the voxel grid)"
     )
-    if not neck.connection_shown:
-        text += "; the grid cannot tell whether the zones are connected here"
-    return f"({text})"
+
+
+def _too_thin(neck: ZoneConnection) -> str:
+    """The voxels across a neck that has a warning, else ``""``."""
+    from mrfoundry.app.wall_text import voxel_count_below
+
+    text = ""
+    for warning in neck.warnings:
+        assert warning.value is not None
+        minimum = None if warning.valid_range is None else warning.valid_range.min
+        text += f", only {voxel_count_below(warning.value, minimum)} voxels across"
+    if neck.connection_shown is False:
+        text += ", the grid cannot tell whether the zones are connected here"
+    return text
 
 
 def _print_routes(result: FeedingAnalysis, out: TextIO) -> None:
+    connections = {(neck.zone_a, neck.zone_b): neck for neck in result.analysis.connections}
     risers = ", ".join(str(zone) for zone in result.riser_zones)
     print(f"feeding routes: riser zones {risers}", file=out)
     for route in result.routes:
         print(_route_line(route), file=out)
         for neck in route.necks:
+            zone_a, zone_b = sorted((neck.near_zone, neck.far_zone))
             print(
                 f"neck: zones {neck.near_zone}-{neck.far_zone}, "
-                f"radius {_mm(neck.neck_radius_m)} mm {_uncertainty(neck)}, "
+                f"radius {_mm(neck.neck_radius_m)} mm {_uncertainty(neck)}"
+                f"{_too_thin(connections[zone_a, zone_b])}, "
                 f"far peak zone {neck.far_peak_zone} r = {_mm(neck.far_peak_radius_m)} mm, "
                 f"deficit {_mm(neck.deficit_m)} mm",
                 file=out,
@@ -480,6 +501,29 @@ def _route_line(route: FeedingRoute) -> str:
 def _distinct_messages(*sources: Iterable[_HasMessage]) -> list[str]:
     """The texts of the warnings of ``sources`` in their order, each text once."""
     return list(dict.fromkeys(warning.message for source in sources for warning in source))
+
+
+def _convergence_messages(result: HotSpotConvergence, printed: Iterable[str]) -> list[str]:
+    """The texts of the warnings of the check that are not in ``printed``, each text once.
+
+    A warning about one of the two grids starts with that grid. The check repeats the analysis at
+    h, so most of its warnings about that grid are in ``printed``.
+    """
+    grids = {
+        id(warning): grid
+        for grid, analyses in (
+            ("h", (result.study.coarse, result.coarse)),
+            ("h/2", (result.study.fine, result.fine)),
+        )
+        for analysis in analyses
+        for warning in analysis.warnings
+    }
+    known, texts = set(printed), []
+    for warning in result.warnings:
+        grid = grids.get(id(warning))
+        if grid == "h/2" or warning.message not in known:
+            texts.append(warning.message if grid is None else f"grid at {grid}: {warning.message}")
+    return list(dict.fromkeys(texts))
 
 
 def _position(position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]) -> str:

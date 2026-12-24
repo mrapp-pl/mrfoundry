@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.feeding import deficit_error_mm
+from mrfoundry.analysis.hot_spots import NECK_WARNING_QUANTITIES, necks_with_warning
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -427,7 +428,9 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert f"limit: {length_mm_text(limit_m)} mm." in text
     assert "the offset is within its limit" in text
     assert "Not stored in the project" in text
-    assert "No warnings." in text
+    # The bar of 20 mm has fewer than 6 voxels across at h.
+    (item,) = _warning_items(text)
+    assert item.startswith("Neck between zones 1 and 2 at h: A neck is only 3.00 voxels across")
 
 
 def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:
@@ -937,8 +940,20 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
             for z, grid, xyz in spots
         ],
     }
-    expected["en"][2:2] = ["Grid at h", "Grid at h/2"]
-    expected["pl"][2:2] = ["Siatka przy h", "Siatka przy h/2"]
+    expected["en"][2:2] = [
+        "Neck between zones 1 and 2 at h",
+        "Grid at h",
+        "Neck between zones 2 and 4 at h/2",
+        "2 necks at h/2, the thinnest between zones 1 and 3",
+        "Grid at h/2",
+    ]
+    expected["pl"][2:2] = [
+        "Przewężenie między strefami 1 i 2 przy h",
+        "Siatka przy h",
+        "Przewężenie między strefami 2 i 4 przy h/2",
+        "Przewężenia przy h/2: 2, najcieńsze między strefami 1 i 3",
+        "Siatka przy h/2",
+    ]
     for language, zone_word in (("en", "Zone"), ("pl", "Strefa")):
         window.set_language(language)
         zone_items = _warning_items(panel.warnings_label.text())
@@ -949,10 +964,36 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
             assert len(named) == len(own)
 
         items = _warning_items(panel.convergence_label.text())
-        assert len(items) == len(set(items)) == len(result.warnings) == 7
-        # The fifth is the changed number of hot spots, which belongs to both grids.
-        named_items = items[:4] + items[5:]
-        assert [item.split(": ")[0] for item in named_items] == expected[language]
+        assert len(items) == len(set(items)) == len(result.warnings) == 10
+        # The eighth is the changed number of hot spots, which belongs to both grids.
+        named_items = items[:7] + items[8:]
+        assert [
+            item.startswith(f"{name}: ")
+            for item, name in zip(named_items, expected[language], strict=True)
+        ] == [True] * 9
+
+
+def test_the_necks_of_one_warning_are_counted_and_marked(window: MainWindow) -> None:
+    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=4.0))
+    analysis = panel.analysis
+    assert analysis is not None
+    cells = [panel.neck_table.item(row, 3) for row in range(panel.neck_table.rowCount())]
+    marks = [cell.text() for cell in cells if cell is not None]
+    assert marks == [str(len(neck.warnings)) for neck in analysis.necks]
+    assert marks.count("1") > 1
+    necks = [w for w in analysis.hot_spots.warnings if w.quantity in NECK_WARNING_QUANTITIES]
+    for language, sentence in (
+        ("en", "{} necks, the thinnest between zones {} and {}: A neck is only "),
+        ("pl", "Przewężenia: {}, najcieńsze między strefami {} i {}: Przewężenie ma szerokość "),
+    ):
+        window.set_language(language)
+        items = _warning_items(panel.warnings_label.text())
+        for warning in necks:
+            assert warning.quantity is not None
+            own = necks_with_warning(analysis.necks, warning.quantity)
+            if len(own) > 1:
+                start = sentence.format(len(own), own[0].zone_a, own[0].zone_b)
+                assert sum(item.startswith(start) for item in items) == 1
 
 
 def _shared_warning(quantity: str) -> AnalysisWarning:
@@ -1111,8 +1152,10 @@ def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> N
     shown, analysis = window.shown_analysis, panel.analysis
     assert shown is not None
     assert analysis is not None
-    assert len(shown.warnings) == len(analysis.warnings) == 1
-    (item,) = _warning_items(panel.warnings_label.text())
+    assert (len(shown.warnings), len(analysis.warnings)) == (1, 2)
+    neck, item = _warning_items(panel.warnings_label.text())
+    assert neck.startswith("Neck between zones 1 and 2: A neck is only 1.50 voxels across")
+    assert "cannot tell whether the two zones are connected there" in neck
     assert item.startswith("Only 2.00 voxels across the thinnest wall")
 
 
@@ -1160,7 +1203,8 @@ def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
     panel.set_convergence(replace(result, comparison=comparison))
     panel.set_routes(feeding_routes(analysis.hot_spots, ()))
 
-    moved = _warning_items(panel.convergence_label.text())
+    # The first item is the thin neck at h.
+    moved = _warning_items(panel.convergence_label.text())[1:]
     spacing_m = result.coarse.field.grid.spacing_m
     positions = ["; ".join(position_mm_texts(m.coarse_position_m, spacing_m)) for m in matches]
     assert [item.split(": ")[0] for item in moved] == [
@@ -1170,7 +1214,8 @@ def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
     unfed = _warning_items(panel.routes_warnings_label.text())
     assert [item.split(": ")[0] for item in unfed] == ["Zone 1", "Zone 2"]
     analyzed.set_language("pl")
-    moved = _warning_items(panel.convergence_label.text())
+    neck, *moved = _warning_items(panel.convergence_label.text())
+    assert neck.startswith("Przewężenie między strefami 1 i 2 przy h: Przewężenie ma szerokość ")
     assert moved[1].startswith("Gorący węzeł 2 przy h, położenie ")
     assert ", dopasowany do gorącego węzła 1 przy h/2: " in moved[1]
 
@@ -1448,7 +1493,9 @@ def test_several_long_stored_warnings_leave_the_height_and_can_be_scrolled_to(
     # The label gets its new height in the first pass and the scroll area its range in the next.
     for _pass in range(3):
         QApplication.processEvents()
-    assert len(_warning_items(panel.warnings_label.text())) == len(warnings)
+    assert panel.analysis is not None
+    shown = len(warnings) + len(panel.analysis.warnings)
+    assert len(_warning_items(panel.warnings_label.text())) == shown
     assert panel.height() == 200
     assert bar.value() == 0
     label = panel.warnings_label
@@ -1616,7 +1663,7 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     )
     text = panel.convergence_label.text()
     assert "Result: the necks depend on the grid." in text
-    changed, unmatched, unchecked = _warning_items(text)
+    _neck_at_h, changed, unmatched, unchecked = _warning_items(text)
     assert changed.startswith(
         "When the voxel spacing is halved, the radius of a neck changes by 2.5 mm, "
     )
@@ -1628,7 +1675,7 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     analyzed.set_language("pl")
     text = panel.convergence_label.text()
     assert "Wynik: przewężenia zależą od siatki." in text
-    changed, unmatched, unchecked = _warning_items(text)
+    _neck_at_h, changed, unmatched, unchecked = _warning_items(text)
     assert "promień przewężenia zmienia się o 2,5 mm" in changed
     assert "Przewężenie o promieniu 3,5 mm" in unmatched
     assert "(przewężenia: 3)" in unchecked

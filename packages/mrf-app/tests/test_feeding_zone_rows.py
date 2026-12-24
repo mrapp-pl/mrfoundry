@@ -154,7 +154,7 @@ def test_neck_rows() -> None:
             ZoneConnection(zone_a=2, zone_b=3, neck_radius_m=0.004),
         )
     )
-    assert [row.cells() for row in rows] == [("1", "2", "12.5"), ("2", "3", "4")]
+    assert [row.cells() for row in rows] == [("1", "2", "12.5", "0"), ("2", "3", "4", "0")]
     assert neck_rows(()) == ()
     assert neck_rows((ZoneConnection(1, 2, 0.0125),), decimal_point=",")[0].neck_radius_mm == "12,5"
 

@@ -29,7 +29,10 @@ their part on the same line are written without it: ``zone 1: modulus 16.2 mm``.
 
 Warnings (AGENTS.md rule 11): a value outside its validity range, and every value of a call with
 warnings, carries a mark. The warning stands under the line of the first such value, or under the
-table, whether the model mentions it or not.
+table, whether the model mentions it or not. A warning about a thin neck is only about the necks,
+the contact sections and the prominences of a result (a prominence is the radius of a hot spot less
+that of the narrowest neck toward a higher one), so its other values, such as a modulus, carry no
+mark for it; :mod:`.answering` still adds it at the end of the answer.
 
 What this does not find: a wrong claim in words around a phrase ("this zone freezes last"). The
 phrase names its own quantity and part, so the reader can see what the number is about. When a
@@ -46,6 +49,7 @@ from enum import StrEnum
 from itertools import islice
 from typing import Final
 
+from mrfoundry.analysis.hot_spots import NECK_WARNING_QUANTITIES
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
 from mrfoundry.assistant.comparison import (
@@ -573,7 +577,7 @@ class _Resolver:
 
     def _part(self, name: str, view: CallView, path: str) -> Segment:
         """Return the name of a part, with the warnings of its call but without a mark."""
-        call_id, warnings = view.record.call_id, self._call_warnings(view)
+        call_id, warnings = view.record.call_id, self._call_warnings(view, path)
         kind, has_warning = SegmentKind.LOGGED_VALUE, bool(warnings)
         segment = Segment(kind, name, call_id, path, has_warning=has_warning)
         if warnings:
@@ -631,14 +635,14 @@ class _Resolver:
             marks += [x for x in chosen if f"{x} " not in name]
         if self._is_in_other_tool(view, entry, phrase):
             marks.append(tool_name(record, words))
-        warnings = self._call_warnings(view)
+        warnings = call_warnings = self._call_warnings(view, path)
         if number is not None and number.in_valid_range is False:
             if what is None:
                 marks.append(words.outside_range)
             warnings = [*self._range_warning(view, entry), *warnings]
         if isinstance(entry.value, bool):  # it can come from a value outside its range
-            warnings += self._all_range_warnings(view)
-        if record.warnings or (warnings and number is None):
+            warnings = [*warnings, *self._all_range_warnings(view)]
+        if call_warnings or (warnings and number is None):
             marks.append(words.see_warning)
         segment = Segment(
             SegmentKind.LOGGED_VALUE,
@@ -651,8 +655,16 @@ class _Resolver:
             self.warnings[segment] = warnings
         return segment
 
-    def _call_warnings(self, view: CallView) -> list[Segment]:
-        return [self._warning(view, warning) for warning in view.record.warnings]
+    def _call_warnings(self, view: CallView, path: str) -> list[Segment]:
+        """Return the warnings of the call that concern the entry at ``path``."""
+        about_neck = path.startswith("/necks") or path.endswith(
+            ("/contact_area_m2", "/prominence_m")
+        )
+        return [
+            self._warning(view, warning)
+            for warning in view.record.warnings
+            if about_neck or warning.quantity not in NECK_WARNING_QUANTITIES
+        ]
 
     def _is_in_other_tool(self, view: CallView, entry: Entry, phrase: str) -> bool:
         """Return whether a value of another tool is shown under the same name."""

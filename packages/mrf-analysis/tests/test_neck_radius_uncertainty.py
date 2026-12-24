@@ -24,15 +24,23 @@ from mrfoundry.analysis.hot_spot_convergence import (
     compare_hot_spots,
 )
 from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+    NECK_CONNECTION_NOT_SHOWN_QUANTITY,
+    NECK_MIN_VOXELS_ACROSS,
+    NECK_VOXELS_ACROSS_QUANTITY,
+    NECK_WARNING_QUANTITIES,
     HotSpotAnalysis,
     ZoneConnection,
     _neck_uncertainties_m,
+    _neck_warnings,
     _widest_ways_m,
     find_hot_spots,
+    necks_with_warning,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 type Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 
@@ -443,3 +451,113 @@ def test_a_feeding_route_repeats_the_uncertainty_of_its_necks() -> None:
             route.bottleneck.neck_radius_uncertainty_m
         )
         assert record["bottleneck_radius_uncertainty_above_m"] == pytest.approx(half_diagonal_m)
+
+
+def _two_blocks(half_m: float, h: float, *, bare: bool = False) -> HotSpotAnalysis:
+    """Two blocks joined by a bar whose faces lie on voxel faces."""
+    mesh = _solid(
+        ((0.0, -0.03, -0.03), (0.06, 0.03, 0.03)),
+        ((0.06, -half_m, -half_m), (0.12, half_m, half_m)),
+        ((0.12, -0.03, -0.03), (0.18, 0.03, 0.03)),
+    )
+    generated = generate_voxel_grid(mesh, h)
+    return find_hot_spots(distance_field_m(generated.grid if bare else generated))
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_a_neck_with_too_few_voxels_across_warns(bare: bool) -> None:
+    analysis = _two_blocks(0.01, 0.005, bare=bare)
+    (neck,) = analysis.connections
+    (warning,) = neck.warnings
+    assert warning in analysis.warnings
+    assert warning.quantity == NECK_VOXELS_ACROSS_QUANTITY
+    assert warning.value is not None
+    assert warning.value == pytest.approx(2 * neck.neck_radius_m / 0.005, rel=1e-12)
+    assert warning.value < NECK_MIN_VOXELS_ACROSS
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == NECK_MIN_VOXELS_ACROSS
+    assert "between zones 1 and 2" in warning.message
+    assert "connected" not in warning.message
+    record = json.loads(json.dumps(analysis.to_provenance(), allow_nan=False))
+    assert record["connections"][0]["warnings"][0]["message"] == warning.message
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_a_neck_of_enough_voxels_does_not_warn(bare: bool) -> None:
+    (neck,) = _two_blocks(0.01, 0.0025, bare=bare).connections
+    assert neck.neck_radius_m > 0.0075
+    assert neck.warnings == ()
+
+
+def test_the_limit_itself_is_enough() -> None:
+    field = _two_blocks(0.01, 0.005).field
+    limit_m = NECK_MIN_VOXELS_ACROSS * 0.005 / 2
+    for rounding, count in ((1.0, 0), (0.0, 0), (-0.5, 0), (-3.0, 1)):
+        radius_m = limit_m * (1.0 + rounding * field.rounding_rtol(limit_m))
+        assert len(_neck_warnings(field, ZoneConnection(1, 2, radius_m))) == count
+
+
+def test_a_neck_that_may_not_exist_gives_one_warning_that_says_both() -> None:
+    # A bar of one voxel.
+    analysis = _two_blocks(0.002, 0.004)
+    (neck,) = analysis.connections
+    assert neck.connection_shown is False
+    (warning,) = neck.warnings
+    assert warning.quantity == NECK_CONNECTION_NOT_SHOWN_QUANTITY
+    assert "voxels across" in warning.message
+    assert "cannot tell whether the zones are connected" in warning.message
+
+
+def test_the_largest_voxel_edge_counts() -> None:
+    # 3.5 of the largest edge and 7 of the smallest, which would be enough.
+    mesh = _necked("bar", 0.01)
+    grid = generate_voxel_grid(mesh, (0.005, 0.0025, 0.0025))
+    (neck,) = find_hot_spots(distance_field_m(grid)).connections
+    (warning,) = neck.warnings
+    assert warning.value == pytest.approx(2 * neck.neck_radius_m / 0.005, rel=1e-6)
+    assert 2 * neck.neck_radius_m / 0.0025 > NECK_MIN_VOXELS_ACROSS
+
+
+def test_neck_warnings_follow_those_of_the_hot_spots() -> None:
+    # The second block has 3 voxels across, the bar one.
+    mesh = _solid(
+        ((0.0, -0.0275, -0.0275), (0.055, 0.0275, 0.0275)),
+        ((0.055, -0.0025, -0.0025), (0.085, 0.0025, 0.0025)),
+        ((0.085, -0.0075, -0.0075), (0.1, 0.0075, 0.0075)),
+    )
+    field = distance_field_m(generate_voxel_grid(mesh, 0.005))
+    analysis = find_hot_spots(field, min_prominence_m=0.004)
+    assert [w.quantity for w in analysis.warnings] == [
+        HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+        NECK_CONNECTION_NOT_SHOWN_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    ]
+
+
+def _bosses(*bars: tuple[float, float]) -> HotSpotAnalysis:
+    """A row of blocks of 40 mm on a grid of 4 mm, joined by bars with these limits in y and z."""
+    boxes: list[Box] = []
+    for i, bar in enumerate(bars):
+        x = 0.06 * i
+        boxes.append(((x + 0.04, bar[0], bar[0]), (x + 0.06, bar[1], bar[1])))
+    boxes += [((0.06 * i, 0.0, 0.0), (0.06 * i + 0.04, 0.04, 0.04)) for i in range(len(bars) + 1)]
+    return find_hot_spots(distance_field_m(generate_voxel_grid(_solid(*boxes), 0.004)))
+
+
+def test_many_thin_necks_give_one_warning_of_each_kind() -> None:
+    one, three, five = (0.02, 0.024), (0.016, 0.028), (0.012, 0.032)
+    analysis = _bosses(five, one, three, one, three)
+    assert [len(neck.warnings) for neck in analysis.connections] == [1] * 5
+    listed = [w for w in analysis.warnings if w.quantity in NECK_WARNING_QUANTITIES]
+    unclear, thin = listed
+    assert (unclear.quantity, thin.quantity) == NECK_WARNING_QUANTITIES
+    for warning, count, rest in ((unclear, "2 necks are", "cannot tell"), (thin, "3 other", "few")):
+        assert warning.quantity is not None
+        necks = necks_with_warning(analysis.connections, warning.quantity)
+        assert warning.message.startswith(count)
+        assert len(necks) == int(count[0])
+        assert rest in warning.message
+        a, b = necks[0].zone_a, necks[0].zone_b
+        assert (a, b) == ((2, 3) if warning is unclear else (3, 4))
+        assert f"the thinnest of them, between zones {a} and {b}, is only" in warning.message
+        assert warning.value == min(w.value for neck in necks for w in neck.warnings if w.value)

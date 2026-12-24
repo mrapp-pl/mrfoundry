@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
+from mrfoundry.analysis.hot_spots import NECK_VOXELS_ACROSS_QUANTITY
 from mrfoundry.assistant import answering, read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import Answer, AnswerPart, AnswerPartKind, answer_question
@@ -355,6 +356,8 @@ def test_modulus_and_hot_spots(dumbbell: ToolContext) -> None:
     assert record.warnings == _warnings(
         dumbbell.imported.warnings, expected.warnings, analysis.warnings
     )
+    # The bar is a thin neck, and the prominence of the second hot spot is measured down to it.
+    assert NECK_VOXELS_ACROSS_QUANTITY in {w.quantity for w in record.warnings}
 
 
 def _with_analyses(context: ToolContext, *analyses: AnalysisRecord) -> ToolContext:
@@ -418,7 +421,7 @@ def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None
         for context in (dumbbell, _with_analyses(dumbbell, old))
     ]
     assert OLD_MODULUS_METHOD_CODE not in codes[0]
-    assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
+    assert codes[1] == [OLD_MODULUS_METHOD_CODE, *codes[0]]
 
 
 @pytest.mark.parametrize(
@@ -450,6 +453,7 @@ def test_feeding_zones(dumbbell: ToolContext) -> None:
     assert data["necks"] == (
         {"zone_a": neck.zone_a, "zone_b": neck.zone_b, "neck_radius_m": neck.neck_radius_m},
     )
+    assert NECK_VOXELS_ACROSS_QUANTITY in {w.quantity for w in record.warnings}
 
 
 def test_repeated_arguments_are_no_results(dumbbell: ToolContext) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mrfoundry.analysis.hot_spots import find_hot_spots
+from mrfoundry.analysis.hot_spots import NECK_VOXELS_ACROSS_QUANTITY, find_hot_spots
 from mrfoundry.app import feeding_zone_extras_job
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -45,7 +45,7 @@ def _shown(h: float = H) -> ShownAnalysis:
     return ShownAnalysis.from_model_analysis(analyze_casting_model(MESH, h))
 
 
-def test_convergence_at_5_mm_ends_without_warnings() -> None:
+def test_convergence_at_5_mm_warns_only_of_the_thin_neck() -> None:
     shown = _shown(H_ROUTES)
     stages = _Stages()
     result = run_hot_spot_convergence(shown, MESH, None, stages)
@@ -54,7 +54,11 @@ def test_convergence_at_5_mm_ends_without_warnings() -> None:
     assert result.fine.field.grid.inside_count > result.coarse.field.grid.inside_count
     assert (result.comparison.coarse_count, result.comparison.fine_count) == (2, 2)
     assert result.comparison.agrees
-    assert not result.has_warnings
+    (warning,) = result.warnings
+    (neck,) = result.coarse.connections
+    assert neck.warnings == (warning,)
+    assert warning.quantity == NECK_VOXELS_ACROSS_QUANTITY
+    assert warning.value == pytest.approx(3.0, rel=1e-6)
 
 
 def test_convergence_at_10_mm_warns_that_the_hot_spot_count_changes() -> None:

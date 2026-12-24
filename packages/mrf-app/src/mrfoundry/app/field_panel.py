@@ -41,6 +41,8 @@ from mrfoundry.analysis.hot_spot_convergence import (
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+    NECK_CONNECTION_NOT_SHOWN_QUANTITY,
+    NECK_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -735,6 +737,25 @@ class FieldPanel(QDockWidget):
                 "A hot spot has an inscribed diameter of only {count} voxels (at least "
                 "{minimum} are needed); its position and its existence depend on the grid. "
                 "Give a finer voxel spacing."
+            ).format(
+                count=self.number(voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == NECK_VOXELS_ACROSS_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "A neck is only {count} voxels across (at least {minimum} are needed); its "
+                "radius can be inaccurate. Give a finer voxel spacing."
+            ).format(
+                count=self.number(voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == NECK_CONNECTION_NOT_SHOWN_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "A neck is only {count} voxels across (at least {minimum} are needed); its "
+                "radius can be inaccurate, and the grid cannot tell whether the two zones are "
+                "connected there. Give a finer voxel spacing."
             ).format(
                 count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",

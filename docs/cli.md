@@ -685,18 +685,28 @@ zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 necks: 1
-neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid), only 1.50 voxels across, the grid cannot tell whether the zones are connected here
 k = r / M is a number for comparison only, not a classification
-warnings: 1
+warnings: 2
 total time: 0.012 s
+warning: the neck between zones 1 and 2 is only 1.50 voxels across (radius 0.003 m, voxel 0.004 m; fewer than 6): its radius can be inaccurate; the grid cannot tell whether the zones are connected here; give a finer voxel spacing
 warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 Each neck line says how much smaller and how much larger than the printed radius the true one can be
-because of the voxel grid. These are limits for any shape of neck, not estimates. A radius of
-at most half a voxel diagonal can also come from two parts that do not touch; the line then says
-that the grid cannot tell whether the zones are connected here. When the distances were not
-measured to the surface, the line says `uncertainty not known` instead.
+because of the voxel grid. These are limits for any shape of neck, not estimates. When the distances
+were not measured to the surface, the line says `uncertainty not known` instead.
+
+A neck of fewer than 6 voxels across has a warning, and its line gives the number of voxels. A radius
+of at most half a voxel diagonal can also come from two parts that do not touch; the line then says
+that the grid cannot tell whether the zones are connected here. Several such necks share one warning,
+for example on a plate with 16 bosses:
+
+```text
+warning: 42 necks have too few voxels across; the thinnest of them, between zones 1 and 2, is only 3.00 voxels across (radius 0.00375 m, voxel 0.0025 m; fewer than 6): their radii can be inaccurate; give a finer voxel spacing
+```
+
+Necks for which the grid cannot tell whether the zones are connected have a warning of their own.
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
 and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2
@@ -747,7 +757,7 @@ largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
 result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
-neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid), only 1.50 voxels across, the grid cannot tell whether the zones are connected here, far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
 ```
 
@@ -780,7 +790,10 @@ only, not a classification of the shape. A neck line gives the two zones it join
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
+hot spots and of the two checks. A warning with the same text is printed once. A warning of
+`--convergence` about one of its two grids starts with `grid at h/2:`, or with `grid at h:` when it
+is not in the list already; its zone numbers are those of that grid and can differ from the zone
+table. Too few voxels across
 the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
 its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
 end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings

@@ -21,7 +21,7 @@ deficits of the routes are shown as values, as :mod:`mrfoundry.analysis.feeding`
 (not a pass/fail check); the panel adds no threshold of its own.
 
 The translated sentence of a warning does not say which zone it is about, so the panel puts
-the zone or the hot spot in front of it. The link comes from the results, never from the
+the zone, the neck or the hot spot in front of it. The link comes from the results, never from the
 English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
 the warnings of the hot spots, pairs and unmatched hot spots of the convergence check, and
 :attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.analysis.hot_spots import NECK_WARNING_QUANTITIES, necks_with_warning
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -256,7 +257,7 @@ class FeedingZonePanel(QDockWidget):
         layout.addWidget(self.zone_table)
         self.necks_label = self._label(body)
         layout.addWidget(self.necks_label)
-        self.neck_table = QTableWidget(0, 3, body)
+        self.neck_table = QTableWidget(0, 4, body)
         self._set_up_table(self.neck_table, _NECK_TABLE_ROWS_SHOWN)
         layout.addWidget(self.neck_table)
         self.warnings_label = self._label(body)
@@ -591,12 +592,21 @@ class FeedingZonePanel(QDockWidget):
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
+        """The zone or the necks ``warning`` is about; ``None`` for the whole casting."""
         if warning.quantity in _CASTING_QUANTITIES:
             return None
         for zone in analysis.zones:
             if warning in zone.warnings:
                 return self.tr("Zone {zone}").format(zone=zone.zone)
+        if warning.quantity in NECK_WARNING_QUANTITIES:
+            thinnest, *others = necks_with_warning(analysis.necks, warning.quantity)
+            if others:
+                return self.tr("{count} necks, the thinnest between zones {a} and {b}").format(
+                    count=1 + len(others), a=thinnest.zone_a, b=thinnest.zone_b
+                )
+            return self.tr("Neck between zones {a} and {b}").format(
+                a=thinnest.zone_a, b=thinnest.zone_b
+            )
         return None
 
     def _position(
@@ -607,7 +617,7 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def _convergence_subjects(self, result: HotSpotConvergence) -> dict[int, str]:
-        """The hot spot, or else the grid, each warning of the check is about, by its ``id``.
+        """The hot spot, neck or else grid each warning of the check is about, by its ``id``.
 
         :attr:`HotSpotConvergence.warnings` lists the warning objects of the hot spots, the
         unmatched hot spots and the pairs themselves, so the identity tells them apart even
@@ -631,6 +641,20 @@ class FeedingZonePanel(QDockWidget):
                     subjects[id(warning)] = self.tr(
                         "Hot spot {zone} at {grid}, position {position} mm"
                     ).format(zone=zone, grid=grid, position=self._position(position_m, spacing_m))
+            for warning in analysis.warnings:
+                if warning.quantity not in NECK_WARNING_QUANTITIES:
+                    continue
+                thinnest, *others = necks_with_warning(analysis.connections, warning.quantity)
+                a, b = thinnest.zone_a, thinnest.zone_b
+                if others:
+                    subject = self.tr(
+                        "{count} necks at {grid}, the thinnest between zones {a} and {b}"
+                    ).format(count=1 + len(others), grid=grid, a=a, b=b)
+                else:
+                    subject = self.tr("Neck between zones {a} and {b} at {grid}").format(
+                        a=a, b=b, grid=grid
+                    )
+                subjects[id(warning)] = subject
         for match in comparison.matches:
             if match.warning is not None:
                 subjects[id(match.warning)] = self.tr(
@@ -916,8 +940,18 @@ class FeedingZonePanel(QDockWidget):
             if header_item is not None:
                 header_item.setToolTip(tip)
         self.neck_table.setHorizontalHeaderLabels(
-            [self.tr("Zone A"), self.tr("Zone B"), self.tr("Neck radius (mm)")]
+            [
+                self.tr("Zone A"),
+                self.tr("Zone B"),
+                self.tr("Neck radius (mm)"),
+                self.tr("Warnings"),
+            ]
         )
+        neck_warnings = self.neck_table.horizontalHeaderItem(3)
+        if neck_warnings is not None:
+            neck_warnings.setToolTip(
+                self.tr("Number of warnings of the neck; the list below collects them")
+            )
 
     def _fill_route_table(self) -> None:
         headers = [

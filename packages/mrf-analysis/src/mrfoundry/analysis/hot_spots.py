@@ -363,6 +363,15 @@ stayed below the limit. The exact field does not have this false alarm: a spurio
 is at most half a voxel diagonal there (see "Threshold"), which is not above the limit. On the
 same plate and spacings it was at most 0.28 voxel diagonals.
 
+A neck whose reported diameter ``2 k`` is less than :data:`NECK_MIN_VOXELS_ACROSS` of the largest
+voxel edge carries a warning, on any field (:data:`NECK_VOXELS_ACROSS_QUANTITY`, the number of
+voxels). When the grid does not show that the neck exists (:attr:`ZoneConnection.connection_shown`
+is ``False``, "Neck radius"), the warning says this as well and has a name of its own
+(:data:`NECK_CONNECTION_NOT_SHOWN_QUANTITY`). Such a neck is always below the limit: its diameter is
+at most one voxel diagonal, which is less than two of the largest voxel edges. A casting can have
+many such necks, so the analysis lists one warning for each of the two names: how many necks it is
+about, and the thinnest of them. Each neck keeps its own (:attr:`ZoneConnection.warnings`).
+
 Memory and time
 ---------------
 
@@ -409,7 +418,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
@@ -445,12 +454,17 @@ __all__ = [
     "HOT_SPOT_METHOD_VERSION",
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
+    "NECK_CONNECTION_NOT_SHOWN_QUANTITY",
+    "NECK_MIN_VOXELS_ACROSS",
+    "NECK_VOXELS_ACROSS_QUANTITY",
+    "NECK_WARNING_QUANTITIES",
     "UNRESOLVED_PROMINENCE_FRACTION",
     "BodyRule",
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
     "find_hot_spots",
+    "necks_with_warning",
     "zone_moduli",
 ]
 
@@ -477,6 +491,24 @@ a spurious one can exceed it. Not a physical constant."""
 
 HOT_SPOT_VOXELS_ACROSS_QUANTITY: Final = "hot_spot_voxels_across"
 """Quantity name of the warning about a hot spot that the grid does not resolve."""
+
+NECK_MIN_VOXELS_ACROSS: Final = 6.0
+"""Smallest reported diameter of a neck, in largest voxel edges, that gives no warning.
+Provisional: the limit waits for a human decision (issue #2469). The source is the measurement in
+the comments of that issue, on synthetic models: of 5746 necks no reported radius was off by more
+than 20 % from 5 reported voxels on, and one of them between 4.5 and 5. The limit leaves a
+margin. A numerical tolerance, not a physical constant."""
+
+NECK_VOXELS_ACROSS_QUANTITY: Final = "neck_voxels_across"
+"""Quantity name of the warning about a neck with fewer than :data:`NECK_MIN_VOXELS_ACROSS`
+voxels across; its value is that number."""
+
+NECK_CONNECTION_NOT_SHOWN_QUANTITY: Final = "neck_connection_not_shown"
+"""Quantity name of the same warning when the grid cannot tell the neck from no connection either;
+its value is also the number of voxels across. A neck gives one of the two warnings, not both."""
+
+NECK_WARNING_QUANTITIES: Final = (NECK_CONNECTION_NOT_SHOWN_QUANTITY, NECK_VOXELS_ACROSS_QUANTITY)
+"""The names of the warnings about necks, in the order in which an analysis lists them."""
 
 HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY: Final = "hot_spot_unresolved_prominence"
 """Quantity name of the warning about a zone that holds a maximum just below the threshold
@@ -608,6 +640,7 @@ class ZoneConnection:
             field of a bare grid, which has no such bound.
         neck_radius_uncertainty_above_m: How much larger than ``neck_radius_m`` the true radius
             can be at most (same section); ``None`` on the field of a bare grid.
+        warnings: Warnings (rule 11).
     """
 
     zone_a: int
@@ -615,6 +648,7 @@ class ZoneConnection:
     neck_radius_m: float
     neck_radius_uncertainty_m: float | None = None
     neck_radius_uncertainty_above_m: float | None = None
+    warnings: tuple[RuleWarning, ...] = ()
 
     @property
     def connection_shown(self) -> bool | None:
@@ -633,6 +667,7 @@ class ZoneConnection:
             "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
             "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
             "connection_shown": self.connection_shown,
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
@@ -648,9 +683,10 @@ class HotSpotAnalysis:
         connections: Necks between touching zones, sorted by ``(zone_a, zone_b)``.
         min_prominence_m: Prominence threshold the hot spots were selected with.
         regional_maxima: Number of regional maxima of the field before the selection.
-        warnings: All warnings of the hot spots, then the warning that the thinnest wall
-            of the casting has too few voxels across, if it does (rule 11; module
-            docstring, "Warnings").
+        warnings: All warnings of the hot spots, then at most two that collect those of the
+            necks (:attr:`ZoneConnection.warnings`), then the warning that the thinnest wall of
+            the casting has too few voxels across, if it does (rule 11; module docstring,
+            "Warnings").
     """
 
     field: DistanceField
@@ -1060,6 +1096,93 @@ def _diameters_across_ridge_m(
 def _too_few_voxels_texts(count: float) -> tuple[str, str]:
     """A voxel count below :data:`MIN_VOXELS_ACROSS_WALL` and that minimum, for a message."""
     return outside_limit_texts(count, MIN_VOXELS_ACROSS_WALL, side="below", value_spec=".2f")
+
+
+def _neck_warnings(field: DistanceField, neck: ZoneConnection) -> tuple[RuleWarning, ...]:
+    """Warning that a neck has too few voxels across (module docstring, "Warnings"), or none."""
+    across = 2.0 * neck.neck_radius_m / field.grid.max_spacing_m
+    # Exactly the minimum is enough, also when the field puts it a rounding error below.
+    if across * (1.0 + field.rounding_rtol(neck.neck_radius_m)) >= NECK_MIN_VOXELS_ACROSS:
+        return ()
+    text = (
+        f"the neck between zones {neck.zone_a} and {neck.zone_b} is only "
+        f"{_neck_size_text(field, neck, across)}: its radius can be inaccurate"
+    )
+    valid_range = voxels_across_wall_range(NECK_MIN_VOXELS_ACROSS)
+    if neck.connection_shown is False:
+        return (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=NECK_CONNECTION_NOT_SHOWN_QUANTITY,
+                value=across,
+                valid_range=valid_range,
+                message=(
+                    f"{text}; the grid cannot tell whether the zones are connected here; give a "
+                    "finer voxel spacing"
+                ),
+            ),
+        )
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=NECK_VOXELS_ACROSS_QUANTITY,
+            value=across,
+            valid_range=valid_range,
+            message=f"{text}; give a finer voxel spacing",
+        ),
+    )
+
+
+def _neck_size_text(field: DistanceField, neck: ZoneConnection, across: float) -> str:
+    across_text, min_text = outside_limit_texts(
+        across, NECK_MIN_VOXELS_ACROSS, side="below", value_spec=".2f"
+    )
+    return (
+        f"{across_text} voxels across (radius {neck.neck_radius_m:.6g} m, voxel "
+        f"{field.grid.max_spacing_m:.6g} m; fewer than {min_text})"
+    )
+
+
+def necks_with_warning(
+    connections: Iterable[ZoneConnection], quantity: str
+) -> tuple[ZoneConnection, ...]:
+    """The necks with a warning of the name ``quantity``, the thinnest first; those of the same
+    radius keep their order."""
+    found = [neck for neck in connections if any(w.quantity == quantity for w in neck.warnings)]
+    return tuple(sorted(found, key=lambda neck: neck.neck_radius_m))
+
+
+def _collected_neck_warnings(
+    field: DistanceField, connections: Sequence[ZoneConnection]
+) -> list[RuleWarning]:
+    """One warning for all necks of each quantity (module docstring, "Warnings"). A neck that is
+    the only one of its quantity gives its own warning."""
+    collected: list[RuleWarning] = []
+    for quantity in NECK_WARNING_QUANTITIES:
+        necks = necks_with_warning(connections, quantity)
+        if not necks:
+            continue
+        thinnest = necks[0]
+        (warning,) = thinnest.warnings
+        if len(necks) > 1:
+            assert warning.value is not None
+            # The necks of the first warning are below the limit too.
+            subject = f"{len(necks)} {'other ' if collected else ''}necks"
+            if quantity == NECK_CONNECTION_NOT_SHOWN_QUANTITY:
+                claim = (
+                    f"{subject} are so thin that the grid cannot tell whether the zones are "
+                    "connected there"
+                )
+            else:
+                claim = f"{subject} have too few voxels across"
+            message = (
+                f"{claim}; the thinnest of them, between zones {thinnest.zone_a} and "
+                f"{thinnest.zone_b}, is only {_neck_size_text(field, thinnest, warning.value)}: "
+                "their radii can be inaccurate; give a finer voxel spacing"
+            )
+            warning = warning.model_copy(update={"message": message})
+        collected.append(warning)
+    return collected
 
 
 def _prominence_texts_mm(
@@ -1515,15 +1638,15 @@ def find_hot_spots(
     connections = []
     for (a, b, radius), widest in zip(necks, _widest_ways_m(necks, zone_count), strict=True):
         below_m, above_m = _neck_uncertainties_m(field, radius, widest)
-        connections.append(
-            ZoneConnection(
-                zone_a=a + 1,
-                zone_b=b + 1,
-                neck_radius_m=radius,
-                neck_radius_uncertainty_m=below_m,
-                neck_radius_uncertainty_above_m=above_m,
-            )
+        neck = ZoneConnection(
+            zone_a=a + 1,
+            zone_b=b + 1,
+            neck_radius_m=radius,
+            neck_radius_uncertainty_m=below_m,
+            neck_radius_uncertainty_above_m=above_m,
         )
+        neck = replace(neck, warnings=_neck_warnings(field, neck))
+        connections.append(neck)
     return HotSpotAnalysis(
         field=field,
         zones=zones,
@@ -1531,7 +1654,11 @@ def find_hot_spots(
         connections=tuple(connections),
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
-        warnings=(*all_warnings, *wall_warnings),
+        warnings=(
+            *all_warnings,
+            *_collected_neck_warnings(field, connections),
+            *wall_warnings,
+        ),
     )
 
 

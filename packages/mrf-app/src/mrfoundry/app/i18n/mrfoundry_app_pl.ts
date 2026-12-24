@@ -372,6 +372,26 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
+        <source>{count} necks, the thinnest between zones {a} and {b}</source>
+        <translation>Przewężenia: {count}, najcieńsze między strefami {a} i {b}</translation>
+    </message>
+    <message>
+        <source>{count} necks at {grid}, the thinnest between zones {a} and {b}</source>
+        <translation>Przewężenia przy {grid}: {count}, najcieńsze między strefami {a} i {b}</translation>
+    </message>
+    <message>
+        <source>Number of warnings of the neck; the list below collects them</source>
+        <translation>Liczba ostrzeżeń dotyczących przewężenia; lista poniżej podaje je zbiorczo</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b}</source>
+        <translation>Przewężenie między strefami {a} i {b}</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b} at {grid}</source>
+        <translation>Przewężenie między strefami {a} i {b} przy {grid}</translation>
+    </message>
+    <message>
         <source>Zone {zone}</source>
         <translation>Strefa {zone}</translation>
     </message>
@@ -829,6 +849,14 @@
     <message>
         <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
         <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} woksela (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A neck is only {count} voxels across (at least {minimum} are needed); its radius can be inaccurate. Give a finer voxel spacing.</source>
+        <translation>Przewężenie ma szerokość tylko {count} woksela (potrzeba co najmniej {minimum}); jego promień może być niedokładny. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A neck is only {count} voxels across (at least {minimum} are needed); its radius can be inaccurate, and the grid cannot tell whether the two zones are connected there. Give a finer voxel spacing.</source>
+        <translation>Przewężenie ma szerokość tylko {count} woksela (potrzeba co najmniej {minimum}); jego promień może być niedokładny, a z siatki nie wynika, czy obie strefy są tam połączone. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>

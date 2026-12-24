@@ -17,6 +17,7 @@ from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.app import cli
 from mrfoundry.app.cli_hot_spots import (
+    _convergence_messages,
     _neck_comparison_line,
     _print_convergence,
     _print_convergence_cost,
@@ -103,8 +104,8 @@ def _project(
 
 # Half a voxel diagonal is 3.464 mm at 4 mm, more than the radius of 3 mm.
 NECK_UNCERTAINTY = (
-    "(the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; "
-    "the grid cannot tell whether the zones are connected here)"
+    "(the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid), "
+    "only 1.50 voxels across, the grid cannot tell whether the zones are connected here"
 )
 
 
@@ -133,7 +134,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "necks: 1",
         f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
         "k = r / M is a number for comparison only, not a classification",
-        "warnings: 1",
+        "warnings: 2",
     ]
     # safe for the Windows console code pages; the folder of the project can have any name
     assert out.replace(str(dumbbell), "").isascii()
@@ -193,10 +194,12 @@ def test_thin_wall_found_by_both_steps_is_printed_once(
     assert "only about 2.00 voxels across the thinnest wall" in stored
     assert cli.main(["hot-spots", str(dumbbell)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    (line,) = _warning_lines(captured.err)
+    neck, line = _warning_lines(captured.err)
+    assert "the neck between zones 1 and 2 is only 1.50 voxels across" in neck
+    assert "the grid cannot tell whether the zones are connected here" in neck
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
     assert "so the hot spots, feeding zones and necks in it" in line
-    assert _warning_total(captured.out) == 1
+    assert _warning_total(captured.out) == 2
 
 
 def _wall_warnings_of_the_bar(
@@ -286,14 +289,55 @@ def test_warnings_are_those_of_the_chosen_analysis(
 def test_the_total_counts_the_warnings_of_the_checks_too(
     dumbbell: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The check at h repeats the warning of the hot spot step; it is printed once."""
+    """The check at h repeats the warnings of the hot spot step; each is printed once."""
     code = cli.main(["hot-spots", str(dumbbell), "--convergence", "--riser-zone", "1"])
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK
     lines = _warning_lines(captured.err)
-    assert len(lines) == len(set(lines)) == 2
+    # The neck and the wall at h, the neck at h/2, and the route.
+    assert len(lines) == len(set(lines)) == 4
+    assert [line.startswith("warning: grid at h/2: ") for line in lines] == [
+        False,
+        False,
+        True,
+        False,
+    ]
+    assert "the neck between zones 1 and 2 is only 4.00 voxels across" in lines[2]
     assert "Heuvers criterion" in lines[-1]
-    assert _warning_total(captured.out) == 2
+    assert _warning_total(captured.out) == 4
+
+
+def test_a_new_warning_about_the_grid_at_h_names_it_too(dumbbell: Path) -> None:
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+
+    loaded = load_project(dumbbell)
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    result = hot_spot_convergence(mesh, 0.004)
+    (at_h, wall, at_h_half) = _convergence_messages(result, ())
+    assert at_h.startswith("grid at h: the neck between zones 1 and 2 ")
+    assert wall.startswith("grid at h: only about 2.00 voxels ")
+    assert at_h_half.startswith("grid at h/2: the neck between zones 1 and 2 ")
+
+
+def test_every_warning_about_the_grid_at_h_half_is_printed_with_it(dumbbell: Path) -> None:
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+
+    loaded = load_project(dumbbell)
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    result = hot_spot_convergence(mesh, 0.004)
+    (neck, _wall) = result.coarse.warnings
+    # The hot spot step repeats a text of the grid at h; the grid at h/2 has one of its own.
+    fine = dataclasses.replace(result.fine, warnings=(neck.model_copy(),))
+    of_grid = neck.model_copy(update={"message": "a gap is closed"})
+    study_fine = dataclasses.replace(result.study.fine, warnings=(of_grid,))
+    study = dataclasses.replace(result.study, fine=study_fine)
+    comparison = dataclasses.replace(result.comparison, fine=fine, warnings=())
+    result = dataclasses.replace(result, study=study, comparison=comparison)
+    printed = [w.message for w in result.coarse.warnings]
+    assert _convergence_messages(result, printed) == [
+        "grid at h/2: a gap is closed",
+        f"grid at h/2: {neck.message}",
+    ]
 
 
 def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:

@@ -197,6 +197,7 @@ def test_provenance_is_json_with_the_methods_and_versions() -> None:
             "neck_radius_uncertainty_m": neck.neck_radius_uncertainty_m,
             "neck_radius_uncertainty_above_m": neck.neck_radius_uncertainty_above_m,
             "connection_shown": True,
+            "warnings": [],
         }
     ]
     assert record["warnings"] == []
