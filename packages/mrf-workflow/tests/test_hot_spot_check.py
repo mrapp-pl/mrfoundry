@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import position_reach_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.mesh import (
@@ -166,6 +166,8 @@ def test_metal_that_freezes_last_in_the_middle_agrees() -> None:
     assert pair.tested
     assert replace(pair, covered_share=0.5).tested
     assert not replace(pair, covered_share=0.51).tested
+    assert not replace(pair, extended=True).tested
+    assert not replace(pair, limited_by_grid=True).tested
     assert pair.circumstances == ()
     assert only.verdict is Verdict.AGREES
     assert found.warnings == ()
@@ -255,6 +257,20 @@ def test_grids_with_other_cells() -> None:
     given = liquid(domain, ([(7, 7, 7)], 50.0, 51.0))
     (only,) = check_hot_spots(hot_spots(fine, 0.005), run_of(domain, given), [given]).checks
     assert only.pairs[0].distance_m == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(("shift", "limited"), [(1, False), (2, True)])
+def test_the_reach_of_the_cells_is_that_of_both_grids(shift: int, limited: bool) -> None:
+    # Hot spots on 2.5 mm and the run on 10 mm: half of both diagonals is 10.8 mm, and half the
+    # radius 22.5 mm. So 10 mm is clearly a pair and 20 mm is not. With twice the coarse grid the
+    # reach would be 17.3 mm, and 10 mm would not be clear.
+    ids = cube()
+    fine = np.repeat(np.repeat(np.repeat(ids, 4, 0), 4, 1), 4, 2)
+    domain = domain_of(ids)
+    given = liquid(domain, ([(7 + shift, 7, 7)], 50.0, 51.0))
+    (only,) = check_hot_spots(hot_spots(fine, 0.0025), run_of(domain, given), [given]).checks
+    assert only.pairs[0].tolerance_m == pytest.approx(only.pairs[0].inscribed_radius_m / 2.0)
+    assert only.pairs[0].limited_by_grid is limited
 
 
 def test_a_mirrored_casting_gives_the_same_result() -> None:
@@ -351,6 +367,26 @@ def test_the_pairs_are_as_many_as_possible_and_then_the_nearest() -> None:
         assert all(distance[i, j] <= tolerance[i] for i, j in found)
 
 
+def test_a_region_that_melted_is_a_partner_only_where_no_other_one_is_left() -> None:
+    random = np.random.default_rng(6)
+    for _ in range(300):
+        rows, columns = random.integers(1, 5, size=2)
+        distance = random.integers(0, 9, size=(rows, columns)).astype(float)
+        tolerance = random.integers(0, 9, size=rows).astype(float)
+        melted = random.random(columns) < 0.5
+        best = (0, 0, 0.0)
+        for count in range(1, min(rows, columns) + 1):
+            for chosen in itertools.combinations(range(rows), count):
+                for partners in itertools.permutations(range(columns), count):
+                    cells = list(zip(chosen, partners, strict=True))
+                    if all(distance[i, j] <= tolerance[i] for i, j in cells):
+                        again = sum(int(melted[j]) for j in partners)
+                        best = max(best, (count, -again, -sum(distance[c] for c in cells)))
+        found = module._match(distance, tolerance, melted)
+        again = sum(int(melted[j]) for _, j in found)
+        assert (len(found), -again, -sum(distance[cell] for cell in found)) == best
+
+
 # --- order ----------------------------------------------------------------------------------
 
 
@@ -369,6 +405,7 @@ def two_cubes(second: int) -> NDArray[np.uint8]:
         (5, (20.0, 21.0), (50.0, 51.0), ((1, 2),), 0, 0),
         (5, (20.0, 21.0), (20.5, 21.5), (), 0, 1),  # may be the same time
         (9, (20.0, 21.0), (50.0, 51.0), (), 0, 1),  # the same size
+        (7, (20.0, 21.0), (50.0, 51.0), (), 0, 1),  # 10 mm apart, less than a diagonal
     ],
 )
 def test_larger_hot_spots_should_freeze_later(
@@ -727,7 +764,61 @@ def test_a_left_over_region_that_melted_again_says_so() -> None:
     time_s[11, 11, 7] = 90.0
     later = replace(run, solidification_time_s=time_s, remelted_cells=1)
     (only,) = check_hot_spots(hot_spots(cube()), later, [given]).checks
-    assert only.unmatched_regions[0].circumstances == (Circumstance.MELTED_AGAIN,)
+    both = (Circumstance.MELTED_AGAIN, Circumstance.ALL_MELTED_AGAIN)
+    assert only.unmatched_regions[0].circumstances == both
+
+
+def remelted(
+    ids: NDArray[np.uint8], late: dict[Cell, float], *last: Last | None
+) -> HotSpotCheckResult:
+    """The comparison when the cells of ``late`` were solid for good only at those times."""
+    domain = domain_of(ids)
+    given = liquid(domain, *last)
+    run = run_of(domain, given)
+    time_s = run.solidification_time_s.copy()
+    for cell, at_s in late.items():
+        time_s[cell] = at_s
+    later = replace(run, solidification_time_s=time_s, remelted_cells=len(late))
+    return check_hot_spots(hot_spots(ids), later, [given])
+
+
+def test_an_edge_that_froze_first_and_melted_again_is_no_disagreement() -> None:
+    # The edge was solid at 20 s, melted and was part of the metal that froze last in the middle.
+    early: Last = ([(11, 11, 7)], 20.0, 21.0)
+    final: Last = ([(7, 7, 7)], 89.5, 90.5)
+    found = remelted(cube(), {(11, 11, 7): 60.0}, early, final)
+    (only,) = found.checks
+    assert [pair.region for pair in only.pairs] == [1]
+    assert Circumstance.ALL_MELTED_AGAIN in only.unmatched_regions[0].circumstances
+    assert only.verdict is Verdict.UNDECIDED
+    assert quantities(found) == ["hot_spot_check_regions_melted_again"]
+    # A second cell of the region that stayed solid did freeze last at the edge.
+    early = ([(11, 11, 7), (11, 11, 8)], 20.0, 21.0)
+    (part,) = remelted(cube(), {(11, 11, 7): 60.0}, early, final).checks
+    assert part.unmatched_regions[0].circumstances == (Circumstance.MELTED_AGAIN,)
+    assert part.verdict is Verdict.DISAGREES
+
+
+def test_the_region_that_froze_for_good_is_the_partner_and_gives_the_order() -> None:
+    # The middle of the large cube is solid at 20 s, melts and is solid for good at 79 s, after
+    # the small cube.
+    small: Last = ([(32, 5, 5)], 49.5, 50.5)
+    early: Last = ([(7, 7, 7)], 20.0, 21.0)
+    late = {(7, 7, 7): 79.0}
+    (only,) = remelted(two_cubes(5), late, early, small, ([(7, 7, 7)], 78.5, 79.5)).checks
+    assert [pair.region for pair in only.pairs] == [2, 1]
+    assert (only.order_conflicts, only.order_agreements) == ((), 1)
+    # Even when the final region is farther away.
+    (off,) = remelted(two_cubes(5), late, early, small, ([(8, 7, 7)], 78.5, 79.5)).checks
+    assert [pair.region for pair in off.pairs] == [2, 1]
+    # Without it the early region is the only partner, but it shows nothing.
+    found = remelted(two_cubes(5), late, early, small)
+    (alone,) = found.checks
+    assert [pair.region for pair in alone.pairs] == [0, 1]
+    assert not alone.pairs[0].tested
+    assert (alone.order_conflicts, alone.order_undecided) == ((), 1)
+    assert alone.verdict is Verdict.UNDECIDED
+    assert "hot_spot_check_regions_melted_again" in quantities(found)
 
 
 # --- connectivity ---------------------------------------------------------------------------
@@ -765,6 +856,45 @@ def test_one_last_cell_more_is_no_difference_between_the_connectivities() -> Non
     corners = liquid(domain, ([(7, 7, 7), (8, 8, 7)], 50.0, 51.0), connectivity=26)
     found = check_hot_spots(hot_spots(cube()), run_of(domain, faces, corners), [faces, corners])
     assert found.connectivity_matters is False
+
+
+@pytest.mark.parametrize(
+    ("faces", "corners"),
+    [
+        # Verdict, pairs and conflicts are the same each time; the rest is not.
+        ([([(11, 11, 7)], 50.0, 51.0)], [([(11, 11, 7)], 50.0, 51.0), ([(3, 3, 7)], 40.0, 41.0)]),
+        ([([(8, 7, 7)], 50.0, 51.0)], [([(9, 7, 7)], 50.0, 51.0)]),  # 10 and 20 mm: half is 12.5
+    ],
+)
+def test_another_finding_with_the_same_verdict_is_a_difference(
+    faces: list[Last], corners: list[Last]
+) -> None:
+    domain = domain_of(cube())
+    six, more = liquid(domain, *faces), liquid(domain, *corners, connectivity=26)
+    found = check_hot_spots(hot_spots(cube()), run_of(domain, six, more), [six, more])
+    assert found.checks[0].verdict is found.checks[1].verdict
+    assert found.connectivity_matters is True
+
+
+# --- provenance -----------------------------------------------------------------------------
+
+
+def test_the_provenance_tells_the_inputs_apart() -> None:
+    domain = domain_of(cube())
+    given = liquid(domain, ([(7, 7, 7)], 50.0, 51.0))
+    run = replace(run_of(domain, given), provenance={"sand": "one"})
+    record = check_hot_spots(hot_spots(cube()), run, [given]).provenance
+    grid = hot_spots(cube()).field.grid
+    assert record["hot_spot_grid_mask_sha256"] == grid.mask_sha256
+    assert record["run_material_ids_sha256"] == domain.material_ids_sha256
+    assert record["hot_spot_grid_origin_m"] == record["run_origin_m"] == list(ORIGIN_M)
+    assert record["hot_spot_grid_spacing_m"] == record["run_spacing_m"] == [CELL_M] * 3
+    assert record["distance_reference"] == distance_field_m(grid).reference.value
+    assert record["run"] == {"sand": "one"}
+    exact = hot_spots(cube())
+    field = replace(exact.field, reference=DistanceReference.SURFACE)
+    other = check_hot_spots(replace(exact, field=field), run, [given]).provenance
+    assert other["distance_reference"] == DistanceReference.SURFACE.value
 
 
 # --- refused --------------------------------------------------------------------------------

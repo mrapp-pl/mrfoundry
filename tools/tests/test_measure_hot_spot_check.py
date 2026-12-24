@@ -33,17 +33,18 @@ def test_a_cube_in_even_sand_freezes_last_in_its_middle(tool: ModuleType) -> Non
 
 
 @pytest.mark.parametrize(
-    ("shape", "reason", "spots"),
+    ("shape", "sand", "reason", "spots"),
     [
-        ("cube, strong chill", Circumstance.CHILL, 1),
-        ("two cubes, 10 mm sand", Circumstance.THIN_SAND, 2),
+        ("cube, strong chill", "medium", Circumstance.CHILL, 1),
+        ("two cubes, 10 mm sand", "conductive", Circumstance.THIN_SAND, 2),
     ],
 )
 def test_cases_where_the_geometry_must_be_wrong(
-    tool: ModuleType, shape: str, reason: Circumstance, spots: int
+    tool: ModuleType, shape: str, sand: str, reason: Circumstance, spots: int
 ) -> None:
     # A chill pushes the last metal away from it, hot sand draws it to itself.
-    check = tool.measure(shape, "conductive", 5.0).checks[0]
+    check = tool.measure(shape, sand, 5.0).checks[0]
+    assert check.verdict is Verdict.DISAGREES
     assert check.pairs == ()
     assert len(check.unmatched_hot_spots) == len(check.unmatched_regions) == spots
     assert all(reason in left.circumstances for left in check.unmatched_hot_spots)
@@ -53,7 +54,6 @@ def test_cases_where_the_geometry_must_be_wrong(
     else:
         assert 0.025 < x_m[0] < 0.05  # the sand is at 50 to 60 mm, the middles at 25 and 85 mm
         assert 0.06 < x_m[1] < 0.085
-        assert check.verdict is Verdict.DISAGREES
 
 
 def test_a_mirrored_chill_gives_a_mirrored_result(tool: ModuleType) -> None:
@@ -126,3 +126,25 @@ def test_the_exact_field_gives_the_same_place_and_the_true_distance(tool: Module
     assert bare.distance_m == pytest.approx(exact.distance_m)
     assert not tool.along_the_grid(tool.SHAPES["bar, tilted"])
     assert not tool.along_the_grid(tool.SHAPES["square block, round bore"])
+
+
+def test_the_way_to_the_last_metal_points_away_from_the_chill(tool: ModuleType) -> None:
+    even, _ = tool.simulate("cube", "conductive", 5.0)
+    share, way_m = tool.last_metal(even)
+    assert share == pytest.approx(1.0)
+    assert way_m == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
+    low, high = (
+        tool.last_metal(tool.simulate(shape, "conductive", 5.0)[0])
+        for shape in ("cube, strong chill", "cube, strong chill, mirrored")
+    )
+    assert low[0] == pytest.approx(high[0])
+    assert 0.8 < low[0] < 0.98
+    assert low[1][0] == pytest.approx(-high[1][0])
+    assert low[1][0] > 0.01
+    assert low[1][1:] == pytest.approx((0.0, 0.0), abs=1e-9)
+
+
+@pytest.mark.parametrize("cell_mm", ["7", "0", "-5", "20"])
+def test_cells_that_change_the_shapes_are_refused(tool: ModuleType, cell_mm: str) -> None:
+    with pytest.raises(SystemExit):
+        tool.main(["--cell-mm", cell_mm])

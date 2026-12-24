@@ -103,9 +103,13 @@ Another distance alone is no difference.
 Metal that melted again
 -----------------------
 
-A region that froze and later melted again, in part or as a whole, is compared like every other
-one, with the times at which it first was solid. The metal has a later region too, so at least one
-of the two can be left over (:attr:`Circumstance.MELTED_AGAIN`).
+Metal that froze and melted again has a later region too, so at least one of the two can be left
+over (:attr:`Circumstance.MELTED_AGAIN`). When only some of the last cells of a region melted again,
+the others were solid for good and the region is compared like every other one.
+
+When all of them did (:attr:`Circumstance.ALL_MELTED_AGAIN`), the metal froze for good later. Such a
+region gets a partner only where no other one is left. Its pair is not tested and gives no order,
+and left over it is no disagreement.
 """
 
 from __future__ import annotations
@@ -174,6 +178,7 @@ ORDER_QUANTITY: Final = "hot_spot_order_conflicts"
 CONNECTIVITY_QUANTITY: Final = "hot_spot_check_connectivity"
 UNTESTED_QUANTITY: Final = "hot_spot_check_untested_pairs"
 NOT_SOLID_QUANTITY: Final = "hot_spot_check_regions_not_solid"
+MELTED_AGAIN_QUANTITY: Final = "hot_spot_check_regions_melted_again"
 
 
 class Verdict(StrEnum):
@@ -187,8 +192,8 @@ class Verdict(StrEnum):
     the run could show one; or two pairs are in the wrong order."""
     UNDECIDED = "undecided"
     """Anything else: a pair that is not tested, a miss that a finer grid could turn into a pair,
-    two regions at one hot spot or two hot spots at one region, metal that was not solid at the
-    end, or regions labeled too seldom."""
+    two regions at one hot spot or two hot spots at one region, a region that melted again as a
+    whole, metal that was not solid at the end, or regions labeled too seldom."""
 
 
 class Circumstance(StrEnum):
@@ -219,6 +224,8 @@ class Circumstance(StrEnum):
     region of its own that was not seen."""
     MELTED_AGAIN = "melted_again"
     """Last cells of the region melted again later."""
+    ALL_MELTED_AGAIN = "all_melted_again"
+    """All of them did, so the metal froze for good later than the region says."""
     PARTNER_TAKEN = "partner_taken"
     """A candidate within the tolerance is paired with another hot spot or region."""
     NOT_SOLID_AT_END = "not_solid_at_end"
@@ -266,7 +273,8 @@ class HotSpotPair:
         limited_by_grid: whether these two are a pair only because of the size of the cells: the
             tolerance is that of the grids, or the distance is below it by less than that.
         covered_share: share of the feeding zone within the tolerance, from 0 to 1.
-        circumstances: what touches the zone.
+        circumstances: what touches the zone, and :attr:`Circumstance.ALL_MELTED_AGAIN` for the
+            region.
     """
 
     zone: int
@@ -284,8 +292,14 @@ class HotSpotPair:
 
     @property
     def tested(self) -> bool:
-        """Whether metal could well have frozen last at a place that is no pair, on any grid."""
-        return not (self.extended or self.limited_by_grid or self.covered_share > MAX_COVERED_SHARE)
+        """Whether metal could well have frozen last at a place that is no pair, on any grid, and
+        the metal of the region was solid for good."""
+        return not (
+            self.extended
+            or self.limited_by_grid
+            or self.covered_share > MAX_COVERED_SHARE
+            or Circumstance.ALL_MELTED_AGAIN in self.circumstances
+        )
 
 
 @dataclass(frozen=True)
@@ -532,6 +546,7 @@ def check_hot_spots(
             "compact_reach_diagonals": COMPACT_REACH_DIAGONALS,
             "max_covered_share": MAX_COVERED_SHARE,
             "same_grid_rtol": SAME_GRID_RTOL,
+            "opposite_edges": list(OPPOSITE_EDGES),
             "tolerance_scales": list(TOLERANCE_SCALES),
             "connectivity": [given.connectivity for given in regions],
             "every_steps": [given.every_steps for given in regions],
@@ -539,8 +554,14 @@ def check_hot_spots(
             "hot_spot_method": HOT_SPOT_METHOD,
             "hot_spot_method_version": HOT_SPOT_METHOD_VERSION,
             "min_prominence_m": analysis.min_prominence_m,
+            "distance_reference": analysis.field.reference.value,
             "hot_spot_grid_mask_sha256": grid.mask_sha256,
+            "hot_spot_grid_origin_m": list(grid.origin_m),
+            "hot_spot_grid_spacing_m": list(grid.spacing_m),
             "run_material_ids_sha256": run.domain.material_ids_sha256,
+            "run_origin_m": list(run.domain.origin_m),
+            "run_spacing_m": list(run.domain.spacing_m),
+            "run": dict(run.provenance),
         },
     )
 
@@ -870,17 +891,23 @@ def _distances_m(case: _Case, solid: list[LiquidRegion]) -> tuple[_Floats, _Floa
     return np.array(nearest), np.array(farthest)
 
 
-def _match(distance_m: _Floats, tolerance_m: _Floats) -> list[tuple[int, int]]:
-    """Pairs within the tolerance: as many as possible, then the smallest sum of distances."""
+def _match(
+    distance_m: _Floats, tolerance_m: _Floats, melted: _Bools | None = None
+) -> list[tuple[int, int]]:
+    """Pairs within the tolerance: as many as possible, then as few as possible with a region
+    (column) that ``melted`` again as a whole, then the smallest sum of distances."""
     allowed = distance_m <= tolerance_m[:, None]
     if not allowed.any():
         return []
     from scipy.optimize import linear_sum_assignment  # heavy: keep it off the import path
 
-    # One more pair always lowers the cost, because a pair that is not allowed costs more than
-    # all allowed distances together. The added 1 m only keeps that true when these are all 0.
-    refused = math.fsum(distance_m[allowed].tolist()) + 1.0
-    rows, columns = linear_sum_assignment(np.where(allowed, distance_m, refused))
+    # A region that melted costs more than all allowed distances together. The added 1 m only keeps
+    # that true when these are all 0. One more pair always lowers the cost, because a pair that is
+    # not allowed costs more than all others together, even if all their regions melted.
+    more_m = math.fsum(distance_m[allowed].tolist()) + 1.0
+    refused = (min(distance_m.shape) + 1) * more_m
+    cost = distance_m if melted is None else distance_m + more_m * melted
+    rows, columns = linear_sum_assignment(np.where(allowed, cost, refused))
     return [(int(i), int(j)) for i, j in zip(rows, columns, strict=True) if allowed[i, j]]
 
 
@@ -889,7 +916,8 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
     open_count = sum(region.end is None for region in given.regions)
     distance_m, farthest_m = _distances_m(case, solid)
     spots = case.analysis.hot_spots
-    found = _match(distance_m, case.tolerance_m)
+    melted = np.array([_all_melted_again(case, region) for region in solid], dtype=np.bool_)
+    found = _match(distance_m, case.tolerance_m, melted)
     pairs = tuple(
         _pair(case, i, solid[j], float(distance_m[i, j]), float(farthest_m[i, j])) for i, j in found
     )
@@ -920,7 +948,7 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
         sensitivity=tuple(
             Sensitivity(scale, count, len(spots) - count, len(solid) - count)
             for scale in TOLERANCE_SCALES
-            for count in [len(_match(distance_m, scale * case.tolerance_m))]
+            for count in [len(_match(distance_m, scale * case.tolerance_m, melted))]
         ),
         regions_not_solid=open_count,
         verdict=_verdict(pairs, unmatched_spots, unmatched_regions, bool(conflicts), open_count),
@@ -935,10 +963,11 @@ def _verdict(
     open_count: int,
 ) -> Verdict:
     near = {Circumstance.RESOLUTION, Circumstance.PARTNER_TAKEN}
+    undecided = near | {Circumstance.ALL_MELTED_AGAIN}
     unseen = near | {Circumstance.NOT_SOLID_AT_END, Circumstance.NOT_SEPARATED}
     if (
         conflicts
-        or any(near.isdisjoint(left.circumstances) for left in unmatched_regions)
+        or any(undecided.isdisjoint(left.circumstances) for left in unmatched_regions)
         or any(unseen.isdisjoint(left.circumstances) for left in unmatched_spots)
     ):
         return Verdict.DISAGREES
@@ -979,8 +1008,18 @@ def _pair(
         limited_by_grid=RADIUS_SHARE * spot.inscribed_radius_m <= case.grid_limit_m
         or distance_m > tolerance_m - case.grid_limit_m,
         covered_share=float(case.covered_share[index]),
-        circumstances=tuple(_around(case, spot.zone)),
+        circumstances=(
+            *_around(case, spot.zone),
+            *([Circumstance.ALL_MELTED_AGAIN] if _all_melted_again(case, region) else []),
+        ),
     )
+
+
+def _all_melted_again(case: _Case, region: LiquidRegion) -> bool:
+    """Whether no last cell of the region was solid for good when the region was."""
+    last = region.last_to_freeze
+    assert last is not None
+    return bool(np.all(_melted_again(case.solid_s[last.cells], last.solid_by_s + case.slack_s)))
 
 
 def _zone_of(case: _Case, region: LiquidRegion) -> int | None:
@@ -1000,7 +1039,8 @@ def _order(
         large, small = (
             (one, other) if one.inscribed_radius_m >= other.inscribed_radius_m else (other, one)
         )
-        if large.inscribed_radius_m - small.inscribed_radius_m <= same_radius_m:
+        melted = any(Circumstance.ALL_MELTED_AGAIN in pair.circumstances for pair in (one, other))
+        if melted or large.inscribed_radius_m - small.inscribed_radius_m <= same_radius_m:
             undecided += 1
         elif large.seen_s >= small.solid_by_s:
             agreements += 1
@@ -1096,6 +1136,8 @@ def _unmatched_region(
         circumstances.append(Circumstance.EXTENDED)
     if np.any(_melted_again(case.solid_s[last.cells], last.solid_by_s + case.slack_s)):
         circumstances.append(Circumstance.MELTED_AGAIN)
+    if _all_melted_again(case, region):
+        circumstances.append(Circumstance.ALL_MELTED_AGAIN)
     if np.any(distance_m <= case.tolerance_m):
         circumstances.append(Circumstance.PARTNER_TAKEN)
     if metal_left:
@@ -1147,11 +1189,13 @@ def _warnings(checks: tuple[HotSpotCheck, ...], matters: bool | None) -> tuple[R
                 f"no metal froze last at hot spot {labels} {of}: the geometry and the simulation "
                 "disagree there",
             )
-        if check.unmatched_regions:
+        melted = Circumstance.ALL_MELTED_AGAIN
+        away = sum(melted not in left.circumstances for left in check.unmatched_regions)
+        if away:
             warn(
                 UNMATCHED_REGIONS_QUANTITY,
-                float(len(check.unmatched_regions)),
-                f"{len(check.unmatched_regions)} region(s) froze last away from every hot spot "
+                float(away),
+                f"{away} region(s) froze last away from every hot spot "
                 f"{of}: the geometry and the simulation disagree there",
             )
         if check.order_conflicts:
@@ -1167,8 +1211,17 @@ def _warnings(checks: tuple[HotSpotCheck, ...], matters: bool | None) -> tuple[R
                 UNTESTED_QUANTITY,
                 float(len(untested)),
                 f"the pair at hot spot {', '.join(untested)} {of} is no proof: the geometry gives "
-                "a plane or an axis there, most of the metal is within the tolerance, or the size "
-                "of the cells decides that it is a pair",
+                "a plane or an axis there, most of the metal is within the tolerance, the size of "
+                "the cells decides that it is a pair, or the metal melted again",
+            )
+        again = len(check.unmatched_regions) - away
+        again += sum(melted in pair.circumstances for pair in check.pairs)
+        if again:
+            warn(
+                MELTED_AGAIN_QUANTITY,
+                float(again),
+                f"{again} region(s) melted again as a whole {of}: their metal was solid for good "
+                "later, so they do not show where metal froze last",
             )
         if check.regions_not_solid:
             warn(

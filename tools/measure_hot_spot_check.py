@@ -267,6 +267,12 @@ def measure(shape: str, sand: str, cell_mm: float, exact: bool = False) -> HotSp
     return compare(*simulate(shape, sand, cell_mm), exact)
 
 
+def measure_row(shape: str, sand: str, cell_mm: float, exact: bool = False) -> str:
+    """One row of the table."""
+    run, regions = simulate(shape, sand, cell_mm)
+    return _row(shape, sand, compare(run, regions, exact), *last_metal(run, exact))
+
+
 def compare(
     run: SolidificationResult,
     regions: tuple[LiquidRegionsResult, LiquidRegionsResult],
@@ -276,6 +282,35 @@ def compare(
     casting = run.domain.voxel_grid(MaterialCategory.CASTING)
     field = exact_field(casting) if exact else distance_field_m(casting)
     return check_hot_spots(find_hot_spots(field), run, regions)
+
+
+def last_metal(
+    run: SolidificationResult, exact: bool = False
+) -> tuple[float, tuple[float, float, float]]:
+    """How much earlier and how far away the last metal freezes, seen from the largest hot spot.
+
+    Returns:
+        The solidification time at the hot spot as a share of that of the last metal, and the way
+        from the hot spot to the last metal in meters. Where several places freeze last, to the
+        nearest one.
+    """
+    casting = run.domain.voxel_grid(MaterialCategory.CASTING)
+    field = exact_field(casting) if exact else distance_field_m(casting)
+    spot = find_hot_spots(field).hot_spots[0]
+    diagonal_m = math.hypot(*casting.spacing_m)
+    centers_m = (np.indices(casting.shape).reshape(3, -1).T + 0.5) * casting.spacing_m
+    centers_m += casting.origin_m
+    values_m, times_s = field.values_m.ravel(), run.solidification_time_s.ravel()
+    # The cells that share the peak around the reported position: 8 in a cube of even width.
+    near = np.linalg.norm(centers_m - spot.position_m, axis=1) <= diagonal_m * (1.0 + 1e-6)
+    peak = near & (values_m >= spot.inscribed_radius_m * (1.0 - 1e-6))
+    middle_m = centers_m[peak].mean(axis=0)
+    last_s = float(np.nanmax(times_s))
+    last_m = centers_m[times_s >= last_s - run.time_step.time_step_s]
+    nearest_m = last_m[np.argmin(np.linalg.norm(last_m - middle_m, axis=1))]
+    place_m = last_m[np.linalg.norm(last_m - nearest_m, axis=1) <= diagonal_m * (1.0 + 1e-6)]
+    x_m, y_m, z_m = (place_m.mean(axis=0) - middle_m).tolist()
+    return float(times_s[peak].mean()) / last_s, (x_m, y_m, z_m)
 
 
 def along_the_grid(shape: Shape) -> bool:
@@ -316,7 +351,13 @@ def voxel_surface(grid: VoxelGrid) -> SurfaceMesh:
     )
 
 
-def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
+def _row(
+    shape: str,
+    sand: str,
+    found: HotSpotCheckResult,
+    time_share: float,
+    way_m: tuple[float, float, float],
+) -> str:
     check = found.checks[0]
     shares = [
         f"{pair.distance_m / pair.inscribed_radius_m:.2f}" + "*" * pair.limited_by_grid
@@ -346,6 +387,8 @@ def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
         " / ".join(map(str, order)) if sum(order) else "-",
         "yes" if found.connectivity_matters else "no",
         ", ".join(sorted(seen)) or "-",
+        f"{time_share:.3f}",
+        ", ".join(f"{round(1000.0 * along_m, 1) + 0.0:.1f}" for along_m in way_m),  # no "-0.0",
     ]
     return "| " + " | ".join(cells) + " |"
 
@@ -355,15 +398,16 @@ def table(cell_mm: float, sands: Sequence[str] = tuple(SANDS), exact: bool = Fal
     shapes = [name for name, shape in SHAPES.items() if along_the_grid(shape) or not exact]
     cases = [(shape, sand) for shape in shapes for sand in sands]
     with ProcessPoolExecutor(os.cpu_count()) as pool:
-        jobs = [pool.submit(measure, shape, sand, cell_mm, exact) for shape, sand in cases]
-        found = [job.result() for job in jobs]
+        jobs = [pool.submit(measure_row, shape, sand, cell_mm, exact) for shape, sand in cases]
+        rows = [job.result() for job in jobs]
     return [
         "| case | sand | verdict | hot spots with a region | distance / R of these "
         "| metal that would have been a pair | distance / R of the others "
         "| regions left | pairs at 0.5 / 1 / 2 x tolerance | order right / wrong / undecided "
-        "| 6 and 26 differ | circumstances |",
-        "|" + "---|" * 12,
-        *(_row(*case, result) for case, result in zip(cases, found, strict=True)),
+        "| 6 and 26 differ | circumstances | time at the largest hot spot / last time "
+        "| from there to the last metal in x, y, z, mm |",
+        "|" + "---|" * 14,
+        *rows,
         "",
         "`*`: the size of the cells decides that it is a pair.",
     ]
@@ -376,6 +420,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser.add_argument("--sand", choices=SANDS, nargs="+", default=list(SANDS))
     parser.add_argument("--exact", action="store_true", help="use the exact distance field")
     given = parser.parse_args(arguments)
+    if not (given.cell_mm > 0.0 and math.isclose((10.0 / given.cell_mm) % 1.0, 0.0)):
+        parser.error("--cell-mm must divide 10 mm, or the voxels change the size of the shapes")
     print("\n".join(table(given.cell_mm, given.sand, given.exact)))
 
 
