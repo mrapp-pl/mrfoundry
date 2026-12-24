@@ -12,15 +12,17 @@ from typing import Any
 import pytest
 
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
-from mrfoundry.assistant.read_tools import read_only_registry
+from mrfoundry.assistant.read_tools import OLD_MODULUS_METHOD_CODE, _warnings, read_only_registry
 from mrfoundry.assistant.tool_data import logged_warning
-from mrfoundry.assistant.tools import ToolContext, execute
+from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
-from mrfoundry.core.validity import ValidityRange
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.project import (
+    AnalysisRecord,
+    AnalysisWarning,
     LoadedProject,
     MoldOrientation,
     PartingPlane,
@@ -196,15 +198,63 @@ def test_modulus_and_hot_spots(dumbbell: ToolContext) -> None:
     assert data["analysis_number"] == 1
     assert data["spacing_m"] == analysis.spacing_m
     assert data["thinnest_wall_m"] == analysis.thinnest_wall_m
-    assert data["casting"]["modulus_m"] == analysis.modulus.modulus_m
-    assert data["casting"]["cooling_area_m2"] == analysis.modulus.cooling_area_m2
+    casting = dict(data["casting"])
+    assert casting.pop("method") == {"untrusted_text": analysis.modulus.method}
+    assert casting.pop("method_version") == {"untrusted_text": analysis.modulus.version}
+    assert casting == {key: getattr(analysis.modulus, key) for key in casting}
+    for key in ("thinnest_wall_source", "thinnest_wall_uncertainty_m"):
+        assert data[key] == getattr(analysis, key)
+    assert data["voxels_across_thinnest_wall"] == analysis.voxels_across_thinnest_wall
+    assert data["min_voxels_across_wall"] == analysis.min_voxels_across_wall
+    assert data["regional_maxima"] == expected.hot_spots.regional_maxima
     assert data["min_prominence_m"] == expected.min_prominence_m
     assert len(data["hot_spots"]) == 2
     for shown, zone in zip(data["hot_spots"], expected.zones, strict=True):
         assert {key: getattr(zone, key) for key in shown} == shown
-    wanted = {logged_warning(w) for w in (*analysis.warnings, *expected.warnings)}
-    assert wanted <= set(record.warnings)
-    assert len(record.warnings) == len(set(record.warnings))
+    assert record.warnings == _warnings(
+        analysis.warnings, dumbbell.imported.warnings, expected.warnings
+    )
+
+
+def _with_analyses(context: ToolContext, *analyses: AnalysisRecord) -> ToolContext:
+    project = context.loaded.project.model_copy(update={"analyses": list(analyses)})
+    return dataclasses.replace(context, loaded=dataclasses.replace(context.loaded, project=project))
+
+
+def test_last_analysis_with_a_field_is_the_default(dumbbell: ToolContext) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    without_field = analysis.model_copy(update={"results_file": None})
+    context = _with_analyses(dumbbell, analysis, analysis, without_field)
+    assert _output(_run(context, "feeding_zones"))["analysis_number"] == 2
+    assert _output(_run(context, "feeding_zones", analysis_number=1))["analysis_number"] == 1
+    for asked in (
+        _run(context, "feeding_zones", analysis_number=3),
+        _run(_with_analyses(dumbbell, without_field), "feeding_zones"),
+    ):
+        assert asked.error is not None
+
+
+def test_analysis_of_another_model_is_refused(dumbbell: ToolContext) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    other = analysis.input_model.model_copy(update={"sha256": "0" * 64})
+    stale = analysis.model_copy(update={"input_model": other})
+    record = _run(_with_analyses(dumbbell, stale), "modulus_and_hot_spots")
+    assert record.error is not None
+    assert "another casting model" in record.error.message
+
+
+def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    assert analysis.modulus is not None
+    old = analysis.model_copy(
+        update={"modulus": analysis.modulus.model_copy(update={"version": "0"})}
+    )
+    codes = [
+        [w.code for w in _run(context, "modulus_and_hot_spots").warnings]
+        for context in (dumbbell, _with_analyses(dumbbell, old))
+    ]
+    assert OLD_MODULUS_METHOD_CODE not in codes[0]
+    assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
 
 
 def test_feeding_zones(dumbbell: ToolContext) -> None:
@@ -214,7 +264,9 @@ def test_feeding_zones(dumbbell: ToolContext) -> None:
     assert data["reference_volume_m3"] == expected.reference_volume_m3
     assert len(data["zones"]) == 2
     for shown, zone in zip(data["zones"], expected.zones, strict=True):
-        assert {key: getattr(zone, key) for key in shown} == shown
+        numbers = {key: value for key, value in shown.items() if key != "warning_codes"}
+        assert {key: getattr(zone, key) for key in numbers} == numbers
+        assert shown["warning_codes"] == tuple(warning.code for warning in zone.warnings)
     (neck,) = expected.necks
     assert data["necks"] == (
         {"zone_a": neck.zone_a, "zone_b": neck.zone_b, "neck_radius_m": neck.neck_radius_m},
@@ -276,6 +328,10 @@ def _gating(**changes: Any) -> GatingInputs:
     return dataclasses.replace(inputs, **changes)
 
 
+def _entered(inputs: GatingInputs | None = None) -> EnteredGating:
+    return EnteredGating(inputs or _gating(), MoldOrientation(up=UP))
+
+
 CHART = PiecewiseLinearTable(x=(1.0, 2.0), y=(3.0, 4.0), x_unit="kg", y_unit="s")
 
 
@@ -295,37 +351,36 @@ CHART = PiecewiseLinearTable(x=(1.0, 2.0), y=(3.0, 4.0), x_unit="kg", y_unit="s"
     ids=["sqrt_mass", "manual", "chart_does_not_cover", "dry_ingate"],
 )
 def test_gating_calculation(dumbbell: ToolContext, inputs: GatingInputs) -> None:
-    context = _with_mold(dumbbell, gating_inputs=inputs)
+    context = _with_mold(dumbbell, gating=_entered(inputs))
     record = _run(context, "gating_calculation")
     data = _output(record)
     result = calculate_gating(context.imported.mesh, UP, inputs)
     value = result.value
     assert record.source_keys == result.source_keys
-    expected = [logged_warning(w) for w in context.imported.warnings]
-    expected += [logged_warning(w) for w in result.warnings]
-    assert record.warnings == tuple(dict.fromkeys(expected))
+    assert record.warnings == _warnings(context.imported.warnings, result.warnings)
     assert record.warnings
-    for part in (value, value.heights, value.fill_head, value.masses):
-        for key, shown in data.items():
-            if key not in ("ingates", "sizing") and hasattr(part, key):
-                assert shown == getattr(part, key), key
+    parts = (value, value.heights, value.fill_head, value.masses)
+    renamed = {"entered", "mold_top", "ingates", "sizing"}
+    for key in data.keys() - renamed:
+        assert data[key] == _attribute(parts, key), key
     assert data["mold_top"] == UP
     for shown, placement, flow in zip(
         data["ingates"], value.ingates, value.ingate_flows, strict=True
     ):
-        assert shown["snapped_point_m"] == placement.snapped.snapped_point_m
+        for key in ("given_point_m", "snapped_point_m", "snap_distance_m"):
+            assert shown[key] == getattr(placement.snapped, key)
+        assert shown["level_above_gate_m"] == placement.level_above_gate_m
         assert shown["left_out"] is placement.left_out
-        assert shown["velocity_m_per_s"] == (None if flow is None else flow.velocity_m_per_s)
-        assert shown["area_m2"] == (None if flow is None else flow.area_m2)
+        for key in ("area_m2", "flow_m3_per_s", "velocity_m_per_s"):
+            assert shown[key] == (None if flow is None else getattr(flow, key))
+        assert shown["exceeds_velocity_limit"] == (None if flow is None else flow.exceeds_limit)
     sizing = value.sizing
     if sizing is None:
         assert data["sizing"] is None
         return
     shown = data["sizing"]
-    for step in (sizing, sizing.areas):
-        for key in shown.keys() - {"filter_areas"}:
-            if hasattr(step, key):
-                assert shown[key] == getattr(step, key), key
+    for key in shown.keys() - {"filter_areas", "choke_element"}:
+        assert shown[key] == _attribute((sizing, sizing.areas), key), key
     assert shown["choke_element"] == sizing.areas.choke.value
     if sizing.filters is None:
         assert shown["filter_areas"] is None
@@ -334,8 +389,84 @@ def test_gating_calculation(dumbbell: ToolContext, inputs: GatingInputs) -> None
             assert number == getattr(sizing.filters, key), key
 
 
+def _attribute(parts: tuple[object, ...], key: str) -> object:
+    values = [getattr(part, key) for part in parts if hasattr(part, key)]
+    assert values, f"no part of the result has {key}"
+    return values[0]
+
+
+def test_levels_of_another_mold_top_are_refused(dumbbell: ToolContext) -> None:
+    other = EnteredGating(_gating(), MoldOrientation(up=(0.0, 1.0, 0.0)))
+    record = _run(_with_mold(dumbbell, gating=other), "gating_calculation")
+    assert record.error is not None
+    assert "were entered for the mold top (0.0, 1.0, 0.0)" in record.error.message
+
+
+def test_all_other_entered_values(dumbbell: ToolContext) -> None:
+    inputs = _gating(
+        pour_time=ChartPourTime(
+            chart=PiecewiseLinearTable(x=(1.0, 90.0), y=(3.0, 4.0), x_unit="kg", y_unit="s"),
+            mass_basis="casting",
+            source_keys=("FakeC2000",),
+        ),
+        ingates=(IngateInput([0.0, 0.05, 0.0], 0.001), IngateInput((0.1, 0.05, 0.0), 0.002)),  # type: ignore[arg-type]
+        flow_split=(0.25, 0.75),
+    )
+    data = _output(_run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation"))
+    entered = data["entered"]
+    assert entered["gate_level_m"] == 0.0
+    assert entered["metal_level_m"] == 0.2
+    assert entered["density_liquid_kg_per_m3"] == 7000.0
+    assert entered["density_liquid_source_keys"] == ("FakeLiquid2000",)
+    assert entered["gravity_m_per_s2"] == 10.0
+    assert entered["gravity_source_keys"] == ("FakeGravity2000",)
+    assert entered["gating_mass_kg"] == 5.0
+    assert entered["loss_coefficient_source_keys"] == ("FakeMu2000",)
+    assert entered["loss_coefficient_head_method"] == "fill_profile"
+    assert entered["pour_time_chart"] == {"mass_kg": (1.0, 90.0), "pour_time_s": (3.0, 4.0)}
+    assert entered["pour_time_mass_basis"] == "casting"
+    assert entered["pour_time_source_keys"] == ("FakeC2000",)
+    assert (entered["mold_class"], entered["system_type"]) == ("sand", "unpressurized")
+    assert entered["gating_ratio_source_keys"] == ("FakeRatio2000",)
+    assert entered["velocity_limit_source_keys"] == ("FakeLimit2000",)
+    assert entered["velocity_limit_verified"] is False
+    assert entered["ingates"] == (
+        {"point_m": (0.0, 0.05, 0.0), "area_m2": 0.001},
+        {"point_m": (0.1, 0.05, 0.0), "area_m2": 0.002},
+    )
+    assert entered["riser_volumes_m3"] == (0.0005,)
+    assert entered["flow_split"] == (0.25, 0.75)
+    assert entered["filter_count"] == 1
+    assert entered["filter_capacity_source_keys"] == ("FakeFilter2000",)
+    assert [ingate["area_m2"] for ingate in data["ingates"]] == [0.001, 0.002]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"mold_class": INJECTION},
+        {"gravity_m_per_s2": SourcedValue(10.0, (INJECTION,))},
+        {"gating_ratio": GatingRatioInput(ratio=(1, 2, 2), system_type=INJECTION, source_keys=())},
+    ],
+)
+def test_text_the_calculation_did_not_check_is_no_output(
+    dumbbell: ToolContext, changes: dict[str, Any]
+) -> None:
+    chart = ChartPourTime(chart=CHART, mass_basis="casting", source_keys=())
+    inputs = _gating(pour_time=chart, **changes)
+    record = _run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation")
+    assert record.output is None
+
+
+def test_equal_warnings_of_one_step_are_all_kept() -> None:
+    twice = RuleWarning(code=WarningCode.OUT_OF_RANGE, message="same", quantity="q", value=1.0)
+    stored = AnalysisWarning(code="out_of_range", message="same", quantity="other", value=1.0)
+    assert len(_warnings([twice, twice])) == 2
+    assert len(_warnings([twice], [stored, stored])) == 1
+
+
 def test_entered_gating_inputs_are_in_the_output(dumbbell: ToolContext) -> None:
-    context = _with_mold(dumbbell, gating_inputs=_gating())
+    context = _with_mold(dumbbell, gating=_entered())
     entered = _output(_run(context, "gating_calculation"))["entered"]
     assert entered["density_solid_kg_per_m3"] == 8000.0
     assert entered["density_solid_source_keys"] == ()
@@ -351,7 +482,7 @@ def test_entered_gating_inputs_are_in_the_output(dumbbell: ToolContext) -> None:
 
 
 def test_caller_cannot_give_gating_numbers(dumbbell: ToolContext) -> None:
-    context = _with_mold(dumbbell, gating_inputs=_gating())
+    context = _with_mold(dumbbell, gating=_entered())
     record = _run(context, "gating_calculation", metal_level_m=0.3)
     assert record.error is not None
     assert record.error.type == "ValidationError"
@@ -359,7 +490,7 @@ def test_caller_cannot_give_gating_numbers(dumbbell: ToolContext) -> None:
 
 def test_gating_errors_reach_the_record(dumbbell: ToolContext) -> None:
     inputs = _gating(metal_level_m=-1.0)
-    context = _with_mold(dumbbell, gating_inputs=inputs)
+    context = _with_mold(dumbbell, gating=_entered(inputs))
     with pytest.raises(ValueError, match="metal level") as raised:
         calculate_gating(context.imported.mesh, UP, inputs)
     record = _run(context, "gating_calculation")
@@ -367,7 +498,7 @@ def test_gating_errors_reach_the_record(dumbbell: ToolContext) -> None:
     assert (record.error.type, record.error.message) == ("ValueError", str(raised.value))
     for incomplete, message in (
         (_with_mold(dumbbell), "no gating inputs were entered"),
-        (dataclasses.replace(dumbbell, gating_inputs=inputs), "the project has no mold top"),
+        (dataclasses.replace(dumbbell, gating=_entered(inputs)), "the project has no mold top"),
     ):
         record = _run(incomplete, "gating_calculation")
         assert record.error is not None

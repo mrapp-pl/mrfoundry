@@ -4,12 +4,14 @@ Each tool calls one existing function of ``mrf-workflow`` or reads the open proj
 numbers are the ones of that function; nothing is rounded, converted or calculated here.
 """
 
+import math
 from collections.abc import Iterable
-from typing import Final, Literal
+from typing import Annotated, Final, Literal, cast
 
 from pydantic import Field
 
-from mrfoundry.analysis.gating_inputs import ReferenceLevelSource
+from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
+from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
 from mrfoundry.assistant.call_log import LoggedWarning
 from mrfoundry.assistant.tool_data import (
     Count,
@@ -31,10 +33,16 @@ from mrfoundry.assistant.tool_data import (
     logged_warning,
 )
 from mrfoundry.assistant.tools import Tool, ToolContext, ToolRegistry, ToolResult
-from mrfoundry.core.profile import EffectiveHeadMethod
+from mrfoundry.core.constants import BIBTEX_KEY_PATTERN
+from mrfoundry.core.profile import EffectiveHeadMethod, MassBasis, MoldClass, SystemType
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.surface_mesh import VOLUME_UNRELIABLE_CODES, ImportWarning
-from mrfoundry.project import AnalysisRecord, AnalysisWarning, CastingModelRef
+from mrfoundry.project import (
+    UNIT_LENGTH_TOLERANCE,
+    AnalysisRecord,
+    AnalysisWarning,
+    CastingModelRef,
+)
 from mrfoundry.workflow import (
     ChartPourTime,
     FeedingZoneAnalysis,
@@ -53,18 +61,36 @@ __all__ = [
     "GATING_CALCULATION",
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
+    "OLD_MODULUS_METHOD_CODE",
     "read_only_registry",
 ]
 
+OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
+"""Code of the warning that a stored modulus comes from an older version of its method."""
+
 Point = tuple[Meters, Meters, Meters]
 Direction = tuple[Ratio, Ratio, Ratio]
+SourceKeys = tuple[Annotated[str, Field(pattern=BIBTEX_KEY_PATTERN)], ...]
+"""A pattern, so that a sentence cannot pass as a key: the calculation does not check the keys of
+a step that it leaves out."""
 
 
 def _warnings(
-    *groups: Iterable[ImportWarning | AnalysisWarning | RuleWarning],
+    *steps: Iterable[ImportWarning | AnalysisWarning | RuleWarning],
 ) -> tuple[LoggedWarning, ...]:
-    """The warnings of all steps in order; one that is equal in every field is given once."""
-    return tuple(dict.fromkeys(logged_warning(item) for group in groups for item in group))
+    """The warnings of all steps in order.
+
+    A finding that an earlier step reported with the same code, message and value is left out,
+    e.g. a warning of the import that the stored analysis has too. Within one step nothing is
+    left out: two ingates can have the same warning.
+    """
+    found: list[LoggedWarning] = []
+    seen: set[tuple[str, str, float | None]] = set()
+    for step in steps:
+        new = [logged_warning(item) for item in step]
+        found += [item for item in new if (item.code, item.message, item.value) not in seen]
+        seen.update((item.code, item.message, item.value) for item in new)
+    return tuple(found)
 
 
 # --- Summary of the model -----------------------------------------------------------------
@@ -168,15 +194,19 @@ class AnalysisInput(ToolInput):
     )
 
 
+_VOXEL_VOLUME: Final = "Volume of the voxels, not of the casting surface."
+_MESH_VOLUME: Final = "Volume the casting surface encloses; null when it gives no reliable one."
+
+
 class CastingModulus(ToolOutput):
     method: UntrustedText
     method_version: UntrustedText
     modulus_m: Meters | None = Field(description="Volume over cooling area; null if undefined.")
-    volume_m3: CubicMeters
+    volume_m3: CubicMeters = Field(description=_VOXEL_VOLUME)
     cooling_area_m2: SquareMeters
     contact_area_m2: SquareMeters
     unattributed_area_m2: SquareMeters
-    reference_volume_m3: CubicMeters | None
+    reference_volume_m3: CubicMeters | None = Field(description=_MESH_VOLUME)
 
 
 class HotSpotOutput(ToolOutput):
@@ -199,7 +229,12 @@ class ModulusAndHotSpots(ToolOutput):
     casting: CastingModulus | None = Field(
         description="Modulus of the whole casting; null in an old analysis without one."
     )
+    hot_spot_method: str
+    hot_spot_method_version: str
     min_prominence_m: Meters
+    regional_maxima: Count = Field(
+        description="Maxima of the distance field before the prominence threshold."
+    )
     hot_spots: tuple[HotSpotOutput, ...]
 
 
@@ -207,12 +242,15 @@ class FeedingZoneOutput(ToolOutput):
     zone: Count
     position_m: Point = Field(description="Position of the hot spot of the zone.")
     inscribed_radius_m: Meters
-    volume_m3: CubicMeters
+    volume_m3: CubicMeters = Field(description=_VOXEL_VOLUME)
     modulus_m: Meters | None = Field(description="Null when it is undefined; a warning says why.")
     cooling_area_m2: SquareMeters
     contact_area_m2: SquareMeters
     shape_factor: Ratio | None = Field(
         description="Inscribed radius over modulus, for comparison only, not a classification."
+    )
+    warning_codes: tuple[str, ...] = Field(
+        description="Codes of the warnings that concern this zone."
     )
 
 
@@ -225,9 +263,11 @@ class NeckOutput(ToolOutput):
 class FeedingZones(ToolOutput):
     analysis_number: Count
     spacing_m: Point
+    hot_spot_method: str
+    hot_spot_method_version: str
     min_prominence_m: Meters
-    voxel_volume_m3: CubicMeters
-    reference_volume_m3: CubicMeters | None
+    voxel_volume_m3: CubicMeters = Field(description="Voxel volume of all zones together.")
+    reference_volume_m3: CubicMeters | None = Field(description=_MESH_VOLUME)
     zones: tuple[FeedingZoneOutput, ...]
     necks: tuple[NeckOutput, ...]
 
@@ -251,8 +291,13 @@ def _hot_spots(
     inputs: AnalysisInput, context: ToolContext
 ) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, tuple[LoggedWarning, ...]]:
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
-    field = load_distance_field(context.loaded, record)
     imported = context.imported
+    if record.input_model.sha256 != imported.sha256:
+        raise ValueError(
+            f"analysis {number} was made with another casting model than the one in the project; "
+            "run the analysis again"
+        )
+    field = load_distance_field(context.loaded, record)
     result = analyze_hot_spots(field, imported.mesh, min_prominence_m=inputs.min_prominence_m)
     warnings = _warnings(
         record.warnings,
@@ -293,7 +338,10 @@ def _modulus_and_hot_spots(
             voxels_across_thinnest_wall=record.voxels_across_thinnest_wall,
             min_voxels_across_wall=record.min_voxels_across_wall,
             casting=_casting_modulus(record),
+            hot_spot_method=HOT_SPOT_METHOD,
+            hot_spot_method_version=HOT_SPOT_METHOD_VERSION,
             min_prominence_m=result.min_prominence_m,
+            regional_maxima=result.hot_spots.regional_maxima,
             hot_spots=tuple(
                 HotSpotOutput(
                     zone=zone.zone,
@@ -304,7 +352,22 @@ def _modulus_and_hot_spots(
                 for zone in result.zones
             ),
         ),
-        warnings=warnings,
+        warnings=(*warnings, *_old_modulus_warnings(record)),
+    )
+
+
+def _old_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+    modulus = record.modulus
+    if modulus is None or not modulus.is_older_than(MODULUS_METHOD_VERSION):
+        return ()
+    return (
+        LoggedWarning(
+            code=OLD_MODULUS_METHOD_CODE,
+            message=(
+                "the modulus of the casting was stored by an older version of the method; run "
+                "the analysis again to get the present one"
+            ),
+        ),
     )
 
 
@@ -314,6 +377,8 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
         output=FeedingZones(
             analysis_number=number,
             spacing_m=record.spacing_m,
+            hot_spot_method=HOT_SPOT_METHOD,
+            hot_spot_method_version=HOT_SPOT_METHOD_VERSION,
             min_prominence_m=result.min_prominence_m,
             voxel_volume_m3=result.voxel_volume_m3,
             reference_volume_m3=result.reference_volume_m3,
@@ -327,6 +392,7 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
                     cooling_area_m2=zone.cooling_area_m2,
                     contact_area_m2=zone.contact_area_m2,
                     shape_factor=zone.shape_factor,
+                    warning_codes=tuple(warning.code for warning in zone.warnings),
                 )
                 for zone in result.zones
             ),
@@ -382,55 +448,72 @@ class PourTimeChart(ToolOutput):
 
 
 class EnteredGatingInputs(ToolOutput):
-    """The inputs the engineer entered. Empty source keys mean that no source was given."""
+    """The inputs the engineer entered.
+
+    Empty source keys mean that the engineer gave no source for the value. They are also empty
+    when there is no such value, and for a pour time entered by hand, which needs no source.
+    """
 
     gate_level_m: Meters
     metal_level_m: Meters
     density_liquid_kg_per_m3: KilogramsPerCubicMeter
-    density_liquid_source_keys: tuple[str, ...]
+    density_liquid_source_keys: SourceKeys
     density_solid_kg_per_m3: KilogramsPerCubicMeter
-    density_solid_source_keys: tuple[str, ...]
+    density_solid_source_keys: SourceKeys
     gating_mass_kg: Kilograms
     loss_coefficient: Ratio
-    loss_coefficient_source_keys: tuple[str, ...]
+    loss_coefficient_source_keys: SourceKeys
     loss_coefficient_min: Ratio | None
     loss_coefficient_max: Ratio | None
     loss_coefficient_head_method: EffectiveHeadMethod | None
     gravity_m_per_s2: MetersPerSecondSquared
-    gravity_source_keys: tuple[str, ...]
-    mold_class: str
+    gravity_source_keys: SourceKeys
+    mold_class: MoldClass
     pour_time_coefficient_s_per_sqrt_kg: SecondsPerSqrtKilogram | None
     pour_time_chart: PourTimeChart | None
-    pour_time_mass_basis: str | None
-    pour_time_source_keys: tuple[str, ...]
+    pour_time_mass_basis: MassBasis | None
+    pour_time_source_keys: SourceKeys
     manual_pour_time_s: Seconds | None
     gating_ratio: tuple[Ratio, Ratio, Ratio] = Field(
         description="Sprue bottom : runner : all ingates together."
     )
-    system_type: str
-    gating_ratio_source_keys: tuple[str, ...]
+    system_type: SystemType
+    gating_ratio_source_keys: SourceKeys
     velocity_limit_m_per_s: MetersPerSecond
-    velocity_limit_source_keys: tuple[str, ...]
+    velocity_limit_source_keys: SourceKeys
     velocity_limit_verified: bool
     ingates: tuple[EnteredIngate, ...]
     riser_volumes_m3: tuple[CubicMeters, ...]
     flow_split: tuple[Ratio, ...] | None
     filter_count: Count | None
     filter_capacity_kg_per_m2: KilogramsPerSquareMeter | None
-    filter_capacity_source_keys: tuple[str, ...]
+    filter_capacity_source_keys: SourceKeys
     filter_to_choke_ratio: Ratio | None
-    filter_to_choke_ratio_source_keys: tuple[str, ...]
+    filter_to_choke_ratio_source_keys: SourceKeys
+
+
+_MEAN: Final = "Mean over the pour; the peak is higher by peak_to_mean_flow_ratio."
 
 
 class IngateOutput(ToolOutput):
     given_point_m: Point
     snapped_point_m: Point
-    snap_distance_m: Meters
+    snap_distance_m: Meters = Field(
+        description=(
+            "How far the entered point was moved to the surface of the casting. No warning is "
+            "given for a large distance."
+        )
+    )
     level_above_gate_m: Meters
     left_out: bool = Field(description="Whether no metal flows through this ingate.")
-    area_m2: SquareMeters | None
-    flow_m3_per_s: CubicMetersPerSecond | None
-    velocity_m_per_s: MetersPerSecond | None
+    area_m2: SquareMeters | None = Field(
+        description=(
+            "Area used for the velocity: as entered, else by the gating ratio. Null when the "
+            "ingate is left out or there is no sizing."
+        )
+    )
+    flow_m3_per_s: CubicMetersPerSecond | None = Field(description=_MEAN)
+    velocity_m_per_s: MetersPerSecond | None = Field(description=_MEAN)
     exceeds_velocity_limit: bool | None
 
 
@@ -441,6 +524,12 @@ class FilterOutput(ToolOutput):
     governing: str
 
 
+_BY_RATIO: Final = (
+    "By the gating ratio, also when areas were entered. The areas used for the velocities are in "
+    "the list of ingates."
+)
+
+
 class GatingSizingOutput(ToolOutput):
     pour_time_s: Seconds
     choke_area_m2: SquareMeters
@@ -449,13 +538,15 @@ class GatingSizingOutput(ToolOutput):
     choke_element: str
     sprue_bottom_m2: SquareMeters
     runner_m2: SquareMeters
-    ingate_total_m2: SquareMeters
-    ingate_areas_m2: tuple[SquareMeters, ...]
-    flow_m3_per_s: CubicMetersPerSecond
+    ingate_total_m2: SquareMeters = Field(description=_BY_RATIO)
+    ingate_areas_m2: tuple[SquareMeters, ...] = Field(description=_BY_RATIO)
+    flow_m3_per_s: CubicMetersPerSecond = Field(description=_MEAN)
     filter_areas: FilterOutput | None
 
 
 class GatingOutput(ToolOutput):
+    """The gating calculation, without the fill volume profile behind the effective head."""
+
     entered: EnteredGatingInputs
     mold_top: Direction
     casting_height_m: Meters
@@ -464,7 +555,6 @@ class GatingOutput(ToolOutput):
     bottom_level_m: Meters
     top_level_m: Meters
     reference_level_m: Meters
-    reference_level_source: ReferenceLevelSource
     metal_level_m: Meters
     head_m: Meters
     effective_head_m: Meters
@@ -485,6 +575,12 @@ class GatingOutput(ToolOutput):
     )
 
 
+def _point(values: Iterable[float]) -> tuple[float, float, float]:
+    # The calculation also takes a list or an array.
+    x, y, z = map(float, values)
+    return x, y, z
+
+
 def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
     mu, pour_time, limit = inputs.loss_coefficient, inputs.pour_time, inputs.velocity_limit
     filters = inputs.filters
@@ -503,6 +599,8 @@ def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
             basis = str(pour_time.mass_basis)
         case ManualPourTime():
             manual = pour_time.pour_time_s
+    if mu.valid_range is not None and mu.valid_range.unit != "1":
+        raise ValueError(f"the range of the loss coefficient has the unit {mu.valid_range.unit!r}")
     sprue_bottom, runner, ingate = inputs.gating_ratio.ratio
     return EnteredGatingInputs(
         gate_level_m=inputs.gate_level_m,
@@ -519,25 +617,25 @@ def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
         loss_coefficient_head_method=mu.effective_head_method,
         gravity_m_per_s2=inputs.gravity_m_per_s2.value,
         gravity_source_keys=tuple(inputs.gravity_m_per_s2.source_keys),
-        mold_class=str(inputs.mold_class),
+        mold_class=cast("MoldClass", str(inputs.mold_class)),
         pour_time_coefficient_s_per_sqrt_kg=coefficient,
         pour_time_chart=chart,
-        pour_time_mass_basis=basis,
+        pour_time_mass_basis=cast("MassBasis | None", basis),
         pour_time_source_keys=pour_time_keys,
         manual_pour_time_s=manual,
         gating_ratio=(sprue_bottom, runner, ingate),
-        system_type=str(inputs.gating_ratio.system_type),
+        system_type=cast("SystemType", str(inputs.gating_ratio.system_type)),
         gating_ratio_source_keys=tuple(inputs.gating_ratio.source_keys),
         velocity_limit_m_per_s=limit.velocity_limit_m_per_s.value,
         velocity_limit_source_keys=tuple(limit.velocity_limit_m_per_s.source_keys),
         velocity_limit_verified=limit.verified,
         ingates=tuple(
-            EnteredIngate(point_m=ingate.point_m, area_m2=ingate.area_m2)
+            EnteredIngate(point_m=_point(ingate.point_m), area_m2=ingate.area_m2)
             for ingate in inputs.ingates
         ),
         riser_volumes_m3=tuple(inputs.riser_volumes_m3),
         flow_split=None if inputs.flow_split is None else tuple(inputs.flow_split),
-        filter_count=None if filters is None else filters.count,
+        filter_count=None if filters is None else int(filters.count),
         filter_capacity_kg_per_m2=None if capacity is None else capacity.value,
         filter_capacity_source_keys=() if capacity is None else tuple(capacity.source_keys),
         filter_to_choke_ratio=None if choke_ratio is None else choke_ratio.value,
@@ -594,16 +692,22 @@ def _gating_calculation(_inputs: NoInput, context: ToolContext) -> ToolResult[Ga
     reference = _model_reference(context)
     if reference.mold_orientation is None:
         raise ValueError("the project has no mold top, which the levels are measured along")
-    if context.gating_inputs is None:
+    if context.gating is None:
         raise ValueError("no gating inputs were entered")
-    up = reference.mold_orientation.up
+    inputs, up = context.gating.inputs, reference.mold_orientation.up
+    entered_up = context.gating.mold_top.up
+    if math.dist(entered_up, up) > UNIT_LENGTH_TOLERANCE:
+        raise ValueError(
+            f"the gating levels were entered for the mold top {entered_up}, but the mold top of "
+            f"the project is {up}, where the same numbers mean other heights in the casting"
+        )
     imported = context.imported
-    result = calculate_gating(imported.mesh, up, context.gating_inputs)
+    result = calculate_gating(imported.mesh, up, inputs)
     value = result.value
     heights, head, masses = value.heights, value.fill_head, value.masses
     return ToolResult(
         output=GatingOutput(
-            entered=_entered(context.gating_inputs),
+            entered=_entered(inputs),
             mold_top=up,
             casting_height_m=heights.casting_height_m,
             casting_height_above_gate_m=heights.casting_height_above_gate_m,
@@ -611,7 +715,6 @@ def _gating_calculation(_inputs: NoInput, context: ToolContext) -> ToolResult[Ga
             bottom_level_m=heights.bottom_level_m,
             top_level_m=heights.top_level_m,
             reference_level_m=heights.reference_level_m,
-            reference_level_source=heights.reference_level_source,
             metal_level_m=value.metal_level_m,
             head_m=value.head_m,
             effective_head_m=head.effective_head_m,
@@ -640,8 +743,8 @@ GATING_CALCULATION: Final = Tool(
     description=(
         "Choke, element areas and ingate velocities of the gating system, from the inputs the "
         "engineer entered in the program. It takes no numbers from the caller: ask the engineer "
-        "to change an input there. The model is not validated against measured pours. Nothing is "
-        "stored in the project."
+        "to change an input there. It is not a filling simulation and is not validated against "
+        "measured pours. Nothing is stored in the project."
     ),
     input_model=NoInput,
     output_model=GatingOutput,
