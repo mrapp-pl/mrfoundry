@@ -34,8 +34,12 @@ material (their material count there is at least one). This catches bodies with 
 (coplanar) side faces, whose surfaces meet only along shared planes and edges, and bodies
 lying wholly inside other bodies (a duplicated body, a riser modeled inside the casting).
 Two shells also overlap when their surfaces cross: an edge of one passes through the
-interior of a triangle of the other, clear of the triangle's edges, which catches overlaps
-that no test point falls into (two crossing bars). A void overlaps when one of its test
+surface of the other, which catches overlaps that no test point falls into (two crossing
+bars). It passes through the interior of a triangle, or through an edge or a corner where it
+passes through the planes of all the triangles that meet there in the same direction, as at
+the diagonal of a flat face. There it must reach farther from each plane than the test
+points lie from their triangles. A crossing at an edge or corner of any other kind, or at the end
+of the crossing edge, is not counted. A void overlaps when one of its test
 points lies outside the material of the other shells: it leaves the body it is a void of.
 Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies
 inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
@@ -89,9 +93,9 @@ _INSIDE_OFFSET_FRACTION: Final = 1e-6
 # that the ray misses edges and vertices; irrational ratios keep it off grid-like models.
 _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3.0) - 1.0))
 # Smallest distance, as a fraction of the diagonal, that an edge end must lie off the plane
-# of a triangle, and that the crossing point must lie inside the triangle's edges, for the
-# edge to count as passing through it. Smaller distances are rounding noise of faces that
-# only touch.
+# of a triangle for the edge to count as passing through it. Smaller distances are rounding
+# noise of faces that only touch. A crossing point closer than this to an edge of the triangle
+# counts as lying on that edge, where the larger _INSIDE_OFFSET_FRACTION applies instead.
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
@@ -274,6 +278,7 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
     tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
+    offset = _INSIDE_OFFSET_FRACTION * diagonal
     geometry = [
         _ShellGeometry(
             mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
@@ -318,8 +323,8 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     for i, j in np.argwhere(np.triu(meeting, k=1)).tolist():
         if i in found and j in found:
             continue
-        if _surfaces_cross(geometry[i], geometry[j], tolerance) or (
-            _surfaces_cross(geometry[j], geometry[i], tolerance)
+        if _surfaces_cross(geometry[i], geometry[j], tolerance, offset) or (
+            _surfaces_cross(geometry[j], geometry[i], tolerance, offset)
         ):
             found.update((i, j))
     return tuple(sorted(found))
@@ -482,6 +487,13 @@ class _ShellGeometry:
         boxes: NDArray[np.float64] = np.stack([segments.min(axis=1), segments.max(axis=1)], axis=1)
         return boxes
 
+    @cached_property
+    def corner_faces(self) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        """Vertex index and triangle of every triangle corner, sorted by vertex index."""
+        corners = self.faces.ravel()
+        order = np.argsort(corners, kind="stable")
+        return corners[order], order // 3
+
 
 def _near_box(
     boxes: NDArray[np.float64],
@@ -564,7 +576,9 @@ def _inside(
     return inside
 
 
-def _surfaces_cross(edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float) -> bool:
+def _surfaces_cross(
+    edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float, offset_m: float
+) -> bool:
     """Whether an edge of the first shell passes through a triangle of the second."""
     # The broad phase rejects a tolerance that is not finite even when nothing is near.
     _require_finite(np.array([tolerance_m]), "the tolerance")
@@ -580,7 +594,7 @@ def _surfaces_cross(edge_shell: _ShellGeometry, target: _ShellGeometry, toleranc
     )
     for segment_index, target_index in pairs:
         segments = edge_shell.segments[near_segments[segment_index]]
-        if _pierces(segments, target.triangles[near_targets[target_index]], tolerance_m):
+        if _pierces(segments, target, near_targets[target_index], tolerance_m, offset_m):
             return True
     return False
 
@@ -832,39 +846,114 @@ def _cell_entries(
 
 
 def _pierces(
-    segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    segments: NDArray[np.float64],
+    target: _ShellGeometry,
+    face_index: NDArray[np.int64],
+    tolerance_m: float,
+    offset_m: float,
 ) -> bool:
-    """Whether any segment passes through the interior of its paired triangle.
+    """Whether any segment passes through the target's surface at its paired triangle.
 
     The ends must lie on opposite sides of the triangle's plane, each farther from it than
     ``tolerance_m`` (faces that only touch do not count), and the line must pass inside all
-    three edges of the triangle, farther from each than ``tolerance_m`` (an edge that only
-    grazes the border of a triangle, as at touching faces, does not count either).
+    three edges of the triangle, farther from each than ``tolerance_m``. A line that passes
+    within ``tolerance_m`` of an edge is left to :func:`_passes_through_borders`. There the
+    larger ``offset_m`` of the test points takes the place of the tolerance: the rounding of a
+    file makes the edges of bodies that only touch cross each other by more than ``tolerance_m``.
     """
     p, q = segments[:, 0], segments[:, 1]
+    triangles = target.triangles[face_index]
     a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    normal = np.cross(b - a, c - a)
-    length = np.linalg.norm(normal, axis=1)
-    valid = length > 0.0
-    dp = np.einsum("ij,ij->i", normal, p - a)
-    dq = np.einsum("ij,ij->i", normal, q - a)
-    limit = tolerance_m * length
-    opposite = valid & (((dp > limit) & (dq < -limit)) | ((dp < -limit) & (dq > limit)))
+    side = _sides(segments, triangles, tolerance_m)
+    opposite = side != 0
     if not opposite.any():
         return False
     p, q, a, b, c = p[opposite], q[opposite], a[opposite], b[opposite], c[opposite]
     d = q - p
+    normal = np.cross(b - a, c - a)
     # The triple product d . ((a - x) x (b - x)) is the same for every point x on the line;
     # at the crossing point it is (d . n) |b - a| times the signed distance of the point
     # from the edge ab, with n the unit normal of the triangle.
-    scale = tolerance_m * np.abs(dq[opposite] - dp[opposite]) / length[opposite]
-    s_ab = np.einsum("ij,ij->i", d, np.cross(a - p, b - p))
-    s_bc = np.einsum("ij,ij->i", d, np.cross(b - p, c - p))
-    s_ca = np.einsum("ij,ij->i", d, np.cross(c - p, a - p))
-    l_ab = scale * np.linalg.norm(b - a, axis=1)
-    l_bc = scale * np.linalg.norm(c - b, axis=1)
-    l_ca = scale * np.linalg.norm(a - c, axis=1)
-    inside = ((s_ab > l_ab) & (s_bc > l_bc) & (s_ca > l_ca)) | (
-        (s_ab < -l_ab) & (s_bc < -l_bc) & (s_ca < -l_ca)
+    edges = ((a, b), (b, c), (c, a))
+    distance = side[opposite, None] * np.stack(
+        [np.einsum("ij,ij->i", d, np.cross(u - p, v - p)) for u, v in edges], axis=1
     )
-    return bool(inside.any())
+    # Those three products, positive inside the triangle, for a distance of 1 m.
+    rate = np.abs(np.einsum("ij,ij->i", normal, d)) / np.linalg.norm(normal, axis=1)
+    per_meter = rate[:, None] * np.stack([np.linalg.norm(v - u, axis=1) for u, v in edges], axis=1)
+    limit = tolerance_m * per_meter
+    if np.any(np.all(distance > limit, axis=1)):
+        return True
+    border = np.all(distance >= -limit, axis=1)
+    if not border.any():
+        return False
+    # The line meets the border: near one edge, or near the corner that two edges share.
+    near = distance[border] <= offset_m * per_meter[border]
+    corners = target.faces[face_index[opposite][border]]
+    # Of the edges ab, bc and ca, the first and the last near one: their common corner, or
+    # both ends of the only one.
+    first = np.argmax(near, axis=1)
+    last = 2 - np.argmax(near[:, ::-1], axis=1)
+    rows = np.arange(len(corners))
+    single = first == last
+    start = np.where((first == 0) & (last == 2), 0, last)
+    ends = np.stack(
+        [corners[rows, start], corners[rows, np.where(single, (start + 1) % 3, start)]], axis=1
+    )
+    return _passes_through_borders(segments[opposite][border], target, ends, offset_m)
+
+
+def _passes_through_borders(
+    segments: NDArray[np.float64],
+    target: _ShellGeometry,
+    ends: NDArray[np.int64],
+    offset_m: float,
+) -> bool:
+    """Whether any segment goes from one side of the surface to the other at an edge or corner.
+
+    ``ends`` holds the vertex indices of the edge that the line of each segment meets, or
+    twice the same index for a corner. The segment passes through the surface when it passes
+    through the planes of all the triangles that meet there in the same direction, with its
+    ends farther than ``offset_m`` from each: seen along the segment, those triangles then
+    cover the surroundings of the edge or corner without a fold. An edge that only grazes the
+    surface there, as at touching bodies, runs along one of the planes or passes through two
+    of them in opposite directions.
+    """
+    corners, faces = target.corner_faces
+    left = np.searchsorted(corners, ends[:, 0], side="left")
+    counts = np.searchsorted(corners, ends[:, 0], side="right") - left
+    for start, stop in _blocks(counts, _PAIR_CHUNK):
+        reps = counts[start:stop]
+        pair = np.repeat(np.arange(stop - start), reps)
+        local = np.arange(len(pair)) - np.repeat(np.cumsum(reps) - reps, reps)
+        face = faces[np.repeat(left[start:stop], reps) + local]
+        # Of the triangles at the first end, an edge has only those at the second end too.
+        meet = np.any(target.faces[face] == ends[start:stop][pair, 1, None], axis=1)
+        pair, face = pair[meet], face[meet]
+        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m)
+        total = np.bincount(pair, minlength=stop - start)
+        for direction in (1, -1):
+            if np.any(np.bincount(pair[side == direction], minlength=stop - start) == total):
+                return True
+    return False
+
+
+def _sides(
+    segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+) -> NDArray[np.int64]:
+    """Direction in which each segment passes through the plane of its paired triangle.
+
+    1 along the normal, -1 against it, and 0 when the ends do not lie on opposite sides,
+    each farther from the plane than ``tolerance_m``, or the triangle has no area.
+    """
+    a = triangles[:, 0]
+    normal = np.cross(triangles[:, 1] - a, triangles[:, 2] - a)
+    length = np.linalg.norm(normal, axis=1)
+    limit = tolerance_m * length
+    dp = np.einsum("ij,ij->i", normal, segments[:, 0] - a)
+    dq = np.einsum("ij,ij->i", normal, segments[:, 1] - a)
+    valid = length > 0.0
+    along = valid & (dp < -limit) & (dq > limit)
+    against = valid & (dp > limit) & (dq < -limit)
+    sides: NDArray[np.int64] = along.astype(np.int64) - against.astype(np.int64)
+    return sides
