@@ -170,17 +170,37 @@ def _cooling_end_faces(*, top_cools: bool, bottom_cools: bool) -> int:
     return int(top_cools) + int(bottom_cools)
 
 
-def _cylinder_modulus(diameter_m: float, height_m: float, end_faces: int) -> float:
-    # M = D H / (4 H + n D), see cylinder_modulus_m.
-    return diameter_m * height_m / (4.0 * height_m + end_faces * diameter_m)
+def _contact(contact_diameter_m: float | None, *, bottom_cools: bool) -> float:
+    # The contact as a diameter; 0 stands for none, which leaves the whole base cooling.
+    if contact_diameter_m is None:
+        return 0.0
+    contact = _positive(contact_diameter_m, name="contact_diameter_m")
+    if not bottom_cools:
+        raise ValueError(
+            "contact_diameter_m needs bottom_cools=True: it says that the bottom cools except at "
+            "the contact, while bottom_cools=False says that the whole base is on metal"
+        )
+    return contact
 
 
-def _checked_cylinder_modulus(diameter_m: float, height_m: float, end_faces: int) -> float:
+def _cylinder_modulus(
+    diameter_m: float, height_m: float, end_faces: int, contact_m: float = 0.0
+) -> float:
+    # M = D H / (4 H + (n - (d / D)^2) D), see cylinder_modulus_m.
+    faces = end_faces - (contact_m / diameter_m) ** 2
+    return diameter_m * height_m / (4.0 * height_m + faces * diameter_m)
+
+
+def _checked_cylinder_modulus(
+    diameter_m: float, height_m: float, end_faces: int, contact_m: float = 0.0
+) -> float:
     # The partial product D H can underflow to a subnormal float while D H / (4 H + n D)
     # is normal again, with the lost precision hidden; check it before the modulus. The
     # denominator is at least 4 H, a normal float.
     _computed(diameter_m * height_m, name="D H in modulus_m")
-    return _computed(_cylinder_modulus(diameter_m, height_m, end_faces), name="modulus_m")
+    return _computed(
+        _cylinder_modulus(diameter_m, height_m, end_faces, contact_m), name="modulus_m"
+    )
 
 
 def _cylinder_volume(diameter_m: float, height_m: float) -> float:
@@ -197,7 +217,13 @@ the normal float range; the bound only stops the loop where the modulus underflo
 
 
 def _reach_modulus(
-    diameter_m: float, height_m: float, *, ratio: float, end_faces: int, required_m: float
+    diameter_m: float,
+    height_m: float,
+    *,
+    ratio: float,
+    end_faces: int,
+    contact_m: float,
+    required_m: float,
 ) -> tuple[float, float]:
     # The closed form gives D and H whose float modulus can be a last digit below or above
     # the required one. Raise them by one float step at a time, each time the one that
@@ -206,11 +232,11 @@ def _reach_modulus(
     # H each one step smaller fall short.
     diameter, height = diameter_m, height_m
     nudges = 0
-    while _cylinder_modulus(diameter, height, end_faces) < required_m:
+    while _cylinder_modulus(diameter, height, end_faces, contact_m) < required_m:
         if nudges == _MAX_NUDGES:
             raise ValueError(
-                f"modulus_m = {_cylinder_modulus(diameter, height, end_faces)} is outside the "
-                "normal floating-point range: the inputs are too large or too small to "
+                f"modulus_m = {_cylinder_modulus(diameter, height, end_faces, contact_m)} is "
+                "outside the normal floating-point range: the inputs are too large or too small to "
                 "compute it"
             )
         if height / diameter < ratio:
@@ -225,7 +251,10 @@ def _reach_modulus(
         # start as normal floats, and _MAX_NUDGES steps down cannot reach zero from there.
         if lower_diameter == 0.0 or lower_height == 0.0:
             break
-        if _cylinder_modulus(lower_diameter, lower_height, end_faces) < required_m:
+        # A riser narrower than its contact has no ring.
+        if lower_diameter < contact_m:
+            break
+        if _cylinder_modulus(lower_diameter, lower_height, end_faces, contact_m) < required_m:
             break
         diameter, height = lower_diameter, lower_height
     return diameter, height
@@ -237,7 +266,12 @@ def _reach_modulus(
 
 
 def cylinder_modulus_m(
-    diameter_m: float, height_m: float, *, top_cools: bool, bottom_cools: bool
+    diameter_m: float,
+    height_m: float,
+    *,
+    top_cools: bool,
+    bottom_cools: bool,
+    contact_diameter_m: float | None = None,
 ) -> Result[float]:
     """Return the solidification modulus ``V/A`` of a cylinder, in meters.
 
@@ -247,10 +281,10 @@ def cylinder_modulus_m(
     the top of an open riser under an insulating cover is taken as not cooling.
 
     ``bottom_cools=False`` is exact only when the whole base is on metal. On a riser neck,
-    or on a pad narrower than the riser, the ring of the base around the contact cools too.
-    The modulus then lies between the values for ``bottom_cools=True`` and ``False``: with
-    ``False`` it is too high (for ``H = D`` with a cooling top, by 15 % at a contact of half
-    the riser diameter), so ``True`` is the choice on the safe side for the riser modulus.
+    or on a pad narrower than the riser, the ring of the base around the contact cools too:
+    pass ``bottom_cools=True`` and the diameter of the contact. Without the contact the
+    modulus for ``True`` is too low, on the safe side for a riser, and that for ``False`` too
+    high (for ``H = D`` with a cooling top, by 15 % at a contact of half the riser diameter).
     This is ``V/A`` only: the side of the neck is left out.
 
     Derivation, with ``n`` the number of cooling end faces (0, 1 or 2)::
@@ -262,26 +296,40 @@ def cylinder_modulus_m(
     Checks: ``n = 0`` gives ``D / 4 = r / 2``, the modulus of an infinite cylinder; for
     ``H = D`` the modulus is ``D / 5`` with one cooling end face and ``D / 6`` with two.
 
+    A contact of diameter ``d`` takes ``pi d^2 / 4`` from the cooling bottom, so that ``n``
+    becomes ``n - (d / D)^2``. Checks: ``d = D`` gives the modulus with ``bottom_cools=False``;
+    for ``H = D`` with a cooling top the modulus is ``D / (6 - (d / D)^2)``.
+
     Args:
         diameter_m: Diameter ``D`` of the cylinder.
         height_m: Height ``H`` of the cylinder.
         top_cools: Whether the top face is part of the cooling surface.
         bottom_cools: Whether the bottom face is part of the cooling surface.
+        contact_diameter_m: Diameter ``d`` of the round part of the bottom that is on metal,
+            such as the section of a riser neck. Only with ``bottom_cools=True``; without it
+            the whole bottom cools.
 
     Returns:
         The modulus in ``"m"``. Pure geometry: no warnings and no source keys.
 
     Raises:
-        ValueError: if a dimension is not a positive finite number, or the dimensions are
+        ValueError: if a dimension is not a positive finite number, the contact is wider
+            than the cylinder or given with ``bottom_cools=False``, or the dimensions are
             so large or small that the modulus or the partial product ``D H`` overflows or
             underflows.
-        TypeError: if ``diameter_m`` or ``height_m`` is not a number, or ``top_cools`` or
-            ``bottom_cools`` is not a bool.
+        TypeError: if a dimension is not a number, or ``top_cools`` or ``bottom_cools`` is
+            not a bool.
     """
     diameter = _positive(diameter_m, name="diameter_m")
     height = _positive(height_m, name="height_m")
     end_faces = _cooling_end_faces(top_cools=top_cools, bottom_cools=bottom_cools)
-    modulus = _checked_cylinder_modulus(diameter, height, end_faces)
+    contact = _contact(contact_diameter_m, bottom_cools=bottom_cools)
+    if contact > diameter:
+        raise ValueError(
+            f"contact_diameter_m = {contact} must not be larger than diameter_m = {diameter}; for "
+            "a riser with its whole base on metal use bottom_cools=False"
+        )
+    modulus = _checked_cylinder_modulus(diameter, height, end_faces, contact)
     return Result[float](value=modulus, unit="m")
 
 
@@ -436,6 +484,37 @@ class CylindricalRiser(BaseModel):
     modulus_m: float
 
 
+def _diameter_on_contact(
+    without_contact_m: float, modulus_m: float, ratio: float, end_faces: int, contact_m: float
+) -> float:
+    # The largest root of r D^3 - M (4 r + n) D^2 + M d^2 = 0, see size_cylindrical_riser. With
+    # D_0 = M (4 r + n) / r, the diameter for d = 0, and x = D / D_0 it is x^3 - x^2 + q = 0,
+    # q = (d / D_0)^2 / (4 r + n), whose largest root is x = (1 + 2 cos(t / 3)) / 3 with
+    # cos(t) = 1 - 27 q / 2 (put 3 x - 1 = 2 c into 4 c^3 - 3 c = cos(t)).
+    narrowest = _checked_cylinder_modulus(
+        contact_m, _computed(ratio * contact_m, name="height_m"), end_faces, contact_m
+    )
+    if modulus_m < narrowest:
+        raise ValueError(
+            f"contact_diameter_m = {contact_m} is wider than the riser: a riser of that diameter "
+            f"already has a modulus of {narrowest} m, above required_modulus_m = {modulus_m}. A "
+            "narrower riser stands on metal with its whole base; use bottom_cools=False"
+        )
+    q = (contact_m / without_contact_m) ** 2 / (4.0 * ratio + end_faces)
+    # cos(t) is at least -1 for M >= M_d; rounding can put it a last digit below.
+    angle = math.acos(max(-1.0, 1.0 - 13.5 * q))
+    root = without_contact_m * (1.0 + 2.0 * math.cos(angle / 3.0)) / 3.0
+    root = max(root, contact_m)
+    # A squat riser hardly wider than its contact (4 r + n near 3, M near M_d) has a modulus that
+    # hardly depends on D. The root is then known to about half the digits only, too far off for
+    # the single float steps of _reach_modulus: widen it by steps that double.
+    step = math.ulp(root)
+    while _cylinder_modulus(root, ratio * root, end_faces, contact_m) < modulus_m:
+        root += step
+        step *= 2.0
+    return root
+
+
 def size_cylindrical_riser(
     required_modulus_m: float,
     *,
@@ -443,6 +522,7 @@ def size_cylindrical_riser(
     height_to_diameter_source_keys: SourceKeys,
     top_cools: bool,
     bottom_cools: bool,
+    contact_diameter_m: float | None = None,
 ) -> Result[CylindricalRiser]:
     """Return the cylinder of a given ``H/D`` whose modulus reaches ``required_modulus_m``.
 
@@ -462,6 +542,19 @@ def size_cylindrical_riser(
     :func:`required_riser_modulus_m` as ``required_modulus_m`` and merge its warnings and
     source keys; this function adds only those of the ratio.
 
+    With a contact of diameter ``d`` (:func:`cylinder_modulus_m`) the modulus is
+    ``M = r D / (4 r + n - (d / D)^2)``, so ``D`` solves::
+
+        r D^3 - M (4 r + n) D^2 + M d^2 = 0
+
+    A riser as wide as its contact has the modulus ``M_d = r d / (4 r + n - 1)``. For
+    ``M > M_d`` the left side is positive at ``D = 0`` and negative at ``D = d``: one root is
+    negative, one is narrower than the contact, and the largest is the riser. For
+    ``M < M_d`` a riser narrower than the contact is enough; it stands on metal with its
+    whole base, and the contact is refused. The modulus reaches ``M`` here too, but ``D`` is
+    the smallest one only up to rounding where the modulus hardly changes with ``D`` (a squat
+    riser hardly wider than its contact).
+
     The ratio depends on the riser type and the foundry practice, so it has no default:
     pass it with the BibTeX keys of its source.
 
@@ -472,8 +565,9 @@ def size_cylindrical_riser(
             when it has none.
         top_cools: Whether the top face of the riser is part of its cooling surface.
         bottom_cools: Whether the bottom face is part of it (not for a riser standing on
-            the casting with its whole base; for one on a neck see
-            :func:`cylinder_modulus_m`).
+            the casting with its whole base).
+        contact_diameter_m: Diameter ``d`` of the round part of the bottom that is on metal,
+            such as the section of a riser neck. Only with ``bottom_cools=True``.
 
     Returns:
         A :class:`CylindricalRiser`; the result unit ``"m"`` is that of its lengths (the
@@ -483,30 +577,42 @@ def size_cylindrical_riser(
 
     Raises:
         ValueError: if ``required_modulus_m`` or ``height_to_diameter`` is not a positive
-            finite number, a source key is invalid, or a dimension, the volume or a
-            partial product (``D H``, ``pi D^2``) overflows or underflows.
-        TypeError: if ``required_modulus_m`` or ``height_to_diameter`` is not a number,
-            the source keys are a string, or ``top_cools`` or ``bottom_cools`` is not a
-            bool.
+            finite number, a source key is invalid, the contact is not a positive finite
+            number, is given with ``bottom_cools=False`` or is wider than the riser would
+            be, or a dimension, the volume or a partial product (``D H``, ``pi D^2``)
+            overflows or underflows.
+        TypeError: if ``required_modulus_m``, ``height_to_diameter`` or
+            ``contact_diameter_m`` is not a number, the source keys are a string, or
+            ``top_cools`` or ``bottom_cools`` is not a bool.
     """
     modulus = _positive(required_modulus_m, name="required_modulus_m")
     ratio = _positive(height_to_diameter, name="height_to_diameter")
     keys = check_source_keys(height_to_diameter_source_keys, parameter="height_to_diameter")
     end_faces = _cooling_end_faces(top_cools=top_cools, bottom_cools=bottom_cools)
 
+    contact = _contact(contact_diameter_m, bottom_cools=bottom_cools)
+
     height = _computed(modulus * (4.0 * ratio + end_faces), name="height_m")
     diameter = _computed(height / ratio, name="diameter_m")
+    if contact > 0.0:
+        diameter = _diameter_on_contact(diameter, modulus, ratio, end_faces, contact)
+        height = _computed(ratio * diameter, name="height_m")
     # The float steps below compare moduli computed from D H; check it first.
     _computed(diameter * height, name="D H in modulus_m")
     diameter, height = _reach_modulus(
-        diameter, height, ratio=ratio, end_faces=end_faces, required_m=modulus
+        diameter,
+        height,
+        ratio=ratio,
+        end_faces=end_faces,
+        contact_m=contact,
+        required_m=modulus,
     )
     # A step past the largest float gives inf; the modulus and volume checks below catch it.
     riser = CylindricalRiser(
         diameter_m=_computed(diameter, name="diameter_m"),
         height_m=_computed(height, name="height_m"),
         volume_m3=_cylinder_volume(diameter, height),
-        modulus_m=_checked_cylinder_modulus(diameter, height, end_faces),
+        modulus_m=_checked_cylinder_modulus(diameter, height, end_faces, contact),
     )
     warnings: tuple[RuleWarning, ...] = ()
     if not keys:

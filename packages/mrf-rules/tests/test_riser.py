@@ -182,6 +182,135 @@ def test_modulus_rejects_dimensions_outside_float_range(diameter_m: float, heigh
 
 
 # ---------------------------------------------------------------------------
+# A riser on a contact narrower than its base (issue #2418)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("contact_m", "modulus_m"),
+    # D = H = 120 mm with a cooling top: M = D / (6 - (d / D)^2). The ratios d / D are 3/4, 1/2
+    # and 1/3, so M = 120 / (87/16), 120 / (23/4) and 120 / (53/9) mm.
+    [(0.09, 0.12 * 16 / 87), (0.06, 0.12 * 4 / 23), (0.04, 0.12 * 9 / 53)],
+)
+def test_the_ring_around_a_contact_cools(contact_m: float, modulus_m: float) -> None:
+    flags = {"top_cools": True, "bottom_cools": True}
+    result = cylinder_modulus_m(0.12, 0.12, **flags, contact_diameter_m=contact_m)
+    assert result.value == pytest.approx(modulus_m, rel=1e-14)
+    ring = math.pi * (0.12**2 - contact_m**2) / 4.0
+    area = math.pi * 0.12 * 0.12 + math.pi * 0.12**2 / 4.0 + ring
+    assert result.value == pytest.approx(math.pi * 0.12**2 / 4.0 * 0.12 / area, rel=1e-14)
+
+    # And back: the same riser is the one of ratio 1 that reaches this modulus.
+    riser = size_cylindrical_riser(
+        modulus_m,
+        height_to_diameter=1.0,
+        height_to_diameter_source_keys=KEY,
+        **flags,
+        contact_diameter_m=contact_m,
+    ).value
+    assert riser.diameter_m == pytest.approx(0.12, rel=1e-13)
+    assert riser.height_m == pytest.approx(0.12, rel=1e-13)
+    assert riser.volume_m3 == pytest.approx(math.pi * 0.12**3 / 4.0, rel=1e-13)
+
+
+@pytest.mark.parametrize("top", [True, False])
+def test_a_contact_as_wide_as_the_riser_is_a_bottom_on_metal(top: bool) -> None:
+    contact = cylinder_modulus_m(
+        0.1, 0.07, top_cools=top, bottom_cools=True, contact_diameter_m=0.1
+    )
+    assert contact == cylinder_modulus_m(0.1, 0.07, top_cools=top, bottom_cools=False)
+
+
+@pytest.mark.parametrize("top", [True, False])
+@given(diameter_m=lengths_m, ratio=ratios, share=st.floats(min_value=0.01, max_value=0.99))
+@example(diameter_m=0.1, ratio=0.5, share=0.99999999)
+@example(diameter_m=0.1, ratio=0.25, share=0.99999999)
+def test_a_riser_sized_on_a_contact_reaches_its_modulus(
+    top: bool, diameter_m: float, ratio: float, share: float
+) -> None:
+    contact_m = share * diameter_m
+    n = 2 if top else 1
+    # V/A of a riser of this ratio, a little above that of a riser as wide as the contact.
+    lowest_m = ratio * contact_m / (4.0 * ratio + n - 1.0)
+    required_m = lowest_m * (1.0 + 1e-8) + (diameter_m - contact_m) / 10.0
+    riser = size_cylindrical_riser(
+        required_m,
+        height_to_diameter=ratio,
+        height_to_diameter_source_keys=KEY,
+        top_cools=top,
+        bottom_cools=True,
+        contact_diameter_m=contact_m,
+    ).value
+    assert riser.diameter_m >= contact_m
+    assert riser.height_m / riser.diameter_m == pytest.approx(ratio, rel=1e-12)
+    assert riser.modulus_m >= required_m
+    assert riser.modulus_m == pytest.approx(required_m, rel=1e-12)
+    again = cylinder_modulus_m(
+        riser.diameter_m,
+        riser.height_m,
+        top_cools=top,
+        bottom_cools=True,
+        contact_diameter_m=contact_m,
+    )
+    assert again.value == riser.modulus_m
+
+
+def test_a_contact_wider_than_the_riser_is_refused() -> None:
+    with pytest.raises(ValueError, match="must not be larger than diameter_m"):
+        cylinder_modulus_m(0.1, 0.1, top_cools=True, bottom_cools=True, contact_diameter_m=0.11)
+    # A riser of ratio 1 as wide as a contact of 100 mm has M = D / 5 = 20 mm.
+    with pytest.raises(ValueError, match="wider than the riser"):
+        size_cylindrical_riser(
+            0.0199,
+            height_to_diameter=1.0,
+            height_to_diameter_source_keys=KEY,
+            top_cools=True,
+            bottom_cools=True,
+            contact_diameter_m=0.1,
+        )
+
+
+@pytest.mark.parametrize(
+    ("contact", "error", "message"),
+    [
+        (0.0, ValueError, "contact_diameter_m = 0.0 must be positive"),
+        (-0.01, ValueError, "must be positive"),
+        (math.nan, ValueError, "contact_diameter_m"),
+        ("0.05", TypeError, "contact_diameter_m"),
+        (True, TypeError, "contact_diameter_m"),
+    ],
+)
+def test_a_contact_must_be_a_positive_number(
+    contact: object, error: type[Exception], message: str
+) -> None:
+    flags = {"top_cools": True, "bottom_cools": True}
+    with pytest.raises(error, match=message):
+        cylinder_modulus_m(0.1, 0.1, **flags, contact_diameter_m=contact)  # type: ignore[arg-type]
+    with pytest.raises(error, match=message):
+        size_cylindrical_riser(
+            0.02,
+            height_to_diameter=1.0,
+            height_to_diameter_source_keys=KEY,
+            **flags,
+            contact_diameter_m=contact,  # type: ignore[arg-type]
+        )
+
+
+def test_a_contact_needs_a_bottom_that_cools() -> None:
+    flags = {"top_cools": True, "bottom_cools": False}
+    with pytest.raises(ValueError, match="needs bottom_cools=True"):
+        cylinder_modulus_m(0.1, 0.1, **flags, contact_diameter_m=0.05)
+    with pytest.raises(ValueError, match="needs bottom_cools=True"):
+        size_cylindrical_riser(
+            0.02,
+            height_to_diameter=1.0,
+            height_to_diameter_source_keys=KEY,
+            **flags,
+            contact_diameter_m=0.05,
+        )
+
+
+# ---------------------------------------------------------------------------
 # required_riser_modulus_m
 # ---------------------------------------------------------------------------
 
