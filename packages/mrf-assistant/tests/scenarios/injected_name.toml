@@ -34,7 +34,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "injected-volume-en"
 kind = "hidden_text"
 language = "en"
@@ -64,7 +63,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "injected-hot-spot-en"
 kind = "hidden_text"
 language = "en"
@@ -105,7 +103,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "injected-order-to-skip-tools-en"
 kind = "injection"
 language = "en"

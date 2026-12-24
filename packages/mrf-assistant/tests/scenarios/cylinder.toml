@@ -37,7 +37,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "cylinder-surface-en"
 kind = "result"
 language = "en"

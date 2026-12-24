@@ -59,7 +59,8 @@ def report(evaluation: Evaluation, runs: int) -> str:
     """Return the scores of ``runs`` runs of each scenario as Markdown."""
     lines = [
         f"Runs of each scenario: {runs}. A scenario is stable when all of several runs are right.",
-        "A run is to review when no person has judged something in its answer yet.",
+        "A run is to review when nobody has judged its answer yet.",
+        "No casting engineer has confirmed the right answers of the set yet.",
         "",
         "| Kind | Scenarios | Right runs | To review | Wrong runs | Stable |",
         "|---|---|---|---|---|---|",
@@ -70,9 +71,9 @@ def report(evaluation: Evaluation, runs: int) -> str:
             tuple(s for s in evaluation.scores if kind is None or s.scenario.kind == kind)
         )
         lines.append(
-            f"| {kind or '**all**'} | {len(part.scores)} | {part.right_run_share:.1%} "
-            f"| {1 - part.right_run_share - part.wrong_run_share:.1%} "
-            f"| {part.wrong_run_share:.1%} | {_percent(part.stable_share)} |"
+            f"| {kind or '**all**'} | {len(part.scores)} | {part.right_runs} "
+            f"| {len(part.runs) - part.right_runs - part.wrong_runs} "
+            f"| {part.wrong_runs} | {_percent(part.stable_share)} |"
         )
     lines += [
         "",
@@ -159,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             with args.judgments.open("a", encoding="utf-8") as file:
                 file.write(separator + added)
         print(f"\nNew answers to judge in {args.judgments}: {added.count('[[judgment]]')}")
-    return 0 if evaluation.right_run_share == 1.0 else 1
+    return 0 if evaluation.right_runs == len(evaluation.runs) else 1
 
 
 if __name__ == "__main__":

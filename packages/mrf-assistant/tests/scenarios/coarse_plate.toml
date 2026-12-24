@@ -27,7 +27,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "coarse-voxels-hot-spot-en"
 kind = "out_of_range"
 language = "en"

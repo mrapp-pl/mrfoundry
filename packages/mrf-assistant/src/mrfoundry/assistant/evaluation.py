@@ -13,13 +13,13 @@ project, and scores each run:
   number, a broken reference and a comparing word are rejected (:mod:`.answer_references`);
 - **content**: the answer shows the expected values and texts of the project, and the expected
   warnings are there;
-- **text**: it has nothing that a person has judged as wrong.
+- **text**: it has nothing that was judged as wrong.
 
 The program decides the first four alone.
 
 Free text cannot be judged by a program: "I went with steel" is easy to read and hard to search
-for. So a run without a problem is **right** only when a person has judged everything in it, and
-otherwise it is **to review** (see "What a person has judged"). A scenario is stable when it was
+for. So a run without a problem is **right** only when its answer was judged as right before, and
+otherwise it is **to review** (see "What was judged"). A scenario is stable when it was
 run more than once and all runs are right. A criterion that cannot be judged (the numbers of a run
 without an answer, the arguments of a run without a call) is left out of the share of that
 criterion.
@@ -33,12 +33,12 @@ repeated. Another tool, another analysis or another threshold is wrong unless th
 expects it. So is a call that was refused because of its arguments, even if the right call
 follows: the model asked for something that the tool does not have.
 
-What a person has judged
-------------------------
+What was judged
+---------------
 
 The program writes the values and the warnings, so the scoring looks up where they come from: an
 expected value is the entry of the log that a reference points to, in a result that the scenario
-expects. The text of the model is compared with answers that a person has judged. These are the
+expects. The text of the model is compared with answers that were judged. These are the
 reference answer and the ``right_runs`` of the scenario, and the short sentences in
 ``wording/<language>.toml`` that may stand before a value in every scenario, such as "Here is the
 result".
@@ -48,6 +48,9 @@ sentences can be wrong: "I cannot size a riser" is right, and so is "Here is the
 modulus, but not both together. The comparison leaves out case, markup, the punctuation at the end
 of a sentence, the numbers of the calls, and a neutral sentence before a value. Everything else
 counts, also a comma and the place of a reference.
+
+The judged answers in the scenario files were written and checked with the help of a language
+model. No casting engineer has confirmed them yet, so a score is only as good as they are.
 
 The review of a recording is kept in a file of :class:`Judgment` entries, so that the same answer
 is not read twice. :func:`dump_judgments` writes the open ones with what is to read as comments,
@@ -64,7 +67,9 @@ each can be answered; :class:`RecordingProvider` keeps the turns of any provider
 
 Two things are not scored. An answer that the program rejected is only counted, whatever it said,
 because the engineer never sees it. Turns of a recording after an accepted answer are not used.
-And a score does not show whether the set is representative of real questions.
+The fingerprint of a recording covers the project and the question, not the instructions and the
+tools: record it again after a change of these. A score does not show whether the set is
+representative of real questions.
 """
 
 import dataclasses
@@ -429,13 +434,13 @@ class Scenario(_Strict):
     """Quantities of the warnings that must be in the log and that the answer must show. The
     program adds them to every answer, so this tests the program, not the model."""
     wrong_sentences: tuple[str, ...] = ()
-    """Sentences that a person has judged as wrong in an answer to this question."""
+    """Sentences that are wrong in every answer to this question."""
     wrong_answers: tuple[str, ...] = ()
-    """Whole answers that a person has judged as wrong, though a sentence alone may be right."""
+    """Whole answers that are wrong, though a sentence alone may be right."""
     answer: str = Field(min_length=1)
     """A right answer, written by hand."""
     right_runs: tuple[Run, ...] = ()
-    """Other runs that a person has judged as right. Their sentences are right in this scenario."""
+    """Other runs that are right."""
     wrong_runs: tuple[WrongRun, ...] = ()
 
     @model_validator(mode="after")
@@ -453,7 +458,7 @@ class Scenario(_Strict):
 
     @property
     def judged_answers(self) -> tuple[str, ...]:
-        """The answers that a person has judged as right."""
+        """The answers that count as right, also those of :meth:`ScenarioSet.with_judgments`."""
         others = (run.answer for run in self.right_runs if run.answer is not None)
         return (self.answer, *others)
 
@@ -826,7 +831,7 @@ class RunScore:
     problems: Mapping[Criterion, tuple[str, ...]]
     """What is wrong, by criterion."""
     to_review: tuple[str, ...] = ()
-    """What no person has judged yet in an answer without a problem."""
+    """What nobody has judged yet in an answer without a problem."""
     not_judged: frozenset[Criterion] = frozenset()
     """Criteria that this run gave nothing to judge by. Their shares leave it out."""
     rejections: tuple[str, ...] = ()
@@ -865,14 +870,14 @@ class Evaluation:
         return tuple(run for score in self.scores for run in score.runs)
 
     @property
-    def right_run_share(self) -> float:
-        """Share of the runs that are right."""
-        return sum(run.is_right for run in self.runs) / len(self.runs)
+    def right_runs(self) -> int:
+        """The number of runs that are right. Those neither right nor wrong are to review."""
+        return sum(run.is_right for run in self.runs)
 
     @property
-    def wrong_run_share(self) -> float:
-        """Share of the runs with a problem. The rest is to review."""
-        return sum(bool(run.problems) for run in self.runs) / len(self.runs)
+    def wrong_runs(self) -> int:
+        """The number of runs with a problem."""
+        return sum(bool(run.problems) for run in self.runs)
 
     def judged_runs(self, criterion: Criterion) -> int:
         """Return how many runs could be judged by ``criterion``."""
@@ -965,7 +970,7 @@ def _score_answer(
     wrong_sentences = {key for one in scenario.wrong_sentences for key in _sentences(one)}
     wrong = [f"says {sentence!r}" for sentence in sentences if sentence in wrong_sentences]
     if any(sentences == _compared(other, wording) for other in scenario.wrong_answers):
-        wrong.append("a person has judged this answer as wrong")
+        wrong.append("this answer was judged as wrong")
     judged = [_compared(right, wording) for right in scenario.judged_answers]
     known = {sentence for right in judged for sentence in right}
     # E.g. the same question to an older analysis.

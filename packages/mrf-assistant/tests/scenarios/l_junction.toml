@@ -21,7 +21,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "l-volume-en"
 kind = "result"
 language = "en"

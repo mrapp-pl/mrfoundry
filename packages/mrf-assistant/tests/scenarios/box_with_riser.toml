@@ -60,7 +60,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "riser-surface-en"
 kind = "result"
 language = "en"

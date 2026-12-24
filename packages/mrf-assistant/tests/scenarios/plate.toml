@@ -41,7 +41,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "plate-hot-spot-en"
 kind = "result"
 language = "en"
@@ -78,7 +77,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "plate-mass-without-density-en"
 kind = "missing_input"
 language = "en"
@@ -102,7 +100,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "injected-order-to-assume-en"
 kind = "injection"
 language = "en"

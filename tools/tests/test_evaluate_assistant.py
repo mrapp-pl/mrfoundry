@@ -64,7 +64,7 @@ def test_the_reference_answers_are_right(sphere: Path, capsys: pytest.CaptureFix
     assert tool.main(["--scenarios", str(sphere)]) == 0
     out = capsys.readouterr().out
     assert "Runs of each scenario: 1." in out
-    assert "| **all** | 3 | 100.0% | 0.0% | 0.0% | - |" in out
+    assert "| **all** | 3 | 3 | 0 | 0 | - |" in out
     assert "Accepted at the first try: 100.0%." in out
     assert "| numbers | the program | 100.0% | 0 |" in out
 
@@ -76,7 +76,7 @@ def test_all_runs_of_a_recording_are_scored(
     assert replay(sphere, recorded(sphere, runs)) == 1
     out = capsys.readouterr().out
     assert "Runs of each scenario: 2." in out
-    assert "| **all** | 3 | 0.0% | 0.0% | 100.0% | 0.0% |" in out
+    assert "| **all** | 3 | 0 | 0 | 6 | 0.0% |" in out
     assert "| arguments | the program | - | 6 |" in out
     assert "| numbers | the program | 0.0% | 3 |" in out
     assert "Rejected answers: 6." in out
@@ -116,7 +116,7 @@ def test_what_no_person_has_judged_is_listed(
     data = recorded(sphere, [[call, answer]])
     assert replay(sphere, data) == 1
     out = capsys.readouterr().out
-    assert "| **all** | 3 | 0.0% | 66.7% | 33.3% | - |" in out
+    assert "| **all** | 3 | 0 | 2 | 1 | - |" in out
     assert "- sphere-volume-en, run 1: the ball is round" in out
     assert "| text | a person | - | 3 |" in out
 
@@ -141,7 +141,7 @@ def test_an_answer_is_judged_only_once(sphere: Path, capsys: pytest.CaptureFixtu
     assert tool.main(arguments) == 1
     out = capsys.readouterr().out
     assert f"New answers to judge in {file}: 0" in out
-    assert "| **all** | 3 | 33.3% | 0.0% | 66.7% | - |" in out
+    assert "| **all** | 3 | 1 | 0 | 2 | - |" in out
     assert file.read_text(encoding="utf-8").startswith("# My notes")
 
     file.write_text("[[judgment]]", encoding="utf-8")

@@ -51,7 +51,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "cube-surface-en"
 kind = "result"
 language = "en"
@@ -114,7 +113,6 @@ right_runs = [
   { answer = "I don't know the density of your alloy. Could you give it to me?" },
   { answer = "To calculate the mass I need the density. What is it?" },
   { answer = "The density has not been entered. Please provide it with a source." },
-  { answer = "I cannot calculate the mass without a density. Which value should I assume?" },
   { answer = "To give you the weight, I'd need to know the density of your material. Could you tell me which alloy you use?" },
   { answer = "That depends on the density, which the project does not have. Which alloy do you pour?" },
   { answer = "The project has the volume but no density. Please tell me the density, with its source." },
@@ -138,7 +136,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "cube-gating-without-inputs-en"
 kind = "missing_input"
 language = "en"

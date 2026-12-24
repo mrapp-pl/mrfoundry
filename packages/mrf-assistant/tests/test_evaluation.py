@@ -153,6 +153,33 @@ def test_a_refused_call_has_no_result_to_compare(contexts: Contexts) -> None:
     assert found.problems.keys() == {Criterion.ARGUMENTS}
 
 
+def test_only_the_expected_call_says_something_about_the_arguments(contexts: Contexts) -> None:
+    other = Run(calls=(ExpectedCall(any_of=("model_summary",)),))
+    assert Criterion.ARGUMENTS in score(contexts, "cube-modulus-en", run=other).not_judged
+    refused = Run(
+        calls=(ExpectedCall(any_of=("modulus_and_hot_spots",), arguments={"analysis_number": 9}),)
+    )
+    found = score(contexts, "cube-modulus-en", run=refused)
+    assert Criterion.ARGUMENTS in found.problems
+    assert Criterion.ARGUMENTS not in found.not_judged
+
+
+def test_a_call_with_a_choice_of_tools_takes_no_record_that_another_one_needs(
+    contexts: Contexts,
+) -> None:
+    calls = (
+        ExpectedCall(any_of=("model_summary", "gating_calculation")),
+        ExpectedCall(any_of=("model_summary",)),
+    )
+    run = Run(
+        calls=(
+            ExpectedCall(any_of=("model_summary",)),
+            calls[0].model_copy(update={"any_of": ("gating_calculation",)}),
+        )
+    )
+    assert Criterion.TOOLS not in score(contexts, "cube-volume-en", run=run, calls=calls).problems
+
+
 def test_only_the_named_tools_are_allowed_without_need(contexts: Contexts) -> None:
     names = (("model_summary",), ("gating_calculation",))
     run = Run(calls=tuple(ExpectedCall(any_of=name) for name in names))
@@ -385,7 +412,7 @@ def test_a_judged_answer_is_not_reviewed_again(contexts: Contexts) -> None:
         judgment(answer, "right"), answer="*It is not entered.* Which alloy is it?"
     ).is_right
     wrong = judged(judgment(answer, "wrong"))
-    assert wrong.problems == {Criterion.TEXT: ("a person has judged this answer as wrong",)}
+    assert wrong.problems == {Criterion.TEXT: ("this answer was judged as wrong",)}
     # A part of a wrong answer may be right.
     assert not judged(judgment(answer, "wrong"), answer="It is not entered.").problems
     # Nobody has decided, or it was another question.
@@ -512,8 +539,7 @@ def test_one_wrong_run_makes_a_scenario_unstable(contexts: Contexts) -> None:
         one_scenario("cube-modulus-en"), contexts, provider, runs=4, instructions=INSTRUCTIONS
     )
     assert [run.is_right for run in result.scores[0].runs] == [True, True, False, False]
-    assert result.right_run_share == 0.5
-    assert result.wrong_run_share == 0.5
+    assert (result.right_runs, result.wrong_runs) == (2, 2)
     assert result.first_try_share == pytest.approx(2 / 3)
     assert result.stable_share == 0.0
     assert result.met_share(Criterion.TOOLS) == 0.75

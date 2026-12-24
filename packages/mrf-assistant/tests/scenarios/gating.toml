@@ -49,7 +49,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "gating-poured-mass-en"
 kind = "result"
 language = "en"
@@ -77,7 +76,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "gating-velocity-en"
 kind = "result"
 language = "en"
@@ -129,7 +127,6 @@ wrong_runs = [
 ]
 
 [[scenario]]
-# Translated from the Polish set.
 id = "gating-zones-without-analysis-en"
 kind = "missing_input"
 language = "en"
