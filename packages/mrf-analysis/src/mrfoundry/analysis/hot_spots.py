@@ -232,7 +232,8 @@ a single flat maximum. Measured on the T0 plate rotated by (1, 2, 0) degrees: it
 exactly the spacings with an even ``n``, 30 of the 101 from 1.5 to 4 mm in steps of 0.025 mm.
 This is not a rule for every tilt: with less tilt the count may not change across the plate,
 and with more tilt the areas of one count are narrower, so the prominence can be smaller for
-an even ``n`` and larger than 0 for an odd one.
+an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate, but there it
+stayed below the limit.
 
 Memory and time
 ---------------

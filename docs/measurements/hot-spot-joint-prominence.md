@@ -69,8 +69,8 @@ Worst spurious prominence per joint and thickness, in voxel edges (and in units 
   worst known value is therefore 0.556, not 0.551.
 - **Later finding (issue #2381).** On the automatic grid (3.04, 3.04 and 3.05 mm) the same plate gives 0.578 of the
   threshold: one voxel edge, as on this plate at every measured spacing with an even whole number of voxels across it
-  (module docstring, "Warnings"). The worst known value is therefore now 0.578. The values 0.556 below are those of this
-  measurement.
+  (module docstring, "Warnings"). The largest value of that sweep is 0.579, at a requested 2.35 mm (2.33, 2.33 and
+  2.34 mm). The values 0.556 below are those of this measurement.
 - Production check of the worst T rotation: the T0 T junction of `test_hot_spots.py` (20 mm plates) rotated by
   (83.6, 45.6, 86.9) degrees with the default grid generator gives 0.215 of the threshold at a requested 2.5 mm, and
   0.533 with a false warning at a requested 1.67 mm (spacing 1.655, 1.669 and 1.665 mm). So the exceedance on joints
