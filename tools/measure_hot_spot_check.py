@@ -206,7 +206,7 @@ def domain_of(shape: Shape, cell_mm: float) -> MaterialDomain:
     low = np.floor((corners.min(axis=0) - SAND_AROUND_MM) / cell_mm) * cell_mm
     high = corners.max(axis=0) + SAND_AROUND_MM
     counts = tuple(math.ceil(n) for n in ((high - low) / cell_mm - 1e-9).tolist())
-    centers = np.stack(np.indices(counts), axis=-1) * cell_mm + low + cell_mm / 2.0
+    centers = np.moveaxis(np.indices(counts), 0, -1) * cell_mm + low + cell_mm / 2.0
     at = centers @ turn  # turned back: the inverse of a rotation is its transpose
     ids = np.full(counts, SAND, dtype=np.uint8)
     for number, box in enumerate(boxes):
