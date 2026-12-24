@@ -194,7 +194,8 @@ def _turn(degrees: tuple[float, float, float]) -> NDArray[np.float64]:
     about_x = [[1, 0, 0], [0, math.cos(x), -math.sin(x)], [0, math.sin(x), math.cos(x)]]
     about_y = [[math.cos(y), 0, math.sin(y)], [0, 1, 0], [-math.sin(y), 0, math.cos(y)]]
     about_z = [[math.cos(z), -math.sin(z), 0], [math.sin(z), math.cos(z), 0], [0, 0, 1]]
-    return np.array(about_z) @ np.array(about_y) @ np.array(about_x)
+    turn: NDArray[np.float64] = np.array(about_z) @ np.array(about_y) @ np.array(about_x)
+    return turn
 
 
 def domain_of(shape: Shape, cell_mm: float) -> MaterialDomain:
