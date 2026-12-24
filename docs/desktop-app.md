@@ -351,8 +351,9 @@ without a mold top. The viewing direction of the model before is not kept. The w
 shown, with its mold-top arrow and its parting plane. When the 3D view
 changes its size later (the window or a panel is resized, or a panel opens),
 the camera does not move; **Reset view** shows the whole model again. Only when the result of an
-analysis is shown is the whole model shown again in the same viewing direction, and only if you
-have not turned, moved or zoomed the view since the app last fitted it.
+analysis is shown or a language is chosen in the **Language** menu is the whole model shown again
+in the same viewing direction, and only if you have not turned, moved or zoomed the view since the
+app last fitted it.
 
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice

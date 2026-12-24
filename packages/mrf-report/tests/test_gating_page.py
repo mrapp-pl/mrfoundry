@@ -110,6 +110,20 @@ def test_the_import_warnings_are_shown_only_when_there_are_some(
     assert "<li>fictitious &lt;first&gt;</li><li>fictitious second</li>" in page
 
 
+@pytest.mark.parametrize("for_print", [False, True])
+def test_no_warnings_of_the_calculation_does_not_contradict_an_import_warning(
+    result: Result[GatingCalculation], for_print: bool
+) -> None:
+    assert not result.warnings
+    page = _page(result, import_warnings=("fictitious",), for_print=for_print)
+    assert "Warnings of reading the casting model (1)" in page
+    assert page.count('<p class="ok">No warnings of the calculation.</p>') == 1
+    assert "No warnings." not in page
+    without = _page(result, for_print=for_print)
+    assert without.count('<p class="ok">No warnings.</p>') == 1
+    assert "No warnings of the calculation" not in without
+
+
 def test_hostile_text_is_escaped(result: Result[GatingCalculation]) -> None:
     page = _page(result, HOSTILE, import_warnings=(HOSTILE,))
     assert not re.search(r"<(script|img)", page)
