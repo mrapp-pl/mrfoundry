@@ -261,6 +261,25 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
     assert dialog.compute_settings == stored
 
 
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "The number of threads has no effect on the analysis at present."),
+        ("pl", "Liczba wątków nie ma obecnie wpływu na analizę."),
+    ],
+)
+def test_the_threads_group_says_that_the_number_has_no_effect(
+    open_dialog: OpenDialog, set_language: Callable[[str], None], language: str, text: str
+) -> None:
+    dialog = open_dialog()
+    set_language(language)
+    assert dialog.threads_hint_label.isVisible()
+    assert dialog.threads_box.isAncestorOf(dialog.threads_hint_label)
+    assert dialog.threads_hint_label.text() == text
+    dialog.threads_radio.click()
+    assert dialog.threads_hint_label.isVisible()
+
+
 def test_threads_above_the_available_count_are_shown_reduced(open_dialog: OpenDialog) -> None:
     stored = ComputeSettings(threads=64)
     dialog = open_dialog(stored)
@@ -269,6 +288,7 @@ def test_threads_above_the_available_count_are_shown_reduced(open_dialog: OpenDi
     warning = threads_to_use(stored, available_threads=_CORES).warning
     assert warning is not None
     assert dialog.threads_warning_label.isVisible()
+    assert "will be used" not in warning
     # The same warning, as a sentence.
     assert dialog.threads_warning_label.text() == f"{warning[0].upper()}{warning[1:]}."
 
@@ -389,7 +409,9 @@ def test_an_open_dialog_follows_the_language(
     assert not {text for text in english if text} & set(polish)
     assert dialog.memory_label.text() == "Pamięć: łącznie: 32,00 GiB, teraz dostępne: 20,50 GiB"
     assert "(32,00 GiB)" in dialog.memory_warning_label.text()
-    assert "(64)" in dialog.threads_warning_label.text()
+    assert dialog.threads_warning_label.text() == (
+        "Wybrana liczba wątków (64) jest większa niż dostępna (16); zmniejszono ją do 16."
+    )
     assert dialog.memory_edit.text() == "32,5"
     assert dialog.threads_edit.accessibleName() == "Liczba wątków:"
     assert dialog.memory_edit.accessibleName() == "Własna wartość (GiB):"

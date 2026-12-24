@@ -130,6 +130,10 @@
         <translation>Wątki</translation>
     </message>
     <message>
+        <source>The number of threads has no effect on the analysis at present.</source>
+        <translation>Liczba wątków nie ma obecnie wpływu na analizę.</translation>
+    </message>
+    <message>
         <source>&amp;All available threads</source>
         <translation>&amp;Wszystkie dostępne wątki</translation>
     </message>
@@ -154,8 +158,8 @@
         <translation>Wła&amp;sna wartość (GiB):</translation>
     </message>
     <message>
-        <source>The chosen number of threads ({chosen}) is above the number available ({available}); {available} will be used.</source>
-        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); użyta zostanie liczba {available}.</translation>
+        <source>The chosen number of threads ({chosen}) is above the number available ({available}); it is reduced to {available}.</source>
+        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); zmniejszono ją do {available}.</translation>
     </message>
     <message>
         <source>This value is above the total memory of this computer ({total}); the maximum will be used.</source>
@@ -842,6 +846,10 @@
         <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
         <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>
+    <message>
+        <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
+        <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
 </context>
 <context>
     <name>GatingInputPanel</name>
@@ -1002,8 +1010,16 @@
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
         <source>Unsaved changes</source>
         <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>Discard them?</source>
+        <translation>Czy je odrzucić?</translation>
     </message>
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
@@ -1719,6 +1735,10 @@
         <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
     </message>
     <message>
+        <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
+        <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
         <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
         <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
     </message>
@@ -2139,8 +2159,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
     <message>
-        <source>Choose how many processor threads the analysis uses</source>
-        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
+        <source>Choose a number of processor threads; it has no effect on the analysis at present</source>
+        <translation>Wybierz liczbę wątków procesora; obecnie nie ma ona wpływu na analizę</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>

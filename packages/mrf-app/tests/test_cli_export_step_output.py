@@ -110,5 +110,9 @@ def test_help_lists_the_output_option(capsys: pytest.CaptureFixture[str]) -> Non
 
     assert exit_info.value.code == 0
     help_text = capsys.readouterr().out
-    assert re.search(r"^  -o, --output OUTPUT\s+the STEP file to create$", help_text, re.MULTILINE)
+    assert re.search(
+        r"^  -o, --output OUTPUT\s+the STEP file to create \(\.step or \.stp\)$",
+        help_text,
+        re.MULTILINE,
+    )
     assert "[-o OUTPUT]" in help_text

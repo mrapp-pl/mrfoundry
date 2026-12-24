@@ -769,8 +769,10 @@ with `.step`, for example `part-export.step`; `.step` is added when the name has
 and writes the stored solid to it in the background; the status bar says "STEP file written:
 \<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
-Standard version of AP242 that the OCCT library offers. The solid is checked for validity
-first. The file is written to a temporary file and checked by reading it back (valid solid, the
+Standard version of AP242 that the OCCT library offers. The STEP model
+in the project is read first: when it is refused, because an older version may have stored an
+incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
 exported STEP file failed the read-back check, so it was discarded and an existing file was

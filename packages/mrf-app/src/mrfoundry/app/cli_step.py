@@ -7,9 +7,10 @@ Usage::
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
-error. It takes the STEP file with ``-o/--output``, like ``mrf import`` and ``mrf report``;
-the older second positional argument still works, and giving both or neither is a usage
-error (exit code 2).
+error, and so is a project whose STEP model can no longer be read. The output must end in
+``.step`` or ``.stp``. It takes the STEP file with ``-o/--output``, like ``mrf import`` and
+``mrf report``; the older second positional argument still works, and giving both or neither is
+a usage error (exit code 2).
 
 ``cli.py`` registers the command with :func:`add_step_parser`. :mod:`mrfoundry.app.step_export`
 loads OCP (about a second), so it is imported in the command, and ``mrf --help`` does not load
@@ -39,8 +40,9 @@ def add_step_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
             "the solid (validity, numbers of solids, shells and faces, volume, area, center "
             "of mass, inertia); on a mismatch nothing is written. A project imported from an STL "
             "file has no solid, nor has a STEP import whose solid could not be stored "
-            "(mrf import warns then). AP242 is written as AP242DIS, the Draft International "
-            "Standard version of AP242."
+            "(mrf import warns then). The STEP model the solid was made from is read first; "
+            "if it is refused, nothing is written. AP242 is written as AP242DIS, the Draft "
+            "International Standard version of AP242."
         ),
     )
     export_step.add_argument("project", help="the .mrcast project file")
@@ -49,7 +51,7 @@ def add_step_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         "--output",
         dest="output_option",
         metavar="OUTPUT",
-        help="the STEP file to create",
+        help="the STEP file to create (.step or .stp)",
     )
     export_step.add_argument(
         "output",
