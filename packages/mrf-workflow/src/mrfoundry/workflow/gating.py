@@ -70,8 +70,9 @@ and not a filling simulation:
   shape. Their mass is in the poured mass; the volume profile, and so the effective head, covers
   the casting alone. Whether the metal level reaches the riser tops is not checked;
 * with a metal level below the top of the casting the effective head is that of the part that
-  fills, but the poured mass is still that of the whole casting. The choke, the flow and the
-  velocities are then larger than those that fill that part in the pour time;
+  fills, but the poured mass is still that of the whole casting. At the calculated effective
+  head the choke, the flow and the velocities are then larger than those that fill that part in
+  the pour time;
 * the effective head and the choke use the reference gate level alone, also when the ingates
   lie at another level or at several levels. A warning says so;
 * an ingate at the metal level or above it is left out: it gets no flow and no velocity, and the
@@ -511,17 +512,6 @@ class GatingCalculation:
     sizing: GatingSizing | None
 
     @property
-    def whole_poured_mass_can_fill(self) -> bool:
-        """Whether the whole gross poured mass is known to have its place below the metal level.
-
-        ``False`` when the casting fills only in part, and with risers: whether the metal level
-        reaches their tops is not checked. The warning on entered ingate areas speaks of the pour
-        time only with ``True``: in a partial fill a narrower choke need not mean a longer pour,
-        and the effective head leaves the risers out, so with them neither direction is certain.
-        """
-        return _whole_poured_mass_can_fill(self.fill_head, self.masses)
-
-    @property
     def ingate_flows(self) -> tuple[IngateFlow | None, ...]:
         """Flow and velocity of every ingate, in the order of :attr:`ingates`.
 
@@ -542,11 +532,6 @@ class GatingCalculation:
             )
         remaining = iter(flows)
         return tuple(None if placement.left_out else next(remaining) for placement in self.ingates)
-
-
-def _whole_poured_mass_can_fill(fill_head: FillProfileHead, masses: MassBalance) -> bool:
-    """See :attr:`GatingCalculation.whole_poured_mass_can_fill`."""
-    return fill_head.filled_volume_fraction >= 1.0 and not masses.riser_volumes_m3
 
 
 class _Steps:
@@ -730,7 +715,6 @@ def calculate_gating(
             inputs,
             ingates,
             left_out=[placement.left_out for placement in placements],
-            whole_mass_can_fill=_whole_poured_mass_can_fill(fill_head, masses),
             surface_m2=mesh.area_m2,
             pour_time_s=pour_time,
             poured_mass_kg=masses.gross_poured_mass_kg,
@@ -812,7 +796,11 @@ def _mass_warnings(
         too_large = "the choke, the flow and the ingate velocities"
         if not has_velocities:
             too_large = "the choke and the flow"
-        effect = f": {too_large} are larger than those that fill this part in the pour time"
+        # Not without the head: an ingate above the reference gate level has less of it.
+        effect = (
+            f": at the calculated effective head {too_large} are larger than those that fill this "
+            "part in the pour time"
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.LOW_CONFIDENCE,
@@ -1040,7 +1028,6 @@ def _sizing(
     ingates: tuple[IngateInput, ...],
     *,
     left_out: Sequence[bool],
-    whole_mass_can_fill: bool,
     surface_m2: float,
     pour_time_s: float,
     poured_mass_kg: float,
@@ -1106,7 +1093,6 @@ def _sizing(
                     velocities,
                     choke,
                     some_left_out=any(left_out),
-                    whole_mass_can_fill=whole_mass_can_fill,
                 )
             )
         elif any(left_out):
@@ -1271,29 +1257,18 @@ def _entered_area_warnings(
     choke_m2: float,
     *,
     some_left_out: bool,
-    whole_mass_can_fill: bool,
 ) -> list[RuleWarning]:
     """Warn when the entered ingates move or resize the choke, the smallest element.
 
-    The message speaks of the pour time only when the whole poured mass is known to go into the
-    mold; see :attr:`GatingCalculation.whole_poured_mass_can_fill`.
+    The message speaks of the flow at the calculated effective head and not of the pour time,
+    which does not follow from the area alone when the casting fills only in part, when it has
+    risers or when an ingate is off the reference gate level.
     """
     total = _open_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)
     if math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL):
         return []
-    side = "narrower" if smallest < choke_m2 else "wider"
-    if whole_mass_can_fill:
-        effect = (
-            f"the pour takes {'more' if smallest < choke_m2 else 'less'} time than the requested "
-            "pour time, for which the flow and the ingate velocities are given"
-        )
-    else:
-        effect = (
-            f"at the calculated effective head the flow is "
-            f"{'smaller' if smallest < choke_m2 else 'larger'} than the calculated flow, for "
-            "which the ingate velocities are given"
-        )
+    side, flow = ("narrower", "smaller") if smallest < choke_m2 else ("wider", "larger")
     digits = _different_digits(smallest, choke_m2)
     counted = " of the ingates below the metal level" if some_left_out else ""
     return [
@@ -1310,7 +1285,9 @@ def _entered_area_warnings(
                 f"with the entered ingate areas{counted}, {format_significant(total, digits)} m2 "
                 "in total, the smallest element of the gating system has "
                 f"{format_significant(smallest, digits)} m2 and is {side} than the calculated "
-                f"choke, {format_significant(choke_m2, digits)} m2: {effect}"
+                f"choke, {format_significant(choke_m2, digits)} m2: at the calculated effective "
+                f"head the flow is {flow} than the calculated flow, for which the ingate "
+                "velocities are given"
             ),
         )
     ]
