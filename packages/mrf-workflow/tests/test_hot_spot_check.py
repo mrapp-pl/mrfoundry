@@ -31,7 +31,12 @@ from mrfoundry.mesh import (
     VoxelGrid,
 )
 from mrfoundry.solid import LiquidRegion, LiquidRegionsResult, SolidificationResult
-from mrfoundry.solid.liquid_regions import LastToFreeze, RegionEnd, RegionOrigin
+from mrfoundry.solid.liquid_regions import (
+    LIQUID_REGIONS_VERSION,
+    LastToFreeze,
+    RegionEnd,
+    RegionOrigin,
+)
 from mrfoundry.solid.result import TimeStepRecord
 from mrfoundry.workflow import Circumstance, HotSpotCheckResult, Verdict, check_hot_spots
 from mrfoundry.workflow import hot_spot_check as module
@@ -159,6 +164,8 @@ def test_metal_that_freezes_last_in_the_middle_agrees() -> None:
     # Within 2.5 cells of the middle there are 1 + 6 + 12 + 8 + 6 + 24 + 24 = 81 of 729 cells.
     assert pair.covered_share == pytest.approx(81 / 729)
     assert pair.tested
+    assert replace(pair, covered_share=0.5).tested
+    assert not replace(pair, covered_share=0.51).tested
     assert pair.circumstances == ()
     assert only.verdict is Verdict.AGREES
     assert found.warnings == ()
@@ -549,6 +556,27 @@ def test_the_width_of_a_turned_slot_and_of_a_turned_round_hole(
         assert around.sand_gap_m == pytest.approx(width_m, abs=math.hypot(*cells_m))
 
 
+@pytest.mark.parametrize("width", [*range(3, 25), 32, 40, 60])
+def test_the_width_of_a_round_hole_along_an_axis(width: int) -> None:
+    # With an even number of cells no cell is on the axis, and the one opposite is farther away.
+    x = np.arange(width + 12) - (width + 11) / 2.0
+    metal = np.repeat((np.hypot(x[:, None], x) >= width / 2.0)[:, :, None], 5, axis=2)
+    ids = np.where(metal, CASTING, SAND).astype(np.uint8)
+    (around,) = module._surroundings(domain_of(ids), metal.astype(np.int32), 1)
+    assert around.sand_gap_m == pytest.approx(width * CELL_M, abs=CELL_M * math.sqrt(2.0))
+
+
+def test_a_chill_in_the_middle_of_the_sand_separates_the_two_sides() -> None:
+    ids = sand(35, 15, 15)
+    ids[block((3, 3, 3), 9)] = CASTING
+    ids[block((17, 3, 3), 9)] = CASTING
+    for middle, expected in ((SAND, 0.05), (CHILL, None)):
+        ids[14, :, :] = middle
+        zones = np.where(ids == CASTING, 1, 0).astype(np.int32)
+        (around,) = module._surroundings(domain_of(ids), zones, 1)
+        assert around.sand_gap_m == (None if expected is None else pytest.approx(expected))
+
+
 @pytest.mark.parametrize("gap", [1, 2, 3, 4])
 def test_the_narrowest_sand_between_two_balls_and_none_around_one(gap: int) -> None:
     x, y, z = np.indices((52, 25, 25)) - 12.0
@@ -721,6 +749,7 @@ def test_both_connectivities(differ: bool) -> None:
     assert found.provenance["connectivity"] == [6, 26]
     record = found.to_provenance()
     assert json.loads(json.dumps(record, allow_nan=False)) == record
+    assert record["liquid_regions_version"] == LIQUID_REGIONS_VERSION
     assert record["min_prominence_m"] == hot_spots(cube()).min_prominence_m
     assert [one["verdict"] for one in record["checks"]] == [
         "disagrees" if differ else "agrees",

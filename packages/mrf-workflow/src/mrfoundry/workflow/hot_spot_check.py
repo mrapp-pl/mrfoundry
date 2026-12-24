@@ -160,9 +160,10 @@ more likely be a pair than not. A choice of the comparison."""
 SAME_GRID_RTOL: Final = 1e-6
 """Largest difference of two grids with the same cells, as a share of a cell: rounding only."""
 
-OPPOSITE_EDGES: Final = (1.5, 1.0, 0.5, 0.0)
+OPPOSITE_EDGES: Final = (2.0, 1.0, 0.0)
 """Where metal opposite to a middle of sand is looked for: beyond the distance of the nearest metal
-by so many cell edges. With an even number of cells between two walls no cell is in the middle."""
+by so many cell edges. With an even number of cells across a hole no cell is in its middle, and for
+those beside it the other side is up to two cells farther away."""
 
 TOLERANCE_SCALES: Final = (0.5, 1.0, 2.0)
 """Multiples of the tolerance for which the numbers of pairs are given."""
@@ -235,7 +236,8 @@ class ZoneSurroundings:
         gating_area_m2: the same for gating.
         sand_gap_m: thinnest sand between the zone and metal opposite,
             of another body or of the same one (a slot, a core), to within about a voxel diagonal
-            (:func:`_sand_gaps`); ``None`` if there is none.
+            (:func:`_sand_gaps`); ``None`` if there is none. A shallow recess and a gap that widens
+            fast are not found, and a chill beside the middle of the sand counts as sand.
     """
 
     chill_area_m2: float
@@ -253,8 +255,9 @@ class HotSpotPair:
         zone: label of the hot spot.
         region: number of the region in its :class:`~mrfoundry.solid.LiquidRegionsResult`.
         distance_m: distance of the two (module docstring, "The same place").
-        farthest_m: from the hot spot to the farthest of the last cells of the region. Far beyond
-            the tolerance, the region is much larger than the place it shares with the hot spot.
+        farthest_m: from the hot spot to the farthest of the cells of the region that
+            were solid last. Far beyond the tolerance, the region is much larger than the
+            place it shares with the hot spot.
         tolerance_m: the largest distance of a pair with this hot spot.
         inscribed_radius_m: size of the hot spot.
         seen_s: the last time the region was labeled not solid.
