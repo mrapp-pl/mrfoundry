@@ -35,6 +35,10 @@ of floats at 1. The ``q`` are equal bit for bit, only their summation differs. W
 
 That is ``(n + 4) * u`` in total. The bound is twice as large, which covers the higher orders of
 ``u``.
+
+This bound grows with ``n`` because of NumPy's part only. The core itself is within
+``3 * eps * dt * sum(abs(q))`` of ``dt`` times the correctly rounded sum of the ``q``: its 3
+roundings, and one each for that sum and its product with ``dt``, are ``5 * u``.
 """
 
 from __future__ import annotations

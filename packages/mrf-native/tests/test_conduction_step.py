@@ -173,7 +173,8 @@ def test_the_outer_heat_is_summed_without_losing_small_values() -> None:
         ],
     )
     heat_j = step.advance(*state(np.full(ids.shape, 1000.0)), *output(ids.shape), 1e-3)
-    assert heat_j == pytest.approx(300 * 1e-24 * 1e-3, rel=1e-12)
+    # Without abs=0.0, approx accepts everything below 1e-12, also a heat of zero.
+    assert heat_j == pytest.approx(300 * 1e-24 * 1e-3, rel=1e-12, abs=0.0)
 
 
 # --- arguments ----------------------------------------------------------------------------
@@ -397,6 +398,20 @@ def test_an_enthalpy_within_the_rounding_of_the_end_is_kept() -> None:
     )
     np.testing.assert_array_equal(new[0], enthalpy)
     np.testing.assert_array_equal(new[1], [[[2000.0, 0.0]]])
+
+
+def test_an_enthalpy_at_the_end_of_its_segment_gives_the_temperature_of_the_node() -> None:
+    low, high = 300.3, 813.1
+    assert low + (high - low) != high  # so the interpolation formula misses the node
+    below = math.nextafter(1.0, 0.0)
+    assert below - -1e8 == 1.0 - -1e8  # so this enthalpy lies at the end of its segment
+    entry = replaced(1, floats(low, high))
+    entry = (*entry[:2], floats(-1e8, 1.0), floats(1e8 + 1.0), *entry[4:])
+    new = output((1, 1, 1))
+    step_of([[[1]]], materials=[entry]).advance(
+        floats(below).reshape(1, 1, 1), np.full((1, 1, 1), 800.0), *new, 0.01
+    )
+    assert new[1].item() == high
 
 
 def test_the_step_keeps_its_own_copy_of_the_problem() -> None:

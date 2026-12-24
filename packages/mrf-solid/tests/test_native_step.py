@@ -5,6 +5,7 @@ native step as well: see test_solidification_solver.py.
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -22,6 +23,7 @@ from mrfoundry.solid.conduction import AXES, ConductivityTable, OuterFaces, step
 type Array = NDArray[np.float64]
 
 LOW_K, HIGH_K = 300.0, 1000.0
+EPS = float(np.finfo(np.float64).eps)
 
 
 def enthalpy_table(rng: np.random.Generator, *, plateau: bool) -> EnthalpyTable:
@@ -115,16 +117,16 @@ def random_state(rng: np.random.Generator, problem: ConductionProblem) -> Therma
     return ThermalState(enthalpy, temperature)
 
 
-def heat_tolerance_j(problem: ConductionProblem, old: ThermalState, time_step_s: float) -> float:
-    """The bound that mrfoundry.solid.native_step derives."""
+def outer_heat_rates_w(problem: ConductionProblem, old: ThermalState) -> Array:
+    """The heat rate of every single outer face, with the bits of both steps."""
     flat = old.temperature_k.reshape(-1)
     outer = problem.outer_conductances_w_per_k(problem.conductivity_w_per_m_k(old.temperature_k))
-    absolute_w = sum(
-        float(np.sum(k * np.abs(faces.temperature_k - flat[faces.cells])))
-        for faces, k in zip(problem.outer_faces, outer, strict=True)
+    return np.concatenate(
+        [
+            k * (faces.temperature_k - flat[faces.cells])
+            for faces, k in zip(problem.outer_faces, outer, strict=True)
+        ]
     )
-    largest = max(faces.cells.size for faces in problem.outer_faces)
-    return (largest + 4) * float(np.finfo(np.float64).eps) * time_step_s * absolute_w
 
 
 SHAPES = [
@@ -164,9 +166,53 @@ def test_random_problems_give_the_bits_of_the_numpy_step(
             )
             np.testing.assert_array_equal(new.temperature_k[inside], expected.temperature_k[inside])
         assert len(set(heats_j)) == 1
-        tolerance_j = heat_tolerance_j(problem, old, time_step_s)
-        assert abs(heats_j[0] - expected_heat_j) <= tolerance_j
+        # The bounds that mrfoundry.solid.native_step derives.
+        rates_w = outer_heat_rates_w(problem, old)
+        rounding_j = EPS * time_step_s * math.fsum(np.abs(rates_w))
+        largest = max(faces.cells.size for faces in problem.outer_faces)
+        assert abs(heats_j[0] - expected_heat_j) <= (largest + 4) * rounding_j
+        assert abs(heats_j[0] - time_step_s * math.fsum(rates_w)) <= 3 * rounding_j
         old = expected
+
+
+def beside(rng: np.random.Generator, nodes: Array, size: int) -> Array:
+    """Nodes of a table and the floats next to them, all within the table, in random order."""
+    values = np.concatenate([nodes, np.nextafter(nodes, -np.inf), np.nextafter(nodes, np.inf)])
+    return rng.choice(np.clip(values, nodes[0], nodes[-1]), size)
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("seed", range(6))
+def test_values_at_the_nodes_of_the_tables_give_the_bits_of_the_numpy_step(seed: int) -> None:
+    """There the choice of the segment and the end of a segment decide the last bit."""
+    rng = np.random.default_rng([seed, 11])
+    shape = (12, 13, 14)
+    problem = random_problem(rng, shape)
+    time_step_s = 0.5 * step_limit(problem).time_step_s
+    mixed = random_state(rng, problem)
+    for number, cells in problem.cells_of.items():
+        nodes = problem.conductivity_tables[number].temperature_k
+        mixed.temperature_k.reshape(-1)[cells] = beside(rng, nodes, cells.size)
+        # Half of the longest step moves H by at most half of its range, so it stays in its table.
+        ends = problem.enthalpy_tables[number].node_enthalpy_j_per_m3[[0, -1]]
+        mixed.enthalpy_j_per_m3.reshape(-1)[cells] = np.mean(ends)
+    # No heat flows at one temperature and without outer faces, so H stays beside its node.
+    still = random_state(rng, problem)
+    still.temperature_k[...] = 500.0
+    for number, cells in problem.cells_of.items():
+        nodes = problem.enthalpy_tables[number].node_enthalpy_j_per_m3
+        still.enthalpy_j_per_m3.reshape(-1)[cells] = beside(rng, nodes, cells.size)
+    inside = problem.material_ids != 0
+    for case, old in ((problem, mixed), (replace(problem, outer_faces=()), still)):
+        expected, new = ThermalState.empty(shape), ThermalState.empty(shape)
+        NumpyUpdateStep(case).advance(old, expected, time_step_s)
+        NativeUpdateStep(case, threads=2).advance(old, new, time_step_s)
+        for ours, theirs in (
+            (new.enthalpy_j_per_m3, expected.enthalpy_j_per_m3),
+            (new.temperature_k, expected.temperature_k),
+        ):
+            np.testing.assert_array_equal(ours[inside], theirs[inside])
+    np.testing.assert_array_equal(new.enthalpy_j_per_m3[inside], still.enthalpy_j_per_m3[inside])
 
 
 def test_the_heat_balance_of_one_step_closes() -> None:
@@ -182,7 +228,7 @@ def test_the_heat_balance_of_one_step_closes() -> None:
     # sum of their sizes. Within the step limit dt / V times that sum is at most the heat capacity
     # (at most 5e6 here) times the temperature range.
     largest = float(np.max(np.abs(new.enthalpy_j_per_m3[inside])))
-    per_cell = np.finfo(np.float64).eps * (largest + 7.0 * 5e6 * (HIGH_K - LOW_K))
+    per_cell = EPS * (largest + 7.0 * 5e6 * (HIGH_K - LOW_K))
     tolerance_j = per_cell * change.size * problem.cell_volume_m3
     assert abs(heat_j) > 1e3 * tolerance_j
     assert abs(math.fsum(change) * problem.cell_volume_m3 - heat_j) <= tolerance_j
