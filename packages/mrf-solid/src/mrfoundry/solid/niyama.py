@@ -43,7 +43,9 @@ How the numbers are taken
 * **In metal one or two cells thick** between two surfaces, or one cell thick between a surface
   and a mirror, the gradient is not known. It is NaN, with a warning. Leaving that axis out would
   make it too small, and so does the difference between two cells that both lie at a surface: it
-  is 0 in a wall that cools alike from both sides.
+  is 0 in a wall that cools alike from both sides. The thickness is counted along each axis, so
+  this also happens in single cells of the outermost layer of round and oblique parts: 17 % of
+  the cells of a ball 8 cells across, 4 % at 16 and 0.3 % at 32.
 * **Cooling rate.** The fall of the cell's temperature over the step, divided by its length. How
   fast a cell cools depends on dH/dT, the heat it gives off per kelvin, which can change in a
   corner of the curve: at the start and at the end of freezing, and inside the range, for example
@@ -617,9 +619,9 @@ class Niyama:
         warnings += self._volume_warning(
             NIYAMA_UNRESOLVED_QUANTITY,
             passed & ~known,
-            "of the metal has no Niyama value although it passed the evaluation point: it is "
-            "one or two cells thick, so its gradient is not known, or it cooled too slowly to "
-            "give a cooling rate",
+            "of the metal has no Niyama value although it passed the evaluation point: along "
+            "an axis it is one or two cells thick, so its gradient is not known, or it cooled too "
+            "slowly to give a cooling rate",
         )
         return warnings
 

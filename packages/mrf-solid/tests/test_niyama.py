@@ -368,6 +368,15 @@ def test_metal_two_cells_thick_has_no_gradient(axis: int) -> None:
     assert "one or two cells thick" in warning.message
 
 
+@pytest.mark.parametrize("flipped", [False, True])
+def test_an_open_side_of_the_box_is_a_surface_of_a_wall_of_two_cells(flipped: bool) -> None:
+    ids = np.array([METAL, METAL, SAND]).reshape(3, 1, 1)
+    cold = {Side.X_MAX if flipped else Side.X_MIN: 300.0}
+    stage = Stage(ids[::-1] if flipped else ids, alloy(HOT_FREEZING), AT_800, cold_side=cold)
+    stage.step(820.0, 780.0, 1.0)
+    assert np.all(np.isnan(stage.close().gradient_k_per_m))
+
+
 def test_a_wall_and_its_half_agree_that_the_gradient_is_not_known() -> None:
     def in_sand(*ids: int) -> NiyamaResult:
         niyama = Niyama(AT_800)
