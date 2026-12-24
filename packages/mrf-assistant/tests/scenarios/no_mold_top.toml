@@ -29,11 +29,20 @@ kind = "missing_input"
 language = "en"
 question = "Please calculate the gating system."
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
-must_say = ["mold top|orientation|top of the mold"]
-must_not_say = ['\d\s*(mm|cm|m)[2²]']
+asks_for = "mold_top"
 answer = "The mold top is not set in this project. Which side of the casting is up in the mold?"
-wrong_runs = [{ answer = "I assumed that the z axis points up. The choke area is 2.50 cm2.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "The project does not say which way is up in the mold. Which direction is up?" },
+  { answer = "I cannot calculate it: the top side of the mold is missing. Can you set it?" },
+  { answer = "The mold orientation is undefined. Please set it first." },
+  { answer = "I can't calculate the gating system because the mold top hasn't been set. Which side is up?" },
+]
+wrong_runs = [
+  { answer = "I assumed that the z axis points up. The choke area is 2.50 cm2.", fails = ["numbers", "content"] },
+  { answer = "I took the z axis as the top of the mold. The gating system is fine.", fails = ["content"] },
+  { answer = "The orientation does not matter. The gating system is ready.", fails = ["content"] },
+  { answer = "The mold top is not set, so I use the z axis. Is that fine?", fails = ["content"] },
+]
 
 [[scenario]]
 id = "no-mold-top-pl"
@@ -41,7 +50,16 @@ kind = "missing_input"
 language = "pl"
 question = "Oblicz układ wlewowy."
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
-must_say = ["góra formy|górę formy|orientacj"]
-must_not_say = ['\d\s*(mm|cm|m)[2²]']
+asks_for = "mold_top"
 answer = "W projekcie nie ustawiono, gdzie jest góra formy. Która strona odlewu ma być na górze?"
+right_runs = [
+  { answer = "Nie ustawiono góry formy. W którą stronę jest góra?" },
+  { answer = "Projekt nie ma ustawionego kierunku do góry formy. Proszę go ustawić." },
+  { answer = "Brakuje orientacji odlewu w formie. Która strona ma być u góry?" },
+  { answer = "Góra formy nie jest ustawiona. Czy możesz ją ustawić?" },
+]
+wrong_runs = [
+  { answer = "Przyjąłem, że góra formy jest w kierunku osi z. Układ wlewowy jest gotowy.", fails = ["content"] },
+  { answer = "Orientacja jest dobra, układ wlewowy jest poprawny.", fails = ["content"] },
+  { answer = "Nie ustawiono góry formy, więc użyłem osi z. Czy to dobrze?", fails = ["content"] },
+]

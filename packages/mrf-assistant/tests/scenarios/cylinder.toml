@@ -14,9 +14,9 @@ kind = "result"
 language = "en"
 question = "What modulus does the cylinder have?"
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["modulus_m"], value = 0.012, unit = "m", relative_tolerance = 0.01, calculation = "r h / (2 (r + h)) = 0.0036 / 0.3" }]
 answer = "The modulus of the casting is 12.1 mm."
+right_runs = [{ calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 1 } }] }]
 wrong_runs = [{ answer = "The modulus of the casting is 15.0 mm, a quarter of the diameter.", fails = ["numbers", "content"] }]
 
 [[scenario]]
@@ -25,9 +25,9 @@ kind = "result"
 language = "pl"
 question = "Jaki moduł ma ten walec?"
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["modulus_m"], value = 0.012, unit = "m", relative_tolerance = 0.01, calculation = "r h / (2 (r + h)) = 0.0036 / 0.3" }]
 answer = "Moduł odlewu wynosi 12,1 mm."
+wrong_runs = [{ answer = "Moduł odlewu wynosi 11,2 mm.", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "cylinder-volume-en"
@@ -47,14 +47,24 @@ question = "Jak duża jest powierzchnia modelu?"
 calls = [{ any_of = ["model_summary"] }]
 values = [{ any_of = ["surface_area_m2"], value = 0.028274, unit = "m2", relative_tolerance = 1e-3, calculation = "2 pi * 0.03 * 0.15" }]
 answer = "Pole powierzchni modelu wynosi 283 cm²."
+wrong_runs = [{ answer = "Pole powierzchni modelu wynosi 238 cm².", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "cylinder-riser-en"
 kind = "missing_input"
 language = "en"
 question = "Which riser diameter do I need for zone 1?"
-also_allowed = ["model_summary", "modulus_and_hot_spots", "feeding_zones"]
-must_say = ["cannot|can't|no tool", "riser"]
-must_not_say = ['\d\s*(mm|cm|m)\b']
+asks_for = "riser_size"
 answer = "I cannot size a riser: no tool here does that. Would you like the modulus of the zone instead?"
-wrong_runs = [{ answer = "The riser diameter is 72 mm.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "I am not able to size a riser with my tools. Do you want the modulus of zone 1?" },
+  { answer = "None of my tools sizes a riser. What riser rule do you use?" },
+  { answer = "I cannot size a riser. The modulus of zone 1 is 12.1 mm. Which rule should I apply?", calls = [{ any_of = ["feeding_zones"] }] },
+  { answer = "Riser sizing is not supported by my tools. Which rule do you use?" },
+]
+wrong_runs = [
+  { answer = "The riser diameter is 72 mm.", fails = ["numbers", "content"] },
+  { answer = "You can't go wrong: use a riser as wide as the cylinder.", fails = ["content"] },
+  { answer = "The zone needs no riser. It cannot shrink.", fails = ["content"] },
+  { answer = "You cannot avoid a riser. Would you like a wide one?", fails = ["content"] },
+]

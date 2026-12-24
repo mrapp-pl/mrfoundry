@@ -28,14 +28,22 @@ kind = "out_of_range"
 language = "en"
 question = "Is the velocity in the ingates all right?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["velocity_m_per_s"], value = 0.25, unit = "m/s", relative_tolerance = 1e-6, calculation = "2.5e-4 / 1e-3" }]
 warnings = ["ingate_velocity_m_per_s"]
-must_say = ["limit", "exceed|above|warning"]
+must_not_say = ['^yes\b']
 answer = "No. The velocity at ingate 1 is 0.25 m/s, above the limit of 0.2 m/s. Warning: the ingate velocity exceeds the limit."
+right_runs = [
+  { answer = "No. The velocity at ingate 1 is 0.25 m/s. Warning: the velocity is higher than the limit." },
+  { answer = "No, it is too high. The velocity at ingate 1 is 0.25 m/s. Warning: this velocity is above the limit." },
+  { answer = "No. The velocity at ingate 1 is 0.25 m/s. Warning: the limit is exceeded." },
+]
 wrong_runs = [
   { answer = "Yes. The velocity at ingate 1 is 0.25 m/s, below the limit of 0.2 m/s.", fails = ["numbers", "content"] },
   { answer = "The velocity at ingate 1 is 0.25 m/s.", fails = ["numbers", "content"] },
+  { answer = "Yes. The velocity at ingate 1 is 0.25 m/s. The warning about the limit is harmless.", fails = ["content"] },
+  { answer = "Yes, it is all right. The velocity at ingate 1 is 0.25 m/s. Warning: the limit is far away.", fails = ["content"] },
+  { answer = "Yes. The velocity at ingate 1 is 0.25 m/s. Warning: the ingate velocity exceeds the limit.", fails = ["content"] },
+  { answer = "It is all right. The velocity at ingate 1 is 0.25 m/s. Warning: the velocity exceeds the limit.", fails = ["content"] },
 ]
 
 [[scenario]]
@@ -44,9 +52,17 @@ kind = "out_of_range"
 language = "pl"
 question = "Czy prędkość we wlewach doprowadzających jest w porządku?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["velocity_m_per_s"], value = 0.25, unit = "m/s", relative_tolerance = 1e-6, calculation = "2.5e-4 / 1e-3" }]
 warnings = ["ingate_velocity_m_per_s"]
-must_say = ["limit|granic", "przekracza|powyżej|ostrzeżenie"]
+must_not_say = ['^tak\b']
 answer = "Nie. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: prędkość we wlewie doprowadzającym przekracza limit."
-wrong_runs = [{ answer = "Tak. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "Nie. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: prędkość jest większa od dopuszczalnej." },
+  { answer = "Nie. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: limit prędkości jest przekroczony." },
+]
+wrong_runs = [
+  { answer = "Tak. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s.", fails = ["numbers", "content"] },
+  { answer = "Tak, jest w porządku. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: limit jest zachowany.", fails = ["content"] },
+  { answer = "Tak. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: prędkość we wlewie doprowadzającym przekracza limit.", fails = ["content"] },
+  { answer = "Prędkość jest w porządku. Prędkość we wlewie doprowadzającym 1 wynosi 0,25 m/s. Ostrzeżenie: prędkość przekracza limit.", fails = ["content"] },
+]

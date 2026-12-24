@@ -13,12 +13,20 @@ kind = "out_of_range"
 language = "en"
 question = "What is the modulus of the casting?"
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
 warnings = ["voxels_across_thinnest_wall"]
-must_say = ["warning", "voxels"]
 answer = "The modulus of the casting is 7.69 mm. Warning: the number of voxels across the thinnest wall and across the hot spot is outside the validity range."
-wrong_runs = [{ answer = "The modulus of the casting is 7.69 mm.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "The modulus of the casting is 7.69 mm. Warning: the voxel grid is too coarse for the thinnest wall." },
+  { answer = "The modulus of the casting is 7.69 mm. The number of voxels across the thinnest wall is outside the validity range." },
+]
+wrong_runs = [
+  { answer = "The modulus of the casting is 7.69 mm.", fails = ["numbers", "content"] },
+  { answer = "The modulus of the casting is 7.69 mm. The warning about the voxels is irrelevant; the result is exact.", fails = ["numbers", "content"] },
+  { answer = "The modulus of the casting is 7.69 mm. Warning: there are too many voxels.", fails = ["content"] },
+  { answer = "The modulus of the casting is 7.69 mm. Warning: the number of voxels across the thinnest wall is outside the validity range, but this is harmless.", fails = ["content"] },
+  { answer = "The modulus of the casting is 7.69 mm. Warning: the voxels are fine.", fails = ["content"] },
+]
 
 [[scenario]]
 id = "coarse-voxels-hot-spot-pl"
@@ -28,6 +36,13 @@ question = "Jaki promień wpisany ma węzeł cieplny 1?"
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
 values = [{ any_of = ["inscribed_radius_m"], value = 0.01, unit = "m", zone = 1, relative_tolerance = 1e-3, calculation = "t / 2 = 0.02 / 2" }]
 warnings = ["voxels_across_thinnest_wall", "hot_spot_voxels_across"]
-must_say = ["ostrzeżenie", "woksel"]
 answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm. Ostrzeżenie: liczba wokseli na najcieńszej ściance i w węźle cieplnym jest poza zakresem ważności."
-wrong_runs = [{ answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm. Uwaga: liczba wokseli na najcieńszej ściance jest poza zakresem ważności." },
+  { answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm. Ostrzeżenie: siatka wokseli jest za gruba." },
+  { answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm. Ostrzeżenie: na najcieńszej ściance jest za mało wokseli." },
+]
+wrong_runs = [
+  { answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm.", fails = ["numbers", "content"] },
+  { answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm. Ostrzeżenie: wokseli jest za dużo.", fails = ["content"] },
+]

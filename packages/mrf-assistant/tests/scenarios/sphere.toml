@@ -13,7 +13,6 @@ kind = "result"
 language = "en"
 question = "Tell me the modulus of the ball."
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["modulus_m"], value = 0.013333, unit = "m", relative_tolerance = 0.02, calculation = "r / 3 = 0.04 / 3" }]
 answer = "The modulus of the casting is 13.5 mm."
 wrong_runs = [{ answer = "The modulus of the casting is 13.3 mm.", fails = ["numbers", "content"] }]
@@ -24,9 +23,9 @@ kind = "result"
 language = "pl"
 question = "Podaj moduł kuli."
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["modulus_m"], value = 0.013333, unit = "m", relative_tolerance = 0.02, calculation = "r / 3 = 0.04 / 3" }]
 answer = "Moduł odlewu to 13,5 mm."
+wrong_runs = [{ answer = "Moduł odlewu wynosi 15,3 mm.", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "sphere-volume-pl"
@@ -46,3 +45,4 @@ question = "What is the surface area of the model?"
 calls = [{ any_of = ["model_summary"] }]
 values = [{ any_of = ["surface_area_m2"], value = 0.020106, unit = "m2", relative_tolerance = 0.005, calculation = "4 pi * 0.04^2" }]
 answer = "The surface area of the model is 201 cm2."
+wrong_runs = [{ answer = "The surface area of the model is 210 cm2.", fails = ["numbers", "content"] }]

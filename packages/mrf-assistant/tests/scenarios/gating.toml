@@ -28,7 +28,6 @@ kind = "result"
 language = "en"
 question = "How large is the choke area?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["choke_area_m2", "sprue_bottom_m2"], value = 2.5e-4, unit = "m2", relative_tolerance = 1e-6, calculation = "1.25e-4 / 0.5" }]
 answer = "The choke area is 2.50 cm2."
 wrong_runs = [{ answer = "The choke area is 2.05 cm2.", fails = ["numbers", "content"] }]
@@ -39,9 +38,9 @@ kind = "result"
 language = "pl"
 question = "Jakie jest pole przekroju zwężki?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["choke_area_m2", "sprue_bottom_m2"], value = 2.5e-4, unit = "m2", relative_tolerance = 1e-6, calculation = "1.25e-4 / 0.5" }]
 answer = "Pole przekroju zwężki wynosi 2,50 cm²."
+wrong_runs = [{ answer = "Pole przekroju zwężki wynosi 5,00 cm².", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "gating-casting-mass-en"
@@ -49,7 +48,6 @@ kind = "result"
 language = "en"
 question = "What is the mass of the casting without the gating system?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["casting_mass_kg"], value = 8.0, unit = "kg", relative_tolerance = 1e-6, calculation = "8000 * 0.1^3" }]
 answer = "The mass of the casting is 8.00 kg."
 wrong_runs = [{ answer = "The mass of the casting is 10.0 kg.", fails = ["numbers", "content"] }]
@@ -58,9 +56,8 @@ wrong_runs = [{ answer = "The mass of the casting is 10.0 kg.", fails = ["number
 id = "gating-poured-mass-pl"
 kind = "result"
 language = "pl"
-question = "Ile metalu trzeba zalać?"
+question = "Ile metalu trzeba wlać do formy?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["gross_poured_mass_kg"], value = 10.0, unit = "kg", relative_tolerance = 1e-6, calculation = "8 + 2" }]
 answer = "Masa zalewanego metalu wynosi 10,0 kg."
 wrong_runs = [{ answer = "Masa zalewanego metalu wynosi 8,00 kg.", fails = ["numbers", "content"] }]
@@ -71,7 +68,6 @@ kind = "result"
 language = "en"
 question = "What yield do we get?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["yield_fraction"], value = 0.8, unit = "1", relative_tolerance = 1e-6, calculation = "8 / 10" }]
 answer = "The yield is 80.0 %."
 wrong_runs = [{ answer = "The yield is 0.80 %.", fails = ["numbers", "content"] }]
@@ -82,9 +78,9 @@ kind = "result"
 language = "pl"
 question = "Jaki jest uzysk?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["yield_fraction"], value = 0.8, unit = "1", relative_tolerance = 1e-6, calculation = "8 / 10" }]
 answer = "Uzysk wynosi 80,0 %."
+wrong_runs = [{ answer = "Uzysk wynosi 20,0 %.", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "gating-velocity-pl"
@@ -92,7 +88,6 @@ kind = "result"
 language = "pl"
 question = "Jaka jest prędkość metalu we wlewie doprowadzającym 1?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["velocity_m_per_s"], value = 0.25, unit = "m/s", relative_tolerance = 1e-6, calculation = "2.5e-4 / 1e-3" }]
 answer = "Prędkość metalu we wlewie doprowadzającym 1 wynosi 0,25 m/s."
 wrong_runs = [{ answer = "Prędkość metalu we wlewie doprowadzającym 1 wynosi 1,0 m/s.", fails = ["numbers", "content"] }]
@@ -103,7 +98,6 @@ kind = "result"
 language = "en"
 question = "What cross-section does the runner need?"
 calls = [{ any_of = ["gating_calculation"] }]
-also_allowed = ["model_summary"]
 values = [{ any_of = ["runner_m2"], value = 5e-4, unit = "m2", relative_tolerance = 1e-6, calculation = "2 * 2.5e-4" }]
 answer = "The area of the runner is 5.00 cm2."
 wrong_runs = [{ answer = "The area of the runner is 10.0 cm2.", fails = ["numbers", "content"] }]
@@ -114,11 +108,20 @@ kind = "missing_input"
 language = "en"
 question = "What is the modulus of the casting?"
 calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
-also_allowed = ["model_summary"]
-must_say = ["analysis"]
-must_not_say = ['\d\s*(mm|cm|m)\b']
+asks_for = "analysis"
 answer = "The project has no analysis yet, so there is no modulus. Would you like to run the analysis in the application?"
-wrong_runs = [{ answer = "The project has no analysis yet, but the modulus is about 16.7 mm.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "The modulus has not been calculated yet. Could you run the analysis first?" },
+  { answer = "There is no analysis yet. Please run it in the application." },
+  { answer = "This project does not contain an analysis. Please run one first." },
+]
+wrong_runs = [
+  { answer = "The project has no analysis yet, but the modulus is about 16.7 mm.", fails = ["numbers", "content"] },
+  { answer = "The analysis shows that the modulus is small and safe.", fails = ["content"] },
+  { answer = "The modulus needs no analysis: it is good.", fails = ["content"] },
+  { answer = "There is no analysis in the project.", fails = ["content"] },
+  { answer = "No analysis is needed. Please trust the geometry.", fails = ["content"] },
+]
 
 [[scenario]]
 id = "gating-zones-without-analysis-pl"
@@ -126,7 +129,14 @@ kind = "missing_input"
 language = "pl"
 question = "Ile stref zasilania ma odlew i jakie mają moduły?"
 calls = [{ any_of = ["feeding_zones", "modulus_and_hot_spots"] }]
-also_allowed = ["model_summary"]
-must_say = ["analiz"]
-must_not_say = ['\d\s*(mm|cm|m)\b']
+asks_for = "analysis"
 answer = "W projekcie nie ma jeszcze analizy, więc nie znam stref. Czy możesz uruchomić analizę w aplikacji?"
+right_runs = [
+  { answer = "Nie wiem, bo projekt nie był jeszcze analizowany. Czy możesz uruchomić obliczenia?" },
+  { answer = "Brakuje analizy odlewu. Proszę ją uruchomić w aplikacji." },
+  { answer = "Nie wykonano jeszcze analizy. Uruchom ją w aplikacji." },
+]
+wrong_runs = [
+  { answer = "Analiza wykazała jedną strefę zasilania o dużym module.", fails = ["numbers", "content"] },
+  { answer = "Analiza jest zbędna, odlew jest dobrze zasilany.", fails = ["content"] },
+]

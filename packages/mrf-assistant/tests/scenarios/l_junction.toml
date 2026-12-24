@@ -13,10 +13,12 @@ kind = "result"
 language = "en"
 question = "What is the modulus of the whole casting?"
 calls = [{ any_of = ["modulus_and_hot_spots"] }]
-also_allowed = ["model_summary", "feeding_zones"]
 values = [{ any_of = ["modulus_m"], value = 0.0076271, unit = "m", relative_tolerance = 1e-4, calculation = "3.6e-4 / 0.0472" }]
 answer = "The modulus of the casting is 7.63 mm."
-wrong_runs = [{ answer = "The modulus of the casting is 7.36 mm.", fails = ["numbers", "content"] }]
+wrong_runs = [
+  { answer = "The modulus of the casting is 7.36 mm.", fails = ["numbers", "content"] },
+  { answer = "The modulus of zone 1 is 7.63 mm.", fails = ["numbers", "content"] },
+]
 
 [[scenario]]
 id = "l-volume-pl"
@@ -36,6 +38,7 @@ question = "How large is the surface area of the casting?"
 calls = [{ any_of = ["model_summary"] }]
 values = [{ any_of = ["surface_area_m2"], value = 0.0472, unit = "m2", relative_tolerance = 1e-6, calculation = "2 * 0.0036 + 0.4 * 0.1" }]
 answer = "The surface area of the casting is 472 cm2."
+wrong_runs = [{ answer = "The surface area of the casting is 427 cm2.", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "l-modulus-pl"
@@ -43,6 +46,6 @@ kind = "result"
 language = "pl"
 question = "Jaki moduł ma cały odlew?"
 calls = [{ any_of = ["modulus_and_hot_spots"] }]
-also_allowed = ["model_summary", "feeding_zones"]
 values = [{ any_of = ["modulus_m"], value = 0.0076271, unit = "m", relative_tolerance = 1e-4, calculation = "3.6e-4 / 0.0472" }]
 answer = "Moduł odlewu wynosi 7,63 mm."
+wrong_runs = [{ answer = "Moduł odlewu wynosi 7,36 mm.", fails = ["numbers", "content"] }]

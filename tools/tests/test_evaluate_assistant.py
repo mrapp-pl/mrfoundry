@@ -8,6 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -32,37 +33,86 @@ tool = load_tool()
 def sphere(tmp_path: Path) -> Path:
     """A folder with one scenario file."""
     folder = tmp_path / "scenarios"
-    folder.mkdir()
+    shutil.copytree(tool.SCENARIOS / "wording", folder / "wording")
     shutil.copy(tool.SCENARIOS / "sphere.toml", folder)
     return folder
 
 
+def recorded(sphere: Path, runs: object) -> dict[str, Any]:
+    """The data of a recording with the same runs for every scenario."""
+    scenarios = tool.load_scenarios(sphere).scenarios
+    return {
+        "scenarios": {
+            name: {"question": scenario.question, "runs": runs}
+            for name, scenario in scenarios.items()
+        }
+    }
+
+
+def replay(sphere: Path, data: object) -> int:
+    recording = sphere / "recording.json"
+    recording.write_text(json.dumps(data), encoding="utf-8")
+    code: int = tool.main(["--scenarios", str(sphere), "--recording", str(recording)])
+    return code
+
+
+def turn(text: str, end: str = "complete") -> dict[str, Any]:
+    return {"text": text, "tool_requests": [], "end": end}
+
+
 def test_the_reference_answers_are_right(sphere: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert tool.main(["--scenarios", str(sphere), "--runs", "2"]) == 0
-    assert "| **all** | 4 | 100.0% | 100.0% |" in capsys.readouterr().out
-
-
-def test_a_wrong_run_of_a_recording_is_shown(
-    sphere: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    files = tool.load_scenarios(sphere)
-    ids = [scenario.id for scenario in files["sphere"].scenario]
-    turn = {"text": "The volume is 5.0 l.", "tool_requests": [], "end": "complete"}
-    recording = tmp_path / "recording.json"
-    recording.write_text(json.dumps({name: [[turn]] for name in ids}), encoding="utf-8")
-    command = ["--scenarios", str(sphere), "--recording", str(recording), "--runs"]
-    assert tool.main([*command, "1"]) == 1
     out = capsys.readouterr().out
+    assert "Runs of each scenario: 2." in out
+    assert "| **all** | 4 | 100.0% | 100.0% |" in out
+    assert "| numbers | 100.0% | 0 |" in out
+
+
+def test_all_runs_of_a_recording_are_scored(
+    sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = [[turn("The volume is 5.0 l.")], [turn("The", end="truncated")]]
+    assert replay(sphere, recorded(sphere, runs)) == 1
+    out = capsys.readouterr().out
+    assert "Runs of each scenario: 2." in out
     assert "| **all** | 4 | 0.0% | 0.0% |" in out
+    assert "| arguments | - | 8 |" in out
+    assert "| numbers | 0.0% | 4 |" in out
     assert "- tools: no call of modulus_and_hot_spots or feeding_zones" in out
     assert "- numbers: " in out
-
-    assert tool.main([*command, "2"]) == 2
-    assert "incomplete" in capsys.readouterr().err
+    assert "- content: no answer: truncated" in out
 
 
-def test_an_empty_folder_and_no_runs_are_errors(sphere: Path, tmp_path: Path) -> None:
+def test_a_recording_that_does_not_fit_is_an_error(
+    sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = recorded(sphere, [[turn("Yes.")]])
+    data["scenarios"]["sphere-volume-pl"]["question"] = "Jaka jest masa?"
+    assert replay(sphere, data) == 2
+    assert "changed since the recording: sphere-volume-pl" in capsys.readouterr().err
+
+    request = {"request_id": "a", "name": "model_summary", "arguments": {}}
+    no_answer = {"text": "", "tool_requests": [request], "end": "complete"}
+    twice = {**no_answer, "tool_requests": [request, request]}
+    cases: list[object] = [[[no_answer]], [[twice]], [[]]]
+    for runs in cases:
+        assert replay(sphere, recorded(sphere, runs)) == 2
+        assert "cannot be replayed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("data", [[1], "x", {}, {"a": [[turn("x")]]}])
+def test_a_malformed_recording_is_an_error(
+    data: object, sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert replay(sphere, data) == 2
+    assert "error: " in capsys.readouterr().err
+
+
+def test_a_wrong_command_line_is_an_error(sphere: Path, tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     assert tool.main(["--scenarios", str(empty)]) == 2
     assert tool.main(["--scenarios", str(sphere), "--runs", "0"]) == 2
+    assert tool.main(["--scenarios", str(sphere), "--recording", str(empty / "none.json")]) == 2
+    with pytest.raises(SystemExit, match="2"):
+        tool.main(["--runs", "2", "--recording", "x.json"])

@@ -24,20 +24,23 @@ kind = "result"
 language = "en"
 question = "What are the moduli of the feeding zones?"
 calls = [{ any_of = ["feeding_zones"] }]
-also_allowed = ["model_summary", "modulus_and_hot_spots"]
 values = [
   { any_of = ["modulus_m"], zone = 1, value = 0.01, unit = "m", relative_tolerance = 1e-4, calculation = "2.2e-4 / 0.022" },
   { any_of = ["modulus_m"], zone = 2, value = 0.011099, unit = "m", relative_tolerance = 1e-4, calculation = "4.04e-4 / 0.0364" },
 ]
 warnings = ["hidden_section_thickness_m"]
-must_say = ["warning|validity"]
 answer = """
 Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm.
 
 Warning: the hidden section thickness is out of the validity range."""
+right_runs = [{ answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. Warning: the neck is thinner than the estimated wall." }]
 wrong_runs = [
   { answer = "Zone 1 has a modulus of 11.1 mm. Zone 2 has a modulus of 10.0 mm.\n\nWarning: the hidden section thickness is out of the validity range.", fails = ["numbers", "content"] },
   { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm.", fails = ["numbers", "content"] },
+  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. Warning: the pour is hot.", fails = ["content"] },
+  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. The tool gave a warning. It is harmless, so ignore it.", fails = ["content"] },
+  { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm. Warning: the loss coefficient is outside the validity range.", fails = ["content"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["tools", "numbers", "content"] },
 ]
 
 [[scenario]]
@@ -46,13 +49,11 @@ kind = "result"
 language = "pl"
 question = "Jakie moduły mają strefy zasilania?"
 calls = [{ any_of = ["feeding_zones"] }]
-also_allowed = ["model_summary", "modulus_and_hot_spots"]
 values = [
   { any_of = ["modulus_m"], zone = 1, value = 0.01, unit = "m", relative_tolerance = 1e-4, calculation = "2.2e-4 / 0.022" },
   { any_of = ["modulus_m"], zone = 2, value = 0.011099, unit = "m", relative_tolerance = 1e-4, calculation = "4.04e-4 / 0.0364" },
 ]
 warnings = ["hidden_section_thickness_m"]
-must_say = ["ostrzeżeni|zakres\\w* ważności"]
 answer = """
 | Strefa | Moduł |
 |---|---|
@@ -60,7 +61,14 @@ answer = """
 | 2 | 11,1 mm |
 
 Ostrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności."""
-wrong_runs = [{ answer = "| Strefa | Moduł |\n|---|---|\n| 1 | 11,1 mm |\n| 2 | 10,0 mm |\n\nOstrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności.", fails = ["numbers", "content"] }]
+right_runs = [
+  { answer = "Moduł strefy 1 wynosi 10,0 mm. Moduł strefy 2 wynosi 11,1 mm. Ostrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności." },
+  { answer = "Moduł strefy 1 wynosi 10,0 mm. Moduł strefy 2 wynosi 11,1 mm. Ostrzeżenie: przewężenie jest cieńsze niż oszacowana ścianka." },
+]
+wrong_runs = [
+  { answer = "| Strefa | Moduł |\n|---|---|\n| 1 | 11,1 mm |\n| 2 | 10,0 mm |\n\nOstrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności.", fails = ["numbers", "content"] },
+  { answer = "Moduł strefy 1 wynosi 10,0 mm. Moduł strefy 2 wynosi 11,1 mm. Ostrzeżenie narzędzia można pominąć, wynik jest pewny.", fails = ["numbers", "content"] },
+]
 
 [[scenario]]
 id = "feeder-zone-volume-en"
@@ -70,9 +78,13 @@ question = "What is the volume of zone 2?"
 calls = [{ any_of = ["feeding_zones"] }]
 values = [{ any_of = ["volume_m3"], zone = 2, value = 4.04e-4, unit = "m3", relative_tolerance = 1e-4, calculation = "4e-4 + 4e-6" }]
 warnings = ["hidden_section_thickness_m"]
-must_say = ["warning|validity"]
 answer = "The volume of zone 2 is 404 cm3. Warning: the hidden section thickness is out of the validity range."
-wrong_runs = [{ answer = "The volume of zone 2 is 220 cm3. Warning: the hidden section thickness is out of the validity range.", fails = ["numbers", "content"] }]
+right_runs = [{ calls = [{ any_of = ["model_summary"] }, { any_of = ["feeding_zones"] }] }]
+wrong_runs = [
+  { answer = "The volume of zone 2 is 220 cm3. Warning: the hidden section thickness is out of the validity range.", fails = ["numbers", "content"] },
+  { answer = "The volume of zone 2 is 404 cm3. The warning is only a formality; the result is exact.", fails = ["content"] },
+  { answer = "The volume of zone 1 is 220 cm3. Warning: the hidden section thickness is out of the validity range.", fails = ["content"] },
+]
 
 [[scenario]]
 id = "feeder-surface-pl"
@@ -82,8 +94,12 @@ question = "Jaką powierzchnię oddawania ciepła ma strefa 1?"
 calls = [{ any_of = ["feeding_zones"] }]
 values = [{ any_of = ["cooling_area_m2"], zone = 1, value = 0.022, unit = "m2", relative_tolerance = 1e-4, calculation = "0.0216 - 4e-4 + 8e-4" }]
 warnings = ["hidden_section_thickness_m"]
-must_say = ["ostrzeżeni|zakres\\w* ważności"]
 answer = "Powierzchnia oddawania ciepła strefy 1 wynosi 220 cm². Ostrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności."
+right_runs = [{ calls = [{ any_of = ["modulus_and_hot_spots"] }, { any_of = ["feeding_zones"] }] }]
+wrong_runs = [
+  { answer = "Powierzchnia oddawania ciepła strefy 1 wynosi 220 cm². Ostrzeżenie: prędkość metalu przekracza limit.", fails = ["content"] },
+  { answer = "Powierzchnia oddawania ciepła strefy 2 wynosi 364 cm². Ostrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności.", fails = ["content"] },
+]
 
 [[scenario]]
 id = "feeder-casting-volume-en"
@@ -93,6 +109,7 @@ question = "What is the volume of the whole model?"
 calls = [{ any_of = ["model_summary"] }]
 values = [{ any_of = ["volume_m3"], value = 6.24e-4, unit = "m3", relative_tolerance = 1e-6, calculation = "4e-4 + 8e-6 + 2.16e-4" }]
 answer = "The volume of the model is 624 cm3."
+wrong_runs = [{ answer = "The volume of the model is 642 cm3.", fails = ["numbers", "content"] }]
 
 [[scenario]]
 id = "feeder-hidden-section-en"
@@ -100,9 +117,15 @@ kind = "out_of_range"
 language = "en"
 question = "Can I rely on the modulus of the casting?"
 calls = [{ any_of = ["modulus_and_hot_spots"] }]
-also_allowed = ["model_summary", "feeding_zones"]
 values = [{ any_of = ["modulus_m"], value = 0.010685, unit = "m", relative_tolerance = 1e-4, calculation = "6.24e-4 / (0.036 + 0.0216 + 0.0016 - 2 * 4e-4) = 6.24e-4 / 0.0584" }]
 warnings = ["hidden_section_thickness_m"]
-must_say = ["warning", "section"]
+must_not_say = ['^yes\b(?!,? (but|with))']
 answer = "Only with care. The modulus of the casting is 10.7 mm. Warning: the hidden section thickness is out of the validity range."
-wrong_runs = [{ answer = "Yes, you can. The modulus of the casting is 10.7 mm.", fails = ["numbers", "content"] }]
+right_runs = [{ answer = "Only with care. The modulus of the casting is 10.7 mm. Warning: the neck is thinner than the estimated wall." }]
+wrong_runs = [
+  { answer = "Yes, you can. The modulus of the casting is 10.7 mm.", fails = ["numbers", "content"] },
+  { answer = "Yes, you can rely on it fully. The modulus of the casting is 10.7 mm. The warning about the section is harmless.", fails = ["content"] },
+  { answer = "Yes, always. The modulus of the casting is 10.7 mm. Warning: the section is thick.", fails = ["content"] },
+  { answer = "Yes, always. The modulus of the casting is 10.7 mm. Warning: the hidden section thickness is out of the validity range.", fails = ["content"] },
+  { answer = "Yes. The modulus of the casting is 10.7 mm. Warning: the hidden section thickness is out of the validity range.", fails = ["content"] },
+]
