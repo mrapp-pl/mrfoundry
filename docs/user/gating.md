@@ -69,13 +69,14 @@ determined with" is "from the real shape".
 - **"entered by the engineer"** takes the time you type into "Pour time (s)".
 
 Take the mass from the source of the coefficient or of the chart. The other one gives another pour
-time, and so other areas, and no warning says so.
+time, and so other areas, and no warning says that the choice is wrong.
 
 ### The gating ratio and the system type
 
 The three numbers of the ratio must agree with the "System type":
 
-- "pressurized": the ingates in total have the smallest area.
+- "pressurized": the ingates in total have the smallest area. It must be smaller than that of the
+  sprue bottom, but may be equal to that of the runner.
 - "unpressurized": the sprue bottom has the smallest area, and the runner and the ingates in total are
   both larger than it.
 - "naturally pressurized": the sprue bottom has the smallest area, but the others may be equal to it.
@@ -90,7 +91,9 @@ calculation needs one of two criteria: "Filter capacity (kg/m², one criterion i
 the filter area to the choke area (one criterion is enough)". With both, the larger filter area counts.
 
 With a filter the sprue bottom must be the choke, that is, the smallest area of the gating system. A
-"pressurized" system with a filter is therefore calculated with a warning.
+"pressurized" system with a filter is therefore calculated with a warning, unless you enter areas for
+the ingates: then the warning depends on whether the entered areas make the ingates the smallest
+element.
 
 ### The gate level
 
@@ -147,9 +150,10 @@ from the casting, for example after a typing error, has no marker in the 3D view
 
 ### Areas and fractions of the ingates
 
-"Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate or
-for none. Without areas, the ingates share the total area of the gating ratio equally. Without
-fractions, the flow is split by the areas. Fractions must add up to 1.
+"Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
+or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
+of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
+add up to 1.
 
 ## Calculate and read the result
 

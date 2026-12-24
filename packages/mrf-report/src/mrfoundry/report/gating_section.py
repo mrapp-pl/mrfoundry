@@ -10,7 +10,9 @@ arithmetic is the display conversion, with the exact SI value next to it: length
 volumes in mm, cm2 and cm3 as in the rest of the report, volume flows in cm3/s, and the share of
 the casting volume that fills and the yield in percent. Inputs without a conversion are shown
 exactly, results are rounded to six significant digits; a share or a yield below 100 % gets more
-digits where six would round it to 100 %.
+digits where six would round it to 100 %. The levels of the casting, the gate and the metal and the
+ingate points are positions in model coordinates: they get more digits where six would be coarser
+than the four digits of the casting height that ``mrf gating`` prints.
 
 In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` with
 ``for_print=True``) the exact SI value is in the text, and the tables of the ingates are split.
@@ -34,6 +36,7 @@ from mrfoundry.core.units import (
 )
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.report.digits import level_digits
 from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
@@ -99,6 +102,9 @@ _LIMITS: Final = (
 )
 """The limits listed in the module docstring of :mod:`mrfoundry.workflow.gating`, in its order."""
 
+_DIGITS: Final = 6
+"""Significant digits of a rounded number, except where one would mislead."""
+
 _InputRow = tuple[str, str, str, str]
 """Label (plain text), value, source and validity range (HTML)."""
 
@@ -138,6 +144,16 @@ def render_gating_section(
     _check_same_calculation(inputs, calculation)
     _check_source_keys(inputs, result)
     sizing = calculation.sizing
+    heights = calculation.heights
+    bottom, top, gate, metal = _positions(
+        (
+            heights.bottom_level_m,
+            heights.top_level_m,
+            heights.reference_level_m,
+            calculation.metal_level_m,
+        ),
+        heights.casting_height_m,
+    )
     parts = [
         "<section>",
         "<h2>Gating calculation</h2>",
@@ -149,12 +165,12 @@ def render_gating_section(
             none_text="No warnings of the calculation." if has_other_warnings else "No warnings.",
         ),
         "<h3>Inputs</h3>",
-        _inputs_table(inputs, used=sizing is not None),
+        _inputs_table(inputs, gate_level=gate, metal_level=metal, used=sizing is not None),
         "<h3>Method</h3>",
         _method(inputs, calculation),
         "<h3>Heights and effective head</h3>",
         _LEVELS_NOTE,
-        _heads_table(calculation),
+        _heads_table(calculation, bottom_level=bottom, top_level=top),
         "<h3>Masses</h3>",
         _masses_table(calculation),
         "<h3>Ingate positions</h3>",
@@ -339,10 +355,11 @@ def _no_sizing(warnings: Iterable[RuleWarning]) -> str:
 # --- inputs -----------------------------------------------------------------------------
 
 
-def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
+def _inputs_table(inputs: GatingInputs, *, gate_level: str, metal_level: str, used: bool) -> str:
+    """The inputs; the two levels are HTML, because their digits depend on the casting."""
     always: list[_InputRow] = [
-        _given("Reference gate level", _length(inputs.gate_level_m)),
-        _given("Metal level in the pouring basin", _length(inputs.metal_level_m)),
+        _given("Reference gate level", gate_level),
+        _given("Metal level in the pouring basin", metal_level),
         _sourced("Solid density", inputs.density_solid_kg_per_m3, "kg/m3"),
         _given("Gating system mass", _number(inputs.gating_mass_kg, "kg")),
         _optional(
@@ -523,15 +540,15 @@ _LEVELS_NOTE: Final = (
 )
 
 
-def _heads_table(calculation: GatingCalculation) -> str:
+def _heads_table(calculation: GatingCalculation, *, bottom_level: str, top_level: str) -> str:
     heights = calculation.heights
     fill = calculation.fill_head
     profile = calculation.volume_profile
     return _table(
         [
             ("Casting height", _length(heights.casting_height_m)),
-            ("Lowest level of the casting", _length(heights.bottom_level_m)),
-            ("Highest level of the casting", _length(heights.top_level_m)),
+            ("Lowest level of the casting", bottom_level),
+            ("Highest level of the casting", top_level),
             ("Casting height above the gate", _length(heights.casting_height_above_gate_m)),
             (
                 "Casting top above the gate, not limited to the casting height",
@@ -567,6 +584,12 @@ def _masses_table(calculation: GatingCalculation) -> str:
 
 
 def _positions_table(calculation: GatingCalculation) -> str:
+    snapped = [placement.snapped for placement in calculation.ingates]
+    given, on_casting = _points(
+        [ingate.given_point_m for ingate in snapped],
+        [ingate.snapped_point_m for ingate in snapped],
+        calculation.heights.casting_height_m,
+    )
     return _columns(
         (
             "Ingate",
@@ -578,8 +601,8 @@ def _positions_table(calculation: GatingCalculation) -> str:
         (
             (
                 _exact(number),
-                _point(placement.snapped.given_point_m),
-                _point(placement.snapped.snapped_point_m),
+                given[number - 1],
+                on_casting[number - 1],
                 _length(placement.snapped.snap_distance_m),
                 _length(placement.level_above_gate_m),
             )
@@ -739,7 +762,7 @@ def _rounded(value: float, unit: str = "") -> str:
 def _percent(fraction: float) -> str:
     """A fraction of a whole in percent, with its exact value; below 1 it never reads 100 %."""
     percent = 100.0 * display_zero(fraction)
-    digits = 6
+    digits = _DIGITS
     number = format_significant(percent, digits)
     # Ends at 17 digits at the latest: they tell the largest float below 1, in percent, from 100.
     while fraction < 1.0 and float(number) >= 100.0:
@@ -753,14 +776,41 @@ def _flow(flow_m3_per_s: float) -> str:
     return _scaled(flow_m3_per_s, m3_to_cm3(flow_m3_per_s), "m3/s", "cm3/s")
 
 
-def _length(length_m: float) -> str:
+def _length(length_m: float, digits: int = _DIGITS) -> str:
     """A length or a level in mm; a rounding residue such as ``1e-17`` m reads 0."""
     exact = float(length_m)
-    return _scaled(exact, m_to_mm(display_zero(exact, LENGTH_ZERO_BELOW_M)), "m", "mm")
+    shown = _shown_mm(exact)
+    number = format_significant(display_zero(shown), digits)
+    return _scaled(exact, shown, "m", "mm", number=number)
 
 
-def _point(point_m: Iterable[float]) -> str:
-    return _listed(_length(coordinate) for coordinate in point_m)
+def _shown_mm(length_m: float) -> float:
+    return m_to_mm(display_zero(float(length_m), LENGTH_ZERO_BELOW_M))
+
+
+def _positions(positions_m: Sequence[float], casting_height_m: float) -> list[str]:
+    """Levels, or coordinates along one axis, at least as fine as the casting height."""
+    digits = level_digits(
+        [_shown_mm(position) for position in positions_m],
+        m_to_mm(casting_height_m),
+        min_digits=_DIGITS,
+    )
+    return [_length(position, count) for position, count in zip(positions_m, digits, strict=True)]
+
+
+def _points(
+    given_m: Sequence[Sequence[float]],
+    snapped_m: Sequence[Sequence[float]],
+    casting_height_m: float,
+) -> tuple[list[str], list[str]]:
+    """The given points and the points on the casting, each as one cell.
+
+    The coordinates along one axis are compared with each other: two that differ by a step of the
+    casting height or more do not read the same.
+    """
+    axes = [_positions(axis, casting_height_m) for axis in zip(*given_m, *snapped_m, strict=True)]
+    points = [_listed(point) for point in zip(*axes, strict=True)]
+    return points[: len(given_m)], points[len(given_m) :]
 
 
 def _listed(values: Iterable[str]) -> str:

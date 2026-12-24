@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app import cli, cli_analysis
+from mrfoundry.app.wall_text import voxels_across_significant_text, voxels_across_wall_text
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -138,6 +139,27 @@ def test_info_never_shows_a_flagged_count_as_the_minimum(
 ) -> None:
     out = _info_output(voxels, flagged, tmp_path, capsys)
     assert f"  thinnest wall: 11.6 mm (given, {expected})" in out
+
+
+@pytest.mark.parametrize(("voxels", "flagged", "expected"), _CASES)
+def test_the_shared_text_is_the_count_of_the_line(
+    voxels: float, flagged: bool, expected: str
+) -> None:
+    warnings = [_too_few(voxels)] if flagged else []
+    text = voxels_across_significant_text(voxels, _MINIMUM, warnings)
+    assert f"{text} voxels across; at least 4 needed" == expected
+
+
+@pytest.mark.parametrize(
+    ("voxels", "command", "panel"),
+    [(4.0, "4", "4.0"), (6.25, "6.25", "6.2"), (10.0, "10", "10.0"), (123.4, "123", "123.4")],
+)
+def test_the_command_and_the_panel_round_a_count_differently(
+    voxels: float, command: str, panel: str
+) -> None:
+    """Why there are two functions: three significant digits here, one decimal in the panel."""
+    assert voxels_across_significant_text(voxels, _MINIMUM, []) == command
+    assert voxels_across_wall_text(voxels, _MINIMUM, []) == panel
 
 
 def test_importing_the_cli_does_not_load_qt() -> None:

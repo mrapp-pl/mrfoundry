@@ -350,7 +350,10 @@ def test_the_mass_basis_changes_the_pour_time_without_a_warning(session: _Sessio
     """The section about the pour time; the coefficient and the chart are invented."""
     inputs, results = session.window.gating_input_panel, session.window.gating_result_panel
     page = " ".join(_page().split())
-    assert "gives another pour time, and so other areas, and no warning says so." in page
+    assert (
+        "gives another pour time, and so other areas, and no warning says that the choice is wrong."
+        in page
+    )
     _enter_example(session)
     session.enter("All ingates in total (relative area)", "3")
 
@@ -392,6 +395,8 @@ def test_the_mass_basis_changes_the_pour_time_without_a_warning(session: _Sessio
     ("system_type", "ratio", "agrees"),
     [
         ("pressurized", "3 : 2 : 1", True),
+        ("pressurized", "2 : 1 : 1", True),
+        ("pressurized", "1 : 2 : 1", False),
         ("pressurized", "1 : 2 : 2", False),
         ("unpressurized", "1 : 2 : 2", True),
         ("unpressurized", "1 : 1 : 2", False),
@@ -409,7 +414,8 @@ def test_the_system_type_and_a_filter(
     """The sections about the system type and the filters; the filter data are invented."""
     page = " ".join(_page().split())
     rules = {
-        "pressurized": "the ingates in total have the smallest area.",
+        "pressurized": "the ingates in total have the smallest area. It must be smaller "
+        "than that of the sprue bottom, but may be equal to that of the runner.",
         "unpressurized": "the sprue bottom has the smallest area, and the runner and the ingates "
         "in total are both larger than it.",
         "naturally pressurized": "the sprue bottom has the smallest area, but the others may be "
@@ -442,6 +448,35 @@ def test_the_system_type_and_a_filter(
     if agrees:
         warned = "With a filter the sprue bottom must remain the choke." in results.warnings_text()
         assert warned == (system_type == "pressurized")
+
+
+@pytest.mark.parametrize(
+    ("system_type", "ratio", "area_cm2", "warned"),
+    [("pressurized", "2 : 3 : 1", "50", False), ("unpressurized", "1 : 2 : 3", "0.1", True)],
+)
+def test_entered_ingate_areas_decide_the_filter_warning(
+    session: _Session, system_type: str, ratio: str, area_cm2: str, warned: bool
+) -> None:
+    """The sections about the filters and about the areas of the ingates."""
+    page = " ".join(_page().split())
+    assert "whether the entered areas make the ingates the smallest element." in page
+    assert "are each given for every ingate or for none" in page
+    _enter_example(session)
+    sprue, runner, ingates = ratio.split(" : ")
+    session.enter("Sprue bottom (relative area)", sprue)
+    session.enter("Runner (relative area)", runner)
+    session.enter("All ingates in total (relative area)", ingates)
+    session.enter("System type", system_type)
+    panel, results = session.window.gating_input_panel, session.window.gating_result_panel
+    panel.filters_check.setChecked(True)
+    session.enter("Number of filters", "1")
+    session.enter("Filter capacity (kg/m², one criterion is enough)", "1000")
+    session.enter("Ingate 1: Area (cm², optional)", area_cm2)
+    assert not panel.calculate_button.isEnabled(), "an area for one ingate only"
+    session.enter("Ingate 2: Area (cm², optional)", area_cm2)
+    session.calculate()
+    text = "With a filter the sprue bottom must remain the choke."
+    assert (text in results.warnings_text()) == warned
 
 
 def test_the_page_says_where_the_keys_of_the_file_are() -> None:
