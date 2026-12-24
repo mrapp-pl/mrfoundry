@@ -462,6 +462,85 @@ def run_distance_analysis(
     )
 
 
+# Bytes of a member read to find its ``.npy`` header. The writer below emits headers of about
+# 128 bytes (numpy pads them to a multiple of 64); 1 KiB leaves ample room for a longer key
+# order or a version 2 header.
+_NPY_HEADER_MAX_BYTES = 1024
+_ZIP_MAGIC = b"PK\x03\x04"
+
+
+def _recorded_shape(record: AnalysisRecord) -> tuple[int, ...]:
+    shape = record.grid.get("shape")
+    if isinstance(shape, list) and len(shape) == 3:
+        dims = [n for n in shape if isinstance(n, int) and not isinstance(n, bool) and n > 0]
+        if len(dims) == 3:
+            return tuple(dims)
+    raise ValueError("the analysis recorded no valid grid shape")
+
+
+def _npy_header(head: bytes) -> tuple[tuple[int, ...], np.dtype[Any], int]:
+    """Shape, type and length of the ``.npy`` header at the start of ``head``."""
+    stream = io.BytesIO(head)
+    try:
+        version = np.lib.format.read_magic(stream)
+        if version == (1, 0):
+            shape, fortran_order, dtype = np.lib.format.read_array_header_1_0(stream)
+        elif version == (2, 0):
+            shape, fortran_order, dtype = np.lib.format.read_array_header_2_0(stream)
+        else:
+            raise ValueError(f"unsupported .npy version {version}")
+    except Exception as exc:
+        # numpy evaluates the header as Python source, so a damaged one raises almost anything:
+        # TokenError, SyntaxError, IndexError, and MemoryError for deep nesting.
+        raise ValueError(f"damaged .npy header: {exc}") from exc
+    if fortran_order:
+        # Never written. A flipped flag would mix up the axes without any other sign.
+        raise ValueError("the .npy header declares column order")
+    return shape, dtype, stream.tell()
+
+
+def _check_members(data: bytes, shape: tuple[int, ...]) -> None:
+    """Refuse a ``.npz`` whose :data:`DISTANCE_FIELD_ARRAYS` do not fit the recorded grid.
+
+    ``np.load`` allocates what the ``.npy`` header of a member declares before it reads the
+    values, whatever the size of the member. So the header is read first, from the first
+    bytes of the member, and must declare the recorded shape and the stored type; the size
+    in the zip directory must be that of the header and its values.
+    """
+    expected: dict[str, tuple[tuple[int, ...], np.dtype[Any]]] = {
+        "distance_m.npy": (shape, np.dtype("<f4")),
+        "origin_m.npy": ((3,), np.dtype("<f8")),
+        "spacing_m.npy": ((3,), np.dtype("<f8")),
+    }
+    # np.load goes by the first bytes: with others it would not read the members checked here.
+    if not data.startswith(_ZIP_MAGIC):
+        raise ValueError("not an .npz archive")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for info in archive.infolist():
+            if info.filename not in expected:
+                continue  # another array is never read (docs/mrcast-format.md, section 1.1)
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(
+                    f"member {info.filename} uses the unsupported compression method "
+                    f"{info.compress_type}"
+                )
+            with archive.open(info) as member:
+                found_shape, found_dtype, header_bytes = _npy_header(
+                    member.read(_NPY_HEADER_MAX_BYTES)
+                )
+            member_shape, member_dtype = expected[info.filename]
+            if found_shape != member_shape or found_dtype != member_dtype:
+                raise ValueError(
+                    f"member {info.filename} declares shape {found_shape} and type "
+                    f"{found_dtype}, expected {member_shape} and {member_dtype}"
+                )
+            size = header_bytes + math.prod(member_shape) * member_dtype.itemsize
+            if info.file_size != size:
+                raise ValueError(
+                    f"member {info.filename} declares {info.file_size} bytes, expected {size}"
+                )
+
+
 def _read_again(path: Path, loaded: LoadedProject) -> LoadedProject:
     """Return the project as it is in the file now, right before the analysis is stored.
 
@@ -492,13 +571,71 @@ def _read_again(path: Path, loaded: LoadedProject) -> LoadedProject:
 def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[str, NDArray[Any]]:
     """Read the arrays of the results file of ``record`` (see :data:`DISTANCE_FIELD_ARRAYS`).
 
+    The shape, type and size each member of the ``.npz`` declares are checked against the
+    grid shape recorded in ``record`` before an array is allocated, because the project size
+    limit counts only the compressed layer.
+
     Raises:
-        ValueError: ``record`` has no results file.
+        ValueError: ``record`` has no results file or no valid grid shape, or the ``.npz`` is
+            damaged or its arrays do not fit the recorded grid. The message names the file.
+        KeyError: The results file is not in the project.
+        MemoryError: The recorded grid does not fit in memory.
     """
-    if record.results_file is None:
+    name = record.results_file
+    if name is None:
         raise ValueError("this analysis stored no results file")
-    with np.load(io.BytesIO(loaded.files[record.results_file]), allow_pickle=False) as data:
-        return {name: data[name] for name in data.files}
+    data = loaded.files[name]
+    try:
+        _check_members(data, _recorded_shape(record))
+        with np.load(io.BytesIO(data), allow_pickle=False) as npz:
+            # By the full member name: a member "distance_m" without the suffix is not checked.
+            members = {key: f"{key}.npy" for key in DISTANCE_FIELD_ARRAYS}
+            stored = set(npz.zip.namelist())
+            return {key: npz[member] for key, member in members.items() if member in stored}
+    except MemoryError:
+        raise
+    except Exception as exc:
+        # zipfile, zlib and numpy raise many types for damaged bytes (BadZipFile, zlib.error,
+        # EOFError, NotImplementedError, RuntimeError, struct.error); some have no message.
+        reason = str(exc) or type(exc).__name__
+        raise ValueError(f"results file {name} is damaged or does not match: {reason}") from exc
+
+
+def _check_against_record(
+    name: str,
+    record: AnalysisRecord,
+    values: NDArray[np.float32],
+    origin_m: list[float],
+    spacing_m: list[float],
+) -> None:
+    """Refuse a field that is not the one ``record`` describes.
+
+    The comparisons are exact. The record holds the same float64 numbers as the file (the
+    largest distance is a float32 value in both), and JSON round-trips them without loss.
+    The origin and the number of voxels inside are compared when the grid record has them;
+    every version of ``VoxelGrid.to_provenance`` wrote both.
+    """
+    if not np.all(np.isfinite(values)) or np.any(values < 0.0):
+        raise ValueError(
+            f"results file {name} holds distances that are not finite and non-negative"
+        )
+    if not all(math.isfinite(v) for v in origin_m):
+        raise ValueError(f"results file {name} holds an origin that is not finite")
+    checks: list[tuple[str, object, object]] = [
+        ("spacing in m", spacing_m, list(record.spacing_m)),
+        ("largest distance in m", float(values.max()), record.max_distance_m),
+    ]
+    if "origin_m" in record.grid:
+        checks.append(("origin in m", origin_m, record.grid["origin_m"]))
+    if "inside_cells" in record.grid:
+        inside = int(np.count_nonzero(values))
+        checks.append(("number of voxels inside", inside, record.grid["inside_cells"]))
+    for what, found, recorded in checks:
+        if found != recorded:
+            raise ValueError(
+                f"results file {name} does not match the analysis: {what} is {found}, "
+                f"but the analysis recorded {recorded}"
+            )
 
 
 def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> DistanceField:
@@ -511,8 +648,10 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     returned as float64, converted from the stored float32 without loss.
 
     Raises:
-        ValueError: ``record`` has no results file, or the stored arrays are incomplete or
-            do not match the grid shape recorded in ``record``.
+        ValueError: ``record`` has no results file, the ``.npz`` is damaged or its arrays are
+            incomplete, or the field does not match the grid shape, spacing, origin, number of
+            voxels inside or largest distance recorded in ``record``, or holds a negative or
+            non-finite distance. The message names the file.
         KeyError: The results file is not in the project.
     """
     arrays = read_distance_field(loaded, record)
@@ -520,15 +659,15 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     if missing:
         raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
     stored = np.asarray(arrays["distance_m"])
+    origin = np.asarray(arrays["origin_m"], dtype=np.float64)
+    spacing = np.asarray(arrays["spacing_m"], dtype=np.float64)
+    _check_against_record(
+        str(record.results_file), record, stored, origin.tolist(), spacing.tolist()
+    )
+    # Only now, because the copy needs twice the memory of the stored array.
     values = np.array(stored, dtype=np.float64)
-    shape = record.grid.get("shape")
-    if values.ndim != 3 or (isinstance(shape, list) and list(values.shape) != shape):
-        raise ValueError(
-            f"results file {record.results_file} holds a field of shape {values.shape}, "
-            f"but the analysis recorded {shape}"
-        )
-    ox, oy, oz = (float(v) for v in arrays["origin_m"])
-    sx, sy, sz = (float(v) for v in arrays["spacing_m"])
+    ox, oy, oz = (float(v) for v in origin)
+    sx, sy, sz = (float(v) for v in spacing)
     grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))
     values.flags.writeable = False
     # The stored type is the precision the values carry (float32 from the transform).

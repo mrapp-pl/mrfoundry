@@ -224,6 +224,35 @@ def test_stored_distance_field_that_cannot_be_read_shows_a_warning(
     assert not window.is_modified
 
 
+def test_click_on_an_analysis_with_a_damaged_file_goes_back_to_the_one_shown(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window_with_stored_analysis(window, tmp_path, wait_until)
+    _analyze(window, wait_until)
+    loaded = window._loaded_project
+    assert loaded is not None
+    name = loaded.project.analyses[0].results_file
+    assert name is not None
+    # Zeros in the compressed data of the first array; the directory of the archive is intact.
+    data = bytearray(loaded.files[name])
+    data[60:120] = bytes(60)
+    _replace_loaded(window, files={**loaded.files, name: bytes(data)})
+    shown = window.shown_analysis
+    assert shown is not None
+    assert window.project_panel.selected_index == 1
+    messages = _Messages(monkeypatch)
+
+    window.project_panel.select(0)  # as a click on the row
+
+    assert len(messages.warnings) == 1
+    title, text = messages.warnings[0]
+    assert title == "Cannot show analysis"
+    assert text.startswith("The stored distance field could not be read:\n")
+    assert window.project_panel.selected_index == 1
+    assert window.shown_analysis is shown
+    assert not window.is_modified
+
+
 def test_stored_distance_field_that_does_not_fit_in_memory_shows_a_warning(
     window: "MainWindow",
     tmp_path: Path,

@@ -43,7 +43,11 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 | `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`mrfoundry.mesh.voxel_grid`: `VoxelGrid.origin_m`). |
 | `spacing_m` | float64 | m | `(3,)` | Voxel edge lengths along x, y and z. |
 
-- The material mask is not stored. `load_distance_field` (`mrfoundry.workflow.distance_analysis`: `load_distance_field`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
+- The material mask is not stored. `load_distance_field` (`mrfoundry.workflow.distance_analysis`: `load_distance_field`) rebuilds it as `distance_m > 0`, and refuses, with a `ValueError` that names the file:
+  - a damaged archive, a missing array, or an array that is compressed with a method other than stored or deflate;
+  - an array whose `.npy` header declares another shape, type or order than the table above and the recorded `grid["shape"]`, or whose size is not that of the header and its values (checked before an array is allocated);
+  - a distance or an origin that is not finite, or a negative distance;
+  - a spacing, a largest distance, an origin or a number of voxels inside that differs from the recorded `spacing_m`, `max_distance_m`, `grid["origin_m"]` or `grid["inside_cells"]` (compared exactly; the last two only if the record has them).
 - Which arrays other versions of an analysis may add is not defined; a loader reads only the three names above.
 
 Properties of `save_project` (`archive.py`):
