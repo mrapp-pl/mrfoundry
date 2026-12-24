@@ -36,7 +36,13 @@ if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
-__all__ = ["MIN_INSIDE_DISTANCE_M", "NO_TRIANGLE", "SurfaceDistance", "surface_distance"]
+__all__ = [
+    "MIN_INSIDE_DISTANCE_M",
+    "NO_TRIANGLE",
+    "SurfaceDistance",
+    "nearest_triangle",
+    "surface_distance",
+]
 
 MIN_INSIDE_DISTANCE_M: Final = float(np.finfo(np.float32).tiny)
 """Stored distance of an inside voxel center that lies on the surface: the smallest normal
@@ -123,6 +129,30 @@ def surface_distance(
     distance.flags.writeable = False
     triangle.flags.writeable = False
     return SurfaceDistance(distance_m=distance, triangle=triangle)
+
+
+def nearest_triangle(
+    surface_mesh: SurfaceMesh, points_m: NDArray[np.float64], *, parallel: int = 1
+) -> NDArray[np.int32]:
+    """The triangle of the mesh nearest to each point, internal faces included.
+
+    :attr:`SurfaceDistance.triangle` leaves out the faces with metal on both sides, which takes
+    far longer than this lookup. The two can differ where bodies touch or overlap, but for a
+    point in the metal both triangles belong to the same body
+    (:func:`~mrfoundry.geometry.separate_bodies.separate_bodies`): the way to the nearest face
+    runs through metal only, so an internal face there is one of a shell that meets that body
+    or lies in its metal.
+
+    Args:
+        surface_mesh: The surface mesh.
+        points_m: The points, shape ``(n, 3)``.
+        parallel: Number of threads, as in :func:`surface_distance`.
+
+    Returns:
+        Rows in ``SurfaceMesh.faces``, shape ``(n,)``.
+    """
+    tree = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
+    return tree.nearest(points_m, threads=min(parallel, _MAX_THREADS))[1]
 
 
 def require_mesh_in_grid(surface_mesh: SurfaceMesh, grid: VoxelGrid) -> None:
