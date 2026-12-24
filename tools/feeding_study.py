@@ -630,6 +630,36 @@ def decision_cases() -> list[dict[str, Any]]:
                     "block": 512 / (6 * 64 - 16),
                 }
             )
+    # Two shapes of the study of thick parts (#2527); the thick step is 35 mm here instead of 36.
+    across = np.arange(56) + 0.5 - 28.0
+    radius = np.hypot(across[:, None], across[None, :])[:, :, None]
+    up = np.arange(16)[None, None, :]
+    disk = np.where((radius < 28.0) & (up < 4) | (radius < 8.8), C, 0).astype(np.uint8)
+    found.append(
+        {
+            "name": "round boss 44 x 40 on a disk 140 x 10",
+            "metal": disk,
+            "h_m": 0.0025,
+            "centers": [(28.0, 28.0)],
+            "zone": (28.0**2 * 4 + 8.8**2 * 12) / (2 * 28.0**2 + 2 * 28.0 * 4 + 2 * 8.8 * 12),
+            "block": 8.8**2 * 16 / (2 * 8.8**2 + 2 * 8.8 * 12),
+        }
+    )
+    steps_of = (
+        (C, (0, 0, 0), (30, 16, 2)),
+        (C, (0, 0, 0), (20, 16, 4)),
+        (C, (0, 0, 0), (10, 16, 7)),
+    )
+    found.append(
+        {
+            "name": "stepped plate 10, 20, 35",
+            "metal": cases.blocks(*steps_of),
+            "h_m": 0.005,
+            "centers": [(5.0, 8.0)],
+            "zone": 2080 / 1444,
+            "block": 1120 / 620,
+        }
+    )
     return found
 
 
@@ -769,6 +799,18 @@ FICTITIOUS_EFFICIENCY = 0.3
 """Largest share of the riser that the pipe may take, for the volume rule. TODO(source)."""
 
 
+def _volume_suffices(record: dict[str, Any]) -> bool:
+    """The verdict of the volume rule on a run of the sweep."""
+    return riser_feed_volume_check(
+        record["riser_volume"],
+        record["casting_volume"],
+        feed_efficiency=FICTITIOUS_EFFICIENCY,
+        feed_efficiency_source_keys=(),
+        shrinkage=TOTAL,
+        shrinkage_source_keys=(),
+    ).value.sufficient
+
+
 def sweep_report(paths: Sequence[Path]) -> None:
     """What the model asks for against what the rules ask for."""
     records = [r for path in paths for r in json.loads(path.read_text(encoding="utf-8"))]
@@ -818,14 +860,7 @@ def sweep_report(paths: Sequence[Path]) -> None:
                 if record["kind"] != kind:
                     continue
                 thick = record["riser_modulus"] >= margin * record["casting_modulus"]
-                volume = riser_feed_volume_check(
-                    record["riser_volume"],
-                    record["casting_volume"],
-                    feed_efficiency=FICTITIOUS_EFFICIENCY,
-                    feed_efficiency_source_keys=(),
-                    shrinkage=TOTAL,
-                    shrinkage_source_keys=(),
-                ).value.sufficient
+                volume = _volume_suffices(record)
                 found = record["variants"]["highest, slurry"]["casting_void_share"] <= 1e-3
                 count[thick and volume, found] += 1
                 by_modulus += found and not thick
@@ -859,7 +894,7 @@ def sweep_report(paths: Sequence[Path]) -> None:
     for record in records:
         ratio = record["riser_modulus"] / record["casting_modulus"]
         void = record["variants"]["highest, slurry"]["casting_void_share"]
-        if ratio >= 1.2 and void > 1e-3:
+        if ratio >= 1.2 and _volume_suffices(record) and void > 1e-3:
             print(
                 f"- casting {record['seed']} ({record['kind']}), modulus ratio {ratio:.2f}, void "
                 f"{100 * void:.2f} %, casting solid {record['casting_solid_s']:.0f} s, riser "
