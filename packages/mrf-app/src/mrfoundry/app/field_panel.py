@@ -137,6 +137,7 @@ from mrfoundry.workflow.hot_spot_check import (
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
+    MOLD_HEIGHT_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
@@ -735,6 +736,13 @@ class FieldPanel(QDockWidget):
                 "much too short: give that side a sand thickness of 0. The plane is right only "
                 "where the mold holds the mirror image of the casting on the other side of it."
             )
+        if warning.quantity == MOLD_HEIGHT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The height of the mold above the open top was not given, so the sand thickness "
+                "sets it: {height} mm above the highest open top. If the open top is level with "
+                "the mold, the metal freezes sooner in the calculation than in reality. Give the "
+                "real height of the mold above the open top."
+            ).format(height=self.mm(warning.value))
         if warning.quantity == UNCUT_CASTING_QUANTITY:
             return self.tr(
                 "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "
@@ -868,7 +876,8 @@ class FieldPanel(QDockWidget):
         if warning.quantity == CUT_BODY_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel grid of the casting and the mold cuts off part of a chill or a sleeve "
-                "(voxels: {count}). Give a larger sand thickness on that side."
+                "(voxels: {count}). Give a larger sand thickness on that side, or a higher mold "
+                "above the open top."
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == CUT_GAP_QUANTITY:
             return self.tr(
