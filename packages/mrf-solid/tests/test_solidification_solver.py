@@ -1380,6 +1380,7 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert "about 3.9 voxels" in warning.message
     assert "too long by up to 12 %" in warning.message
     assert "can also be too short" in warning.message
+    assert "conducts several times better when hot" in warning.message
     assert layer_warnings([METAL, SAND], 16.01) == []
     # The largest edge of a cell counts.
     [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
