@@ -255,7 +255,9 @@ class ModulusAndHotSpots(ToolOutput):
 
 class ZoneWarning(ToolOutput):
     code: str
-    quantity: str | None
+    quantity: UntrustedText | None
+    """Marked, so that it is shown in the same way as the quantity of the warning itself, which
+    can come from a stored analysis."""
 
 
 class FeedingZoneOutput(ToolOutput):
@@ -429,7 +431,14 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
                     contact_area_m2=zone.contact_area_m2,
                     shape_factor=zone.shape_factor,
                     zone_warnings=tuple(
-                        ZoneWarning(code=warning.code, quantity=warning.quantity)
+                        ZoneWarning(
+                            code=warning.code,
+                            quantity=(
+                                None
+                                if warning.quantity is None
+                                else UntrustedText(untrusted_text=warning.quantity)
+                            ),
+                        )
                         for warning in zone.warnings
                     ),
                 )
