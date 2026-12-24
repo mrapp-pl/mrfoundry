@@ -172,7 +172,7 @@ Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0
 | `cooling_area_m2` | float, >= 0 | m^2 | Area of the casting surface attributed to the region. |
 | `contact_area_m2` | float, >= 0 | m^2 | Contact area with neighboring regions (not cooling). Default 0. |
 | `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area with no region voxel near it. Default 0. |
-| `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. |
+| `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once. |
 
 ### 3.5 `AnalysisInputRef`
 

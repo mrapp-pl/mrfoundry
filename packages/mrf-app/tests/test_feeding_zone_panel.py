@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
@@ -927,6 +928,7 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
 @pytest.mark.parametrize(
     "quantity",
     [
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,

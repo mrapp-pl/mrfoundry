@@ -1,9 +1,9 @@
 """Checks of a STEP file before OCCT reads it: syntax errors and geometry OCCT crashes on.
 
 :func:`_reject_damaged_files` parses the file into a model of its own and refuses it for a syntax
-error in the file or in an entity a shape is built from, for a vertex OCCT crashes on, for a
-reference cycle, and for a placement OCCT applies wrong (found by
-:mod:`mrfoundry.cad.step_placements`).
+error in the file or in an entity a shape is built from, for data that needs an entity of another
+file, for a vertex OCCT crashes on, for a reference cycle, and for a placement OCCT applies wrong
+(found by :mod:`mrfoundry.cad.step_placements`).
 """
 
 from __future__ import annotations
@@ -13,37 +13,78 @@ from collections.abc import Callable
 from pathlib import Path
 
 from OCP.STEPControl import STEPControl_Reader
-from OCP.StepData import StepData_StepModel
+from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
 from OCP.StepGeom import StepGeom_CartesianPoint, StepGeom_GeometricRepresentationItem
 from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
     StepRepr_MappedItem,
     StepRepr_Representation,
     StepRepr_RepresentationMap,
+    StepRepr_RepresentationRelationshipWithTransformation,
 )
 from OCP.StepShape import (
     StepShape_Edge,
+    StepShape_EdgeBasedWireframeModel,
+    StepShape_GeometricSet,
     StepShape_OrientedEdge,
+    StepShape_ShapeRepresentation,
     StepShape_TopologicalRepresentationItem,
     StepShape_VertexPoint,
 )
+from OCP.StepVisual import (
+    StepVisual_TessellatedFace,
+    StepVisual_TessellatedItem,
+    StepVisual_TessellatedShell,
+    StepVisual_TessellatedSolid,
+)
 
-from mrfoundry.cad.step_entities import _entity_name, _instance_references
+from mrfoundry.cad.step_dropped_solids import _FACE_HOLDER_TYPES, _SOLID_TYPES
+from mrfoundry.cad.step_entities import _entity_name, _instance_references, _type_names
 from mrfoundry.cad.step_errors import StepError
 from mrfoundry.cad.step_occt import _occt_messages_silenced, _read_by_name_or_stream
 from mrfoundry.cad.step_placements import _placement_operator_problems
+from mrfoundry.cad.step_sections import _outside_references
 
-# The OCCT classes of the entities a shape is built from: points, curves, surfaces and solids
+# The OCCT classes of the entities a shape can be built from: points, curves, surfaces and solids
 # (``GEOMETRIC_REPRESENTATION_ITEM``), vertices, edges, loops, faces and shells
 # (``TOPOLOGICAL_REPRESENTATION_ITEM``), and the ``DEFINITIONAL_REPRESENTATION`` of a pcurve.
-# A syntactic fail of one of them rejects the file before OCCT reads it; see
-# :func:`_reject_damaged_files`. Shape representations are not in this list: OCCT records a
-# fail for a context without a length unit, which the reader handles (undeclared unit).
+# A syntactic fail of one of them rejects the file before OCCT reads it, if the model is built
+# from that entity (:func:`_model_entities`); drawings and annotations use the same classes, and
+# OCCT derives callouts, texts and fill areas from the first one (#2289). Shape representations
+# are not in this list: OCCT records a fail for a context without a length unit, which the reader
+# handles (undeclared unit).
 _SHAPE_ITEM_TYPES = (
     StepGeom_GeometricRepresentationItem,
     StepShape_TopologicalRepresentationItem,
     StepRepr_DefinitionalRepresentation,
 )
+
+# The bodies of the model: solids of every kind, surface models, shells and faces, wherever they
+# are in the file. Everything they refer to is part of the model.
+_BODY_TYPES = (
+    *_SOLID_TYPES,
+    *_FACE_HOLDER_TYPES,
+    StepVisual_TessellatedSolid,
+    StepVisual_TessellatedShell,
+    StepVisual_TessellatedFace,
+)
+
+# The items of a ``SHAPE_REPRESENTATION`` that OCCT translates besides the bodies. It does not
+# translate them in other representations, for example in a ``DRAUGHTING_MODEL`` or a
+# ``CONSTRUCTIVE_GEOMETRY_REPRESENTATION``. In a shape representation OCCT 8.0 crashes on
+# damaged geometry below them (seen with a ``VECTOR`` without a direction and a triangulated
+# surface set without coordinates), and a ``GEOMETRIC_SET`` or a surface set becomes faces.
+_TRANSLATED_ITEM_TYPES = (
+    StepShape_GeometricSet,
+    StepShape_EdgeBasedWireframeModel,
+    StepVisual_TessellatedItem,
+    StepRepr_MappedItem,
+)
+
+# The relationship that places a component of an assembly. It refers to the placements, also
+# through an ``ITEM_DEFINED_TRANSFORMATION``. A damaged placement puts a sound body in the wrong
+# position.
+_PLACING_TYPES = (StepRepr_RepresentationRelationshipWithTransformation,)
 
 # The entities OCCT follows when it builds a shape: those above, every representation, and the
 # mapped items and representation maps that place one representation in another. A reference
@@ -102,15 +143,28 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     number. Some damage leaves the global check empty and is recorded only as a syntactic
     fail of one entity (``Interface_InterfaceModel::Check``); a damaged pcurve, for
     example, leaves only a fail on its ``DEFINITIONAL_REPRESENTATION``. Entity-level fails
-    are used only for the entities the shape is built from (:data:`_SHAPE_ITEM_TYPES`):
-    OCCT also sets them on entities that do not hold geometry, for example a unit context
-    whose unit lacks ``LENGTH_UNIT()``, which the reader handles by reporting the unit as
-    undeclared. A name written as ``$`` is not rejected either (:data:`_NAME_NOT_A_STRING`).
+    are used only for the entities the shape is built from (:data:`_SHAPE_ITEM_TYPES` and
+    :func:`_model_entities`): OCCT also sets them on entities that do not hold geometry, for
+    example a unit context whose unit lacks ``LENGTH_UNIT()``, which the reader handles by
+    reporting the unit as undeclared, and on annotations and drawing texts that refer to a
+    type OCCT has no class for (#2289). A name written as ``$`` is not rejected either
+    (:data:`_NAME_NOT_A_STRING`).
 
-    Every entity of the file is checked, also one no shape uses. OCCT's parser itself can
-    still crash on some damage (for example a cut list of B-spline control points); that
-    happens before any check is possible, here and in ``ReadFile`` alike.
+    The other checks look at every entity of the file, also one no shape uses. OCCT's parser
+    itself can still crash on some damage (for example a cut list of B-spline control
+    points); that happens before any check is possible, here and in ``ReadFile`` alike.
+
+    A file whose data refers to an entry of its ``REFERENCE`` section is rejected first, whatever
+    the entity that refers to it: the parser would report the reference as a syntax error, but the
+    file is not damaged (#2293).
     """
+    outside = _outside_references(file_path.read_bytes())
+    if outside:
+        raise StepError(
+            f"STEP file needs entities from its REFERENCE section ({len(outside)} found, first: "
+            f"{outside[0]}); the reader does not follow such references, which usually point to "
+            f"another file, so export the model as one file: {file_path}"
+        )
     model = _parsed_model(reader, file_path)
     # A file with no entity at all holds nothing OCCT could crash on; ReadFile and the
     # transfer report it as a file without a transferable shape.
@@ -118,7 +172,7 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
         return
     check = model.GlobalCheck()
     messages = [check.CFail(number, True) for number in range(1, check.NbFails() + 1)]
-    messages.extend(_shape_item_fails(model))
+    messages.extend(_shape_item_fails(model, file_path))
     if messages:
         raise StepError(
             f"STEP file has syntax errors ({len(messages)} reported by the parser, "
@@ -160,12 +214,13 @@ def _parsed_model(reader: STEPControl_Reader, file_path: Path) -> StepData_StepM
     return model if status == _WORK_LIBRARY_READ_OK else None
 
 
-def _shape_item_fails(model: StepData_StepModel) -> list[str]:
+def _shape_item_fails(model: StepData_StepModel, file_path: Path) -> list[str]:
     """Syntactic fails of the entities of ``model`` a shape is built from.
 
-    A fail for a name that is not a quoted string (:data:`_NAME_NOT_A_STRING`) is left out.
+    A fail for a name that is not a quoted string (:data:`_NAME_NOT_A_STRING`) is left out, and
+    so is a fail of an entity the model is not built from (:func:`_model_entities`).
     """
-    messages: list[str] = []
+    fails: dict[int, list[str]] = {}
     for index in range(1, model.NbEntities() + 1):
         if not model.IsErrorEntity(index):
             continue
@@ -176,8 +231,77 @@ def _shape_item_fails(model: StepData_StepModel) -> list[str]:
         for number in range(1, check.NbFails() + 1):
             fail = check.CFail(number, True)
             if _NAME_NOT_A_STRING.search(fail) is None:
-                messages.append(f"{_entity_name(index, entity)}: {fail}")
-    return messages
+                fails.setdefault(index, []).append(f"{_entity_name(index, entity)}: {fail}")
+    if not fails:
+        return []
+    used = _model_entities(model, file_path)
+    return [
+        message
+        for index, messages in fails.items()
+        if used is None or index in used
+        for message in messages
+    ]
+
+
+def _model_entities(model: StepData_StepModel, file_path: Path) -> set[int] | None:
+    """The positions of the entities the solids, shells and faces of ``model`` are built from.
+
+    Follows the references in the text of the file, because OCCT returns no entity where it
+    recorded a fail. The search starts at the bodies (:data:`_BODY_TYPES`), at the placements of
+    components (:data:`_PLACING_TYPES`) and at the shape representations. Of a shape
+    representation it takes only the items OCCT translates, and it does not enter any other
+    representation (:func:`_is_other_representation`), so that it does not reach annotations.
+    A solid of a type OCCT does not resolve is no start: :mod:`mrfoundry.cad.step_read` rejects
+    a file that has one in its model anyway.
+
+    None if the entities in the text do not match those of ``model``; then no entity can be
+    ruled out.
+    """
+    references = _instance_references(file_path.read_bytes())
+    if len(references) != model.NbEntities():
+        return None
+    position = {name: index for index, name in enumerate(references, start=1)}
+    targets = [
+        [position[name] for name in names if name in position] for names in references.values()
+    ]
+    pending = [index for index in range(1, len(targets) + 1) if _starts_model(model.Value(index))]
+    found = set(pending)
+    while pending:
+        index = pending.pop()
+        entity = model.Value(index)
+        following = targets[index - 1]
+        if isinstance(entity, StepShape_ShapeRepresentation):
+            following = [
+                item for item in following if isinstance(model.Value(item), _TRANSLATED_ITEM_TYPES)
+            ]
+        elif _is_other_representation(entity):
+            continue
+        new = set(following) - found
+        found |= new
+        pending.extend(new)
+    return found
+
+
+def _starts_model(entity: object) -> bool:
+    """Whether :func:`_model_entities` starts its search at ``entity``."""
+    return isinstance(entity, (*_BODY_TYPES, *_PLACING_TYPES, StepShape_ShapeRepresentation))
+
+
+def _is_other_representation(entity: object) -> bool:
+    """Whether ``entity`` is a representation whose items are not geometry of the model.
+
+    True for every representation but a shape representation and the
+    ``DEFINITIONAL_REPRESENTATION`` of a pcurve. OCCT does not translate a representation of a
+    type it does not resolve, for example a ``SYMBOL_REPRESENTATION`` of a drawing.
+    """
+    if isinstance(entity, StepData_UndefinedEntity):
+        names = set(_type_names(entity))
+        return "DEFINITIONAL_REPRESENTATION" not in names and any(
+            name == "REPRESENTATION" or name.endswith("_REPRESENTATION") for name in names
+        )
+    return isinstance(entity, StepRepr_Representation) and not isinstance(
+        entity, (StepShape_ShapeRepresentation, StepRepr_DefinitionalRepresentation)
+    )
 
 
 def _vertex_problems(model: StepData_StepModel) -> list[str]:
