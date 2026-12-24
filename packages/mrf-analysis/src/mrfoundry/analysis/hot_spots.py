@@ -1295,15 +1295,23 @@ def find_hot_spots(
     del basin_grid
     zones.flags.writeable = False
     necks = list(zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True))
-    connections = tuple(
-        ZoneConnection(a + 1, b + 1, radius, *_neck_uncertainties_m(field, radius, widest))
-        for (a, b, radius), widest in zip(necks, _widest_ways_m(necks, zone_count), strict=True)
-    )
+    connections = []
+    for (a, b, radius), widest in zip(necks, _widest_ways_m(necks, zone_count), strict=True):
+        below_m, above_m = _neck_uncertainties_m(field, radius, widest)
+        connections.append(
+            ZoneConnection(
+                zone_a=a + 1,
+                zone_b=b + 1,
+                neck_radius_m=radius,
+                neck_radius_uncertainty_m=below_m,
+                neck_radius_uncertainty_above_m=above_m,
+            )
+        )
     return HotSpotAnalysis(
         field=field,
         zones=zones,
         hot_spots=tuple(hot_spots),
-        connections=connections,
+        connections=tuple(connections),
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
         warnings=(*all_warnings, *wall_warnings),
