@@ -299,7 +299,7 @@ its zone, and the zone modulus, may cover two hot spots.
 
 A prominence that differs from one of these two limits by no more than the rounding of the field
 (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`) equals it, so the voxel size
-does not decide (issue #2193). The lower limit of the core is treated alike. A threshold of 0
+does not decide (issue #2193). The two lower limits of the core are treated alike. A threshold of 0
 still gives every maximum.
 
 On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
@@ -404,6 +404,7 @@ __all__ = [
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
+    "difference_rounding_m",
     "find_hot_spots",
     "zone_moduli",
 ]
@@ -901,7 +902,7 @@ def _plateau_labels(
     return np.asarray(labels, dtype=np.int32) + 1, int(count)
 
 
-def _difference_rounding_m(field: DistanceField, larger_m: float) -> float:
+def difference_rounding_m(field: DistanceField, larger_m: float) -> float:
     """Bound on the rounding error of the difference of two distances of ``field``, of which
     ``larger_m`` is the larger one."""
     return 2.0 * field.rounding_rtol(larger_m) * larger_m
@@ -1227,7 +1228,7 @@ def find_hot_spots(
         p = prominence[b]
         if p is None or limit_m == 0.0:
             return True
-        return p > limit_m and p - _difference_rounding_m(field, float(peaks[b])) > limit_m
+        return p > limit_m and p - difference_rounding_m(field, float(peaks[b])) > limit_m
 
     hot = [exceeds(b, min_prominence_m) for b in range(basin_count)]
     unresolved_above = UNRESOLVED_PROMINENCE_FRACTION * min_prominence_m
@@ -1271,11 +1272,13 @@ def find_hot_spots(
     # threshold of the peak and above the saddle of every unresolved maximum of the zone.
     zone_peak = peaks[hot_basins]
     floor = zone_peak - min_prominence_m
-    floor -= [_difference_rounding_m(field, float(peak)) for peak in zone_peak]
+    rounding = np.array([difference_rounding_m(field, float(peak)) for peak in zone_peak])
+    floor -= rounding
     cut = np.full(zone_count, -np.inf)
     for b, _ in absorbed:
         z = int(basin_zone[b])
         cut[z] = max(cut[z], float(saddle[b]))
+    cut += rounding  # a voxel that equals the saddle is not above it
     candidates = np.flatnonzero(values >= floor.min())
     candidate_zone = zone[candidates]
     candidate_values = values[candidates]

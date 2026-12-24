@@ -151,6 +151,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD_VERSION,
     HotSpot,
     HotSpotAnalysis,
+    difference_rounding_m,
     find_hot_spots,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -247,12 +248,14 @@ def _position_regions_m(
         box = boxes[spot.zone - 1]
         assert box is not None  # every zone holds at least its peak voxel
         start = np.array([s.start for s in box], dtype=np.int64)
+        # The core of the hot spot carries the same allowance for the rounding of the field.
+        rounding = difference_rounding_m(analysis.field, spot.inscribed_radius_m)
         candidate = (analysis.zones[box] == spot.zone) & (
-            values[box] >= spot.inscribed_radius_m - depth
+            values[box] >= spot.inscribed_radius_m - depth - rounding
         )
         if spot.unresolved_saddle_m is not None:
             # The peak lies above the saddle (its prominence is positive), so it stays in.
-            candidate &= values[box] > spot.unresolved_saddle_m
+            candidate &= values[box] > spot.unresolved_saddle_m + rounding
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
         region = np.argwhere(labels == labels[peak]) + start
@@ -263,9 +266,11 @@ def _position_regions_m(
 def _reach_m(
     analysis: HotSpotAnalysis, regions_m: list[np.ndarray[Any, np.dtype[np.float64]]]
 ) -> tuple[float, ...]:
-    half_diagonal = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis)
+    # With the rounding of the voxel centers, so that a distance that equals the match tolerance is
+    # within it.
+    margin = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis) + _position_rounding_m(analysis)
     return tuple(
-        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + half_diagonal
+        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + margin
         for spot, centers in zip(analysis.hot_spots, regions_m, strict=True)
     )
 
