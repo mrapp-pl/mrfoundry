@@ -1,5 +1,8 @@
 """Tests of the solidification solver against hand calculations and conservation laws.
 
+Every test runs twice: with the NumPy step, and with the native step, whose result of every single
+step is compared with that of the NumPy step (:class:`NativeCheckedByNumpy`).
+
 Every material and value here is fictitious, chosen so that the results can be worked out by
 hand. None of it is real material data and none of it may be copied into data/materials.
 
@@ -40,6 +43,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    NativeUpdateStep,
     NumpyUpdateStep,
     OuterCondition,
     OuterConditions,
@@ -223,6 +227,47 @@ def held(**sides: float) -> OuterConditions:
 FILL = InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=MOLD_K)
 
 
+class NativeCheckedByNumpy:
+    """The native step; each of its steps is compared with a NumPy step from the same state."""
+
+    name = NativeUpdateStep.name
+
+    def __init__(self, problem: ConductionProblem) -> None:
+        self.problem = problem
+        self.native = NativeUpdateStep(problem, threads=2)
+        self.numpy = NumpyUpdateStep(problem)
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        p = self.problem
+        heat_j = self.native.advance(old, new, time_step_s)
+        reference = ThermalState.empty(p.shape)
+        reference_heat_j = self.numpy.advance(old, reference, time_step_s)
+        inside = p.material_ids != 0
+        for ours, theirs in (
+            (new.enthalpy_j_per_m3, reference.enthalpy_j_per_m3),
+            (new.temperature_k, reference.temperature_k),
+        ):
+            np.testing.assert_array_equal(ours[inside], theirs[inside])
+        # The tolerance of the heat is derived in mrfoundry.solid.native_step.
+        outer = p.outer_conductances_w_per_k(p.conductivity_w_per_m_k(old.temperature_k))
+        absolute_w = sum(
+            float(np.sum(k * np.abs(faces.temperature_k - old.temperature_k.flat[faces.cells])))
+            for faces, k in zip(p.outer_faces, outer, strict=True)
+        )
+        faces = max((faces.cells.size for faces in p.outer_faces), default=0)
+        tolerance_j = (faces + 4) * np.finfo(np.float64).eps * time_step_s * absolute_w
+        assert abs(heat_j - reference_heat_j) <= tolerance_j
+        return heat_j
+
+
+@pytest.fixture(autouse=True, params=[NumpyUpdateStep, NativeCheckedByNumpy])
+def default_update_step(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step of every run that does not name one."""
+    defaults = simulate_solidification.__kwdefaults__
+    assert defaults is not None
+    monkeypatch.setitem(defaults, "update_step", request.param)
+
+
 # --- the step and its limit ---------------------------------------------------------------
 
 
@@ -392,6 +437,15 @@ def mixed_case(update_step: Any) -> SolidificationResult:
         thermocouples=(Thermocouple("metal", (0.02, 0.024, 0.02)),),
         update_step=update_step,
     )
+
+
+def test_a_run_with_the_native_step_gives_the_same_result() -> None:
+    reference, native = mixed_case(NumpyUpdateStep), mixed_case(NativeCheckedByNumpy)
+    for ours, theirs in zip(native.outputs, reference.outputs, strict=True):
+        np.testing.assert_array_equal(ours.temperature_k, theirs.temperature_k)
+        assert ours.outer_heat_j == pytest.approx(theirs.outer_heat_j, rel=1e-12)
+    np.testing.assert_array_equal(native.solidification_time_s, reference.solidification_time_s)
+    assert native.provenance["solver"]["update_step"] == NativeUpdateStep.name
 
 
 def test_another_implementation_of_the_step_gives_the_same_result() -> None:

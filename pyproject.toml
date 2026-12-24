@@ -52,6 +52,7 @@ mrf-geometry = { workspace = true }
 mrf-mesh = { workspace = true }
 mrf-analysis = { workspace = true }
 mrf-solid = { workspace = true }
+mrf-native = { workspace = true }
 mrf-rules = { workspace = true }
 mrf-cad = { workspace = true }
 mrf-workflow = { workspace = true }

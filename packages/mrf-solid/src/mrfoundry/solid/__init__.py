@@ -20,6 +20,7 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
+from mrfoundry.solid.native_step import NativeUpdateStep
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -46,6 +47,7 @@ __all__ = [
     "Convection",
     "EnthalpyTable",
     "InstantFill",
+    "NativeUpdateStep",
     "NumpyUpdateStep",
     "OuterCondition",
     "OuterConditions",
