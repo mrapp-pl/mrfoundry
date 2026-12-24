@@ -204,7 +204,7 @@ riser. That is usually on the safe side and can make the riser larger than neede
 walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
 thick part also loses heat into the thin wall, which this modulus does not count. In most of our
 examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
-a block around the crossing of three plates it was about 40 to 100 % above it.
+a block around the crossing of three plates it was about 20 to 120 % above it.
 
 **No warning is no proof.** The program does not split off a wall that is more than about half as
 thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.

@@ -55,9 +55,9 @@ Limits
   not in it, so the true value lies mostly below it, most for a metal that conducts heat well. A
   riser sized from it is then larger than needed.
 * The more sides walls join, the less surface the block has, and the more its modulus is too high.
-  For a cube of 40 mm around the crossing of three plates, all of 6, 10 or 14 mm, it was 37 to 58 %
-  above our solver for the poor conductor and 94 to 102 % above it for the good one. That of the
-  zone was 15 to 50 % below the solver.
+  For a cube of 40 mm around the crossing of three plates, all of 4, 8 or 12 mm, it was 22 to 34 %
+  above our solver for the poor conductor and 70 to 79 % above it for the good one; for a cube of
+  48 mm and plates of 20 mm 78 % and 117 %. That of the zone was 19 to 63 % below the solver.
 * Only the modulus is that of the thick part. The volume that the riser feeds stays that of the
   whole zone.
 * No warning is no proof that the modulus of the zone fits its thick part.
