@@ -11,10 +11,10 @@ works and where these errors come from: [How the solidification solver works](..
 
 - **The solver solves its equations.** On a flat wall along the grid it converges to a separate one-dimensional
   solution within 0.03 %. On the same cells the two programs differ by 0.003 %.
-- **Four voxels per wall are coarse.** For these materials the time is 3 to 12 % too long on a plate and **29 to 66 %
+- **Four voxels per wall are coarse.** For these materials the time is 3 to 11 % too long on a plate and **29 to 66 %
   too long on a cube** (against the solver itself on finer grids). A sphere, with an independent reference, reaches
   +41 % at four voxels and +61 % at five. With half the sand conductivity the cube reaches +92 %. The 3 to 11 % of
-  issue #2409 hold for plates.
+  issue #2409 hold for plates only.
 - **A wall that is not a whole number of voxels is worse.** It gets up to one layer too many or too few. At 3.5 to 4.5
   voxels per wall the time was from 29 % too short to 62 % too long on a plate, and up to 129 % too long on a cube.
 - **Curved and oblique walls with a contact resistance do not converge to the right time.** With h = 300 W/(m2 K) a
@@ -61,18 +61,18 @@ Lowest and highest error for the fictitious materials below and h from 300 to pe
 |---:|---:|---:|---:|---:|
 | 2 | +11 to +40 % | - | - | - |
 | 3 | +6 to +21 % | - | - | - |
-| 4 | +3 to +12 % | +29 to +66 % | +2 to +29 % | 0 to +41 % |
+| 4 | +3 to +11 % | +29 to +66 % | +2 to +29 % | 0 to +41 % |
 | 5 | +2 to +9 % | +25 to +54 % | +12 to +37 % | +17 to +61 % |
 | 6 | +1 to +6 % | +16 to +36 % | +12 to +32 % | +4 to +38 % |
 | 7 | +1 to +5 % | +14 to +31 % | -5 to +10 % | -5 to +22 % |
 | 8 | +0.8 to +3.4 % | +9 to +22 % | 0 to +14 % | -7 to +17 % |
 | 9 | +0.7 to +3.0 % | +9 to +20 % | +4 to +18 % | -11 to +13 % |
-| 10 | +0.5 to +2.3 % | +7 to +16 % | -4 to +7 % | -9 to +11 % |
+| 10 | +0.5 to +2.3 % | +6 to +16 % | -4 to +7 % | -9 to +11 % |
 | 12 | +0.3 to +1.6 % | +5 to +12 % | -7 to +3 % | -11 to +6 % |
 | 14 | +0.3 to +1.2 % | +4 to +9 % | -5 to +4 % | -11 to +6 % |
 | 16 | +0.2 to +1.0 % | +3 to +7 % | -4 to +6 % | -13 to +3 % |
 | 24 | +0.1 to +0.5 % | +1.4 to +3.8 % | -8 to -1 % | -14 to 0 % |
-| 32 | +0.1 to +0.3 % | +0.8 to +2.5 % | -7 to +1 % | -14 to 0 % |
+| 32 | +0.1 to +0.3 % | +0.8 to +2.4 % | -7 to +1 % | -14 to 0 % |
 | 48 | - | - | -8 to -1 % | - |
 
 **Limits of this table.** Use it for the size of the error, not to correct a result:
@@ -170,7 +170,7 @@ This confirms the cause that a comment in issue #2409 gives, where 12 plates wer
 | 4 | +29.1 % | | +58.4 % | | +65.7 % | |
 | 8 | +9.5 % | | +19.7 % | | +22.5 % | |
 | 16 | +2.8 % | 1.56 | +6.3 % | 1.53 | +7.4 % | 1.52 |
-| 32 | +0.8 % | 1.75 | +2.0 % | 1.64 | +2.5 % | 1.60 |
+| 32 | +0.8 % | 1.75 | +2.0 % | 1.64 | +2.4 % | 1.60 |
 | extrapolated, s | 149.93 | | 95.11 | | 87.92 | |
 
 The reference is the extrapolated value itself, so the last rows cannot test it. Extrapolated from 6, 12 and 24 voxels
@@ -399,7 +399,8 @@ numbers in SI units in [`results.json`](data/solid-convergence-2026-12-24/result
 with three at the same time, and at most 469 MiB of memory.
 
 Machine ([`machine.txt`](data/solid-convergence-2026-12-24/machine.txt)): one Linux container with 4 virtual cores,
-one thread per process. Measured on 2026-12-24 at commit 1a6bf5c.
+one thread per process. Measured on 2026-12-24 at commit 1a6bf5c. After later changes of the solver were merged,
+`grid-plate`, `voxels-cube` at h = 300 and `sand-box` gave the same numbers again to the last digit.
 
 ## Not measured
 

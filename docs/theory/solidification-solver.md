@@ -13,7 +13,7 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 > **What this means for your run**
 >
 > - **Voxels.** Four voxels across a wall are coarse. In sand the last solidification time was 3 to
->   12 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
+>   11 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
 >   22 % too long at eight. The more compact the body, the finer the grid it needs. These values
 >   need a wall that is a whole number of voxels thick; any other wall is up to a layer too thick
 >   or too thin on the grid. At 3.5 to 4.5 voxels the time of a plate was between 29 % too short and
@@ -366,7 +366,7 @@ contacts from `h` = 300 W/(m2 K) to perfect:
 
 | Voxels across | Plate | Cube of 40 mm |
 |---:|---:|---:|
-| 4 | +3 to +12 % | +29 to +66 % |
+| 4 | +3 to +11 % | +29 to +66 % |
 | 8 | +1 to +3 % | +9 to +22 % |
 
 A wall that does not fit the grid becomes up to one layer thicker or thinner, depending on where it
