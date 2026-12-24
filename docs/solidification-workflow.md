@@ -54,7 +54,7 @@ A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carr
 
 `report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and the longest time the rest can take at the speed so far. With `stop_when_solid` the run usually ends earlier.
 
-`stop_requested` is asked after every step. When it returns true, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were still liquid have no solidification time.
+`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were still liquid have no solidification time. If a cancel and a stop are requested in the same step, the stop wins.
 
 ## Warnings
 
@@ -72,7 +72,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
 
-The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
+The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
 ## Limits of the model
 

@@ -53,9 +53,12 @@ Progress and stopping
 
 ``report_progress`` gets a :class:`RunProgress` after the first step, then at most once every
 :data:`PROGRESS_INTERVAL_S`, and after the last step. It does not change the result.
-``stop_requested`` is asked after every step. When it returns true, the run ends there and returns
-its result up to that time, with a warning and ``result.stopped_by_caller``. Before the first step
-there is no result, so only ``check_cancelled`` ends the preparation.
+``stop_requested`` is asked after every step but the one that ends the run anyway. When it returns
+``True``, the run ends there and returns its result up to that time, with a warning and
+``result.stopped_by_caller``. Before the first step there is no result, so only
+``check_cancelled`` ends the preparation. In a step the order is ``check_cancelled``, the step,
+``report_progress``, ``stop_requested``: a cancel that comes after its check in the step in which
+the run ends has no effect. An error raised by any of them reaches the caller, without a result.
 
 Open tops
 ---------
@@ -388,7 +391,8 @@ class RunProgress:
         end_time_s: simulated time at which the run ends at the latest.
         step_count: number of steps taken.
         max_step_count: number of steps up to ``end_time_s``.
-        solid_share: share of the metal volume that is fully solid, from 0 to 1.
+        solid_share: share of the metal volume that is fully solid, from 0 to 1. It falls when
+            solid metal melts again next to hotter metal.
         max_remaining_s: wall-clock time for the rest of the steps, at the mean speed so far. With
             ``stop_when_solid`` the run usually ends earlier.
     """
@@ -546,7 +550,7 @@ class PreparedSolidification:
             check_cancelled: called before the run and before every time step; raises to stop.
             report_stage: called with :data:`STAGE_SOLIDIFICATION`.
             report_progress: called with the progress (module docstring).
-            stop_requested: asked after every step whether to end the run with the result so far.
+            stop_requested: asked after a step whether to end the run with the result so far.
         """
         stages = _Stages(check_cancelled, report_stage, dict(self._timings_s))
         stages.start(STAGE_SOLIDIFICATION)
@@ -1169,7 +1173,7 @@ class _Progress:
         )
         if now_s - self._reported_s >= PROGRESS_INTERVAL_S:
             self._report_waiting()
-            self._reported_s = now_s
+            self._reported_s = time.perf_counter()  # so that a slow report does not follow another
 
     def finish(self) -> ObserverReport:
         self._report_waiting()

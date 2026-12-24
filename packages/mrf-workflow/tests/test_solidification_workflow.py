@@ -8,7 +8,6 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 """
 
 import hashlib
-import itertools
 import json
 import math
 import shutil
@@ -1496,18 +1495,32 @@ def test_the_progress_goes_from_the_first_step_to_the_last(monkeypatch: pytest.M
 
 
 def test_the_progress_is_not_reported_after_every_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = iter(0.0625 * n for n in itertools.count())
-    monkeypatch.setattr(time, "perf_counter", lambda: next(clock))
+    # A clock on which every step takes 1/16 s. 1/4 s between two reports are four steps.
+    clock_s = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clock_s[0])
     monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 0.25)
-    seen: list[RunProgress] = []
-    # The clock is read once at the start and once in each of the steps: 0.25 s are four of them.
+
+    def step() -> None:
+        clock_s[0] += 0.0625
+
     prepared = prepare_solidification(
         CUBE.mesh, inputs(settings=RunSettings(end_time_s=1.0, time_step_s=0.1))
     )
-    prepared.run(report_progress=seen.append)
+    seen: list[RunProgress] = []
+    prepared.run(check_cancelled=step, report_progress=seen.append)
+    # The run checks once more before its first step, and before the clock of the progress starts.
     assert [progress.step_count for progress in seen] == [1, 5, 9, 10]
-    # 0.0625 s for each step, and 9, 5, 1 and 0 steps to go.
+    # 9, 5, 1 and 0 steps to go.
     assert [p.max_remaining_s for p in seen] == [0.5625, 0.3125, 0.0625, 0.0]
+
+    # The time of a slow report does not count towards the next one.
+    def slow(progress: RunProgress) -> None:
+        seen.append(progress)
+        clock_s[0] += 1.0
+
+    seen.clear()
+    prepared.run(check_cancelled=step, report_progress=slow)
+    assert [progress.step_count for progress in seen] == [1, 5, 9, 10]
 
 
 def test_watching_a_run_does_not_change_its_result() -> None:

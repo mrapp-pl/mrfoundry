@@ -14,8 +14,9 @@ The calls
    observer that cannot work with these inputs raises a ``ValueError`` here.
 2. ``observe`` after every step, in order, the last step included.
 3. ``finish`` once, when the run has ended and is about to return its result. A run also ends
-   when it reaches ``end_time_s`` with metal that is not solid yet. What the observer then does
-   not know must be NaN or absent, and ``finish`` must return a warning that says so (rule 11).
+   when it reaches ``end_time_s``, or when its caller stops it, with metal that is not solid yet.
+   What the observer then does not know must be NaN or absent, and ``finish`` must return a
+   warning that says so (rule 11).
 
 An error raised by an observer ends the run and reaches the caller as it is. ``finish`` is not
 called when the steps end with an error, whoever raised it, so an observer without a call of

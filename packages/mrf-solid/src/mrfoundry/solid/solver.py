@@ -26,9 +26,9 @@ these cells.
 Stopping a run
 --------------
 
-``stop_requested`` is asked after every step. When it returns true, the run ends there, as it does
-at its end time: the last state is stored, the observers finish, and the result carries the warning
-:data:`STOPPED_QUANTITY`. A run that is solid at that step and would end anyway was not stopped.
+``stop_requested`` is asked after every step but the one that ends the run anyway. When it returns
+``True``, the run ends there, as it does at its end time: the last state is stored, the observers
+finish, and the result carries the warning :data:`STOPPED_QUANTITY`.
 
 Size of the mold box
 --------------------
@@ -162,10 +162,11 @@ def simulate_solidification(
             (:mod:`mrfoundry.solid.observers`). They do not change the run.
         update_step: makes the implementation of the time step
             (:mod:`mrfoundry.solid.update_step`).
-        stop_requested: asked after every step whether to end the run there (module docstring,
-            "Stopping a run").
+        stop_requested: asked after a step whether to end the run there (module docstring,
+            "Stopping a run"). An error it raises reaches the caller.
 
     Raises:
+        TypeError: ``stop_requested`` cannot be called or does not return a bool.
         ValueError: for an input the run cannot use (:mod:`mrfoundry.solid.run_setup`), a time step
             above the step limit, a thermocouple outside the domain, or a name used by two
             thermocouples or by two observers.
@@ -173,6 +174,8 @@ def simulate_solidification(
     outer = OuterConditions() if outer is None else outer
     grid = domain.domain if isinstance(domain, GeneratedMaterialDomain) else domain
     probes = _locate(thermocouples, grid)
+    if stop_requested is not None and not callable(stop_requested):
+        raise TypeError(f"stop_requested must be a function, not {stop_requested!r}")
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
@@ -407,7 +410,7 @@ class _Run:
             if (
                 stop_requested is not None
                 and self.time_s < self._settings.end_time_s
-                and stop_requested()
+                and _asked_to_stop(stop_requested)
             ):
                 self.stopped = True
                 break
@@ -561,6 +564,14 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
             ),
         )
     ]
+
+
+def _asked_to_stop(stop_requested: Callable[[], bool]) -> bool:
+    """The answer; anything but a bool, such as an event instead of its state, is an error."""
+    answer = stop_requested()
+    if not isinstance(answer, bool | np.bool_):
+        raise TypeError(f"stop_requested must return a bool, not {answer!r}")
+    return bool(answer)
 
 
 def _stopped_warnings(run: _Run, settings: RunSettings) -> list[RuleWarning]:

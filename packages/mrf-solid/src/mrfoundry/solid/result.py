@@ -109,7 +109,7 @@ class SolidificationResult:
         thermocouples: the curves of the virtual thermocouples, in the order given.
         time_step: the time step and its limit.
         end_time_s: time at the end of the run; earlier than asked for when the run stopped
-            because all metal was solid.
+            because all metal was solid or because the caller asked for it.
         assumptions: what the model leaves out, one sentence each. A report states them.
         warnings: warnings (rule 11), those of the domain and the materials included.
         source_keys: BibTeX keys of the material properties used.

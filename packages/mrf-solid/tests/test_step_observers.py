@@ -314,6 +314,20 @@ def test_a_stopped_run_is_the_run_up_to_that_step() -> None:
     assert whole.provenance["stopped_by_caller"] is False
 
 
+@pytest.mark.parametrize("answer", ["no", 1, None])
+def test_a_stop_request_must_return_a_bool(answer: Any) -> None:
+    with pytest.raises(TypeError, match="must return a bool"):
+        run(stop_requested=lambda: answer)
+
+
+def test_a_stop_request_must_be_a_function() -> None:
+    not_a_function: Any = True
+    with pytest.raises(TypeError, match="must be a function"):
+        run(stop_requested=not_a_function)
+    numpy_true: Any = np.True_
+    assert run(stop_requested=lambda: numpy_true).stopped_by_caller
+
+
 def test_the_observers_of_a_stopped_run_finish() -> None:
     class Counter:
         name = "counter"
