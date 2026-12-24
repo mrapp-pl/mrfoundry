@@ -19,7 +19,12 @@ PACKAGE_DIR = Path(__file__).parents[1]
 
 def test_the_package_re_exports_the_compiled_module() -> None:
     assert mrfoundry.native.add is _native.add
-    assert mrfoundry.native.__all__ == ["TriangleBvh", "add", "cpp_standard"]
+    assert mrfoundry.native.__all__ == [
+        "ConductionStep",
+        "TriangleBvh",
+        "add",
+        "cpp_standard",
+    ]
 
 
 def test_the_extension_is_a_compiled_module() -> None:
