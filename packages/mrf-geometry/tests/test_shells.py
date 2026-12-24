@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
+    MaterialBoundary,
     ShellRole,
     find_shells,
     on_material_boundary,
@@ -527,6 +528,122 @@ def test_void_is_not_an_inverted_body() -> None:
     assert _codes(mesh) == set()
 
 
+def _flipped(mesh: SurfaceMesh) -> SurfaceMesh:
+    """The same surface with every normal reversed (a common export error)."""
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1], merge_vertices=False)
+
+
+def test_inverted_hollow_body_keeps_its_void() -> None:
+    # Issue #1612: with every normal reversed the void shell has the positive volume. It was
+    # taken for a body and the void was filled.
+    correct = _mesh(_box_100mm(), _box([0.02] * 3, [0.08] * 3, inward=True))
+    mesh = _flipped(correct)
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    # The volumes keep the sign of the orientation in the file.
+    assert [shell.volume_m3 for shell in structure.shells] == pytest.approx([-0.001, 0.06**3])
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3, rel=1e-12)
+    assert np.all(structure.face_weights == -1)
+    assert overlapping_shells(mesh, structure) == ()
+    # Only the orientation is wrong: there are no bodies to merge in CAD.
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    points = mesh.triangles_m.mean(axis=1)
+    assert on_material_boundary(mesh, structure, points, np.arange(len(points))).all()
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        # A body in a void, which has a void of its own.
+        (
+            _box_100mm(),
+            _box([0.01] * 3, [0.09] * 3, inward=True),
+            _box([0.02] * 3, [0.08] * 3),
+            _box([0.03] * 3, [0.07] * 3, inward=True),
+        ),
+        # The void shell first in the file.
+        (_box([0.02] * 3, [0.08] * 3, inward=True), _box_100mm()),
+        # A hollow body next to a solid one.
+        (_box_100mm(), _box([0.02] * 3, [0.08] * 3, inward=True), _box_100mm(dx_m=0.2)),
+        # Two overlapping bodies, one of them hollow.
+        (_box_100mm(), _box([0.02] * 3, [0.04] * 3, inward=True), _box_100mm(dx_m=0.05)),
+        # Bodies without a void.
+        (_box_100mm(), _box_100mm(dx_m=0.2)),
+        (_box_100mm(), _box([0.03] * 3, [0.07] * 3)),
+    ],
+    ids=[
+        "nested",
+        "void-first",
+        "hollow-and-solid",
+        "overlapping",
+        "two-solids",
+        "body-in-body",
+    ],
+)
+def test_a_wholly_inverted_model_has_the_roles_of_the_correct_one(parts: tuple[Part, ...]) -> None:
+    correct = _mesh(*parts)
+    inverted = _flipped(correct)
+    expected, structure = find_shells(correct), find_shells(inverted)
+    assert [s.role for s in structure.shells] == [s.role for s in expected.shells]
+    assert structure.material_volume_m3 == pytest.approx(expected.material_volume_m3, rel=1e-12)
+    assert overlapping_shells(inverted, structure) == overlapping_shells(correct, expected)
+    assert _codes(inverted) == _codes(correct) | {ImportWarningCode.INVERTED}
+
+
+def test_correct_hollow_body_next_to_a_larger_inverted_one_keeps_its_void() -> None:
+    # The signed volume of the surface is negative, but the model is not inverted as a
+    # whole: the hollow body is correct, and flipping it would fill its void.
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.08] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2], inward=True),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    roles = [shell.role for shell in structure.shells]
+    assert roles == [ShellRole.BODY, ShellRole.VOID, ShellRole.BODY]
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3 + 0.008, rel=1e-12)
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
+
+
+def test_correct_riser_sunk_into_an_inverted_casting_stays_a_body() -> None:
+    # The signed volume is negative and most of the riser lies inside the casting, but it
+    # reaches out of it, so it is no void: flipping would cut it out of the casting.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02, 0.02, 0.04], [0.08, 0.08, 0.12]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_inverted_hollow_body_next_to_a_correct_one_is_not_flipped() -> None:
+    # The void lies inside the inverted body, but the small correct body does not, so the model
+    # is not inverted as a whole and keeps the roles of the file: the void counts as a body.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02] * 3, [0.08] * 3),
+        _box([0.2, 0.0, 0.0], [0.22, 0.02, 0.02]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] * 3
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_open_inverted_surface_is_not_flipped() -> None:
+    # A shell with a hole encloses no volume, so its sign says nothing about the model.
+    outer_vertices, outer_faces = _box_100mm()
+    inner_vertices, inner_faces = _box([0.02] * 3, [0.08] * 3, inward=True)
+    correct = _mesh((outer_vertices, outer_faces[1:]), (inner_vertices, inner_faces))
+    structure = find_shells(_flipped(correct))
+    assert structure.oriented
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+
+
 def test_double_sided_triangle_next_to_a_body_is_reported() -> None:
     # A closed shell of two opposite triangles encloses no volume; next to a real body the
     # whole surface still has a positive volume.
@@ -571,6 +688,101 @@ def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
     )
     assert internal.sum() == 4
     np.testing.assert_array_equal(boundary, ~internal)
+
+
+def test_a_kept_material_boundary_prepares_the_shells_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #2329: the generator asks about a few points many times.
+    ball = t0.sphere(0.05).mesh
+    vertices, faces = np.asarray(ball.vertices_m), np.asarray(ball.faces)
+    shift = np.array([0.04, 0.003, 0.002])
+    mesh = _mesh((vertices, faces), (vertices + shift, faces), _box([0.2] * 3, [0.3] * 3))
+    structure = find_shells(mesh)
+    points = mesh.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    expected = on_material_boundary(mesh, structure, points, index)
+    assert 0 < np.count_nonzero(expected) < len(expected)
+
+    built = 0
+    geometry = shells_module._ShellGeometry
+
+    def counted(*args: object) -> object:
+        nonlocal built
+        built += 1
+        return geometry(*args)  # type: ignore[arg-type]
+
+    sorted_grids = 0
+    sort = shells_module._sorted_entries
+
+    def counted_sort(*args: object) -> object:
+        nonlocal sorted_grids
+        sorted_grids += 1
+        return sort(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shells_module, "_ShellGeometry", counted)
+    monkeypatch.setattr(shells_module, "_sorted_entries", counted_sort)
+    boundary = MaterialBoundary(mesh, structure)
+    parts = [boundary(points[i::7], index[i::7]) for i in range(7)]
+    assert built == len(structure.shells) == 3
+    assert sorted_grids == 2  # no point lies in the box of the separate body
+    for i, part in enumerate(parts):
+        np.testing.assert_array_equal(part, expected[i::7])
+
+    # One call does not prepare the shells for more.
+    monkeypatch.setattr(geometry, "columns", property(lambda shell: pytest.fail("kept")))
+    np.testing.assert_array_equal(on_material_boundary(mesh, structure, points, index), expected)
+
+
+def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ball = t0.sphere(0.05).mesh
+
+    def columns() -> shells_module._Columns | None:
+        return shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m).columns
+
+    first = columns()
+    assert first is not None
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", len(first.sorted_entries[0]) - 1)
+    second = columns()
+    assert second is not None
+    np.testing.assert_array_equal(second.cell, 2.0 * first.cell)
+
+
+def test_a_fine_patch_of_a_coarse_shell_gets_a_broad_phase_of_its_own() -> None:
+    # Most triangles are long strips, so the cells are far larger than those of the ball.
+    ball = t0.sphere(0.005).mesh
+    strips = np.array([[[0.0, y, 1.0], [1.0, y, 1.0], [1.0, y + 0.1, 1.0]] for y in range(-50, 50)])
+    strips = np.tile(strips * [1.0, 0.01, 1.0], (2 * len(ball.faces) // 100 + 1, 1, 1))
+    corners = np.concatenate([ball.triangles_m, strips])
+    faces = np.arange(3 * len(corners)).reshape(-1, 3)
+    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners)
+    points = np.random.default_rng(2329).uniform(-0.005, 0.005, (500, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    boxes = np.repeat((points * [1.0, 1.0, 0.0])[:, None, :], 2, axis=1)
+    assert shell.columns is not None
+    assert shell.columns.pairs(boxes) is None
+    kept = shells_module._inside(points, shell, 1.0, keep_columns=True)
+    np.testing.assert_array_equal(kept, shells_module._inside(points, shell, 1.0))
+    assert 0 < np.count_nonzero(kept) < len(points)
+
+
+@pytest.mark.parametrize("max_entries", [None, 50], ids=["grid", "no-grid"])
+def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
+    monkeypatch: pytest.MonkeyPatch, max_entries: int | None
+) -> None:
+    ball = t0.sphere(0.05).mesh
+    if max_entries is not None:
+        monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", max_entries)
+    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m)
+    points = np.random.default_rng(2329).uniform(-0.06, 0.06, (2000, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    plain = shells_module._inside(points, shell, ball.diagonal_m)
+    kept = shells_module._inside(points, shell, ball.diagonal_m, keep_columns=True)
+    assert 0 < np.count_nonzero(plain) < len(points)
+    np.testing.assert_array_equal(kept, plain)
+    assert (shell.columns is None) == (max_entries is not None)
 
 
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:

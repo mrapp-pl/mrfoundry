@@ -96,7 +96,7 @@ from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
 from mrfoundry.core.validity import Result
-from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES, SurfaceMesh
 from mrfoundry.workflow import (
     GatingCalculation,
     GatingInputs,
@@ -189,6 +189,7 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_result_panel.warning_text = window.field_panel.warning_message
     window.gating_inputs_action = QAction(window)
     window.calculate_gating_action = QAction(window)
+    window.export_gating_action = QAction(window)
     window.gating_input_panel.inputs_changed.connect(window._update_gating)
     window.gating_input_panel.calculation_requested.connect(window.calculate_gating)
     window.gating_input_panel.placing_requested.connect(window._place_ingates)
@@ -347,6 +348,16 @@ def retranslate_gating_actions(window: MainWindow) -> None:
     window.calculate_gating_action.setText(
         QCoreApplication.translate("MainWindow", "Calculate gating &system")
     )
+    window.export_gating_action.setText(
+        QCoreApplication.translate("MainWindow", "&Export gating calculation...")
+    )
+    window.export_gating_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Write the shown gating calculation to an HTML or PDF file "
+            "(available when the panel Gating calculation has a result)",
+        )
+    )
 
 
 def show_gating_inputs(window: MainWindow) -> str:
@@ -483,6 +494,12 @@ def update_gating(window: MainWindow) -> None:
     plane = window.parting_plane
     panel.set_mold_top(window.mold_orientation, window.parting_plane_range_m())
     panel.set_offered_gate_level(None if plane is None else plane.offset_m)
+    check, loaded = window._profile_check, window._loaded_project
+    panel.set_profile(
+        None if check is None else check.profile,
+        None if loaded is None else loaded.project.alloy_id,
+        _casting_volume_m3(window),
+    )
     request = _request(window)
     if state.shown is not None and state.shown != request:
         state.shown = None
@@ -507,7 +524,18 @@ def update_gating(window: MainWindow) -> None:
             "in the project",
         )
     )
+    window.export_gating_action.setEnabled(state.shown is not None and not window.is_busy)
     _show_markers(window)
+
+
+def _casting_volume_m3(window: MainWindow) -> float | None:
+    """The volume of the casting, or ``None`` when the import found that it is not reliable."""
+    result = window._import_result
+    if result is None or not result.mesh.is_watertight:
+        return None
+    if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in result.warnings):
+        return None
+    return result.mesh.volume_m3
 
 
 def _set_calculation_state(window: MainWindow, enabled: bool, reason: str) -> None:

@@ -863,8 +863,16 @@
         <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
     </message>
     <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so at the calculated effective head the flow is not the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest inny niż obliczony.</translation>
+    </message>
+    <message>
+        <source>The ingates below the metal level, with their areas from the gating ratio, are together narrower than the calculated choke. They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
+        <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, mają łącznie przekrój mniejszy niż obliczona zwężka. Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
     </message>
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
@@ -877,10 +885,6 @@
     <message>
         <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
         <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
-    </message>
-    <message>
-        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>
     <message>
         <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
@@ -1421,6 +1425,10 @@
         <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
         <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
     </message>
+    <message>
+        <source>Foundry profile</source>
+        <translation>Profil odlewni</translation>
+    </message>
 </context>
 <context>
     <name>GatingResultPanel</name>
@@ -1775,20 +1783,32 @@
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
     </message>
     <message>
-        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+        <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
+        <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, łącznie {total} cm², mają przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm². Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
     </message>
     <message>
-        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so at the calculated effective head the flow is smaller than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony.</translation>
     </message>
     <message>
-        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so at the calculated effective head the flow is larger than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
     </message>
     <message>
-        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so at the calculated effective head the flow is smaller than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so at the calculated effective head the flow is larger than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
         <source>density of the liquid metal, {value} kg/m³</source>
@@ -2869,6 +2889,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>&amp;Oblicz układ wlewowy</translation>
     </message>
     <message>
+        <source>&amp;Export gating calculation...</source>
+        <translation>&amp;Eksportuj obliczenie układu wlewowego...</translation>
+    </message>
+    <message>
+        <source>Write the shown gating calculation to an HTML or PDF file (available when the panel Gating calculation has a result)</source>
+        <translation>Zapisuje pokazane obliczenie układu wlewowego do pliku HTML lub PDF (dostępne, gdy w panelu Obliczenie układu wlewowego jest wynik)</translation>
+    </message>
+    <message>
         <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
         <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
     </message>
@@ -2978,6 +3006,32 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>
         <translation>Jedna z danych jest o wiele za duża albo za mała, aby z niej obliczać. Sprawdź liczby i ich jednostki.</translation>
     </message>
+    <message>
+        <source>Export gating calculation</source>
+        <translation>Eksport obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Gating calculation written: {file}</source>
+        <translation>Zapisano obliczenie układu wlewowego: {file}</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the file of the gating inputs.</source>
+        <translation>Plik wynikowy musi być inny niż plik z danymi układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The gating calculation {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać obliczenia układu wlewowego {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Cannot export gating calculation</source>
+        <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3079,6 +3133,85 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
 </context>
 <context>
+    <name>OfferBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>From the foundry profile</source>
+        <translation>Z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Use this value</source>
+        <translation>Użyj tej wartości</translation>
+    </message>
+    <message>
+        <source>The value was changed by hand, so the source key of the profile was removed.</source>
+        <translation>Wartość zmieniono ręcznie, więc usunięto klucz źródła z profilu.</translation>
+    </message>
+    <message>
+        <source>Only one number of it is in the fields: {value}</source>
+        <translation>W polach jest tylko jedna z jej liczb: {value}</translation>
+    </message>
+    <message>
+        <source>In the fields: {value}</source>
+        <translation>W polach: {value}</translation>
+    </message>
+    <message>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+    </message>
+    <message>
+        <source>Chosen, not in the fields: {value}</source>
+        <translation>Wybrano, ale nie ma w polach: {value}</translation>
+    </message>
+    <message>
+        <source>The foundry profile has no value here that fits the present inputs.</source>
+        <translation>Profil odlewni nie ma tu wartości pasującej do obecnych danych.</translation>
+    </message>
+    <message>
+        <source>Not offered:</source>
+        <translation>Nie zaproponowano:</translation>
+    </message>
+    <message>
+        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+    </message>
+    <message>
+        <source>high</source>
+        <translation>wysoka</translation>
+    </message>
+    <message>
+        <source>medium</source>
+        <translation>średnia</translation>
+    </message>
+    <message>
+        <source>low</source>
+        <translation>niska</translation>
+    </message>
+    <message>
+        <source>Confidence: {confidence}</source>
+        <translation>Wiarygodność: {confidence}</translation>
+    </message>
+    <message>
+        <source>Warnings of the profile:</source>
+        <translation>Ostrzeżenia profilu:</translation>
+    </message>
+    <message>
+        <source>The profile gives no warning for it.</source>
+        <translation>Profil nie zgłasza do niej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>chart, {count} points</source>
+        <translation>wykres, liczba punktów: {count}</translation>
+    </message>
+    <message>
+        <source>The profile does not say which of its velocities is the limit for the ingates: every parameter in m/s is listed. Pick one only if it is this limit.</source>
+        <translation>Profil nie mówi, która z jego prędkości jest limitem dla wlewów doprowadzających: na liście jest każdy parametr w m/s. Wybierz go tylko wtedy, gdy to ten limit.</translation>
+    </message>
+</context>
+<context>
     <name>PartingPlanePanel</name>
     <message>
         <source>Parting plane</source>
@@ -3123,6 +3256,49 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
         <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
+    </message>
+</context>
+<context>
+    <name>ProfilePicker</name>
+    <message>
+        <source>No foundry profile is loaded, so no value is offered. The status bar says more. Choose a profile with File &gt; Foundry profile, or enter the values yourself.</source>
+        <translation>Nie wczytano profilu odlewni, więc nie ma proponowanych wartości. Więcej informacji jest na pasku stanu. Wybierz profil w menu Plik &gt; Profil odlewni albo wpisz wartości samodzielnie.</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>It offers no value: {problem}</source>
+        <translation>Nie proponuje żadnej wartości: {problem}</translation>
+    </message>
+    <message>
+        <source>Its values are offered below, above the fields, for the inputs known so far. Nothing is filled in until you press the button.</source>
+        <translation>Jego wartości są proponowane poniżej, nad polami, dla danych znanych do tej pory. Nic nie zostanie wpisane, dopóki nie naciśniesz przycisku.</translation>
+    </message>
+    <message>
+        <source>Alloy: not chosen. Values for one alloy or alloy family are missing until you choose it with Material &gt; Alloy.</source>
+        <translation>Stop: nie wybrano. Dopóki nie wybierzesz go w menu Materiał &gt; Stop, brakuje wartości dla jednego stopu lub rodziny stopów.</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
+        <source>Casting mass: not known yet</source>
+        <translation>Masa odlewu: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Casting mass: {mass} kg</source>
+        <translation>Masa odlewu: {mass} kg</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: not known yet</source>
+        <translation>Masa zalewana brutto: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: {mass} kg</source>
+        <translation>Masa zalewana brutto: {mass} kg</translation>
     </message>
 </context>
 <context>

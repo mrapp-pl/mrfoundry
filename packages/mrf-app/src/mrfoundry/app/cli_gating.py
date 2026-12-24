@@ -33,7 +33,8 @@ are marked ``(not used)``, and the exit code is still 0.
 ``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
 warnings and the source keys (:func:`gating_json`). The file is written before anything is printed,
 through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
-``--force``, and the project and the input file never.
+``--force``, and the project and the input file never. A name that ends in ``.mrcast``, or a link to
+such a file, is refused also with ``--force``: the file could replace another project.
 
 ``--html`` writes the same result as one self-contained page
 (:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
@@ -70,6 +71,7 @@ from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.cli_project_edit import _mold_top_text
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
@@ -452,15 +454,20 @@ def _same_file(first: Path, second: Path) -> bool:
 def _require_replaceable(
     kind: str, output: Path, project: Path, inputs_path: Path, *, overwrite: bool
 ) -> None:
-    """Refuse a path that cannot be written, a file the command reads, and an existing file
-    without ``overwrite``."""
+    """Refuse a path that cannot be written, a file the command reads, the name of a project, and
+    an existing file without ``overwrite``."""
     require_output_folder(output)
-    if not path_exists(output):
-        return
+    exists = path_exists(output)
     for name, path in (("project", project), ("input", inputs_path)):
-        if path_exists(path) and output.samefile(path):
+        if exists and path_exists(path) and output.samefile(path):
             raise ValueError(f"the {kind} file must differ from the {name} file: {output}")
-    if not overwrite:
+    # Before the check for an existing file, whose message suggests --force.
+    if writes_to_project_name(output):
+        raise ValueError(
+            f"the {kind} file cannot end in .mrcast, the suffix of a project (nor be a link to "
+            f"such a file): {output}"
+        )
+    if exists and not overwrite:
         raise FileExistsError(f"{kind} file already exists: {output} (use --force)")
 
 

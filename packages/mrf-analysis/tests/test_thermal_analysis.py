@@ -596,6 +596,30 @@ def test_a_temperature_outside_the_plausible_range_is_rejected() -> None:
     assert curve.point_count == 3
 
 
+@pytest.mark.parametrize(
+    ("temperature", "range_k", "text"),
+    [
+        ("2500", (900.0, 2000.0), "(2500.00 K) is outside the plausible range 900.0 K to 2000.0 K"),
+        ("2000.004", (900.0, 2000.0), "(2000.004 K) is outside the plausible range"),
+        ("899.9996", (900.0, 2000.0), "(899.9996 K) is outside the plausible range"),
+        # A limit with decimals; the float is a bit below 273.15.
+        ("273.151", (100.0, 273.15), "(273.151 K) is outside the plausible range"),
+        ("273.149", (273.15, 2000.0), "(273.149 K) is outside the plausible range 273.15 K to"),
+        ("1000.6", (100, 1000), "(1000.60 K) is outside the plausible range 100 K to 1000 K"),
+        # In float32 these texts read as inside the range with any number of decimals.
+        ("2000.00001", (np.float32(900), np.float32(2000)), "(2000.00001 K) is outside"),
+        ("899.99999", (np.float32(900), np.float32(2000)), "(899.99999 K) is outside"),
+    ],
+)
+def test_a_temperature_outside_the_plausible_range_reads_outside_it(
+    temperature: str, range_k: tuple[float, float], text: str
+) -> None:
+    # Issue #1765: "2000.00 K is outside ... 2000.0 K" contradicts itself.
+    with pytest.raises(CsvFormatError) as error:
+        parse_k(f"time;temp\n0;{temperature}\n1;500\n", plausible_temperature_k=range_k)
+    assert text in str(error.value)
+
+
 def test_the_plausible_range_is_inclusive() -> None:
     curve = parse_k("time;temp\n0;1000\n1;900\n", plausible_temperature_k=(900.0, 1000.0))
     assert curve.point_count == 2
