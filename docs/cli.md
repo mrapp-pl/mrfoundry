@@ -656,7 +656,8 @@ options:
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
                         (default: half a voxel diagonal, or one where separate
-                        bodies nearly touch)
+                        bodies nearly touch or the analysis is older than
+                        version 5)
   --convergence         also compare the hot spots at the spacing of the
                         analysis (h) with those at h/2 (about 8 times as many
                         voxels: slower, needs more memory)
@@ -670,8 +671,8 @@ the last analysis that stored a distance field is used; an analysis run with `--
 skipped. With `--analysis N` that names an analysis without a field, or a number beyond the
 stored analyses, the command stops with an error. `--min-prominence-mm X` is the prominence a
 maximum of the distance field needs to count as a hot spot; it must be 0 or more and finite.
-The default is half a voxel diagonal, or one where separate bodies nearly touch, and the value
-used is printed.
+The default is half a voxel diagonal, or one where separate bodies nearly touch or the analysis
+was stored before analysis version 5, and the value used is printed.
 
 The example is a 120 x 40 x 40 mm dumbbell (two 40 mm cubes joined by a 10 mm bar, made with the
 T0 generator `boxes_union_mesh`), imported in meters and analyzed with a coarse spacing:

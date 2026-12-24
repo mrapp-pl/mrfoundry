@@ -92,14 +92,14 @@ warns when it measured the old way: "Separate bodies of the model lie less than 
 
 There is one setting, the **prominence threshold**: how prominent a maximum must be to count as a
 hot spot. The default is half a voxel diagonal, a numerical tolerance tied to the grid and not a
-physical constant. For the distance to the surface, grid noise does not reach above it, as long as
-the walls are not as thin as a voxel or so. The distance to voxel centers (above) can give more
-noise, so the default there is one voxel diagonal. A finer grid has a smaller default threshold, so
-it can show hot spots that are only a little thicker than the sections around them. A larger
-threshold gives fewer hot spots, and a smaller one risks hot spots that are only grid noise. The
-value used is recorded in the provenance of the result. In
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) the threshold is set with `--min-prominence-mm`, and the
-value used is printed.
+physical constant. For the distance to the surface, grid noise does not reach above it, except where
+a wall is about as thin as a voxel or an edge is very sharp; there the grid can show extra hot
+spots, each with a warning. The distance to voxel centers (above) can give more noise, so the
+default there is one voxel diagonal. A finer grid has a smaller default threshold, so it can show
+hot spots that are only a little thicker than the sections around them. A larger threshold gives
+fewer hot spots, and a smaller one risks hot spots that are only grid noise. The value used is
+recorded in the provenance of the result. In [`mrf hot-spots`](../cli.md#mrf-hot-spots) the
+threshold is set with `--min-prominence-mm`, and the value used is printed.
 
 ## Warnings
 

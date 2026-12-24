@@ -139,7 +139,7 @@ def _assert_consistent(comparison: HotSpotComparison) -> None:
         (comparison.fine, comparison.fine_reach_m),
     ):
         # The reported position is a voxel of the position region at least when the region
-        # is the core (default threshold), so the reach is at least half a diagonal.
+        # is at least the core (default threshold), so the reach is at least half a diagonal.
         half = CELL_REACH_DIAGONALS * _diagonal(analysis.field.grid.spacing_m)
         assert len(reach) == len(analysis.hot_spots)
         assert all(r >= half for r in reach)
@@ -420,7 +420,7 @@ def test_matching_takes_the_second_nearest_when_the_nearest_is_taken() -> None:
 # grids keep one hot spot, but in different cubes: the coarse grid (h = 2.5 mm, threshold
 # 4.3 mm) overestimates the smaller cube most and holds the larger one as an unresolved
 # maximum, the fine grid puts its hot spot in the larger cube. This is on the bare grids; the
-# exact field puts both hot spots in the larger cube.
+# exact field puts the highest hot spot of both grids in the larger cube.
 BAR_BETWEEN_CUBES = _boxes(
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
     ((0.04, 0.002, 0.002), (0.12, 0.038, 0.038)),
@@ -516,8 +516,19 @@ def test_the_exact_field_agrees_where_the_bare_grids_do_not() -> None:
 def test_the_exact_field_finds_the_smaller_cube_that_the_bare_grids_leave_out() -> None:
     # The bar is 2 mm thinner in radius than the 40 mm cube: less than half a voxel diagonal of
     # the coarse grid (2.17 mm), more than that of the fine one (1.08 mm).
-    comparison = hot_spot_convergence(BAR_BETWEEN_CUBES, 0.0025).comparison
-    assert comparison.fine_count == 2
+    result = hot_spot_convergence(BAR_BETWEEN_CUBES, 0.0025)
+    comparison = result.comparison
+    prominence_m = 0.002
+    assert result.fine.min_prominence_m < prominence_m < result.coarse.min_prominence_m
+    assert (comparison.coarse_count, comparison.fine_count) == (1, 2)
+    (unresolved,) = result.coarse.warnings
+    assert unresolved.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+    assert unresolved.value == pytest.approx(prominence_m, rel=1e-6)
+    assert not comparison.agrees
+    assert [w.quantity for w in comparison.warnings] == [
+        HOT_SPOT_COUNT_CHANGE_QUANTITY,
+        HOT_SPOT_UNMATCHED_QUANTITY,
+    ]
     larger, smaller = comparison.fine.hot_spots
     assert 0.12 < larger.position_m[0] < 0.162
     assert smaller.position_m[0] < 0.04

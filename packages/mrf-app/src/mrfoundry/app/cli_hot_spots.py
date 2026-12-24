@@ -104,7 +104,8 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
         type=_non_negative_length,
         metavar="X",
         help="prominence a maximum needs to be a hot spot, in mm (default: half a voxel "
-        "diagonal, or one where separate bodies nearly touch)",
+        "diagonal, or one where separate bodies nearly touch or the analysis is older than "
+        "version 5)",
     )
     parser.add_argument(
         "--convergence",

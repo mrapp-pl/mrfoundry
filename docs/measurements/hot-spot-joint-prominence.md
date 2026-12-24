@@ -29,8 +29,8 @@ stays above every spurious maximum. **This page only reports numbers. No thresho
   default grid generator (bounding-box faces on voxel faces, so the spacing can differ slightly between the axes); see
   the production check under "Result". The values hold for the field of a bare voxel grid (c0, the
   distance to the nearest outside voxel center; hot-spot method version 3). Since issue #1067 a generated grid gives the
-  exact distance to the surface instead, whose spurious prominence is at most half the default threshold (module
-  docstring of `mrfoundry.analysis.hot_spots`, "Threshold"). The threshold stays as it is until issue #1069 decides it.
+  exact distance to the surface instead, whose spurious prominence is at most half a voxel diagonal (module
+  docstring of `mrfoundry.analysis.hot_spots`, "Threshold"); issue #1069 made that the default threshold on that field.
 - Cost: 200 s for the whole sweep under `prlimit --as=5000000000`; the largest grid has 2.6e6 cells; that case alone,
   in its own process, had a peak RSS of 281 MiB. Machine: Linux container, 4 CPU, Python 3.13.18, NumPy 2.5.5,
   SciPy 1.18.1, `origin/main` at fd248559 plus the new test module. A rerun after the review changes to the test
@@ -95,7 +95,7 @@ Choosing a new fraction, or keeping 0.5 and accepting the false warnings on tilt
 0011; this page does not propose a value. The sweep samples 18 rotations; other rotations or thicknesses may give larger
 values.
 
-Texts in the repo that predate this measurement: the module docstring of `mrfoundry.analysis.hot_spots` ("Threshold")
+State of the texts in the repo when this was measured (issue #1069 has changed them and renamed the constants since): the module docstring of `mrfoundry.analysis.hot_spots` ("Threshold")
 and the user guide [Hot spots and feeding zones](../user/hot-spots-and-feeding-zones.md) report only the 0.45 of the
 120-solid measurement. "Warnings (rule 11)" and the docstring of `UNRESOLVED_PROMINENCE_FRACTION` say the 0.5 limit lies
 above the largest spurious prominence measured, and the docstring of `DEFAULT_MIN_PROMINENCE_DIAGONALS` says the

@@ -1313,6 +1313,25 @@ def test_the_default_threshold_depends_on_what_the_field_is_measured_to() -> Non
     assert [w.quantity for w in spot.warnings] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
 
 
+def test_the_warning_fraction_applies_to_a_given_threshold_too() -> None:
+    # Two 40 mm cubes joined by a bar of 20 mm x 20 mm along the grid: a prominence of 10 mm.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((0.04, 0.01, 0.01), (0.08, 0.03, 0.03)),
+        ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    )
+    generated = generate_voxel_grid(mesh, 0.0025)
+
+    def warns(field: DistanceField, fraction: float) -> bool:
+        analysis = find_hot_spots(field, min_prominence_m=0.01 / fraction)
+        assert len(analysis.hot_spots) == 1
+        return analysis.has_warnings
+
+    exact, bare = distance_field_m(generated), distance_field_m(generated.grid)
+    assert [warns(exact, f) for f in (0.4, 0.7, 0.9)] == [False, False, True]
+    assert [warns(bare, f) for f in (0.4, 0.7, 0.9)] == [False, True, True]
+
+
 def test_the_worst_known_cylinder_gives_neither_a_false_hot_spot_nor_a_warning() -> None:
     # A slender cylinder about 1.35 degrees off a grid axis: halfway from one column of voxel
     # centers to the next one across the diagonal its axis is h / sqrt(2) from every center, 0.408

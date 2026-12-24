@@ -270,8 +270,8 @@ plate, and with more tilt the areas of one count are narrower, so the prominence
 for an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate, but there it
 stayed below the limit. The exact field does not have this false alarm: on the same plate and
 spacings a spurious prominence was at most 0.28 voxel diagonals. A false alarm remains possible
-there with voxels of clearly unequal edges, because a spurious prominence can come close to half
-a diagonal then (see "Threshold").
+there when one voxel edge is more than about 12 % shorter than the other two, because a spurious
+prominence can come close to half a diagonal then (see "Threshold").
 
 Memory and time
 ---------------
@@ -382,7 +382,8 @@ HOT_SPOT_VOXELS_ACROSS_QUANTITY: Final = "hot_spot_voxels_across"
 
 HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY: Final = "hot_spot_unresolved_prominence"
 """Quantity name of the warning about a zone that holds a maximum just below the threshold
-(:data:`SURFACE_UNRESOLVED_PROMINENCE_FRACTION`); its value is the largest such prominence, in
+(:data:`SURFACE_UNRESOLVED_PROMINENCE_FRACTION`,
+:data:`BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION`); its value is the largest such prominence, in
 meters."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)

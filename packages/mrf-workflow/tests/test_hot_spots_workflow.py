@@ -296,10 +296,9 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
 
 def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
     # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small. The small block has a
-    # prominence of 19.5 mm, just below the default threshold of one voxel diagonal (19.7 mm),
-    # so by default it is only named in a warning (next test).
+    # prominence of 19.5 mm, so it is a hot spot and there are two zones.
     casting = analyze_casting_model(DUMBBELL, 0.012)
-    result = analyze_hot_spots(casting, DUMBBELL, min_prominence_m=0.015)
+    result = analyze_hot_spots(casting, DUMBBELL)
 
     deviation = result.volume_deviation
     assert deviation is not None

@@ -301,7 +301,8 @@ def analyze_hot_spots(
             reference of the voxel-volume check (module docstring).
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; ``None``
             for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` (half
-            a voxel diagonal, or one where separate bodies nearly touch).
+            a voxel diagonal, or one where separate bodies nearly touch or
+            the analysis is older than version 5).
         report_stage: Called with :data:`STAGE_HOT_SPOTS` and :data:`STAGE_ZONE_MODULI`
             before each stage.
 

@@ -58,8 +58,9 @@ def test_convergence_at_5_mm_ends_without_warnings() -> None:
 
 
 def test_convergence_at_13_mm_warns_that_the_hot_spot_count_changes() -> None:
-    # At h = 13 mm the bar is not resolved: one hot spot on the coarse grid, two on the
-    # fine one. The comparison must say so (rule 11), not stay silent.
+    # At h = 13 mm the second block is not far enough above the bar for the threshold: one hot
+    # spot on the coarse grid, two on the fine one. The comparison must say so (rule 11), not
+    # stay silent.
     result = run_hot_spot_convergence(_shown(0.013), MESH, None, _Stages())
     assert (result.comparison.coarse_count, result.comparison.fine_count) == (1, 2)
     assert not result.comparison.agrees
