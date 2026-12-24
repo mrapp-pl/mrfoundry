@@ -81,7 +81,7 @@ _QUANTITIES: Final = {
     "depth": r"depths?|deep",
     "edge": r"edges?|sides?",
     "extent": r"extents?|bounding box",
-    "spacing": r"spacing|voxel size",
+    "spacing": r"voxel spacings?|spacing|voxel size",
     "prominence": r"prominences?",
     "distance": r"distances?|offsets?|shift|reach",
     "level": r"levels?",
@@ -208,6 +208,9 @@ LEXICON: Final = Lexicon(
     quantities=tuple(QuantityWord(words(text), kind) for kind, text in _QUANTITIES.items()),
     objects=tuple(ObjectWord(words(text), name) for name, text in _OBJECTS.items()),
     marks={
+        "gravity": r"gravity|gravitational",
+        "hidden": r"hidden",
+        "shape": r"shape",
         "required": (
             r"required|(?:requires?|needs?)(?! to\b| (?:a|an|its own|their own|no|any|one) )|"
             r"needed|necessary|(?:must|has to|have to|had to) have"

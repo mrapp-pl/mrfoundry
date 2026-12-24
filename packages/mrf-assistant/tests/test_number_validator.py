@@ -564,3 +564,30 @@ def test_the_zero_end_of_a_range_is_no_second_limit() -> None:
 def test_the_zones_of_a_neck_are_no_results() -> None:
     log = make_log(("zones", {}, {"necks": [{"zone_a": 1, "zone_b": 2, "neck_radius_m": 0.01}]}))
     assert not check("There are 2 zones.", log=log).is_accepted
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("The thinnest wall is 39.9 mm.", "The thinnest wall is 10.1 mm."),
+        ("The uncertainty of the thinnest wall is 10.1 mm.", "The wall is 39.9 mm."),
+        ("The voxel spacing is 5.0 mm.", "The thinnest wall is 5.0 mm."),
+        ("The shape factor of zone 1 is 3.12.", "The factor of zone 1 is 3.12."),
+    ],
+)
+def test_the_words_of_an_analysis(right: str, wrong: str) -> None:
+    log = make_log(
+        (
+            "modulus",
+            {},
+            {
+                "thinnest_wall_m": 0.0399,
+                "thinnest_wall_uncertainty_m": 0.0101,
+                "spacing_m": [0.005, 0.005, 0.005],
+                "zones": [{"zone": 1, "shape_factor": 3.12}],
+            },
+        )
+    )
+    result = check(right, log=log)
+    assert result.is_accepted, result.explanation()
+    assert not check(wrong, log=log).is_accepted
