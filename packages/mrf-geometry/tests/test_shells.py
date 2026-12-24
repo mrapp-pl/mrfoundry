@@ -488,6 +488,20 @@ def test_correct_riser_sunk_into_an_inverted_casting_stays_a_body() -> None:
     assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
 
 
+def test_inverted_hollow_body_next_to_a_correct_one_is_not_flipped() -> None:
+    # The void lies inside the inverted body, but the small correct body does not, so the model
+    # is not inverted as a whole and keeps the roles of the file: the void counts as a body.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02] * 3, [0.08] * 3),
+        _box([0.2, 0.0, 0.0], [0.22, 0.02, 0.02]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] * 3
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
 def test_open_inverted_surface_is_not_flipped() -> None:
     # A shell with a hole encloses no volume, so its sign says nothing about the model.
     outer_vertices, outer_faces = _box_100mm()

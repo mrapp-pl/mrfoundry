@@ -247,8 +247,10 @@ column):
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
   in CAD. When all normals of the model are reversed, the analysis reads the model as if they
   were correct: a closed cavity inside a body stays empty. An older version filled it with
-  metal, so analyze such a project again. A separate body that lies wholly inside a larger
-  inverted one is taken for a cavity, so correct the orientation before you use the results.
+  metal, so analyze such a project again. If only some of the bodies are inverted, or if a cavity
+  reaches out of its body, the cavity of an inverted body can still be filled with metal. A
+  separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
+  cases correct the orientation before you use the results.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
