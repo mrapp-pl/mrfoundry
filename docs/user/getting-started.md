@@ -110,9 +110,7 @@ the surface of the casting; these distances together are the *distance field*.
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
-   [`mrf analyze`](../cli.md#mrf-analyze). To leave part of the processor to other programs,
-   choose fewer threads in **Analysis > Computation settings** first
-   ([Threads](computer-resources.md#threads)).
+   [`mrf analyze`](../cli.md#mrf-analyze).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
    [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project

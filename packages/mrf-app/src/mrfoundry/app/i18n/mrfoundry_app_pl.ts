@@ -130,6 +130,10 @@
         <translation>Wątki</translation>
     </message>
     <message>
+        <source>The number of threads has no effect on the analysis at present.</source>
+        <translation>Liczba wątków nie ma obecnie wpływu na analizę.</translation>
+    </message>
+    <message>
         <source>&amp;All available threads</source>
         <translation>&amp;Wszystkie dostępne wątki</translation>
     </message>
@@ -154,8 +158,8 @@
         <translation>Wła&amp;sna wartość (GiB):</translation>
     </message>
     <message>
-        <source>The chosen number of threads ({chosen}) is above the number available ({available}); {available} will be used.</source>
-        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); użyta zostanie liczba {available}.</translation>
+        <source>The chosen number of threads ({chosen}) is above the number available ({available}); it is reduced to {available}.</source>
+        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); zmniejszono ją do {available}.</translation>
     </message>
     <message>
         <source>This value is above the total memory of this computer ({total}); the maximum will be used.</source>
@@ -2179,8 +2183,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
     <message>
-        <source>Choose how many processor threads the analysis uses</source>
-        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
+        <source>Choose a number of processor threads; it has no effect on the analysis at present</source>
+        <translation>Wybierz liczbę wątków procesora; obecnie nie ma ona wpływu na analizę</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>

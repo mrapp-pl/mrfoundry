@@ -5,9 +5,11 @@ and the memory mode of :mod:`mrfoundry.app.compute_budget`. :func:`load_compute_
 :func:`save_compute_settings` read and write it in a ``QSettings`` the caller gives, and
 :func:`threads_to_use` turns the stored number into the threads to use on this computer.
 :mod:`mrfoundry.app.compute_settings_dialog` lets the user edit a :class:`ComputeSettings`
-(Analysis > Computation settings of the desktop app). The window's distance-field analysis uses
-the number of threads (:func:`mrfoundry.app.main_window_analysis.start_analysis`); the ``mrf``
-commands do not read the settings, and nothing uses the memory mode yet.
+(Analysis > Computation settings of the desktop app). The window's distance-field analysis reads
+the number of threads (:func:`mrfoundry.app.main_window_analysis.start_analysis`) and passes it
+on, but no step of the analysis uses it at present: the distance transforms run on
+:data:`mrfoundry.mesh.resolution.EDT_THREADS`. The ``mrf`` commands do not read the settings,
+and nothing uses the memory mode yet.
 
 Each field is stored as text under one key: a decimal number, or a word for "all available"
 and for the maximum mode. Text reads back the same from an INI file and from the Windows
@@ -91,7 +93,7 @@ class ThreadChoice:
     """The threads to use: at least 1 and at most the available count."""
 
     warning: str | None = None
-    """Why fewer threads than chosen are used, in plain text, or ``None`` when they are not."""
+    """Why the chosen number was reduced, in plain text, or ``None`` when it was not."""
 
 
 def load_compute_settings(settings: QSettings) -> ComputeSettings:
@@ -122,7 +124,7 @@ def save_compute_settings(settings: QSettings, compute: ComputeSettings) -> None
 
 
 def threads_to_use(compute: ComputeSettings, *, available_threads: int) -> ThreadChoice:
-    """Return the threads a computation uses when ``available_threads`` are available.
+    """Return the threads a computation may use when ``available_threads`` are available.
 
     All available threads when no number was chosen, else the chosen number, reduced to
     ``available_threads`` with a warning when it is larger.
@@ -139,7 +141,7 @@ def threads_to_use(compute: ComputeSettings, *, available_threads: int) -> Threa
             available_threads,
             warning=(
                 f"the chosen number of threads ({compute.threads}) is above the number "
-                f"available ({available_threads}); {available_threads} will be used"
+                f"available ({available_threads}); it is reduced to {available_threads}"
             ),
         )
     return ThreadChoice(compute.threads)
