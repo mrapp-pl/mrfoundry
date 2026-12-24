@@ -39,7 +39,7 @@ import math
 import os
 import stat
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
 
@@ -548,13 +548,10 @@ class _Array:
 
     parts: list[NDArray[Any]]
     stacked: bool = False
-    turned: bool = False
-    """Whether each part has the axes x, y, z and is stored as z, y, x."""
 
     @property
     def shape(self) -> Shape:
-        """The shape in the file."""
-        shape = self.parts[0].T.shape if self.turned else self.parts[0].shape
+        shape = self.parts[0].shape
         return (len(self.parts), *shape) if self.stacked else shape
 
 
@@ -659,27 +656,31 @@ def _arrays_of(result: SolidificationResult) -> dict[str, _Array]:
         return _Array([np.array([getattr(state, name) for state in outputs], dtype="<f8")])
 
     arrays = {
-        "material_ids": _Array([domain.material_ids], turned=True),
+        "material_ids": _Array([domain.material_ids]),
         "origin_m": _Array([np.array(domain.origin_m, dtype="<f8")]),
         "spacing_m": _Array([np.array(domain.spacing_m, dtype="<f8")]),
         "output_time_s": values("time_s"),
-        "temperature_k": _Array(
-            [state.temperature_k for state in outputs], stacked=True, turned=True
-        ),
+        "temperature_k": _Array([state.temperature_k for state in outputs], stacked=True),
         "stored_heat_change_j": values("stored_heat_change_j"),
         "outer_heat_j": values("outer_heat_j"),
-        "liquidus_time_s": _Array([result.liquidus_time_s], turned=True),
-        "solidification_time_s": _Array([result.solidification_time_s], turned=True),
+        "liquidus_time_s": _Array([result.liquidus_time_s]),
+        "solidification_time_s": _Array([result.solidification_time_s]),
     }
     fractions = [state.solid_fraction for state in outputs if state.solid_fraction is not None]
     if fractions:
-        arrays["solid_fraction"] = _Array([*fractions], stacked=True, turned=True)
+        arrays["solid_fraction"] = _Array([*fractions], stacked=True)
     if records:
         arrays["thermocouple_time_s"] = _Array([records[0].time_s])
         arrays["thermocouple_temperature_k"] = _Array(
             [record.temperature_k for record in records], stacked=True
         )
-    return arrays
+    # The reader turns the same ones back. Only views: each is copied when it is written.
+    return {
+        name: array
+        if _ARRAYS[name].axes is None
+        else replace(array, parts=[part.T for part in array.parts])
+        for name, array in arrays.items()
+    }
 
 
 def _documents_of(result: SolidificationResult) -> dict[str, bytes]:
@@ -778,7 +779,7 @@ def _write(
         dataset = file.create_dataset(name, array.shape, dtype=kind.dtype, track_times=False)
         digest = hashlib.sha256()
         for index, part in enumerate(array.parts):
-            data = np.ascontiguousarray(part.T if array.turned else part, dtype=kind.dtype)
+            data = np.ascontiguousarray(part, dtype=kind.dtype)
             dataset[index if array.stacked else ...] = data
             stream.raise_error()  # a full disk ends the save at once
             digest.update(data.data)
@@ -892,7 +893,7 @@ def load_solidification_result(
             regular file (a named pipe, a device), or it is damaged, incomplete or changed.
         ResultsFileTooLargeError: the file declares more than ``max_uncompressed_bytes`` of data,
             or a JSON document above :data:`MAX_JSON_BYTES`. Nothing of it was read.
-        UnsupportedResultsVersionError: the format version is unknown or, as the subclass
+        UnsupportedResultsVersionError: the format version is 1, unknown or, as the subclass
             :class:`NewerResultsVersionError`, newer than this version of mrFOUNDRY.
     """
     _require_h5py()
