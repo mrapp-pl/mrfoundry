@@ -294,7 +294,7 @@ def _require_liquid(
             continue
         # Only rounding is let through. How far the two may differ is an open question of issue
         # #2495.
-        # An enthalpy table is made with these two values, so there they always agree.
+        # An enthalpy table holds no solid fraction, so there is nothing to compare them with.
         if not math.isclose(given.entry.value, frozen_by_k, rel_tol=_ROUNDING_RTOL):
             notes.warn(
                 WarningCode.LOW_CONFIDENCE,
