@@ -398,8 +398,8 @@ materials ([list](data/solid-heated-layer-2026-12-24/cases.csv)):
 - The time can also be too short: up to 24.1 % in these cases, and 13.6 % without a warning. All large values come from
   cylinders and spheres (issue #2408).
 - Without the limit of 1.5 the largest error without a warning was 34.4 %, in 274 cases.
-- **Many warnings are needless.** Of the 413 warnings 137 were on cases that were right within 5 %, and 86 within 3 %.
-  Without the limit of 1.5 it was 95 and 62 of 342.
+- **Many warnings are needless.** Of the 413 warnings 138 were on cases that were right within 5 %, and 86 within 3 %.
+  Without the limit of 1.5 it was 96 and 62 of 342.
 - A wall between two voxel numbers is not in the table, and the check does not see it: a plate of 8.5 voxels that got 9
   had a layer of 4.1 voxels, no warning, and a time 14.5 % too long.
 
@@ -423,11 +423,12 @@ written into issue #2492, before 60 new cases with random materials were looked 
   that conducts 10 times better when hot, 8.7 % too long. A cube of 2 voxels, 26.6 % too long, has a warning now.
 
 The inputs of the random cases and the small cubes are in
-[`random_cases.json`](data/solid-heated-layer-2026-12-24/random_cases.json) (SI units), those of the cases by the other
-agent (`review` in the list) in issue #2492. The reference of the first 61 random cases is the one-dimensional solution.
-That of the others is the solver itself on grids that are finer by `fine_factor` and twice that, extrapolated, so it is
-not independent. One of the 270 random plates and bars gave no result, because the metal did not become solid. The
-scripts are not in the repository.
+[`random_cases.json`](data/solid-heated-layer-2026-12-24/random_cases.json) (SI units), those of six of the eight cases
+by the other agent (`review` in the list) in issue #2492. The two cubes with a layer of 3.05 and 5.89 voxels have no
+stored inputs. The reference of the first 61 random cases is the one-dimensional solution; the time of the solver was
+not stored, but follows from reference and error. That of the others is the solver itself on grids that are finer by
+`fine_factor` and twice that, extrapolated, so it is not independent. One of the 270 random plates and bars gave no
+result, because the metal did not become solid. The scripts are not in the repository.
 
 ## Method
 
