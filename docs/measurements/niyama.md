@@ -138,6 +138,10 @@ What follows from it:
   -18 % above are the exceptions. A sharper change reaches further. This gives `LOOK_BACK_CELL_STEPS`. A change of
   dH/dT by a factor below 1.5 gave errors of -18 to +11 %, within what cells without a corner have, and is
   `MAX_SLOPE_CHANGE`.
+- **A cooling rate taken only up to the passage of the point** was tried and not adopted. It removes the error exactly at
+  a corner (at the end of freezing +1 to +11 % for the straight curves, where the grid resolves the freezing zone), but
+  changes nothing just below one, and at the end of freezing of alloys that release 40 to 50 % of the latent heat in the
+  last 2 K it turns -78 to +13 % into +106 to +285 %, the unsafe direction.
 - **The cell at the cooled face** is unreliable in both directions.
 
 ## A cylinder in sand
