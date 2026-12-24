@@ -98,7 +98,7 @@ ENGLISH: Final = Wording(
         r"the|an|is|are|were|been|of|and|or|for|with|without|from|as|it|its|this|that|these|"
         r"those|there|here|you|your|yours|our|have|has|had|does|did|can|cannot|could|would|"
         r"should|must|not|which|what|who|how|where|when|why|if|but|because|then|please|be|into|"
-        r"about|yet|only|also|"
+        r"about|yet|only|also|shall|may|might|they|their|them|now|some|each|every|very|after|before|"
         r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|pour(?:ed)?|"
         r"results?|risers?|sized?|speeds?|velocity|zones?"
     ),

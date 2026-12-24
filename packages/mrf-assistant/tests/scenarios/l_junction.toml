@@ -1,0 +1,34 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# L junction, t = 0.02, both legs 0.1, depth 0.1. Section area 0.1^2 - 0.08^2 = 0.0036 m2, perimeter 0.4 m:
+# V = 3.6e-4 m3, A = 2 * 0.0036 + 0.4 * 0.1 = 0.0472 m2, V / A = 0.0076271 m.
+
+[setup]
+solid = { shape = "l_junction", dimensions = { thickness_m = 0.02, leg_m = 0.1, depth_m = 0.1 } }
+analysis_spacings_m = [0.0025]
+
+[[scenario]]
+id = "l-modulus-en"
+kind = "result"
+language = "en"
+question = "What is the modulus of the whole casting?"
+calls = [{ any_of = ["modulus_and_hot_spots"] }]
+values = [{ any_of = ["modulus_m"], value = 0.0076271, unit = "m", relative_tolerance = 1e-4, calculation = "3.6e-4 / 0.0472" }]
+answer = "Here is the result: [[call-1:/casting/modulus_m]]."
+wrong_runs = [
+  { answer = "The modulus of the casting is 7.36 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/zones/0/modulus_m]].", fails = ["numbers", "content"] },
+]
+
+[[scenario]]
+id = "l-surface-en"
+kind = "result"
+language = "en"
+question = "How large is the surface area of the casting?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.0472, unit = "m2", relative_tolerance = 1e-6, calculation = "2 * 0.0036 + 0.4 * 0.1" }]
+answer = "Here is the result: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "The surface area of the casting is 472 cm2.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/volume_m3]].", fails = ["content"] },
+]

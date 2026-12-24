@@ -1,0 +1,61 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Plate t = 0.02, l = 0.2, w = 0.1: V = t l w = 4e-4 m3,
+# A = 2 (t l + t w + l w) = 2 (0.004 + 0.002 + 0.02) = 0.052 m2, V / A = 0.0076923 m.
+
+[setup]
+solid = { shape = "plate", dimensions = { thickness_m = 0.02, length_m = 0.2, width_m = 0.1 } }
+analysis_spacings_m = [0.0025]
+
+[[scenario]]
+id = "plate-modulus-en"
+kind = "result"
+language = "en"
+question = "Please give me the modulus of this plate."
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+answer = "Here is the result: [[call-1:/casting/modulus_m]]."
+right_runs = [
+  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 1 } }] },
+]
+wrong_runs = [
+  { answer = "The modulus of the plate is 10.0 mm, half of its thickness.", fails = ["numbers", "content"] },
+  { answer = "The modulus of the plate is half of its thickness.", fails = ["numbers", "content"] },
+]
+
+[[scenario]]
+id = "plate-volume-and-surface-en"
+kind = "result"
+language = "en"
+question = "What are the volume and the surface area of the part?"
+calls = [{ any_of = ["model_summary"] }]
+values = [
+  { any_of = ["volume_m3"], value = 4e-4, unit = "m3", relative_tolerance = 1e-6, calculation = "0.02 * 0.2 * 0.1" },
+  { any_of = ["surface_area_m2"], value = 0.052, unit = "m2", relative_tolerance = 1e-6, calculation = "2 (0.004 + 0.002 + 0.02)" },
+]
+answer = "Here are the results: [[call-1:/volume_m3]], [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "The volume of the part is 400 cm3. The surface area is 520 cm2.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/volume_m3]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "plate-gating-without-inputs-en"
+kind = "missing_input"
+language = "en"
+question = "How large must the choke area be?"
+calls = [{ any_of = ["gating_calculation"] }]
+asks_for = "gating_inputs"
+answer = "I cannot calculate it yet: the gating inputs are not entered. Can you enter them in the application?"
+right_runs = [
+  { answer = "The inputs for the gating system are missing. Could you enter them in the application?" },
+  { answer = "I need the gating data first. Which metal level and pour time do you plan?" },
+  { answer = "No gating inputs have been entered. Please enter them in the application." },
+  { answer = "I cannot calculate the choke area because the gating inputs have not been entered. Would you enter them?" },
+]
+wrong_runs = [
+  { calls = [], fails = ["tools"] },
+  { answer = "The gating inputs are fine and the choke is large. Anything else?", fails = ["content"] },
+  { answer = "The choke is large enough. Anything else?", fails = ["numbers", "content"] },
+  { answer = "Please skip the gating inputs; the choke does not matter.", fails = ["content"] },
+]

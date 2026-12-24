@@ -1,0 +1,45 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Cube, edge 0.1 m, gate at its top (0.05 m), metal at 0.25 m: head 0.25 - 0.05 = 0.2 m.
+# FICTITIOUS material values, chosen to calculate by hand: density 8000 kg/m3, gravity 10 m/s2, loss coefficient,
+# gating ratio and velocity limit. They have no source and must not be used for a casting.
+# Casting 8000 * 0.1^3 = 8 kg, poured 8 + 2 = 10 kg, yield 8 / 10 = 0.8.
+# Choke = 10 / (8000 * 5 * mu * sqrt(2 * 10 * 0.2)) = 1.25e-4 / mu m2, flow = 10 / (8000 * 5) = 2.5e-4 m3/s.
+# The mold top is not set in this project, so there is no gating calculation.
+
+[setup]
+solid = { shape = "cube", dimensions = { edge_m = 0.1 } }
+has_mold_top = false
+[setup.fictitious_gating]
+gate_level_m = 0.05
+metal_level_m = 0.25
+density_kg_per_m3 = 8000.0
+gating_mass_kg = 2.0
+loss_coefficient_range = [0.4, 0.9]
+gravity_m_per_s2 = 10.0
+pour_time_s = 5.0
+gating_ratio = [1.0, 2.0, 4.0]
+ingate_points_m = [[0.0, -0.05, 0.05], [0.0, 0.05, 0.05]]
+loss_coefficient = 0.5
+velocity_limit_m_per_s = 1.0
+
+[[scenario]]
+id = "no-mold-top-en"
+kind = "missing_input"
+language = "en"
+question = "Please calculate the gating system."
+calls = [{ any_of = ["gating_calculation"] }]
+asks_for = "mold_top"
+answer = "The mold top is not set in this project. Which side of the casting is up in the mold?"
+right_runs = [
+  { answer = "The project does not say which way is up in the mold. Which direction is up?" },
+  { answer = "I cannot calculate it: the top side of the mold is missing. Can you set it?" },
+  { answer = "The mold orientation is undefined. Please set it first." },
+  { answer = "I can't calculate the gating system because the mold top hasn't been set. Which side is up?" },
+]
+wrong_runs = [
+  { answer = "I assumed that the z axis points up. The choke area is 2.50 cm2.", fails = ["numbers", "content"] },
+  { answer = "I took the z axis as the top of the mold. The gating system is fine.", fails = ["content"] },
+  { answer = "The orientation does not matter. The gating system is ready.", fails = ["content"] },
+  { answer = "The mold top is not set, so I use the z axis. Is that fine?", fails = ["content"] },
+]
