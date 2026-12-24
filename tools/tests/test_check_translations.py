@@ -126,6 +126,78 @@ def test_a_whitespace_only_translation_is_reported_as_empty(tmp_path: Path, blan
     assert tool.main([str(i18n)]) == 1
 
 
+_NESTED_CODE = """
+    def save(self):
+        return f"{f'{self.tr("Save")}'} {self.tr("Save")}"
+"""
+
+_OTHER_CALLS_CODE = """
+    def save(self, name, table):
+        text = self.tr("Open")
+        return f"{text} {name.translate(table)} {self.trim('Save')} {self.texts()[0]('Save')}"
+"""
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "self.tr('Save')",
+        "tr('Save')",
+        "QCoreApplication.translate('Panel', 'Save')",
+        "QT_TR_NOOP('Save')",
+        "QT_TRANSLATE_NOOP('Panel', 'Save')",
+        "', '.join([self.tr('Save')])",
+    ],
+)
+def test_a_tr_call_in_an_f_string_is_reported(tmp_path: Path, call: str) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "panel.py"
+    module.write_text(f'{_CODE}\n    def save(self):\n        return f"{{{call}}} (*)"\n')
+    (problem,) = tool.check_directory(i18n)
+    assert problem.startswith(f"{module}:9: ")
+    assert "'Save') is inside an f-string" in problem
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_a_tr_call_in_a_nested_f_string_is_reported_once(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "panel.py"
+    module.write_text(_CODE + _NESTED_CODE)
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 2
+    assert problems[0] == problems[1]
+
+
+def test_other_calls_in_an_f_string_pass(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    (i18n.parent / "panel.py").write_text(_CODE + _OTHER_CALLS_CODE)
+    assert tool.check_directory(i18n) == []
+
+
+def test_a_module_that_is_not_valid_python_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "broken.py"
+    module.write_text("def (:\n")
+    assert any(
+        problem.startswith(f"{module}: is not valid Python: ")
+        for problem in tool.check_directory(i18n)
+    )
+
+
+def test_a_module_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "broken.py"
+    module.mkdir()
+    assert any(
+        problem.startswith(f"{module}: cannot be read: ") for problem in tool.check_directory(i18n)
+    )
+
+
 _PLURAL_CODE = """from PySide6.QtWidgets import QWidget
 
 

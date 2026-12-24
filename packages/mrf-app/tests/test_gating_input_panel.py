@@ -176,6 +176,7 @@ class _Dialogs:
         self._clicked: QAbstractButton | None = None
         self.while_asking: Callable[[], object] = lambda: None
         self.file_dialogs = 0
+        self.filters: list[str] = []
         monkeypatch.setattr(QMessageBox, "question", self._question)
         monkeypatch.setattr(QMessageBox, "exec", lambda box: self._message(box))
         monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: self._clicked)
@@ -199,8 +200,9 @@ class _Dialogs:
         self.questions.append(args[2])
         return self.answer
 
-    def _file(self, *_args: Any) -> tuple[str, str]:
+    def _file(self, *args: Any) -> tuple[str, str]:
         self.file_dialogs += 1
+        self.filters.append(args[3])
         return self.chosen, ""
 
 
@@ -1176,6 +1178,42 @@ def test_values_that_the_file_leaves_out_are_not_lost_without_a_question(
     dialogs.answer = QMessageBox.StandardButton.Discard
     assert panel.load_file(source)
     assert not panel.is_modified
+
+
+@pytest.mark.parametrize(
+    ("language", "filters", "question_end", "unsaved"),
+    [
+        ("en", "Gating inputs (*.toml);;All files (*)", " Discard them?", "Unsaved changes"),
+        (
+            "pl",
+            "Dane układu wlewowego (*.toml);;Wszystkie pliki (*)",
+            " Czy je odrzucić?",
+            "Niezapisane zmiany",
+        ),
+    ],
+)
+def test_the_texts_about_files_follow_the_language(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    language: str,
+    filters: str,
+    question_end: str,
+    unsaved: str,
+) -> None:
+    shown.set_language(language)
+    panel = shown.panel
+    assert not panel.load_dialog()  # no file chosen
+    assert dialogs.filters == [filters]
+
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    panel.gating_mass.edit.setText("7")
+    assert panel.file_label.full_text().splitlines()[1:] == [unsaved]
+
+    panel.filters_check.setChecked(False)
+    assert panel.save_file(tmp_path / "out.toml")
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == [panel._left_out_text() + question_end]
 
 
 def test_loading_asks_about_unsaved_changes(

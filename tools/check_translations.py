@@ -9,6 +9,9 @@ Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from 
   holds only whitespace),
 * is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
 
+It also fails when the code has a ``tr()`` call inside an f-string: ``pyside6-lupdate`` does not
+read it, so its text would stay untranslated without any other problem being reported.
+
 A directory without ``.ts`` files, or without ``*.py`` modules to read the ``tr()`` texts
 from, is a problem too: the check could not compare anything.
 
@@ -23,17 +26,20 @@ Without arguments it checks ``packages/mrf-app/src/mrfoundry/app/i18n``. Exit co
 every ``.ts`` file is complete, 1 otherwise.
 """
 
+import ast
 import shutil
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TypeIs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_I18N_DIRS = (REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n",)
 _DEFAULT_SOURCE_LANGUAGE = "en"
 _GONE = ("vanished", "obsolete")
+_TR_FUNCTIONS = ("tr", "QT_TR_NOOP", "QT_TRANSLATE_NOOP")
 
 
 def _qt_tool(name: str) -> str:
@@ -85,6 +91,49 @@ def _messages(root: ET.Element) -> list[tuple[str, str, ET.Element]]:
 
 def _code_sources(i18n_dir: Path) -> list[Path]:
     return sorted(i18n_dir.parent.glob("*.py"))
+
+
+def _is_tr_call(node: ast.AST) -> TypeIs[ast.Call]:
+    """Return whether ``node`` is a call that marks a text for translation.
+
+    ``translate`` counts only with a context and a text, as in ``QCoreApplication.translate``:
+    ``str.translate`` takes one argument.
+    """
+    if not isinstance(node, ast.Call):
+        return False
+    function = node.func
+    if isinstance(function, ast.Attribute):
+        name = function.attr
+    elif isinstance(function, ast.Name):
+        name = function.id
+    else:
+        return False
+    if name == "translate":
+        return len(node.args) + len(node.keywords) > 1
+    return name in _TR_FUNCTIONS
+
+
+def _tr_in_f_strings(path: Path) -> list[str]:
+    """Return one message per ``tr()`` call inside an f-string of the module ``path``."""
+    try:
+        tree = ast.parse(path.read_bytes())
+    except OSError as error:
+        return [f"{path}: cannot be read: {error}"]
+    except (SyntaxError, ValueError) as error:
+        return [f"{path}: is not valid Python: {error}"]
+    # By position: an f-string inside another one is walked twice.
+    calls = {
+        (node.lineno, node.col_offset): ast.unparse(node)
+        for f_string in ast.walk(tree)
+        if isinstance(f_string, ast.JoinedStr)
+        for node in ast.walk(f_string)
+        if _is_tr_call(node)
+    }
+    return [
+        f"{path}:{line}: {call} is inside an f-string, where pyside6-lupdate does not see it; "
+        "move the call out of the f-string"
+        for (line, _column), call in sorted(calls.items())
+    ]
 
 
 def _run_qt_tool(source: Path, name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -218,6 +267,8 @@ def check_directory(i18n_dir: Path) -> list[str]:
         problems.append(
             f"{i18n_dir.parent}: no *.py files, so the tr() texts of the code were not compared"
         )
+    for path in code:
+        problems += _tr_in_f_strings(path)
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             problems += check_file(source, code, Path(tmp))
