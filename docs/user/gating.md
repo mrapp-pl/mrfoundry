@@ -93,8 +93,7 @@ the filter area to the choke area (one criterion is enough)". With both, the lar
 With a filter the sprue bottom must be the choke, that is, the smallest area of the gating system. A
 "pressurized" system with a filter is therefore calculated with a warning, unless you enter areas for
 the ingates: then the warning depends on whether the entered areas make the ingates the smallest
-element. Any other system gets the warning too when the ingates that are left below the metal level
-are the smallest element.
+element.
 
 ### The gate level
 
@@ -194,11 +193,11 @@ out, and a warning names it:
 - The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
   that is left out keeps its share of the total ingate area.
 - The ingates that remain can together be narrower than the calculated choke. They are then the smallest
-  element of the gating system, and less metal flows than calculated: the calculated flow, for which
-  the velocities are given, does not pass through them. A warning gives both areas. It
-  compares the flow at the calculated effective head and does not say that the pour takes longer:
-  a casting that fills only in part needs less metal, and an ingate at another level than the
-  reference gate level has another head.
+  element of the gating system, and at the calculated effective head less metal flows than calculated:
+  the calculated flow, for which the velocities are given, does not pass through them. A warning gives
+  both areas. It does not say that the pour takes longer: a casting that fills only in part needs less
+  metal, the effective head leaves the risers out, and an ingate at another level than the reference
+  gate level has another head.
 - When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
   no ingate velocities.
 

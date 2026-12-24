@@ -1252,9 +1252,9 @@ def _entered_area_warnings(
 ) -> list[RuleWarning]:
     """Warn when the entered ingates move or resize the choke, the smallest element.
 
-    The message speaks of the flow at the calculated effective head and not of the pour time: a
-    narrower choke need not mean a longer pour, nor a wider one a shorter pour, when the casting
-    fills only in part, when it has risers or when an ingate is off the reference gate level.
+    The message speaks of the flow at the calculated effective head and not of the pour time,
+    which does not follow from the area alone when the casting fills only in part, when it has
+    risers or when an ingate is off the reference gate level.
     """
     total = _open_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)

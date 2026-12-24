@@ -1254,6 +1254,7 @@ def test_entered_ingates_change_the_flow_at_the_calculated_effective_head(
     result = _filled_to_the_top(
         (area_m2, False), (area_m2, dry), riser_volumes_m3=risers, gating_ratio=_PRESSURIZED
     )
+    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
     assert f"{text} than the calculated choke" in message
     assert (_LESS_FLOW if text == "narrower" else _MORE_FLOW) in message
