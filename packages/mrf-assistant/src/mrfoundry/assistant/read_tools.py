@@ -5,17 +5,24 @@ numbers are the ones of that function; nothing is rounded, converted or calculat
 """
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Final, Literal, cast
 
 from pydantic import Field
 
+from mrfoundry.analysis import feeding as analysis_feeding
 from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
+from mrfoundry.analysis.feeding import (
+    FEEDING_METHOD,
+    FEEDING_METHOD_VERSION,
+    FeedingRoute,
+    feeding_routes,
+)
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -79,6 +86,7 @@ from mrfoundry.workflow import gating as workflow_gating
 from mrfoundry.workflow import hot_spots as workflow_hot_spots
 
 __all__ = [
+    "FEEDING_ROUTES",
     "FEEDING_ZONES",
     "GATING_CALCULATION",
     "INCONSISTENT_MODULUS_CODE",
@@ -110,6 +118,7 @@ PROGRAM_WARNING_CODES: Final = frozenset(
 PROGRAM_QUANTITIES: Final = frozenset(
     value
     for module in (
+        analysis_feeding,
         analysis_fill_profile,
         analysis_gating_inputs,
         analysis_hot_spots,
@@ -339,10 +348,27 @@ class FeedingZoneOutput(ToolOutput):
     )
 
 
+_NECK_TOO_LARGE: Final = (
+    "How much smaller the true radius can be at most, because of the voxel grid. Null when no "
+    "bound is known."
+)
+_NECK_TOO_SMALL: Final = (
+    "How much larger the true radius can be at most, because of the voxel grid. Null when no "
+    "bound is known."
+)
+_CONNECTION_SHOWN: Final = (
+    "False when the grid cannot tell whether metal connects the two zones here at all. Null when "
+    "no bound is known."
+)
+
+
 class NeckOutput(ToolOutput):
     zone_a: Count
     zone_b: Count
     neck_radius_m: Meters
+    neck_radius_uncertainty_m: Meters | None = Field(description=_NECK_TOO_LARGE)
+    neck_radius_uncertainty_above_m: Meters | None = Field(description=_NECK_TOO_SMALL)
+    is_connection_shown: bool | None = Field(description=_CONNECTION_SHOWN)
 
 
 class FeedingZones(ToolOutput):
@@ -556,7 +582,14 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
                 for zone in result.zones
             ),
             necks=tuple(
-                NeckOutput(zone_a=neck.zone_a, zone_b=neck.zone_b, neck_radius_m=neck.neck_radius_m)
+                NeckOutput(
+                    zone_a=neck.zone_a,
+                    zone_b=neck.zone_b,
+                    neck_radius_m=neck.neck_radius_m,
+                    neck_radius_uncertainty_m=neck.neck_radius_uncertainty_m,
+                    neck_radius_uncertainty_above_m=neck.neck_radius_uncertainty_above_m,
+                    is_connection_shown=neck.connection_shown,
+                )
                 for neck in result.necks
             ),
         ),
@@ -582,7 +615,7 @@ MODULUS_AND_HOT_SPOTS: Final = Tool(
 
 FEEDING_ZONES: Final = Tool(
     name="feeding_zones",
-    version="3",
+    version="4",
     description=(
         f"Feeding zones of the casting with their moduli, and the necks between them. "
         f"{_GEOMETRIC_METHOD}"
@@ -590,6 +623,213 @@ FEEDING_ZONES: Final = Tool(
     input_model=AnalysisInput,
     output_model=FeedingZones,
     function=_feeding_zones,
+    side_effects=False,
+)
+
+
+# --- Feeding routes ------------------------------------------------------------------------
+
+
+_DEFICIT_ERROR: Final = (
+    "How much larger the true deficit can be at most on this route, because of the voxel grid. "
+    "It can also be smaller, and no bound is given for that. A finer grid can give another route, "
+    "with a larger deficit. Null when no bound is known."
+)
+
+
+class RouteNeckOutput(ToolOutput):
+    number: Count = Field(description="Number of the neck in the list of feeding_zones.")
+    near_zone: Count = Field(description="Zone on the side of the riser.")
+    far_zone: Count = Field(description="Zone on the other side.")
+    position_m: Point
+    neck_radius_m: Meters
+    neck_radius_uncertainty_m: Meters | None = Field(description=_NECK_TOO_LARGE)
+    neck_radius_uncertainty_above_m: Meters | None = Field(description=_NECK_TOO_SMALL)
+    is_connection_shown: bool | None = Field(description=_CONNECTION_SHOWN)
+    far_peak_zone: Count = Field(
+        description="Zone with the largest hot spot among the zones of this route before the neck."
+    )
+    far_peak_radius_m: Meters = Field(description="Inscribed radius of that hot spot.")
+    deficit_m: Meters = Field(
+        description="How much smaller the radius of the neck is than that inscribed radius. "
+        "Another route through the same neck can have a larger one."
+    )
+    deficit_error_m: Meters | None = Field(description=_DEFICIT_ERROR)
+
+
+class FeedingRouteOutput(ToolOutput):
+    zone: Count = Field(description="A zone without a riser.")
+    is_connected_to_riser: bool = Field(
+        description="Whether necks join the zone to one with a riser. It does not mean that the "
+        "riser feeds the zone: see the deficit."
+    )
+    riser_zone: Count | None = Field(description="Zone with the riser at the end of the route.")
+    route_zones: tuple[Count, ...] | None = Field(
+        description="Zones of the route, the riser zone last. Null without a route."
+    )
+    necks: tuple[RouteNeckOutput, ...] | None = Field(
+        description="Necks of the route, the one next to the riser last. Null without a route."
+    )
+    bottleneck_radius_m: Meters | None = Field(
+        description="Radius of the narrowest neck of the route; null without a route."
+    )
+    bottleneck_radius_uncertainty_m: Meters | None = Field(description=_NECK_TOO_LARGE)
+    bottleneck_radius_uncertainty_above_m: Meters | None = Field(description=_NECK_TOO_SMALL)
+    max_deficit_m: Meters | None = Field(
+        description="Largest deficit of the necks: the padding of the radius that the Heuvers "
+        "criterion asks for. Null without a route."
+    )
+    max_deficit_error_m: Meters | None = Field(description=_DEFICIT_ERROR)
+    inversion_far_zone: Count | None = Field(
+        description="A zone farther from the riser with a larger hot spot than "
+        "inversion_near_zone, so that padding of the necks is not enough. Null when there is "
+        "none, or none larger than inversion_tolerance_m."
+    )
+    inversion_near_zone: Count | None
+    inversion_m: Meters | None = Field(
+        description="How much larger the inscribed radius of inversion_far_zone is."
+    )
+    undecided_inversion_far_zone: Count | None = Field(
+        description="A zone farther from the riser whose hot spot measures larger than that of "
+        "undecided_inversion_near_zone, but too little for the voxel grid to tell which is "
+        "larger. If it is larger, padding of the necks is not enough."
+    )
+    undecided_inversion_near_zone: Count | None
+    undecided_inversion_m: Meters | None = Field(
+        description="How much larger the inscribed radius of undecided_inversion_far_zone measures."
+    )
+
+
+class FeedingRoutes(ToolOutput):
+    analysis_number: Count
+    spacing_m: Point = Field(description=_SPACING)
+    method: str
+    method_version: str
+    hot_spot_method: str
+    hot_spot_method_version: str
+    min_prominence_m: Meters = Field(description=_MIN_PROMINENCE)
+    max_radius_shortfall_m: Meters | None = Field(description=_MAX_RADIUS_SHORTFALL)
+    riser_zones: tuple[Count, ...] = Field(
+        description="Zones with a riser, selected by the engineer. Each riser is taken to sit "
+        "at the hot spot of its zone, and nothing is checked inside that zone."
+    )
+    inversion_tolerance_m: Meters = Field(
+        description="The largest difference of two inscribed radii that is too small for the "
+        "voxel grid to tell which is larger. When max_radius_shortfall_m is null, no bound is "
+        "known, and a larger difference can come from the grid too."
+    )
+    routes: tuple[FeedingRouteOutput, ...] = Field(
+        description="One item for every zone without a riser."
+    )
+
+
+def _route_output(
+    route: FeedingRoute, neck_numbers: Mapping[tuple[int, int], int]
+) -> FeedingRouteOutput:
+    far_zone, near_zone = route.inversion or (None, None)
+    undecided_far_zone, undecided_near_zone = route.undecided_inversion or (None, None)
+    narrowest = route.bottleneck
+    return FeedingRouteOutput(
+        zone=route.zone,
+        is_connected_to_riser=route.fed,
+        riser_zone=route.riser_zone,
+        route_zones=route.zones if route.fed else None,
+        necks=tuple(
+            RouteNeckOutput(
+                number=neck_numbers[
+                    min(neck.near_zone, neck.far_zone), max(neck.near_zone, neck.far_zone)
+                ],
+                near_zone=neck.near_zone,
+                far_zone=neck.far_zone,
+                position_m=neck.position_m,
+                neck_radius_m=neck.neck_radius_m,
+                neck_radius_uncertainty_m=neck.neck_radius_uncertainty_m,
+                neck_radius_uncertainty_above_m=neck.neck_radius_uncertainty_above_m,
+                is_connection_shown=neck.connection_shown,
+                far_peak_zone=neck.far_peak_zone,
+                far_peak_radius_m=neck.far_peak_radius_m,
+                deficit_m=neck.deficit_m,
+                deficit_error_m=neck.deficit_error_m,
+            )
+            for neck in route.necks
+        )
+        if route.fed
+        else None,
+        bottleneck_radius_m=route.bottleneck_radius_m,
+        bottleneck_radius_uncertainty_m=(
+            None if narrowest is None else narrowest.neck_radius_uncertainty_m
+        ),
+        bottleneck_radius_uncertainty_above_m=(
+            None if narrowest is None else narrowest.neck_radius_uncertainty_above_m
+        ),
+        # The function gives 0 without a route, which reads like a route without a deficit.
+        max_deficit_m=route.max_deficit_m if route.fed else None,
+        max_deficit_error_m=route.max_deficit_error_m,
+        inversion_far_zone=far_zone,
+        inversion_near_zone=near_zone,
+        inversion_m=None if route.inversion is None else route.inversion_m,
+        undecided_inversion_far_zone=undecided_far_zone,
+        undecided_inversion_near_zone=undecided_near_zone,
+        undecided_inversion_m=(
+            None if route.undecided_inversion is None else route.undecided_inversion_m
+        ),
+    )
+
+
+def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
+    _model_reference(context)
+    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
+    risers = context.risers
+    if risers is None or not risers.zones:
+        raise ToolRefusedError(
+            "no zones with a riser are selected, and there is no default; the engineer selects "
+            "them in the Feeding zones panel"
+        )
+    if record != risers.analysis:
+        raise ToolRefusedError(
+            f"the zones with a riser were not selected for analysis {number}, where the same "
+            "numbers can mean other zones; the engineer selects them again"
+        )
+    _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
+    if not math.isclose(result.min_prominence_m, risers.min_prominence_m):
+        raise ToolRefusedError(
+            "the zones with a riser were selected with another hot spot threshold, where the same "
+            "numbers can mean other zones; the engineer selects them again"
+        )
+    feeding = feeding_routes(result.hot_spots, risers.zones)
+    numbers = {(neck.zone_a, neck.zone_b): i for i, neck in enumerate(result.necks, 1)}
+    return ToolResult(
+        output=FeedingRoutes(
+            analysis_number=number,
+            spacing_m=record.spacing_m,
+            method=FEEDING_METHOD,
+            method_version=FEEDING_METHOD_VERSION,
+            hot_spot_method=HOT_SPOT_METHOD,
+            hot_spot_method_version=HOT_SPOT_METHOD_VERSION,
+            min_prominence_m=result.min_prominence_m,
+            max_radius_shortfall_m=shortfall_m,
+            riser_zones=feeding.riser_zones,
+            inversion_tolerance_m=feeding.inversion_tolerance_m,
+            routes=tuple(_route_output(route, numbers) for route in feeding.routes),
+        ),
+        warnings=(*map(logged_warning, feeding.warnings), *warnings),  # the stored ones last
+        origins={**_argument_origins(inputs), "/riser_zones": "entered"},
+    )
+
+
+FEEDING_ROUTES: Final = Tool(
+    name="feeding_routes",
+    version="1",
+    description=(
+        "For every feeding zone without a riser: the route through the necks to a zone with a "
+        "riser, and the Heuvers check, which compares the radii along it. The engineer selects "
+        "the zones with a riser in the program; ask for it when none are selected. It compares "
+        "geometry only and gives no freezing order in time and no prediction of shrinkage. "
+        f"{_GEOMETRIC_METHOD}"
+    ),
+    input_model=AnalysisInput,
+    output_model=FeedingRoutes,
+    function=_feeding_routes,
     side_effects=False,
 )
 
@@ -931,7 +1171,7 @@ def read_only_registry(log: CallLog | None = None) -> ToolRegistry:
     With the ``log`` of the conversation, there is also the tool that compares results in it.
     """
     registry = ToolRegistry(
-        [MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, GATING_CALCULATION]
+        [MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, FEEDING_ROUTES, GATING_CALCULATION]
     )
     if log is not None:
         registry.register(comparison_tool(log))

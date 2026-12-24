@@ -48,9 +48,37 @@ ENGLISH: Final = Wording(
         "literature_choke_area": "area of the choke by the literature",
         "literature_effective_head": "effective head by the literature",
         "max_radius_shortfall": "inscribed radius of a hot spot too small by at most",
+        "bottleneck_radius": "radius of the narrowest neck",
+        "bottleneck_radius_uncertainty": "largest excess of the radius of the narrowest neck",
+        "bottleneck_radius_uncertainty_above": (
+            "largest shortfall of the radius of the narrowest neck"
+        ),
+        "deficit": "deficit of radius",
+        "deficit_error": "largest shortfall of the deficit",
+        "far_peak_radius": "largest inscribed radius before the neck",
+        "far_peak_zone": "zone with the largest hot spot before the neck",
+        "far_zone": "zone on the side away from the riser",
+        "is_connection_shown": "connection shown by the voxel grid",
+        "is_connected_to_riser": "connection to a zone with a riser",
+        "inversion": "excess of the larger hot spot farther from the riser",
+        "inversion_tolerance": "largest difference of two radii that the grid cannot tell",
+        "undecided_inversion": (
+            "difference to the hot spot nearer to the riser, too small for the grid to tell"
+        ),
+        "undecided_inversion_far_zone": "zone farther from the riser, perhaps the thicker one",
+        "undecided_inversion_near_zone": "zone nearer to the riser, perhaps the thinner one",
+        "inversion_far_zone": "zone farther from the riser with the larger hot spot",
+        "inversion_near_zone": "zone nearer to the riser with the smaller hot spot",
+        "max_deficit": "largest deficit of radius",
+        "max_deficit_error": "largest shortfall of the largest deficit",
         "min_prominence": "hot spot threshold",
+        "near_zone": "zone on the side of the riser",
+        "riser_zones": "zone with a riser, entry",
+        "route_zones": "zone, entry",
         "min_voxels_across_wall": "voxels needed across a wall",
         "neck_radius": "radius",
+        "neck_radius_uncertainty": "largest excess of the radius",
+        "neck_radius_uncertainty_above": "largest shortfall of the radius",
         "peak_to_mean_flow_ratio": "peak-to-mean flow ratio",
         "runner_m2": "area of the runner",
         "spacing": "voxel spacing",
@@ -74,6 +102,7 @@ ENGLISH: Final = Wording(
         "necks": PartName("neck", "of neck"),
         "riser": PartName("riser", "of the riser"),
         "risers": PartName("riser", "of riser"),
+        "routes": PartName("zone", "on the route of zone"),
         "sizing": PartName("", ""),
         "zones": PartName("zone", "of zone"),
     },
@@ -88,6 +117,9 @@ ENGLISH: Final = Wording(
         "ingates": "ingates",
         "riser_masses_kg": "risers",
         "riser_volumes_m3": "risers",
+        "riser_zones": "zones with a riser",
+        "route_zones": "zones",
+        "routes": "zones without a riser",
         "zone_warnings": "messages",
         "necks": "necks",
         "risers": "risers",
@@ -128,10 +160,29 @@ ENGLISH: Final = Wording(
         "Inscribed radius of analysis {analysis}: measured from a voxel center. It can be too "
         "large or too small, and no bound for that is known."
     ),
+    joined_zones="(zones {} and {})",
+    neck_bound=(
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
+        "most this: {shortfall}; {excess}"
+    ),
     neck_without_bound=(
         "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
-        "bound for that is given."
+        "bound for that is known: {value}"
     ),
+    neck_not_shown=(
+        "The voxel grid does not show that metal connects the two zones at all: {value}"
+    ),
+    deficit_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too large, with no bound given, or too small, by at most this: {value}. The bound holds "
+        "for this route; a finer grid can give another one, with a larger deficit."
+    ),
+    deficit_without_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too small or too large, and no bound for that is known. A finer grid can also give "
+        "another route."
+    ),
+    riser_selection="Feeding routes for the selected zones with a riser: {risers}",
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",

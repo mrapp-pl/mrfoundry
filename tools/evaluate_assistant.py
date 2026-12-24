@@ -167,6 +167,11 @@ def _project(setup: Setup) -> str:
     ]
     spacings = [_field("voxels_m", spacing_m) for spacing_m in setup.analysis_spacings_m]
     found.append(f"analyses: {', '.join(spacings)}" if spacings else "no analysis")
+    if setup.selected_riser_zones:
+        zones = ", ".join(map(str, setup.selected_riser_zones))
+        found.append(f"zones selected as carrying a riser: {zones}")
+    elif spacings:
+        found.append("no zone selected as carrying a riser")
     if setup.fictitious_gating is None:
         found.append("no density and no gating inputs entered")
     else:
