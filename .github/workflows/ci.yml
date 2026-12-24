@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "integration/**"]
+    branches: [main, "integration/**", "ci/skip-main-after-merge-queue"]
   pull_request:
   # The merge queue on main runs the required checks on the queued merge commit.
   merge_group:
@@ -41,9 +41,9 @@ jobs:
       # merge queue run of this workflow for this commit. Without one (a commit that did not come
       # through the queue) or when the lookup fails or hangs, everything runs. Pushes to
       # integration/** and the other events do not look anything up and run everything.
-      - name: Look for a successful merge queue run of this commit
-        id: merge-queue
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: TEMP case 1, no merge queue run for this commit
+        id: t1
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci/skip-main-after-merge-queue'
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
@@ -64,6 +64,62 @@ jobs:
             echo "The checks are skipped: they passed on $GITHUB_SHA in $run" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "green=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: TEMP case 2, the lookup fails
+        id: t2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci/skip-main-after-merge-queue'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          GITHUB_REPOSITORY="$GITHUB_REPOSITORY/nope"
+          query="head_sha=$GITHUB_SHA&event=merge_group&status=success&per_page=100"
+          if ! run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$query" --jq '
+            [.workflow_runs[]
+              | select(.event == "merge_group" and .conclusion == "success")
+              | select(.head_sha == env.GITHUB_SHA)
+              | select(.head_branch | startswith("gh-readonly-queue/main/"))
+              | .html_url][0] // ""'); then
+            echo "::warning::The lookup of the merge queue run failed, so all checks run."
+          elif [ -z "$run" ]; then
+            echo "No successful merge queue run for $GITHUB_SHA, so all checks run."
+          else
+            echo "The checks are skipped: they passed on $GITHUB_SHA in $run" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "green=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: TEMP case 3, a commit of main that is green in the merge queue
+        id: merge-queue
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci/skip-main-after-merge-queue'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export GITHUB_SHA=395d6e5a19163ac81f8c004d28bb4ce49dd51b72
+          query="head_sha=$GITHUB_SHA&event=merge_group&status=success&per_page=100"
+          if ! run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$query" --jq '
+            [.workflow_runs[]
+              | select(.event == "merge_group" and .conclusion == "success")
+              | select(.head_sha == env.GITHUB_SHA)
+              | select(.head_branch | startswith("gh-readonly-queue/main/"))
+              | .html_url][0] // ""'); then
+            echo "::warning::The lookup of the merge queue run failed, so all checks run."
+          elif [ -z "$run" ]; then
+            echo "No successful merge queue run for $GITHUB_SHA, so all checks run."
+          else
+            echo "The checks are skipped: they passed on $GITHUB_SHA in $run" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "green=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: TEMP outputs
+        shell: bash
+        env:
+          ALL: "case1=[${{ steps.t1.outputs.green }}] case2=[${{ steps.t2.outputs.green }}] case3=[${{ steps.merge-queue.outputs.green }}]"
+        run: echo "$ALL"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
