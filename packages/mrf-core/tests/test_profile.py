@@ -2142,6 +2142,179 @@ def test_the_public_value_names_the_input_a_profile_entry_needs(profile_a: Profi
     )
 
 
+def less_specific_profile(tmp_path: Path) -> Profile:
+    """A draft of profile A with a general and more specific entries of one parameter and of
+    one table, the more specific ones for mass ranges (every value is fictitious)."""
+    target = copy_profile(PROFILE_A, tmp_path / "profile")
+    common = (
+        'description = "FICTITIOUS."\nconfidence = "medium"\norigin = "foundry_practice"\n'
+        'author = "FA"\ndate = "2026-12-01"\nreason = "FICTITIOUS."\n'
+    )
+    ranged = 'mass_basis = "casting"\napplies_to = { alloy_family = "cast_steel", '
+    heavy = "mass_range_kg = { min = 100.0, max = inf } }\n"
+    light = "mass_range_kg = { min = 0.0, max = 50.0 } }\n"
+    general = 'applies_to = { alloy_family = "cast_steel" }\n'
+    text = ""
+    for name, value, applies in (
+        ("general", 1.2, general),
+        ("heavy", 1.5, ranged + heavy),
+        ("light", 1.1, ranged + light),
+        ("heavy_gravity", 1.6, ranged + 'system = "unpressurized", ' + heavy),
+    ):
+        text += (
+            f'[[parameters]]\nid = "test_margin"\nentry_id = "{name}"\nvalue = {value}\n'
+            'unit = "1"\nvalid_range = { min = 1.0, max = 2.0, unit = "1" }\n' + common + applies
+        )
+        text += (
+            f'[[tables]]\nid = "test_table"\nentry_id = "table_{name}"\n'
+            'x_quantity = "h_eff_m"\ny_unit = "s"\n'
+            f"x = [0.1, 0.3]\ny = [{value}, {value}]\n" + common + applies
+        )
+    (target / "process" / "test_less_specific.toml").write_text(text, encoding="utf-8")
+    return load(target)
+
+
+STEEL = AlloyFamily.CAST_STEEL
+
+
+@pytest.mark.parametrize(
+    ("query", "entry", "value", "left_out"),
+    [
+        pytest.param(
+            ProfileQuery(alloy_family=STEEL, inputs={"h_eff_m": 0.2}),
+            "general",
+            1.2,
+            ("heavy", "light"),
+            id="no mass",
+        ),
+        pytest.param(
+            ProfileQuery(alloy_id=STEEL_A, system="unpressurized", inputs={"h_eff_m": 0.2}),
+            "general",
+            1.2,
+            ("heavy", "light", "heavy_gravity"),
+            id="no mass, implied family and a system",
+        ),
+        pytest.param(
+            ProfileQuery(alloy_family=STEEL, system="pressurized", inputs={"h_eff_m": 0.2}),
+            "general",
+            1.2,
+            ("heavy", "light"),
+            id="no mass, another key contradicts one entry",
+        ),
+        pytest.param(
+            ProfileQuery(alloy_family=STEEL, inputs={"h_eff_m": 0.2, "mass_kg": 500.0}),
+            "heavy",
+            1.5,
+            (),
+            id="mass in the range",
+        ),
+        pytest.param(
+            ProfileQuery(alloy_family=STEEL, inputs={"h_eff_m": 0.2, "mass_kg": 70.0}),
+            "general",
+            1.2,
+            (),
+            id="mass outside every range",
+        ),
+    ],
+)
+def test_a_less_specific_entry_names_those_left_out_for_the_missing_mass(
+    tmp_path: Path, query: ProfileQuery, entry: str, value: float, left_out: tuple[str, ...]
+) -> None:
+    """Rule 11: the value stays the same, but it says that a more specific one exists (#2219)."""
+    resolver = ProfileResolver(less_specific_profile(tmp_path))
+    margin = resolver.parameter("test_margin", query, unit="1")
+    table = resolver.table_value("test_table", query, unit="s")
+    for resolved, quantity, prefix in (
+        (margin, "test_margin", ""),
+        (table, "test_table", "table_"),
+    ):
+        assert resolved is not None
+        assert resolved.layer is ResolutionLayer.PROFILE
+        assert resolved.result.value == value
+        assert resolved.result.source_keys[0].endswith(f"#{prefix}{entry}")
+        named = ", ".join(prefix + name for name in left_out)
+        expected = [
+            f"{quantity}: foundry profile 'fictitious_foundry_a' r2 has more specific entries "
+            f"for it ({named}) that need mass_kg, which was not given; the less specific entry "
+            f"{prefix}{entry} is used"
+        ]
+        found = [w for w in resolved.result.warnings if "more specific" in w.message]
+        assert [w.message for w in found] == (expected if left_out else [])
+        assert all(w.code is WarningCode.OUT_OF_RANGE for w in found)
+        assert all(w.quantity == quantity for w in found)
+
+
+def test_an_entry_that_is_not_more_specific_is_not_named_for_the_missing_mass(
+    tmp_path: Path,
+) -> None:
+    """The chosen entry has a key that ``heavy`` lacks, so only ``heavy_gravity``, with that key
+    and the mass range, is more specific than it (#2219)."""
+    directory = less_specific_profile(tmp_path).directory
+    path = directory / "process" / "test_less_specific.toml"
+    text = path.read_text(encoding="utf-8")
+    general = 'applies_to = { alloy_family = "cast_steel" }\n'
+    assert text.count(general) == 2
+    text = text.replace(
+        general, 'applies_to = { alloy_family = "cast_steel", system = "unpressurized" }\n'
+    )
+    # Without the light entries, which would conflict with the general ones.
+    blocks = re.split(r"(?m)^(?=\[\[)", text)
+    kept = [block for block in blocks if "light" not in block]
+    assert len(blocks) - len(kept) == 2
+    path.write_text("".join(kept), encoding="utf-8")
+    profile = load(directory)
+    resolver = ProfileResolver(profile)
+    for entries in (profile.parameters, profile.tables):
+        assert not applies_to_conflicts(entries, resolver.implications)
+
+    query = ProfileQuery(alloy_family=STEEL, system="unpressurized", inputs={"h_eff_m": 0.2})
+    for resolved, prefix in (
+        (resolver.parameter("test_margin", query, unit="1"), ""),
+        (resolver.table_value("test_table", query, unit="s"), "table_"),
+    ):
+        assert resolved is not None
+        assert resolved.result.value == 1.2
+        (warning,) = [w for w in resolved.result.warnings if "more specific" in w.message]
+        assert f"more specific entries for it ({prefix}heavy_gravity) that" in warning.message
+
+
+def test_no_missing_mass_warning_for_an_override_or_a_contradicting_key(tmp_path: Path) -> None:
+    override = ProjectOverride(
+        parameter_id="test_margin",
+        value=1.3,
+        unit="1",
+        reason="FICTITIOUS.",
+        author="FX",
+        date="2026-12-08",
+        confidence=Confidence.MEDIUM,
+    )
+    profile = less_specific_profile(tmp_path)
+    resolved = ProfileResolver(profile, overrides=[override]).parameter(
+        "test_margin", ProfileQuery(alloy_family=STEEL), unit="1"
+    )
+    assert resolved is not None
+    assert resolved.layer is ResolutionLayer.PROJECT_OVERRIDE
+    assert not [w for w in resolved.result.warnings if "mass_kg" in w.message]
+
+    # With a general entry for every alloy, the steel entries do not apply to aluminum.
+    path = profile.directory / "process" / "test_less_specific.toml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace('applies_to = { alloy_family = "cast_steel" }\n', ""), encoding="utf-8"
+    )
+    resolver = ProfileResolver(load(profile.directory))
+    # Neither do they for a query without an alloy: it lacks more than the mass.
+    for family in (AlloyFamily.ALUMINUM, None):
+        query = ProfileQuery(alloy_family=family, inputs={"h_eff_m": 0.2})
+        for found in (
+            resolver.parameter("test_margin", query, unit="1"),
+            resolver.table_value("test_table", query, unit="s"),
+        ):
+            assert found is not None
+            assert found.result.value == 1.2
+            assert not [w for w in found.result.warnings if "mass_kg" in w.message]
+
+
 def test_override_with_source_and_duplicate_overrides() -> None:
     override = ProjectOverride(
         parameter_id="loss_coefficient",
