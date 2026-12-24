@@ -157,7 +157,8 @@ the points of the ingates first, because a wrong level or a wrong mold top is a 
 
 The metal enters the casting through its surface, so the ingates together cannot be larger than the
 whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
-of all ingates together, 50000 cm², are larger than the whole surface of the casting, 600 cm²."
+of all ingates together, 50000 cm², are larger than the whole surface of the casting, 600 cm². Ingates
+of this size cannot exist: check the unit in which the areas were entered".
 
 The usual reason is a wrong unit. The panel takes ingate areas in cm², the input file in m²: 5 cm² is
 `area_m2 = 0.0005` in the file, not `area_m2 = 5.0`. The calculation still uses the areas as entered.
