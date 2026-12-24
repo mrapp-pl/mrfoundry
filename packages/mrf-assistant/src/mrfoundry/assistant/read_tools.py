@@ -713,7 +713,8 @@ class FeedingRoutes(ToolOutput):
     )
     inversion_tolerance_m: Meters = Field(
         description="The largest difference of two inscribed radii that is too small for the "
-        "voxel grid to tell which is larger."
+        "voxel grid to tell which is larger. When max_radius_shortfall_m is null, no bound is "
+        "known, and a larger difference can come from the grid too."
     )
     routes: tuple[FeedingRouteOutput, ...] = Field(
         description="One item for every zone without a riser."
