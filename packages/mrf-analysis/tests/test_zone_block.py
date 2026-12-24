@@ -6,6 +6,7 @@ import itertools
 
 import numpy as np
 import pytest
+from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
@@ -114,6 +115,8 @@ def test_a_block_is_split_from_the_bar_to_its_neck(
     by_hand = 40**3 / (6 * 40**2 - bar_mm**2) / 1e3
     for modulus in block_moduli(analysis, mesh):
         assert modulus.modulus_m == pytest.approx(by_hand, rel=0.05)
+        # The bar changes the modulus little, but not the volume.
+        assert modulus.volume_m3 == pytest.approx(64e-6, rel=0.08)
 
 
 def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:
@@ -124,6 +127,7 @@ def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:
     values = analysis.field.values_m
     offsets = [o for o in itertools.product((-1, 0, 1), repeat=3) if o != (0, 0, 0)]
     reach = 0.25 * float(np.linalg.norm(spacing))
+    bodies, _ = ndimage.label(grid.mask)  # without a surface mesh: joined through voxel faces
     covered, unsure = np.zeros(zones.shape, dtype=bool), np.zeros(zones.shape, dtype=bool)
 
     def around(cell: tuple[int, ...]) -> list[tuple[tuple[int, ...], float]]:
@@ -162,7 +166,9 @@ def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:
                 blocks[start] = zones[start]
                 break
             here = values[cell]
-            steps = [((values[c] - here) / w, c) for c, w in around(cell) if grid.mask[c]]
+            steps = [
+                ((values[c] - here) / w, c) for c, w in around(cell) if bodies[c] == bodies[cell]
+            ]
             steepest = max((s for s, _ in steps), default=0.0)
             if steepest < 0.25:
                 break
@@ -194,6 +200,22 @@ def test_the_blocks_match_the_definition_on_random_solids(cubic: bool) -> None:
         partial += bool(0 < np.count_nonzero(blocks) < np.count_nonzero(mask))
     assert several > 3
     assert partial > 10
+
+
+def test_the_blocks_stay_in_their_body_where_two_touch_at_a_voxel_edge_or_corner() -> None:
+    rng = np.random.default_rng(2485)
+    touching = 0
+    for _ in range(40):
+        mask = np.pad(rng.random((7, 8, 9)) < 0.4, 1)
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1e-3, 1.2e-3, 1.5e-3))
+        noise = ndimage.gaussian_filter(rng.random(mask.shape), 0.7)
+        values = np.where(mask, 0.5e-3 + 6e-3 * (noise - noise.min()), 0.0)
+        analysis = find_hot_spots(DistanceField(grid, values))
+        expected, unsure = _by_definition(analysis)
+        np.testing.assert_array_equal(zone_blocks(analysis)[~unsure], expected[~unsure])
+        faces, corners = ndimage.label(mask)[1], ndimage.label(mask, np.ones((3, 3, 3)))[1]
+        touching += faces > corners
+    assert touching > 30
 
 
 def test_the_block_lies_in_its_zone_and_holds_the_peak() -> None:
