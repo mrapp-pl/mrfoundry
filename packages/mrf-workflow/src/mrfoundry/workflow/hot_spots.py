@@ -42,10 +42,12 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   whole-casting modulus of
   :func:`~mrfoundry.workflow.analyze_casting_model`, so a caller that passes only the
   distance field gets it too. It also catches a mesh of another size whose bounding box
-  holds the solid voxels. A mesh that is not watertight, or that encloses no positive
-  volume (inverted), cannot be checked: its volume is not the volume of a solid. That gives
-  a warning with the quantity :data:`ZONE_REFERENCE_VOLUME_QUANTITY`, and the zones have no
-  reference volume.
+  holds the solid voxels. A mesh that is not watertight, or a single shell that encloses
+  no positive volume (inverted), cannot be checked: its volume is not the volume of a solid.
+  That gives a warning with the quantity
+  :data:`ZONE_REFERENCE_VOLUME_QUANTITY`, and the zones have no reference volume. In a mesh of
+  several shells an inverted body counts as a body, as in the voxel fill
+  (:func:`~mrfoundry.geometry.shells.find_shells`); the import warns about it.
 * The zones fill the union of the bodies, but the volume enclosed by a mesh whose bodies
   overlap counts the overlap once per body. The overlap is taken off as the grid counts it
   (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`), the reference of the
@@ -426,6 +428,13 @@ def _reference_volume(
                 ),
             ),
         )
+    structure = find_shells(mesh) if count_shells(mesh) > 1 else None
+    if structure is not None:
+        if structure.face_weights is None:
+            return None, (unknown_overlap_warning("the zone moduli"),)
+        # The volume of the bodies whichever way each faces, as the voxel fill takes them: the
+        # signed volume of the mesh subtracts an inverted body.
+        volume = structure.material_volume_m3
     if not (math.isfinite(volume) and volume > 0.0):
         return None, (
             RuleWarning(
@@ -440,11 +449,8 @@ def _reference_volume(
                 ),
             ),
         )
-    if count_shells(mesh) == 1:
+    if structure is None:
         return volume, ()
-    structure = find_shells(mesh)
-    if structure.face_weights is None:
-        return None, (unknown_overlap_warning("the zone moduli"),)
     # The overlap as the grid counts it. The fill of the mesh, not the mask of the field: the
     # check has to notice another mesh.
     layout = GridLayout(
@@ -456,7 +462,7 @@ def _reference_volume(
     )
     filled = fill_material(mesh.triangles_m, layout, structure.face_weights)
     return union_reference_volume(
-        structure.material_volume_m3,
+        volume,
         filled.stacked_volume_m3,
         filled.grid,
         subject="the zone moduli",

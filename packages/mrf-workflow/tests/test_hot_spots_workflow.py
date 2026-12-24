@@ -558,6 +558,45 @@ def test_voids_and_bodies_apart_keep_the_enclosed_volume_as_reference() -> None:
         assert _volume_quantities(result) == []
 
 
+def test_a_body_inside_another_can_still_warn_on_a_coarse_grid() -> None:
+    # The known limit of the reference: it takes the overlap as the grid counts it. The outer
+    # cube is exact on both grids, so the true deviation is 0. The body inside it is filled
+    # with 0.64 dm3 instead of 0.48 dm3 at 10 mm, and that error counts. A finer grid clears it.
+    inside = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.014, 0.014, 0.004), (0.086, 0.086, 0.096))
+    )
+    body_m3 = 0.072 * 0.072 * 0.092
+    coarse = _checked_the_same(inside, 0.01)
+    assert coarse.voxel_volume_m3 == pytest.approx(1e-3)
+    assert coarse.reference_volume_m3 == pytest.approx(1e-3 + body_m3 - 6.4e-4)
+    assert coarse.volume_deviation == pytest.approx(0.195, abs=0.001)
+    assert _volume_quantities(coarse) == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+
+    fine = _checked_the_same(inside, 0.005)
+    assert fine.voxel_volume_m3 == pytest.approx(1e-3)
+    assert fine.volume_deviation is not None
+    assert abs(fine.volume_deviation) < 0.04
+    assert _volume_quantities(fine) == []
+
+
+@pytest.mark.parametrize("inward", [(0,), (1,), (0, 1)])
+def test_inverted_bodies_that_overlap_have_the_reference_of_the_correct_ones(
+    inward: tuple[int, ...],
+) -> None:
+    # The voxel fill takes an inverted body as a body, whichever sign the whole surface has:
+    # with the larger box inverted (or both) the signed volume of the mesh is negative.
+    inverted = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
+        ((0.03, 0.01, 0.01), (0.09, 0.04, 0.04)),
+        inward=inward,
+    )
+    assert (inverted.volume_m3 < 0.0) == (0 in inward)
+    result = _checked_the_same(inverted, 0.0025)
+    expected = _checked_the_same(OVERLAP, 0.0025)
+    assert result.reference_volume_m3 == pytest.approx(expected.reference_volume_m3)
+    assert _volume_quantities(result) == []
+
+
 def test_an_unknown_overlap_warns_that_the_volume_was_not_checked() -> None:
     # One triangle turned over: the surface is closed, but which side of it is material, and
     # so the overlap of the two bodies, is not known.

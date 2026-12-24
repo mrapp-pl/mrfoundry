@@ -123,6 +123,11 @@ of the overlap over the volume of the casting: an error of the overlap alone is 
 and where bodies lie largely inside each other the error of each of them counts. That
 difference shrinks with the voxel size. Without an overlap the reference is ``V`` itself.
 
+So a false warning is still possible on a coarse grid, mainly when one body lies inside
+another. A 72 mm x 72 mm x 92 mm body inside a 100 mm cube gives +19.5 % at 10 mm, although
+the voxel volume of the cube is exactly right, and no warning at 5 mm (a test of the workflow
+step pins both).
+
 Accuracy
 --------
 
@@ -292,11 +297,12 @@ _CHUNK: Final = 65_536
 # the attribution runs; region labels are never negative. A marker, not a number.
 _INTERNAL: Final = -1
 _SMALLEST_AREA_M2: Final = math.nextafter(0.0, 1.0)
-# Smallest positive volume in m3: the lower end of the range of a reference volume.
-_SMALLEST_VOLUME_M3: Final = math.nextafter(0.0, 1.0)
 """Lower end of the cooling-area range of the warning that a region touches no casting
 surface: the smallest positive float, so that the value 0 of that warning lies outside its
 range. Not a tolerance."""
+_SMALLEST_VOLUME_M3: Final = math.nextafter(0.0, 1.0)
+"""Lower end of the range of a reference volume: the smallest positive float, as for the
+cooling area. Not a tolerance."""
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
 # Grid cells per slab of the label array when the voxels and contact faces of several
 # regions are counted in one pass (module docstring, "Memory"): the temporary arrays of the
@@ -1435,9 +1441,9 @@ def volume_deviation_warning(
             min=-MODULUS_VOLUME_DEVIATION_RTOL, max=MODULUS_VOLUME_DEVIATION_RTOL, unit="1"
         ),
         message=(
-            f"{subject} differs from the volume enclosed by the surface mesh by "
-            f"{deviation_text} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and "
-            f"{consequence}; give a finer voxel spacing"
+            f"{subject} differs from the volume of the model by {deviation_text} (at most "
+            f"{MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and {consequence}; give a finer "
+            f"voxel spacing"
         ),
     )
 
