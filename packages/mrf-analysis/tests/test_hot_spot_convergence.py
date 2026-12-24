@@ -510,6 +510,30 @@ def test_the_exact_field_agrees_where_the_bare_grids_do_not(
     _assert_consistent(comparison)
 
 
+@pytest.mark.parametrize("shift_m", [0.0, 0.1, -0.73])
+@pytest.mark.parametrize("h_mm", [1, 2, 3, 4, 5, 6, 7])
+def test_an_offset_equal_to_its_limit_is_within_it(h_mm: int, shift_m: float) -> None:
+    # Issue #2194: a coarse block of 2 voxels, whose position is its lowest voxel, and a fine block
+    # whose nearest voxel lies (3, 3, 3) h/4 from it: exactly half the sum of the diagonals of h
+    # and h/2.
+    h = h_mm * 1e-3
+    coarse_mask = np.zeros((4, 4, 4), dtype=bool)
+    coarse_mask[1:3, 1:3, 1:3] = True
+    fine_mask = np.zeros((8, 8, 8), dtype=bool)
+    fine_mask[4:7, 4:7, 4:7] = True
+    origin = (shift_m, shift_m, shift_m)
+    coarse, fine = (
+        find_hot_spots(distance_field_m(VoxelGrid(mask=m, origin_m=origin, spacing_m=(d, d, d))))
+        for m, d in ((coarse_mask, h), (fine_mask, h / 2.0))
+    )
+    comparison = compare_hot_spots(coarse, fine)
+    (match,) = comparison.matches
+    assert match.offset_m == pytest.approx(0.75 * math.sqrt(3.0) * h)
+    assert match.offset_m == pytest.approx(match.offset_limit_m)
+    assert match.position_converged
+    assert match.warning is None
+
+
 def test_the_two_grids_must_be_a_coarse_and_a_fine_grid() -> None:
     result = hot_spot_convergence(DUMBBELL, H)
     with pytest.raises(ValueError, match="must be finer"):

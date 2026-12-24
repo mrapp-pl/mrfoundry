@@ -169,6 +169,7 @@ __all__ = [
     "HOT_SPOT_POSITION_OFFSET_QUANTITY",
     "HOT_SPOT_UNMATCHED_QUANTITY",
     "POSITION_REGION_DEPTH_DIAGONALS",
+    "POSITION_ROUNDING_EPS64",
     "GridName",
     "HotSpotComparison",
     "HotSpotConvergence",
@@ -182,9 +183,15 @@ __all__ = [
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
 """Name of this comparison in the provenance."""
 
-HOT_SPOT_CONVERGENCE_VERSION: Final = "2"
+HOT_SPOT_CONVERGENCE_VERSION: Final = "3"
 """Version of the comparison. Bump it whenever the same two analyses would give different
 matches or warnings."""
+
+POSITION_ROUNDING_EPS64: Final = 16.0
+"""Rounding of the distance between two voxel centers, in double-precision epsilons of the
+largest coordinate of the grids. A center takes two roundings along each of the three axes and
+the origins of the grids carry a few of their own; a numerical allowance, not a physical
+constant."""
 
 CELL_REACH_DIAGONALS: Final = 0.5
 """Largest distance from a voxel center to a point of its voxel, in voxel diagonals: the
@@ -294,7 +301,8 @@ class HotSpotMatch:
             position region of the fine hot spot (module docstring, "Position
             convergence").
         offset_limit_m: The largest offset of a coarse position that agrees with the fine
-            grid: half the sum of the two voxel diagonals.
+            grid: half the sum of the two voxel diagonals, plus the rounding of the voxel
+            centers (:data:`POSITION_ROUNDING_EPS64`).
         warning: The warning about the position (rule 11) when the offset exceeds its
             limit, otherwise ``None``.
     """
@@ -598,6 +606,15 @@ def _match(
     return sorted((int(i), int(j)) for i, j in zip(rows, cols, strict=True) if admissible[i, j])
 
 
+def _position_rounding_m(analysis: HotSpotAnalysis) -> float:
+    """Bound on the rounding error of the distance between two voxel centers."""
+    grid = analysis.field.grid
+    low = np.asarray(grid.origin_m)
+    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+    largest_m = float(np.maximum(np.abs(low), np.abs(high)).max())
+    return POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) * largest_m
+
+
 def _position_warning(
     coarse_spot: HotSpot, fine_spot: HotSpot, shift_m: float, offset_m: float, limit_m: float
 ) -> RuleWarning | None:
@@ -652,6 +669,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     matched_coarse = {i for i, _ in pairs}
     matched_fine = {j for _, j in pairs}
     offset_limit = CELL_REACH_DIAGONALS * (_voxel_diagonal_m(coarse) + _voxel_diagonal_m(fine))
+    # An offset that equals the limit is within it, whatever the rounding of the coordinates.
+    offset_limit += max(_position_rounding_m(coarse), _position_rounding_m(fine))
 
     matches: list[HotSpotMatch] = []
     for i, j in pairs:
