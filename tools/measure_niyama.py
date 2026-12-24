@@ -81,7 +81,7 @@ STEEP_CASES = (
 )
 """The same for alloys that release much of their heat in a small part of the range."""
 END_CASES = tuple(({800.0 - r: 1.0, 800.0: 0.0}, 1.0) for r in (200.0, 100.0, 50.0))
-"""At the very end of freezing, where the cooling rate mixes freezing with the cooling after it."""
+"""At the very end of freezing, where a cell begins to cool faster within the step."""
 FLAT_DEPTH_M, FLAT_END_S = 0.24, 80.0
 RATIO_BINS = (0.0, 0.25, 0.5, 0.75, 1.0, 2.0, 4.0, 10.0, math.inf)
 
@@ -280,7 +280,7 @@ def flat() -> list[str]:
         "",
         *_flat_table(STEEP_CASES),
         "",
-        "At the end of freezing (the run warns about the cooling rate of every cell):",
+        "At the end of freezing:",
         "",
         *_flat_table(END_CASES),
     ]

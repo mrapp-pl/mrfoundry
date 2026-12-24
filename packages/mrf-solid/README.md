@@ -52,7 +52,7 @@ Not every value is a good one, and the run warns about each of these:
   rule too high, which understates the risk of porosity.
 - `surface_layer` marks the four cell layers at the surface of the metal, which are uncertain,
   above all at curved walls.
-- With an evaluation point at the very end of freezing the values are too low and scatter.
+- Where a cell begins to freeze and passes the evaluation point in one step, the value is too low.
 
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 

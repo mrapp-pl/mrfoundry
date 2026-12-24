@@ -484,12 +484,14 @@ def test_an_open_outer_face_is_a_surface() -> None:
     [
         (750.0, 705.0, False),
         (750.0, 700.0, False),  # solid just at the end of the step
-        (750.0, 695.0, True),
+        (750.0, 695.0, False),  # solid only after it passed the point
         (800.0, 705.0, False),  # still liquid at its start
         (805.0, 705.0, True),
     ],
 )
-def test_a_step_that_also_holds_an_end_of_freezing(old_k: float, new_k: float, mixed: bool) -> None:
+def test_a_step_that_also_holds_the_start_of_freezing(
+    old_k: float, new_k: float, mixed: bool
+) -> None:
     point = EvaluationTemperature(710.0, SOURCE)
     stage = Stage(np.full((2, 2, 2), METAL), alloy(MUSHY), point)
     stage.step(old_k, new_k, 1.0)
@@ -631,13 +633,28 @@ def test_a_freezing_zone_thinner_than_a_cell_gives_a_warning() -> None:
     assert warning.value == pytest.approx(np.count_nonzero(ratio > 1.0) * 4 * 0.005**3)
 
 
-def test_a_point_at_the_end_of_freezing_gives_values_that_are_too_low() -> None:
+def test_the_rate_at_the_end_of_freezing_is_the_one_before_it() -> None:
+    # In the step in which a cell becomes solid it first cools slowly and then fast. A rate over
+    # the whole step made these values 4 to 46 % too low. Up to the passage they are right.
     error, _, run = cooled_from_one_face(200.0, solid_fraction=1.0)
-    assert np.min(error[1:]) == pytest.approx(-0.46, abs=0.03)
-    assert np.max(error[1:]) < 0.0
-    (warning,) = [w for w in run.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
-    assert "too low" in warning.message
-    assert warning.value == pytest.approx(error.size * 4 * 0.005**3)
+    assert np.max(np.abs(error[1:])) < 0.04
+    assert "niyama_mixed_rate_volume_m3" not in quantities(run.warnings)
+
+
+def test_the_rate_at_the_end_of_freezing_by_hand() -> None:
+    # 2 K above the end of freezing at 700 K, with C = 1e5 and 5e7 / 100 J/(m3 K) of latent heat:
+    # 1.2e6 J/m3 to give off. The step takes 3e6 J/m3 in 1 s, so it reaches 700 K after 0.4 s:
+    # 2 / 0.4 = 5 K/s. The other 1.8e6 J/m3 cool the solid by 18 K, 20 K/s over the whole step.
+    point = EvaluationTemperature(700.0, SOURCE)
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(MUSHY), point)
+    stage.step(702.0, 682.0, 1.0)
+    np.testing.assert_allclose(stage.close().cooling_rate_k_per_s, 5.0, rtol=1e-9)
+
+
+def test_the_rate_of_a_cell_that_starts_just_above_the_point() -> None:
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(HOT_FREEZING), AT_800)
+    stage.step(math.nextafter(800.0, 900.0), 780.0, 1.0)
+    np.testing.assert_allclose(stage.close().cooling_rate_k_per_s, 20.0, rtol=1e-6)
 
 
 def test_much_heat_in_a_small_part_of_the_range_gives_a_warning() -> None:

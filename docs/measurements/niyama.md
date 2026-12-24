@@ -73,22 +73,22 @@ Much heat released in a small part of the range:
 | 600 K: 1, 700 K: 0.7, 800 K: 0 | 0.9 | 156 | -8% to +7% | -53% |
 | 600 K: 1, 700 K: 0.3, 800 K: 0 | 0.5 | 156 | -5% to +12% | -33% |
 
-At the end of freezing (the run warns about the cooling rate of every cell):
+At the end of freezing:
 
 | ratio | cells | lowest error | highest error |
 |---|---|---|---|
-| 0 to 0.25 | 5 | -44% | -9% |
-| 0.25 to 0.5 | 10 | -65% | -4% |
-| 0.5 to 0.75 | 7 | -66% | -30% |
-| 0.75 to 1 | 3 | -47% | -25% |
-| 1 to 2 | 5 | -57% | -7% |
-| 2 to 4 | 1 | -57% | -57% |
+| 0 to 0.25 | 5 | +3% | +5% |
+| 0.25 to 0.5 | 10 | +3% | +7% |
+| 0.5 to 0.75 | 7 | +1% | +10% |
+| 0.75 to 1 | 3 | +8% | +11% |
+| 1 to 2 | 5 | +0% | +13% |
+| 2 to 4 | 1 | +26% | +26% |
 
 | solid fraction | point | width (K) | error without a warning | outermost cell |
 |---|---|---|---|---|
-| 600 K: 1, 800 K: 0 | 1 | 200 | -46% to -4% | -67% |
-| 700 K: 1, 800 K: 0 | 1 | 100 | -56% to -13% | -76% |
-| 750 K: 1, 800 K: 0 | 1 | 50 | -66% to -25% | -81% |
+| 600 K: 1, 800 K: 0 | 1 | 200 | +1% to +3% | -43% |
+| 700 K: 1, 800 K: 0 | 1 | 100 | +5% to +8% | -47% |
+| 750 K: 1, 800 K: 0 | 1 | 50 | +7% to +11% | -40% |
 
 What follows from it:
 
@@ -97,9 +97,9 @@ What follows from it:
   ratio from which on the error is of another kind.
 - **The width must come from the steepest part of the curve.** With the whole freezing range instead, alloys that
   release 40 to 50 % of the latent heat in 2 K were up to about 280 % too high without a warning.
-- **At the very end of freezing** the value is too low by up to about 65 % and scatters from cell to cell. The step in
-  which a cell becomes solid contains slow cooling before that moment and fast cooling after it, and the cooling rate
-  is taken over the whole step.
+- **At the very end of freezing** the values are as good as before it, because the cooling rate is taken from the start
+  of the step to the passage. Taken over the whole step, which also contains the fast cooling of the solid metal, they
+  were 4 to 66 % too low and scattered from cell to cell, with any time step.
 - **The cell at the cooled face** is unreliable in both directions.
 
 ## A cylinder in sand

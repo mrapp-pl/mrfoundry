@@ -43,13 +43,11 @@ How the numbers are taken
 * **In metal one cell thick** between two surfaces, or between a surface and a mirror, the
   gradient is not known. It is NaN, with a warning, as leaving that axis out would make it too
   small.
-* **Cooling rate.** The fall of the cell's temperature over the step, divided by its length. A cell
-  cools much faster before and after freezing than during it. Where the step in which it passes
-  the point also contains the start or the end of its freezing, the rate mixes the two, and how
-  much of each depends on where the step happens to begin. The rate is then too high and the
-  value too **low**, by up to about 65 %, and it scatters from cell to cell. Shorter steps do not
-  help. The run warns about these cells: with a point at the very end of freezing that is all of
-  them.
+* **Cooling rate.** The fall of the cell's temperature from the start of the step to the moment of
+  passage, over that time. The rest of the step does not count: at the end of freezing the cell
+  cools much faster after the passage than before it. Where freezing begins between the start of
+  the step and the passage, the rate still mixes fast and slow cooling, and the value is too
+  **low**; the run warns about these cells.
 
 A cell that warms up through the evaluation point again loses its values, and gets new ones when
 it cools through it again, so they describe the last passage.
@@ -134,6 +132,9 @@ SURFACE_LAYER_COUNT: Final = 4
 
 A numerical parameter of the method. In docs/measurements/niyama.md the scatter along a staircase
 wall falls over the first layers and no further after the third or fourth."""
+
+_SMALLEST_SHARE: Final = 1e-6
+"""Smallest part of a step over which a cooling rate is taken; far above the rounding of float64."""
 
 NIYAMA_COARSE_GRID_QUANTITY: Final = "niyama_coarse_grid_volume_m3"
 """Quantity of the warning that the freezing zone is thinner than a cell."""
@@ -313,13 +314,18 @@ class Niyama:
         if passed.size:
             at = cells[passed]
             self._gradient[passed], self._one_sided[passed] = self._gradient_at(step, at)
-            old_k = step.old.temperature_k.reshape(-1)[at]
-            new_k = step.new.temperature_k.reshape(-1)[at]
-            self._rate[passed] = (old_k - new_k) / step.length_s
             old = step.old.enthalpy_j_per_m3.reshape(-1)[at]
             new = step.new.enthalpy_j_per_m3.reshape(-1)[at]
+            # From the start of the step to the passage. A cell that starts almost at the point is
+            # followed over a small part of the step, so that the difference is not rounding.
+            fall = np.maximum(old - self._enthalpy, _SMALLEST_SHARE * (old - new))
+            above_k = self._run.metal_table.temperature_k(self._enthalpy + fall)
+            per_second = (old - new) / step.length_s
+            self._rate[passed] = (above_k - self._temperature_k) / fall * per_second
             ends = _freezing_ends_j_per_m3(self._run.metal_table)
-            self._mixed[passed] = np.any([(new < end) & (end < old) for end in ends], axis=0)
+            self._mixed[passed] = np.any(
+                [(self._enthalpy < end) & (end < old) for end in ends], axis=0
+            )
 
     def _gradient_at(
         self, step: ObservedStep, cells: IndexArray
@@ -527,11 +533,9 @@ class Niyama:
         warnings += self._volume_warning(
             NIYAMA_MIXED_RATE_QUANTITY,
             known & self._mixed,
-            "of the metal passed the evaluation point in the same time step in which it began or "
-            "ended freezing, so its cooling rate mixes the slow cooling of freezing metal with "
-            "the fast cooling before or after it: its Niyama value is too low by up to about "
-            "65 % and scatters from cell to cell. Shorter time steps do not help; an evaluation "
-            "point further inside the freezing range does",
+            "of the metal passed an end of its freezing range and the evaluation point in the same "
+            "time step, so its cooling rate mixes fast and slow cooling and its Niyama value is "
+            "too low",
         )
         warnings += self._volume_warning(
             NIYAMA_SURFACE_QUANTITY,
