@@ -31,6 +31,12 @@ from mrfoundry.solid.liquid_regions import (
     RegionOrigin,
     RegionSplit,
 )
+from mrfoundry.solid.niyama import (
+    EvaluationSolidFraction,
+    EvaluationTemperature,
+    Niyama,
+    NiyamaResult,
+)
 from mrfoundry.solid.observers import (
     ObservedRun,
     ObservedStep,
@@ -62,6 +68,8 @@ __all__ = [
     "ConductionProblem",
     "Convection",
     "EnthalpyTable",
+    "EvaluationSolidFraction",
+    "EvaluationTemperature",
     "InstantFill",
     "Isolation",
     "IsolationCause",
@@ -69,6 +77,8 @@ __all__ = [
     "LiquidRegion",
     "LiquidRegions",
     "LiquidRegionsResult",
+    "Niyama",
+    "NiyamaResult",
     "NumpyUpdateStep",
     "ObservedRun",
     "ObservedStep",

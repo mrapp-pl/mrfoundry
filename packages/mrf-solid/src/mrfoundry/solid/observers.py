@@ -3,8 +3,9 @@
 Some results need every step and not only the output times: the gradient at the moment a cell
 freezes, or the time at which the liquid falls apart into separate regions. A
 :class:`StepObserver` computes one of them. It is passed to
-:func:`mrfoundry.solid.simulate_solidification` in ``observers``, sees each step after it is
-taken, and never changes the run.
+:func:`mrfoundry.solid.simulate_solidification` in ``observers`` and sees each step after it is
+taken. It must not change the run: the states are read-only, and nothing else it is given may be
+written to either.
 
 The calls
 ---------
@@ -17,8 +18,10 @@ The calls
    not know must be NaN or absent, and ``finish`` must return a warning that says so (rule 11).
 
 An error raised by an observer ends the run and reaches the caller as it is. ``finish`` is not
-called for a run that ends with an error, whoever raised it, so an observer without a call of
-``finish`` holds nothing that may be used.
+called when the steps end with an error, whoever raised it, so an observer without a call of
+``finish`` holds nothing that may be used. When ``finish`` itself raises, the observers before it
+have already finished. An observer hears nothing of a run that is refused before ``start``, and
+then still holds what it had. So use an observer only after its run has returned a result.
 
 One observer object can serve one run after the other: ``start`` begins anew.
 """

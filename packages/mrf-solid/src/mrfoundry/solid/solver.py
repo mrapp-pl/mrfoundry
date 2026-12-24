@@ -160,7 +160,9 @@ def simulate_solidification(
     outer = OuterConditions() if outer is None else outer
     grid = domain.domain if isinstance(domain, GeneratedMaterialDomain) else domain
     probes = _locate(thermocouples, grid)
-    _require_own_names("observer", [observer.name for observer in observers])
+    observers = tuple(observers)
+    observer_names = [observer.name for observer in observers]
+    _require_own_names("observer", observer_names)
     setup = set_up_run(grid, materials, initial, outer)
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
@@ -177,7 +179,9 @@ def simulate_solidification(
     for observer in observers:
         observer.start(observed)
     run.execute()
-    reports = {observer.name: observer.finish() for observer in observers}
+    # The names from before the run, which are known to differ: no report replaces another.
+    finished = [observer.finish() for observer in observers]
+    reports = dict(zip(observer_names, finished, strict=True))
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)

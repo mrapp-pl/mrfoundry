@@ -20,6 +20,9 @@ What is here today:
 - `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
   is not fully solid. It records every split with the volume of the parts, when and why a region
   was without a riser (isolated regions), and the cells of each region that froze last.
+- `mrfoundry.solid.niyama`: the thermal gradient, the cooling rate and the Niyama value
+  G / sqrt(cooling rate) of every metal cell, as an observer. The evaluation point is a required
+  input with a source; there is no threshold and no verdict.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
@@ -68,6 +71,24 @@ event.cell_count  # 244, with volume_m3 and centroid_m
 
 `isolated_regions` lists a region and also the parts it split into later. They hold the same
 metal at different times, so do not add up their volumes.
+
+The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
+
+```python
+niyama = Niyama(EvaluationTemperature(temperature_k=..., source=...))
+simulate_solidification(..., observers=[niyama])
+niyama.result.niyama_sqrt_k_sqrt_s_per_m  # NaN where it is not known
+```
+
+Not every value is a good one, and the run warns about each of these:
+
+- `unusable` marks cells where the grid does not resolve the freezing zone. Their value is as a
+  rule too high, which understates the risk of porosity.
+- `surface_layer` marks the four cell layers at the surface of the metal, which are uncertain,
+  above all at curved walls.
+- With an evaluation point at the very end of freezing the values are too low and scatter.
+
+The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
 Limits of the solver:
 
