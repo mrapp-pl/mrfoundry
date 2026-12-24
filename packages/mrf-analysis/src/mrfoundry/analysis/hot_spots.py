@@ -1223,10 +1223,10 @@ def find_hot_spots(
     # 3. Hot spots, and the maxima below the threshold that may still be real.
     def exceeds(b: int, limit_m: float) -> bool:
         """Whether basin ``b`` has a prominence above the limit, by more than the rounding of
-        the field: one that equals the limit does not exceed it on any grid. A limit of 0
-        asks for every maximum."""
+        the field: one that equals the limit does not exceed it on any grid. A threshold
+        of 0 asks for every maximum."""
         p = prominence[b]
-        if p is None or limit_m == 0.0:
+        if p is None or min_prominence_m == 0.0:
             return True
         return p > limit_m and p - difference_rounding_m(field, float(peaks[b])) > limit_m
 
@@ -1278,12 +1278,13 @@ def find_hot_spots(
     for b, _ in absorbed:
         z = int(basin_zone[b])
         cut[z] = max(cut[z], float(saddle[b]))
-    cut += rounding  # a voxel that equals the saddle is not above it
     candidates = np.flatnonzero(values >= floor.min())
     candidate_zone = zone[candidates]
     candidate_values = values[candidates]
     candidates = candidates[
-        (candidate_values >= floor[candidate_zone]) & (candidate_values > cut[candidate_zone])
+        (candidate_values >= floor[candidate_zone])
+        # A voxel that equals the saddle is not above it.
+        & (candidate_values > cut[candidate_zone] + rounding[candidate_zone])
     ]
     del candidate_zone, candidate_values
     peak_voxel = roots[hot_basins]

@@ -572,10 +572,11 @@ def _solid_with_equal_distances(size: int) -> np.ndarray:
     return mask
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", [2, 11, 46, 52, 89, 307])
 def test_core_and_position_region_do_not_depend_on_the_voxel_size(seed: int) -> None:
     # Distances of a bare grid are square roots of whole numbers of voxels, so they often equal
-    # the lower limit of the core or a saddle; rounding must not decide.
+    # the lower limit of the core (seed 11) or a saddle (the seeds from 46 on); rounding must not
+    # decide. The reported saddle is a value of the field, without any allowance.
     mask = _solid_with_equal_distances(seed)
     counts = set()
     for h_mm in (1, 2, 3, 5, 6, 7):
@@ -583,9 +584,31 @@ def test_core_and_position_region_do_not_depend_on_the_voxel_size(seed: int) -> 
         grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(h, h, h))
         analysis = find_hot_spots(distance_field_m(grid))
         cores = tuple(spot.core_voxel_count for spot in analysis.hot_spots)
+        for spot in analysis.hot_spots:
+            assert spot.unresolved_saddle_m in (None, *analysis.field.values_m[mask].tolist())
         assert tuple(len(region) for region in _position_regions_m(analysis)) == cores
         counts.add(cores)
     assert len(counts) == 1
+
+
+@pytest.mark.parametrize("threshold_m", [5e-324, 4e-10])
+@pytest.mark.parametrize("steps", [1, 2])
+def test_a_threshold_below_the_rounding_of_the_field_works(threshold_m: float, steps: int) -> None:
+    # Two peaks that lie one or two single-precision steps above the saddle between them.
+    saddle = np.float32(0.0045)
+    peak = saddle
+    for _ in range(steps):
+        peak = np.nextafter(peak, np.float32(1.0))
+    mask = np.zeros((7, 3, 3), dtype=bool)
+    mask[1:-1, 1, 1] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.005, 0.005, 0.005))
+    values = np.zeros(mask.shape)
+    values[1:-1, 1, 1] = np.array([0.004, peak, saddle, peak, 0.004], dtype=np.float32)
+    field = dataclasses.replace(distance_field_m(grid), values_m=values)
+    analysis = find_hot_spots(field, min_prominence_m=threshold_m)
+    assert len(analysis.hot_spots) == 1  # the two peaks cannot be told apart
+    [region] = _position_regions_m(analysis)
+    assert analysis.hot_spots[0].position_m in [tuple(center) for center in region.tolist()]
 
 
 def test_the_two_grids_must_be_a_coarse_and_a_fine_grid() -> None:

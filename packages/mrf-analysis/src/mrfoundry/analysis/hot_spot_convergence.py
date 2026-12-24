@@ -88,14 +88,14 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
-reach is the largest distance from the reported position to a voxel center of the
-position region plus half a voxel diagonal. It is a few voxel diagonals for a compact hot
-spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid-plane of a
-plate or the axis of a bar, where the position of the hot spot is not determined by the
-geometry either. The bound rests on the depth of step 4 and assumes that the
-voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
-``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a true
-maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
+reach is the largest distance from the reported position to a voxel center of the position
+region plus half a voxel diagonal (and the rounding of the voxel centers). It is a few voxel
+diagonals for a compact hot spot (2.5 diagonals for a cube whose faces lie on voxel faces)
+and spans the mid-plane of a plate or the axis of a bar, where the position of the hot spot
+is not determined by the geometry either. The bound rests on the depth of step 4 and assumes
+that the voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak
+above ``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a
+true maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
