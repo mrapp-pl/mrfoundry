@@ -19,6 +19,7 @@ __all__ = [
     "AssistantMessage",
     "LLMProvider",
     "Message",
+    "ProgramMessage",
     "ProviderRequest",
     "ScriptExhaustedError",
     "ScriptedProvider",
@@ -33,6 +34,17 @@ __all__ = [
 @dataclass(frozen=True)
 class UserMessage:
     """What the engineer wrote."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class ProgramMessage:
+    """What the program tells the model, for example why an answer was rejected.
+
+    The engineer did not write it: a provider that has no place for such a message sends it as
+    a message of the user that says so.
+    """
 
     text: str
 
@@ -90,7 +102,7 @@ class ToolMessage:
     replies: tuple[ToolReply, ...]
 
 
-Message = UserMessage | AssistantMessage | ToolMessage
+Message = UserMessage | ProgramMessage | AssistantMessage | ToolMessage
 
 
 @dataclass(frozen=True)
