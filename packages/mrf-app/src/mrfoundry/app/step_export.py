@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.cad import (
     STEP_SUFFIXES,
     InvalidShapeError,
@@ -129,7 +130,7 @@ def _require_readable_model(loaded: LoadedProject, name: str) -> None:
 
 
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
-    """Check the paths of an export (the first four errors of :func:`export_project_solid`)."""
+    """Check the paths of an export (the first errors of :func:`export_project_solid`)."""
     if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
@@ -139,6 +140,8 @@ def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> Non
     # Before the check for an existing file, whose message suggests --force.
     if file_suffix(output).lower() not in STEP_SUFFIXES:
         raise ValueError(f"unknown STEP file suffix (use .step or .stp): {output}")
+    if writes_to_project_name(output):
+        raise ValueError(f"the STEP file is a link to a project file: {output}")
     if path_exists(output) and not overwrite:
         raise FileExistsError(f"STEP file already exists: {output} (use --force)")
 
@@ -201,7 +204,8 @@ def export_project_solid(
         FileNotFoundError: ``project`` does not exist.
         FileExistsError: ``output`` exists and ``overwrite`` is false.
         ValueError: ``output`` is the project file or does not end in ``.step`` or ``.stp``
-            (in any case), or the project has no (or no such, or several) solid.
+            (in any case), it is a link to a ``.mrcast`` file, or
+            the project has no (or no such, or several) solid.
         ProjectFileError: ``project`` cannot be read.
         InvalidShapeError: the solid fails the OCCT validity check (nothing is written).
         StepError: the STEP casting model the solid was made from cannot be read, so the solid

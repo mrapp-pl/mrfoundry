@@ -1190,8 +1190,8 @@ values stored in the project; nothing is recomputed. Every section of the report
 The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
 [report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
 or `--format pdf` overrides the suffix. An existing output file is kept unless `--force` is given,
-for both formats. An output that ends in `.mrcast` (in any case) is refused, also with `--force` and
-`--format`, so that a report cannot replace another project (exit code 1).
+for both formats. An output that ends in `.mrcast` (in any case), or is a link to such a file, is
+refused, also with `--force` and `--format`, so that a report cannot replace another project (exit code 1).
 
 ```text
 $ mrf report --help
@@ -1295,7 +1295,8 @@ mrf export-step: error: give the STEP file either with -o/--output or as the sec
 exactly one `.step` or `.stp` file in `cad/`; with several, the error lists their names and
 `--solid` picks one, with or without the `cad/` prefix. The output file is never the project
 file itself, and its name must end in `.step` or `.stp` (in any case). Another suffix, or none, is
-an error (exit code 1), also with `--force`; the suffix is not added.
+an error (exit code 1), also with `--force`; the suffix is not added. A link to a
+`.mrcast` file is refused too.
 
 ```text
 $ mrf export-step casting.mrcast -o out.step --schema AP242

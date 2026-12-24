@@ -62,7 +62,9 @@ def test_export_step_accepts_a_step_suffix_in_any_case(
 
 @pytest.mark.parametrize("force", [[], ["--force"]], ids=["no_force", "force"])
 @pytest.mark.parametrize("fmt", [[], ["--format", "html"], ["--format", "pdf"]], ids=str)
-@pytest.mark.parametrize("name", ["two.mrcast", "two.MRCAST", ".mrcast"])
+@pytest.mark.parametrize(
+    "name", ["two.mrcast", "two.MRCAST", ".mrcast", "two.mrcast.", "two.mrcast "]
+)
 def test_report_refuses_the_suffix_of_a_project(
     project: Path,
     capsys: pytest.CaptureFixture[str],
@@ -71,7 +73,8 @@ def test_report_refuses_the_suffix_of_a_project(
     force: list[str],
 ) -> None:
     output = project.with_name(name)
-    message = f"error: a report file cannot end in .mrcast, the suffix of a project: {output}\n"
+    message = "error: a report file cannot end in .mrcast, the suffix of a project "
+    message += f"(nor be a link to such a file): {output}\n"
     arguments = ["report", str(project), "-o", str(output), *fmt, *force]
 
     assert main(arguments) == 1
@@ -91,3 +94,28 @@ def test_report_still_writes_html_to_another_suffix(project: Path, name: str) ->
     assert main(["report", str(project), "-o", str(output)]) == 0
 
     assert output.read_bytes().lower().startswith(b"<!doctype html>")
+
+
+@pytest.mark.parametrize(
+    ("command", "name", "message"),
+    [
+        ("export-step", "link.step", "the STEP file is a link to a project file"),
+        ("report", "link.html", "a report file cannot end in .mrcast"),
+    ],
+)
+def test_a_link_to_another_project_is_refused(
+    project: Path, capsys: pytest.CaptureFixture[str], command: str, name: str, message: str
+) -> None:
+    other = project.with_name("two.mrcast")
+    other.write_bytes(b"keep me")
+    link = project.with_name(name)
+    try:
+        link.symlink_to(other)
+    except OSError:
+        pytest.skip("this system does not let the test create a symbolic link")
+
+    assert main([command, str(project), "-o", str(link), "--force"]) == 1
+
+    assert message in capsys.readouterr().err
+    assert other.read_bytes() == b"keep me"
+    assert link.is_symlink()
