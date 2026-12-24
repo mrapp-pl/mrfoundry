@@ -2045,6 +2045,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>3D view</source>
+        <translation>Widok 3D</translation>
+    </message>
+    <message>
         <source>Job progress</source>
         <translation>Postęp zadania</translation>
     </message>
