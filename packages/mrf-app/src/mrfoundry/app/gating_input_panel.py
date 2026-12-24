@@ -31,6 +31,10 @@ mean other places. The window tells the panel the mold top and where the casting
 entered. For another one it says so and gives no inputs, until a level is edited or the user
 confirms the levels with a button. It never changes a level by itself.
 
+A saved file names the mold top that the levels were entered for, so the same holds for a file that
+is loaded for another one, also in a later session. The levels of a file that does not name it are
+taken as levels along the present mold top, unless the panel knows them from an earlier one.
+
 What the window does
 --------------------
 
@@ -82,6 +86,7 @@ from mrfoundry.app.gating_input_file import (
     GatingInputFile,
     GatingInputFileError,
     read_gating_input_file,
+    same_mold_top,
     write_gating_input_file,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -154,8 +159,11 @@ _FRACTION_DECIMALS = 6
 """Decimals of a flow fraction that decide whether it is above 1: enough for a typing error."""
 
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
-_KEY_SEPARATOR_RE: Final = re.compile(r"[\s,]+")
-"""What separates two source keys: neither a comma nor white space can be part of one."""
+_KEY_SEPARATOR: Final = ","
+"""What separates two source keys: a comma only. Blanks around a key are left out.
+
+A blank inside a key stays in it, so a source typed as words is named as no valid key.
+"""
 _GROUPED_RE: Final = re.compile(r"[-+\u2212]?[1-9][0-9]{0,2}[.,][0-9]{3}")
 """A number whose decimal separator could be meant as a thousands separator, such as ``7,000``."""
 _COUNT_RE: Final = re.compile(r"[0-9]{1,9}")
@@ -426,11 +434,12 @@ class _CountEntry(_TextEntry):
 
 
 class _SourceEntry(_TextEntry):
-    """The source keys of a value, separated by commas or blanks; none is allowed."""
+    """The source keys of a value, separated by commas only; none is allowed."""
 
     @property
     def keys(self) -> tuple[str, ...]:
-        return tuple(key for key in _KEY_SEPARATOR_RE.split(self.edit.text()) if key)
+        parts = (part.strip() for part in self.edit.text().split(_KEY_SEPARATOR))
+        return tuple(part for part in parts if part)
 
     @property
     def wrong_key(self) -> str | None:
@@ -539,7 +548,7 @@ class _IngateRow(_Row):
 class _ChartRow(_Row):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.mass = _NumberEntry(self, allowed=_Allowed.ANY)
+        self.mass = _NumberEntry(self, allowed=_Allowed.NOT_NEGATIVE)
         self.pour_time = _NumberEntry(self)
         self._set_entries(self.mass, self.pour_time, side_by_side=True)
 
@@ -690,9 +699,14 @@ class GatingInputPanel(QDockWidget):
         self._casting_range_m: tuple[float, float] | None = None
         self._levels_mold_top: MoldOrientation | None = None
         """The mold top that the levels were entered for, ``None`` if there was none."""
+        self._file_mold_top: MoldOrientation | None = None
+        """The mold top that the file of the inputs names, ``None`` if it names none."""
         self._levels: tuple[str, str] = ("", "")
+        self._file_levels: tuple[str, str] = ("", "")
+        """The levels as they were loaded or saved last."""
         self._former_levels: dict[tuple[str, str], MoldOrientation] = {}
-        """Levels that were there when the mold top changed, with the one they were right for."""
+        """Levels that were there when the mold top changed or that came from a file that names one,
+        with the one they were right for."""
         # The widths depend on the font, which the fields get after the panel.
         self._font_timer = QTimer(self)
         self._font_timer.setSingleShot(True)
@@ -959,7 +973,12 @@ class GatingInputPanel(QDockWidget):
 
     def _on_level_changed(self) -> None:
         levels = self._levels_read()
-        if levels != self._levels and not self._loading:
+        edited = levels != self._levels and not self._loading
+        # While no mold top is chosen, a level that is still that of the file keeps its mold top.
+        from_file = any(
+            now and now == before for now, before in zip(levels, self._file_levels, strict=True)
+        )
+        if edited and (self._mold_top is not None or not from_file):
             self._levels_mold_top = self._mold_top
         self._levels = levels
 
@@ -1136,12 +1155,25 @@ class GatingInputPanel(QDockWidget):
     @property
     def is_modified(self) -> bool:
         """Whether something was entered that is in no file."""
-        return self._state() != self._saved_state
+        return self._state() != self._saved_state or self._mold_top_is_unsaved
+
+    @property
+    def _mold_top_is_unsaved(self) -> bool:
+        """Whether the file names another mold top than the one the levels are right for now."""
+        return (
+            self._file_mold_top is not None
+            and self._levels_mold_top is not None
+            and not same_mold_top(self._file_mold_top, self._levels_mold_top)
+        )
 
     @property
     def _only_left_out_is_unsaved(self) -> bool:
         """Whether all that is in no file is what a file cannot hold: saving does not help."""
-        return self.is_modified and self._state(in_file=True) == self._saved_state
+        return (
+            self.is_modified
+            and self._state(in_file=True) == self._saved_state
+            and not self._mold_top_is_unsaved
+        )
 
     def inputs(self) -> GatingInputs | None:
         """The inputs of the calculation, or ``None`` while a value is missing or wrong.
@@ -1197,7 +1229,7 @@ class GatingInputPanel(QDockWidget):
             self._has_level
             and self._mold_top is not None
             and self._levels_mold_top is not None
-            and self._levels_mold_top != self._mold_top
+            and not same_mold_top(self._levels_mold_top, self._mold_top)
         )
 
     def confirm_levels(self) -> None:
@@ -1290,6 +1322,8 @@ class GatingInputPanel(QDockWidget):
         finally:
             self._loading = False
         self._path = None
+        self._file_mold_top = None
+        self._file_levels = ("", "")
         self._levels_mold_top = self._mold_top
         self._former_levels.clear()
         self._saved_state = self._state()
@@ -1364,6 +1398,7 @@ class GatingInputPanel(QDockWidget):
                 None if rows[0].split.is_blank else tuple(_given(row.split.value) for row in rows)
             ),
             filters=filters,
+            mold_top=self._levels_mold_top,
         )
 
     @staticmethod
@@ -1546,8 +1581,12 @@ class GatingInputPanel(QDockWidget):
             self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
         self._show_content(content)
-        # Levels known from another mold top come back with it: loading them is no answer to
-        # whether they are right for the present one.
+        # Without a mold top in the file, levels known from another one can come back with it:
+        # loading them is no answer to whether they are right for the present one.
+        self._file_mold_top = content.mold_top
+        self._file_levels = self._levels
+        if content.mold_top is not None:
+            self._former_levels[self._levels] = content.mold_top
         self._levels_mold_top = self._former_levels.get(self._levels, self._mold_top)
         self._path = path
         self._saved_state = self._state()
@@ -1585,14 +1624,17 @@ class GatingInputPanel(QDockWidget):
         """
         if not self._can_save():
             return False
+        content = self._content(path)
         try:
-            write_gating_input_file(self._content(path))
+            write_gating_input_file(content)
         except GatingInputFileError as error:
             _log.warning("cannot save gating inputs: %s", error)
             text = self.tr("{name} was not saved.").format(name=path.name)
             self._show_error(self.tr("Cannot save gating inputs"), f"{text}\n\n{error.message}")
             return False
         self._path = path
+        self._file_mold_top = content.mold_top
+        self._file_levels = self._levels
         self._saved_state = self._state(in_file=True)
         self._refresh()
         return True

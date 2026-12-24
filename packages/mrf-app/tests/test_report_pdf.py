@@ -2,9 +2,12 @@
 
 import hashlib
 import html
+import os
 import re
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,10 +15,11 @@ import numpy as np
 import pytest
 import trimesh
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
-from PySide6.QtGui import QColor, QFontDatabase, QImage
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPdfWriter, QTextDocument
 from PySide6.QtPdf import QPdfDocument
+from PySide6.QtWidgets import QApplication
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, report_pdf
 from mrfoundry.app.report_export import report_format
 from mrfoundry.app.report_pdf import html_to_pdf_bytes
 from mrfoundry.project import (
@@ -402,6 +406,115 @@ def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
     assert result.returncode == 0, result.stderr
 
 
+GATING_INPUTS = """
+gate_level_m = 0.0
+metal_level_m = 0.17
+gating_mass_kg = 1.0
+mold_class = "sand"
+
+[density_liquid_kg_per_m3]
+value = 7000.0
+source_keys = ["FakeLiquid2000"]
+
+[density_solid_kg_per_m3]
+value = 8000.0
+source_keys = ["FakeSolid2000"]
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[gravity_m_per_s2]
+value = 10.0
+source_keys = ["FakeGravity2000"]
+
+[pour_time.manual]
+pour_time_s = 4.0
+
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.0]
+"""
+"""Fictitious round numbers, with source keys that name no real source."""
+
+linux_only = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the offscreen platform is chosen only on Linux"
+)
+
+
+def _run_with_display(
+    code: str, *args: str | Path, **variables: str
+) -> subprocess.CompletedProcess[str]:
+    """Run ``code`` in a new process whose only Qt platform variables are ``variables``."""
+    names = ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY")
+    env = {key: value for key, value in os.environ.items() if key not in names}
+    return subprocess.run(
+        [sys.executable, "-c", code, *map(str, args)],
+        env={**env, **variables},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+@linux_only
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"DISPLAY": ":99"},
+        {"WAYLAND_DISPLAY": "wayland-99"},
+        {"DISPLAY": ":99", "QT_QPA_PLATFORM": ""},
+    ],
+    ids=["x11", "wayland", "empty-platform"],
+)
+@pytest.mark.parametrize("command", ["report", "gating"])
+def test_a_display_that_cannot_be_reached_does_not_stop_the_pdf(
+    project: Path, tmp_path: Path, command: str, variables: dict[str, str]
+) -> None:
+    # Qt aborts the process when the platform of the display does not start (exit code 134).
+    source = tmp_path / "block.mrcast"
+    shutil.copyfile(project, source)
+    output = tmp_path / "out.pdf"
+    if command == "report":
+        args: list[str | Path] = ["report", source, "-o", output]
+    else:
+        assert cli.main(["set-mold", str(source), "--top", "+z"]) == cli.EXIT_OK
+        inputs = tmp_path / "inputs.toml"
+        inputs.write_text(GATING_INPUTS, encoding="utf-8")
+        args = ["gating", source, "--inputs", inputs, "--pdf", output]
+    code = "import sys; from mrfoundry.app import cli; sys.exit(cli.main(sys.argv[1:]))"
+    result = _run_with_display(code, *args, **variables)
+    assert result.returncode == cli.EXIT_OK, result.stderr
+    assert output.read_bytes().startswith(b"%PDF")
+
+
+@linux_only
+def test_an_entered_qt_platform_is_used_for_the_pdf() -> None:
+    code = (
+        "from PySide6.QtGui import QGuiApplication\n"
+        "from mrfoundry.app.report_pdf import html_to_pdf_bytes\n"
+        "try:\n"
+        "    html_to_pdf_bytes('<p>x</p>')\n"
+        "except RuntimeError:\n"
+        "    pass  # no fonts on this platform: the app exists, the PDF is refused\n"
+        "print(QGuiApplication.platformName())\n"
+    )
+    result = _run_with_display(code, DISPLAY=":99", QT_QPA_PLATFORM="minimal")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "minimal"
+
+
 def test_missing_fonts_give_a_clean_cli_error_and_no_file(
     project: Path,
     tmp_path: Path,
@@ -489,3 +602,66 @@ def test_pdf_document_title_keeps_markup_and_bidi_controls_of_the_name(tmp_path:
 def test_pdf_document_title_falls_back_without_an_html_title() -> None:
     assert _pdf_title(html_to_pdf_bytes("<p>x</p>")) == "mrFOUNDRY report"
     assert _pdf_title(html_to_pdf_bytes("<p>x</p>", title="Given")) == "Given"
+
+
+CONTEXT_TEXT = "SHA-256 and 40 mm (0.04 m), Warnings (1)"
+"""Inter replaces the hyphen and the parentheses here by glyphs with private-use codes."""
+CONTEXT_ELEMENTS = {
+    "normal": "<p>{}</p>",
+    "bold": "<p><strong>{}</strong></p>",
+    "heading-1": "<h1>{}</h1>",
+    "heading-2": "<h2>{}</h2>",
+    "heading-3": "<h3>{}</h3>",
+    "list": "<ul><li>{}</li></ul>",
+    "code": "<p><code>{}</code></p>",
+    "table-header": "<table><thead><tr><th>{}</th></tr></thead><tr><td>x</td></tr></table>",
+    "table-cell": "<table><tr><td>{}</td></tr></table>",
+    "own-family": "<p style='font-family:Inter'>{}</p>",
+    "own-family-in-table": "<table style='font-family:Inter'><tr><td>{}</td></tr></table>",
+    "own-family-by-css": "<style>p{{font-family:Inter}}</style><p>{}</p>",
+}
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize("element", CONTEXT_ELEMENTS.values(), ids=CONTEXT_ELEMENTS.keys())
+def test_pdf_turns_contextual_alternates_off_in_every_element(
+    element: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Needs no font with contextual alternates: it reads the setting, not the text of the PDF.
+    tag = QFont.Tag("calt")
+    values: list[int | None] = []
+
+    def read_fonts(document: QTextDocument, _writer: QPdfWriter) -> None:
+        block = document.begin()
+        while block.isValid():
+            fragments = block.begin()
+            while not fragments.atEnd():
+                fragment = fragments.fragment()
+                if CONTEXT_TEXT in fragment.text():
+                    font = fragment.charFormat().font()
+                    values.append(font.featureValue(tag) if font.isFeatureSet(tag) else None)
+                fragments += 1
+            block = block.next()
+
+    monkeypatch.setattr(report_pdf, "_paint_pages", read_fonts)
+    html_to_pdf_bytes(element.format(CONTEXT_TEXT))
+    assert values == [0]
+
+
+@pytest.fixture
+def inter_as_default_font(qapp: QApplication) -> Iterator[None]:
+    if "Inter" not in QFontDatabase.families():
+        pytest.skip("the font Inter is not installed")
+    before = qapp.font()
+    qapp.setFont(QFont("Inter"))
+    yield
+    qapp.setFont(before)
+
+
+@pytest.mark.usefixtures("inter_as_default_font")
+@pytest.mark.parametrize("element", CONTEXT_ELEMENTS.values(), ids=CONTEXT_ELEMENTS.keys())
+def test_pdf_text_is_complete_with_inter_as_the_default_font(element: str) -> None:
+    document, buffer = _open_pdf_bytes(html_to_pdf_bytes(element.format(CONTEXT_TEXT)))
+    text = " ".join(document.getAllText(0).text().split())
+    buffer.close()
+    assert CONTEXT_TEXT in text, ascii(text)

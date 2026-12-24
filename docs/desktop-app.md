@@ -43,10 +43,12 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Six panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
-  model** and **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has
-  something to show; the Parting plane and Workflow steps panels appear with a project open, and
-  the Feeding zones panel after Analysis > Find hot spots.
+- Eight panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model**, **Distance field**, **Gating inputs** and **Gating calculation** (right), and **Feeding
+  zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
+  steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
+  and the two gating panels with the commands described in
+  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -296,7 +298,8 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   covers this case.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
-  result. Reopen the project, then analyze again.
+  result. If the file was replaced during the calculation, the result is lost and the file is left
+  as it is. Reopen the project, then analyze again.
 
 ### Computation settings
 
@@ -432,15 +435,16 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
-"Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
-shown. Choosing a panel shows it, or closes it if it is shown.
+"Casting model", "Distance field", "Feeding zones", "Gating inputs" and "Gating calculation", each
+with a check mark while the panel is shown. Choosing a panel shows it, or closes it if it is shown.
 
-The panels still appear and hide by themselves as described below. An entry is disabled while
-its panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps
-entries without an open project, Casting model before a model is opened, Distance field
-without a shown analysis, and Feeding zones until Analysis > Find hot spots has run for the
-shown analysis. A shown panel can always be closed from the menu. The same entries are in the
-menu that opens with a right click on a panel title bar or on the tool bar.
+The panels still appear and hide by themselves as described below. An entry is disabled while its
+panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
+without an open project, Casting model and Gating inputs before a model is opened, Distance field
+without a shown analysis, Feeding zones until Analysis > Find hot spots has run for the shown
+analysis, and Gating calculation without a result. A shown panel can always be closed from the
+menu. The same entries are in the menu that opens with a right click on a panel title bar or on
+the tool bar.
 
 Below the panel entries and a separator are three entries that change how the model is drawn. Each
 has a check mark while it is on, and stays on or off when another model is opened:
@@ -572,7 +576,8 @@ Computed in S s."), the check box "Show markers in the 3D view" (a semi-transpar
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones and the warnings of the step.
+warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
+the Distance field panel, then those of the step, the same text once.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
 
@@ -592,6 +597,32 @@ Two buttons work on the zones shown; both are disabled without zones and while t
 
 Their results are not stored either; a new analysis or new zones drop them. Details:
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
+
+### Gating inputs and Gating calculation
+
+These two panels calculate a gating system from values you enter; the app has no default for any
+physical value. They open as tabs beside the Casting model panel. When that leaves too little room
+for the 3D view, the Workflow steps panel is closed; the View menu shows it again.
+
+- **Analysis > Gating inputs** opens the panel "Gating inputs" for the inputs, among them the
+  ingates, which can also be placed in the 3D view. It needs an opened model.
+- **Analysis > Calculate gating system**, or "Calculate" in that panel, runs the calculation in the
+  background and shows its result in the panel "Gating calculation": the values (among them the pour
+  time, the choke area and the yield), the ingates with their velocities, and the warnings. It needs
+  a project with a mold top and complete inputs. Until then it is disabled, and the "Gating inputs"
+  panel says what to do.
+
+Two limits apply:
+
+- **The calculation is not validated against measured pours.** It is a quasi-steady hydraulic
+  calculation, not a filling simulation.
+- **Nothing is stored in the project,** neither the inputs nor the result. The inputs can be saved
+  to a file of their own, which [`mrf gating`](cli.md#mrf-gating) reads too. The app asks about
+  unsaved inputs before another model or project replaces them, and before the window closes. The
+  result is removed when something it depends on changes.
+
+The inputs, the levels, the ingates in the 3D view and a worked example are described in
+[user/gating.md](user/gating.md).
 
 ## Warnings
 
@@ -753,22 +784,23 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report and STEP export) ask before they replace an
-existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
-`.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
-file": "\<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
-was not changed gets no second question. Declining writes nothing.
+The save dialogs (new project, Save as, report, STEP export and gating inputs) ask before they
+replace an existing file. The system dialog asks about the name you typed. When the app adds a
+suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
+it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
+(preselected answer: No). A name that was not changed gets no second question. Declining writes
+nothing.
 
 ## Closing while the app works
 
-Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots,
-Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
-runs, the progress bar is shown and the actions that would conflict (New project, Open project,
-Open recent, Open model, Analyze, Find hot spots, Computation settings, Save, Save as,
-Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
-Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence (h/2)"
-and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on the
-window are refused. A job cannot be interrupted.
+Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
+convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
+While one runs, the progress bar is shown and the actions that would conflict (New project, Open
+project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Computation
+settings, Save, Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation
+menu, Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence
+(h/2)" and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on
+the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
@@ -777,4 +809,5 @@ every job, a save included: close the window again after it has finished.
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
 fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
-window open.
+window open. Unsaved inputs of the Gating inputs panel, which are saved to a file of their own, are
+asked about in the same way, after the project if both have unsaved changes.

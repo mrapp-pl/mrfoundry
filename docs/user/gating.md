@@ -7,7 +7,8 @@ ingates in the 3D view, the panel with the result, and the file that holds the i
 Read this first:
 
 - **The model is not validated against measured pours.** It is a quasi-steady hydraulic
-  calculation, not a filling simulation.
+  calculation, not a filling simulation. [Limits of the model](#limits-of-the-model) lists what it
+  leaves out.
 - **The program has no default for any physical value.** Densities, the loss coefficient, the
   gravitational acceleration, the gating ratio, the velocity limit and the filter data are yours to
   enter, each with the key of its source. The program suggests none of them and does not judge
@@ -82,8 +83,11 @@ With another mold top the same numbers mean other heights in the casting. If a l
 you change the mold top, "Calculate" therefore waits until you edit a level, or press "The levels are
 right" to confirm both. The program never changes a level by itself.
 
-The input file does not say for which mold top its levels were entered. Compare them with the line
-above the fields after you load a file, and before you use the file with `mrf gating`.
+The input file names the mold top that its levels were entered for, if one was chosen when you saved
+it. "Calculate" waits in the same way after you load a file that was saved for another mold top, and
+`mrf gating` stops with an error that names both. A file that names no mold top is used without a
+question: compare its levels with the line above the fields after you load it, and before you use it
+with `mrf gating`.
 
 ### Ingates in the 3D view
 
@@ -132,6 +136,36 @@ dialog "Gating calculation failed" still opens. It gives the reason, and there i
 happens, for example, when the gating ratio does not agree with the system type, when the fractions
 of the flow do not add up to 1, or when the metal level does not reach the casting.
 
+### Limits of the model
+
+The panels do not show this list. Keep it in mind when you use a result:
+
+- The loss coefficient μ and the metal level in the pouring basin are constant during the pour.
+- Freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and the time
+  to fill the gating system are left out.
+- The flow and the ingate velocities are means over the pour. The flow is larger when the metal enters
+  the casting, by the "Peak-to-mean flow ratio", and the velocities are not raised by it.
+- The risers fill together with the casting, but only their volume is known, not their shape. Their
+  mass is in the poured mass; the volume profile, and so the effective head, covers the casting alone.
+  Whether the metal level reaches the riser tops is not checked.
+- With a metal level below the top of the casting the effective head is that of the part that fills,
+  but the poured mass is still that of the whole casting. The choke, the flow and the velocities are
+  then larger than those that fill that part in the pour time.
+- The effective head and the choke use the reference gate level alone, also when the ingates lie at
+  another level or at several levels. The flow is split over all ingates, also over one that lies
+  above the metal level. A warning says so in both cases.
+- The layout checks that need more than these inputs (velocity reducer, filter in free fall,
+  one-sided runner) and the sprue taper (G5) are not made.
+
+There is also a warning when you enter risers, when the metal level is below the top of the casting,
+and when the mold is a "permanent mold": "The choke formula is stated for gravity pouring into sand
+molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
+not checked, and no warning reminds you of the other limits.
+
+To keep the list with a result, write the calculation to a file with `mrf gating` (see
+[The same example with `mrf gating`](#the-same-example-with-mrf-gating)): the option `--html` writes
+an HTML page and `--pdf` a draft PDF, both with the inputs, the result, the warnings and this list.
+
 ### What removes a result
 
 A result never stands next to inputs that it does not belong to. It is removed as soon as one of
@@ -157,8 +191,8 @@ shows the name of the file and whether there are unsaved changes.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
   saved.
-- The mold top, the parting plane and the casting model are in the project, not in this file. Check
-  that the levels fit the mold top of the project you use the file with.
+- The parting plane and the casting model are in the project, not in this file. The calculation uses
+  the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
 - You can also write the file by hand. Saving from the panel does not keep comments.
 
 ## Worked example
@@ -245,6 +279,7 @@ a comment line:
 
 ```toml
 metal_level_m = 0.17
+mold_top = [0.0, 0.0, 1.0]
 gating_mass_kg = 1.0
 mold_class = "sand"
 density_liquid_kg_per_m3 = { value = 7000.0, source_keys = ["FakeLiquid2000"] }
@@ -297,3 +332,7 @@ warnings: 0
 The lines `...` stand for lines left out here: the command prints the inputs and all values of the
 result. Its count of warnings also includes those of reading the casting model. It is described in
 [cli.md](../cli.md#mrf-gating).
+
+To write the calculation with the [limits of the model](#limits-of-the-model) as an HTML page and as a
+PDF too, run `mrf gating block.mrcast --inputs gating.toml --html gating.html --pdf gating.pdf`.
+Add `--force` to overwrite files that exist.
