@@ -452,6 +452,17 @@ def test_a_judged_answer_is_not_reviewed_again(contexts: Contexts) -> None:
     assert judged("right", scenario="no-such-scenario") == evaluation.runs
 
 
+def test_a_judgment_does_not_hide_another_problem(contexts: Contexts) -> None:
+    only, evaluation = evaluated(contexts, "Is the density missing?")
+    (entry,) = load_judgments(dump_judgments(only, evaluation))
+    (score_of_it,) = evaluation.scores
+    problems = {Criterion.TOOLS: ("model_summary was not needed",)}
+    run = dataclasses.replace(score_of_it.runs[0], problems=problems, to_review=())
+    wrong = Evaluation((dataclasses.replace(score_of_it, runs=(run,)),))
+    right = entry.model_copy(update={"verdict": "right"})
+    assert apply_judgments(only, wrong, [right]) == wrong
+
+
 def test_a_judgment_is_not_used_for_other_sources_or_texts(contexts: Contexts) -> None:
     value = "[[{}:/casting/modulus_m]]"
     tool = ("modulus_and_hot_spots",)

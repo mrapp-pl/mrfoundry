@@ -18,8 +18,8 @@ a person still has to read: the question, the answer and the parts to judge. Cha
 
 With ``--page`` the tool writes a page for a casting engineer who checks the set itself: every
 question with all the answers that count as right, as the assistant would show them, and the
-expected values with their calculation. The kinds where the right answer is a matter of judgment
-come first.
+expected values with their calculation, and what the project has. The kinds where the right answer
+is a matter of judgment come first. The file must not exist yet, so that no notes in it are lost.
 
 The tool prints Markdown: the share of right and wrong runs and of runs to review by kind of
 scenario, the share by criterion, and what is wrong in each wrong run. Exit code 0 when every run
@@ -32,16 +32,20 @@ import argparse
 import sys
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
+from itertools import takewhile
 from pathlib import Path
 from string import ascii_uppercase
 from typing import Final
 
+from mrfoundry.assistant.display_value import write_value
 from mrfoundry.assistant.evaluation import (
     Criterion,
     Evaluation,
+    ExpectedValue,
     ProviderFactory,
     Run,
     ScenarioSet,
+    Setup,
     apply_judgments,
     build_context,
     dump_judgments,
@@ -53,8 +57,10 @@ from mrfoundry.assistant.evaluation import (
     run_provider,
     run_scenario,
 )
+from mrfoundry.assistant.logged_phrase import without_unit
 from mrfoundry.assistant.tool_loop import InvalidTurnError
 from mrfoundry.assistant.tools import ToolContext
+from mrfoundry.assistant.wording_en import ENGLISH
 
 SCENARIOS = Path(__file__).parents[1] / "packages" / "mrf-assistant" / "tests" / "scenarios"
 INSTRUCTIONS = (
@@ -74,14 +80,26 @@ _PAGE_ORDER: Final = {
 """The kinds of scenarios, those where the right answer is a matter of judgment first."""
 
 
-def page(scenario_set: ScenarioSet, contexts: Mapping[str, ToolContext]) -> str:
-    """Return the questions with the answers that count as right, for a casting engineer."""
+def page(
+    scenario_set: ScenarioSet, contexts: Mapping[str, ToolContext], comments: Mapping[str, str]
+) -> str:
+    """Return the questions with the answers that count as right, for a casting engineer.
+
+    ``comments`` has the hand calculation of each file, which stands at its top.
+    """
     lines = [
         "# Right answers of the assistant, to be checked by a casting engineer",
         "",
         "For each question: would you accept every one of these answers? Note the letter of each "
-        "answer that is wrong, misleading or bad advice. All projects are fictitious. The "
-        "assistant adds warnings itself; they are shown once per question.",
+        "answer that is wrong, misleading or bad advice.",
+        "",
+        "- All projects are fictitious, and so are all material values, coefficients, limits and "
+        "validity ranges in them. They have no source: do not use them for a casting.",
+        "- An expected value was calculated by hand from the geometry. The program works with "
+        "voxels and flat faces, so its value may differ by the percentage given. "
+        "The intermediate values are derived at the end of this page.",
+        "- The program writes the values and the warnings, not the language model. The warnings "
+        "are shown once per question, and the note under every answer is left out here.",
     ]
     for kind, title in _PAGE_ORDER.items():
         lines += ["", f"## {title}"]
@@ -90,10 +108,8 @@ def page(scenario_set: ScenarioSet, contexts: Mapping[str, ToolContext]) -> str:
                 if scenario.kind != kind:
                     continue
                 lines += ["", f"### {scenario.question}", "", f"`{scenario.id}` in `{name}`", ""]
-                lines += [
-                    f"- Expected: {value.value:g} {value.unit}, from {value.calculation}"
-                    for value in scenario.values
-                ]
+                lines.append(f"- Project: {_project(file.setup)}")
+                lines += map(_expected, scenario.values)
                 texts: dict[str, None] = {}
                 warnings: dict[str, None] = {}
                 for run in (Run(), *scenario.right_runs):
@@ -113,7 +129,65 @@ def page(scenario_set: ScenarioSet, contexts: Mapping[str, ToolContext]) -> str:
                     lines += ["", f"**{letter}**", "", *(f"> {x}" for x in text.splitlines())]
                 if warnings:
                     lines += ["", *(f"- {warning}" for warning in warnings)]
+    lines += ["", "## Hand calculations of the projects"]
+    for name, text in comments.items():
+        lines += ["", f"### `{name}`", "", "```text", text, "```"]
     return "\n".join(lines) + "\n"
+
+
+_SHOWN_TOLERANCE_PERCENT: Final = 0.1
+
+_INPUT_UNITS: Final = ("kg/m3", "m/s2", "m/s", "kg", "s", "m")
+"""Units of the inputs in a scenario file, each before one that its suffix ends with."""
+
+
+def _field(key: str, value: object) -> str:
+    """Return an input with its name and the unit from its suffix, ``edge 100 mm``."""
+    names = ((unit, without_unit(key, unit)) for unit in _INPUT_UNITS)
+    unit, name = next(((unit, name) for unit, name in names if name != key), ("1", key))
+
+    def written(one: object) -> str:
+        if isinstance(one, tuple):
+            return f"({', '.join(map(written, one))})"
+        assert isinstance(one, float)
+        return write_value(one, unit, name, ENGLISH)
+
+    return f"{name.replace('_', ' ')} {written(value)}"
+
+
+def _project(setup: Setup) -> str:
+    """Return what a project has and what is missing in it."""
+    solid = setup.solid
+    sizes = [_field(name, value) for name, value in solid.dimensions.items()]
+    corners = [_field("corners_m", box) for box in solid.boxes_m]
+    found = [
+        ", ".join([solid.shape.replace("_", " "), *sizes, *corners]),
+        f"alloy name: {setup.alloy_id}" if setup.alloy_id else "no alloy set",
+        "mold top set" if setup.has_mold_top else "mold top not set",
+    ]
+    spacings = [_field("voxels_m", spacing_m) for spacing_m in setup.analysis_spacings_m]
+    found.append(f"analyses: {', '.join(spacings)}" if spacings else "no analysis")
+    if setup.fictitious_gating is None:
+        found.append("no density and no gating inputs entered")
+    else:
+        inputs = setup.fictitious_gating.model_dump().items()
+        found.append(f"gating inputs: {', '.join(_field(*entered) for entered in inputs)}")
+    return "; ".join(found)
+
+
+def _expected(value: ExpectedValue) -> str:
+    name = without_unit(value.any_of[0], value.unit)
+    percent = 100.0 * value.relative_tolerance
+    # A smaller one allows for the rounding of the hand calculation only.
+    tolerance = f" \u00b1 {percent:g} %" if percent >= _SHOWN_TOLERANCE_PERCENT else ""
+    written = write_value(value.value, value.unit, name, ENGLISH)
+    return f"- Expected: {written}{tolerance}, in SI units: {value.calculation}"
+
+
+def _comment(path: Path) -> str:
+    """Return the comment at the top of a scenario file."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return "\n".join(x.removeprefix("#").strip() for x in takewhile(lambda x: x[:1] == "#", lines))
 
 
 def _letters() -> Iterator[str]:
@@ -208,6 +282,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Some editors put a byte order mark at the start.
             text = args.judgments.read_text(encoding="utf-8-sig")
         judgments = load_judgments(text)
+        if args.page is not None and args.page.exists():
+            raise ValueError(f"{args.page} exists; name a new file, or notes in it could be lost")
         for target in (args.judgments, args.page):
             if target is not None and (target.is_dir() or not target.parent.is_dir()):
                 raise ValueError(f"cannot write {target}")
@@ -221,7 +297,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             project.mkdir()
             contexts[name] = build_context(file.setup, project)
         if args.page is not None:
-            args.page.write_text(page(scenarios, contexts), encoding="utf-8")
+            comments = {name: _comment(args.scenarios / f"{name}.toml") for name in scenarios.files}
+            args.page.write_text(page(scenarios, contexts, comments), encoding="utf-8")
         try:
             evaluation = evaluate(
                 scenarios, contexts, provider_for, runs=runs, instructions=INSTRUCTIONS

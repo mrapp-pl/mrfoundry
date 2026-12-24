@@ -192,9 +192,33 @@ def test_the_page_has_every_question_with_its_answers_and_values(
     for scenario in scenarios:
         assert text.count(f"### {scenario.question}\n") == 1
         assert all(value.calculation in text for value in scenario.values)
+    assert "- Project: sphere, radius 40 mm; no alloy set; mold top set; analyses: " in text
+    assert "no density and no gating inputs entered" in text
+    assert "- Expected: 13.333 mm \u00b1 2 %, in SI units: r / 3 = 0.04 / 3" in text
+    assert "Sphere r = 0.04: V = 4/3 pi r^3" in text
     assert text.count("**A**") == len(scenarios)
     assert "[[" not in text
     assert ENGLISH.note not in text
+
+
+def test_the_page_names_the_inputs_of_every_project() -> None:
+    files = tool.load_scenarios(tool.SCENARIOS).files
+    projects = {name: tool._project(file.setup) for name, file in files.items()}
+    assert "corners ((0 mm, 0 mm, 0 mm), (100 mm, 100 mm, 40 mm))" in projects["box_with_riser"]
+    assert "mold top not set; no analysis" in projects["no_mold_top"]
+    assert "loss coefficient 0.5, loss coefficient range (0.4, 0.9)" in projects["gating"]
+    assert "density 8000 kg/m\u00b3" in projects["gating"]
+
+
+@pytest.mark.parametrize("option", ["--judgments", "--recording"])
+def test_the_page_never_replaces_a_file(
+    option: str, sphere: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "notes"
+    file.write_text("# My notes\n", encoding="utf-8")
+    assert tool.main(["--scenarios", str(sphere), option, str(file), "--page", str(file)]) == 2
+    assert "error: " in capsys.readouterr().err
+    assert file.read_text(encoding="utf-8") == "# My notes\n"
 
 
 def test_the_page_knows_every_kind_of_scenario() -> None:
