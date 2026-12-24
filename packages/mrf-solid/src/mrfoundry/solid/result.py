@@ -49,8 +49,9 @@ class ThermocoupleRecord:
         position_m: its position.
         cell: the cell it lies in; on a face, the last of the cells whose material it shows.
         material: the material of that cell.
-        interpolated: ``False`` where the value is that of the cell, because another material
-            is near (:mod:`mrfoundry.solid.probes`).
+        interpolated: ``False`` where the value is that of the cell, or on a face the mean of the
+            cells of that material there, because another material is near
+            (:mod:`mrfoundry.solid.probes`).
         time_s: times, strictly increasing.
         temperature_k: temperatures at those times.
     """

@@ -94,9 +94,10 @@ def locate_probe(thermocouple: Thermocouple, domain: MaterialDomain) -> Probe:
     for axis, position in enumerate(thermocouple.position_m):
         count = domain.shape[axis]
         in_cells = (position - domain.origin_m[axis]) / domain.spacing_m[axis]
-        nearest = round(2.0 * in_cells) / 2.0  # a cell face or a cell center
-        if abs(in_cells - nearest) <= band[axis]:
-            in_cells = nearest
+        if -1.0 <= in_cells <= count + 1.0:
+            nearest = round(2.0 * in_cells) / 2.0  # a cell face or a cell center
+            if abs(in_cells - nearest) <= band[axis]:
+                in_cells = nearest
         if not 0.0 <= in_cells <= count:
             raise ValueError(
                 f"thermocouple {thermocouple.name!r} at {thermocouple.position_m} m is outside "

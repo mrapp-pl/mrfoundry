@@ -81,9 +81,31 @@ def test_a_point_on_a_side_of_the_box_lies_in_the_last_cell() -> None:
             assert probe.interpolated
             assert probe.temperature_k(values(grid)) == pytest.approx(311.0 + 100.0 * cell)
     # The band of rounding is 32 float32 ulps of the largest coordinate, here about 1e-5 cells.
-    for outside in (-1e-3, 3.001):
+    for outside in (-1e-3, 3.001, 1e300, -1e308):
         with pytest.raises(ValueError, match="is outside the domain"):
             at(grid, outside)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_the_band_of_rounding_is_that_of_the_axis(axis: int) -> None:
+    # The largest coordinate is 1 m, so the band is about 4e-6 m: 0.004 of a cell of 1 mm, but
+    # only 0.0004 of one of 10 mm. A point 2e-5 m from the face lies on it along no axis.
+    ids = np.full((2, 2, 2), SAND)
+    np.moveaxis(ids, axis, 0)[0] = METAL
+    spacing_m = [0.01, 0.01, 0.01]
+    spacing_m[axis] = 0.001
+    grid = MaterialDomain(np.asarray(ids, dtype=np.uint8), (1.0,) * 3, tuple(spacing_m), TABLE)
+    for off_m, on_face in ((2e-6, True), (-2e-6, True), (2e-5, False), (-2e-5, False)):
+        point = [1.0 + 0.4 * h for h in spacing_m]
+        point[axis] = 1.001 + off_m
+        probe = locate_probe(Thermocouple("a", (point[0], point[1], point[2])), grid)
+        assert bool(probe.other_materials) == on_face
+        point = [1.0 + 0.4 * h for h in spacing_m]
+        wide = (axis + 1) % 3
+        point[axis] = 1.0005
+        point[wide] = 1.02 + 2e-5  # beyond the box by more than the band
+        with pytest.raises(ValueError, match="is outside the domain"):
+            locate_probe(Thermocouple("a", (point[0], point[1], point[2])), grid)
 
 
 @pytest.mark.parametrize("ids", [(METAL, SAND), (SAND, METAL)])
