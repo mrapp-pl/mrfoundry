@@ -61,7 +61,7 @@ Add new terms here in the same PR that first uses them.
 | krzepnięcie | solidification | `solidification` | |
 | czas krzepnięcia | solidification time | `solidification_time_s` | Time from the filled mold until a cell is fully solid, for each metal cell (`mrfoundry.solid`). |
 | TODO(term) | liquidus time | `liquidus_time_s` | Time at which a metal cell begins to freeze. |
-| TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
+| TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. For an alloy that freezes at one temperature it depends on the voxel size and is not how long the cell stays at that temperature. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
 | TODO(term) | safety factor (of the time step) | `safety_factor` | Time step over the step limit, at most 1. |
@@ -107,7 +107,7 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | uncertainty (of the neck radius) | `neck_radius_uncertainty_m`, `neck_radius_uncertainty_above_m` | How much smaller, and how much larger, than `neck_radius_m` the true radius of a neck can be at most because of the voxel grid. Two limits, not an estimate of the error; `None` when the distances were not measured to the surface. |
 | strefa z nadlewem | riser zone | `riser_zone` | The feeding zone a riser is assumed to sit in (at its hot spot); the zone a `FeedingRoute` ends at. Column "Riser zone" in the routes table. |
 | niedobór | deficit | `deficit_m`, `max_deficit_m` | Of a neck on a feeding route: `max(0, r_far_peak - r_neck)`, how much thinner the neck is than the thickest hot spot it has to feed, i.e. the padding it would need. A value, not a pass/fail check. The voxel grid can make it too small, by at most `deficit_error_m` (`None` when the distances were not measured to the surface). |
-| odwrócenie | inversion | `inversion`, `inversion_m` | On a feeding route: a zone farther from the riser has a larger hot spot than a zone nearer to it. `inversion_m` is that excess of radius. |
+| odwrócenie | inversion | `inversion`, `inversion_m` | On a feeding route: a zone farther from the riser has a larger hot spot than a zone nearer to it. `inversion_m` is that excess of radius. An excess that the voxel grid cannot tell from 0 is an undecided inversion (`undecided_inversion`, `undecided_inversion_m`). |
 | kryterium Heuversa | Heuvers criterion | — | The inscribed spheres must grow toward the riser (Heuvers' circle method). |
 | izolowany gorący węzeł | isolated hot spot | — | A hot spot that cannot be fed by the Heuvers criterion: it needs its own riser, padding or a chill. |
 | droga zasilania | feeding route | `FeedingRoute` | The feeding zones and necks from a zone to a riser zone. ADR 0011 (proposed) says "feeding path"; not yet settled. |
@@ -120,6 +120,8 @@ Add new terms here in the same PR that first uses them.
 | smukłość nadlewu | height-to-diameter ratio | `height_to_diameter` | H/D of a cylindrical riser. |
 | sprawność nadlewu | riser feed efficiency | `feed_efficiency` | Largest fraction of the riser volume the pipe may take up. |
 | skurcz objętościowy | volumetric shrinkage | `shrinkage` | Fraction of the volume lost on solidification; input to the feed volume check. |
+| TODO(term) | hot spot check | `check_hot_spots`, `HotSpotCheckResult` | Comparison of the hot spots of the geometry with the last-to-freeze regions of a solidification run of the same casting (`mrfoundry.workflow.hot_spot_check`), with the verdict "agrees", "disagrees" or "undecided". Neither side is the truth, and agreement is not a verdict on soundness. |
+| TODO(term) | extended hot spot | `HotSpotPair.extended`, `Circumstance.EXTENDED` | A hot spot that is a middle plane or an axis, as in a plate or a bar, on which the geometry prefers no place. |
 
 ## Grid convergence of hot spots
 
@@ -136,6 +138,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
 | TODO(term) | widest way | `NeckComparison.coarse_way_m`, `NeckComparison.fine_way_m` | Between two feeding zones: the way through any zones whose narrowest neck is the widest; its radius is that of this neck, 0 when no way joins the zones. A feeding route is the widest way to a riser zone. |
 | TODO(term) | radius limit | `NeckComparison.limit_m` | The largest change of the widest way between two zones from h to h/2 with which both grids allow the same true radius. A change within it does not show that a radius is accurate. |
+| TODO(term) | deficit limit | `RouteComparison.limit_m` | The largest change of the largest deficit of a zone from h to h/2 that is no difference. On the same route: the change with which both grids allow the same true deficit. On another route: how much more than the smaller deficit its own grid allows at most. |
 
 ## Gating
 

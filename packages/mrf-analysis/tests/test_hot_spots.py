@@ -682,6 +682,45 @@ def test_no_warning_below_half_the_threshold() -> None:
     assert find_hot_spots(field, min_prominence_m=0.0049).has_warnings
 
 
+@pytest.mark.parametrize("exact", [True, False], ids=["surface", "voxel_centers"])
+@pytest.mark.parametrize("spacing_m", [0.005, 0.0025, 0.00125])
+def test_a_prominence_equal_to_a_limit_does_not_exceed_it(spacing_m: float, exact: bool) -> None:
+    # Issue #2193: cubes of 60 and 50 mm and a bar of 40 mm, all faces on voxel faces, so the
+    # prominence of the second cube is 25 - 20 = 5 mm on every grid, give or take its rounding.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.01, 0.01), (0.12, 0.05, 0.05)),
+        ((0.12, 0.005, 0.005), (0.17, 0.055, 0.055)),
+    )
+    generated = generate_voxel_grid(mesh, spacing_m)
+    field = distance_field_m(generated if exact else generated.grid)
+    at_the_threshold = find_hot_spots(field, min_prominence_m=0.005)
+    assert len(at_the_threshold.hot_spots) == 1
+    quantities = [w.quantity for w in at_the_threshold.hot_spots[0].warnings]
+    assert quantities == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    at_its_half = find_hot_spots(field, min_prominence_m=0.01)
+    assert len(at_its_half.hot_spots) == 1
+    assert at_its_half.hot_spots[0].warnings == ()
+    assert len(find_hot_spots(field, min_prominence_m=0.0049).hot_spots) == 2
+
+
+@pytest.mark.parametrize("shape", ["frame", "block"])
+def test_the_position_does_not_change_when_the_grid_moves(shape: str) -> None:
+    # Issue #2195: several voxels are equally near to the centroid; the lowest index counts.
+    if shape == "frame":
+        mask = np.ones((26, 26, 7), dtype=bool)
+        mask[7:19, 7:19] = False
+    else:
+        mask = np.ones((8, 10, 12), dtype=bool)
+    rng = np.random.default_rng(2195)
+    positions = set()
+    for origin in [np.zeros(3), *rng.uniform(-0.5, 0.5, (30, 3))]:
+        grid = VoxelGrid(mask=mask, origin_m=tuple(origin.tolist()), spacing_m=(H, H, H))
+        spot = find_hot_spots(distance_field_m(grid)).hot_spots[0]
+        positions.add(spot.index)
+    assert positions == {(4, 4, 3) if shape == "frame" else (3, 4, 5)}
+
+
 def test_peak_memory_per_inside_voxel() -> None:
     # Regression test for the memory of the method (module docstring "Memory and time"):
     # well below the 180 bytes per inside voxel of the first version.

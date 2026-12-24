@@ -1098,8 +1098,9 @@ def attribute_label_arrays(
             on_boundary, tested = boundary.test(points, block.face, block.batch, group, tested)
             points = points[on_boundary]
         cells = _SampleCells.of(points, origin, spacing, shape)
-        for labels, area in zip(label_arrays, sums, strict=True):
-            owner = _owners(labels, points, cells, origin, spacing, shape)
+        ranges = _label_ranges_around(label_arrays, cells.cells, shape)
+        for labels, around, area in zip(label_arrays, ranges, sums, strict=True):
+            owner = _owners(labels, around, points, cells, origin, spacing, shape)
             if on_boundary is not None:
                 own = owner
                 owner = np.full(len(on_boundary), _INTERNAL, dtype=np.int64)
@@ -1209,20 +1210,22 @@ class _SampleCells:
 
 def _owners(
     labels: NDArray[np.integer[Any]],
+    around: tuple[NDArray[np.int64], NDArray[np.int64]],
     points: NDArray[np.float64],
     found: _SampleCells,
     origin: NDArray[np.float64],
     spacing: NDArray[np.float64],
     shape: NDArray[np.int64],
 ) -> NDArray[np.int64]:
-    """Region of each sample point, 0 for none (module docstring)."""
+    """Region of each sample point, 0 for none (module docstring). ``around`` is the range of
+    the labels around the cells of ``found`` (:func:`_label_ranges_around`)."""
     owner = np.zeros(len(points), dtype=np.int64)
     near, voxel, cell_of_point = found.near, found.voxel, found.cell_of_point
     if not len(near):
         return owner
     # The labels around each voxel that holds a sample point: one label decides all its
     # points at once; only voxels next to a region border need the distances.
-    highest, lowest = _label_range_around(labels, found.cells, shape)
+    highest, lowest = around
     near_owner = np.where(highest == 0, 0, lowest)[cell_of_point]
     border = np.flatnonzero(((highest != lowest) & (highest != 0))[cell_of_point])
     if len(border):
@@ -1244,21 +1247,36 @@ def _label_at(
     return result
 
 
-def _label_range_around(
-    labels: NDArray[np.integer[Any]], cells: NDArray[np.int64], shape: NDArray[np.int64]
-) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Highest label, and lowest nonzero label, among the 27 voxels around each cell.
+def _label_ranges_around(
+    label_arrays: Sequence[NDArray[np.integer[Any]]],
+    cells: NDArray[np.int64],
+    shape: NDArray[np.int64],
+) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """Highest label, and lowest nonzero label, among the 27 voxels around each cell, for each
+    of ``label_arrays``.
 
     The highest is 0 when no voxel around the cell is labeled. The 27 neighbors are visited
     one after the other, so the memory is a few arrays of the cells (see "Memory").
     """
-    highest = np.zeros(len(cells), dtype=np.int64)
-    lowest = np.full(len(cells), np.iinfo(np.int64).max, dtype=np.int64)
+    ranges = [
+        (
+            np.zeros(len(cells), dtype=np.int64),
+            np.full(len(cells), np.iinfo(np.int64).max, dtype=np.int64),
+        )
+        for _ in label_arrays
+    ]
+    grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
     for offset in _NEIGHBOR_OFFSETS:
-        label = _label_at(labels, cells + offset, shape)
-        np.maximum(highest, label, out=highest)
-        np.minimum(lowest, np.where(label != 0, label, lowest), out=lowest)
-    return highest, lowest
+        neighbor = cells + offset
+        beyond = np.flatnonzero(np.any((neighbor < 0) | (neighbor >= shape), axis=1))
+        neighbor[beyond] = 0
+        linear = np.ravel_multi_index((neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]), grid_shape)
+        for labels, (highest, lowest) in zip(label_arrays, ranges, strict=True):
+            label = labels.ravel()[linear].astype(np.int64)
+            label[beyond] = 0
+            np.maximum(highest, label, out=highest)
+            np.minimum(lowest, label, out=lowest, where=label != 0)
+    return ranges
 
 
 def _nearest_label(

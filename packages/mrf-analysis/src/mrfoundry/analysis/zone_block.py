@@ -146,13 +146,9 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
         )
         peak = tuple(i - along.start for i, along in zip(spot.peak_index, box, strict=True))
         core = parts == parts[peak]
-        near = _widened(
-            ndimage.find_objects(core.view(np.uint8))[0], radius + reach_m, spacing, core.shape
-        )
+        near = _widened(_bounds(core), radius + reach_m, spacing, core.shape)
         core = core[near]
-        place = tuple(
-            slice(b.start + n.start, b.start + n.stop) for b, n in zip(box, near, strict=True)
-        )
+        place = _inside(box, near)
         cores.append((spot, level, place, core))
         covered[place] |= _within(core, level + reach_m, grid.spacing_m) & (
             analysis.zones[place] == spot.zone
@@ -176,22 +172,40 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
         if not rest.any():
             continue
         radius = spot.inscribed_radius_m
-        around = _widened(
-            ndimage.find_objects(rest.view(np.uint8))[0], radius + reach_m, spacing, rest.shape
-        )
-        core, rest = core[around], rest[around]
-        values = field.values_m[place][around]
+        values = field.values_m[place]
         for sphere_m in np.linspace(level, radius, SPHERE_LEVELS)[1:]:
+            reach = sphere_m + reach_m
             centers = core & (values >= sphere_m)
-            if centers.any():  # not at the last radius, when it is rounded above the peak
-                covered[place][around] |= rest & _within(
-                    centers, sphere_m + reach_m, grid.spacing_m
-                )
+            if not centers.any():  # the last radius, when it is rounded above the peak
+                continue
+            # Only the voxels that a sphere can reach, and only the centers that reach them.
+            near = _widened(_bounds(centers), reach, spacing, core.shape)
+            if not rest[near].any():
+                continue
+            near = _inside(near, _bounds(rest[near]))
+            wide = _widened(near, reach, spacing, core.shape)
+            covered[place][wide] |= rest[wide] & _within(centers[wide], reach, grid.spacing_m)
 
     out = _not_climbing(field, cells, codes, covered)
     blocks = np.where(grid.mask, analysis.zones, 0).astype(np.int32)
     blocks.ravel()[cells[out]] = 0
     return blocks
+
+
+def _bounds(cells: NDArray[np.bool_]) -> _Box:
+    """The smallest box around the true cells."""
+    box: list[slice] = []
+    for axis in range(cells.ndim):
+        held = np.flatnonzero(cells.any(axis=tuple(i for i in range(cells.ndim) if i != axis)))
+        box.append(slice(int(held[0]), int(held[-1]) + 1))
+    return tuple(box)
+
+
+def _inside(outer: _Box, inner: _Box) -> _Box:
+    """The box ``inner``, given in the cells of the box ``outer``, in the cells around it."""
+    return tuple(
+        slice(o.start + i.start, o.start + i.stop) for o, i in zip(outer, inner, strict=True)
+    )
 
 
 def _widened(
@@ -215,7 +229,7 @@ def _within(
         black_border=False,
         parallel=EDT_THREADS,
     )
-    within: NDArray[np.bool_] = distance <= reach_m
+    within: NDArray[np.bool_] = np.asarray(distance <= reach_m)
     return within
 
 
@@ -250,12 +264,15 @@ def _not_climbing(
     hit |= met
     # Positions in ``cells``; a voxel that stops or has met a sphere points to itself.
     pointer = np.arange(cells.size, dtype=index_dtype)
-    pointer[climbs] = np.searchsorted(cells, target[climbs])
-    del target
+    position = np.zeros(covered.size, dtype=index_dtype)
+    position[cells] = pointer
+    pointer[climbs] = position[target[climbs]]
+    del target, position
     while True:
         following = pointer[pointer]
         if np.array_equal(following, pointer):
-            return ~hit[pointer]
+            missed: NDArray[np.bool_] = ~hit[pointer]
+            return missed
         pointer = following
 
 

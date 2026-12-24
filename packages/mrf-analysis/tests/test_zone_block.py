@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 
 import numpy as np
@@ -16,6 +17,7 @@ from mrfoundry.analysis.zone_block import (
     ZONE_BLOCK_MODULUS_QUANTITY,
     block_moduli,
     block_modulus_warning,
+    zone_and_block_moduli,
     zone_blocks,
 )
 from mrfoundry.geometry import t0
@@ -226,6 +228,24 @@ def test_the_block_lies_in_its_zone_and_holds_the_peak() -> None:
     assert np.all((blocks == 0) | (blocks == analysis.zones))
     assert blocks[analysis.hot_spots[0].peak_index] == 1
     assert 0 < np.count_nonzero(blocks) < np.count_nonzero(analysis.zones)
+
+
+def test_one_pass_over_the_surface_gives_the_same_moduli_as_two() -> None:
+    mesh = _union(_boss(8), POSES[1])
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)))
+    zones, blocks = zone_and_block_moduli(analysis, mesh)
+    assert zones == zone_moduli(analysis, mesh)
+    assert blocks == block_moduli(analysis, mesh)
+    assert zones != blocks
+
+
+def test_the_blocks_do_not_need_the_ascent_of_the_zones() -> None:
+    mesh = _union(_boss(8), POSES[1])
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)))
+    assert analysis.ascent is not None
+    np.testing.assert_array_equal(
+        zone_blocks(analysis), zone_blocks(dataclasses.replace(analysis, ascent=None))
+    )
 
 
 def test_the_warning_starts_above_the_limit() -> None:
