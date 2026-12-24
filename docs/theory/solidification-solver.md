@@ -294,12 +294,14 @@ with `X = n * dx`. The sum of the odd numbers makes this the same for every `n`,
 freezing front gives. So the grid error of a flat wall comes from **sensible heat**: the warming of
 the mold and the cooling of the metal. Its sign is not fixed. In sand at four voxels per wall the
 solidification time is several percent **too long**; issue
-[#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408) has the cases. With a wall held at a
+[#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409) has the cases. With a wall held at a
 temperature and no sand, it can also be too short.
 
 The solidification time of a cell is the time at which the **whole** cell is solid. On a flat front it
 belongs to the far side of the cell, not to its center. An alloy that freezes at one temperature also
-shows small steps in its curves, because the front goes from cell to cell.
+shows small steps in its curves, because the front goes from cell to cell. The times of single cells near
+the surface can be much less accurate than the last solidification time, above all with a narrow freezing
+range; issue [#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408) has a case.
 
 ### First cells at a contact
 
@@ -333,15 +335,17 @@ Each of these faces gets the full `h` of the interface. When the cells are small
 each side hardly changes from one stair to the next. The wall then passes
 `h * A_voxel` watts per kelvin instead of `h * A`, as if `h` were larger by the ratio. So the run
 converges to the solution of **another problem**, one with a contact that is too good, and the
-solidification time of a curved or oblique wall becomes too short. The sand and the metal behind the
-contact are not affected in this way. The effect is therefore small where the contact is a small part of
+solidification time of a curved or oblique wall becomes too short. The conduction in the sand and in the
+metal behind the contact does not get this factor, and with a perfect contact the area error vanishes. The
+effect is therefore small where the contact is a small part of
 the whole resistance, that is for a large `h` and thick walls.
 
 On a coarse grid this error and the grid error in sand have opposite signs and can hide each other. Good
 agreement at one voxel spacing proves nothing here. The generated domain reports the ratio
-(`MetalInterface.area_ratio` in `mrfoundry.mesh`) and warns about it. The solver does not correct it.
+(`MetalInterface.area_ratio` in `mrfoundry.mesh`) and warns about it (`_ratio_warning` in
+`material_domain.py`). The solver does not correct it.
 Whether it should is open, with measurements, in issue
-[#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409).
+[#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408).
 
 ## Times inside a step
 
