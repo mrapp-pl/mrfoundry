@@ -45,6 +45,16 @@ here means *thickest place in the geometric sense*. Whatever you decide from it,
 label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
 carries it already (see below).
 
+**Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
+no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
+Look for such junctions yourself, or check them with a solidification simulation (neither the app
+nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
+grid can miss it; a finer voxel spacing finds it more reliably.
+
+**The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
+sized from it can freeze before the thick part. The program warns about many such zones, not about
+all: see [Warnings](#warnings).
+
 ## How to read the table
 
 For each zone the step gives:
