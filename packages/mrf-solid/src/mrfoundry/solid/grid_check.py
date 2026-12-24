@@ -29,10 +29,11 @@ corrected for it.
 * The larger area of the voxel faces on a curved or oblique surface makes the times too short where
   the contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help
   there (issue #2408).
-* A mold material that conducts much better near the pouring temperature than below it was not among
-  the measured cases. The layer then comes out too thick here, and the largest errors above do not
-  hold: with a conductivity that rose from 0.6 to 4 W/(m K) between 1000 K and 1800 K the time was
-  15 % too long without a warning, and 30 % too long with one that said 12 % (issue #2492).
+* A mold material that conducts several times better near the pouring temperature than below it was
+  not among the measured cases. The layer then comes out too thick here, and the largest errors
+  above do not hold. With a conductivity that rose from 0.6 to 4 W/(m K) between 1000 K and 1800 K
+  the time was 15 % too long without a warning, and 30 % too long with one that said 12 %. In
+  random plates and bars in such molds it was up to 34 % too long without a warning (issue #2492).
 * Next to a chill the metal itself can be too coarse for the grid. The times can then be wrong
   without a warning (issue #2473). For plates between fictitious chills with a layer below 4 voxels
   in the chill they were wrong by up to :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`, too short or too
