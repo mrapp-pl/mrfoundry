@@ -189,3 +189,22 @@ def test_refinement_error_accepts_only_a_finer_grid() -> None:
     assert tool.refinement_error("c", coarse, (0.005, 0.01, 0.01)) is None
     assert tool.refinement_error("c", coarse, coarse) is not None
     assert tool.refinement_error("c", coarse, (0.005, 0.02, 0.005)) is not None
+
+
+def test_a_comparison_of_two_kinds_of_field_is_named_below_the_tables(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """At 2.5 mm the gap of 3 mm is below a voxel diagonal at h and above it at h/2."""
+    import trimesh
+
+    blocks = [trimesh.creation.box((20.0, 20.0, 20.0)) for _ in range(2)]
+    blocks[1].apply_translation((23.0, 0.0, 0.0))
+    path = tmp_path / "blocks.stl"
+    trimesh.util.concatenate(blocks).export(path)  # type: ignore[no-untyped-call]
+    out = tmp_path / "report.json"
+    assert _load_tool().main([str(path), "--voxel-mm", "2.5", "--out", str(out)]) == 0
+    (case,) = json.loads(out.read_text(encoding="utf-8"))
+    assert [w["quantity"] for w in case["study"]["warnings"]] == ["distance_reference"]
+    text = capsys.readouterr().out
+    assert "Warnings about the comparison:" in text
+    assert "- blocks.stl: the distance fields at h and h/2 are not measured the same way" in text

@@ -1,6 +1,6 @@
 """Hot spots and feeding zones of a casting from its distance field (ADR 0011, proposed).
 
-A **hot spot** is a local maximum of the distance field (EDT, :mod:`.edt_field`): a place
+A **hot spot** is a local maximum of the distance field (:mod:`.edt_field`): a place
 that is farther from the casting surface than everything around it, so the last to
 solidify in the geometric approximation. A **feeding zone** is the part of the casting
 that drains toward one hot spot along the paths of steepest ascent of the field
@@ -136,7 +136,7 @@ on the T0 solids of ``tests/test_hot_spots.py``:
   steps of 0.05 mm: the position lies within 3.6 mm (L) and 4.3 mm (T, at a requested
   4.9 mm) of the axis of the largest inscribed spheres, at most 0.52 voxel diagonals,
   against 15 to 21 mm for version 2. At 4 mm, an L with 400 mm legs: 2.9 mm, a T with a
-  300 mm web: 2.5 mm (version 2: 94 mm for both). The slow test
+  300 mm web: 2.5 mm (version 2: 94 mm for both). All on the field of a bare grid. The slow test
   ``test_position_on_junctions_over_a_sweep_of_spacings`` repeats this; the fast tests
   check the default grid and 2.5 mm.
 * Cube, sphere, cylinder, plate and X junction, at the default grid and at 5, 2.5 and 2 mm:
@@ -1094,8 +1094,8 @@ def find_hot_spots(
     absorbed_index = index_of(roots[[b for b, _ in absorbed]])
 
     # Inscribed diameter of every hot spot for the voxels-across warning: the smallest
-    # d + d_1 over the top of its core (the voxels at the peak value; module docstring,
-    # "Warnings"). On the top of a plateau (the mid-plane of a plate) the axis across the
+    # diameter across the ridge over the top of its core (the voxels at the peak value; module
+    # docstring, "Warnings"). On the top of a plateau (the mid-plane of a plate) the axis across the
     # ridge is ambiguous only at its rim, where d_1 is too large.
     top = values[core_ids] == zone_peak[core_zone]
     diameter = np.full(zone_count, np.inf)

@@ -261,6 +261,9 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
             f"computer for 1 million voxels at h and more; fewer voxels took less"
         )
+        parts.append(
+            "the measured shapes have few triangles; a model with many triangles takes longer"
+        )
     parts.append(
         f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB "
         f"(the highest measured use per voxel at h, for 1 million voxels and more)"

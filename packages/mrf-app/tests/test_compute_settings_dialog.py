@@ -264,11 +264,11 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
 @pytest.mark.parametrize(
     ("language", "text"),
     [
-        ("en", "The number of threads has no effect on the analysis at present."),
-        ("pl", "Liczba wątków nie ma obecnie wpływu na analizę."),
+        ("en", "The distance field uses this number of threads; the other steps use one."),
+        ("pl", "Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego."),
     ],
 )
-def test_the_threads_group_says_that_the_number_has_no_effect(
+def test_the_threads_group_says_what_uses_the_number(
     open_dialog: OpenDialog, set_language: Callable[[str], None], language: str, text: str
 ) -> None:
     dialog = open_dialog()

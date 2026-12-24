@@ -480,6 +480,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   grid. Next to a slot in one body it is measured to the faces of the slot and is right. Separate
   bodies that touch on a curved face give this warning too, because their surface meshes leave
   narrow slits between them: merge them in CAD.
+- "Separate bodies of the model lie less than one voxel diagonal (D mm) apart ..." The distances of
+  the whole casting, also far from the gap, are then measured to voxel centers outside it and not to
+  its surface. They can be too large by up to about one voxel diagonal, and by more next to
+  gaps, holes, voids and notches that the grid does not resolve, because the metal on both sides may
+  count as one. If the gap is real, try
+  a finer voxel spacing. If the bodies form one casting, for example a riser cut to the round of a
+  cylinder, merge them in CAD.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give a finer spacing or the thinnest wall.

@@ -18,6 +18,8 @@ Windows run (1, 1, 1; 157, 51, 2 015; 27, 44, 47), so the models are the same.
 
 `--step convergence` was measured once more on 2026-12-23, with time and memory from one Windows PC: see "Convergence
 step on one Windows PC (2026-12-23)" below. That run is an additional measurement; the tables of this section are unchanged.
+All of these runs used the distance field from before analysis version 5; "Convergence step with the exact distance
+field (2026-12-24)" has the current one.
 
 ### Cloud session (current figures)
 
@@ -172,9 +174,10 @@ not verified, so their figures stay as of 2026-12-07).
 
 ## Convergence step on one Windows PC (2026-12-23)
 
-Time and memory of `--step convergence` from one machine and one checkout (#1128). The app's cost
-note (`hot_spot_cost.py`) takes both its time range (4.50 to 16.35 s) and its bytes per voxel (933.6, rounded up to
-934) from the rows of this table at 1.0e6 inside voxels at h and more (#2090).
+Time and memory of `--step convergence` from one machine and one checkout (#1128), with the distance field used before
+analysis version 5. Until then the app's cost note (`hot_spot_cost.py`) took its time range (4.50 to 16.35 s) and its
+bytes per voxel (933.6, rounded up to 934) from the rows of this table at 1.0e6 inside voxels at h and more (#2090);
+now it takes them from the next section.
 
 Machine: one Windows PC, machine not published. Repository at acb2b61
 (`acb2b614464f410a0d63f02bea87234578b67d62`). The figures are copied from the
@@ -211,6 +214,79 @@ h vs h/2 and feeding routes (G2)". The memory is a polled working set, so it is 
   inside voxel at h (tilted cylinder 1.0e6).
 - Below 1.0e6 the B/voxel of the tilted shapes is higher: up to 943.1 at 3e5 (tilted cylinder) and up to 1182.7 at
   1e5 (tilted plate), where the peak itself is 115.5 MiB.
+
+## Convergence step with the exact distance field (2026-12-24)
+
+Since analysis version 5 the distance field is the exact distance to the surface of the casting (#1067), and it runs
+on several threads. The convergence step was measured again for that on the shapes of the sections above. The app's
+cost note (`hot_spot_cost.py`) takes both its time range (4.57 to 40.48 s) and its bytes per voxel (1410.9, rounded up
+to 1411) from the first two tables below, from the rows at 1.0e6 inside voxels at h and more. The upper end of the
+time is a row on one thread, because the user can choose one thread in the app.
+
+Machine: Linux container, Ubuntu 24.04.5 LTS, kernel 6.18.44, Intel Xeon Processor @ 2.30GHz, 4 cores, 16 087 MiB RAM;
+Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1. Checkout 9840e584 (`feat/exact-distance-field`), with the option `--threads`
+of `tools/bench_hot_spots.py`, which that commit does not have yet. The machine ran no other measurement; files were
+edited and one formatter and linter run took place on it during the first table. Raw data:
+[`data/convergence-exact-field-2026-12-24/`](data/convergence-exact-field-2026-12-24/).
+
+Commands (with `--threads 4` and with `--threads 1`; the last table is one command on the older checkout):
+
+```
+uv run python tools/bench_hot_spots.py --step convergence --shape block tilted_plate tilted_cylinder --voxels 1e5 3e5 1e6 --threads 4 --min-free-gb 3 --limit-gb 6 --out threads_4.json
+uv run python tools/bench_hot_spots.py --step convergence --shape block --voxels 3e6 --threads 4 --min-free-gb 3 --limit-gb 6 --out threads_4_block_3e6.json
+```
+
+Time and memory are the median of 3 runs, with the three runs in parentheses. What is timed and what the memory
+includes is described in "Convergence step h vs h/2 and feeding routes (G2)".
+
+Four threads:
+
+| Shape | Inside voxels at h | Inside voxels at h/2 | Total s (runs) | Peak +MiB (runs) | B/voxel at h | Process peak MiB |
+|---|---:|---:|---|---|---:|---:|
+| block | 105 105 | 813 345 | 0.55 (0.61, 0.55, 0.55) | 69 (76, 69, 69) | 684.0 | 183 |
+| block | 305 970 | 2 421 720 | 1.63 (1.73, 1.63, 1.56) | 197 (211, 197, 197) | 674.0 | 318 |
+| block | 1 021 650 | 8 076 178 | 4.57 (4.64, 4.55, 4.57) | 661 (684, 661, 634) | 678.9 | 802 |
+| block | 3 000 000 | 24 000 000 | 13.88 (13.88, 14.11, 13.80) | 1561 (1674, 1561, 1550) | 545.4 | 1790 |
+| tilted_plate | 102 383 | 807 648 | 1.59 (1.64, 1.59, 1.55) | 144 (162, 144, 114) | 1477.4 | 267 |
+| tilted_plate | 304 249 | 2 404 430 | 4.27 (4.30, 4.23, 4.27) | 347 (419, 337, 347) | 1195.3 | 525 |
+| tilted_plate | 1 009 714 | 8 052 394 | 14.21 (14.21, 14.12, 15.16) | 1225 (1345, 1225, 1211) | 1272.6 | 1475 |
+| tilted_cylinder | 101 913 | 809 839 | 2.62 (2.62, 2.62, 2.78) | 126 (164, 126, 126) | 1297.3 | 268 |
+| tilted_cylinder | 306 621 | 2 420 132 | 6.69 (6.50, 6.69, 7.39) | 352 (428, 351, 352) | 1205.3 | 535 |
+| tilted_cylinder | 1 010 137 | 8 028 595 | 24.18 (24.18, 23.38, 24.77) | 1359 (1359, 1362, 1343) | 1410.9 | 1530 |
+
+One thread:
+
+| Shape | Inside voxels at h | Inside voxels at h/2 | Total s (runs) | Peak +MiB (runs) | B/voxel at h | Process peak MiB |
+|---|---:|---:|---|---|---:|---:|
+| block | 105 105 | 813 345 | 0.70 (0.71, 0.70, 0.64) | 69 (77, 69, 39) | 684.0 | 183 |
+| block | 305 970 | 2 421 720 | 1.84 (1.86, 1.84, 1.77) | 219 (211, 229, 219) | 750.2 | 362 |
+| block | 1 021 650 | 8 076 178 | 5.78 (5.60, 5.78, 5.94) | 650 (684, 650, 645) | 667.3 | 802 |
+| block | 3 000 000 | 24 000 000 | 16.52 (16.19, 17.67, 16.52) | 1558 (1680, 1558, 1468) | 544.6 | 1794 |
+| tilted_plate | 102 383 | 807 648 | 1.86 (1.86, 1.86, 1.78) | 133 (158, 133, 68) | 1364.1 | 276 |
+| tilted_plate | 304 249 | 2 404 430 | 4.87 (4.87, 5.25, 4.83) | 342 (412, 342, 342) | 1178.8 | 527 |
+| tilted_plate | 1 009 714 | 8 052 394 | 15.75 (17.09, 15.71, 15.75) | 1327 (1346, 1279, 1327) | 1378.4 | 1519 |
+| tilted_cylinder | 101 913 | 809 839 | 4.26 (4.47, 4.21, 4.26) | 126 (164, 126, 126) | 1298.0 | 268 |
+| tilted_cylinder | 306 621 | 2 420 132 | 11.66 (11.66, 11.64, 11.89) | 358 (423, 349, 358) | 1223.0 | 534 |
+| tilted_cylinder | 1 010 137 | 8 028 595 | 40.48 (39.65, 41.55, 40.48) | 1347 (1367, 1288, 1347) | 1397.9 | 1539 |
+
+The older field (distance to the nearest outside voxel center) on the same machine, at d9f5d18d, the last commit of
+`main` in the checkout above:
+
+| Shape | Inside voxels at h | Inside voxels at h/2 | Total s (runs) | Peak +MiB (runs) | B/voxel at h | Process peak MiB |
+|---|---:|---:|---|---|---:|---:|
+| block | 1 021 650 | 8 076 178 | 4.09 (3.86, 4.09, 4.13) | 586 (660, 580, 586) | 601.7 | 766 |
+| tilted_plate | 1 009 714 | 8 052 394 | 14.35 (13.96, 14.35, 15.40) | 941 (955, 941, 926) | 977.2 | 1067 |
+| tilted_cylinder | 1 010 137 | 8 028 595 | 15.98 (15.98, 15.28, 16.25) | 942 (967, 942, 895) | 978.1 | 1088 |
+
+- Every case ended with `ok`: 1 hot spot at h and at h/2, 1 matched, 0 warnings.
+- From 1.0e6 inside voxels at h: 4.57 s (block 1.0e6, four threads) to 40.48 s (tilted cylinder 1.0e6, one thread), and
+  at most 1410.9 B per inside voxel at h (tilted cylinder 1.0e6, four threads).
+- Below 1.0e6 one figure is higher: 1477.4 B/voxel for the tilted plate at 1e5, where the peak itself is 144 MiB.
+- Against the older field at 1.0e6 the tilted cylinder takes 1.5 times as long on four threads and 2.5 times as long on
+  one, and adds 1.4 times the memory. The block and the plate, with 12 triangles each, take about as long on four
+  threads, but add 1.1 and 1.3 times the memory.
+- The time grows with the number of triangles, and these shapes have few: 12, 12 and 512. The step was not measured on
+  finely triangulated models; they take longer than these rows.
 
 ## How to read it
 

@@ -31,6 +31,11 @@ volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field is s
 float32 precision; the bound of its rounding error is taken from the analysis on each grid
 (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). When both grids are exact,
 the study reports the error as zero at both spacings and as decreased, with no observed order.
+
+The two grids can get different kinds of distance field: bodies less than one voxel diagonal apart
+at h may be further apart than that at h / 2 (:mod:`.edt_field`). Part of the difference
+between the grids is then the change of the field, and the study warns
+(:data:`DISTANCE_REFERENCE_QUANTITY`).
 """
 
 from __future__ import annotations
@@ -44,14 +49,16 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from mrfoundry.analysis._checks import real_number_as_float, thread_count
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_distance_field
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
+    "DISTANCE_REFERENCE_QUANTITY",
     "REFINEMENT_FACTOR",
     "ZERO_ERROR_RTOL",
     "ConvergenceQuantity",
@@ -70,6 +77,21 @@ faces). The default of :attr:`ConvergenceQuantity.coarse_zero_rtol` and
 :attr:`ConvergenceQuantity.fine_zero_rtol`. It is far below the float32 rounding of the
 distance field, which uses the bound of the field instead. A numerical tolerance, not a
 physical constant."""
+
+DISTANCE_REFERENCE_QUANTITY = "distance_reference"
+"""Quantity name of the warning that the fields at h and h / 2 are not measured to the same thing
+(module docstring)."""
+
+_DIFFERENT_REFERENCES = RuleWarning(
+    code=WarningCode.LOW_CONFIDENCE,
+    quantity=DISTANCE_REFERENCE_QUANTITY,
+    message=(
+        "the distance fields at h and h/2 are not measured the same way: separate bodies lie "
+        "less than one voxel diagonal apart on one of the two grids only, so part of the "
+        "difference between the grids comes from that and not from the voxel size; use a voxel "
+        "spacing at which neither grid warns about such a gap"
+    ),
+)
 
 ReferenceKind = Literal["given", "finer"]
 
@@ -221,17 +243,29 @@ class ConvergenceStudy:
 
     @property
     def warnings(self) -> tuple[RuleWarning, ...]:
-        """Warnings of both analyses, coarse first (rule 11)."""
-        return self.coarse.warnings + self.fine.warnings
+        """Warnings of both analyses, coarse first, and the warning that their fields are
+        measured to different things (rule 11)."""
+        return self.coarse.warnings + self.fine.warnings + self.comparison_warnings
+
+    @property
+    def comparison_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings about the comparison itself, not about one grid (rule 11)."""
+        if self.coarse.field.reference is not self.fine.field.reference:
+            return (_DIFFERENT_REFERENCES,)
+        return ()
 
     def to_provenance(self) -> dict[str, Any]:
-        """JSON-serializable record of both grids, both analyses and the comparison."""
+        """JSON-serializable record of both grids, both analyses and the comparison.
+
+        ``warnings`` holds :attr:`comparison_warnings`; those of a grid are in its analysis.
+        """
         return {
             "requested_spacing_m": list(self.requested_spacing_m),
             "refinement_factor": REFINEMENT_FACTOR,
             "coarse": self.coarse.to_provenance(),
             "fine": self.fine.to_provenance(),
             "quantities": [q.to_provenance() for q in self.quantities],
+            "warnings": [warning_provenance(w) for w in self.comparison_warnings],
         }
 
 

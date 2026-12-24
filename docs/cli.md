@@ -214,7 +214,9 @@ timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, 
 total time: 0.416 s
 ```
 
-Spacing, wall thickness and distances are printed in millimeters. The solidification modulus
+Spacing, wall thickness and distances are printed in millimeters. The maximum distance is taken at
+the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
+inscribed sphere: 16.67 mm here, against 20 mm for a block 40 mm high. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
@@ -703,7 +705,8 @@ grid`. From 625 000 inside voxels at h, where the window asks before the check, 
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
 memory, and says the figures come from one computer only. The time part has the meaning of the
 window's text: "the whole check took about L to H s on the measurement computer for 1 million
-voxels at h and more; fewer voxels took less". The convergence check rebuilds the grid at h from
+voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
+many triangles takes longer". The convergence check rebuilds the grid at h from
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.

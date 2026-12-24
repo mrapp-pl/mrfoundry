@@ -28,7 +28,9 @@ from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.workflow import load_distance_field
 
 DISTANCE_ARRAY = "distance_m"
-"""Name of the cell array: the distance to the nearest outside voxel center, in meters."""
+"""Name of the cell array: the distance field as stored, in meters. The export does not say whether
+it is the distance to the surface or to the nearest outside voxel center
+(``distance_reference`` of the results file)."""
 
 UNIT = "m"
 VALUES_UNIT_FIELD_DATA = "values_unit"

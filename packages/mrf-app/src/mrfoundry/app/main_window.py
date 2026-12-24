@@ -33,8 +33,8 @@ foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kep
 project until File > Save.
 
 Analysis > Computation settings chooses a number of threads
-(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. No step of
-the analysis uses the number at present.
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. The
+distance field of the analysis and of the convergence check runs on that many threads.
 
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
@@ -613,9 +613,7 @@ class MainWindow(QMainWindow):
         main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
-            self.tr(
-                "Choose a number of processor threads; it has no effect on the analysis at present"
-            )
+            self.tr("Choose how many processor threads the distance field of the analysis uses")
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))

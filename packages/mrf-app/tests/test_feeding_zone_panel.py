@@ -17,6 +17,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
+from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
@@ -26,9 +27,12 @@ if TYPE_CHECKING:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
+    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
+    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -529,10 +533,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.5 to 16.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less."
+        "The whole check took about 4.6 to 40.5 s on the measurement computer "
+        "for 1 million voxels at h and more; fewer voxels took less. "
+        "The measured shapes have few triangles; a model with many triangles takes longer."
     ) in text
-    assert "about 0.9 GiB" in text  # 1e6 voxels x 934 B (measured at about 1e6: 475 to 899 MiB)
+    assert "about 1.3 GiB" in text  # 1e6 voxels x 1411 B (measured at about 1e6: up to 1359 MiB)
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -575,7 +580,7 @@ def _failed_convergence_dialogs(
     """Title, text and detailed text of the dialogs shown when the convergence job fails."""
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise error
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
@@ -589,6 +594,31 @@ def _failed_convergence_dialogs(
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert _panel(analyzed).convergence is None
     return shown
+
+
+def test_the_convergence_check_uses_the_chosen_number_of_threads(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import main_window_zones
+
+    seen: list[object] = []
+
+    def check(
+        shown: ShownAnalysis,
+        mesh: SurfaceMesh,
+        prominence_m: float | None,
+        stage: StageReporter,
+        **options: object,
+    ) -> HotSpotConvergence:
+        seen.append(options["threads"])
+        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+
+    monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
+    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    _find(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert seen == [3]
+    assert _panel(analyzed).convergence is not None
 
 
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
@@ -993,13 +1023,22 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
     assert panel.analysis is not None
     assert len(panel.analysis.zones) == 1  # the two cubes became one
     assert panel.analysis.warnings == ()  # the hot spot step cannot see it
-    for language, start in (
-        ("en", "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface"),
-        ("pl", "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni"),
+    for language, start, gap_start in (
+        (
+            "en",
+            "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
+            "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
+        ),
+        (
+            "pl",
+            "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
+            "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
+        ),
     ):
         window.set_language(language)
-        (item,) = _warning_items(panel.warnings_label.text())
+        item, gap = _warning_items(panel.warnings_label.text())
         assert item.startswith(start)
+        assert gap.startswith(gap_start)
         assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
 
 
@@ -1007,10 +1046,11 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
     window: MainWindow, tmp_path: Path
 ) -> None:
     _project_of(window, tmp_path, _TWO_CUBES, 4.5)
-    assert window.start_analysis(AnalysisResolution(spacing_mm=0.9))
+    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
     _wait_idle(window)
     panel = _panel(window)
-    for index, zones, warnings in ((0, 1, 1), (1, 2, 0), (0, 1, 1)):
+    for index, zones, warnings in ((0, 1, 2), (1, 2, 0), (0, 1, 2)):
         window.show_stored_analysis(index)
         _wait_idle(window)
         assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
@@ -1019,6 +1059,26 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
         assert len(panel.analysis.zones) == zones
         assert len(_warning_items(panel.warnings_label.text())) == warnings
         assert (panel.warnings_label.text() == "No warnings.") is (warnings == 0)
+
+
+@pytest.mark.parametrize(
+    ("language", "start"),
+    [
+        ("en", "The distance fields at h and h/2 are not measured the same way:"),
+        ("pl", "Pola odległości przy h i h/2 nie są mierzone w ten sam sposób:"),
+    ],
+)
+def test_a_check_with_two_kinds_of_field_has_its_own_text(
+    window: MainWindow, language: str, start: str
+) -> None:
+    from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence", quantity=DISTANCE_REFERENCE_QUANTITY, message="English only"
+    )
+    assert window.field_panel.warning_message(warning).startswith(start)
 
 
 def test_stored_warnings_come_first_and_the_same_text_once(window: MainWindow) -> None:

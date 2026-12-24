@@ -143,11 +143,12 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    (line,) = _warning_lines(captured.err)
+    line, gap = _warning_lines(captured.err)
     assert "gaps narrower than a voxel are closed on the grid" in line
-    assert [line] == _stored_warning_lines(project, 1)
+    assert "separate bodies of the model lie less than one voxel diagonal" in gap
+    assert [line, gap] == _stored_warning_lines(project, 1)
     assert "zones: 1" in captured.out  # the two cubes became one
-    assert _warning_total(captured.out) == 1
+    assert _warning_total(captured.out) == 2
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
@@ -252,9 +253,10 @@ def test_warnings_are_those_of_the_chosen_analysis(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
-    assert cli.main(["analyze", str(project), "--spacing-mm", "0.9"]) == cli.EXIT_OK
+    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
+    assert cli.main(["analyze", str(project), "--spacing-mm", "0.55"]) == cli.EXIT_OK
     assert _stored_warning_lines(project, 2) == []
-    for number, expected in (("1", 1), ("2", 0)):
+    for number, expected in (("1", 2), ("2", 0)):
         capsys.readouterr()
         assert cli.main(["hot-spots", str(project), "--analysis", number]) == cli.EXIT_OK
         captured = capsys.readouterr()
@@ -412,12 +414,13 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     _print_convergence_cost(convergence_check_cost(624_999), small)
     assert small.getvalue() == ""
     large = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 934 B = 0.61 GiB
+    _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 1411 B = 0.92 GiB
     assert large.getvalue() == (
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 4.5 to 16.4 s on the measurement "
-        "computer for 1 million voxels at h and more; fewer voxels took less; memory "
-        "estimate about 0.6 GiB (the highest measured use per voxel at h, for 1 million voxels "
+        "(700 000 at h times 8); the whole check took about 4.6 to 40.5 s on the measurement "
+        "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
+        "have few triangles; a model with many triangles takes longer; memory "
+        "estimate about 0.9 GiB (the highest measured use per voxel at h, for 1 million voxels "
         "and more); the figures come from one computer only and are a rough guide\n"
     )
 

@@ -13,7 +13,7 @@ import pytest
 import trimesh
 from numpy.typing import NDArray
 
-from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import DistanceReference
 from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.geometry import t0
@@ -82,6 +82,8 @@ def test_a_field_of_bodies_that_nearly_touch_is_read_back_as_such(tmp_path: Path
     loaded = load_project(project)
     record = loaded.project.analyses[0]
     assert loaded.provenance.steps[-1].parameters["distance_reference"] == "outside_voxel_center"
+    (stored,) = [w for w in record.warnings if w.quantity == BODY_GAP_QUANTITY]
+    assert stored.message.startswith("separate bodies of the model lie less than one voxel")
     field = load_distance_field(loaded, record)
     assert field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
     np.testing.assert_array_equal(field.values_m, run.analysis.field.values_m)

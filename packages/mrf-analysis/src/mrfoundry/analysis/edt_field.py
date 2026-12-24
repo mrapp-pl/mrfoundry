@@ -20,9 +20,9 @@ depends on the input (:attr:`DistanceField.reference`):
 * **A bare voxel grid** has no surface. Its field is the distance to the center of the nearest
   voxel outside the solid, everything beyond the grid border counting as outside, from the
   Euclidean distance transform (EDT) of the ``edt`` package. It depends on where the grid lies:
-  next to a flat face it is up to half a voxel longer or shorter than the distance to the
-  face, and near a reentrant edge or corner it can be longer by up to half a voxel diagonal
-  and more.
+  it is never shorter than the distance to the surface, next to a flat face parallel to the
+  grid it is longer by up to almost one voxel edge, and elsewhere by up to one voxel diagonal, or
+  more next to reentrant edges and narrow gaps (:mod:`.hot_spots`, "Threshold").
 
 Both are stored with float32 precision in a float64 array (:attr:`DistanceField.
 computed_dtype`); :meth:`DistanceField.rounding_rtol` bounds the rounding error of each.

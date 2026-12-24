@@ -169,12 +169,13 @@ class FeedingZone:
             surface; counted from voxel faces).
         shape_factor: ``inscribed_radius_m / modulus_m``, the shape-factor descriptor
             ``k`` (module docstring); ``None`` without a modulus. A number for comparison
-            only, not a classification. On the grid its error has either sign: the
-            inscribed radius is high by up to about one voxel diagonal where the field
-            overestimates the distance to the surface (about one voxel edge where a face
-            lies just beyond the outer voxel centers) and low by up to half a diagonal where
-            the peak voxel center misses the center of the inscribed sphere, besides the
-            voxel-volume error of the modulus (module docstring, "Accuracy of k").
+            only, not a classification. The inscribed radius is low by up to half a voxel
+            diagonal where the peak voxel center misses the center of the inscribed sphere,
+            and on a field measured to the surface it is never high. On a field measured to
+            the nearest outside voxel center it can also be high, by up to about one voxel
+            diagonal, and by more next to gaps, holes and notches the grid does not resolve.
+            The voxel-volume error of the modulus adds to this (module docstring,
+            "Accuracy of k").
         warnings: Warnings of the hot spot, of the zone modulus and of the voxel volume of
             the casting (rule 11).
     """

@@ -311,9 +311,9 @@ more of the processor to other programs, and the result is the same
 ([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
 the app; Cancel changes nothing.
 
-**Analysis > Analyze** reads the number when it starts. Find hot spots, Check convergence (h/2),
-Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), Analyze writes a
+**Analysis > Analyze** and **Check convergence (h/2)** read the number when they start. Find hot
+spots, Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), both write a
 warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
 menu item is disabled while the app works.
 
@@ -521,7 +521,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
-- **Maximum distance**: the largest distance from a point inside the casting to its surface.
+- **Maximum distance**: the largest distance from a voxel center inside the casting to its
+  surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =

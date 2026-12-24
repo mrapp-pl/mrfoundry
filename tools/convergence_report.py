@@ -316,7 +316,14 @@ def format_report(results: Sequence[tuple[Case, Any]]) -> str:
                 f"| {_seconds(timings, 'grid_generation')} "
                 f"| {_seconds(timings, 'distance_field')} | {analysis.total_time_s:.3f} |"
             )
-    return "\n".join([*edt_lines, "", *volume_lines, "", *grid_lines])
+    comparison_lines = [
+        f"- {case.label}: {warning.message}"
+        for case, study in results
+        for warning in study.comparison_warnings
+    ]
+    if comparison_lines:
+        comparison_lines = ["", "Warnings about the comparison:", "", *comparison_lines]
+    return "\n".join([*edt_lines, "", *volume_lines, "", *grid_lines, *comparison_lines])
 
 
 def _positive(text: str) -> float:
