@@ -37,7 +37,7 @@ def _occt_messages_silenced() -> Iterator[None]:
     original order afterwards. The messenger is process-wide, so OCCT messages from other
     threads are dropped too while a block runs; nothing else in mrFOUNDRY prints through
     it. Errors are reported by the return statuses of the reader and
-    writer, which this module checks.
+    writer, which the callers check.
     """
     global _silence_depth
     messenger = Message.DefaultMessenger_s()
