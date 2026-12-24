@@ -1635,3 +1635,40 @@ def test_the_result_arrays_are_read_only() -> None:
     for array in (result.solidification_time_s, result.outputs[-1].temperature_k):
         with pytest.raises(ValueError, match="read-only"):
             array[0, 0, 0] = 0.0
+
+
+# --- liquidus and solidus against the solid fraction table (issue #2495) ----------------------
+
+
+@pytest.mark.parametrize(
+    ("liquidus_k", "solidus_k", "warned"),
+    [
+        (None, None, set()),
+        (850.0, 750.0, set()),
+        (950.0, 900.0, {"liquidus", "solidus"}),
+        (700.0, 500.0, {"liquidus", "solidus"}),
+        (851.0, 750.0, {"liquidus"}),
+        (850.0, 749.0, {"solidus"}),
+    ],
+)
+def test_a_freezing_range_that_contradicts_the_table_warns(
+    liquidus_k: float | None, solidus_k: float | None, warned: set[str]
+) -> None:
+    given = {"liquidus": liquidus_k, "solidus": solidus_k}
+    metal = alloy(
+        *(entry(f"{name}_temperature_k", at) for name, at in given.items() if at is not None),
+        freezing={750.0: 1.0, 850.0: 0.0},
+    )
+    result = simulate_solidification(
+        box((1, 1, 1), 1),
+        by_id(metal, mold(), interface(1000.0)),
+        initial=FILL,
+        settings=RunSettings(end_time_s=0.1),
+    )
+    found = {w.quantity: w for w in result.warnings if w.quantity.endswith("us_temperature_k")}
+    assert set(found) == {f"{metal.id}.{name}_temperature_k" for name in warned}
+    for name in warned:
+        warning = found[f"{metal.id}.{name}_temperature_k"]
+        assert warning.value == given[name]
+        assert f"{given[name]:g} K" in warning.message
+        assert {"liquidus": "begins at 850 K", "solidus": "ends at 750 K"}[name] in warning.message

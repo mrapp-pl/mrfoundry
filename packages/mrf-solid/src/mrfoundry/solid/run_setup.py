@@ -18,6 +18,7 @@ the casting surface, of the mold surface or of the contact (TODO(source), issue 
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -83,8 +84,12 @@ OPEN_METAL_QUANTITY: Final = "open_metal_surface_area_m2"
 _CONDUCTIVITY: Final = "thermal_conductivity_w_per_m_k"
 _HEAT_TRANSFER: Final = "heat_transfer_coefficient_w_per_m2_k"
 _LIQUIDUS: Final = "liquidus_temperature_k"
+_SOLIDUS: Final = "solidus_temperature_k"
 _DENSITY_TABLE: Final = "density_kg_per_m3"
 _MOISTURE: Final = "moisture_mass_fraction"
+
+_ROUNDING_RTOL: Final = 1e-9
+"""Relative difference of two temperatures that is only rounding. A numerical parameter."""
 
 type IndexArray = NDArray[np.intp]
 
@@ -280,6 +285,23 @@ def _require_liquid(
             f"the pouring temperature {pour_k} K must be above the liquidus of {alloy.id}, "
             f"{max(limits)} K"
         )
+    for name, what, frozen_by_k in (
+        (_LIQUIDUS, "begins", limits[0]),
+        (_SOLIDUS, "ends", float(table.temperature_k(solid))),
+    ):
+        given = _entry(alloy, name)
+        if given is None or not isinstance(given.entry, ScalarProperty):
+            continue
+        # Only rounding is let through. How far two sources may differ is not known here.
+        if not math.isclose(given.entry.value, frozen_by_k, rel_tol=_ROUNDING_RTOL):
+            notes.warn(
+                WarningCode.LOW_CONFIDENCE,
+                f"{alloy.id}.{name}",
+                f"{alloy.id} contradicts itself: its {name} is {given.entry.value:.10g} K, but in "
+                f"the table that the run uses freezing {what} at {frozen_by_k:.10g} K; if the "
+                "table is the wrong one of the two, all solidification times are wrong",
+                given.entry.value,
+            )
 
 
 def _interface(
