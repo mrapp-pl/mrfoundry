@@ -277,8 +277,9 @@ def check_surface_mesh(
     Args:
         mesh: The imported surface, in meters.
         source_unit: The length unit the file was read in, used in the messages.
-        deflection_m: Largest distance between the triangles and the surface they stand for. By
-            default the one in the import step of the mesh; a mesh without one (STL) has none.
+        deflection_m: Distance between the triangles and the surface they stand for that the mesher
+            aimed at. By default the one in the import step of the mesh; a mesh without one (STL)
+            has none.
 
     Returns:
         One warning per problem found, empty when the mesh looks fine.

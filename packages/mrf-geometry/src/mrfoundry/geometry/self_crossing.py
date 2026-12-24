@@ -25,7 +25,8 @@ all in a small thin body beside a large one, because the tessellation follows th
 model. Such a crossing is about as thick as the distance between the facets and the surface, the
 deflection. Where that is known (STEP), the crossings of a shell are reported only when they are
 thicker than :data:`MIN_DEFLECTIONS` times the deflection. This is a mean weighted by volume, so
-that a wide, thin crossing does not hide a thick one in the same shell.
+that a wide, thin crossing rarely hides a thick one in the same shell; it still can when it has many
+times the volume of the thick one.
 
 **What it misses.** A crossing below these limits, and one so narrow across the rays that none of
 them meets it. The rays of a single shell are ``sqrt(A / RAYS)`` apart, where ``A`` is the area of
@@ -79,7 +80,9 @@ MAX_HITS: Final = 2**23
 MIN_DEFLECTIONS: Final = 1.5
 """Thickness, in deflections, from which the crossings of a shell are not taken for facets of a
 coarse tessellation. A numerical parameter: the facets of 50 sound STEP models with walls of 1.5 mm
-to 4 mm, beside castings of up to 5 m, reached 1.0."""
+to 4 mm, beside castings of up to 5 m, reached 1.0.
+The mesher does not always keep to the deflection, so a sound thin cone with holes can rarely go a
+little above the limit."""
 
 MIN_VOLUME_SHARE: Final = 1e-3
 """Share of the volume of a shell, counted wrongly, from which a crossing is reported. A software
@@ -152,8 +155,8 @@ def find_self_crossings(
     Args:
         mesh: A watertight, consistently oriented surface mesh.
         structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`.
-        deflection_m: Largest distance between the triangles and the surface they stand for, 0
-            when it is not known.
+        deflection_m: Distance between the triangles and the surface they stand for that the mesher
+            aimed at, 0 when it is not known.
     """
     count = len(structure.shells)
     volume = np.array([abs(shell.volume_m3) for shell in structure.shells])
