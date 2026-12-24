@@ -674,6 +674,8 @@ def test_freezing_times_at_the_limits_are_those_of_a_run(
     assert_same(load_solidification_result(tmp_path / "results.h5"), given)
 
 
+LATE = 1.0 + 8.0 * float(np.finfo(np.float64).eps)
+"""Later by more than the rounding of the solver, as a factor."""
 BAD_FIELD = frozen(np.zeros((1, 4, 1)))
 TWO_D: Any = (0.0, 0.0)
 BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
@@ -695,15 +697,15 @@ BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
         "solidification_time_s must not be negative",
     ),
     "time after the end": (
-        {"liquidus_time_s": times(NAN, 2.0 + 1e-14)},
+        {"liquidus_time_s": times(NAN, LATE * 2.0)},
         "liquidus_time_s must not be after the end",
     ),
     "solid after the end": (
-        {"solidification_time_s": times(2.0 + 1e-14, NAN)},
+        {"solidification_time_s": times(LATE * 2.0, NAN)},
         "solidification_time_s must not be after the end",
     ),
     "solid before it began to freeze": (
-        {"liquidus_time_s": times(0.5, NAN)},
+        {"liquidus_time_s": times(LATE / 3.0, NAN)},
         "liquidus_time_s must not be after solidification_time_s",
     ),
     "solid without having begun": (

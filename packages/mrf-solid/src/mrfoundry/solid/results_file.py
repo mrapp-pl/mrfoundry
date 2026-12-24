@@ -128,7 +128,9 @@ is refused when it is saved.
 
 _TIME_ROUNDING: Final = 4.0 * float(np.finfo(np.float64).eps)
 """How far a freezing time may be late, as a part of it. The solver adds a part of a step to the
-start of the step, so its rounding can put a time just after the end of that step."""
+start of the step, so its rounding can put a time just after the end of that step: after the end
+of the run, or after a time in the next step."""
+
 _HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 # The oldest HDF5 file format that protects its own structures with checksums. Fixed, so that the
 # bytes do not depend on the default of the installed library.
@@ -427,7 +429,7 @@ def _check_result(result: SolidificationResult) -> None:
 
 
 def _check_freezing_times(result: SolidificationResult) -> None:
-    """Every metal cell starts to freeze during the run and is fully solid after that.
+    """The known times lie within the run, and no cell is solid before it began to freeze.
 
     The solver takes both times back when a cell melts again, so this also holds then.
     """

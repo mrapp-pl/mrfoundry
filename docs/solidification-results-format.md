@@ -99,7 +99,7 @@ A file may come from anywhere, so everything it declares is checked before its d
 | The datasets declare more bytes than the file has | `CorruptedResultsFileError` |
 | A shape does not match the grid, the number of outputs, thermocouples or steps | `CorruptedResultsFileError` |
 | A checksum does not match, JSON is not strict or has a wrong type, an unknown name or a name twice, or the file is truncated | `CorruptedResultsFileError` |
-| The values are not those of a run: NaN in the wrong cells, times not increasing, a cell that is solid before it began to freeze or that froze before the start or after the end of the run, a material ID or a material that the table does not hold, a thermocouple outside the grid | `CorruptedResultsFileError` (`ValueError` when saving) |
+| The values are not those of a run: NaN in the wrong cells, times not increasing, a solidification time without a liquidus time, a cell that is solid before it began to freeze or that froze before the start or after the end of the run, a material ID or a material that the table does not hold, a thermocouple outside the grid | `CorruptedResultsFileError` (`ValueError` when saving) |
 | HDF5 cannot read its own structures | `CorruptedResultsFileError` |
 
 A message names the first problem only and quotes at most a short piece of the file, however many problems there are.
