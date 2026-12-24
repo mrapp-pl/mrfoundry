@@ -879,6 +879,10 @@
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
     </message>
     <message>
+        <source>The voxel faces of an open riser or casting top have {ratio} times its area, so a solidification simulation takes the heat lost through it wrong by about this factor. A finer voxel spacing makes the difference smaller.</source>
+        <translation>Ściany wokseli na otwartej górnej powierzchni nadlewu lub odlewu mają {ratio} razy pole tej powierzchni, więc symulacja krzepnięcia przyjmuje oddawane przez nią ciepło błędnie o mniej więcej taki czynnik. Mniejszy rozmiar woksela zmniejsza tę różnicę.</translation>
+    </message>
+    <message>
         <source>Where metal bodies meet, the metal surface is known only to {percent} %, so the area of the voxel faces between the metal and the mold cannot be checked against it. A solidification simulation may take the heat transfer coefficient there wrong without a number for the error. Give a finer voxel spacing.</source>
         <translation>W miejscach styku brył metalu powierzchnia metalu jest znana tylko z dokładnością do {percent} %, więc nie można z nią porównać pola ścian wokseli między metalem a formą. Symulacja krzepnięcia może przyjąć tam błędny współczynnik wymiany ciepła, a wielkość błędu nie jest znana. Podaj mniejszy rozmiar woksela.</translation>
     </message>

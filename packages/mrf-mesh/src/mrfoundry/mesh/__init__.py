@@ -36,6 +36,7 @@ from mrfoundry.mesh.material_domain import (
     MaterialEntry,
     MaterialTable,
     MetalInterface,
+    OpenTop,
     generate_material_domain,
 )
 from mrfoundry.mesh.resolution import (
@@ -76,6 +77,7 @@ __all__ = [
     "MaterialTable",
     "MetalInterface",
     "OpenSurfaceError",
+    "OpenTop",
     "PlanePlacement",
     "ReferencePlane",
     "SurfaceAttribution",
