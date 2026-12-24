@@ -158,10 +158,14 @@ mold. A numerical parameter; the largest share of any face counts.
 
 An endless mold would keep this heat. A side at the temperature of the mold draws it off, which
 makes the solidification times too short. Measured with fictitious materials against the largest
-box, sides held or cooled by convection: 728 runs with 5 sets of sand-like properties on 6 blocks,
-walls and bars, to choose the limit, then 1216 runs with 4 other sets on 8 shapes, to check it.
-Up to a share of 3 % the last solidification time was off by at most 0.02 %, up to 20 % by up to
-0.9 %. A separate search for exceptions found two:
+box, sides held or cooled by convection. 728 runs with 5 sets of sand-like properties on 6 blocks,
+walls and bars served to choose the limit: a share of up to 3 % at sides held at the temperature of
+the mold went with an error of the last solidification time of up to 0.011 %, one of up to 20 % with
+up to 0.9 %. 1582 runs with 12 other sets on 11 shapes served to check it: in the 308 that gave
+neither this warning nor that of :data:`BOX_HEATING_TOLERANCE` the time was off by at most 0.03 %.
+Both are needed, because little heat passes a side that is almost insulated.
+
+A separate search for exceptions found two:
 
 - a mold that takes up very little heat. With a heat capacity of 2e4 J/(m3*K) the time was 1.4 %
   too short at 2.7 %, and with 4e3 J/(m3*K) at least 4.5 % at 2.8 %;
@@ -748,7 +752,7 @@ def _box_warnings(
     mold_k = initial.mold_temperature_k
     limit_k = BOX_HEATING_TOLERANCE * abs(initial.pour_temperature_k - mold_k)
     accepted = ValidityRange(min=-limit_k, max=limit_k, unit="K")
-    given_k = [at_k for at_k in run.given_outer_temperatures_k if at_k != mold_k]
+    given_k = [at_k for at_k in run.given_outer_temperatures_k if not math.isclose(at_k, mold_k)]
     low_k = min([0.0, *(at_k - mold_k for at_k in given_k)])
     high_k = max([0.0, *(at_k - mold_k for at_k in given_k)])
     by_metal: list[float] = []
@@ -791,12 +795,17 @@ def _box_warnings(
         if changes
         for change_k in (max(changes, key=abs),)
     ]
-    # The heat through the sides. A side at another temperature than the mold, however little,
-    # passes heat in a box of any size, also to the sides beside it.
+    # The heat through the sides. A side at a temperature other than that of the mold passes heat
+    # in a box of any size, also to the sides beside it.
     heat_j_per_m2 = max((side.largest_j_per_m2 for side in run.side_heats), key=abs, default=0.0)
     share = heat_j_per_m2 / heat_per_area_j_per_m2
     is_said = by_metal or by_given
     if abs(share) > SIDE_HEAT_TOLERANCE and not is_said:
+        when = (
+            "before all metal was solid"
+            if run.is_solid
+            else f"up to the end of the run at {run.time_s:.6g} s, with some metal not solid yet"
+        )
         found.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -807,7 +816,7 @@ def _box_warnings(
                 ),
                 message=(
                     f"up to {abs(heat_j_per_m2):.3g} J/m2 {'left' if share > 0.0 else 'came in'} "
-                    "through an outer side of the mold before all metal was solid. That is "
+                    f"through an outer side of the mold {when}. That is "
                     f"{100.0 * abs(share):.3g} % of what the metal gives off per area of its "
                     f"surface toward the mold, more than the accepted "
                     f"{100.0 * SIDE_HEAT_TOLERANCE:g} %; "

@@ -212,8 +212,8 @@ that the sand would have kept, and the metal freezes too soon. The outer cells t
 temperature of the side, however close the metal is, so the run looks at the heat through the side as
 well. It takes the face with the most heat per area until all metal is solid, and divides by what the
 metal gives off until it is solid per area of its faces toward the mold. The run warns above
-`SIDE_HEAT_TOLERANCE`, unless the temperature has already given the same warning. A side at another
-temperature than the mold passes heat in a box of any size, also through the sides beside it. The
+`SIDE_HEAT_TOLERANCE`, unless the temperature has already given the same warning. A side at a
+temperature other than that of the mold passes heat in a box of any size, also through the sides beside it. The
 warning then says that the conditions can be the cause.
 
 The limit was measured with sand-like molds. A side can still be too near without a warning when the

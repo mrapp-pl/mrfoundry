@@ -1800,6 +1800,7 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
     # The sand beside the top gets hot. That is an error of the box only without a condition.
     assert warming in quantities(run(0.1, {}))
     assert warming not in quantities(run(0.1, air))
+    assert "outer_mold_heat_share" not in quantities(run(0.1, air))
     # The same physics as without a condition, so the same warning.
     adiabatic = run(0.1, {Side.Z_MAX: Adiabatic()})
     assert warming in quantities(adiabatic)

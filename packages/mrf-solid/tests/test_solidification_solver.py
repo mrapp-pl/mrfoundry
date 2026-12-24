@@ -1451,6 +1451,7 @@ def wall_between_sides(
     other_sand: int = 0,
     metal: int = 10,
     contact_w_per_m2_k: float = 1500.0,
+    end_time_s: float = 2000.0,
 ) -> SolidificationResult:
     """Cells of 2 mm of metal between sand, with conditions on both ends of the box."""
     planes = (Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX)
@@ -1459,7 +1460,7 @@ def wall_between_sides(
         bar([SAND] * sand + [METAL] * metal + [SAND] * (other_sand or sand), 0.002),
         {**cube_materials(), **by_id(interface(contact_w_per_m2_k))},
         initial=FILL,
-        settings=RunSettings(end_time_s=2000.0, stop_when_solid=True),
+        settings=RunSettings(end_time_s=end_time_s, stop_when_solid=True),
         outer=OuterConditions({**dict.fromkeys(planes, SymmetryPlane()), **ends}),
     )
 
@@ -1513,11 +1514,25 @@ def test_the_side_with_the_most_heat_counts(near_first: bool) -> None:
     assert one == pytest.approx(both, rel=0.01)
 
 
+def test_rounding_of_the_side_temperature_does_not_change_the_text() -> None:
+    warning = heat_warning(wall_between_sides(20, PrescribedTemperature(np.nextafter(MOLD_K, 400))))
+    assert "is too small" in warning.message
+
+
 def test_a_side_only_just_off_the_mold_temperature_can_be_the_cause() -> None:
     # Heat passes in a box of any size then, so the box is not surely too small.
     warning = heat_warning(wall_between_sides(20, PrescribedTemperature(MOLD_K - 0.9)))
     assert "(299.1 K; the mold starts at 300 K)" in warning.message
     assert "too small" not in warning.message
+
+
+def test_a_run_that_ends_early_speaks_only_of_the_time_it_covers() -> None:
+    # All metal is solid after about 11 s.
+    result = wall_between_sides(20, PrescribedTemperature(MOLD_K), end_time_s=10.5)
+    warning = heat_warning(result)
+    assert "metal_not_solid_volume_m3" in quantities(result)
+    assert "up to the end of the run at 10.5 s" in warning.message
+    assert "before all metal was solid" not in warning.message
 
 
 def test_the_heat_does_not_repeat_what_the_temperature_said() -> None:
