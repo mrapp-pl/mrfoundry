@@ -14,64 +14,64 @@ import re
 from collections.abc import Iterator
 
 # A string or a comment: text in which no keyword and no name counts. An apostrophe in a string
-# is doubled, so such a string matches as two strings next to each other.
-_TEXT = rb"'[^']*'|/\*.*?\*/"
-
-# White space and comments between two tokens. Possessive and atomic, so that a long run of them
-# in front of something else is not tried again in every other division.
-_SPACE = rb"(?:\s++|(?>/\*.*?\*/))*+"
+# is doubled, so such a string matches as two strings next to each other. One without an end
+# takes the rest of the file, so that the search does not start again at each of its characters.
+_TEXT = rb"'[^']*+'?|/\*(?>.*?\*/|.*)"
 
 _HEADER_TOKEN = re.compile(_TEXT + rb"|\b(?P<end>ENDSEC)\s*+;", re.DOTALL | re.IGNORECASE)
 
-# The start of an optional section, after any white space and comments.
-_SECTION_START = re.compile(
-    _SPACE + rb"(?P<section>(?P<keyword>ANCHOR|REFERENCE)\s*+;)", re.DOTALL | re.IGNORECASE
+# The grammar of the optional sections. A section is left out only if all of it matches: a
+# damaged one, for example with a name that has no closing bracket, could otherwise take the data
+# with it, and a body would be missing without a message. For the same reason a string and a URI
+# end on their line and a comment holds no ``DATA`` keyword. The quantifiers are possessive, so
+# text that does not match is not tried again in every other division.
+_SPACE = rb"(?:\s++|/\*(?:(?!\*/|\bDATA\s*+[;(]).)*+\*/)*+"
+_URI = rb"<[^<>\r\n]*+>"
+_ANCHOR_VALUE = (
+    rb"(?:" + _SPACE + rb"(?:'[^'\r\n]*+'|" + _URI + rb"|[#@][A-Z0-9_]++|\.[A-Z0-9_]++\.|"
+    rb'[-+0-9][-+0-9.E]*+|"[0-9A-F]*+"|[$(),}]|\{' + _SPACE + rb"[A-Z0-9_]++" + _SPACE + rb":))++"
 )
+_ANCHOR_ENTRY = _URI + _SPACE + rb"=" + _ANCHOR_VALUE + _SPACE + rb";"
+# The name of an entity (``#5``) or of a value (``@5``) and the URI it stands for.
+_REFERENCE_ENTRY = (
+    rb"(?P<name>[#@][0-9]++)" + _SPACE + rb"=" + _SPACE + rb"(?P<uri>" + _URI + rb")"
+    + _SPACE + rb";"
+)  # fmt: skip
 
-# In an optional section a URI in angle brackets can hold any of the characters of the other
-# tokens. A ``DATA`` keyword there means that the section has no end.
-_SECTION_TOKEN = re.compile(
-    rb"<[^<>]*>|" + _TEXT + rb"|\b(?P<end>ENDSEC)\s*+;|\b(?P<data>DATA)\s*+[;(]",
-    re.DOTALL | re.IGNORECASE,
-)
 
-# An entry of a ``REFERENCE`` section: the name of an entity (``#5``) or of a value (``@5``) and
-# the URI it stands for.
-_REFERENCE_ENTRY = re.compile(
-    rb"/\*.*?\*/|(?P<name>[#@][0-9]+)" + _SPACE + rb"=" + _SPACE + rb"(?P<uri><[^<>]*>)",
-    re.DOTALL,
-)
+def _section_pattern(keyword: bytes, entry: bytes) -> re.Pattern[bytes]:
+    """The pattern of a whole optional section, after any white space and comments."""
+    return re.compile(
+        _SPACE + rb"(?P<section>" + keyword + _SPACE + rb";"
+        rb"(?:" + _SPACE + entry + rb")*+" + _SPACE + rb"ENDSEC" + _SPACE + rb";)",
+        re.DOTALL | re.IGNORECASE,
+    )
 
-# A name in the data section, with ``=`` where it is defined.
-_DATA_NAME = re.compile(_TEXT + rb"|(?P<name>[#@][0-9]++)(?P<defined>\s*+=)?", re.DOTALL)
+
+_ANCHOR_SECTION = _section_pattern(b"ANCHOR", _ANCHOR_ENTRY)
+_REFERENCE_SECTION = _section_pattern(b"REFERENCE", _REFERENCE_ENTRY)
+
+_REFERENCE_TOKEN = re.compile(_TEXT + rb"|" + _REFERENCE_ENTRY, re.DOTALL)
+_DATA_NAME = re.compile(_TEXT + rb"|(?P<name>[#@][0-9]++)", re.DOTALL)
 
 _NOT_LINE_BREAK = re.compile(rb"[^\r\n]")
 
 
-def _optional_sections(data: bytes) -> Iterator[tuple[bytes, int, int]]:
-    """The keyword, start and end of each optional section in Part 21 ``data``.
+def _optional_sections(data: bytes) -> Iterator[re.Match[bytes]]:
+    """The optional sections between the header and the data in Part 21 ``data``.
 
-    The search stops at a section without an end; OCCT then reports it as a syntax error.
+    The search stops at a section that does not match the grammar; OCCT then gets it with the
+    file and reports a syntax error.
     """
     position = next(
         (match.end() for match in _HEADER_TOKEN.finditer(data) if match["end"] is not None), None
     )
     while position is not None:
-        start = _SECTION_START.match(data, position)
-        if start is None:
+        section = _ANCHOR_SECTION.match(data, position) or _REFERENCE_SECTION.match(data, position)
+        if section is None:
             return
-        last = next(
-            (
-                match
-                for match in _SECTION_TOKEN.finditer(data, start.end())
-                if match["end"] is not None or match["data"] is not None
-            ),
-            None,
-        )
-        if last is None or last["end"] is None:
-            return
-        position = last.end()
-        yield start["keyword"].upper(), start.start("section"), position
+        position = section.end()
+        yield section
 
 
 def _without_optional_sections(data: bytes) -> bytes:
@@ -82,33 +82,42 @@ def _without_optional_sections(data: bytes) -> bytes:
     """
     parts: list[bytes] = []
     copied = 0
-    for _, start, end in _optional_sections(data):
-        parts += [data[copied:start], _NOT_LINE_BREAK.sub(b" ", data[start:end])]
-        copied = end
+    for section in _optional_sections(data):
+        parts += [
+            data[copied : section.start("section")],
+            _NOT_LINE_BREAK.sub(b" ", section["section"]),
+        ]
+        copied = section.end()
     return b"".join([*parts, data[copied:]]) if parts else data
 
 
 def _outside_references(data: bytes) -> list[str]:
-    """The entries of the ``REFERENCE`` section that the data section uses, as in the file.
+    """The entries of the ``REFERENCE`` section whose name is in the data section.
 
-    An entry nothing in the data refers to is left out: the model does not need it.
+    An entry whose name is not in the data is left out: the model does not need it. A name the
+    data defines too counts, because such a file contradicts itself.
     """
     outside = {
-        entry["name"]: entry["uri"]
-        for keyword, start, end in _optional_sections(data)
-        if keyword == b"REFERENCE"
-        for entry in _REFERENCE_ENTRY.finditer(data, start, end)
+        _without_leading_zeros(entry["name"]): entry["uri"]
+        for section in _optional_sections(data)
+        if section.re is _REFERENCE_SECTION
+        for entry in _REFERENCE_TOKEN.finditer(data, *section.span("section"))
         if entry["name"] is not None
     }
     if not outside:
         return []
-    used: set[bytes] = set()
-    defined: set[bytes] = set()
-    for match in _DATA_NAME.finditer(_without_optional_sections(data)):
-        if match["name"] in outside:
-            (used if match["defined"] is None else defined).add(match["name"])
+    used = {
+        _without_leading_zeros(match["name"])
+        for match in _DATA_NAME.finditer(_without_optional_sections(data))
+        if match["name"] is not None
+    }
     return [
         f"{name.decode('ascii')}={uri.decode('utf-8', 'replace')}"
         for name, uri in outside.items()
-        if name in used - defined
+        if name in used
     ]
+
+
+def _without_leading_zeros(name: bytes) -> bytes:
+    """``#16`` for ``#016``: OCCT takes both for the same entity."""
+    return name[:1] + name[1:].lstrip(b"0")

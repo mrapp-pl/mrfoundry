@@ -35,9 +35,10 @@ READABLE_SECTIONS = {
     "unused-reference": UNUSED_REFERENCE,
     "both": ANCHOR + UNUSED_REFERENCE,
     "one-line": "ANCHOR;<body>=#15;ENDSEC;REFERENCE;ENDSEC;",
-    "comments": "/* ANCHOR; */ ANCHOR ; /* ENDSEC; DATA; */\n<body>=#15;\nENDSEC ;\n/* it's */\n",
-    "tags-and-lists": "ANCHOR;\n<a>=(#15,$,1.5,.DATA.,'ENDSEC; DATA;'){DATA:'it''s'};\nENDSEC;\n",
+    "comments": "/* ANCHOR; */ ANCHOR /* a */ ; /* ENDSEC; */\n<body>=#15;\nENDSEC ;\n/* it's */\n",
+    "tags-and-lists": "ANCHOR;\n<a>=(#15,1.5,.DATA.,'ENDSEC; DATA;'){DATA:'it''s'};\nENDSEC;\n",
     "uri-characters": "REFERENCE;\n#9001=<it's/*;ENDSEC;DATA;#9002=>;\nENDSEC;\n",
+    "nested-values": 'ANCHOR;\n<a>=((#15,@7),(-1.5E-3,"0F",<b.step#c>)) {a:$} {b:(1)};\nENDSEC;\n',
     "windows-line-breaks": ANCHOR.replace("\n", "\r\n"),
 }
 
@@ -162,10 +163,44 @@ def test_only_the_sections_are_overwritten(box_text: str) -> None:
     assert _instance_references(data) == _instance_references(plain)
 
 
-def test_many_comments_before_another_section_do_not_stall_the_reader() -> None:
-    # Trying the comments again in every division would take practically forever.
-    data = b"HEADER;\nENDSEC;\n" + b"/**/ " * 10_000 + b"OTHER;\n"
-    assert _without_optional_sections(data) is data
+@pytest.mark.parametrize(
+    "sections",
+    [
+        "ANCHOR;\n<body=#15;\nENDSEC;\n",
+        "REFERENCE;\n#9001=<a.step#b;\nENDSEC;\n",
+        "ANCHOR;\n<body>='it;\nENDSEC;\n",
+        "ANCHOR;\n<body>=#15; /* open\nENDSEC;\n",
+        # The first data section itself, with the keyword of an optional section.
+        "ANCHOR;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\n",
+        "REFERENCE;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\n",
+    ],
+)
+def test_a_damaged_section_does_not_take_a_data_section_with_it(
+    box_text: str, sections: str, tmp_path: Path
+) -> None:
+    # OCCT reads one data section only. Without the first one the file would read without a
+    # message, but a body would be missing. The characters in the comment end what is open.
+    first = "DATA;\n/* -> ' */\n#9100=CARTESIAN_POINT('',(0.,0.,0.));\n/* */ENDSEC;\n"
+    text = _with_sections(box_text, sections + first)
+    assert _without_optional_sections(text.encode("latin-1")) == text.encode("latin-1")
+    _error(tmp_path / "part.step", text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"HEADER;\nENDSEC;\n" + b"/**/ " * 40_000 + b"OTHER;\n",
+        b"HEADER;\n" + b"/* " * 40_000 + b"ENDSEC;\n",
+        b"HEADER;\nENDSEC;\nANCHOR;\n" + b"/* " * 40_000 + b"ENDSEC;\n",
+        b"HEADER;\nENDSEC;\nANCHOR;\n" + b"<" * 40_000 + b"ENDSEC;\n",
+        b"HEADER;\nENDSEC;\nREFERENCE;\n" + b"#1=/*" * 40_000 + b"ENDSEC;\n",
+    ],
+    ids=["comments", "open-header", "open-anchor", "open-uri", "open-reference"],
+)
+def test_repeated_text_does_not_stall_the_reader(text: bytes) -> None:
+    # A search that starts again at each repetition takes minutes or never ends.
+    assert _without_optional_sections(text) is text
+    assert _outside_references(text) == []
 
 
 @pytest.mark.parametrize(
@@ -174,13 +209,14 @@ def test_many_comments_before_another_section_do_not_stall_the_reader() -> None:
         ("#1=A(#5);", ["#5=<a#b>"]),
         ("#1=A(#5,#6,#5);", ["#5=<a#b>", "#6=<c>"]),
         ("#1=A(#55,'#5',/* #5 */$);", []),
-        # The data defines the name itself.
-        ("#1=A(#5);\n#5 = B();", []),
+        ("#1=A(#005);", ["#5=<a#b>"]),
+        # The data defines the name too, so the file contradicts itself.
+        ("#5 = B();", ["#5=<a#b>"]),
     ],
 )
 def test_outside_references(data_section: str, expected: list[str]) -> None:
     text = (
-        "ISO-10303-21;\nHEADER;\nENDSEC;\nREFERENCE;\n/* #4=<x>; */\n#5 = <a#b>;\n#6=/**/<c>;\n"
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nREFERENCE;\n/* #4=<x>; */\n#05 = <a#b>;\n#6=/**/<c>;\n"
         f"ENDSEC;\nDATA;\n{data_section}\nENDSEC;\nEND-ISO-10303-21;\n"
     )
     assert _outside_references(text.encode("ascii")) == expected
