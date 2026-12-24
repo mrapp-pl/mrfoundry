@@ -62,14 +62,42 @@ Warnings (rule 11)
 ------------------
 
 * The voxel volume of the region deviates from a given reference volume (for the whole
-  casting: the volume enclosed by the surface mesh) by more than the modulus tolerance
-  :data:`MODULUS_VOLUME_DEVIATION_RTOL` (see "Accuracy" below).
+  casting: the volume enclosed by the surface mesh, see "Reference volume of overlapping
+  bodies" below) by more than the modulus tolerance :data:`MODULUS_VOLUME_DEVIATION_RTOL`
+  (see "Accuracy" below).
+* There is no reference volume to compare with (:func:`reference_volume_warning`, given by
+  the caller that looked for one), so a wrong voxel volume would not be noticed.
 * More of the casting surface than the fill-check tolerance
   :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` has no labeled voxel near
   it, so cooling surface may be missing from the regions.
 * The region has no voxel, or touches no casting surface: the modulus is undefined
   (``modulus_m`` is ``None``). The value of the warning (0 voxels, 0 m2) lies below the
   range it gives (at least one voxel, a positive cooling area).
+
+Reference volume of overlapping bodies
+--------------------------------------
+
+The voxel volume of the casting is the volume of the *union* of its bodies. The volume
+enclosed by a surface mesh whose bodies overlap counts the overlap once per body, so the two
+are not the same quantity (issue #1941: a grid that was exactly right got a deviation of
+-10.1 %, and a grid that was too full could stay below the tolerance).
+:func:`union_reference_volume_m3` takes the overlap off the enclosed volume, as the grid
+counts it: the stacked voxel volume (every voxel once per body that covers it) minus the
+voxel volume of the union. With ``V`` the enclosed volume, ``S`` the stacked and ``U`` the
+union voxel volume the reference is ``V - (S - U)``, so the deviation is
+``(S - V) / (V - (S - U))``: the volume error of the bodies on the grid, over the volume of
+the casting.
+
+The overlap is known only as well as the grid resolves it. Its own error goes into the
+reference, so the deviation differs from the true deviation of the union by about the error
+of the overlap over the volume of the casting: an error of the overlap alone is not seen,
+and where bodies lie largely inside each other the error of each of them counts. That
+difference shrinks with the voxel size. Without an overlap the reference is ``V`` itself.
+
+So a false warning is still possible on a coarse grid, mainly when one body lies inside
+another. A 72 mm x 72 mm x 92 mm body inside a 100 mm cube gives +19.5 % at 10 mm, although
+the voxel volume of the cube is exactly right, and no warning at 5 mm (a test of the workflow
+step pins both).
 
 Accuracy
 --------
@@ -160,6 +188,7 @@ __all__ = [
     "MAX_SURFACE_SAMPLES",
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
+    "MODULUS_REFERENCE_VOLUME_QUANTITY",
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
@@ -172,8 +201,10 @@ __all__ = [
     "SurfaceAttribution",
     "attribute_surface",
     "casting_modulus",
+    "reference_volume_warning",
     "region_modulus",
     "shape_factor_modulus_m",
+    "union_reference_volume_m3",
     "volume_deviation_warning",
 ]
 
@@ -210,6 +241,10 @@ MODULUS_VOLUME_DEVIATION_QUANTITY: Final = "modulus_voxel_volume_deviation"
 """Quantity of the warning that the region's voxel volume deviates from its reference by
 more than :data:`MODULUS_VOLUME_DEVIATION_RTOL`."""
 
+MODULUS_REFERENCE_VOLUME_QUANTITY: Final = "modulus_reference_volume"
+"""Quantity of the warning that the voxel volume cannot be checked, because the surface mesh
+gives no reference volume (:func:`reference_volume_warning`)."""
+
 MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: Final = "modulus_unattributed_surface_fraction"
 """Quantity of the warning that part of the casting surface has no labeled voxel near it."""
 
@@ -223,6 +258,9 @@ _SMALLEST_AREA_M2: Final = math.nextafter(0.0, 1.0)
 """Lower end of the cooling-area range of the warning that a region touches no casting
 surface: the smallest positive float, so that the value 0 of that warning lies outside its
 range. Not a tolerance."""
+_SMALLEST_VOLUME_M3: Final = math.nextafter(0.0, 1.0)
+"""Lower end of the range of a reference volume: the smallest positive float, as for the
+cooling area. Not a tolerance."""
 # Grid cells per slab of the label array when the voxels and contact faces of several
 # regions are counted in one pass (module docstring, "Memory"): the temporary arrays of the
 # pass are those of one slab, not of the grid. A software parameter.
@@ -349,7 +387,8 @@ def region_modulus(
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
         reference_volume_m3: Volume the voxel volume of the region should match (for the
-            whole casting, the volume enclosed by the surface mesh); a deviation beyond
+            whole casting, the volume enclosed by the surface mesh, where bodies overlap
+            that of :func:`union_reference_volume_m3`); a deviation beyond
             :data:`MODULUS_VOLUME_DEVIATION_RTOL` gives a warning.
         attribution: A precomputed :func:`attribute_surface` of the same grid, labels and
             surface, to share between the regions of one label array.
@@ -557,6 +596,55 @@ def _check_reference_volume(reference_volume_m3: float | None) -> None:
         )
 
 
+def union_reference_volume_m3(
+    enclosed_volume_m3: float, stacked_volume_m3: float, grid: VoxelGrid
+) -> float:
+    """The volume the inside voxels of ``grid`` should have, each part of the solid once.
+
+    The enclosed volume minus the overlap of the bodies as the grid counts it (module
+    docstring, "Reference volume of overlapping bodies").
+
+    Args:
+        enclosed_volume_m3: Volume enclosed by the surface mesh, overlaps counted once per
+            body (:attr:`mrfoundry.geometry.shells.ShellStructure.material_volume_m3`).
+        stacked_volume_m3: Voxel volume counted the same way
+            (:attr:`mrfoundry.mesh.voxelization.MaterialFill.stacked_volume_m3`) on ``grid``.
+        grid: The voxel grid; its inside voxels are the union.
+
+    Returns:
+        The reference volume: ``enclosed_volume_m3`` itself, bit for bit, when no voxel
+        counts twice. It is not positive when the grid counts more overlap than the bodies
+        have volume; there is then no reference (:func:`reference_volume_warning`).
+    """
+    # In whole voxels, so that rounding of the two volumes does not look like an overlap.
+    overlap_voxels = round(stacked_volume_m3 / grid.voxel_volume_m3) - grid.inside_count
+    if overlap_voxels == 0:
+        return enclosed_volume_m3
+    return enclosed_volume_m3 - overlap_voxels * grid.voxel_volume_m3
+
+
+def reference_volume_warning(
+    *, subject: str, reason: str, value_m3: float | None = None
+) -> RuleWarning:
+    """The warning that a voxel volume has no reference volume to be compared with (rule 11).
+
+    Args:
+        subject: What cannot be checked, e.g. ``"the modulus"``.
+        reason: Why the surface mesh gives no reference volume, a clause.
+        value_m3: The reference volume that is not positive, if one was calculated.
+    """
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_REFERENCE_VOLUME_QUANTITY,
+        value=value_m3,
+        valid_range=ValidityRange(min=_SMALLEST_VOLUME_M3, max=math.inf, unit="m3"),
+        message=(
+            f"{subject} cannot be checked: {reason}, so the voxel volume has no reference "
+            f"volume, and an error of it would not be noticed"
+        ),
+    )
+
+
 def volume_deviation_warning(
     volume_m3: float,
     reference_volume_m3: float,
@@ -569,7 +657,7 @@ def volume_deviation_warning(
     Args:
         volume_m3: The voxel volume of a region, or of several regions together.
         reference_volume_m3: The volume it should match: the volume enclosed by the surface
-            mesh.
+            mesh, overlaps of bodies counted once (:func:`union_reference_volume_m3`).
         subject: Start of the message up to the volume, e.g. ``"the modulus is unreliable:
             the voxel volume of region 2"``.
         consequence: What the deviation does to the result, e.g. ``"the modulus V/A carries
@@ -596,9 +684,9 @@ def volume_deviation_warning(
             min=-MODULUS_VOLUME_DEVIATION_RTOL, max=MODULUS_VOLUME_DEVIATION_RTOL, unit="1"
         ),
         message=(
-            f"{subject} differs from the volume enclosed by the surface mesh by "
-            f"{deviation_text} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and "
-            f"{consequence}; give a finer voxel spacing"
+            f"{subject} differs from the volume of the model by {deviation_text} (at most "
+            f"{MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and {consequence}; give a finer "
+            f"voxel spacing"
         ),
     )
 
@@ -615,7 +703,8 @@ def casting_modulus(
     Args:
         grid: The voxel grid of the casting.
         triangles_m: Triangles of its closed surface mesh, shape ``(n, 3, 3)``, in meters.
-        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check.
+        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
+            where bodies overlap, that of :func:`union_reference_volume_m3`.
 
     Raises:
         ValueError: As :func:`region_modulus`.

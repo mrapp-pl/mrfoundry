@@ -132,6 +132,12 @@ model by N % (at most 8 % allowed), and the modulus carries this error. Give a f
 spacing." If the surface is open or inverted, the volume cannot be checked at all: "The moduli
 of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no
 reference volume for the voxel volume of the zones. Repair the model."
+Where separate bodies of the model overlap, the overlap counts once, as the voxel grid counts it.
+If one body lies inside another, a coarse grid can give the first warning although the voxel volume
+is right; a finer spacing clears it. "The solidification modulus cannot be checked: it is not
+known how much the bodies of the model overlap, or the voxel grid counts more overlap than the
+bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer
+voxel spacing."
 
 **Surface without a zone.** "The solidification modulus may be too large: N % of the casting
 surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer

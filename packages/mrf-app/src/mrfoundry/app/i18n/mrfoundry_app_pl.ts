@@ -775,6 +775,10 @@
         <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
+        <source>The solidification modulus cannot be checked: it is not known how much the bodies of the model overlap, or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
     </message>
@@ -3134,6 +3138,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
         <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
+    </message>
+    <message>
+        <source>The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not belong to it, delete them in CAD and export the model again.</source>
+        <translation>Plik zawiera bryły ukryte w programie CAD; zostały wczytane jako część odlewu. Jeśli do niego nie należą, usuń je w programie CAD i wyeksportuj model ponownie.</translation>
     </message>
 </context>
 <context>

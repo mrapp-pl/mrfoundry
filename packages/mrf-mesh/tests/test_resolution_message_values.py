@@ -66,6 +66,21 @@ def test_a_count_that_two_decimals_tell_from_the_minimum_keeps_two(
 
 
 @pytest.mark.parametrize(
+    ("thickness_m", "count"), [(2e-7, "0.0002"), (3.46e-6, "0.00346"), (2e-5, "0.02")]
+)
+def test_a_small_count_never_reads_as_zero(thickness_m: float, count: str) -> None:
+    # Issue #1997: a voxel edge far above the wall.
+    messages = _messages(thickness_m, MIN_VOXELS_ACROSS_WALL)
+    assert len(messages) == 3
+    assert {_count_and_minimum(message) for message in messages} == {(count, "4")}
+
+
+def test_an_estimate_of_zero_reads_as_zero() -> None:
+    (warning,) = wall_resolution_check(0.0, VOXEL_M, "estimated").warnings
+    assert _count_and_minimum(warning.message) == ("0.00", "4")
+
+
+@pytest.mark.parametrize(
     ("thickness_m", "min_voxels", "texts"),
     [
         # The usual texts already tell these counts from the minimum, so they stay.
