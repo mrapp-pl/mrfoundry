@@ -22,6 +22,8 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
 >   the time too short, by up to 14 % in the cases measured. Finer voxels do not help. The two
 >   errors can hide each other.
+> - **More numbers.** The [accuracy study](../measurements/solid-convergence.md) has a table for 2
+>   to 48 voxels across a wall.
 > - **Check.** A second run with another voxel size shows the size of the grid error. It does not
 >   show the error of curved walls.
 > - **Half models.** Give the cut side as a `SymmetryPlane`. The cut must lie on cell faces.
@@ -358,9 +360,10 @@ fixed safety factor also falls about with that square, so the time error, which 
 the step, keeps pace.
 
 **In sand the last solidification time is too long**, as long as the walls lie along the grid and
-are a whole number of voxels thick. The size depends strongly on the shape. The accuracy study of
-issue [#2185](https://github.com/mrapp-pl/mrfoundry/issues/2185) found, with fictitious materials
-and contacts from `h` = 300 W/(m2 K) to perfect:
+are a whole number of voxels thick. The size depends strongly on the shape. The
+[accuracy study](../measurements/solid-convergence.md) of issue
+[#2185](https://github.com/mrapp-pl/mrfoundry/issues/2185) found, with fictitious materials and
+contacts from `h` = 300 W/(m2 K) to perfect:
 
 | Voxels across | Plate | Cube of 40 mm |
 |---:|---:|---:|

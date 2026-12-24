@@ -17,6 +17,7 @@ import json
 import math
 import pickle
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from itertools import pairwise, product
 from pathlib import Path
 from typing import Any
@@ -924,6 +925,24 @@ def test_metal_that_melts_again_only_in_part_counts_as_remelted() -> None:
     assert np.count_nonzero(np.isfinite(result.solidification_time_s)) == 3
 
 
+def test_metal_poured_just_above_the_liquidus_begins_to_freeze_at_time_zero() -> None:
+    # So little above it that the enthalpy is that at the liquidus after rounding. The middle cell
+    # has no heat flow in the first step, so its enthalpy did not fall when it reached the limit.
+    metal = alloy(freezing={750.0: 1.0, 800.0: 0.0}, latent=1e6)
+    pour_k = math.nextafter(800.0, math.inf)
+    table = build_enthalpy_table(metal)
+    assert table.enthalpy_j_per_m3(pour_k) == table.fully_liquid_enthalpy_j_per_m3
+    result = simulate_solidification(
+        bar([SAND] * 4 + [METAL] * 5 + [SAND] * 4),
+        by_id(metal, mold(), interface(1000.0)),
+        initial=InstantFill(pour_temperature_k=pour_k, mold_temperature_k=MOLD_K),
+        settings=RunSettings(end_time_s=1e6, stop_when_solid=True),
+        outer=held(x_min=MOLD_K, x_max=MOLD_K),
+    )
+    assert result.liquidus_time_s[4:9, 0, 0].tolist() == [0.0] * 5
+    assert np.all(result.solidification_time_s[4:9] > 0.0)
+
+
 def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None:
     """A step that writes random enthalpies, against the definition for one cell at a time.
 
@@ -1098,6 +1117,72 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
         large.outputs[-1].temperature_k, 10
     )
     assert np.max(np.abs(difference)) < 0.01 * (POUR_K - MOLD_K)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box(axis: int, upwards: bool) -> None:
+    # The accepted box of the test above without the sand over the metal. The sand around this
+    # shaft warms next to the metal, which says nothing about the size of the box.
+    closed = box((4, 4, 4), 5)
+    ids = closed.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    turned = np.moveaxis(ids if upwards else ids[:, :, ::-1], 2, axis)
+    result = simulate_solidification(
+        replace(closed, material_ids=turned),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=Adiabatic()),
+    )
+    beside_k = np.moveaxis(result.outputs[-1].temperature_k, axis, 2)[4, 6, 9 if upwards else 4]
+    assert beside_k > MOLD_K + 0.1 * (POUR_K - MOLD_K)
+    assert "outer_mold_temperature_rise_k" not in quantities(result)
+    [warning] = [w for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert "Radiation is not modeled" in warning.message
+    # Empty cells on the other side of the sand do not make a small box large: the same shaft in
+    # sand of two cells, with a layer of empty cells around the box, still gets the warning.
+    small = box((4, 4, 4), 2)
+    ids = small.material_ids.copy()
+    ids[2:6, 2:6, 6:] = 0
+    for padded in (ids, np.pad(ids, 1)):
+        result = simulate_solidification(
+            replace(small, material_ids=padded),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+            outer=OuterConditions(open_metal=Adiabatic()),
+        )
+        assert "outer_mold_temperature_rise_k" in quantities(result)
+
+
+def test_an_open_top_may_be_cut_by_a_symmetry_plane() -> None:
+    whole = box((4, 4, 4), 5)
+    ids = whole.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    open_metal = Convection(50.0, MOLD_K, "fictitious")
+
+    def run(ids: NDArray[np.uint8], sides: dict[Side, SymmetryPlane]) -> SolidificationResult:
+        return simulate_solidification(
+            grid(ids),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, time_step_s=0.01, stop_when_solid=True),
+            outer=OuterConditions(sides, open_metal=open_metal),
+        )
+
+    result, half = run(ids, {}), run(ids[7:], {Side.X_MIN: SymmetryPlane()})
+    np.testing.assert_allclose(
+        half.solidification_time_s, result.solidification_time_s[7:], rtol=1e-9
+    )
+    assert half.outputs[-1].outer_heat_j == pytest.approx(0.5 * result.outputs[-1].outer_heat_j)
+    [area] = [w.value for w in half.warnings if w.quantity == "open_metal_surface_area_m2"]
+    [both] = [w.value for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert area is not None
+    assert both is not None
+    assert area == pytest.approx(0.5 * both)
+    assert quantities(half) == quantities(result)
+    assert "outer_mold_temperature_rise_k" not in quantities(half)
 
 
 @pytest.mark.parametrize("side", [side for side in Side if side is not Side.OUTSIDE])

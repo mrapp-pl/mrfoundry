@@ -45,6 +45,18 @@ here means *thickest place in the geometric sense*. Whatever you decide from it,
 label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
 carries it already (see below).
 
+**Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
+no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
+Look for such junctions yourself, or check them with a solidification simulation (neither the app
+nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
+grid can miss it; a finer voxel spacing finds it more reliably.
+
+**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
+of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
+a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
+the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
+by hand instead, and do not count the area where the wall joins it as cooling surface.
+
 ## How to read the table
 
 For each zone the step gives:
@@ -193,11 +205,34 @@ comparison warnings are:
   the finer grid places it, more than the two voxel sizes allow; its position depends on the
   grid. Use the finer voxel spacing." In front of it stands, for example, "Hot spot 1 at h,
   position X; Y; Z mm, matched with hot spot 2 at h/2".
+- **Two hot spots are joined on one grid only.** "A neck with a radius of N mm found at one voxel
+  spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing." A
+  thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
+  no warning when only the neck between two zones is missing and the metal still joins them as
+  widely through other zones: where several zones meet around a point, the position of the grid
+  decides which of them touch.
+- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
+  neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
+  voxel spacing."
 
-All three mean the same thing: the result depends on the grid, so **use the finer voxel
-spacing** and check again. A comparison without these warnings means that the set of hot spots
-did not change between `h` and `h / 2`; it does not prove that the hot spots are where a
-casting engineer would put them.
+With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
+only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
+the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
+without these warnings means that the set of hot spots and the necks did not change between `h` and
+`h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
+engineer would put them, nor that the radius of a thin neck is accurate. `mrf hot-spots` prints next
+to each neck radius how much smaller or larger the true one can be, and says so when the grid cannot
+tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
+a voxel diagonal, and a finer grid lowers this limit.
+
+The check does not compare the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
+ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
+the check finds no difference.
+
+When the distances were not measured to the surface (see [the shape
+factor](#the-shape-factor-k-is-a-number-for-comparison-only)), no such limit is known. The change of
+the neck radius is then not checked: "The change of the neck radius between the two voxel spacings
+was not checked (necks: N): ..." This does not change the result.
 
 ## Feeding routes and the Heuvers check
 
@@ -305,9 +340,10 @@ result, and a new analysis or new zones drop them.
   below the buttons: the two voxel spacings, the numbers of hot spots at `h` and `h/2`, the
   matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
   from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
-  counterpart on the other grid and its position converged: the offset is within its limit. ..."
-  or "Result: the hot spots depend on the grid.", and the warnings of the comparison. The
-  shift is the distance between the positions found on the two grids; whether the position
+  counterpart on the other grid and its position converged: the offset is within its limit. ...",
+  "Result: the hot spots depend on the grid." or "Result: the necks depend on the grid.", and
+  the warnings of the comparison. The shift is the distance between the positions found on the
+  two grids; whether the position
   converged is decided by the offset (the distance from the position at h to the nearest voxel
   center of the position region at h/2) against its limit (half the sum of the two voxel
   diagonals), not by the shift. Where the geometry does not fix one position, for example on
