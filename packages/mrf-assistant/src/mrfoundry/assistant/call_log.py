@@ -269,27 +269,28 @@ class LoggedNumber:
 class _Freezer:
     """Copies a JSON-like value into read-only containers and collects its numbers.
 
-    A place is a tuple of keys and is only written as a path for a number that has one in
-    ``number_paths``. Otherwise a small file with a long key above many items would need a
-    huge amount of memory.
+    A place is a tuple of keys and is only written as a path for an error message. Otherwise a
+    small file with a long key above many items would need a huge amount of memory or time.
     """
 
     def __init__(self, number_paths: frozenset[str], *, from_json: bool) -> None:
-        self._number_paths = number_paths
+        self._number_paths = {_place(path): path for path in number_paths}
         self._from_json = from_json
         self.numbers: dict[str, float | int] = {}
 
-    def freeze(self, value: object, place: tuple[str | int, ...] = ()) -> object:
+    def freeze(self, value: object, place: tuple[str, ...] = ()) -> object:
         if isinstance(value, Mapping | list | tuple):
             if len(place) >= MAX_NESTING:
                 raise ValueError(f"the data is nested deeper than {MAX_NESTING} levels")
             if isinstance(value, Mapping):
                 return self._freeze_mapping(value, place)
-            return tuple(self.freeze(item, (*place, index)) for index, item in enumerate(value))
+            return tuple(
+                self.freeze(item, (*place, str(index))) for index, item in enumerate(value)
+            )
         return self._freeze_scalar(value, place)
 
     def _freeze_mapping(
-        self, value: Mapping[object, object], place: tuple[str | int, ...]
+        self, value: Mapping[object, object], place: tuple[str, ...]
     ) -> Mapping[str, object]:
         frozen: dict[str, object] = {}
         for raw_key, item in value.items():
@@ -299,11 +300,11 @@ class _Freezer:
             frozen[key] = self.freeze(item, (*place, key))
         return MappingProxyType(frozen)
 
-    def _freeze_scalar(self, value: object, place: tuple[str | int, ...]) -> object:
+    def _freeze_scalar(self, value: object, place: tuple[str, ...]) -> object:
         if value is None or isinstance(value, bool):
             return value
         if isinstance(value, str):
-            if self._from_json and value in _NON_FINITE and _path(place) in self._number_paths:
+            if self._from_json and value in _NON_FINITE and place in self._number_paths:
                 return self._number(_NON_FINITE[value], place)
             # The plain type also for a subclass such as a StrEnum member.
             return _utf8(str.__str__(value))
@@ -317,11 +318,10 @@ class _Freezer:
             f"{_path(place)} has the type {type(value).__name__}, which JSON cannot keep"
         )
 
-    def _number(self, number: float | int, place: tuple[str | int, ...]) -> float | int:
-        path = _path(place)
-        if path not in self._number_paths:
-            raise ValueError(f"the number at {path} has no unit in number_specs")
-        self.numbers[path] = number
+    def _number(self, number: float | int, place: tuple[str, ...]) -> float | int:
+        if place not in self._number_paths:
+            raise ValueError(f"the number at {_path(place)} has no unit in number_specs")
+        self.numbers[self._number_paths[place]] = number
         return number
 
     @staticmethod
@@ -331,8 +331,14 @@ class _Freezer:
         return _utf8(str.__str__(key))
 
 
-def _path(place: tuple[str | int, ...]) -> str:
-    return "".join(f"/{str(key).replace('~', '~0').replace('/', '~1')}" for key in place)
+def _path(place: tuple[str, ...]) -> str:
+    return "".join(f"/{key.replace('~', '~0').replace('/', '~1')}" for key in place)
+
+
+def _place(path: str) -> tuple[str, ...] | None:
+    """Return the place that is written as ``path``, ``None`` when no place is."""
+    place = tuple(key.replace("~1", "/").replace("~0", "~") for key in path.split("/")[1:])
+    return place if _path(place) == path else None
 
 
 def _plain(value: object, *, for_json: bool) -> object:
@@ -457,14 +463,14 @@ class ToolCallRecord(_FrozenModel):
     tool_name: _AnyText
     """Name the caller asked for, also when there is no such tool."""
     tool_version: _Name | None
-    """Version of the tool, ``None`` only when there is no such tool."""
+    """Version of the tool, ``None`` when there is no such tool or the call was not run."""
     inputs: LoggedData | None
-    """The validated inputs, ``None`` when the call was refused before the inputs passed the
-    validation; :attr:`error` then says why."""
+    """The validated inputs, ``None`` when the call was refused or dropped before the inputs
+    passed the validation; :attr:`error` then says why."""
     output: LoggedData | None = None
     error: ToolError | None = None
     warnings: Annotated[tuple[LoggedWarning, ...], _FIRST_ERROR] = ()
-    source_keys: Annotated[tuple[_SourceKey, ...], BeforeValidator(_not_a_text)] = ()
+    source_keys: Annotated[tuple[_SourceKey, ...], _FIRST_ERROR, BeforeValidator(_not_a_text)] = ()
     """Keys of the sources the output depends on (``Result.source_keys``)."""
     started_at: _UtcTime
     """When the call started, in UTC."""
