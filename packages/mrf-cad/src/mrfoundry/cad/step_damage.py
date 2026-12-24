@@ -1,9 +1,9 @@
 """Checks of a STEP file before OCCT reads it: syntax errors and geometry OCCT crashes on.
 
 :func:`_reject_damaged_files` parses the file into a model of its own and refuses it for a syntax
-error in the file or in an entity a shape is built from, for a vertex OCCT crashes on, for a
-reference cycle, and for a placement OCCT applies wrong (found by
-:mod:`mrfoundry.cad.step_placements`).
+error in the file or in an entity a shape is built from, for data that needs an entity of another
+file, for a vertex OCCT crashes on, for a reference cycle, and for a placement OCCT applies wrong
+(found by :mod:`mrfoundry.cad.step_placements`).
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from mrfoundry.cad.step_entities import _entity_name, _instance_references, _typ
 from mrfoundry.cad.step_errors import StepError
 from mrfoundry.cad.step_occt import _occt_messages_silenced, _read_by_name_or_stream
 from mrfoundry.cad.step_placements import _placement_operator_problems
+from mrfoundry.cad.step_sections import _outside_references
 
 # The OCCT classes of the entities a shape can be built from: points, curves, surfaces and solids
 # (``GEOMETRIC_REPRESENTATION_ITEM``), vertices, edges, loops, faces and shells
@@ -152,7 +153,18 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     The other checks look at every entity of the file, also one no shape uses. OCCT's parser
     itself can still crash on some damage (for example a cut list of B-spline control
     points); that happens before any check is possible, here and in ``ReadFile`` alike.
+
+    A file whose data refers to an entry of its ``REFERENCE`` section is rejected first, whatever
+    the entity that refers to it: the parser would report the reference as a syntax error, but the
+    file is not damaged (#2293).
     """
+    outside = _outside_references(file_path.read_bytes())
+    if outside:
+        raise StepError(
+            f"STEP file needs entities from its REFERENCE section ({len(outside)} found, first: "
+            f"{outside[0]}); the reader does not follow such references, which usually point to "
+            f"another file, so export the model as one file: {file_path}"
+        )
     model = _parsed_model(reader, file_path)
     # A file with no entity at all holds nothing OCCT could crash on; ReadFile and the
     # transfer report it as a file without a transferable shape.
