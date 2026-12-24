@@ -213,6 +213,42 @@ def test_content_hash_covers_refs_and_materials(tmp_path: Path) -> None:
     assert profile_content_hash(profile) != after_refs
 
 
+def test_content_hash_covers_a_melting_temperature(tmp_path: Path) -> None:
+    """The hash covers the optional ``melting_temperature_k`` and its value (issue #2177).
+
+    Profiles without it keep their hash: the released fixture still loads
+    (``test_fixture_profiles_load``) with the ``content_hash`` stored before the property existed.
+    """
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    alloy = profile / "materials" / "fictitious_isothermal_alloy.toml"
+    text = """
+id = "fictitious_isothermal_alloy"
+kind = "alloy"
+family = "other"
+description = "FICTITIOUS alloy that freezes at one temperature, test fixture."
+thermal_model = "cp_latent"
+
+[[properties]]
+property = "melting_temperature_k"
+value = 1000.0
+unit = "K"
+description = "FICTITIOUS."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = { bibtex_key = "Fixture2026a", page = "1" }
+valid_range = { min = 900.0, max = 1100.0, unit = "K" }
+"""
+    without = profile_content_hash(profile)
+    alloy.write_text(text, encoding="utf-8")
+    with_property = profile_content_hash(profile)
+    assert with_property != without
+    melting = load(profile).materials["fictitious_isothermal_alloy"].scalar("melting_temperature_k")
+    assert melting.value == 1000.0
+    edit(alloy, "value = 1000.0", "value = 1001.0")
+    assert profile_content_hash(profile) not in (without, with_property)
+
+
 def test_content_hash_ignores_number_notation_and_bib_layout(tmp_path: Path) -> None:
     profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
     before = profile_content_hash(profile)
@@ -872,6 +908,63 @@ def test_valid_parameter_forms() -> None:
         )
     )
     assert vendor.source_keys == ("FictitiousKey",)
+
+
+OTHER_S_SPELLINGS = (
+    "s*kg^-0.5",
+    "s·kg^-0.5",
+    "kg^-0.5*s",
+    "s1/kg^0.5",
+    "s^1/kg^0.5",
+    "kg^-0.5/s^-1",
+    "1/(s^-1*kg^0.5)",
+    "s*kg^0.5/kg",
+    "s2/(s*kg^0.5)",
+)
+"""Unit strings that are s/kg^0.5 written another way (issue #2218)."""
+
+OTHER_UNITS_THAN_S = (
+    "1",
+    "s",
+    "s/kg",
+    "s2/kg",
+    "s^1.5/kg^0.5",
+    "s/kg^1.5",
+    "s*kg^0.5",
+    "kg^0.5/s",
+    "m*s/kg^0.5",
+)
+
+
+def s_spelling_message(unit: str) -> str:
+    return f"unit {unit!r} is 's/kg^0.5' in another spelling; write it as 's/kg^0.5'"
+
+
+@pytest.mark.parametrize("mass_basis", [None, "gross_poured"])
+@pytest.mark.parametrize("unit", OTHER_S_SPELLINGS)
+def test_a_parameter_refuses_another_spelling_of_the_unit_of_s(
+    unit: str, mass_basis: str | None
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Parameter.model_validate(
+            parameter(
+                id="my_s",
+                unit=unit,
+                valid_range={"min": 0.0, "max": 1.0, "unit": unit},
+                mass_basis=mass_basis,
+            )
+        )
+    (error,) = caught.value.errors()
+    assert error["loc"] == ("unit",)
+    assert str(error["ctx"]["error"]) == s_spelling_message(unit)
+
+
+@pytest.mark.parametrize("unit", OTHER_UNITS_THAN_S)
+def test_a_parameter_in_another_unit_than_s_still_loads(unit: str) -> None:
+    loaded = Parameter.model_validate(
+        parameter(id="my_value", unit=unit, valid_range={"min": 0.0, "max": 1.0, "unit": unit})
+    )
+    assert loaded.unit == unit
 
 
 def test_applies_to_keys_are_the_closed_list() -> None:
@@ -1749,6 +1842,25 @@ def s_override(**changes: object) -> ProjectOverride:
     }
     data.update(changes)
     return ProjectOverride.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "basis", [{}, {"mass_basis": "gross_poured", "pour_time_definition": METHOD_A}]
+)
+@pytest.mark.parametrize("unit", OTHER_S_SPELLINGS)
+def test_an_override_refuses_another_spelling_of_the_unit_of_s(
+    unit: str, basis: dict[str, object]
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        s_override(unit=unit, **basis)
+    (error,) = caught.value.errors()
+    assert error["loc"] == ("unit",)
+    assert str(error["ctx"]["error"]) == s_spelling_message(unit)
+
+
+@pytest.mark.parametrize("unit", OTHER_UNITS_THAN_S)
+def test_an_override_in_another_unit_than_s_still_loads(unit: str) -> None:
+    assert s_override(parameter_id="my_value", unit=unit).unit == unit
 
 
 def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(

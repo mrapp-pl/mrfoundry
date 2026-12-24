@@ -10,6 +10,7 @@ import html
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -229,6 +230,62 @@ def test_every_row_warning_and_source_key_is_printed(
     assert printed["choke by the gating ratio"] == "sprue bottom"
     assert printed["required filter area from"] == "the ratio of the filter area to the choke area"
     assert "not calculated" not in printed
+
+
+def test_an_ingate_above_the_metal_is_left_out_of_every_output(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ("metal_level_m = 0.17", "metal_level_m = 0.03"),
+        (POINT, "point_m = [0.0, 0.04, 0.035]\n\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\n"),
+    )
+    output, page = project.with_name("out.json"), project.with_name("out.html")
+    options = ("--inputs", _write(project, text), "--json", output, "--html", page)
+    code, out, err = _main(capsys, "gating", project, *options)
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert printed["ingate 1"] == (
+        "moved 0 mm to the casting surface, level above the reference gate level 35 mm, "
+        "left out: not below the metal level"
+    )
+    assert f"mean flow {printed['mean volume flow']}" in printed["ingate 2"]
+    (warning,) = [line for line in err.splitlines() if "left out" in line]
+    assert warning.startswith("warning: ingate 1 of 2 lies ")
+
+    left_out, kept = json.loads(output.read_text("utf-8"))["ingates"]
+    for key, unit in (("area", "m2"), ("flow", "m3/s"), ("velocity", "m/s")):
+        assert left_out[key] == {"value": None, "unit": unit}
+        assert kept[key]["value"] > 0.0
+    assert left_out["exceeds_limit"] is None
+    assert (left_out["left_out"], kept["left_out"]) == (True, False)
+    assert "<strong>left out</strong>" in page.read_text("utf-8")
+
+
+def test_with_every_ingate_left_out_the_inputs_of_the_velocities_are_not_used(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ("metal_level_m = 0.17", "metal_level_m = 0.03\nflow_split = [1.0]"),
+        (POINT, "point_m = [0.0, 0.04, 0.035]\narea_m2 = 1e-4\n"),
+    )
+    output, page = project.with_name("out.json"), project.with_name("out.html")
+    options = ("--inputs", _write(project, text + FILTERS), "--json", output, "--html", page)
+    code, out, err = _main(capsys, "gating", project, *options)
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert printed["ingate 1"].endswith("left out: not below the metal level")
+    assert "choke area" in printed
+    assert printed["input ingate velocity limit (not used)"] == "0.5 m/s, verified"
+    assert printed["input flow split (not used)"] == "1"
+    assert printed["input ingate 1"] == "point (0, 40, 35) mm, area 1 cm2 (not used)"
+    assert "input gravity g" in printed
+    assert "input number of filters" in printed
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    unused = (inputs["velocity_limit"], inputs["flow_split"], inputs["ingates"][0]["area"])
+    assert [item["used"] for item in unused] == [False] * 3
+    assert inputs["gravity"]["used"] is True
+    assert "Ingate velocity limit (not used)" in page.read_text("utf-8")
 
 
 def _input_labels(printed: dict[str, str]) -> dict[str, str]:
@@ -815,6 +872,7 @@ def test_the_json_file_has_every_value_in_si_the_warnings_and_the_sources(
     assert sizing is not None
     assert values["choke_area_m2"] == (sizing.choke_area_m2, "m2")
     assert values["metal_level_m"] == (0.17, "m")
+    assert sizing.velocities is not None
     (velocity,) = sizing.velocities.ingates
     (ingate,) = document["ingates"]
     assert ingate["velocity"] == {"value": velocity.velocity_m_per_s, "unit": "m/s"}
@@ -1169,13 +1227,24 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
 
 
 @pytest.mark.usefixtures("pdf_fonts")
-@pytest.mark.parametrize("sized", [True, False])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        (),
+        ((MANUAL, CHART),),
+        (
+            ("metal_level_m = 0.17", "metal_level_m = 0.03"),
+            (POINT, "point_m = [0.0, 0.04, 0.035]\n"),
+        ),
+    ],
+    ids=["sized", "no pour time", "every ingate left out"],
+)
 def test_the_pdf_file_has_pages_and_the_title_of_the_calculation(
-    project: Path, capsys: pytest.CaptureFixture[str], sized: bool
+    project: Path, capsys: pytest.CaptureFixture[str], changes: tuple[tuple[str, str], ...]
 ) -> None:
     from PySide6.QtPdf import QPdfDocument
 
-    inputs = _write(project, _changed() + FILTERS if sized else _changed((MANUAL, CHART)))
+    inputs = _write(project, _changed(*changes) + FILTERS)
     output = project.with_name("out")  # a PDF whatever the suffix is
     code, _, err = _main(capsys, "gating", project, "--inputs", inputs, "--pdf", output)
     assert code == cli.EXIT_OK, err
@@ -1293,6 +1362,18 @@ def test_without_fonts_no_file_is_written(
     assert not json_output.exists()
 
 
+def test_the_error_without_fonts_is_one_line_and_not_an_unexpected_error(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, qapp: object
+) -> None:
+    from PySide6.QtGui import QFontDatabase
+
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output = project.with_name("out.pdf")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--pdf", output]
+    message = "the PDF report needs fonts, and this Qt platform has none installed"
+    assert _main(capsys, *argv) == (cli.EXIT_ERROR, "", f"error: {message}\n")
+
+
 @pytest.mark.parametrize("module", ["QtGui", "mrfoundry.app.report_export"])
 def test_a_pdf_without_the_qt_libraries_is_an_error_and_our_own_broken_import_is_not_hidden(
     project: Path,
@@ -1318,6 +1399,19 @@ def test_a_pdf_without_the_qt_libraries_is_an_error_and_our_own_broken_import_is
     assert (f"error: {needed}cannot open shared object file\n" == err) is not ours
     assert not output.exists()
     assert not json_output.exists()
+
+
+def test_the_usage_line_of_the_cli_module_has_every_option_of_the_help(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["gating", "--help"])
+    option = re.compile(r"--[a-z]+")
+    usage = capsys.readouterr().out.split("\n\n")[0]
+    assert cli.__doc__ is not None
+    (line,) = re.findall(r"^    mrf gating .*(?:\n {5,}.*)*", cli.__doc__, re.MULTILINE)
+    assert option.findall(line) == option.findall(usage)
+    assert "--pdf" in line
 
 
 def test_when_the_json_file_fails_the_html_file_is_not_written(

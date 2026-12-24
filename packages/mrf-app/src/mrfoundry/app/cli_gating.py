@@ -38,7 +38,7 @@ through a temporary file as the other outputs of ``mrf``; an existing one is rep
 ``--html`` writes the same result as one self-contained page
 (:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
 print variant of that page, with the exact SI values in the text, through the draft PDF writer of
-the project report (:func:`mrfoundry.app.report_pdf.html_to_pdf_bytes`).
+the project report (:func:`mrfoundry.app.report_export.render_pdf_bytes`).
 
 Two outputs of one call are never the same file. The content of every file is made before the first
 one is written, in the order JSON, HTML, PDF. When one then fails, those written before it stay,
@@ -403,20 +403,15 @@ def _warning_lines(warnings: Sequence[ImportWarning | RuleWarning]) -> list[str]
 def _pdf_bytes(page: str) -> bytes:
     """The draft PDF of ``page``. Without the Qt libraries or a font the error is a ``ValueError``,
     which ``cli.main`` reports like any other."""
-    from mrfoundry.app.report_export import PdfFontsMissingError
+    from mrfoundry.app.report_export import (
+        PdfFontsMissingError,
+        PdfQtMissingError,
+        render_pdf_bytes,
+    )
 
     try:
-        from mrfoundry.app.report_pdf import html_to_pdf_bytes
-    except ImportError as exc:
-        if (exc.name or "").startswith("mrfoundry"):
-            raise  # our own module is broken: a program error, not the environment
-        detail = " ".join(str(exc).split())  # one line, whatever the loader printed
-        raise ValueError(
-            f"the PDF file needs the Qt libraries, and one could not be loaded: {detail}"
-        ) from exc
-    try:
-        return html_to_pdf_bytes(page)
-    except PdfFontsMissingError as exc:
+        return render_pdf_bytes(page, subject="the PDF file")
+    except (PdfFontsMissingError, PdfQtMissingError) as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -501,7 +496,11 @@ def gating_lines(
     if rows.governing_filter_criterion is not None:
         criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
         lines.append(f"required filter area from: {criterion}")
-    lines += _input_lines(inputs, sizing_used=rows.missing_sizing is None)
+    lines += _input_lines(
+        inputs,
+        sizing_used=rows.missing_sizing is None,
+        left_out=[ingate.left_out for ingate in rows.ingates],
+    )
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
     lines += [
         f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
@@ -543,14 +542,18 @@ def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
     ]
     if ingate.exceeds_limit is not None:
         parts.append("above the limit" if ingate.exceeds_limit else "within the limit")
+    if ingate.left_out:
+        parts.append("left out: not below the metal level")
     return ", ".join(parts)
 
 
-def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
+def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[bool]) -> list[str]:
     """The inputs that are not among the rows of the result: those have the levels, the gating mass
     and an entered pour time.
 
     Without ``sizing_used`` the steps after the pour time did not run, so their inputs are marked.
+    ``left_out`` says which ingates the calculation leaves out: the area of such an ingate is
+    marked, and with all of them left out also the velocity limit and the flow split.
     """
     mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
     head_method = (
@@ -570,16 +573,20 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
             f"{' : '.join(_number(part) for part in ratio.ratio)} "
             f"(sprue bottom : runner : ingates), {ratio.system_type}",
         ),
+    ]
+    for_velocities = [
         (
             "ingate velocity limit",
             f"{_number(limit.velocity_limit_m_per_s.value, _VELOCITY_UNIT)}, {verified}",
         ),
     ]
+    velocities_used = sizing_used and not all(left_out)
     if inputs.flow_split is not None:
-        for_sizing.append(("flow split", ", ".join(_number(part) for part in inputs.flow_split)))
-    elif sizing_used:
-        for_sizing.append(("flow split", "not given, in proportion to the ingate areas"))
-    for_sizing += _filter_texts(inputs.filters)
+        for_velocities.append(
+            ("flow split", ", ".join(_number(part) for part in inputs.flow_split))
+        )
+    elif velocities_used:
+        for_velocities.append(("flow split", "not given, in proportion to the ingate areas"))
     always = [
         ("solid density", _number(inputs.density_solid_kg_per_m3.value, _DENSITY_UNIT)),
         *(
@@ -588,13 +595,21 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
         ),
         *_pour_time_texts(inputs.pour_time),
         *(
-            (f"ingate {number}", _ingate_input_text(ingate, sizing_used=sizing_used))
-            for number, ingate in enumerate(inputs.ingates, start=1)
+            (f"ingate {number}", _ingate_input_text(ingate, area_used=sizing_used and not out))
+            for number, (ingate, out) in enumerate(
+                zip(inputs.ingates, left_out, strict=True), start=1
+            )
         ),
     ]
-    mark = "" if sizing_used else " (not used)"
-    return [f"input {label}{mark}: {text}" for label, text in for_sizing] + [
-        f"input {label}: {text}" for label, text in always
+    return [
+        f"input {label}{'' if used else ' (not used)'}: {text}"
+        for texts, used in (
+            (for_sizing, sizing_used),
+            (for_velocities, velocities_used),
+            (_filter_texts(inputs.filters), sizing_used),
+            (always, True),
+        )
+        for label, text in texts
     ]
 
 
@@ -634,16 +649,16 @@ def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
     return []
 
 
-def _ingate_input_text(ingate: IngateInput, *, sizing_used: bool) -> str:
+def _ingate_input_text(ingate: IngateInput, *, area_used: bool) -> str:
     point = ", ".join(
         _number(m_to_mm(display_zero(coordinate_m, LENGTH_ZERO_BELOW_M)))
         for coordinate_m in ingate.point_m
     )
     text = f"point ({point}) mm"
     if ingate.area_m2 is not None:
-        mark = "" if sizing_used else " (not used)"
+        mark = "" if area_used else " (not used)"
         return f"{text}, area {_number(m2_to_cm2(ingate.area_m2), 'cm2')}{mark}"
-    return f"{text}, area from the gating ratio" if sizing_used else text
+    return f"{text}, area from the gating ratio" if area_used else text
 
 
 # ---------------------------------------------------------------------------
@@ -680,7 +695,11 @@ def gating_json(
         "choke_element_by_gating_ratio": rows.choke_element,
         "governing_filter_criterion": rows.governing_filter_criterion,
         "missing_sizing": None if rows.missing_sizing is None else rows.missing_sizing.value,
-        "inputs": _json_inputs(inputs, sizing_used=rows.missing_sizing is None),
+        "inputs": _json_inputs(
+            inputs,
+            sizing_used=rows.missing_sizing is None,
+            left_out=[ingate.left_out for ingate in rows.ingates],
+        ),
         "values": [
             {
                 "group": row.group.value,
@@ -701,6 +720,7 @@ def gating_json(
                 "velocity": _json_cell(ingate.velocity),
                 "velocity_limit": _json_cell(ingate.velocity_limit),
                 "exceeds_limit": ingate.exceeds_limit,
+                "left_out": ingate.left_out,
             }
             for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
         ],
@@ -715,15 +735,19 @@ def _json_cell(cell: GatingCell) -> dict[str, object]:
     return {"value": _finite_or_none(cell.value_si), "unit": cell.si_unit}
 
 
-def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object]:
+def _json_inputs(
+    inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[bool]
+) -> dict[str, object]:
     """The inputs of :func:`_input_lines` and an entered pour time, in SI and not rounded, with
     their source keys.
 
-    ``used`` is ``false`` for an input of the steps that did not run. ``null`` is an input that was
-    not given.
+    ``used`` is ``false`` for an input of the steps that did not run, for the area of an ingate
+    that is ``left_out`` and, with all of them left out, for the velocity limit and the flow
+    split. ``null`` is an input that was not given.
     """
     mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
     filters = inputs.filters
+    velocities_used = sizing_used and not all(left_out)
     return {
         "density_liquid": _json_sourced(
             inputs.density_liquid_kg_per_m3, _DENSITY_UNIT, used=sizing_used
@@ -746,12 +770,12 @@ def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object
             "used": sizing_used,
         },
         "velocity_limit": {
-            **_json_sourced(limit.velocity_limit_m_per_s, _VELOCITY_UNIT, used=sizing_used),
+            **_json_sourced(limit.velocity_limit_m_per_s, _VELOCITY_UNIT, used=velocities_used),
             "verified": limit.verified,
         },
         "flow_split": None
         if inputs.flow_split is None
-        else {"value": list(inputs.flow_split), "unit": "1", "used": sizing_used},
+        else {"value": list(inputs.flow_split), "unit": "1", "used": velocities_used},
         "filters": None
         if filters is None
         else {
@@ -773,9 +797,11 @@ def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object
                 "point": {"value": list(ingate.point_m), "unit": "m", "used": True},
                 "area": None
                 if ingate.area_m2 is None
-                else {"value": ingate.area_m2, "unit": "m2", "used": sizing_used},
+                else {"value": ingate.area_m2, "unit": "m2", "used": sizing_used and not out},
             }
-            for number, ingate in enumerate(inputs.ingates, start=1)
+            for number, (ingate, out) in enumerate(
+                zip(inputs.ingates, left_out, strict=True), start=1
+            )
         ],
     }
 

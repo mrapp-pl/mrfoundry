@@ -408,6 +408,69 @@ def test_an_ingate_above_the_limit_is_marked() -> None:
     assert [row[-1] for row in fast[header + 1 : header + 3]] == ["no", "yes"]
 
 
+@pytest.mark.parametrize("area", [None, 8e-4], ids=["area from the ratio", "entered area"])
+def test_a_left_out_ingate_keeps_its_row_without_a_flow(area: float | None) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.08), area), IngateInput((0.2, 0.05, 0.0), area))
+    inputs = _inputs(metal_level_m=0.05, ingates=ingates)
+    result = _calculate(inputs)
+    assert result.value.sizing is not None
+    velocities = result.value.sizing.velocities
+    assert velocities is not None
+    (flow,) = velocities.ingates
+    parsed = _parsed(render_gating_section(inputs, result))
+    left_out, kept = (
+        [row for row in parsed.rows if row[0] == number and len(row) == 6][-1]
+        for number in ("1", "2")
+    )
+    assert left_out[2:] == ["\N{EM DASH}"] * 3 + ["left out"]
+    assert kept[5] in ("yes", "no")
+    (exact,) = [row for row in parsed.exact_rows if f"{flow.velocity_m_per_s!r} m/s" in row]
+    assert exact[2:] == [
+        f"{flow.area_m2!r} m2",
+        f"{flow.flow_m3_per_s!r} m3/s",
+        f"{flow.velocity_m_per_s!r} m/s",
+    ]
+
+
+def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> None:
+    out = _render(_inputs(metal_level_m=0.05, ingates=(IngateInput((0.0, 0.05, 0.08)),)))
+    (row,) = [row for row in _parsed(out).rows if row[-1] == "left out"]
+    assert row[0] == "1"
+    assert "No ingate lies below the metal level, so there is no velocity to check" in out
+    assert "Velocity limit: " not in out
+    assert _row(out, "Ingate velocity limit (not used)")[0] == "0.5 m/s"
+    assert "count only for an ingate below the metal level, and there is none" in out
+    assert _row(out, "Gravity g")[0] == "10.0 m/s2"
+    assert "The mean flow is split" not in out
+
+
+@pytest.mark.parametrize(
+    ("flow_split", "split"),
+    [
+        (None, "in proportion to the ingate areas (G6)"),
+        ((0.4, 0.6), "by the given fractions, scaled to add up to 1 (G6)"),
+    ],
+)
+def test_a_left_out_ingate_is_named_in_the_inputs_and_the_method(
+    flow_split: tuple[float, float] | None, split: str
+) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.08), 8e-4), IngateInput((0.2, 0.05, 0.0), 7e-4))
+    out = _render(_inputs(metal_level_m=0.05, ingates=ingates, flow_split=flow_split))
+    assert _row(out, "Ingate areas")[0] == "8 cm2 (not used), 7 cm2"
+    assert "is that of an ingate at the metal level or above it, which is left out" in out
+    assert f"The mean flow is split over the ingates below the metal level {split}." in out
+
+
+def test_entered_areas_of_other_ingates_are_refused_also_next_to_a_left_out_one() -> None:
+    def inputs(open_area_m2: float) -> GatingInputs:
+        above, below = (0.0, 0.05, 0.08), (0.2, 0.05, 0.0)
+        ingates = (IngateInput(above, 8e-4), IngateInput(below, open_area_m2))
+        return _inputs(metal_level_m=0.05, ingates=ingates)
+
+    with pytest.raises(ValueError, match="ingate areas differs"):
+        render_gating_section(inputs(7e-4), _calculate(inputs(8e-4)))
+
+
 def test_a_rounding_residue_of_a_level_reads_zero() -> None:
     inputs = _inputs()
     result = _calculate(inputs)
@@ -422,6 +485,118 @@ def _exact_row(fragment: str, label: str) -> list[str]:
     parsed = _parsed(fragment)
     (index,) = [i for i, row in enumerate(parsed.rows) if row and row[0] == label]
     return parsed.exact_rows[index]
+
+
+_LEVEL_LABELS = (
+    "Lowest level of the casting",
+    "Highest level of the casting",
+    "Reference gate level",
+    "Metal level in the pouring basin",
+)
+
+
+def _box_at(
+    offset_m: float, gate_above_bottom_m: float = 0.003
+) -> tuple[GatingInputs, Result[GatingCalculation]]:
+    """:data:`BOX` moved by ``offset_m`` along every axis."""
+    low, high = (offset_m,) * 3, (offset_m + 0.2, offset_m + 0.1, offset_m + 0.1)
+    mesh = boxes_union_mesh([(low, high)])
+    gate_m = offset_m + gate_above_bottom_m
+    inputs = _inputs(
+        gate_level_m=gate_m,
+        metal_level_m=offset_m + 0.2,
+        ingates=(
+            IngateInput((offset_m, offset_m + 0.05, gate_m)),
+            IngateInput((offset_m + 0.203, offset_m + 0.05, gate_m)),
+        ),
+    )
+    box = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    return inputs, calculate_gating(box, (0.0, 0.0, 1.0), inputs, layer_count=50)
+
+
+def _level_texts(fragment: str) -> list[str]:
+    return [_row(fragment, label)[0] for label in _LEVEL_LABELS]
+
+
+def _ingate_points(fragment: str) -> list[list[str]]:
+    """The given point and the point on the casting of every ingate."""
+    rows = _parsed(fragment).rows
+    header = next(i for i, row in enumerate(rows) if row[1:2] == ["Given point (x, y, z)"])
+    return [row[1:3] for row in rows[header + 1 : header + 3]]
+
+
+def test_the_levels_far_from_the_origin_are_as_fine_as_the_casting_height() -> None:
+    inputs, result = _box_at(1234.5678)
+    out = render_gating_section(inputs, result)
+    assert _row(out, "Casting height") == ["100 mm"]
+    assert _level_texts(out) == ["1234567.8 mm", "1234667.8 mm", "1234570.8 mm", "1234767.8 mm"]
+    heights = result.value.heights
+    exact = (
+        heights.bottom_level_m,
+        heights.top_level_m,
+        inputs.gate_level_m,
+        inputs.metal_level_m,
+    )
+    for label, level in zip(_LEVEL_LABELS, exact, strict=True):
+        assert _exact_row(out, label) == [f"{level!r} m"]
+
+
+def test_the_ingate_points_far_from_the_origin_are_as_fine_as_the_casting_height() -> None:
+    out = render_gating_section(*_box_at(1234.5678))
+    y_z = "1234617.8 mm, 1234570.8 mm"
+    assert _ingate_points(out) == [
+        [f"1234567.8 mm, {y_z}"] * 2,
+        [f"1234770.8 mm, {y_z}", f"1234767.8 mm, {y_z}"],
+    ]
+
+
+def test_print_shows_the_levels_far_from_the_origin_with_their_exact_values() -> None:
+    inputs, result = _box_at(1234.5678)
+    token = report_html._FOR_PRINT.set(True)
+    try:
+        out = render_gating_section(inputs, result)
+    finally:
+        report_html._FOR_PRINT.reset(token)
+    heights = result.value.heights
+    assert _level_texts(out) == [
+        f"1234567.8 mm ({heights.bottom_level_m!r} m)",
+        f"1234667.8 mm ({heights.top_level_m!r} m)",
+        f"1234570.8 mm ({inputs.gate_level_m!r} m)",
+        f"1234767.8 mm ({inputs.metal_level_m!r} m)",
+    ]
+
+
+def test_levels_and_points_one_step_of_the_casting_height_apart_do_not_read_the_same() -> None:
+    # The casting height, 100 mm, counts in steps of 0.1 mm. Rounding to that step, which is that
+    # of six digits here, writes some of these pairs the same, so they need one more digit.
+    needed = 0
+    for tie in range(10):
+        bottom_m = 12.0 + 1e-4 * tie + 5e-5
+        gate_m = bottom_m + 1e-4
+        needed += f"{bottom_m * 1000:.6g}" == f"{gate_m * 1000:.6g}"
+        inputs, result = _box_at(bottom_m, gate_above_bottom_m=1e-4)
+        first, second = result.value.ingates
+        # As if the first point had been moved down to the bottom of the casting.
+        point = (*first.snapped.given_point_m[:2], bottom_m)
+        snapped = first.snapped.model_copy(update={"snapped_point_m": point})
+        ingates = (dataclasses.replace(first, snapped=snapped), second)
+        value = dataclasses.replace(result.value, ingates=ingates)
+        out = render_gating_section(inputs, result.model_copy(update={"value": value}))
+        bottom, _, gate, _ = _level_texts(out)
+        assert bottom != gate, bottom_m
+        given, on_casting = _ingate_points(out)[0]
+        assert given != on_casting, bottom_m
+    assert needed > 0
+
+
+def test_the_levels_and_points_near_the_origin_keep_six_digits() -> None:
+    out = render_gating_section(*_box_at(0.31234567))
+    assert _level_texts(out) == ["312.346 mm", "412.346 mm", "315.346 mm", "512.346 mm"]
+    y_z = "362.346 mm, 315.346 mm"
+    assert _ingate_points(out) == [
+        [f"312.346 mm, {y_z}"] * 2,
+        [f"515.346 mm, {y_z}", f"512.346 mm, {y_z}"],
+    ]
 
 
 @pytest.mark.parametrize("gate_level_m", [-0.05, 0.02], ids=["gate_below", "gate_inside"])
@@ -450,6 +625,8 @@ def test_every_result_stands_at_its_label_with_its_unit(
     masses, sizing = value.masses, value.sizing
     assert sizing is not None
     assert sizing.filters is not None
+    velocities = sizing.velocities
+    assert velocities is not None
     areas = sizing.areas
     for label, number, unit in (
         ("Casting height", heights.casting_height_m, "m"),
@@ -505,7 +682,7 @@ def test_every_result_stands_at_its_label_with_its_unit(
     )
     for number, found in enumerate(by_ingate):
         assert len(found) == 2
-        placed, flow = value.ingates[number], sizing.velocities.ingates[number]
+        placed, flow = value.ingates[number], velocities.ingates[number]
         lengths = (
             *placed.snapped.given_point_m,
             *placed.snapped.snapped_point_m,
@@ -608,8 +785,12 @@ _DOCSTRING_LIMITS = (
     "fills, but the poured mass is still that of the whole casting. The choke, the flow and the "
     "velocities are then larger than those that fill that part in the pour time;",
     "the effective head and the choke use the reference gate level alone, also when the ingates "
-    "lie at another level or at several levels. The flow is split over all ingates, also over "
-    "one that lies above the metal level. A warning says so in both cases;",
+    "lie at another level or at several levels. A warning says so;",
+    "an ingate at the metal level or above it is left out: it gets no flow and no velocity, and "
+    "the flow is divided among the other ingates, by their areas or by the engineer's fractions "
+    "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
+    "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
+    "ingate area;",
     "the layout checks of the rules that need more than these inputs (velocity reducer, filter "
     "in free fall, one-sided runner) and the sprue taper (``G5``) are not called.",
 )
