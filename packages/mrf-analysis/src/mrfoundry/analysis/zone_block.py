@@ -39,6 +39,7 @@ Compared with our solidification solver on 16 made-up castings that warn, each w
 good conductor of heat (2 mm cells), the modulus of the block was 7 % below to 18 % above the
 solver for the poor one and up to 35 % above it for the good one: the solver also counts the heat
 that flows into the thin wall, the block does not. That of the zone was 3 to 34 % below the solver.
+A block around crossing plates is worse ("Limits").
 
 Limits
 ------
@@ -53,6 +54,10 @@ Limits
 * The block is still a geometric estimate. Heat that flows from the block into a thin wall is
   not in it, so the true value lies mostly below it, most for a metal that conducts heat well. A
   riser sized from it is then larger than needed.
+* The more sides walls join, the less surface the block has, and the more its modulus is too high.
+  For a cube of 40 mm around the crossing of three plates, all of 6, 10 or 14 mm, it was 37 to 58 %
+  above our solver for the poor conductor and 94 to 102 % above it for the good one. That of the
+  zone was 15 to 50 % below the solver.
 * Only the modulus is that of the thick part. The volume that the riser feeds stays that of the
   whole zone.
 * No warning is no proof that the modulus of the zone fits its thick part.
@@ -378,8 +383,9 @@ def block_modulus_warning(
             f"thinner parts (walls, bars or a taper): the thick part alone has about "
             f"{block_modulus_m * 1e3:.2f} mm, {more_text} % more (the program warns above "
             f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
-            "thick part, so use the modulus of the thick part for the riser; the volume to feed "
-            "stays that of the whole zone"
+            "thick part, so use the modulus of the thick part for the riser; that is usually on "
+            "the safe side and can make the riser larger than needed, much larger where walls join "
+            "the thick part on several sides; the volume to feed stays that of the whole zone"
         ),
     )
 
