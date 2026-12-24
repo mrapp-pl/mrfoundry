@@ -827,6 +827,10 @@
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
+        <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
+        <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>
@@ -907,8 +911,8 @@
         <translation>Bryła nie ma żadnego woksela w siatce wokselowej odlewu z formą: rozmiar woksela jest dla niej zbyt duży, zakrywają ją inne bryły albo leży poza grubością masy.</translation>
     </message>
     <message>
-        <source>The voxel grid of the casting and the mold cuts off part of a chill or a sleeve (voxels: {count}). Give a larger sand thickness on that side.</source>
-        <translation>Siatka wokselowa odlewu z formą obcina część ochładzalnika lub otuliny (liczba wokseli: {count}). Podaj większą grubość masy z tej strony.</translation>
+        <source>The voxel grid of the casting and the mold cuts off part of a chill or a sleeve (voxels: {count}). Give a larger sand thickness on that side, or a higher mold above the open top.</source>
+        <translation>Siatka wokselowa odlewu z formą obcina część ochładzalnika lub otuliny (liczba wokseli: {count}). Podaj większą grubość masy z tej strony albo wyższą formę nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
         <source>Bodies of different mold materials overlap, and no rule says which one comes first (voxels: {count}). The body given first keeps them. Make the bodies not overlap.</source>

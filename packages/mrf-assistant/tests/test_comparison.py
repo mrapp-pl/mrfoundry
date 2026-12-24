@@ -49,6 +49,9 @@ class Zone(ToolOutput):
     zone: Count
     modulus_m: Meters | None
     modulus_uncertainty_m: Meters | None = None
+    radius_m: Meters = 0.01
+    radius_uncertainty_m: Meters | None = None
+    radius_uncertainty_above_m: Meters | None = None
     area_m2: SquareMeters = 1.0
     position_m: tuple[Meters, Meters, Meters] = (0.0, 0.0, 0.0)
 
@@ -413,6 +416,55 @@ def test_values_from_a_grid_carry_a_warning_about_their_error() -> None:
         "smallest of 2 compared values (order not certain; see the warning): modulus of zone 1"
     )
     assert text.count(UNKNOWN_ERROR.message) == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "is_tie"),
+    [  # how much smaller and how much larger the true radius can be
+        ((0.0, 0.003), (0.0, 0.0), True),
+        ((0.0, 0.0), (0.003, 0.0), True),
+        ((0.0, 0.0012), (0.0012, 0.0), True),
+        ((0.003, 0.0), (0.0, 0.003), False),  # both errors move the values apart
+        ((0.0009, 0.0009), (0.0009, 0.0009), False),
+    ],
+)
+def test_uncertainties_of_each_direction_are_told_apart(
+    first: tuple[float, float], second: tuple[float, float], is_tie: bool
+) -> None:
+    chat = Chat("feeding_zones")
+    zones = tuple(
+        Zone(
+            zone=n,
+            modulus_m=None,
+            radius_m=radius_m,
+            radius_uncertainty_m=below_m,
+            radius_uncertainty_above_m=above_m,
+        )
+        for n, radius_m, (below_m, above_m) in ((1, 0.010, first), (2, 0.012, second))
+    )
+    chat.call_zones(Zones(zones=zones))
+    record = chat.compare("/zones/0/radius_m", "/zones/1/radius_m")
+    assert record.output is not None
+    assert len(record.output.data["smallest"]) == (2 if is_tie else 1)
+    assert UNKNOWN_ERROR not in record.warnings
+
+
+@pytest.mark.parametrize("bounds_m", [(None, None), (0.001, None), (None, 0.001)])
+def test_both_directions_must_be_stated(bounds_m: tuple[float | None, float | None]) -> None:
+    chat = Chat("feeding_zones")
+    below_m, above_m = bounds_m
+    zones = tuple(
+        Zone(
+            zone=n,
+            modulus_m=None,
+            radius_m=0.01 * n,
+            radius_uncertainty_m=below_m,
+            radius_uncertainty_above_m=above_m,
+        )
+        for n in (1, 2)
+    )
+    chat.call_zones(Zones(zones=zones))
+    assert UNKNOWN_ERROR in chat.compare("/zones/0/radius_m", "/zones/1/radius_m").warnings
 
 
 def test_values_that_all_state_their_uncertainty_need_no_such_warning() -> None:

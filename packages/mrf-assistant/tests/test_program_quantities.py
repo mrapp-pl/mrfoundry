@@ -28,7 +28,6 @@ _TWO_GRIDS = "no tool compares an analysis with one on a finer grid"
 _SOLIDIFICATION = "no tool runs a solidification calculation or reads its results"
 NOT_RETURNED = {
     "mrfoundry.analysis.convergence": _TWO_GRIDS,
-    "mrfoundry.analysis.feeding": "no tool calculates feeding routes",
     "mrfoundry.analysis.feeding_convergence": _TWO_GRIDS,
     "mrfoundry.analysis.hot_spot_convergence": _TWO_GRIDS,
     "mrfoundry.mesh.material_domain": _SOLIDIFICATION,
@@ -37,8 +36,8 @@ NOT_RETURNED = {
     "mrfoundry.workflow.hot_spot_check": _SOLIDIFICATION,
     "mrfoundry.workflow.solidification": _SOLIDIFICATION,
 }
-"""Modules and packages whose warnings no tool can return, with the reason. Take a module out when a tool
-starts to use it, and add it to ``PROGRAM_QUANTITIES``."""
+"""Modules and packages whose warnings no tool can return, with the reason. Take a module out when a
+tool starts to use it, and add it to ``PROGRAM_QUANTITIES``."""
 
 
 def _exception(module_name: str) -> str | None:
