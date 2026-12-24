@@ -296,3 +296,36 @@ def test_the_model_extent_warnings_show_the_wall_the_extent_and_the_count() -> N
     message = panel.warning_message(few)
     assert "Only 0.50 voxels across the smallest dimension of the model" in message
     assert "at least 4 are needed" in message
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_the_head_error_of_the_fill_profile_can_have_either_sign() -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import ensure_translation_binary
+
+    warning = AnalysisWarning(
+        code="low_confidence",
+        message=_SENTINEL,
+        quantity="effective_head_error_bound",
+        value=0.048,
+        valid_min=0.0,
+        valid_max=0.01,
+    )
+    panel = _panel()
+
+    assert panel.warning_message(warning).endswith(
+        "can be too high or too low by up to 4.8 %, and the choke too small or too large."
+    )
+    translator = QTranslator()
+    assert translator.load(str(ensure_translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        panel.decimal_point = lambda: ","
+        polish = panel.warning_message(warning)
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert polish != panel.warning_message(warning)
+    assert "4,8 %" in polish
+    assert "{" not in polish

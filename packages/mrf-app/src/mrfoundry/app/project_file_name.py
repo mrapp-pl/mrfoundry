@@ -21,3 +21,16 @@ def project_output_path(target: Path) -> Path:
     if file_suffix(target).lower() == PROJECT_SUFFIX or target.name.lower() == PROJECT_SUFFIX:
         return target
     return target.with_name(target.name + PROJECT_SUFFIX)
+
+
+def writes_to_project_name(output: Path) -> bool:
+    """Whether a file written to ``output`` would get the name of a project (``.mrcast``).
+
+    The suffix is compared without regard to case. A symbolic link counts when its target has
+    such a name, because the exports write to the target. Dots and spaces at the end of the name
+    are ignored: Windows removes them, so ``part.mrcast.`` is the file ``part.mrcast`` there.
+    """
+    return any(
+        path.name.rstrip(". ").lower().endswith(PROJECT_SUFFIX)
+        for path in (output, output.resolve())
+    )
