@@ -804,6 +804,12 @@ class FeedingZonePanel(QDockWidget):
                     "computer for 1 million voxels at h and more; fewer voxels took less."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
+            parts.append(
+                self.tr(
+                    "The measured shapes have few triangles; a model with many triangles "
+                    "takes longer."
+                )
+            )
         memory = self.tr(
             "The memory estimate for the whole check is about {memory} GiB (the highest "
             "measured use per voxel at h, for 1 million voxels and more)."
