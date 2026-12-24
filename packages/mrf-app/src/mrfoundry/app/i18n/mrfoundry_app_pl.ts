@@ -412,6 +412,10 @@
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
+        <source>Result: the necks depend on the grid.</source>
+        <translation>Wynik: przewężenia zależą od siatki.</translation>
+    </message>
+    <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
@@ -853,6 +857,18 @@
     <message>
         <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
         <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid. Use the finer voxel spacing.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>The change of the neck radius between the two voxel spacings was not checked (necks: {count}): the distances were not measured to the surface of the casting, so the uncertainty of the radius is not known.</source>
+        <translation>Nie sprawdzono zmiany promienia przewężenia między dwoma rozmiarami woksela (przewężenia: {count}): odległości nie były mierzone do powierzchni odlewu, więc niepewność promienia nie jest znana.</translation>
     </message>
     <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>

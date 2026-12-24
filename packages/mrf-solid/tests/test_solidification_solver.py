@@ -925,6 +925,24 @@ def test_metal_that_melts_again_only_in_part_counts_as_remelted() -> None:
     assert np.count_nonzero(np.isfinite(result.solidification_time_s)) == 3
 
 
+def test_metal_poured_just_above_the_liquidus_begins_to_freeze_at_time_zero() -> None:
+    # So little above it that the enthalpy is that at the liquidus after rounding. The middle cell
+    # has no heat flow in the first step, so its enthalpy did not fall when it reached the limit.
+    metal = alloy(freezing={750.0: 1.0, 800.0: 0.0}, latent=1e6)
+    pour_k = math.nextafter(800.0, math.inf)
+    table = build_enthalpy_table(metal)
+    assert table.enthalpy_j_per_m3(pour_k) == table.fully_liquid_enthalpy_j_per_m3
+    result = simulate_solidification(
+        bar([SAND] * 4 + [METAL] * 5 + [SAND] * 4),
+        by_id(metal, mold(), interface(1000.0)),
+        initial=InstantFill(pour_temperature_k=pour_k, mold_temperature_k=MOLD_K),
+        settings=RunSettings(end_time_s=1e6, stop_when_solid=True),
+        outer=held(x_min=MOLD_K, x_max=MOLD_K),
+    )
+    assert result.liquidus_time_s[4:9, 0, 0].tolist() == [0.0] * 5
+    assert np.all(result.solidification_time_s[4:9] > 0.0)
+
+
 def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None:
     """A step that writes random enthalpies, against the definition for one cell at a time.
 

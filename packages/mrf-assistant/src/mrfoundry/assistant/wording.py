@@ -98,6 +98,20 @@ class Wording:
     """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
     other_text: str
     """An input text that is not that of the first calculation, with ``{}`` for its name."""
+    smallest_of: str
+    """The result of a comparison, with ``{}`` for the number of values compared."""
+    largest_of: str
+    ascending_of: str
+    uncertain_order: str
+    """The mark of a comparison of values whose error is not known."""
+    not_compared: str
+    """The mark of a comparison that left out ``{}`` values of the list."""
+    without_value: str
+    """The mark of a comparison of a list where ``{}`` items have no value."""
+    like_it: str
+    """Before a value that is not distinguishable from the smallest or largest one."""
+    like_smaller: str
+    """Before a value that is not distinguishable from one before it in the order."""
     note: str
     """The last line of every answer: what was checked and what was not."""
 

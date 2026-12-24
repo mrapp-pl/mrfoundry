@@ -48,7 +48,59 @@ counts as outside (see "Bodies").
 5. **Necks.** Two zones that touch are connected by a neck. Its radius is the highest pass
    between them, the radius of the largest sphere that can move from one zone to the
    other. A riser on one zone feeds the other only through this neck (the Heuvers
-   criterion, ``lit_modulus.md``).
+   criterion, ``lit_modulus.md``). How far the radius can be from the true one is in "Neck
+   radius".
+
+Neck radius
+-----------
+
+The radius ``k`` of a neck is read at voxel centers. This section compares it with the **true
+radius** ``n``: the radius of the largest ball whose center can move from the peak voxel center of
+the one hot spot to that of the other inside the solid, by whatever way, and 0 when there is no way.
+The solid is the surface mesh; how far the mesh lies from the CAD model is not included, nor is the
+rounding error of the field (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`).
+``g`` is the voxel diagonal ``|spacing|``. On a field measured to the surface both sides are
+bounded (own derivation):
+
+* **The true radius can be smaller**, by at most ``k - sqrt(k^2 - g^2 / 4)``, and by ``k`` for
+  ``k <= g / 2`` (:attr:`ZoneConnection.neck_radius_uncertainty_m`). The voxels of the two zones
+  hold a chain of neighboring voxel centers from one hot spot to the other on which the field is
+  nowhere below ``k``, because each zone was flooded in the order of decreasing pass height. Join
+  the centers by straight links. Somewhere on this way is a point ``m`` with a surface point ``p``
+  no farther than ``n``; otherwise a larger ball could move along it. ``m`` lies on the link of two
+  centers ``u`` and ``v``, at the distances ``s`` and ``t`` from them, with ``s + t <= g``, also
+  for neighbors across a voxel corner. The mean of ``|u - p|^2`` and ``|v - p|^2``, weighted by
+  ``t`` and ``s``, is ``|m - p|^2 + s t <= n^2 + g^2 / 4``, and ``k^2`` is not larger than the
+  smaller of the two. For ``k <= g / 2`` this leaves ``n = 0`` possible: the two centers can lie
+  in parts of the solid that do not touch at all, closer together than the grid can separate, and
+  the neck exists only on the grid. The
+  grid cannot tell such a neck from a real one (:attr:`ZoneConnection.connection_shown`).
+* **The true radius can be larger**, by at most ``b - k + g / 2``
+  (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`), where ``b`` is the narrowest neck on
+  the widest way between the two hot spots through any zones. Follow the center of the largest ball
+  and take the voxel that holds it at every moment. Voxels that follow each other share at least a
+  corner, and for ``n > g / 2`` their centers lie inside the ball, so in the same piece of the
+  casting: they are neighbors. The center of each is at most ``g / 2`` from the way, and the
+  distance to the surface changes by no more than the distance moved, so the field on this chain
+  is at least ``n - g / 2``. Hence ``b >= n - g / 2``. (For ``n <= g / 2`` the chain may leave the
+  solid, but then the bound says nothing more than ``n <= g / 2``.) For a neck that is itself the
+  narrowest place of the widest way, ``b = k`` and the bound is ``g / 2``. Every neck of a feeding
+  route (:mod:`.feeding`) is one. Beside a wider way through other zones ``b`` is larger than
+  ``k``: a ball that takes the direct way cannot be larger than one that may take any.
+
+Both bounds also hold for the largest ball that stays on the direct way of a neck beside a wider
+one: the chain of the first bound lies in the two zones, so a ball of the lower radius passes along
+it, and no ball on the direct way is larger than the largest on any way. The upper bound is wide
+there, because it is the bound of the wider way.
+
+So the whole error is at most half a voxel diagonal to either side for a neck on the widest way,
+and on the side where the true neck is smaller it falls as ``g^2 / (8 k)`` once ``k`` is well above
+``g``. Both values are limits, not estimates, and the radius is not corrected. Not covered are:
+
+* the field of a bare grid, also where a casting falls back to it (:mod:`.edt_field`). It can be too
+  high by more than a diagonal at a re-entrant edge or in a narrow gap ("Threshold"), and a neck
+  is such a place. Both values are ``None`` there;
+* a real neck of at most half a diagonal that the grid closes: it is not in the list at all.
 
 Bodies
 ------
@@ -542,22 +594,46 @@ class ZoneConnection:
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
             distance field, with the grid error of :attr:`HotSpot.inscribed_radius_m`. On a
-            field measured to the surface it is mostly low, by up to about half a voxel diagonal.
-            It can be high where the neck is shorter than about a voxel, because the centers of
-            two neighboring voxels can lie on both sides of it. On the field of a bare grid the
+            field measured to the surface it is mostly low. It can be high where the neck is
+            shorter than about a voxel, because the centers of two neighboring voxels can lie on
+            both sides of it. The next two attributes bound both errors. On the field of a bare
+            grid the
             error has either sign: high by up to about one voxel diagonal where the field
             overestimates the distance to the surface, more at a re-entrant edge (0 to ``h / 2``
             where the faces of the neck lie on voxel faces), low by up to half a voxel diagonal
             where the voxel centers lie off the axis of the neck. Not corrected.
+        neck_radius_uncertainty_m: How much smaller than ``neck_radius_m`` the true radius can
+            be at most, because of the voxel grid (module docstring, "Neck radius"). Equal to
+            ``neck_radius_m`` when the grid does not show that the neck exists. ``None`` on the
+            field of a bare grid, which has no such bound.
+        neck_radius_uncertainty_above_m: How much larger than ``neck_radius_m`` the true radius
+            can be at most (same section); ``None`` on the field of a bare grid.
     """
 
     zone_a: int
     zone_b: int
     neck_radius_m: float
+    neck_radius_uncertainty_m: float | None = None
+    neck_radius_uncertainty_above_m: float | None = None
+
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here: the true radius cannot
+        be 0, as the reported one is above half a voxel diagonal. ``False`` means that the grid
+        cannot tell a neck from no connection, ``None`` that no bound is known."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the neck."""
-        return {"zones": [self.zone_a, self.zone_b], "neck_radius_m": self.neck_radius_m}
+        return {
+            "zones": [self.zone_a, self.zone_b],
+            "neck_radius_m": self.neck_radius_m,
+            "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
+        }
 
 
 @dataclass(frozen=True, eq=False)
@@ -822,6 +898,47 @@ def _pair_maxima(
     order = np.argsort(key)
     key, value = runs(key[order], value[order])
     return key // n, key % n, value
+
+
+def _widest_ways_m(necks: list[tuple[int, int, float]], zone_count: int) -> list[float]:
+    """For every neck ``(zone, zone, radius)``, zones from 0, the narrowest neck on the widest
+    way between its two zones through any zones (module docstring, "Neck radius")."""
+    widest = [radius for _, _, radius in necks]
+    of_zone: list[list[int]] = [[] for _ in range(zone_count)]
+    for e, (a, b, _) in enumerate(necks):
+        of_zone[a].append(e)
+        of_zone[b].append(e)
+    group = list(range(zone_count))
+    members = [[zone] for zone in range(zone_count)]
+    for e in sorted(range(len(necks)), key=lambda e: -necks[e][2]):
+        a, b, radius = necks[e]
+        small, large = sorted((group[a], group[b]), key=lambda i: len(members[i]))
+        if small == large:
+            continue
+        # The widest way between a zone of the one group and one of the other uses this neck.
+        for zone in members[small]:
+            for other in of_zone[zone]:
+                if large in (group[necks[other][0]], group[necks[other][1]]):
+                    widest[other] = radius
+        for zone in members[small]:
+            group[zone] = large
+        members[large] += members[small]
+    return widest
+
+
+def _neck_uncertainties_m(
+    field: DistanceField, neck_radius_m: float, widest_way_m: float
+) -> tuple[float | None, float | None]:
+    """How much smaller and how much larger than ``neck_radius_m`` the true radius of a neck can
+    be at most (module docstring, "Neck radius")."""
+    if field.reference is not DistanceReference.SURFACE:
+        return None, None
+    half_diagonal_m = math.hypot(*field.grid.spacing_m) / 2
+    lowest_m = math.sqrt(max(0.0, neck_radius_m**2 - half_diagonal_m**2))
+    # Exactly half a diagonal, also when the single-precision field puts it a rounding error above.
+    if neck_radius_m <= half_diagonal_m * (1.0 + field.rounding_rtol(neck_radius_m)):
+        lowest_m = 0.0
+    return neck_radius_m - lowest_m, widest_way_m - neck_radius_m + half_diagonal_m
 
 
 type _Neighbors = Callable[
@@ -1394,15 +1511,24 @@ def find_hot_spots(
     zones = np.append(basin_zone + 1, 0).astype(np.int32)[basin_grid]
     del basin_grid
     zones.flags.writeable = False
-    connections = tuple(
-        ZoneConnection(zone_a=int(a) + 1, zone_b=int(b) + 1, neck_radius_m=float(v))
-        for a, b, v in zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True)
-    )
+    necks = list(zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True))
+    connections = []
+    for (a, b, radius), widest in zip(necks, _widest_ways_m(necks, zone_count), strict=True):
+        below_m, above_m = _neck_uncertainties_m(field, radius, widest)
+        connections.append(
+            ZoneConnection(
+                zone_a=a + 1,
+                zone_b=b + 1,
+                neck_radius_m=radius,
+                neck_radius_uncertainty_m=below_m,
+                neck_radius_uncertainty_above_m=above_m,
+            )
+        )
     return HotSpotAnalysis(
         field=field,
         zones=zones,
         hot_spots=tuple(hot_spots),
-        connections=connections,
+        connections=tuple(connections),
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
         warnings=(*all_warnings, *wall_warnings),

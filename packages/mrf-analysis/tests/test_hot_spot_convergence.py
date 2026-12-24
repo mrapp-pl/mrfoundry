@@ -118,7 +118,8 @@ def _assert_consistent(comparison: HotSpotComparison) -> None:
         shift = np.subtract(match.fine_position_m, match.coarse_position_m)
         assert match.shift_m == pytest.approx(float(np.linalg.norm(shift)))
         assert (match.warning is None) == match.position_converged
-    assert comparison.agrees == (
+    assert comparison.agrees == (comparison.hot_spots_agree and comparison.necks_agree)
+    assert comparison.hot_spots_agree == (
         not comparison.unmatched_coarse
         and not comparison.unmatched_fine
         and all(m.position_converged for m in comparison.matches)
