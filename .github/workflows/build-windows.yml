@@ -4,20 +4,30 @@ name: Build Windows
 # bundle, Inno Setup installer, install test. See installer/README.md.
 
 on:
-  # Pushes to main build only when something that goes into the bundle changed, so main has a
-  # run (and the native-binaries-inventory artifact) to compare pull requests against.
+  # Pull requests and pushes to main build only when something that the job reads changed: what
+  # goes into the bundle, and the scripts, tests and local action that its steps run. The push
+  # runs give main a native-binaries-inventory artifact to compare pull requests against.
+  # The two lists must stay the same: tools/tests/test_workflow_tool_paths.py checks it.
   push:
     branches: [main]
     paths:
       - "installer/**"
       - "LICENSE"
+      # Decides the line endings of the text files that the bundle takes from the checkout.
+      - ".gitattributes"
       - "docs/theory/refs.bib"
       - "docs/user/**"
       - "packages/*/src/**"
       - "packages/*/pyproject.toml"
+      # In the *.dist-info folders that the spec copies into the bundle.
+      - "packages/*/LICENSE"
+      # Build hook that `uv sync` runs for mrf-app.
+      - "packages/mrf-app/hatch_build.py"
       - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
+      # Loaded by the pytest step.
+      - "conftest.py"
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
       - "tools/check_bundle_loose_modules.py"
@@ -40,6 +50,45 @@ on:
       - ".github/workflows/build-windows.yml"
       - ".github/actions/setup-uv-qt/**"
   pull_request:
+    paths:
+      - "installer/**"
+      - "LICENSE"
+      # Decides the line endings of the text files that the bundle takes from the checkout.
+      - ".gitattributes"
+      - "docs/theory/refs.bib"
+      - "docs/user/**"
+      - "packages/*/src/**"
+      - "packages/*/pyproject.toml"
+      # In the *.dist-info folders that the spec copies into the bundle.
+      - "packages/*/LICENSE"
+      # Build hook that `uv sync` runs for mrf-app.
+      - "packages/mrf-app/hatch_build.py"
+      - "packages/mrf-native/CMakeLists.txt"
+      - "pyproject.toml"
+      - "uv.lock"
+      # Loaded by the pytest step.
+      - "conftest.py"
+      - "tools/build_app_icon.py"
+      - "tools/bundle_metadata.py"
+      - "tools/check_bundle_loose_modules.py"
+      - "tools/check_bundle_notices.py"
+      - "tools/check_bundle_packages.py"
+      - "tools/check_bundle_tool_versions.py"
+      - "tools/check_native_module_dlls.py"
+      - "tools/tests/test_check_bundle_loose_modules.py"
+      - "tools/tests/test_check_bundle_notices.py"
+      - "tools/tests/test_check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages_gaps_i2.py"
+      - "tools/tests/test_check_bundle_tool_versions.py"
+      - "tools/tests/test_check_native_module_dlls.py"
+      - "tools/tests/test_exe_version_info.py"
+      - "tools/check_qt_gpl_only.py"
+      - "tools/exe_version_info.py"
+      - "tools/native_binaries_inventory.py"
+      - "tools/notices_*.py"
+      - "tools/third_party_licenses.py"
+      - ".github/workflows/build-windows.yml"
+      - ".github/actions/setup-uv-qt/**"
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
   workflow_call:
@@ -550,7 +599,7 @@ jobs:
           # importorskip into an import error, so a PyInstaller that cannot be imported (or
           # moves PyInstaller.archive.writers or PyInstaller.utils.win32.versioninfo) fails
           # this step instead of skipping those tests and passing. A new test file that needs
-          # PyInstaller goes into the list below (and into the push paths at the top).
+          # PyInstaller goes into the list below (and into both path lists at the top).
           # The build environment has no dev group, so pytest is added for this one run only
           # (--with, nothing is installed into the project environment). Its version is the one
           # in uv.lock (the dev group's pytest, the same as every other test run and under the
