@@ -1425,6 +1425,10 @@
         <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
         <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
     </message>
+    <message>
+        <source>Foundry profile</source>
+        <translation>Profil odlewni</translation>
+    </message>
 </context>
 <context>
     <name>GatingResultPanel</name>
@@ -3129,6 +3133,85 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
 </context>
 <context>
+    <name>OfferBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>From the foundry profile</source>
+        <translation>Z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Use this value</source>
+        <translation>Użyj tej wartości</translation>
+    </message>
+    <message>
+        <source>The value was changed by hand, so the source key of the profile was removed.</source>
+        <translation>Wartość zmieniono ręcznie, więc usunięto klucz źródła z profilu.</translation>
+    </message>
+    <message>
+        <source>Only one number of it is in the fields: {value}</source>
+        <translation>W polach jest tylko jedna z jej liczb: {value}</translation>
+    </message>
+    <message>
+        <source>In the fields: {value}</source>
+        <translation>W polach: {value}</translation>
+    </message>
+    <message>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+    </message>
+    <message>
+        <source>Chosen, not in the fields: {value}</source>
+        <translation>Wybrano, ale nie ma w polach: {value}</translation>
+    </message>
+    <message>
+        <source>The foundry profile has no value here that fits the present inputs.</source>
+        <translation>Profil odlewni nie ma tu wartości pasującej do obecnych danych.</translation>
+    </message>
+    <message>
+        <source>Not offered:</source>
+        <translation>Nie zaproponowano:</translation>
+    </message>
+    <message>
+        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+    </message>
+    <message>
+        <source>high</source>
+        <translation>wysoka</translation>
+    </message>
+    <message>
+        <source>medium</source>
+        <translation>średnia</translation>
+    </message>
+    <message>
+        <source>low</source>
+        <translation>niska</translation>
+    </message>
+    <message>
+        <source>Confidence: {confidence}</source>
+        <translation>Wiarygodność: {confidence}</translation>
+    </message>
+    <message>
+        <source>Warnings of the profile:</source>
+        <translation>Ostrzeżenia profilu:</translation>
+    </message>
+    <message>
+        <source>The profile gives no warning for it.</source>
+        <translation>Profil nie zgłasza do niej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>chart, {count} points</source>
+        <translation>wykres, liczba punktów: {count}</translation>
+    </message>
+    <message>
+        <source>The profile does not say which of its velocities is the limit for the ingates: every parameter in m/s is listed. Pick one only if it is this limit.</source>
+        <translation>Profil nie mówi, która z jego prędkości jest limitem dla wlewów doprowadzających: na liście jest każdy parametr w m/s. Wybierz go tylko wtedy, gdy to ten limit.</translation>
+    </message>
+</context>
+<context>
     <name>PartingPlanePanel</name>
     <message>
         <source>Parting plane</source>
@@ -3173,6 +3256,49 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
         <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
+    </message>
+</context>
+<context>
+    <name>ProfilePicker</name>
+    <message>
+        <source>No foundry profile is loaded, so no value is offered. The status bar says more. Choose a profile with File &gt; Foundry profile, or enter the values yourself.</source>
+        <translation>Nie wczytano profilu odlewni, więc nie ma proponowanych wartości. Więcej informacji jest na pasku stanu. Wybierz profil w menu Plik &gt; Profil odlewni albo wpisz wartości samodzielnie.</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>It offers no value: {problem}</source>
+        <translation>Nie proponuje żadnej wartości: {problem}</translation>
+    </message>
+    <message>
+        <source>Its values are offered below, above the fields, for the inputs known so far. Nothing is filled in until you press the button.</source>
+        <translation>Jego wartości są proponowane poniżej, nad polami, dla danych znanych do tej pory. Nic nie zostanie wpisane, dopóki nie naciśniesz przycisku.</translation>
+    </message>
+    <message>
+        <source>Alloy: not chosen. Values for one alloy or alloy family are missing until you choose it with Material &gt; Alloy.</source>
+        <translation>Stop: nie wybrano. Dopóki nie wybierzesz go w menu Materiał &gt; Stop, brakuje wartości dla jednego stopu lub rodziny stopów.</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
+        <source>Casting mass: not known yet</source>
+        <translation>Masa odlewu: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Casting mass: {mass} kg</source>
+        <translation>Masa odlewu: {mass} kg</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: not known yet</source>
+        <translation>Masa zalewana brutto: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: {mass} kg</source>
+        <translation>Masa zalewana brutto: {mass} kg</translation>
     </message>
 </context>
 <context>
