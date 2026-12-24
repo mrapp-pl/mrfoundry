@@ -366,7 +366,20 @@ def narrow_hot_sand() -> EnthalpyTable:
     return sand({1500.0: 900.0, 1500.1: 1000.0})
 
 
-ALL_KINDS = [mushy, isothermal, enthalpy_model, sand, awkward_sand, narrow_hot_sand]
+def uneven_sand() -> EnthalpyTable:
+    """Fictitious ends with ``low + (high - low) != high`` in floating point."""
+    return sand({302.9: 1000.0, 1524.3: 1200.0})
+
+
+ALL_KINDS = [
+    mushy,
+    isothermal,
+    enthalpy_model,
+    sand,
+    awkward_sand,
+    narrow_hot_sand,
+    uneven_sand,
+]
 
 
 @pytest.mark.parametrize("build", ALL_KINDS)
