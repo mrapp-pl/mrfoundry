@@ -143,7 +143,10 @@ For a STEP file the output has `reader: step` and the unit read from the file.
 ### `mrf analyze`
 
 Builds the voxel grid of the project's model, computes the distance field and the
-thinnest-wall check, and stores the result in the project (the file is updated in place).
+thinnest-wall check, and stores the result in the project (the file is updated in place). Use the
+model of the whole casting:
+[the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
+and no warning says so.
 
 ```text
 $ mrf analyze --help

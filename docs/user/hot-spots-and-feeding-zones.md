@@ -57,6 +57,30 @@ a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm.
 the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
 by hand instead, and do not count the area where the wall joins it as cooling surface.
 
+## Use the whole casting, not a half model
+
+Do not analyze a model that is cut at a plane of symmetry. This holds for the modulus of the whole
+casting, the hot spots and the feeding zones. The program cannot tell a cut face from a real flat
+face, so it takes the cut face for casting surface, and **no warning says so**:
+
+- The cut face counts as cooling area, although the real casting has metal behind it. The modulus of
+  the whole casting comes out too small, as does that of a zone whose hot spot lies at the cut. A
+  riser sized from such a modulus can freeze too soon.
+- The distance to the surface is measured to the cut face too. A hot spot on the plane of symmetry
+  moves away from it, and its inscribed radius `r` comes out too small. It can also disappear: its
+  metal then counts in a neighboring zone, whose modulus is wrong too, in either direction.
+- The volume is that of the half. The feed volume check of a riser at the cut asks for too little
+  metal, and the [gating calculation](gating.md) takes too small a casting mass.
+
+Example: a plate of 200 x 120 x 30 mm with a block of 60 x 60 x 50 mm on its middle. The whole
+casting has V = 900 cm³, A = 792 cm² and a modulus of 11.4 mm. The half, cut along the length of the
+plate, has 450 cm³ and 486 cm², of which 90 cm² are the cut face, so its modulus is 9.3 mm, 18.5 %
+too small. On a grid of 2 mm the inscribed radius at the hot spot falls from 29 mm to 17 mm.
+
+If you only have a half, mirror it in CAD and join the two halves into one body before the import;
+even a small gap between them makes both cut faces casting surface again. The same holds for a
+quarter or any other sector: build the whole casting from it first.
+
 ## How to read the table
 
 For each zone the step gives:
