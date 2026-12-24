@@ -747,6 +747,15 @@ def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None
     assert first < text.index("its normals must point")
 
 
+def test_one_inverted_body_of_two_that_overlap_is_to_be_corrected_first() -> None:
+    # Sunk by less than half: deeper, it would be taken for a void.
+    vertices, faces = _box([0.1, 0.02, 0.01], [0.2, 0.06, 0.03])
+    text = _overlap_text(BLOCK, (vertices, faces[:, ::-1]))
+    assert text.startswith("2 of the 2 closed shells")
+    assert "first correct the bodies whose normals point inwards" in text
+    assert text.endswith("and import the model again")
+
+
 def test_an_inverted_body_that_overlaps_nothing_does_not_change_the_text() -> None:
     vertices, faces = _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05])
     text = _overlap_text(
