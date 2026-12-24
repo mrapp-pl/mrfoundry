@@ -1,0 +1,536 @@
+"""Answers a question of the engineer: the loop, the check of the answer and what is shown.
+
+:func:`answer_question` is what an application calls. It runs
+:func:`~mrfoundry.assistant.tool_loop.run_tool_loop` with the check of
+:mod:`mrfoundry.assistant.answer_references` and returns the finished answer in parts, each with
+its origin (:class:`AnswerPartKind`).
+
+An answer uses only results and texts of calls made for its question: the engineer may have
+changed the project or an input since an earlier one, and the log does not show that. The warnings
+of all these calls are in the answer, also when it names no value of a call (rule 11 in
+AGENTS.md), and so is every tool that only failed.
+
+The last part is always the note of the program
+(:attr:`~mrfoundry.assistant.wording.Wording.note`) that says what was checked. No text of the
+model can stand in its place: an answer that repeats it is rejected, and so is one with so many
+lines that nobody would read down to it.
+
+What a display has to do, because no check can find a wrong claim in words ("the casting is safe
+to pour") or a wrong frame around a true value ("modulus of the riser you need: ..."):
+
+- Show :attr:`AnswerPartKind.MODEL_TEXT` so that nobody takes it for a value of the program, for
+  example values, remarks and warnings in boxes of their own. Color alone is not enough.
+- Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as Markdown or HTML: a
+  part named ``flange <v2>`` would hide everything after its name.
+- Keep the warnings next to the values they follow, and the note always in view.
+- Show the results and warnings of the call log when there is no answer.
+
+:attr:`Answer.text` is for a log or a terminal and separates the parts less clearly.
+"""
+
+import json
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Callable, Container, Iterable, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
+from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
+from mrfoundry.assistant.languages import wording_for
+from mrfoundry.assistant.provider import (
+    LLMProvider,
+    Message,
+    ToolMessage,
+    ToolReply,
+    UserMessage,
+)
+from mrfoundry.assistant.tool_data import logged_warning
+from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
+from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
+from mrfoundry.assistant.wording import Wording
+
+__all__ = [
+    "LINE_LENGTH",
+    "MAX_ANSWER_LINES",
+    "MAX_FILE_TEXT_LENGTH",
+    "MAX_SHOWN_LENGTH",
+    "MAX_STORED_WARNINGS",
+    "Answer",
+    "AnswerPart",
+    "AnswerPartKind",
+    "AnsweredQuestion",
+    "answer_question",
+]
+
+MAX_ANSWER_LINES: Final = 100
+"""An answer with more lines of :data:`LINE_LENGTH` characters is rejected."""
+
+LINE_LENGTH: Final = 100
+"""A longer line counts as several ones."""
+
+MAX_SHOWN_LENGTH: Final = 20_000
+"""An answer with more characters is rejected, counted with its values and quotes."""
+
+MAX_FILE_TEXT_LENGTH: Final = 500
+"""A longer text from a file is cut, so that it cannot push the rest of the answer away."""
+
+MAX_STORED_WARNINGS: Final = 20
+"""More different warnings of the project are counted, not listed.
+
+One that the program gave again counts as stored too, but the tools name it before the others.
+"""
+
+_INGATE_RE: Final = re.compile(
+    r"/(?:(?:entered/)?ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)"
+)
+"""The path of an ingate or of a value of one ingate."""
+
+_INSCRIBED_RADIUS_RE: Final = re.compile(r"/(?:hot_spots|zones)/\d+/inscribed_radius_m\Z")
+_NECK_RADIUS_RE: Final = re.compile(r"/necks/\d+/neck_radius_m\Z")
+
+_STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
+_GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
+"""A blank text from a file would split a number word: ``fif[text A]teen``."""
+
+_BLANK_LETTERS: Final = "\u115f\u1160\u2800\u3164\uffa0"
+"""Characters that look like a space and are none for Unicode."""
+
+_REPEATED_WORDS: Final = 7
+"""An answer with so many words of the note in a row imitates it."""
+
+
+class AnswerPartKind(StrEnum):
+    """Where a part of an answer comes from. Show the kinds so that a person can tell them apart."""
+
+    MODEL_TEXT = "model_text"
+    """Written by the language model and not checked, apart from the words it must not use."""
+    FILE_TEXT = "file_text"
+    """From a file or the project, such as a name. It can hold any sentence."""
+    LOGGED_VALUE = "logged_value"
+    """Written by the program from the call log."""
+    USER_QUOTE = "user_quote"
+    """A sentence of the engineer, copied by the program."""
+    WARNING = "warning"
+    """Written by the program: a warning of a call, with its message in quotes because that of a
+    stored analysis comes from the project, or a tool that gave no result."""
+    REMARK = "remark"
+    """Written by the program: how far the point of an ingate in the answer was moved, or how far
+    an inscribed radius or the radius of a neck in it can be from the true one."""
+    NOTE = "note"
+    """The note of the program. Always visible: an application that shortens or scrolls a long
+    answer must not hide it."""
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerPart:
+    """A part of an answer as it is shown."""
+
+    kind: AnswerPartKind
+    text: str
+    call_id: str | None = None
+    """The record in the call log, for a value and a warning."""
+    path: str | None = None
+    """The entry in the output of the call, for a value."""
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """An accepted answer. Its last part is always the note of the program."""
+
+    parts: tuple[AnswerPart, ...]
+
+    @property
+    def text(self) -> str:
+        """The answer as plain text, not to be rendered as Markdown or HTML.
+
+        A text from a file is in quotes, and every warning and the note have a paragraph of
+        their own.
+        """
+        shown = ""
+        for part in self.parts:
+            match part.kind:
+                case AnswerPartKind.FILE_TEXT:
+                    shown += f"\u201c{part.text}\u201d"
+                case AnswerPartKind.WARNING | AnswerPartKind.REMARK:
+                    shown += f"\n\n{part.text}\n"
+                case AnswerPartKind.NOTE:
+                    shown += f"\n\n{part.text}"
+                case _:
+                    shown += part.text
+        return re.sub(r"\n{3,}", "\n\n", shown)
+
+
+@dataclass(frozen=True, slots=True)
+class AnsweredQuestion:
+    """What came out of a question."""
+
+    stop_reason: StopReason
+    answer: Answer | None
+    """``None`` unless the reason is :attr:`~mrfoundry.assistant.tool_loop.StopReason.ANSWERED`.
+    Then show the results and the warnings in the call log instead."""
+
+
+def answer_question(
+    provider: LLMProvider,
+    registry: ToolRegistry,
+    log: CallLog,
+    context: ToolContext,
+    conversation: list[Message],
+    stand_ins: StandIns,
+    *,
+    language: str,
+    instructions: str,
+    max_turns: int,
+    max_tool_calls: int,
+    confirm: Callable[[PendingCall], Confirmation | None] | None = None,
+) -> AnsweredQuestion:
+    """Answer the last message of ``conversation`` in ``language``.
+
+    The other arguments are those of :func:`~mrfoundry.assistant.tool_loop.run_tool_loop`. The
+    model may quote every message of the engineer in the conversation. After an exception the
+    same conversation can be used to go on.
+
+    Raises:
+        UnsupportedLanguageError: before the model is asked, if answers in this language cannot
+            be checked.
+        BaseException: what :func:`~mrfoundry.assistant.tool_loop.run_tool_loop` raises.
+    """
+    wording = wording_for(language)
+    user_texts = [message.text for message in conversation if isinstance(message, UserMessage)]
+    first_call = _first_call(conversation, log)
+    accepted: ResolvedAnswer | None = None
+
+    def check(answer: str) -> str | None:
+        nonlocal accepted
+        if problem := _problem_with_the_note(answer, wording.note, stand_ins):
+            return problem
+        if glued := _GLUED_STAND_IN_RE.search(answer):
+            return f"{glued[0]!r}: a stand-in needs a space or a mark before and after it"
+        given = {
+            stand_in
+            for reply in _replies(conversation)
+            if not reply.is_error  # an error repeats what the model wrote
+            for stand_in in _STAND_IN_RE.findall(reply.content)
+            if stand_in in stand_ins
+        }
+        resolved = resolve_answer(
+            answer, log=log, wording=wording, user_texts=user_texts, stand_ins=given
+        )
+        if not resolved.is_accepted:
+            return resolved.explanation()
+        # Without the warnings, which the model cannot make shorter; they have their own limits.
+        written = (segment.text for segment in resolved.segments if segment.warning is None)
+        if sum(map(len, written)) > MAX_SHOWN_LENGTH:
+            return "the answer is too long with its values and quotes; write a shorter one"
+        current = {record.call_id for record in log.records[first_call:]}
+        old = {part.call_id for part in resolved.segments} - current - {None}
+        if old:
+            return (
+                f"results of an earlier question are used ({', '.join(sorted(map(str, old)))}); "
+                "the project may have changed since, so call the tool again"
+            )
+        accepted = resolved
+        return None
+
+    stored = {
+        logged_warning(warning)
+        for analysis in context.loaded.project.analyses
+        for warning in analysis.warnings
+    }
+    result = run_tool_loop(
+        provider,
+        registry,
+        log,
+        context,
+        conversation,
+        stand_ins,
+        instructions=f"{instructions}\n\nAnswer in the language {language!r}.",
+        check_answer=check,
+        max_turns=max_turns,
+        max_tool_calls=max_tool_calls,
+        confirm=confirm,
+    )
+    if result.answer is None or accepted is None:
+        return AnsweredQuestion(result.stop_reason, None)
+    return AnsweredQuestion(
+        result.stop_reason,
+        _shown(
+            accepted,
+            log.records[first_call:],
+            stand_ins,
+            stored,
+            [
+                *_moved_points(accepted, log, wording, user_texts),
+                *_radius_errors(accepted, log, wording, user_texts),
+                *_neck_errors(accepted),
+            ],
+            {definition["name"] for definition in registry.definitions()},
+        ),
+    )
+
+
+def _replies(conversation: Sequence[Message]) -> list[ToolReply]:
+    """Return the replies of the tools since the last message of the engineer."""
+    replies: list[ToolReply] = []
+    for message in reversed(conversation):
+        if isinstance(message, UserMessage):
+            break
+        if isinstance(message, ToolMessage):
+            replies += message.replies
+    return replies
+
+
+def _first_call(conversation: Sequence[Message], log: CallLog) -> int:
+    """Return the index in ``log`` of the first call for the last message of the engineer.
+
+    There are such calls already when the application goes on after an exception. The reply to an
+    interrupted call has no id, so as many calls before the first known one count as well, but
+    none that an earlier question got a reply to.
+    """
+    present = _ids(_replies(conversation))
+    asked = [i for i, message in enumerate(conversation) if isinstance(message, UserMessage)]
+    earlier = _ids(
+        reply
+        for message in conversation[: asked[-1] if asked else 0]
+        if isinstance(message, ToolMessage)
+        for reply in message.replies
+    )
+    records = log.records
+    first = next((i for i, record in enumerate(records) if record.call_id in present), len(log))
+    for _ in range(present.count(None)):
+        if first and records[first - 1].call_id not in earlier:
+            first -= 1
+    return first
+
+
+def _ids(replies: Iterable[ToolReply]) -> list[str | None]:
+    """Return the ids of the calls; ``None`` for one that was interrupted or not run."""
+    return [json.loads(reply.content).get("call_id") for reply in replies]
+
+
+def _words(text: str) -> str:
+    """Return the words of a text with one space around each, without markup."""
+    return f" {' '.join(re.findall(r'[a-z]+', re.sub(r"[*_'\u2019]", '', text.lower())))} "
+
+
+def _problem_with_the_note(answer: str, own_note: str, stand_ins: StandIns) -> str | None:
+    """Say why the note of the program would be repeated or hidden."""
+    shown = "".join(
+        _file_text(part.text) if part.is_untrusted else part.text
+        for part in stand_ins.segments(answer)
+    )
+    if sum(len(line) // LINE_LENGTH + 1 for line in shown.splitlines()) > MAX_ANSWER_LINES:
+        return "the answer is too long; write a shorter one"
+    note, words = _words(own_note).split(), _words(answer)
+    for start in range(len(note) - _REPEATED_WORDS + 1):
+        run = " ".join(note[start : start + _REPEATED_WORDS])
+        if f" {run} " in words:
+            return (
+                f"it repeats {run!r} from the line that the program writes under every answer; "
+                "leave it out"
+            )
+    return None
+
+
+def _one_line(text: str) -> str:
+    """Return a text so that it cannot look like a paragraph of its own or end its quotes.
+
+    It has no line breaks, no double quotes, no invisible characters and none that turn the
+    direction of the text.
+    """
+    visible = (
+        " " if unicodedata.category(char)[0] == "C" or char in _BLANK_LETTERS else char
+        for char in text
+    )
+    line = " ".join("".join(visible).split())
+    return re.sub('["\u201c-\u201f\u00ab\u00bb\u2033\uff02]', "'", line)
+
+
+def _file_text(text: str) -> str:
+    """Return a text from a file as it is shown: on one line and not too long."""
+    line = _one_line(text)
+    return line if len(line) <= MAX_FILE_TEXT_LENGTH else f"{line[:MAX_FILE_TEXT_LENGTH]}\u2026"
+
+
+class _Warnings:
+    """Writes every warning of the calls once, and counts the stored ones that it leaves out.
+
+    ``stored`` has the warnings of the analyses in the project. A project can hold any text, also
+    that of a warning of the program. So a text is the program's own as soon as one call has a
+    warning with it that is not stored in the same way.
+    """
+
+    def __init__(self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning]) -> None:
+        self._times: Counter[str] = Counter()
+        self._own: set[str] = set()
+        for record in calls:  # two calls often have the same warning, which is not a second one
+            self._times |= Counter(_one_line(warning.message) for warning in record.warnings)
+            self._own |= {
+                _one_line(warning.message) for warning in record.warnings if warning not in stored
+            }
+        # A tool names its own warnings first, also those that the project has a copy of.
+        ranked = sorted(
+            (index, _one_line(warning.message))
+            for record in calls
+            for index, warning in enumerate(record.warnings)
+        )
+        others = dict.fromkeys(text for _, text in ranked if text not in self._own)
+        self._listed = self._own | set(list(others)[:MAX_STORED_WARNINGS])
+        self._told: set[str] = set()
+        self.left_out = 0
+
+    def part(self, warning: LoggedWarning, call_id: str | None) -> AnswerPart | None:
+        """Return the part for a warning, or ``None`` if it was told or is left out."""
+        text = _one_line(warning.message)
+        if text in self._told:
+            return None
+        self._told.add(text)
+        times = self._times[text]
+        if text not in self._listed:
+            self.left_out += times
+            return None
+        source = "from the program"
+        if text not in self._own:
+            source = "stored in the project"
+            text = _file_text(warning.message)
+        count = f", {times} times" if times > 1 else ""
+        # In quotes and without its quantity: a stored warning comes from the project, and both
+        # can hold any sentence.
+        quoted = f"\u201c{text}\u201d" if text else "it has no text"
+        return AnswerPart(AnswerPartKind.WARNING, f"Warning {source}{count}: {quoted}", call_id)
+
+
+def _shown(
+    resolved: ResolvedAnswer,
+    calls: Sequence[ToolCallRecord],
+    stand_ins: StandIns,
+    stored: Container[LoggedWarning],
+    remarks: Sequence[AnswerPart],
+    tool_names: Container[str],
+) -> Answer:
+    """Return the parts of an answer; ``stored`` has the warnings of the project."""
+    *segments, note = resolved.segments
+    parts: list[AnswerPart | None] = []
+    warnings = _Warnings(calls, stored)
+    for segment in segments:
+        if segment.warning is not None:
+            parts.append(warnings.part(segment.warning, segment.call_id))
+        elif segment.kind is SegmentKind.MODEL_TEXT:
+            # The texts from files come back last: nothing in them is read as a reference.
+            parts += (
+                AnswerPart(AnswerPartKind.FILE_TEXT, _file_text(part.text))
+                if part.is_untrusted
+                else AnswerPart(AnswerPartKind.MODEL_TEXT, part.text)
+                for part in stand_ins.segments(segment.text)
+            )
+        else:
+            kind = AnswerPartKind(segment.kind.value)
+            parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
+    parts += remarks
+    parts += (
+        warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
+    )
+    if warnings.left_out:
+        text = f"Warnings stored in the project that are not listed here: {warnings.left_out}"
+        parts.append(AnswerPart(AnswerPartKind.WARNING, text))
+    worked = {record.tool_name for record in calls if record.output is not None}
+    failed = {record.tool_name: record.call_id for record in calls if record.output is None}
+    for tool_name, call_id in failed.items():
+        if tool_name not in worked:
+            # The model can ask for a tool with any name, also with a number in it.
+            name = tool_name if tool_name in tool_names else "a tool that does not exist"
+            text = f"Warning from the program: {name} gave no result"
+            parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
+    parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
+    return Answer(tuple(part for part in parts if part is not None))
+
+
+def _moved_points(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every ingate in an answer how far its point was moved to the casting.
+
+    The calculation gives no warning for a large distance, so the answer has to show it.
+    """
+    paths = dict.fromkeys(
+        (segment.call_id, f"/ingates/{match['index']}/snap_distance_m")
+        for segment in resolved.segments
+        if segment.path is not None and (match := _INGATE_RE.match(segment.path))
+    )
+    shown = {(segment.call_id, segment.path) for segment in resolved.segments}
+    return [
+        _remark("Entered point moved to the casting: {}", call_id, path, log, wording, user_texts)
+        for call_id, path in paths
+        if (call_id, path) not in shown
+    ]
+
+
+def _radius_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every call with an inscribed radius in an answer how far off the radius can be.
+
+    The analysis knows the distance to the surface only at the voxel centers and gives no warning
+    for that.
+    """
+    call_ids = {
+        segment.call_id
+        for segment in resolved.segments
+        if segment.path is not None and _INSCRIBED_RADIUS_RE.match(segment.path)
+    }
+    parts = []
+    for record in log.records:
+        if record.call_id not in call_ids or record.output is None:
+            continue
+        path = "/max_radius_shortfall_m"
+        data = record.output.data
+        name = f"Inscribed radius of analysis {data['analysis_number']}"
+        if data.get(path[1:]) is not None:
+            text = (
+                f"{name}: measured from a voxel center, so the true one can be larger, but apart "
+                "from rounding not smaller; {}"
+            )
+            parts.append(_remark(text, record.call_id, path, log, wording, user_texts))
+            continue
+        # A log of an earlier version of the tools does not say what the distance was measured to.
+        how = " to the voxels outside the casting" if path[1:] in data else ""
+        text = (
+            f"{name}: measured from a voxel center{how}. It can be too large or too small, and no "
+            "bound for that is known."
+        )
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path))
+    # A call that was repeated gives the same text again.
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
+    """Say once that the radius of a neck in an answer has an error that no tool gives."""
+    text = (
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
+        "bound for that is given."
+    )
+    return [
+        AnswerPart(AnswerPartKind.REMARK, text, segment.call_id, segment.path)
+        for segment in resolved.segments
+        if segment.path is not None and _NECK_RADIUS_RE.match(segment.path)
+    ][:1]
+
+
+def _remark(
+    text: str,
+    call_id: str | None,
+    path: str,
+    log: CallLog,
+    wording: Wording,
+    user_texts: Sequence[str],
+) -> AnswerPart:
+    """Return a remark with the logged value at ``path`` in place of ``{}``."""
+    # The numbers of the engineer are limits for the rounding.
+    phrases = resolve_answer(
+        f"[[{call_id}:{path}]]", log=log, wording=wording, user_texts=user_texts
+    )
+    (value,) = (one.text for one in phrases.segments if one.kind is SegmentKind.LOGGED_VALUE)
+    return AnswerPart(AnswerPartKind.REMARK, text.format(value), call_id, path)
