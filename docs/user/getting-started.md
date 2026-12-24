@@ -53,6 +53,10 @@ still depends on what is open, so each panel stays hidden until it has something
    [the size](troubleshooting.md#the-model-is-1000-times-too-large-or-too-small),
    [not watertight](troubleshooting.md#the-surface-is-not-watertight),
    [the other warnings](troubleshooting.md#other-import-warnings).
+
+   Use the model of the whole casting, not a half cut at a plane of symmetry. The analysis takes
+   the cut face for casting surface, so the moduli come out too small, and no warning says so
+   ([why](hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model)).
 5. The "Workflow steps" panel (on the left by default) lists the eleven steps of the casting engineer's
    workflow with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
