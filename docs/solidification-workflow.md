@@ -36,7 +36,12 @@ The roles are casting, riser, gating, chill, sleeve and core. All metal is of th
 
 ## Open tops
 
-The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The mold beside the shaft above the open top gives off no heat to it, so slightly less heat leaves the mold there than in reality; `outer.sides` can give a condition for it (`Side.OUTSIDE`). The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
+The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
+
+The mold always stands above an open top, by the sand thickness on that side and at least by one cell. This has two effects:
+
+- If the top is really level with the mold, the mold above it takes up heat that it would not take up in reality, so the metal freezes too soon: by about 10 % for a block of 80 mm with 80 mm of sand (fictitious materials, issue #2503). How much depends on the materials and the shape, and a finer grid does not help. A smaller sand thickness on that side makes the error smaller. A time that is too short is on the safe side for a riser, but not for an open casting.
+- If the mold really stands higher, it gives off heat to the shaft above the metal. The calculation leaves that out unless `outer.sides` has a condition for it (`Side.OUTSIDE`), so the metal freezes slightly too late.
 
 Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
 

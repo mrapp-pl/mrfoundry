@@ -131,6 +131,7 @@ ASSUMPTIONS: Final = (
 """What the model leaves out, one sentence each. Every report of a run states them."""
 
 type FloatArray = NDArray[np.float64]
+type IndexArray = NDArray[np.intp]
 
 
 def simulate_solidification(
@@ -311,15 +312,24 @@ class _Crossing:
         """Cells that were at or below it before and rose above it again."""
         self.time_s = np.full(cells, np.nan)
 
-    def record(self, start_s: float, step_s: float, old: FloatArray, new: FloatArray) -> None:
-        """Take in one step from ``old`` to ``new``."""
-        now = new <= self._threshold
-        falling = now & ~self.reached
-        above = old[falling] - self._threshold
-        self.time_s[falling] = start_s + step_s * (above / (old[falling] - new[falling]))
-        rising = self.reached & ~now
+    def record(
+        self, start_s: float, step_s: float, old: FloatArray, cells: IndexArray, after: FloatArray
+    ) -> None:
+        """Take in one step.
+
+        ``old`` holds the enthalpy of all cells of the grid before the step, ``after`` that of the
+        metal ``cells`` alone after it. Only few cells cross the threshold in a step, and only
+        those are looked up in ``old``: collecting the values of all metal cells is what costs
+        the time here.
+        """
+        now = after <= self._threshold
+        changed = np.flatnonzero(now != self.reached)
+        falling, rising = changed[now[changed]], changed[~now[changed]]
+        before = old[cells[falling]]
+        above = before - self._threshold
+        self.time_s[falling] = start_s + step_s * (above / (before - after[falling]))
         self.time_s[rising] = np.nan
-        self.undone |= rising
+        self.undone[rising] = True
         self.reached = now
 
 
@@ -436,10 +446,10 @@ class _Run:
         was_solid = self.is_solid
         heat_j = self._step.advance(old, new, span.length_s)
 
-        before = old.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
+        before = old.enthalpy_j_per_m3.reshape(-1)
         after = new.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
-        self.liquidus.record(span.start_s, span.length_s, before, after)
-        self.solidus.record(span.start_s, span.length_s, before, after)
+        self.liquidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
+        self.solidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
 
         while self._pending and self._pending[0] <= span.end_s:
             at_s = self._pending.pop(0)

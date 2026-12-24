@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
+from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -576,11 +576,16 @@ class FeedingZonePanel(QDockWidget):
 
         The same line is listed once.
         """
-        lines = []
-        for warning, subject in warnings:
-            text = self.warning_text(warning) if self.warning_text is not None else None
-            sentence = text or warning.message
-            lines.append(f"• {subject}: {sentence}" if subject else f"• {sentence}")
+        return self._warning_list([self._warning_line(*warning) for warning in warnings])
+
+    def _warning_line(self, warning: AnalysisWarning, subject: str | None, note: str = "") -> str:
+        """One warning with what it is about; ``note`` follows the sentence of the app."""
+        text = self.warning_text(warning) if self.warning_text is not None else None
+        # The message of the analysis itself already says what ``note`` says.
+        sentence = " ".join(filter(None, (text, note))) if text else warning.message
+        return f"• {subject}: {sentence}" if subject else f"• {sentence}"
+
+    def _warning_list(self, lines: list[str]) -> str:
         if not lines:
             return self.tr("No warnings.")
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
@@ -747,11 +752,27 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        return self._warning_lines(
-            (analysis_warning(warning), self._route_subject(result, route))
-            for route in result.routes
-            for warning in route.warnings
+        return self._warning_list(
+            [
+                self._warning_line(
+                    analysis_warning(warning),
+                    self._route_subject(result, route),
+                    self._deficit_error_text(route),
+                )
+                for route in result.routes
+                for warning in route.warnings
+            ]
         )
+
+    def _deficit_error_text(self, route: FeedingRoute) -> str:
+        """How much larger the deficit of ``route`` can be; empty when that is not known."""
+        if route.max_deficit_error_m is None:
+            return ""
+        error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
+        return self.tr(
+            "Because of the voxel grid the deficit on this route can be larger, by at most "
+            "{error} mm."
+        ).format(error=self.number(error))
 
     def cost_warning_title(self) -> str:
         """Return the title of the question asked before a large step."""

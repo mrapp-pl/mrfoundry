@@ -64,14 +64,17 @@ the mesh, not its triangles. Where the bodies stay unknown, all of the surface c
 casting surface. If two of them can then have surface inside each other,
 ``SurfaceAttribution.bodies_known`` is false, and :func:`unknown_bodies_warning` gives a
 warning. All of this needs a closed surface; an open one is not detected here.
-Limit: joined triangles of two bodies with inner corners at a shared loop of edges can be
-separated the wrong way round. The area is then wrong without this warning; a mesh whose bodies
-have vertices of their own is not affected.
+Joined triangles of two bodies with inner corners at a shared loop of edges can be separated
+the wrong way round. The shells are then not the real bodies and can cross themselves, but as a
+rule they enclose the same material, so the area stays right (issue #2461). It does not where such
+a shell encloses more volume inwards than outwards and so counts as an inverted body (one such model
+was 23 % off), nor where all the triangles end up in one shell.
 
-A surface with one shell has no internal surface, and only the sample points of triangles
-near another shell are tested. Example: a 100 mm cube with a riser of the same footprint,
-50 mm high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm block,
-not the 1000 cm2 of both surfaces.
+A surface with one shell has no internal surface. Of the others, only the sample points near
+another shell are tested, and all points of a shell that crosses itself at an edge it shares
+with another shell (:func:`~mrfoundry.geometry.shells.self_crossing_shells`). Example: a 100 mm
+cube with a riser of the same footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for
+the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
 Where the faces of two overlapping bodies coincide with the material on the same side (a
 riser flush with a side of the casting it reaches into), both copies lie on the boundary of
@@ -115,7 +118,13 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
-from mrfoundry.geometry.shells import ShellRole, ShellStructure, find_shells, on_material_boundary
+from mrfoundry.geometry.shells import (
+    ShellRole,
+    ShellStructure,
+    find_shells,
+    on_material_boundary,
+    self_crossing_shells,
+)
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -623,6 +632,8 @@ class _MaterialBoundary:
     """Bounding box of every shell, shape ``(shells, 2, 3)``."""
     meeting: NDArray[np.bool_]
     """Whether the boxes of two different shells come within ``reach`` of each other."""
+    self_crossing: NDArray[np.bool_]
+    """The shells whose own material can lie just off their surface."""
     reach: float
     corners: NDArray[np.float64]
     """Corners of the triangles of the rebuilt mesh, shape ``(faces, 3, 3)``."""
@@ -633,7 +644,8 @@ class _MaterialBoundary:
     (one more entry than triangles)."""
     partner_faces: NDArray[np.int64]
     """For every triangle, the triangles of earlier shells in its plane with the material on
-    the same side whose boxes meet its own (:func:`_coplanar_partners`)."""
+    the same side whose boxes meet its own (:func:`_coplanar_partners`). In a self-crossing
+    shell, also its own earlier triangles."""
     coincident: float
     """Distance within which a point lies on a triangle of another shell."""
 
@@ -708,8 +720,16 @@ class _MaterialBoundary:
         normals[with_area] /= lengths[with_area, None]
         normals[~with_area] = 0.0
         coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
+        self_crossing = self_crossing_shells(mesh, structure)
         partner_start, partner_faces = _coplanar_partners(
-            corners, normals, weights, structure.face_shell, meeting, coincident, mesh.diagonal_m
+            corners,
+            normals,
+            weights,
+            structure.face_shell,
+            meeting,
+            self_crossing,
+            coincident,
+            mesh.diagonal_m,
         )
         test = cls(
             mesh,
@@ -717,6 +737,7 @@ class _MaterialBoundary:
             face_map,
             boxes,
             meeting,
+            self_crossing,
             reach,
             corners,
             normals,
@@ -756,8 +777,9 @@ class _MaterialBoundary:
         mapped = self.face_map[face_of_point]
         known = np.flatnonzero(mapped >= 0)
         shell_of_point = self.structure.face_shell[mapped[known]]
-        # Only a point near another shell can have material of another shell just off it.
-        near = np.zeros(len(known), dtype=bool)
+        # Only a point near another shell can have material of another shell just off it, and
+        # only a point of a self-crossing shell can have material of its own shell there.
+        near = self.self_crossing[shell_of_point]
         for k in np.flatnonzero(self.meeting.any(axis=1)):
             own = np.flatnonzero(shell_of_point == k)
             own_points = points[known[own]]
@@ -848,6 +870,7 @@ def _coplanar_partners(
     weights: NDArray[np.int8],
     face_shell: NDArray[np.int64],
     meeting: NDArray[np.bool_],
+    self_crossing: NDArray[np.bool_],
     coincident: float,
     diagonal: float,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
@@ -864,6 +887,9 @@ def _coplanar_partners(
     shells) are paired; the pairs come from k-d trees over the centroids, one per size
     class of the partners, so that a pair is found from the distance of the centroids, at
     most ``_CHUNK`` pairs at a time.
+
+    A shell that crosses itself can hold both copies. There the partners are also the earlier
+    triangles of the shell itself.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
@@ -893,9 +919,11 @@ def _coplanar_partners(
         return selected
 
     found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
-    for k, j in zip(*np.nonzero(np.tril(meeting, -1)), strict=True):
-        own = near_faces(k, j)
-        other = near_faces(j, k)
+    for k, j in np.argwhere(np.tril(meeting, -1) | np.diag(self_crossing)).tolist():
+        if k == j:
+            own = other = with_area[face_shell[with_area] == k]
+        else:
+            own, other = near_faces(k, j), near_faces(j, k)
         if not len(own) or not len(other):
             continue
         # Size classes of the partners: radii within a factor of two.
@@ -928,6 +956,7 @@ def _coplanar_partners(
                     (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0)
                     & np.all(np.abs(offsets) <= slack, axis=1)
                     & np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
+                    & ((k != j) | (partner < face))
                 )
                 found.append((face[keep], partner[keep]))
                 start = stop
