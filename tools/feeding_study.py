@@ -589,6 +589,7 @@ def decision_cases() -> list[dict[str, Any]]:
                 "h_m": 0.0025,
                 "centers": [(plate / 2.0, plate / 2.0)],
                 "zone": volume / surface,
+                "volume": volume,
                 "block": 16**3 / (6 * 256 - 4 * 16 * t),
             }
         )
@@ -609,6 +610,7 @@ def decision_cases() -> list[dict[str, Any]]:
                 "h_m": 0.0025,
                 "centers": [(wide / 2.0, wide / 2.0)],
                 "zone": volume / surface,
+                "volume": volume,
                 "block": 16**3 / (6 * 256 - 4 * t * 16),
             }
         )
@@ -626,6 +628,7 @@ def decision_cases() -> list[dict[str, Any]]:
                     "h_m": 0.005,
                     "centers": centers,
                     # Half the casting: that is the zone when the bar is cut in the middle.
+                    "volume": 1024 + 16 * bar,
                     "zone": (512 + 8 * bar) / (6 * 64 - 16 + 8 * bar),
                     "block": 512 / (6 * 64 - 16),
                 }
@@ -641,6 +644,7 @@ def decision_cases() -> list[dict[str, Any]]:
             "metal": disk,
             "h_m": 0.0025,
             "centers": [(28.0, 28.0)],
+            "volume": np.pi * (28.0**2 * 4 + 8.8**2 * 12),
             "zone": (28.0**2 * 4 + 8.8**2 * 12) / (2 * 28.0**2 + 2 * 28.0 * 4 + 2 * 8.8 * 12),
             "block": 8.8**2 * 16 / (2 * 8.8**2 + 2 * 8.8 * 12),
         }
@@ -656,6 +660,7 @@ def decision_cases() -> list[dict[str, Any]]:
             "metal": cases.blocks(*steps_of),
             "h_m": 0.005,
             "centers": [(5.0, 8.0)],
+            "volume": 2080,
             "zone": 2080 / 1444,
             "block": 1120 / 620,
         }
@@ -669,6 +674,9 @@ def decision(share: str, out: Path) -> None:
     records = []
     for given in decision_cases()[number::of]:
         h_m, metal = given["h_m"], given["metal"]
+        # A cell whose center lies on a face can fall on the wrong side: refuse such a grid.
+        if abs(np.count_nonzero(metal) / given["volume"] - 1.0) > 0.01:
+            raise ValueError(f"{given['name']}: the cells do not have the volume of the shape")
         quarter = h_m < 0.005
         for mm in range(15, 61, 5) if quarter else range(20, 71, 10):
             wide = round(mm * 1e-3 / h_m)
