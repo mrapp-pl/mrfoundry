@@ -40,7 +40,12 @@ Where two overlapping bodies have coinciding faces with the material on the same
 flush with a side of the casting), both copies bound the material and both are returned: a
 distance does not change when a face is there twice.
 
-Not covered. The shells of a mesh that is not consistently oriented have no known roles, so
+Not covered. Bodies that touch on a curved face have facets that do not match, with slits between
+them as deep as the chords of the facets, far above the contact tolerance. Both sides of such a
+slit are returned, in the middle of the metal: the triangles alone do not tell it from a real gap.
+:mod:`mrfoundry.mesh.shell_gaps` finds these cases for a voxel grid.
+
+The shells of a mesh that is not consistently oriented have no known roles, so
 such a mesh is returned as it is (its voxel fill uses the parity rule, for which every
 triangle is a boundary), and so is a mesh with a single shell: a shell that runs through
 itself keeps its inner faces, as in the modulus.
