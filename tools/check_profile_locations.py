@@ -99,7 +99,7 @@ def _reason(path: str) -> str:
 
 
 def find_violations(root: Path) -> tuple[int, list[str]]:
-    """Return ``(number of profile.toml files, those outside the allowed location)``."""
+    """Return ``(number of profile.toml files, those that are not allowed)``."""
     profiles = [p for p in tracked_files(root) if PurePosixPath(p).name.lower() == PROFILE_NAME]
     return len(profiles), [p for p in profiles if not is_allowed(p)]
 
