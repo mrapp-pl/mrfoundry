@@ -48,7 +48,59 @@ counts as outside (see "Bodies").
 5. **Necks.** Two zones that touch are connected by a neck. Its radius is the highest pass
    between them, the radius of the largest sphere that can move from one zone to the
    other. A riser on one zone feeds the other only through this neck (the Heuvers
-   criterion, ``lit_modulus.md``).
+   criterion, ``lit_modulus.md``). How far the radius can be from the true one is in "Neck
+   radius".
+
+Neck radius
+-----------
+
+The radius ``k`` of a neck is read at voxel centers. This section compares it with the **true
+radius** ``n``: the radius of the largest ball whose center can move from the peak voxel center of
+the one hot spot to that of the other inside the solid, by whatever way, and 0 when there is no way.
+The solid is the surface mesh; how far the mesh lies from the CAD model is not included, nor is the
+rounding error of the field (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`).
+``g`` is the voxel diagonal ``|spacing|``. On a field measured to the surface both sides are
+bounded (own derivation):
+
+* **The true radius can be smaller**, by at most ``k - sqrt(k^2 - g^2 / 4)``, and by ``k`` for
+  ``k <= g / 2`` (:attr:`ZoneConnection.neck_radius_uncertainty_m`). The voxels of the two zones
+  hold a chain of neighboring voxel centers from one hot spot to the other on which the field is
+  nowhere below ``k``, because each zone was flooded in the order of decreasing pass height. Join
+  the centers by straight links. Somewhere on this way is a point ``m`` with a surface point ``p``
+  no farther than ``n``; otherwise a larger ball could move along it. ``m`` lies on the link of two
+  centers ``u`` and ``v``, at the distances ``s`` and ``t`` from them, with ``s + t <= g``, also
+  for neighbors across a voxel corner. The mean of ``|u - p|^2`` and ``|v - p|^2``, weighted by
+  ``t`` and ``s``, is ``|m - p|^2 + s t <= n^2 + g^2 / 4``, and ``k^2`` is not larger than the
+  smaller of the two. For ``k <= g / 2`` this leaves ``n = 0`` possible: the two centers can lie
+  in parts of the solid that do not touch at all, closer together than the grid can separate, and
+  the neck exists only on the grid. The
+  grid cannot tell such a neck from a real one (:attr:`ZoneConnection.connection_shown`).
+* **The true radius can be larger**, by at most ``b - k + g / 2``
+  (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`), where ``b`` is the narrowest neck on
+  the widest way between the two hot spots through any zones. Follow the center of the largest ball
+  and take the voxel that holds it at every moment. Voxels that follow each other share at least a
+  corner, and for ``n > g / 2`` their centers lie inside the ball, so in the same piece of the
+  casting: they are neighbors. The center of each is at most ``g / 2`` from the way, and the
+  distance to the surface changes by no more than the distance moved, so the field on this chain
+  is at least ``n - g / 2``. Hence ``b >= n - g / 2``. (For ``n <= g / 2`` the chain may leave the
+  solid, but then the bound says nothing more than ``n <= g / 2``.) For a neck that is itself the
+  narrowest place of the widest way, ``b = k`` and the bound is ``g / 2``. Every neck of a feeding
+  route (:mod:`.feeding`) is one. Beside a wider way through other zones ``b`` is larger than
+  ``k``: a ball that takes the direct way cannot be larger than one that may take any.
+
+Both bounds also hold for the largest ball that stays on the direct way of a neck beside a wider
+one: the chain of the first bound lies in the two zones, so a ball of the lower radius passes along
+it, and no ball on the direct way is larger than the largest on any way. The upper bound is wide
+there, because it is the bound of the wider way.
+
+So the whole error is at most half a voxel diagonal to either side for a neck on the widest way,
+and on the side where the true neck is smaller it falls as ``g^2 / (8 k)`` once ``k`` is well above
+``g``. Both values are limits, not estimates, and the radius is not corrected. Not covered are:
+
+* the field of a bare grid, also where a casting falls back to it (:mod:`.edt_field`). It can be too
+  high by more than a diagonal at a re-entrant edge or in a narrow gap ("Threshold"), and a neck
+  is such a place. Both values are ``None`` there;
+* a real neck of at most half a diagonal that the grid closes: it is not in the list at all.
 
 Bodies
 ------
@@ -174,9 +226,11 @@ The reported **position** is therefore taken at the peak, not from the whole cor
    plate's mid-plane stays whole, a symmetric junction stays symmetric); a field of
    double-precision values can break such a tie by a rounding error.
 3. The position is the kept voxel nearest to their centroid (ties to the lower voxel
-   index).
+   index). The distances are calculated from the voxel indices, and distances that differ by
+   less than :data:`_POSITION_TIE_FRACTION` of a voxel edge are equal, so moving the model
+   together with its grid does not change the voxel (issue #2195).
 
-No tolerance enters: the position depends only on the order of the field values. Measured
+No tolerance of the field enters: the position depends only on the order of its values. Measured
 on the T0 solids of ``tests/test_hot_spots.py``:
 
 * L and T junction, at the default grid and at every requested spacing from 1.5 to 5 mm in
@@ -295,6 +349,11 @@ hot spot whose zone holds it carries a warning
 (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters):
 its zone, and the zone modulus, may cover two hot spots.
 
+A prominence that differs from one of these two limits by no more than the rounding of the field
+(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`) equals it, so the voxel size
+does not decide (issue #2193). The two lower limits of the core are treated alike. A threshold of 0
+still gives every maximum.
+
 On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
 against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
 at others, where ``n`` is the whole part of the thickness along that line in voxel edges ``h``.
@@ -310,6 +369,19 @@ for an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate,
 stayed below the limit. The exact field does not have this false alarm: a spurious prominence
 is at most half a voxel diagonal there (see "Threshold"), which is not above the limit. On the
 same plate and spacings it was at most 0.28 voxel diagonals.
+
+Metal without a hot spot of its own, such as a wall that joins several bosses or a bar between
+two blocks, can go as a whole to the zone it reaches over the widest pass. (A bar along the grid
+axes has a flat ridge and is shared by proximity, see step 1; tilted, it gets a maximum of its
+own.) When other zones are reached over passes at most :data:`UNDECIDED_PASS_DIAGONALS` voxel
+diagonals narrower, the grid cannot tell which one is the right one, and equal parts of a casting
+can get very different zones. A zone with more than :data:`UNDECIDED_VOLUME_FRACTION` of such
+undecided volume carries a warning (:data:`HOT_SPOT_UNDECIDED_VOLUME_QUANTITY`, the share) that
+names the other zones. The modulus of the zone, and those of the others, then depend on the split.
+No warning is no proof that the split is right: metal that the steepest ascent leads to a hot spot
+directly is not checked. Four equal bosses on the walls of an open housing got zones of 106 to 193
+cm3 that way without this warning. On the field of a bare grid a pass can be off by a whole voxel
+diagonal, so undecided metal can be missed there.
 
 Memory and time
 ---------------
@@ -355,9 +427,10 @@ All quantities are SI. Nothing here is a physical constant.
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
@@ -391,13 +464,17 @@ __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
     "HOT_SPOT_METHOD",
     "HOT_SPOT_METHOD_VERSION",
+    "HOT_SPOT_UNDECIDED_VOLUME_QUANTITY",
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
+    "UNDECIDED_PASS_DIAGONALS",
+    "UNDECIDED_VOLUME_FRACTION",
     "UNRESOLVED_PROMINENCE_FRACTION",
     "BodyRule",
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
+    "difference_rounding_m",
     "find_hot_spots",
     "zone_moduli",
 ]
@@ -405,7 +482,7 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "4"
+HOT_SPOT_METHOD_VERSION: Final = "5"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
@@ -414,6 +491,11 @@ DEFAULT_MIN_PROMINENCE_DIAGONALS: Final = 1.0
 tolerance: the bound of the overestimate of the distance field of a bare grid, and more than
 twice the largest spurious prominence measured on it; not a physical constant (module docstring,
 "Threshold")."""
+
+_POSITION_TIE_FRACTION: Final = 1e-9
+"""Distances to a centroid that differ by less than this fraction of a voxel edge are equal. A
+numerical tolerance far above the rounding of double-precision voxel indices (below 1e-11 for
+grids of 10 000 voxels along an axis), not a physical constant."""
 
 UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
 """A maximum whose prominence is larger than this fraction of ``min_prominence_m``, but not
@@ -430,6 +512,27 @@ HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY: Final = "hot_spot_unresolved_prominence
 """Quantity name of the warning about a zone that holds a maximum just below the threshold
 (:data:`UNRESOLVED_PROMINENCE_FRACTION`); its value is the largest such prominence, in
 meters."""
+
+UNDECIDED_PASS_DIAGONALS: Final = 0.5
+"""Two passes that differ by at most this many voxel diagonals count as equally wide in the
+warning about undecided metal (module docstring, "Warnings"). A numerical tolerance: a radius
+read at the voxel centers of a field measured to the surface is up to half a voxel diagonal too
+small, so the difference of two of them is off by at most as much. (A very short neck can also
+read too wide.) Not a physical constant."""
+
+UNDECIDED_VOLUME_FRACTION: Final = 0.1
+"""Largest share of the volume of a zone that may be undecided without a warning (module
+docstring, "Warnings"). Our own choice, not a physical constant: the volume to feed is then
+uncertain by up to a tenth. The modulus can change by more, since the undecided metal is mostly
+thin: with a share of 15 % two equal blocks had 9.1 and 10.3 mm on the
+field of a bare grid."""
+
+HOT_SPOT_UNDECIDED_VOLUME_QUANTITY: Final = "hot_spot_undecided_volume"
+"""Quantity name of the warning about metal that several zones reach equally well; its value is
+the share of it in the volume of the zone that got it."""
+
+_NAMED_ZONES: Final = 8
+"""Most zones that the warning about undecided metal names; it counts the rest."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
 _OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
@@ -542,22 +645,46 @@ class ZoneConnection:
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
             distance field, with the grid error of :attr:`HotSpot.inscribed_radius_m`. On a
-            field measured to the surface it is mostly low, by up to about half a voxel diagonal.
-            It can be high where the neck is shorter than about a voxel, because the centers of
-            two neighboring voxels can lie on both sides of it. On the field of a bare grid the
+            field measured to the surface it is mostly low. It can be high where the neck is
+            shorter than about a voxel, because the centers of two neighboring voxels can lie on
+            both sides of it. The next two attributes bound both errors. On the field of a bare
+            grid the
             error has either sign: high by up to about one voxel diagonal where the field
             overestimates the distance to the surface, more at a re-entrant edge (0 to ``h / 2``
             where the faces of the neck lie on voxel faces), low by up to half a voxel diagonal
             where the voxel centers lie off the axis of the neck. Not corrected.
+        neck_radius_uncertainty_m: How much smaller than ``neck_radius_m`` the true radius can
+            be at most, because of the voxel grid (module docstring, "Neck radius"). Equal to
+            ``neck_radius_m`` when the grid does not show that the neck exists. ``None`` on the
+            field of a bare grid, which has no such bound.
+        neck_radius_uncertainty_above_m: How much larger than ``neck_radius_m`` the true radius
+            can be at most (same section); ``None`` on the field of a bare grid.
     """
 
     zone_a: int
     zone_b: int
     neck_radius_m: float
+    neck_radius_uncertainty_m: float | None = None
+    neck_radius_uncertainty_above_m: float | None = None
+
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here: the true radius cannot
+        be 0, as the reported one is above half a voxel diagonal. ``False`` means that the grid
+        cannot tell a neck from no connection, ``None`` that no bound is known."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the neck."""
-        return {"zones": [self.zone_a, self.zone_b], "neck_radius_m": self.neck_radius_m}
+        return {
+            "zones": [self.zone_a, self.zone_b],
+            "neck_radius_m": self.neck_radius_m,
+            "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
+        }
 
 
 @dataclass(frozen=True, eq=False)
@@ -824,10 +951,198 @@ def _pair_maxima(
     return key // n, key % n, value
 
 
+def _widest_ways_m(necks: list[tuple[int, int, float]], zone_count: int) -> list[float]:
+    """For every neck ``(zone, zone, radius)``, zones from 0, the narrowest neck on the widest
+    way between its two zones through any zones (module docstring, "Neck radius")."""
+    widest = [radius for _, _, radius in necks]
+    of_zone: list[list[int]] = [[] for _ in range(zone_count)]
+    for e, (a, b, _) in enumerate(necks):
+        of_zone[a].append(e)
+        of_zone[b].append(e)
+    group = list(range(zone_count))
+    members = [[zone] for zone in range(zone_count)]
+    for e in sorted(range(len(necks)), key=lambda e: -necks[e][2]):
+        a, b, radius = necks[e]
+        small, large = sorted((group[a], group[b]), key=lambda i: len(members[i]))
+        if small == large:
+            continue
+        # The widest way between a zone of the one group and one of the other uses this neck.
+        for zone in members[small]:
+            for other in of_zone[zone]:
+                if large in (group[necks[other][0]], group[necks[other][1]]):
+                    widest[other] = radius
+        for zone in members[small]:
+            group[zone] = large
+        members[large] += members[small]
+    return widest
+
+
+def _neck_uncertainties_m(
+    field: DistanceField, neck_radius_m: float, widest_way_m: float
+) -> tuple[float | None, float | None]:
+    """How much smaller and how much larger than ``neck_radius_m`` the true radius of a neck can
+    be at most (module docstring, "Neck radius")."""
+    if field.reference is not DistanceReference.SURFACE:
+        return None, None
+    half_diagonal_m = math.hypot(*field.grid.spacing_m) / 2
+    lowest_m = math.sqrt(max(0.0, neck_radius_m**2 - half_diagonal_m**2))
+    # Exactly half a diagonal, also when the single-precision field puts it a rounding error above.
+    if neck_radius_m <= half_diagonal_m * (1.0 + field.rounding_rtol(neck_radius_m)):
+        lowest_m = 0.0
+    return neck_radius_m - lowest_m, widest_way_m - neck_radius_m + half_diagonal_m
+
+
 type _Neighbors = Callable[
     [NDArray[np.integer[Any]] | None, tuple[int, int, int]], NDArray[np.integer[Any]]
 ]
 """Compact index of the neighbor at an offset of some voxels (all if None), -1 outside."""
+
+
+def _widest_ways(
+    links: dict[int, list[tuple[int, float]]], hot: Collection[int]
+) -> dict[int, float]:
+    """Width of the widest way from any basin of ``hot`` to every basin without a hot spot."""
+    widest: dict[int, float] = {}
+    queue = [(-width, other) for b in hot for other, width in links.get(b, ())]
+    heapq.heapify(queue)
+    while queue:
+        negative, basin = heapq.heappop(queue)
+        if basin in widest or basin in hot:
+            continue
+        widest[basin] = -negative
+        for other, width in links[basin]:
+            if other not in widest:
+                heapq.heappush(queue, (max(negative, -width), other))
+    return widest
+
+
+def _undecided_zones(
+    edges: tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]],
+    zone_of_hot: dict[int, int],
+    basin_zone: NDArray[np.int64],
+    tolerance_m: float,
+) -> dict[int, int]:
+    """The basins without a hot spot that could as well belong to other zones, each with those
+    zones as a set of bits: bit ``z`` stands for the zone ``z`` (0-based).
+
+    ``edges`` are the touching basins and their passes, ``zone_of_hot`` the zone of every basin
+    with a hot spot. The width of a way is its narrowest pass, and a way does not lead through
+    another hot spot. A zone counts for a basin when both hold:
+
+    * Its widest way to the basin is at most ``tolerance_m`` narrower than the widest way from
+      the basin to any hot spot. Without this, small steps could lead down a taper to its thin
+      end.
+    * Steps reach it whose passes are at most ``tolerance_m`` narrower than the widest way from
+      the basin they start at. Without this, metal that hangs by a narrow root on clearly decided
+      metal would count as undecided.
+
+    Each is found in one pass over the edges for all the zones together. A zone costs one bit per
+    basin, not a search of its own.
+    """
+    links: dict[int, list[tuple[int, float]]] = {}
+    for a, b, width in zip(*(column.tolist() for column in edges), strict=True):
+        links.setdefault(a, []).append((b, width))
+        links.setdefault(b, []).append((a, width))
+    # The least width that counts for each basin.
+    least = {b: width - tolerance_m for b, width in _widest_ways(links, zone_of_hot).items()}
+    wide = _zones_over_wide_ways(links, zone_of_hot, least)
+    stepped = _zones_over_steps(links, zone_of_hot, least)
+    undecided: dict[int, int] = {}
+    for basin in least:
+        found = wide[basin] & stepped[basin] & ~(1 << int(basin_zone[basin]))
+        if found:
+            undecided[basin] = found
+    return undecided
+
+
+def _zones_over_wide_ways(
+    links: dict[int, list[tuple[int, float]]],
+    zone_of_hot: dict[int, int],
+    least: dict[int, float],
+) -> dict[int, int]:
+    """The zones (bits) that a way at least ``least[basin]`` wide joins to each basin: the edges
+    join the basins from the widest edge to the narrowest, and each basin is read at its width."""
+    number = {basin: i for i, basin in enumerate(least)}
+    union = _UnionFind(len(number))
+    zones = [0] * len(number)
+    passes = sorted(
+        (
+            (width, number[basin], other)
+            for basin in least
+            for other, width in links[basin]
+            if other in zone_of_hot or basin < other
+        ),
+        reverse=True,
+    )
+    result: dict[int, int] = {}
+    done = 0
+    for basin in sorted(least, key=least.__getitem__, reverse=True):
+        while done < len(passes) and passes[done][0] >= least[basin]:
+            _, i, other = passes[done]
+            done += 1
+            root = union.find(i)
+            if other in zone_of_hot:
+                zones[root] |= 1 << zone_of_hot[other]
+            elif (joined := union.find(number[other])) != root:
+                union.parent[joined] = root
+                zones[root] |= zones[joined]
+        result[basin] = zones[union.find(number[basin])]
+    return result
+
+
+def _zones_over_steps(
+    links: dict[int, list[tuple[int, float]]],
+    zone_of_hot: dict[int, int],
+    least: dict[int, float],
+) -> dict[int, int]:
+    """The zones (bits) that steps reach from each basin, where a step from a basin takes a pass
+    at least ``least[basin]`` wide. Basins that reach each other share their zones; the groups
+    are done in an order in which every group comes after those that it leads to."""
+    # heavy: keep them off the import path of the CLI
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    number = {basin: i for i, basin in enumerate(least)}
+    direct = [0] * len(number)
+    row: list[int] = []
+    column: list[int] = []
+    for basin, i in number.items():
+        for other, width in links[basin]:
+            if width < least[basin]:
+                continue
+            if other in zone_of_hot:
+                direct[i] |= 1 << zone_of_hot[other]
+            else:
+                row.append(i)
+                column.append(number[other])
+    steps = coo_array(
+        (np.ones(len(row), dtype=bool), (row, column)), shape=(len(number), len(number))
+    )
+    count, labels = connected_components(steps, directed=True, connection="strong")
+    group: list[int] = labels.tolist()
+    zones = [0] * int(count)
+    for i, bits in enumerate(direct):
+        zones[group[i]] |= bits
+    ahead = [0] * int(count)  # steps to groups that are not done
+    behind: list[list[int]] = [[] for _ in range(int(count))]
+    for i, k in zip(row, column, strict=True):
+        if group[i] != group[k]:
+            ahead[group[i]] += 1
+            behind[group[k]].append(group[i])
+    ready = [g for g, left in enumerate(ahead) if left == 0]
+    while ready:
+        g = ready.pop()
+        for before in behind[g]:
+            zones[before] |= zones[g]
+            ahead[before] -= 1
+            if ahead[before] == 0:
+                ready.append(before)
+    return {basin: zones[group[i]] for basin, i in number.items()}
+
+
+def _zone_numbers(bits: int) -> list[int]:
+    """The zones of a set of bits, in ascending order."""
+    return [z for z, bit in enumerate(reversed(f"{bits:b}")) if bit == "1"]
 
 
 def _triple(index: NDArray[np.int64]) -> tuple[int, int, int]:
@@ -890,14 +1205,20 @@ def _plateau_labels(
     return np.asarray(labels, dtype=np.int32) + 1, int(count)
 
 
+def difference_rounding_m(field: DistanceField, larger_m: float) -> float:
+    """Bound on the rounding error of the difference of two distances of ``field``, of which
+    ``larger_m`` is the larger one."""
+    return 2.0 * field.rounding_rtol(larger_m) * larger_m
+
+
 def _zone_centroids(
-    centers: NDArray[np.float64], zone: NDArray[np.integer[Any]], zone_count: int
+    index: NDArray[np.int64], zone: NDArray[np.integer[Any]], zone_count: int
 ) -> NDArray[np.float64]:
-    """Centroid of the voxel centers of every zone, shape ``(zone_count, 3)``; every zone
-    must hold at least one voxel."""
+    """Mean voxel index of every zone, shape ``(zone_count, 3)``; every zone must hold at least
+    one voxel."""
     count = np.bincount(zone, minlength=zone_count)
     sums = np.stack(
-        [np.bincount(zone, weights=centers[:, axis], minlength=zone_count) for axis in range(3)],
+        [np.bincount(zone, weights=index[:, axis], minlength=zone_count) for axis in range(3)],
         axis=1,
     )
     centroid: NDArray[np.float64] = sums / count[:, None]
@@ -943,6 +1264,30 @@ def _diameters_across_ridge_m(
 def _too_few_voxels_texts(count: float) -> tuple[str, str]:
     """A voxel count below :data:`MIN_VOXELS_ACROSS_WALL` and that minimum, for a message."""
     return outside_limit_texts(count, MIN_VOXELS_ACROSS_WALL, side="below", value_spec=".2f")
+
+
+def _undecided_warning(zone: int, share: float, others: list[int]) -> RuleWarning:
+    """The warning that ``share`` of ``zone`` could as well belong to ``others`` (0-based)."""
+    names = ", ".join(str(other + 1) for other in others[:_NAMED_ZONES])
+    if len(others) > _NAMED_ZONES:
+        names += f" and {len(others) - _NAMED_ZONES} more"
+    word = "zone" if len(others) == 1 else "zones"
+    share_text, limit_text = outside_limit_texts(
+        share * 100.0, UNDECIDED_VOLUME_FRACTION * 100.0, side="above", value_spec=".0f"
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        value=share,
+        valid_range=ValidityRange(min=0.0, max=UNDECIDED_VOLUME_FRACTION, unit="1"),
+        message=(
+            f"{share_text} % of the volume of zone {zone} (at most {limit_text} % allowed) could "
+            f"as well belong to {word} {names}: this metal has no hot spot of its own, and the "
+            "grid cannot tell which zone it is joined to best; equal parts of the casting can get "
+            "different zones, so the volume and the modulus of these zones are unreliable, and a "
+            "finer grid may not change that"
+        ),
+    )
 
 
 def _prominence_texts_mm(
@@ -1203,12 +1548,21 @@ def find_hot_spots(
         top[ra] = elder
 
     # 3. Hot spots, and the maxima below the threshold that may still be real.
-    hot = [p is None or p > min_prominence_m for p in prominence]
+    def exceeds(b: int, limit_m: float) -> bool:
+        """Whether basin ``b`` has a prominence above the limit, by more than the rounding of
+        the field: one that equals the limit does not exceed it on any grid. A threshold
+        of 0 asks for every maximum."""
+        p = prominence[b]
+        if p is None or min_prominence_m == 0.0:
+            return True
+        return p > limit_m and p - difference_rounding_m(field, float(peaks[b])) > limit_m
+
+    hot = [exceeds(b, min_prominence_m) for b in range(basin_count)]
     unresolved_above = UNRESOLVED_PROMINENCE_FRACTION * min_prominence_m
     absorbed = [
         (b, p)
         for b, p in enumerate(prominence)
-        if p is not None and unresolved_above < p <= min_prominence_m
+        if p is not None and not hot[b] and exceeds(b, unresolved_above)
     ]
 
     # 4. Feeding zones: flood the basins from the hot spots (watershed from markers).
@@ -1230,8 +1584,22 @@ def find_hot_spots(
     zone_of_basin_marker[hot_basins] = np.arange(hot_basins.size)
     basin_zone = zone_of_basin_marker[zone_marker]
     zone = basin_zone.astype(np.int32)[basin]  # 0-based zone per inside voxel
-    del basin
     zone_count = hot_basins.size
+
+    # Metal that reaches several zones equally well (module docstring, "Warnings").
+    undecided = _undecided_zones(
+        (edge_a, edge_b, edge_v),
+        {int(b): z for z, b in enumerate(hot_basins)},
+        basin_zone,
+        UNDECIDED_PASS_DIAGONALS * float(np.linalg.norm(grid.spacing_m)),
+    )
+    basin_voxels = np.bincount(basin, minlength=basin_count)
+    undecided_voxels = [0] * zone_count
+    undecided_with = [0] * zone_count  # zones as bits
+    for b, others in undecided.items():
+        undecided_voxels[int(basin_zone[b])] += int(basin_voxels[b])
+        undecided_with[int(basin_zone[b])] |= others
+    del basin
 
     # 5. Necks between zones.
     a_zone = basin_zone[edge_a]
@@ -1245,6 +1613,8 @@ def find_hot_spots(
     # threshold of the peak and above the saddle of every unresolved maximum of the zone.
     zone_peak = peaks[hot_basins]
     floor = zone_peak - min_prominence_m
+    rounding = np.array([difference_rounding_m(field, float(peak)) for peak in zone_peak])
+    floor -= rounding
     cut = np.full(zone_count, -np.inf)
     for b, _ in absorbed:
         z = int(basin_zone[b])
@@ -1253,7 +1623,9 @@ def find_hot_spots(
     candidate_zone = zone[candidates]
     candidate_values = values[candidates]
     candidates = candidates[
-        (candidate_values >= floor[candidate_zone]) & (candidate_values > cut[candidate_zone])
+        (candidate_values >= floor[candidate_zone])
+        # A voxel that equals the saddle is not above it.
+        & (candidate_values > cut[candidate_zone] + rounding[candidate_zone])
     ]
     del candidate_zone, candidate_values
     peak_voxel = roots[hot_basins]
@@ -1289,21 +1661,24 @@ def find_hot_spots(
         return np.asarray(padded, dtype=np.int64) - 1
 
     core_index = index_of(core_ids)
-    centers = origin + (core_index + 0.5) * spacing
     core_zone = zone[core_ids]
     core_count = np.bincount(core_zone, minlength=zone_count)
-    centroid = _zone_centroids(centers, core_zone, zone_count)
+    # Centroids from the voxel indices: world coordinates carry the rounding of the origin.
+    centroid = origin + (_zone_centroids(core_index, core_zone, zone_count) + 0.5) * spacing
 
     # Position: the kept candidate nearest to the centroid of the kept candidates.
     summit_index = index_of(summit_ids)
-    summit_centers = origin + (summit_index + 0.5) * spacing
-    summit_centroid = _zone_centroids(summit_centers, summit_zone, zone_count)
-    distance = np.linalg.norm(summit_centers - summit_centroid[summit_zone], axis=1)
-    order = np.lexsort((summit_ids, distance, summit_zone))
+    summit_centroid = _zone_centroids(summit_index, summit_zone, zone_count)
+    distance = np.linalg.norm((summit_index - summit_centroid[summit_zone]) * spacing, axis=1)
+    nearest = np.full(zone_count, np.inf)
+    np.minimum.at(nearest, summit_zone, distance)
+    tied = distance <= nearest[summit_zone] + _POSITION_TIE_FRACTION * grid.max_spacing_m
+    summit_ids, summit_zone, summit_index = summit_ids[tied], summit_zone[tied], summit_index[tied]
+    order = np.lexsort((summit_ids, summit_zone))
     first = order[np.flatnonzero(np.r_[True, summit_zone[order][1:] != summit_zone[order][:-1]])]
     position_index = summit_index[first]
-    position = summit_centers[first]
-    del summit_ids, summit_zone, summit_index, summit_centers
+    position = origin + (position_index + 0.5) * spacing
+    del summit_ids, summit_zone, summit_index, distance, tied
     peak_index = index_of(peak_voxel)
     absorbed_index = index_of(roots[[b for b, _ in absorbed]])
 
@@ -1366,6 +1741,9 @@ def find_hot_spots(
                     ),
                 )
             )
+        share = undecided_voxels[z] / int(zone_count_voxels[z])
+        if share > UNDECIDED_VOLUME_FRACTION:
+            warnings.append(_undecided_warning(z + 1, share, _zone_numbers(undecided_with[z])))
         all_warnings.extend(warnings)
         hot_spots.append(
             HotSpot(
@@ -1394,15 +1772,24 @@ def find_hot_spots(
     zones = np.append(basin_zone + 1, 0).astype(np.int32)[basin_grid]
     del basin_grid
     zones.flags.writeable = False
-    connections = tuple(
-        ZoneConnection(zone_a=int(a) + 1, zone_b=int(b) + 1, neck_radius_m=float(v))
-        for a, b, v in zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True)
-    )
+    necks = list(zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True))
+    connections = []
+    for (a, b, radius), widest in zip(necks, _widest_ways_m(necks, zone_count), strict=True):
+        below_m, above_m = _neck_uncertainties_m(field, radius, widest)
+        connections.append(
+            ZoneConnection(
+                zone_a=a + 1,
+                zone_b=b + 1,
+                neck_radius_m=radius,
+                neck_radius_uncertainty_m=below_m,
+                neck_radius_uncertainty_above_m=above_m,
+            )
+        )
     return HotSpotAnalysis(
         field=field,
         zones=zones,
         hot_spots=tuple(hot_spots),
-        connections=connections,
+        connections=tuple(connections),
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
         warnings=(*all_warnings, *wall_warnings),

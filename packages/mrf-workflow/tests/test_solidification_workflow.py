@@ -1158,6 +1158,11 @@ def test_a_coarse_grid_reaches_the_result() -> None:
     assert "voxels_across_thinnest_wall" in _warned(PLATE.mesh)
 
 
+def test_a_thin_heated_layer_reaches_the_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    assert "heated_mold_layer_voxels" in _warned(settings=settings, spacing_m=0.01)
+
+
 def test_a_small_mold_box_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=60.0, stop_when_solid=True)
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
@@ -1719,6 +1724,47 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
             settings=RunSettings(end_time_s=1.0),
             outer=OuterConditions(plane, open_metal=Adiabatic()),
         )
+
+
+def test_a_held_side_and_the_end_of_the_mold_are_judged_apart() -> None:
+    def box_warnings(sand_m: float, upper: Any, held_k: float) -> list[tuple[float, str]]:
+        run = run_solidification(
+            CUBE.mesh,
+            inputs(
+                open_casting_top=True,
+                up=(0.0, 0.0, 1.0),
+                outer=OuterConditions(
+                    {Side.Z_MAX: upper, Side.X_MIN: PrescribedTemperature(held_k)},
+                    open_metal=Adiabatic(),
+                ),
+                settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+                spacing_m=0.01,
+                sand_thickness_m=sand_m,
+                mold_above_open_top_m=0.0,
+            ),
+        )
+        return [
+            (float(w.value or 0.0), w.message)
+            for w in run.warnings
+            if w.quantity == "outer_mold_temperature_rise_k"
+        ]
+
+    air = Convection(20.0, 300.0, "fictitious")
+    # The mold starts at 300 K. Held at that temperature the side changes nothing.
+    assert box_warnings(0.1, air, 300.0) == []
+    # Held at 500 K it warms its cells by up to 200 K. The hotter sand beside the top is the end
+    # of the mold and does not count.
+    [(rise_k, message)] = box_warnings(0.1, air, 500.0)
+    assert 0.0 < rise_k <= 200.0
+    assert "the conditions of the outer faces (500 K;" in message
+    # Without a Convection the sand beside the top counts, as in a box that is too small.
+    [(rise_k, message)] = box_warnings(0.1, Adiabatic(), 500.0)
+    assert rise_k > 200.0
+    assert "too small" in message
+    # The metal heats the other sides of a thin box beyond the temperature that is held.
+    [(rise_k, message)] = box_warnings(0.01, air, 350.0)
+    assert rise_k > 50.0
+    assert "too small" in message
 
 
 def test_a_level_mold_is_no_side_without_sand() -> None:
