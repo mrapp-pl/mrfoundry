@@ -316,8 +316,15 @@ def test_the_page_lists_the_limits_of_the_model() -> None:
     assert bullets == limits.split("\n")
 
     text = " ".join(section.split())
-    assert "the option `--html` writes an HTML page and `--pdf` a draft PDF" in text
-    assert "the mold is a permanent mold" in text
+    assert (
+        "the option `--html` writes an HTML page and `--pdf` a draft PDF, both with the inputs, "
+        "the result, the warnings and this list." in text
+    )
+    assert (
+        "There is also a warning when you enter risers, when the metal level is below the top of "
+        'the casting, and when the mold is a "permanent mold": "The choke formula is stated for '
+        'gravity pouring into sand molds, but the mold is a permanent mold."' in text
+    )
     start = _page().split("\n## ")[0]
     assert "[Limits of the model](#limits-of-the-model)" in start
 

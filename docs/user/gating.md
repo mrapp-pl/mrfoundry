@@ -159,7 +159,8 @@ The panels do not show this list. Keep it in mind when you use a result:
 
 There is also a warning when you enter risers, when the metal level is below the top of the casting,
 and when the mold is a "permanent mold": "The choke formula is stated for gravity pouring into sand
-molds, but the mold is a permanent mold." No warning reminds you of the other limits.
+molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
+not checked, and no warning reminds you of the other limits.
 
 To keep the list with a result, write the calculation to a file with `mrf gating` (see
 [The same example with `mrf gating`](#the-same-example-with-mrf-gating)): the option `--html` writes
@@ -334,3 +335,4 @@ result. Its count of warnings also includes those of reading the casting model. 
 
 To write the calculation with the [limits of the model](#limits-of-the-model) as an HTML page and as a
 PDF too, run `mrf gating block.mrcast --inputs gating.toml --html gating.html --pdf gating.pdf`.
+Add `--force` to overwrite files that exist.
