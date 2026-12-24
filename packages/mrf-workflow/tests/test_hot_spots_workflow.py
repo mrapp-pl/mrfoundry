@@ -188,7 +188,17 @@ def test_provenance_is_json_with_the_methods_and_versions() -> None:
     assert first["shape_factor"] == result.zones[0].shape_factor
     assert first["contact_area_m2"] == result.zones[0].contact_area_m2
     assert first["prominence_m"] is None
-    assert record["necks"] == [{"zones": [1, 2], "neck_radius_m": result.necks[0].neck_radius_m}]
+    (neck,) = result.necks
+    assert neck.neck_radius_uncertainty_m is not None
+    assert record["necks"] == [
+        {
+            "zones": [1, 2],
+            "neck_radius_m": neck.neck_radius_m,
+            "neck_radius_uncertainty_m": neck.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": neck.neck_radius_uncertainty_above_m,
+            "connection_shown": True,
+        }
+    ]
     assert record["warnings"] == []
     assert set(record["timings_s"]) == {STAGE_HOT_SPOTS, STAGE_ZONE_MODULI}
 

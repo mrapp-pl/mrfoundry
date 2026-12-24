@@ -25,7 +25,12 @@ from mrfoundry.analysis.feeding import (
     NeckCheck,
     feeding_routes,
 )
-from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
+from mrfoundry.analysis.hot_spots import (
+    HotSpotAnalysis,
+    ZoneConnection,
+    _neck_uncertainties_m,
+    find_hot_spots,
+)
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -433,6 +438,7 @@ def _reference_route_records(
         i, j, k = np.unravel_index(flat, grid.shape)
         return (int(i), int(j), int(k))
 
+    connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
     records: list[dict[str, Any]] = []
     for zone in range(1, len(analysis.hot_spots) + 1):
         if zone in risers:
@@ -445,6 +451,8 @@ def _reference_route_records(
                     "riser_zone": None,
                     "zones": [zone],
                     "bottleneck_radius_m": None,
+                    "bottleneck_radius_uncertainty_m": None,
+                    "bottleneck_radius_uncertainty_above_m": None,
                     "max_deficit_m": 0.0,
                     "max_deficit_error_m": None,
                     "inversion": None,
@@ -479,18 +487,28 @@ def _reference_route_records(
                     "far_peak_zone": peak,
                     "far_peak_radius_m": radius[peak],
                     "deficit_m": max(0.0, radius[peak] - tree[edge]),
-                    "deficit_error_m": feeding_module._deficit_error_m(analysis, tree[edge]),
+                    "deficit_error_m": feeding_module._deficit_error_m(analysis, connections[edge]),
+                    "neck_radius_uncertainty_m": connections[edge].neck_radius_uncertainty_m,
+                    "neck_radius_uncertainty_above_m": connections[
+                        edge
+                    ].neck_radius_uncertainty_above_m,
+                    "connection_shown": connections[edge].connection_shown,
                 }
             )
         excess, excess_m = feeding_module._largest_excess(tuple(path), radius)
         real = excess_m > feeding_module._inversion_tolerance_m(analysis)
+        narrowest = min(necks, key=lambda n: n["neck_radius_m"])
         records.append(
             {
                 "zone": zone,
                 "status": "fed",
                 "riser_zone": path[-1],
                 "zones": path,
-                "bottleneck_radius_m": min(n["neck_radius_m"] for n in necks),
+                "bottleneck_radius_m": narrowest["neck_radius_m"],
+                "bottleneck_radius_uncertainty_m": narrowest["neck_radius_uncertainty_m"],
+                "bottleneck_radius_uncertainty_above_m": narrowest[
+                    "neck_radius_uncertainty_above_m"
+                ],
                 "max_deficit_m": max(n["deficit_m"] for n in necks),
                 "max_deficit_error_m": _route_error(necks),
                 "inversion": list(excess) if excess and real else None,
@@ -848,14 +866,19 @@ def test_the_grid_error_on_voxels_of_unequal_edges() -> None:
         grid=grid, values_m=np.full((3, 3, 3), 0.0125), reference=DistanceReference.SURFACE
     )
     analysis = find_hot_spots(field)
-    assert feeding_module._deficit_error_m(analysis, 0.0125) == pytest.approx(0.0035 + 0.0005)
+    neck = ZoneConnection(1, 2, 0.0125, *_neck_uncertainties_m(field, 0.0125, 0.0125))
+    assert feeding_module._deficit_error_m(analysis, neck) == pytest.approx(0.0035 + 0.0005)
 
 
 def test_the_grid_error_of_a_neck_thinner_than_half_a_diagonal() -> None:
     generated = generate_voxel_grid(DUMBBELL, H)
     analysis = find_hot_spots(distance_field_m(generated))
     half_diagonal_m = math.hypot(*generated.grid.spacing_m) / 2
-    error_m = feeding_module._deficit_error_m(analysis, half_diagonal_m / 2)
+    radius_m = half_diagonal_m / 2
+    neck = ZoneConnection(
+        1, 2, radius_m, *_neck_uncertainties_m(analysis.field, radius_m, radius_m)
+    )
+    error_m = feeding_module._deficit_error_m(analysis, neck)
     assert error_m == pytest.approx(1.5 * half_diagonal_m)
 
 

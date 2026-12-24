@@ -66,15 +66,11 @@ Method
 5. **Grid error of the deficit.** Both radii of a deficit come from voxel centers, and both
    errors can make the deficit too small. On a field measured to the surface each is bounded.
    With ``g`` the voxel diagonal ``|spacing|``, the hot spot radius is low by at most ``g / 2``,
-   because some voxel center lies that close to the center of the largest sphere. A neck whose
-   true radius is ``n`` is reported with a radius ``k`` of at most ``sqrt(n^2 + g^2 / 4)``: every
-   path between the two hot spots passes a point ``m`` with a surface point ``p`` no farther than
-   ``n``. For the path along the voxel centers, ``m`` lies on the link between two neighboring
-   centers ``u`` and ``v``, at the distances ``s`` and ``t`` from them, and ``k`` is at most the
-   smaller of ``|u - p|`` and ``|v - p|``. The mean of their squares, weighted by ``t`` and ``s``,
-   is ``|m - p|^2 + s t``, and ``s + t <= g`` gives the bound (own derivation). So the true
-   deficit is larger than the reported one by at most ``g / 2 + k - sqrt(k^2 - g^2 / 4)``
-   (:attr:`NeckCheck.deficit_error_m`; the last term is ``k`` for ``k < g / 2``). The deficit
+   because some voxel center lies that close to the center of the largest sphere. The true radius
+   of a neck of radius ``k`` is smaller by at most ``k - sqrt(k^2 - g^2 / 4)``, and by ``k`` for
+   ``k < g / 2`` (:attr:`NeckCheck.neck_radius_uncertainty_m`; derived in :mod:`.hot_spots`, "Neck
+   radius"). So the true deficit is larger than the reported one by at most ``g / 2`` plus this
+   value (:attr:`NeckCheck.deficit_error_m`). The deficit
    itself is not changed. The field of a bare grid has no such bound (``None``): it can be high
    by more where the solid has narrow gaps ("Threshold" in :mod:`.hot_spots`). The bound holds
    for the necks of the reported route. The grid can also change which route is the widest when
@@ -152,6 +148,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
     HotSpotAnalysis,
+    ZoneConnection,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, WarningCode
@@ -220,6 +217,10 @@ class NeckCheck:
         deficit_error_m: How much larger than ``deficit_m`` the true deficit can be at most,
             because of the voxel grid (module docstring, step 5); ``None`` on the field of a
             bare grid.
+        neck_radius_uncertainty_m: How much smaller than ``neck_radius_m`` the true radius can
+            be at most (:attr:`ZoneConnection.neck_radius_uncertainty_m`).
+        neck_radius_uncertainty_above_m: How much larger it can be at most
+            (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`).
     """
 
     near_zone: int
@@ -232,6 +233,16 @@ class NeckCheck:
     far_peak_radius_m: float
     deficit_m: float
     deficit_error_m: float | None = None
+    neck_radius_uncertainty_m: float | None = None
+    neck_radius_uncertainty_above_m: float | None = None
+
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here
+        (:attr:`ZoneConnection.connection_shown`)."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the check."""
@@ -246,6 +257,9 @@ class NeckCheck:
             "far_peak_radius_m": self.far_peak_radius_m,
             "deficit_m": self.deficit_m,
             "deficit_error_m": self.deficit_error_m,
+            "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
         }
 
 
@@ -298,6 +312,13 @@ class FeedingRoute:
         return self.riser_zone is not None
 
     @property
+    def bottleneck(self) -> NeckCheck | None:
+        """The check at the narrowest neck, the first of equal ones; ``None`` when unfed. Its
+        two uncertainties are those of :attr:`bottleneck_radius_m` as well: both limits of a
+        neck on a route grow with its radius, so the narrowest neck has the lowest ones."""
+        return min(self.necks, key=lambda neck: neck.neck_radius_m, default=None)
+
+    @property
     def monotone(self) -> bool:
         """Whether the hot spots of the route grow monotonically toward the riser (within
         the inversion tolerance). The necks never do (module docstring)."""
@@ -305,12 +326,19 @@ class FeedingRoute:
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the route and its warnings."""
+        narrowest = self.bottleneck
         return {
             "zone": self.zone,
             "status": "fed" if self.fed else "unfed",
             "riser_zone": self.riser_zone,
             "zones": list(self.zones),
             "bottleneck_radius_m": self.bottleneck_radius_m,
+            "bottleneck_radius_uncertainty_m": (
+                None if narrowest is None else narrowest.neck_radius_uncertainty_m
+            ),
+            "bottleneck_radius_uncertainty_above_m": (
+                None if narrowest is None else narrowest.neck_radius_uncertainty_above_m
+            ),
             "max_deficit_m": self.max_deficit_m,
             "max_deficit_error_m": self.max_deficit_error_m,
             "inversion": None if self.inversion is None else list(self.inversion),
@@ -617,14 +645,12 @@ def _difference_text_mm(difference_m: float) -> str:
     return text
 
 
-def _deficit_error_m(analysis: HotSpotAnalysis, neck_radius_m: float) -> float | None:
+def _deficit_error_m(analysis: HotSpotAnalysis, neck: ZoneConnection) -> float | None:
     """How much larger the true deficit at a neck can be than the one from the voxel centers
     (module docstring, step 5)."""
-    if analysis.field.reference is not DistanceReference.SURFACE:
+    if neck.neck_radius_uncertainty_m is None:
         return None
-    half_diagonal_m = math.hypot(*analysis.field.grid.spacing_m) / 2
-    lowest_neck_m = math.sqrt(max(0.0, neck_radius_m**2 - half_diagonal_m**2))
-    return half_diagonal_m + neck_radius_m - lowest_neck_m
+    return math.hypot(*analysis.field.grid.spacing_m) / 2 + neck.neck_radius_uncertainty_m
 
 
 def deficit_error_mm(error_m: float) -> float:
@@ -684,6 +710,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             f"zones and distance field"
         )
     geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
+    connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
     # One check per neck and far peak, shared by all the routes through that neck that see
     # the same far peak (the checks are immutable).
     checks_by_peak: dict[tuple[int, int], NeckCheck] = {}
@@ -729,6 +756,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             check = checks_by_peak.get((far, peak_zone))
             if check is None:
                 neck = geometry[far]
+                connection = connections[(min(far, parent[far]), max(far, parent[far]))]
                 check = NeckCheck(
                     near_zone=parent[far],
                     far_zone=far,
@@ -739,7 +767,9 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     far_peak_zone=peak_zone,
                     far_peak_radius_m=radius[peak_zone],
                     deficit_m=max(0.0, radius[peak_zone] - neck.radius_m),
-                    deficit_error_m=_deficit_error_m(analysis, neck.radius_m),
+                    deficit_error_m=_deficit_error_m(analysis, connection),
+                    neck_radius_uncertainty_m=connection.neck_radius_uncertainty_m,
+                    neck_radius_uncertainty_above_m=connection.neck_radius_uncertainty_above_m,
                 )
                 checks_by_peak[(far, peak_zone)] = check
             checks.append(check)

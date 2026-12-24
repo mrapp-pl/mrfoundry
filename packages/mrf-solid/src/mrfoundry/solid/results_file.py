@@ -126,6 +126,11 @@ an ordinary run take kilobytes; a million output times take more than the cap, s
 is refused when it is saved.
 """
 
+_TIME_ROUNDING: Final = 4.0 * float(np.finfo(np.float64).eps)
+"""How far a freezing time may be late, as a part of it. The solver adds a part of a step to the
+start of the step, so its rounding can put a time just after the end of that step: after the end
+of the run, or after a time in the next step."""
+
 _HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 # The oldest HDF5 file format that protects its own structures with checksums. Fixed, so that the
 # bytes do not depend on the default of the installed library.
@@ -400,6 +405,7 @@ def _check_result(result: SolidificationResult) -> None:
         field = getattr(result, name)
         _check_array(field, name, domain.shape)
         _check_field(field, name, metal, unknown=True)
+    _check_freezing_times(result)
     _require(
         0 <= result.remelted_cells <= np.count_nonzero(metal),
         "remelted_cells must be a number of metal cells",
@@ -420,6 +426,29 @@ def _check_result(result: SolidificationResult) -> None:
         f"the limiting material {step.limiting_material!r} is not in the material table",
     )
     _check_thermocouples(result)
+
+
+def _check_freezing_times(result: SolidificationResult) -> None:
+    """The known times lie within the run, and no cell is solid before it began to freeze.
+
+    The solver takes both times back when a cell melts again, so this also holds then.
+    """
+    liquidus_s, solid_s = result.liquidus_time_s, result.solidification_time_s
+    # A comparison with NaN, a time that is not known, is false.
+    for name, field in (("liquidus_time_s", liquidus_s), ("solidification_time_s", solid_s)):
+        _require(not (field < 0.0).any(), f"{name} must not be negative")
+        _require(
+            not (field > result.end_time_s * (1.0 + _TIME_ROUNDING)).any(),
+            f"{name} must not be after the end of the run ({result.end_time_s} s)",
+        )
+    _require(
+        not (np.isnan(liquidus_s) & ~np.isnan(solid_s)).any(),
+        "a cell with a solidification_time_s needs a liquidus_time_s",
+    )
+    _require(
+        not (liquidus_s > solid_s * (1.0 + _TIME_ROUNDING)).any(),
+        "liquidus_time_s must not be after solidification_time_s",
+    )
 
 
 def _check_thermocouples(result: SolidificationResult) -> None:
@@ -572,6 +601,10 @@ def save_solidification_result(
     max_uncompressed_bytes: int = DEFAULT_MAX_RESULTS_BYTES,
 ) -> None:
     """Write ``result`` to an HDF5 file at ``path`` (``docs/solidification-results-format.md``).
+
+    The results of observers, such as the regions of ``LiquidRegions`` or the fields of ``Niyama``,
+    are not part of ``result`` and so not in the file, although its warnings and its provenance
+    name them. Store them separately if you need them.
 
     The file is written under a temporary name next to ``path``, synced and then moved into
     place, so an existing file is replaced as a whole or not at all. The same result gives the

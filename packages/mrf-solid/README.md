@@ -35,7 +35,8 @@ What is here today:
   have the same bits as those of the NumPy step, for every number of threads. The module says why,
   and derives the bound for the outer heat. The NumPy step stays the default and the reference.
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
-  HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The reader
+  HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The results of
+  observers are not part of it. The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
   limit. Both need `h5py`, the extra `results` of this package; without it everything else works
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
