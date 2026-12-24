@@ -801,9 +801,18 @@ def parse_cooling_curve_csv(
         outside = np.flatnonzero((temperature_k < low_k) | (temperature_k > high_k))
         if outside.size:
             first = int(outside[0])
+            # The limits are written as given, so the usual two decimals are compared with
+            # them as they are: more decimals where two would put the value in the range. A
+            # NumPy float32 limit is compared in float32, where even the value itself can read
+            # as inside, so the text that reads back as the value is always the last one.
+            outside_k, decimals = float(temperature_k[first]), 2
+            outside_text = f"{outside_k:.{decimals}f}"
+            while float(outside_text) != outside_k and low_k <= float(outside_text) <= high_k:
+                decimals += 1
+                outside_text = f"{outside_k:.{decimals}f}"
             raise CsvFormatError(
                 f"line {line_of_point[first]}: temperature {temperatures[first]} "
-                f"{temperature_unit} ({temperature_k[first]:.2f} K) is outside the plausible "
+                f"{temperature_unit} ({outside_text} K) is outside the plausible "
                 f"range {low_k} K to {high_k} K"
             )
     return CoolingCurve(time_s, temperature_k, metadata or CurveMetadata())

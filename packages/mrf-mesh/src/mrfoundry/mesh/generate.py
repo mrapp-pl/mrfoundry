@@ -188,6 +188,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import MaterialBoundary, find_shells
@@ -932,9 +933,11 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
         f"voxels) is unreliable: {stop}"
     ]
     if change is not None:
+        change_text, allowed_text = outside_limit_texts(
+            change, ESTIMATE_STABILITY_VOXELS, side="above", value_spec=".2f"
+        )
         details.append(
-            f"it changed by {change:.2f} voxels in the last pass "
-            f"(at most {ESTIMATE_STABILITY_VOXELS:g} allowed)"
+            f"it changed by {change_text} voxels in the last pass (at most {allowed_text} allowed)"
         )
     hidden = estimate.hidden_thickness_m
     if hidden is not None and _hidden_ridge_open(estimate):
@@ -952,6 +955,7 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
 
 
 def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleWarning:
+    used_text, target_text = outside_limit_texts(used_m, target_m, side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity="spacing_m",
@@ -959,7 +963,7 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
         valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
         message=(
             f"the cell limit of {max_cells} cells forces a voxel spacing of "
-            f"{used_m:.6g} m instead of {target_m:.6g} m"
+            f"{used_text} m instead of {target_text} m"
         ),
     )
 
