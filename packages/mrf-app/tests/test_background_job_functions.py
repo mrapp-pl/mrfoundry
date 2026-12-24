@@ -39,7 +39,7 @@ from mrfoundry.app.report_export import (
     write_project_report,
 )
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
-from mrfoundry.workflow import STAGE_MODEL_IMPORT, StageReporter
+from mrfoundry.workflow import STAGE_MODEL_IMPORT, STAGE_RESULTS_FILE, StageReporter
 
 BLOCK_M = (0.12, 0.08, 0.04)
 
@@ -275,6 +275,31 @@ def test_analysis_jobs_store_and_return_an_analysis(
 
     in_memory = analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
     assert in_memory.analysis.max_distance_m == pytest.approx(stored.run.record.max_distance_m)
+
+
+def test_analysis_job_refuses_a_project_file_replaced_during_the_calculation(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    other = create_project(
+        _block_stl(tmp_path / "other.stl", (0.03, 0.02, 0.01)),
+        "m",
+        tmp_path / "b.mrcast",
+        registry_source,
+        _Stages(),
+    )
+
+    def replace_at_the_end(stage: str) -> None:
+        if stage == STAGE_RESULTS_FILE:
+            shutil.copyfile(other.path, opened.path)
+
+    with pytest.raises(ProjectReplacedError):  # the window says "the analysis was not stored"
+        analysis_worker.analyze_project(
+            opened.path, opened.loaded, registry_source, AUTOMATIC, replace_at_the_end
+        )
+    assert opened.path.read_bytes() == other.path.read_bytes()
 
 
 class _Parallel(Exception):

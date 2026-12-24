@@ -13,7 +13,6 @@ from mrfoundry.app.cli_hot_spots import (
     _print_convergence,
     _print_convergence_cost,
     _spacing,
-    _without_repeated_wall,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
@@ -23,8 +22,7 @@ from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.project import AnalysisWarning, load_project, save_project
+from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
     import_casting_model_from_project,
@@ -174,22 +172,6 @@ def test_thin_wall_found_by_both_steps_is_printed_once(
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
     assert "so the hot spots, feeding zones and necks in it" in line
     assert _warning_total(captured.out) == 1
-
-
-def test_stored_wall_warning_is_left_out_only_for_the_same_count_and_requirement() -> None:
-    def wall(value: float, valid_min: float) -> AnalysisWarning:
-        return AnalysisWarning(
-            code="out_of_range",
-            message="thin wall",
-            quantity=VOXELS_ACROSS_WALL_QUANTITY,
-            value=value,
-            valid_min=valid_min,
-        )
-
-    other = AnalysisWarning(code="out_of_range", message="other", quantity="other", value=2.0)
-    stored = [wall(2.0, 4.0), wall(3.0, 4.0), wall(2.0, 6.0), other]
-    assert _without_repeated_wall(stored, [wall(2.0, 4.0), other]) == stored[1:]
-    assert _without_repeated_wall(stored, []) == stored
 
 
 def test_import_warning_stored_and_read_again_is_printed_once(

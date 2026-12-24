@@ -296,7 +296,8 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   covers this case.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
-  result. Reopen the project, then analyze again.
+  result. If the file was replaced during the calculation, the result is lost and the file is left
+  as it is. Reopen the project, then analyze again.
 
 ### Computation settings
 
@@ -572,7 +573,8 @@ Computed in S s."), the check box "Show markers in the 3D view" (a semi-transpar
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones and the warnings of the step.
+warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
+the Distance field panel, then those of the step, the same text once.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
 
