@@ -1314,7 +1314,8 @@ def _undecided_basins(
     a, b, width = zip(*passes, strict=True)
     edges = (np.array(a, dtype=np.int64), np.array(b, dtype=np.int64), np.array(width))
     zones = np.array(basin_zone, dtype=np.int64)
-    return hot_spots_module._undecided_zones(edges, hot, zones, 1.0)
+    found = hot_spots_module._undecided_zones(edges, hot, zones, 1.0)
+    return {basin: set(hot_spots_module._zone_numbers(bits)) for basin, bits in found.items()}
 
 
 def test_undecided_basins_follow_the_widest_ways() -> None:
@@ -1342,6 +1343,69 @@ def test_undecided_basins_follow_the_widest_ways() -> None:
     assert _undecided_basins([*widths, (7, 1, 5.2)], hot, taper) == {7: {1}}
     # Basin 3 hangs by a narrow root on basin 2, which clearly belongs to zone 0.
     assert _undecided_basins([(0, 2, 9.0), (1, 2, 5.0), (2, 3, 3.0)], hot, [0, 1, 0, 0]) == {}
+
+
+def _undecided_by_definition(
+    passes: list[tuple[int, int, float]], hot: dict[int, int], basin_zone: list[int]
+) -> dict[int, set[int]]:
+    """:func:`_undecided_basins` from the two conditions as written, one zone at a time."""
+    both = [*passes, *((b, a, width) for a, b, width in passes)]
+    plain = [b for b in range(len(basin_zone)) if b not in hot]
+
+    def widest(starts: set[int]) -> dict[int, float]:
+        way = {b: math.inf if b in starts else -math.inf for b in range(len(basin_zone))}
+        for _ in basin_zone:
+            for a, b, width in both:
+                if b not in hot and (a not in hot or a in starts):
+                    way[b] = max(way[b], min(way[a], width))
+        return way
+
+    any_hot = widest(set(hot))
+    found: dict[int, set[int]] = {}
+    for start, zone in hot.items():
+        own = widest({start})
+        reaches = {start}
+        for _ in basin_zone:
+            reaches |= {
+                a for a, b, width in both if b in reaches and a in plain and width >= any_hot[a] - 1
+            }
+        for b in plain:
+            if b in reaches and zone != basin_zone[b] and own[b] >= any_hot[b] - 1:
+                found.setdefault(b, set()).add(zone)
+    return found
+
+
+def test_undecided_basins_match_the_definition_on_random_passes() -> None:
+    rng = np.random.default_rng(2518)
+    seen = 0
+    for _ in range(300):
+        n, zones = int(rng.integers(4, 11)), int(rng.integers(2, 5))
+        pairs = {(int(rng.integers(i)), i) for i in range(1, n)}
+        pairs |= {tuple(sorted(rng.choice(n, 2, replace=False).tolist())) for _ in range(5)}
+        # Whole numbers give ties and passes exactly at the tolerance.
+        passes = [(a, b, float(rng.integers(1, 7))) for a, b in sorted(pairs)]
+        hot = {int(b): z for z, b in enumerate(rng.choice(n, min(zones, n - 1), replace=False))}
+        basin_zone = rng.integers(0, len(hot), n).tolist()
+        found = _undecided_basins(passes, hot, basin_zone)
+        assert found == _undecided_by_definition(passes, hot, basin_zone)
+        seen += len(found)
+    assert seen > 200
+
+
+def test_many_tied_basins_and_zones_keep_every_zone() -> None:
+    """40,000 basins in a square lattice with equal passes and 400 zones: one search per zone took
+    more than a minute and 2.6 GB."""
+    side, zones = 200, 400
+    basin = np.arange(side * side).reshape(side, side)
+    a = np.concatenate([basin[:-1].ravel(), basin[:, :-1].ravel()])
+    b = np.concatenate([basin[1:].ravel(), basin[:, 1:].ravel()])
+    # Every tenth basin of every tenth row: no basin is cut off by hot spots around it.
+    hot = {int(b): z for z, b in enumerate(basin[::10, ::10].ravel())}
+    found = hot_spots_module._undecided_zones(
+        (a, b, np.full(a.size, 5.0)), hot, np.zeros(basin.size, dtype=np.int64), 1.0
+    )
+    assert len(found) == basin.size - zones
+    assert set(found.values()) == {(1 << zones) - 2}  # every zone but zone 0, its own
 
 
 def test_many_undecided_zones_are_counted() -> None:

@@ -371,7 +371,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
@@ -869,30 +869,17 @@ type _Neighbors = Callable[
 
 
 def _widest_ways(
-    links: dict[int, list[tuple[int, float]]],
-    starts: Iterable[int],
-    hot: Collection[int],
-    needed: dict[int, float] | None = None,
+    links: dict[int, list[tuple[int, float]]], hot: Collection[int]
 ) -> dict[int, float]:
-    """Width of the widest way from any of ``starts`` to every basin without a hot spot.
-
-    With ``needed`` (basins and the least width that matters for each) the search ends when it has
-    met all of them or no width left can matter.
-    """
-    least = -math.inf if needed is None else min(needed.values(), default=math.inf)
-    left = -1 if needed is None else len(needed)
+    """Width of the widest way from any basin of ``hot`` to every basin without a hot spot."""
     widest: dict[int, float] = {}
-    queue = [(-width, other) for b in starts for other, width in links.get(b, ())]
+    queue = [(-width, other) for b in hot for other, width in links.get(b, ())]
     heapq.heapify(queue)
-    while queue and left != 0:
+    while queue:
         negative, basin = heapq.heappop(queue)
-        if -negative < least:
-            break
         if basin in widest or basin in hot:
             continue
         widest[basin] = -negative
-        if needed is not None and basin in needed:
-            left -= 1
         for other, width in links[basin]:
             if other not in widest:
                 heapq.heappush(queue, (max(negative, -width), other))
@@ -904,9 +891,9 @@ def _undecided_zones(
     zone_of_hot: dict[int, int],
     basin_zone: NDArray[np.int64],
     tolerance_m: float,
-) -> dict[int, set[int]]:
+) -> dict[int, int]:
     """The basins without a hot spot that could as well belong to other zones, each with those
-    zones (0-based).
+    zones as a set of bits: bit ``z`` stands for the zone ``z`` (0-based).
 
     ``edges`` are the touching basins and their passes, ``zone_of_hot`` the zone of every basin
     with a hot spot. The width of a way is its narrowest pass, and a way does not lead through
@@ -918,34 +905,114 @@ def _undecided_zones(
     * Steps reach it whose passes are at most ``tolerance_m`` narrower than the widest way from
       the basin they start at. Without this, metal that hangs by a narrow root on clearly decided
       metal would count as undecided.
+
+    Each is found in one pass over the edges for all the zones together, so the time does not
+    grow with the number of basins times the number of zones.
     """
     links: dict[int, list[tuple[int, float]]] = {}
     for a, b, width in zip(*(column.tolist() for column in edges), strict=True):
         links.setdefault(a, []).append((b, width))
         links.setdefault(b, []).append((a, width))
-    widest = _widest_ways(links, zone_of_hot, zone_of_hot.keys())
-    # The zones that the steps reach: spread each zone against the steps until nothing changes.
-    zones: dict[int, set[int]] = {basin: set() for basin in widest}
-    changed = [(basin, zone) for basin, zone in zone_of_hot.items()]
-    while changed:
-        reached, zone = changed.pop()
-        for basin, width in links.get(reached, ()):
-            if basin in zones and zone not in zones[basin] and width >= widest[basin] - tolerance_m:
-                zones[basin].add(zone)
-                changed.append((basin, zone))
-    # Keep a zone where its own widest way is wide enough.
-    reached_by: dict[int, dict[int, float]] = {}
-    for basin, found in zones.items():
-        for zone in found - {int(basin_zone[basin])}:
-            reached_by.setdefault(zone, {})[basin] = widest[basin] - tolerance_m
-    undecided: dict[int, set[int]] = {}
-    for hot, zone in zone_of_hot.items():
-        needed = reached_by.get(zone, {})
-        ways = _widest_ways(links, (hot,), zone_of_hot.keys(), needed)
-        for basin, least in needed.items():
-            if ways.get(basin, -math.inf) >= least:
-                undecided.setdefault(basin, set()).add(zone)
+    # The least width that counts for each basin.
+    least = {b: width - tolerance_m for b, width in _widest_ways(links, zone_of_hot).items()}
+    wide = _zones_over_wide_ways(links, zone_of_hot, least)
+    stepped = _zones_over_steps(links, zone_of_hot, least)
+    undecided: dict[int, int] = {}
+    for basin in least:
+        found = wide[basin] & stepped[basin] & ~(1 << int(basin_zone[basin]))
+        if found:
+            undecided[basin] = found
     return undecided
+
+
+def _zones_over_wide_ways(
+    links: dict[int, list[tuple[int, float]]],
+    zone_of_hot: dict[int, int],
+    least: dict[int, float],
+) -> dict[int, int]:
+    """The zones (bits) that a way at least ``least[basin]`` wide joins to each basin: the edges
+    join the basins from the widest edge to the narrowest, and each basin is read at its width."""
+    number = {basin: i for i, basin in enumerate(least)}
+    union = _UnionFind(len(number))
+    zones = [0] * len(number)
+    passes = sorted(
+        (
+            (width, number[basin], other)
+            for basin in least
+            for other, width in links[basin]
+            if other in zone_of_hot or basin < other
+        ),
+        reverse=True,
+    )
+    result: dict[int, int] = {}
+    done = 0
+    for basin in sorted(least, key=least.__getitem__, reverse=True):
+        while done < len(passes) and passes[done][0] >= least[basin]:
+            _, i, other = passes[done]
+            done += 1
+            root = union.find(i)
+            if other in zone_of_hot:
+                zones[root] |= 1 << zone_of_hot[other]
+            elif (joined := union.find(number[other])) != root:
+                union.parent[joined] = root
+                zones[root] |= zones[joined]
+        result[basin] = zones[union.find(number[basin])]
+    return result
+
+
+def _zones_over_steps(
+    links: dict[int, list[tuple[int, float]]],
+    zone_of_hot: dict[int, int],
+    least: dict[int, float],
+) -> dict[int, int]:
+    """The zones (bits) that steps reach from each basin, where a step from a basin takes a pass
+    at least ``least[basin]`` wide. Basins that reach each other share their zones; the groups
+    are done in an order in which every group comes after those that it leads to."""
+    # heavy: keep them off the import path of the CLI
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    number = {basin: i for i, basin in enumerate(least)}
+    direct = [0] * len(number)
+    row: list[int] = []
+    column: list[int] = []
+    for basin, i in number.items():
+        for other, width in links[basin]:
+            if width < least[basin]:
+                continue
+            if other in zone_of_hot:
+                direct[i] |= 1 << zone_of_hot[other]
+            else:
+                row.append(i)
+                column.append(number[other])
+    steps = coo_array(
+        (np.ones(len(row), dtype=bool), (row, column)), shape=(len(number), len(number))
+    )
+    count, labels = connected_components(steps, directed=True, connection="strong")
+    group: list[int] = labels.tolist()
+    zones = [0] * int(count)
+    for i, bits in enumerate(direct):
+        zones[group[i]] |= bits
+    ahead = [0] * int(count)  # steps to groups that are not done
+    behind: list[list[int]] = [[] for _ in range(int(count))]
+    for i, k in zip(row, column, strict=True):
+        if group[i] != group[k]:
+            ahead[group[i]] += 1
+            behind[group[k]].append(group[i])
+    ready = [g for g, left in enumerate(ahead) if left == 0]
+    while ready:
+        g = ready.pop()
+        for before in behind[g]:
+            zones[before] |= zones[g]
+            ahead[before] -= 1
+            if ahead[before] == 0:
+                ready.append(before)
+    return {basin: zones[group[i]] for basin, i in number.items()}
+
+
+def _zone_numbers(bits: int) -> list[int]:
+    """The zones of a set of bits, in ascending order."""
+    return [z for z, bit in enumerate(reversed(f"{bits:b}")) if bit == "1"]
 
 
 def _triple(index: NDArray[np.int64]) -> tuple[int, int, int]:
@@ -1383,7 +1450,7 @@ def find_hot_spots(
     )
     basin_voxels = np.bincount(basin, minlength=basin_count)
     undecided_voxels = [0] * zone_count
-    undecided_with: list[set[int]] = [set() for _ in range(zone_count)]
+    undecided_with = [0] * zone_count  # zones as bits
     for b, others in undecided.items():
         undecided_voxels[int(basin_zone[b])] += int(basin_voxels[b])
         undecided_with[int(basin_zone[b])] |= others
@@ -1524,7 +1591,7 @@ def find_hot_spots(
             )
         share = undecided_voxels[z] / int(zone_count_voxels[z])
         if share > UNDECIDED_VOLUME_FRACTION:
-            warnings.append(_undecided_warning(z + 1, share, sorted(undecided_with[z])))
+            warnings.append(_undecided_warning(z + 1, share, _zone_numbers(undecided_with[z])))
         all_warnings.extend(warnings)
         hot_spots.append(
             HotSpot(
