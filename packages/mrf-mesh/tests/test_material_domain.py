@@ -1302,7 +1302,7 @@ def _shaped_top(height_m: Callable[[NDArray[np.float64]], NDArray[np.float64]]) 
     ("name", "height_m"),
     [
         ("tilted by 1e-5", lambda v: 1e-5 * v[:, 0]),
-        ("tilted by 1 %", lambda v: 1e-2 * v[:, 0]),
+        ("tilted by 1.9 %", lambda v: 0.019 * v[:, 0]),
         ("dome of 10 m", lambda v: -((v[:, 0] - 0.02) ** 2 + (v[:, 1] - 0.02) ** 2) / 20.0),
     ],
 )
@@ -1325,6 +1325,7 @@ def test_a_top_that_is_level_for_the_grid_is_open(name: str, height_m: Any, fine
 @pytest.mark.parametrize(
     ("height_m", "message"),
     [
+        (lambda v: 0.021 * v[:, 0], "not flat"),
         (lambda v: 0.05 * v[:, 0], "not flat"),
         (lambda v: v[:, 0], "not flat"),
         # Level over a strip one cell wide, then down.
@@ -1339,23 +1340,147 @@ def test_a_top_that_is_not_level_is_refused(height_m: Any, message: str | None) 
         _open(body, names=("riser",))
 
 
+def _two_levels(left: float, right: float) -> SurfaceMesh:
+    """A box of 8 x 8 cells whose halves, which touch, end at two heights in cells."""
+    return _joined(_box((0, 0, 0), (4, 8, left)), _box((4, 0, 0), (8, 8, right)))
+
+
 def test_a_step_that_the_grid_cannot_show_belongs_to_the_top() -> None:
-    # A raised part 0.4 cells high: all 64 cells of the highest layer are open, and both levels
-    # together have the area of 64 cells.
-    lower, upper = _box((0, 0, 0), (8, 8, 4)), _box((0, 0, 0), (4, 8, 4.4))
-    fused = _joined(_box((4, 0, 0), (8, 8, 4)), upper)
-    result = _open(_body("riser", RISER, fused), names=("riser",))
+    # A step of 0.4 cells in one layer: 64 cells are open, and both levels have their area.
+    result = _open(_body("riser", RISER, _two_levels(4.0, 4.4)), names=("riser",))
     assert result.open_tops[0].voxel_area_m2 == pytest.approx(64 * H * H)
     assert result.open_tops[0].surface_area_m2 == pytest.approx(64 * H * H)
-    # 0.6 cells higher is a step of the grid: the lower half stays under mold.
-    higher = _joined(_box((4, 0, 0), (8, 8, 4)), _box((0, 0, 0), (4, 8, 4.6)))
-    [top] = _open(_body("riser", RISER, higher), names=("riser",)).open_tops
+    # 0.6 cells higher is a shoulder: the lower half stays under mold.
+    [top] = _open(_body("riser", RISER, _two_levels(4.0, 4.6)), names=("riser",)).open_tops
     assert top.voxel_area_m2 == pytest.approx(32 * H * H)
     assert top.surface_area_m2 == pytest.approx(32 * H * H)
     # A rib that has no cell of its own stands 5 cells higher.
-    rib = _joined(lower, _box((2.6, 0, 2), (3.4, 8, 9)))
+    rib = _joined(_box((0, 0, 0), (8, 8, 4)), _box((2.6, 0, 2), (3.4, 8, 9)))
     with pytest.raises(ValueError, match="too thin for the grid"):
         _open(_body("riser", RISER, rib), names=("riser",))
+
+
+def test_the_top_reaches_half_a_cell_down() -> None:
+    # Both levels are in the layer of cells with their centers at 3.5.
+    [top] = _open(_body("riser", RISER, _two_levels(3.95, 4.4)), names=("riser",)).open_tops
+    assert top.surface_area_m2 == pytest.approx(64 * H * H)
+    with pytest.raises(ValueError, match="not flat"):
+        _open(_body("riser", RISER, _two_levels(3.85, 4.4)), names=("riser",))
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_a_top_on_a_plane_of_cell_centers_is_refused(sign: float) -> None:
+    # The halves are 0.2 cells apart, but only one reaches the centers at 4.5.
+    mesh = _two_levels(4.4, 4.6)
+    if sign < 0.0:
+        mesh = SurfaceMesh.from_arrays(
+            mesh.vertices_m * [1.0, 1.0, -1.0], mesh.faces[:, ::-1], merge_vertices=False
+        )
+    with pytest.raises(ValueError, match="plane of cell centers"):
+        _open(_body("riser", RISER, mesh), names=("riser",), up=(0, 0, sign))
+    # So does a top at 8.5 cells that rises by 40 um over its width.
+    tilted = _shaped_top(lambda v: 0.5 * H - 2e-5 + 1e-3 * v[:, 0])
+    if sign < 0.0:
+        tilted = SurfaceMesh.from_arrays(
+            tilted.vertices_m * [1.0, 1.0, -1.0], tilted.faces[:, ::-1]
+        )
+    with pytest.raises(ValueError, match="plane of cell centers"):
+        _open(_body("riser", RISER, tilted), names=("riser",), up=(0, 0, sign))
+
+
+def _frustum(rings: list[tuple[float, float]]) -> SurfaceMesh:
+    """A solid of revolution about z with 128 sides, from (radius, height) in cells."""
+    angle = np.linspace(0.0, 2.0 * math.pi, 128, endpoint=False)
+    circle = np.stack([np.cos(angle), np.sin(angle)], axis=1)
+    points = np.concatenate([np.insert(circle * r, 2, z, axis=1) for r, z in rings])
+    points = np.concatenate([points, [[0, 0, rings[0][1]], [0, 0, rings[-1][1]]]])
+    a = np.arange(128)
+    b = (a + 1) % 128
+    faces = [np.stack([b, a, np.full(128, len(points) - 2)], axis=1)]
+    for level in range(len(rings) - 1):
+        low, high = 128 * level, 128 * (level + 1)
+        faces.append(np.stack([a + low, b + low, b + high], axis=1))
+        faces.append(np.stack([a + low, b + high, a + high], axis=1))
+    last = 128 * (len(rings) - 1)
+    faces.append(np.stack([a + last, b + last, np.full(128, len(points) - 1)], axis=1))
+    return SurfaceMesh.from_arrays(points * H, np.concatenate(faces))
+
+
+_DRAFT = 20.0 * math.tan(math.radians(3.0))
+
+
+@pytest.mark.parametrize(
+    "rings",
+    [
+        [(10.0 + _DRAFT, 0.0), (10.0, 20.0)],  # draft of 3 degrees, wider at the base
+        [(10.0 - _DRAFT, 0.0), (10.0, 20.0)],  # wider at the top
+        [(10.0, 0.0), (10.0, 19.9), (9.9, 20.0)],  # a chamfer of 0.1 cells
+        [(10.0, 0.0), (10.0, 19.6), (9.6, 20.0)],
+    ],
+)
+def test_a_riser_with_draft_or_a_chamfer_has_an_open_top(rings: list[tuple[float, float]]) -> None:
+    # Wherever the riser stands on the grid of the casting.
+    mesh = _frustum(rings)
+    radius = rings[-1][0]
+    rng = np.random.default_rng(0)
+    for shift in rng.random((12, 3)):
+        shift[2] = 0.7 * shift[2] - 0.2  # its top is not on a plane of cell centers
+        moved = SurfaceMesh.from_arrays(mesh.vertices_m + shift * H, mesh.faces)
+        [top] = _open(_body("riser", RISER, moved), names=("riser",)).open_tops
+        polygon = 64.0 * radius**2 * math.sin(2.0 * math.pi / 128)
+        assert top.surface_area_m2 == pytest.approx(polygon * H * H, rel=1e-9)
+        assert top.area_ratio == pytest.approx(1.0, abs=0.12)
+
+
+def test_a_dome_is_refused_wherever_it_stands() -> None:
+    mesh = t0.sphere(6 * H).mesh
+    for shift in np.random.default_rng(1).random((8, 3)):
+        moved = SurfaceMesh.from_arrays(mesh.vertices_m + shift * H, mesh.faces)
+        with pytest.raises(ValueError, match=r"not flat|too thin|plane of cell centers"):
+            _open(_body("ball", RISER, moved), names=("ball",))
+
+
+@pytest.mark.parametrize("flipped", ["all", "some"])
+def test_the_orientation_of_the_triangles_does_not_matter(flipped: str) -> None:
+    box = _box((0, 0, 0), (8, 8, 8))
+    faces = box.faces.copy()
+    chosen = slice(None) if flipped == "all" else slice(None, None, 3)
+    faces[chosen] = faces[chosen, ::-1]
+    body = _body("riser", RISER, SurfaceMesh.from_arrays(box.vertices_m, faces))
+    [top] = _open(body, names=("riser",)).open_tops
+    assert top.surface_area_m2 == pytest.approx(64 * H * H)
+
+
+@pytest.mark.parametrize("block", [1, 7, 1_000_000])
+def test_the_triangles_over_the_columns(monkeypatch: pytest.MonkeyPatch, block: int) -> None:
+    monkeypatch.setattr(material_domain, "_ROWS_PER_BLOCK", block)
+    # A square from 0 to 3 of two triangles, one of them turned around, on 5 x 6 columns.
+    square = np.array([[[0, 0], [3, 0], [3, 3]], [[0, 0], [0, 3], [3, 3]]], dtype=np.float64)
+    under, inside = material_domain._triangles_over(square, (5, 6))
+    expected = np.zeros((5, 6), dtype=int)
+    expected[:4, :4] = 1
+    expected[range(4), range(4)] = 2  # the diagonal belongs to both
+    assert under.tolist() == expected.tolist()
+    # Strictly inside: x > y > 0 and x < 3, and the mirror image.
+    expected[:] = 0
+    expected[2, 1] = expected[1, 2] = 1
+    assert inside.tolist() == expected.tolist()
+    # Random triangles against the distance from their edges.
+    rng = np.random.default_rng(2)
+    triangles = rng.uniform(-3.0, 12.0, (40, 3, 2))
+    i, j = np.meshgrid(np.arange(9), np.arange(7), indexing="ij")
+    distance = np.empty((40, 3, 9, 7))
+    for row, corners in enumerate(triangles):
+        for side in range(3):
+            p, q, other = np.roll(corners, -side, axis=0)
+            normal = np.array([p[1] - q[1], q[0] - p[0]]) / math.dist(p, q)
+            normal *= np.sign(normal @ (other - p))
+            distance[row, side] = normal[0] * (i - p[0]) + normal[1] * (j - p[1])
+    within = distance.min(axis=1)
+    near = material_domain._COLUMN_EDGE_VOXELS
+    under, inside = material_domain._triangles_over(triangles, (9, 7))
+    assert under.tolist() == np.sum(within >= -near, axis=0).tolist()
+    assert inside.tolist() == np.sum(within >= near, axis=0).tolist()
 
 
 def test_shells_that_overlap_at_the_top_are_refused_and_touching_ones_are_not() -> None:
@@ -1510,3 +1635,18 @@ def test_up_is_checked(up: ArrayLike | None, message: str) -> None:
 def test_an_open_top_holds_its_areas() -> None:
     top = OpenTop("riser", 1, 2, True, 3.0, 2.0)
     assert top.area_ratio == 1.5
+
+
+def test_up_may_be_a_rounding_error_off_the_axis_and_of_any_length() -> None:
+    body = _body("riser", RISER, _box((0, 0, 0), (4, 4, 4)))
+    for up in [(1e-7, 0.0, 1.0), (0.0, 0.0, 1e-9), (0.0, 100.0 * 1e-7, 100.0)]:
+        assert _open(body, names=("riser",), up=up).open_tops[0].axis == 2
+    for up in [(1e-3, 0.0, 1.0), (0.0, 0.1, 100.0)]:
+        with pytest.raises(ValueError, match="axis of the grid"):
+            _open(body, names=("riser",), up=up)
+
+
+def test_the_open_tops_are_in_the_order_of_the_bodies() -> None:
+    bodies = [_body(n, RISER, _box((8 * k, 0, 0), (8 * k + 4, 4, 4))) for k, n in enumerate("ab")]
+    for names in [("a", "b"), ("b", "a")]:
+        assert [top.name for top in _open(*bodies, names=names).open_tops] == ["a", "b"]
