@@ -1,10 +1,12 @@
 """Tests for ``tools/compare_bundles.py`` (fake bundles in ``tmp_path``)."""
 
+import errno
 import hashlib
 import importlib.util
 import json
 import os
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -223,3 +225,185 @@ def test_reports_escape_non_utf8_names_in_every_list(tool: ModuleType, tmp_path:
     md = (out / tool.MARKDOWN_NAME).read_text(encoding="utf-8")
     assert "| `bad\\xff.dll` | 1 | 1 | 1 | 0 |" in md
     assert "| `sub/bad\\xff.dll` | 0 |" in md
+
+
+def _link(link: Path, target: str, *, to_folder: bool = False) -> None:
+    """Create ``link`` with the text ``target``, or skip where links are not available."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target, target_is_directory=to_folder)
+    except OSError as exc:
+        pytest.skip(f"links are not available: {exc}")
+
+
+@pytest.fixture
+def twins(tmp_path: Path) -> tuple[Path, Path]:
+    """Two bundles that hold the same file ``f``."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):
+        _put(root, "f", b"same")
+    return a, b
+
+
+@pytest.fixture
+def unreadable(twins: tuple[Path, Path]) -> Iterator[Callable[[str], None]]:
+    """Take all rights from a path in both bundles; they come back after the test."""
+    changed: list[tuple[Path, int]] = []
+
+    def lock(rel: str) -> None:
+        for root in twins:
+            path = root / rel
+            changed.append((path, path.stat().st_mode))
+            path.chmod(0)
+            if os.access(path, os.R_OK):
+                pytest.skip("modes do not stop this user (root or Windows)")
+
+    yield lock
+    for path, mode in changed:
+        path.chmod(mode)
+
+
+@pytest.mark.parametrize("locked", ["d", "d/x"])
+def test_main_refuses_a_folder_or_a_file_that_cannot_be_read(
+    tool: ModuleType,
+    twins: tuple[Path, Path],
+    unreadable: Callable[[str], None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    locked: str,
+) -> None:
+    a, b = twins
+    _put(a, "d/x", b"1")
+    _put(b, "d/x", b"2")
+    unreadable(locked)
+    out = tmp_path / "out"
+    assert tool.main([str(a), str(b), str(out), "--fail-on-diff"]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith(f"error: cannot read {a / locked}: ")
+    assert "identical" not in captured.out
+    assert not (out / tool.JSON_NAME).exists()
+
+
+def test_main_refuses_a_folder_that_os_walk_cannot_list(
+    tool: ModuleType,
+    twins: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same as above without modes, so that it also runs as root and on Windows."""
+    a, b = twins
+    _put(a, "d/x", b"1")
+    _put(b, "d/x", b"2")
+    real_scandir = os.scandir
+
+    def scandir(path: str) -> object:
+        if os.path.basename(path) == "d":
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert tool.main([str(a), str(b), str(tmp_path / "out"), "--fail-on-diff"]) == 2
+    assert capsys.readouterr().err == f"error: cannot read {a / 'd'}: Permission denied\n"
+
+
+def test_main_reports_links_to_folders_with_different_targets(
+    tool: ModuleType, twins: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for root, target in zip(twins, ("one", "two"), strict=True):
+        _put(tmp_path, f"{target}/x", target.encode())
+        _link(root / "dir", os.path.join("..", target), to_folder=True)
+        _link(root / "same", os.path.join("..", "one"), to_folder=True)
+    out = tmp_path / "out"
+    args = [str(p) for p in (*twins, out)]
+    assert tool.main(args) == 0
+    assert "different links 1;" in capsys.readouterr().out
+    assert tool.main([*args, "--fail-on-diff"]) == 1
+    data = json.loads((out / tool.JSON_NAME).read_text(encoding="utf-8"))
+    assert data["identical_bundles"] is False
+    assert data["counts"] == {"identical": 1, "different": 0, "missing": 0, "extra": 0}
+    assert data["links"]["identical"] == 1
+    (link,) = data["links"]["different"]
+    assert link["path"] == "dir"
+    assert link["target_a"].endswith("one")
+    assert link["target_b"].endswith("two")
+    md = (out / tool.MARKDOWN_NAME).read_text(encoding="utf-8")
+    assert "Bundles identical: **no**" in md
+    assert "1 identical, 1 different." in md
+    assert "## Different links (1)" in md
+
+
+@pytest.mark.parametrize("in_a", [True, False])
+@pytest.mark.parametrize("target", ["gone", "l"])  # "l" leads back to itself
+def test_a_link_without_a_target_in_one_bundle_is_a_difference(
+    tool: ModuleType, twins: tuple[Path, Path], in_a: bool, target: str
+) -> None:
+    _link(twins[0 if in_a else 1] / "l", target)
+    result = tool.compare(*twins)
+    targets = (target, None) if in_a else (None, target)
+    assert result.different_links == [tool.LinkDifference("l", *targets)]
+    assert not result.is_identical
+    cells = [f"`{t}`" if t else "(no such link)" for t in targets]
+    assert f"| `l` | {cells[0]} | {cells[1]} |" in tool.render_markdown(result)
+
+
+@pytest.mark.parametrize("winerror", [123, 1921])
+def test_a_windows_error_for_a_link_without_a_target_is_a_difference(
+    tool: ModuleType, twins: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, winerror: int
+) -> None:
+    """Windows gives these two codes with EINVAL; simulated so that it runs everywhere."""
+    link = twins[0] / "l"
+    _link(link, "gone")
+    real_stat = Path.stat
+
+    def stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == link and follow_symlinks:
+            error = OSError(errno.EINVAL, "simulated", str(self))
+            error.winerror = winerror  # type: ignore[attr-defined,unused-ignore]
+            raise error
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    result = tool.compare(*twins)
+    assert result.different_links == [tool.LinkDifference("l", "gone", None)]
+
+
+def test_equal_links_are_identical_and_a_link_to_a_file_counts_as_a_file(
+    tool: ModuleType, twins: tuple[Path, Path]
+) -> None:
+    for root in twins:
+        _link(root / "gone", "nowhere")
+        _link(root / "to_file", "f")
+    result = tool.compare(*twins)
+    assert result.is_identical
+    assert result.identical == ["f", "to_file"]
+    assert result.identical_links == ["gone"]
+
+
+def test_main_refuses_an_entry_that_is_not_a_file_a_folder_or_a_link(
+    tool: ModuleType, twins: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if sys.platform == "win32":  # also tells mypy that os.mkfifo exists below
+        pytest.skip("needs named pipes")
+    a, b = twins
+    os.mkfifo(a / "pipe")
+    assert tool.main([str(a), str(b), str(tmp_path / "out"), "--fail-on-diff"]) == 2
+    expected = f"error: cannot read {a / 'pipe'}: not a file, a folder or a link\n"
+    assert capsys.readouterr().err == expected
+
+
+@pytest.mark.parametrize("name", ["JSON_NAME", "MARKDOWN_NAME"])
+def test_main_refuses_a_report_file_that_cannot_be_written(
+    tool: ModuleType,
+    twins: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    report = tmp_path / "out" / getattr(tool, name)
+    report.mkdir(parents=True)
+    a, b = (str(p) for p in twins)
+    assert tool.main([a, b, str(tmp_path / "out"), "--fail-on-diff"]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith(f"error: cannot write {report}: ")
+    assert "identical" not in captured.out
