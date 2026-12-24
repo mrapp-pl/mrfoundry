@@ -578,7 +578,10 @@ def test_values_of_an_older_analysis_carry_a_warning(dumbbell: ToolContext, name
 def test_analysis_that_does_not_exist_is_an_error(dumbbell: ToolContext, name: str) -> None:
     record = _run(dumbbell, name, analysis_number=2)
     assert record.error is not None
-    assert record.error.message == "the project has no analysis 2, the last is 1"
+    assert (
+        record.error.message
+        == "the project has no analysis with the requested number, the last is 1"
+    )
     empty = dumbbell.loaded.project.model_copy(update={"analyses": []})
     context = dataclasses.replace(
         dumbbell, loaded=dataclasses.replace(dumbbell.loaded, project=empty)
@@ -1749,9 +1752,9 @@ def test_grid_check_gives_the_values_of_the_program(four_cubes: ToolContext) -> 
     routes = compare_feeding_routes(feeding_routes(stored.hot_spots, (1,)), check.comparison)
     assert data["coarse_inside_voxels"] == check.study.coarse.grid.inside_count
     assert data["fine_inside_voxels"] == check.study.fine.grid.inside_count
-    assert len(data["zones"]) == len(check.comparison.matches) == 4
+    assert len(data["matched_zones"]) == len(check.comparison.matches) == 4
     for shown, match, zone in zip(
-        data["zones"], check.comparison.matches, stored.zones, strict=True
+        data["matched_zones"], check.comparison.matches, stored.zones, strict=True
     ):
         assert shown["zone"] == match.coarse_zone == zone.zone
         assert shown["coarse_modulus_m"] == pytest.approx(zone.modulus_m)
@@ -1763,11 +1766,12 @@ def test_grid_check_gives_the_values_of_the_program(four_cubes: ToolContext) -> 
     for shown, neck in zip(data["checked_necks"], check.comparison.necks, strict=True):
         assert (shown["zone_a"], shown["zone_b"]) == neck.coarse_zones
         assert shown["neck_radius_change_m"] == neck.radius_change_m
-        assert shown["is_connection_confirmed"] is neck.converged
-    for shown, route in zip(data["routes"], routes.routes, strict=True):
+        assert shown["is_widest_way_confirmed"] is neck.converged
+    for shown, route in zip(data["checked_routes"], routes.routes, strict=True):
         assert shown["zone"] == route.coarse.zone
-        assert shown["do_grids_agree"] is route.agrees
-        assert shown["is_same_route"] is route.same_route
+        is_fed = route.coarse.fed or route.fine.fed
+        assert shown["do_grids_agree"] is (route.agrees if is_fed else None)
+        assert shown["is_same_route"] is (route.same_route if is_fed else None)
     logged = {(warning.code, warning.message) for warning in record.warnings}
     assert {(w.code, w.message) for w in map(logged_warning, routes.warnings)} <= logged
     assert _origins(record, "entered") == {"/riser_zones/0": 1}
@@ -1778,7 +1782,7 @@ def test_grid_check_agrees_with_the_hand_calculation(four_cubes: ToolContext) ->
     """The center next to the middle of a cube is h / 2 from it, so halving h adds h / 4."""
     data = _output(_run(_checking(_with_risers(four_cubes, 1)), "grid_check"))
     sides_m = (0.1, 0.08, 0.06, 0.05)
-    for zone, side_m in zip(data["zones"], sides_m, strict=True):
+    for zone, side_m in zip(data["matched_zones"], sides_m, strict=True):
         assert zone["coarse_inscribed_radius_m"] == pytest.approx(side_m / 2 - SPACING_M / 2)
         assert zone["fine_inscribed_radius_m"] == pytest.approx(side_m / 2 - SPACING_M / 4)
         assert zone["inscribed_radius_change_m"] == pytest.approx(SPACING_M / 4, rel=1e-5)
@@ -1786,7 +1790,7 @@ def test_grid_check_agrees_with_the_hand_calculation(four_cubes: ToolContext) ->
     assert data["casting"]["modulus_change_m"] == 0.0
     assert data["coarse_hot_spot_count"] == data["fine_hot_spot_count"] == 4
     assert data["hot_spot_count_change"] == 0
-    through_the_small_cube, direct, alone = data["routes"]
+    through_the_small_cube, direct, alone = data["checked_routes"]
     assert through_the_small_cube["fine_max_deficit_m"] == pytest.approx(0.03)
     assert direct["fine_max_deficit_m"] == pytest.approx(0.02)
     assert through_the_small_cube["max_deficit_change_m"] == direct["max_deficit_change_m"] == 0.0
@@ -1797,7 +1801,7 @@ def test_grid_check_agrees_with_the_hand_calculation(four_cubes: ToolContext) ->
 def test_grid_check_without_risers_leaves_the_routes_out(four_cubes: ToolContext) -> None:
     for context in (four_cubes, _with_risers(four_cubes)):
         record = _run(_checking(context), "grid_check")
-        assert _output(record)["routes"] is _output(record)["riser_zones"] is None
+        assert _output(record)["checked_routes"] is _output(record)["riser_zones"] is None
         assert not {w.code for w in record.warnings} & {ROUTES_NOT_CHECKED_CODE, OTHER_VALUES_CODE}
 
 
@@ -1806,7 +1810,7 @@ def test_grid_check_does_not_use_the_risers_of_another_analysis(four_cubes: Tool
     other = analysis.model_copy(update={"created_at": "2026-01-01T00:00:00Z"})
     context = _checking(_with_risers(_with_analyses(four_cubes, other, analysis), 1))
     record = _run(context, "grid_check", analysis_number=1)
-    assert _output(record)["routes"] is None
+    assert _output(record)["checked_routes"] is None
     (warning,) = (w for w in record.warnings if w.code == ROUTES_NOT_CHECKED_CODE)
     assert "not selected for analysis 1" in warning.message
 
@@ -1913,6 +1917,136 @@ def test_grid_check_says_when_the_stored_analysis_has_other_values(dumbbell: Too
     context = _with_analyses(dumbbell, analysis.model_copy(update={"modulus": modulus}))
     codes = [warning.code for warning in _run(_checking(context), "grid_check").warnings]
     assert OTHER_VALUES_CODE in codes
+
+
+_ROW = [
+    ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+    ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+    ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+    ((0.26, 0.04, 0.04), (0.36, 0.06, 0.06)),
+    ((0.36, 0.017, 0.017), (0.426, 0.083, 0.083)),
+]
+"""Cubes of 100, 60 and 66 mm in a row: the radii of the last two differ by 3 mm."""
+_GAP = [
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.0603, 0.02, 0.02), (0.1003, 0.04, 0.04)),
+    ((0.1003, 0.0, 0.0), (0.1503, 0.05, 0.05)),
+]
+"""Two bodies 0.3 mm apart, which the voxels join."""
+
+
+def _solid(folder: Path, boxes: Any, *risers: int) -> ToolContext:
+    solid = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    context = ToolContext(loaded=_write_project(folder, mesh, analyze=True), readers=STL_ONLY)
+    return _checking(_with_risers(context, *risers))
+
+
+def _checked_answer(context: ToolContext, *paths: str) -> Answer:
+    call = AssistantMessage("", (ToolRequest("x", "grid_check", {}),))
+    answer = "\n".join(f"- [[call-1:{path}]]" for path in paths)
+    result = answer_question(
+        ScriptedProvider([call, AssistantMessage(answer)]),
+        read_only_registry(),
+        CallLog(),
+        context,
+        [UserMessage("What does a finer grid give?")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=2,
+        max_tool_calls=1,
+    )
+    assert result.answer is not None
+    return result.answer
+
+
+def _added(answer: Answer) -> list[str]:
+    start = "From the same grid check: "
+    texts = [part.text for part in _remarks(answer) if part.text.startswith(start)]
+    return [text.removeprefix(start).removesuffix(" (see the warning)") for text in texts]
+
+
+def test_a_connection_that_may_be_a_gap_is_named(tmp_path: Path) -> None:
+    context = _solid(tmp_path, _GAP, 1)
+    place = "on the route of zone 2: no"
+    assert _added(_checked_answer(context, "/checked_routes/0/fine_is_connected_to_riser")) == [
+        f"certain metal connection (analysis grid) {place}",
+        f"certain metal connection (finer grid) {place}",
+    ]
+    place = "of compared neck 1 (zones 1 and 2): no"
+    assert _added(_checked_answer(context, "/checked_necks/0/fine_neck_radius_m")) == [
+        f"certain metal connection (analysis grid) {place}",
+        f"certain metal connection (finer grid) {place}",
+    ]
+
+
+def test_grids_that_agree_on_no_route_are_not_called_agreeing(four_cubes: ToolContext) -> None:
+    context = _checking(_with_risers(four_cubes, 1))
+    alone = _output(_run(context, "grid_check"))["checked_routes"][2]
+    assert alone["do_grids_agree"] is alone["is_same_route"] is None
+    assert _added(_checked_answer(context, "/checked_routes/2/coarse_is_connected_to_riser")) == [
+        "connection to a zone with a riser (finer grid) on the route of zone 4: no"
+    ]
+
+
+def test_an_inversion_that_only_the_finer_grid_decides_is_a_warning(tmp_path: Path) -> None:
+    record = _run(_solid(tmp_path, _ROW, 1), "grid_check")
+    found = [w.message for w in record.warnings if "is thicker than zone 3" in w.message]
+    assert len(found) == 1
+    assert found[0].startswith("on the grid with half the voxel spacing, with its own zone numbers")
+    assert "padding the necks alone is not enough" in found[0]
+
+
+def test_the_shift_goes_with_the_agreement_on_a_position(tmp_path: Path) -> None:
+    """The finer grid joins two cubes 2 mm apart that the other one keeps as two hot spots."""
+    boxes = [((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)), ((0.062, 0.0, 0.0), (0.122, 0.06, 0.06))]
+    context = _solid(tmp_path, boxes, 2)
+    data = _output(_run(context, "grid_check"))
+    assert (data["coarse_hot_spot_count"], data["fine_hot_spot_count"]) == (2, 1)
+    (lost,) = data["coarse_only_hot_spots"]
+    assert lost["zone"] == 1
+    answer = _checked_answer(
+        context, "/matched_zones/0/is_position_confirmed", "/matched_zones:count"
+    )
+    (shift,) = _added(answer)
+    assert shift.startswith("shift of the hot spot (finer grid against analysis grid) of zone 2: ")
+    assert "number of feeding zones that both grids have: 1" in answer.text
+
+
+def test_changes_are_not_ranked(four_cubes: ToolContext) -> None:
+    log, registry = CallLog(), read_only_registry()
+    execute(registry, log, _checking(four_cubes), "grid_check", {})
+    paths = [f"[[call-1:/matched_zones/{index}/modulus_change_m]]" for index in range(2)]
+    registry = read_only_registry(log)
+    record = execute(registry, log, four_cubes, COMPARE_VALUES, {"references": paths})
+    assert record.error is not None
+    assert "is a change with a sign" in record.error.message
+
+
+def test_a_later_wrong_call_does_not_hide_a_refusal(dumbbell: ToolContext) -> None:
+    calls = [
+        AssistantMessage("", (ToolRequest("x", "grid_check", arguments),))
+        for arguments in ({}, {"analysis_number": 48}, {"made_up": 1})
+    ]
+    result = answer_question(
+        ScriptedProvider([*calls, AssistantMessage("Please run the check in the program.")]),
+        read_only_registry(),
+        CallLog(),
+        _checking(dumbbell, 1000),
+        [UserMessage("How accurate is the modulus?")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=4,
+        max_tool_calls=3,
+    )
+    assert result.answer is not None
+    text = result.answer.text
+    assert "at most 1000 are allowed" in text
+    assert "no analysis with the requested number, the last is 1" in text
+    assert "48" not in text
+    assert text.count("grid_check gave no result") == 2
 
 
 @pytest.mark.parametrize("answer", ["Done.", "The result: [[call-1:/casting/modulus_change_m]]."])

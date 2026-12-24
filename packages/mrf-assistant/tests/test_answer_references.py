@@ -92,6 +92,7 @@ INVENTED = Wording(
     deficit_bound="Manko ({risers}): {value}",
     deficit_without_bound="Manko ({risers})",
     riser_selection="Vojoj ({risers})",
+    grid_check_value="Anka\u016d: {}",
     grid_check="Du kradoj",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",

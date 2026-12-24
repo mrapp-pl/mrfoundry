@@ -28,36 +28,42 @@ ENGLISH: Final = Wording(
         "is_watertight": "watertight",
         "density_liquid": "density of the liquid metal",
         "density_solid": "density of the casting",
-        "coarse_hot_spot_count": "hot spots on the grid of the analysis",
-        "coarse_inscribed_radius": "inscribed radius on the grid of the analysis",
-        "coarse_inside_voxels": "voxels inside the casting on the grid of the analysis",
-        "coarse_is_connected_to_riser": (
-            "connection to a zone with a riser on the grid of the analysis"
-        ),
-        "coarse_max_deficit": "largest deficit of radius on the grid of the analysis",
-        "coarse_modulus": "modulus on the grid of the analysis",
-        "coarse_neck_radius": "radius on the grid of the analysis",
+        "coarse_hot_spot_count": "hot spots (analysis grid)",
+        "coarse_inscribed_radius": "inscribed radius (analysis grid)",
+        "coarse_inside_voxels": "voxels inside the casting (analysis grid)",
+        "coarse_is_connected_to_riser": ("connection to a zone with a riser (analysis grid)"),
+        "coarse_max_deficit": "largest deficit of radius (analysis grid)",
+        "coarse_modulus": "modulus (analysis grid)",
+        "coarse_neck_radius": "radius (analysis grid)",
         "coarse_spacing": "voxel spacing of the analysis",
-        "fine_hot_spot_count": "hot spots on the grid with half the spacing",
-        "fine_inscribed_radius": "inscribed radius on the grid with half the spacing",
-        "fine_inside_voxels": "voxels inside the casting on the grid with half the spacing",
-        "fine_is_connected_to_riser": (
-            "connection to a zone with a riser on the grid with half the spacing"
-        ),
-        "fine_max_deficit": "largest deficit of radius on the grid with half the spacing",
-        "fine_modulus": "modulus on the grid with half the spacing",
-        "fine_neck_radius": "radius on the grid with half the spacing",
+        "fine_hot_spot_count": "hot spots (finer grid)",
+        "fine_inscribed_radius": "inscribed radius (finer grid)",
+        "fine_inside_voxels": "voxels inside the casting (finer grid)",
+        "fine_is_connected_to_riser": ("connection to a zone with a riser (finer grid)"),
+        "fine_max_deficit": "largest deficit of radius (finer grid)",
+        "fine_modulus": "modulus (finer grid)",
+        "fine_neck_radius": "radius (finer grid)",
         "fine_spacing": "voxel spacing of the finer grid",
-        "hot_spot_count_change": "change of the number of hot spots with half the spacing",
-        "hot_spot_shift": "shift of the hot spot with half the spacing",
-        "inscribed_radius_change": "change of the inscribed radius with half the spacing",
-        "is_connection_confirmed": "agreement of both grids on the connection",
+        "hot_spot_count_change": (
+            "change of the number of hot spots (finer grid minus analysis grid)"
+        ),
+        "hot_spot_shift": "shift of the hot spot (finer grid against analysis grid)",
+        "inscribed_radius_change": (
+            "change of the inscribed radius (finer grid minus analysis grid)"
+        ),
+        "coarse_is_metal_certain": "certain metal connection (analysis grid)",
+        "fine_is_metal_certain": "certain metal connection (finer grid)",
+        "is_widest_way_confirmed": (
+            "agreement of both grids on the widest way between the zones, also through others"
+        ),
         "do_grids_agree": "agreement of both grids on the connection to a riser and the deficit",
-        "is_position_confirmed": "agreement of both grids on the position of the hot spot",
+        "is_position_confirmed": "agreement of both grids on the hot spot, within the voxels",
         "is_same_route": "same feeding route on both grids",
-        "max_deficit_change": "change of the largest deficit of radius with half the spacing",
-        "modulus_change": "change of the modulus with half the spacing",
-        "neck_radius_change": "change of the radius with half the spacing",
+        "max_deficit_change": (
+            "change of the largest deficit of radius (finer grid minus analysis grid)"
+        ),
+        "modulus_change": "change of the modulus (finer grid minus analysis grid)",
+        "neck_radius_change": "change of the radius (finer grid minus analysis grid)",
         "contact_area": "contact section",
         "cooling_area": "cooling surface",
         "exceeds_velocity_limit": "mean velocity above the limit",
@@ -125,6 +131,8 @@ ENGLISH: Final = Wording(
         "analysis": PartName("analysis", "of analysis"),
         "casting": PartName("casting", "of the casting"),
         "checked_necks": PartName("compared neck", "of compared neck"),
+        "checked_routes": PartName("route of zone", "on the route of zone"),
+        "matched_zones": PartName("zone", "of zone"),
         "coarse_only_hot_spots": PartName("zone", "of zone"),
         "entered": PartName("", ""),
         "filter_areas": PartName("filter", "of each filter"),
@@ -143,8 +151,10 @@ ENGLISH: Final = Wording(
     count="number of {}",
     counted={
         "checked_necks": "compared necks",
+        "checked_routes": "zones without a riser that both grids have",
+        "matched_zones": "feeding zones that both grids have",
         "coarse_only_hot_spots": "hot spots that the finer grid does not have",
-        "fine_only_hot_spots": "hot spots that only the finer grid has",
+        "fine_only_hot_spots": "hot spots that only the finer grid has, with its lower threshold",
         "flow_split": "shares of the flow",
         "gating_ratio": "parts of the gating ratio",
         "mass_kg": "mass values",
@@ -220,6 +230,7 @@ ENGLISH: Final = Wording(
         "another route."
     ),
     riser_selection="Feeding routes for the selected zones with a riser: {risers}",
+    grid_check_value="From the same grid check: {}",
     grid_check=(
         "Grid check: the analysis was repeated with half the voxel spacing. The change shows how "
         "much a value depends on the grid, not its error against the real casting. No change is "

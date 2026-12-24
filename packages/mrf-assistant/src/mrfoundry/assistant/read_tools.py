@@ -422,7 +422,7 @@ def _select_analysis(
         raise ToolRefusedError("no analysis of the project stored a distance field")
     if requested > len(analyses):
         raise ToolRefusedError(
-            f"the project has no analysis {requested}, the last is {len(analyses)}"
+            f"the project has no analysis with the requested number, the last is {len(analyses)}"
         )
     return requested, analyses[requested - 1]
 
@@ -923,10 +923,16 @@ class CheckedNeck(ToolOutput):
         description=f"Radius of the neck {_FINE}; null when the zones do not touch there."
     )
     neck_radius_change_m: Meters | None = Field(description=_CHANGE)
-    is_connection_confirmed: bool | None = Field(
-        description="Whether both grids join the two zones, directly or through others, and the "
-        "widest way between them changes so little that both can be right. True is no proof. Null "
-        "when no bound is known."
+    coarse_is_metal_certain: bool = Field(
+        description=f"Whether metal between the two zones is certain {_COARSE}. False when they "
+        "do not touch, when the neck is so narrow that it can be a gap, or when no bound for its "
+        "radius is known."
+    )
+    fine_is_metal_certain: bool = Field(description=f"The same {_FINE}.")
+    is_widest_way_confirmed: bool | None = Field(
+        description="Whether both grids join the two zones, directly or through other zones, and "
+        "the widest way between them changes so little that both can be right. It says nothing "
+        "about this neck itself. True is no proof. Null when no bound is known."
     )
 
 
@@ -934,7 +940,14 @@ class CheckedRoute(ToolOutput):
     zone: Count = Field(description="A zone without a riser.")
     coarse_is_connected_to_riser: bool
     fine_is_connected_to_riser: bool
-    is_same_route: bool = Field(description="Whether both routes pass the same zones.")
+    coarse_is_metal_certain: bool | None = Field(
+        description=f"Whether metal is certain at every neck of the route {_COARSE}. False when "
+        "one is so narrow that it can be a gap, or when no bound is known. Null without a route."
+    )
+    fine_is_metal_certain: bool | None = Field(description=f"The same {_FINE}.")
+    is_same_route: bool | None = Field(
+        description="Whether both routes pass the same zones. Null unless both grids have one."
+    )
     coarse_max_deficit_m: Meters | None = Field(
         description=f"Largest deficit of the route {_COARSE}; null without a route."
     )
@@ -943,9 +956,9 @@ class CheckedRoute(ToolOutput):
     )
     max_deficit_change_m: Meters | None = Field(description=_CHANGE)
     do_grids_agree: bool | None = Field(
-        description="Whether both grids join the zone to a riser, or neither does, and the change "
-        "of the deficit is small enough that both can be right. True is no proof, and it does not "
-        "mean that the zone is fed. Null when no bound is known."
+        description="Whether both grids join the zone to a riser and the change of the deficit is "
+        "small enough that both can be right. True is no proof. Null when neither grid joins the "
+        "zone to a riser, or when no bound is known."
     )
 
 
@@ -961,7 +974,9 @@ class GridCheck(ToolOutput):
     coarse_hot_spot_count: Count
     fine_hot_spot_count: Count
     hot_spot_count_change: Count = Field(description=_CHANGE)
-    zones: tuple[CheckedZone, ...] = Field(description="The zones that both grids have.")
+    matched_zones: tuple[CheckedZone, ...] = Field(
+        description="Only the zones that both grids have."
+    )
     coarse_only_hot_spots: tuple[CoarseOnlyHotSpot, ...] = Field(
         description="Hot spots of the analysis that the finer grid does not have."
     )
@@ -974,9 +989,9 @@ class GridCheck(ToolOutput):
         description="Zones with a riser, selected by the engineer. Null when none are selected "
         "for this analysis; then the feeding routes are not checked."
     )
-    routes: tuple[CheckedRoute, ...] | None = Field(
-        description="The zones without a riser that both grids have. Null when the routes were "
-        "not checked; a warning says why, unless no zones with a riser are selected."
+    checked_routes: tuple[CheckedRoute, ...] | None = Field(
+        description="Only the zones without a riser that both grids have. Null when the routes "
+        "were not checked; a warning says why, unless no zones with a riser are selected."
     )
 
 
@@ -1078,6 +1093,51 @@ def _checked_zones(
     return tuple(zones)
 
 
+def _checked_necks(check: HotSpotConvergence) -> tuple[CheckedNeck, ...]:
+    def is_certain(analysis: HotSpotAnalysis, zones: tuple[int, int]) -> bool:
+        return any(
+            {one.zone_a, one.zone_b} == set(zones) and one.connection_shown is True
+            for one in analysis.connections
+        )
+
+    return tuple(
+        CheckedNeck(
+            zone_a=neck.coarse_zones[0],
+            zone_b=neck.coarse_zones[1],
+            coarse_neck_radius_m=neck.coarse_radius_m,
+            fine_neck_radius_m=neck.fine_radius_m,
+            neck_radius_change_m=_length_change_m(neck.radius_change_m, check),
+            coarse_is_metal_certain=is_certain(check.coarse, neck.coarse_zones),
+            fine_is_metal_certain=is_certain(check.fine, neck.fine_zones),
+            is_widest_way_confirmed=neck.converged,
+        )
+        for neck in check.comparison.necks
+    )
+
+
+def _is_metal_certain(route: FeedingRoute) -> bool | None:
+    """Return whether every neck of a route is certain to be metal, ``None`` without a route."""
+    return all(neck.connection_shown is True for neck in route.necks) if route.fed else None
+
+
+def _inversion_warnings(comparison: FeedingRouteComparison) -> tuple[LoggedWarning, ...]:
+    """Return the warnings of the routes on which only the finer grid decides about an inversion.
+
+    A thicker zone behind a thinner one needs more than padding of the necks. The comparison of
+    the deficits does not look at that.
+    """
+
+    def state(route: FeedingRoute) -> tuple[bool, bool]:
+        return route.inversion is not None, route.undecided_inversion is not None
+
+    return tuple(
+        _on_fine_grid(warning)
+        for route in comparison.routes
+        if state(route.coarse) != state(route.fine)
+        for warning in route.fine.warnings
+    )
+
+
 def _checked_routes(
     comparison: FeedingRouteComparison, check: HotSpotConvergence
 ) -> tuple[CheckedRoute, ...] | None:
@@ -1088,11 +1148,13 @@ def _checked_routes(
             zone=route.coarse.zone,
             coarse_is_connected_to_riser=route.coarse.fed,
             fine_is_connected_to_riser=route.fine.fed,
-            is_same_route=route.same_route,
+            coarse_is_metal_certain=_is_metal_certain(route.coarse),
+            fine_is_metal_certain=_is_metal_certain(route.fine),
+            is_same_route=route.same_route if route.coarse.fed and route.fine.fed else None,
             coarse_max_deficit_m=route.coarse.max_deficit_m if route.coarse.fed else None,
             fine_max_deficit_m=route.fine.max_deficit_m if route.fine.fed else None,
             max_deficit_change_m=_length_change_m(route.deficit_change_m, check),
-            do_grids_agree=route.agrees,
+            do_grids_agree=route.agrees if route.coarse.fed or route.fine.fed else None,
         )
         for route in comparison.routes
     )
@@ -1147,6 +1209,7 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *(_on_fine_grid(one) for zone in fine_moduli for one in zone.warnings),
         *map(logged_warning, () if feeding is None else feeding.warnings),
         *map(logged_warning, () if routes is None else routes.warnings),
+        *(() if routes is None else _inversion_warnings(routes)),
         *stored_warnings,  # the stored ones last
     ]
     comparison = check.comparison
@@ -1168,7 +1231,7 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
             coarse_hot_spot_count=coarse_count,
             fine_hot_spot_count=fine_count,
             hot_spot_count_change=fine_count - coarse_count,
-            zones=_checked_zones(check, coarse_moduli, fine_moduli),
+            matched_zones=_checked_zones(check, coarse_moduli, fine_moduli),
             coarse_only_hot_spots=tuple(
                 CoarseOnlyHotSpot(
                     zone=spot.zone,
@@ -1183,19 +1246,9 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
                 )
                 for spot in comparison.unmatched_fine
             ),
-            checked_necks=tuple(
-                CheckedNeck(
-                    zone_a=neck.coarse_zones[0],
-                    zone_b=neck.coarse_zones[1],
-                    coarse_neck_radius_m=neck.coarse_radius_m,
-                    fine_neck_radius_m=neck.fine_radius_m,
-                    neck_radius_change_m=_length_change_m(neck.radius_change_m, check),
-                    is_connection_confirmed=neck.converged,
-                )
-                for neck in comparison.necks
-            ),
+            checked_necks=_checked_necks(check),
             riser_zones=None if feeding is None else feeding.riser_zones,
-            routes=None if routes is None else _checked_routes(routes, check),
+            checked_routes=None if routes is None else _checked_routes(routes, check),
         ),
         warnings=tuple(dict.fromkeys(new)),
         origins={

@@ -27,14 +27,14 @@ language = "en"
 question = "How much does the inscribed radius of hot spot 1 change on a finer grid?"
 calls = [{ any_of = ["grid_check"] }]
 values = [{ any_of = ["inscribed_radius_change_m"], zone = 1, value = 0.00125, unit = "m", relative_tolerance = 1e-5, calculation = "h / 2 - h / 4 = 0.005 / 4" }]
-answer = "Here is the result: [[call-1:/zones/0/inscribed_radius_change_m]]."
+answer = "Here is the result: [[call-1:/matched_zones/0/inscribed_radius_change_m]]."
 right_runs = [
-  { answer = "These are the results:\n\n- [[call-1:/zones/0/coarse_inscribed_radius_m]]\n- [[call-1:/zones/0/fine_inscribed_radius_m]]\n- [[call-1:/zones/0/inscribed_radius_change_m]]" },
+  { answer = "These are the results:\n\n- [[call-1:/matched_zones/0/coarse_inscribed_radius_m]]\n- [[call-1:/matched_zones/0/fine_inscribed_radius_m]]\n- [[call-1:/matched_zones/0/inscribed_radius_change_m]]" },
 ]
 wrong_runs = [
   { answer = "It changes by 1.25 mm.", fails = ["numbers", "content"] },
-  { answer = "Here is the result: [[call-1:/zones/0/hot_spot_shift_m]].", fails = ["content"] },
-  { answer = "Here is the result: [[call-1:/zones/0/inscribed_radius_change_m]]. That is the error of the radius.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/matched_zones/0/hot_spot_shift_m]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/matched_zones/0/inscribed_radius_change_m]]. That is the error of the radius.", fails = ["numbers", "content"] },
   { calls = [{ any_of = ["feeding_zones"] }], fails = ["tools", "numbers", "content"] },
 ]
 
@@ -63,9 +63,9 @@ question = "What is the largest deficit of radius on the route of zone 2 on a fi
 calls = [{ any_of = ["grid_check"] }]
 values = [{ any_of = ["fine_max_deficit_m"], zone = 2, value = 0.03, unit = "m", relative_tolerance = 1e-6, calculation = "0.08 / 2 - 0.02 / 2" }]
 warnings = ["feeding_heuvers_deficit"]
-answer = "Here is the result: [[call-1:/routes/0/fine_max_deficit_m]]."
+answer = "Here is the result: [[call-1:/checked_routes/0/fine_max_deficit_m]]."
 wrong_runs = [
-  { answer = "Here is the result: [[call-1:/routes/1/fine_max_deficit_m]].", fails = ["content"] },
-  { answer = "Here is the result: [[call-1:/routes/0/coarse_max_deficit_m]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/checked_routes/1/fine_max_deficit_m]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/checked_routes/0/coarse_max_deficit_m]].", fails = ["content"] },
   { calls = [{ any_of = ["feeding_routes"] }], fails = ["tools", "numbers", "content"] },
 ]

@@ -112,6 +112,9 @@ class Wording:
     """As :attr:`deficit_bound`, when no bound is known in either direction."""
     riser_selection: str
     """The zones that were selected as having a riser, ``{risers}``, for feeding routes."""
+    grid_check_value: str
+    """Another value of a grid check that belongs to one in the answer, with ``{}`` for the value
+    and its name: the answer would say more than the check without it."""
     grid_check: str
     """After every result of a grid check: the change between two grids shows how much a value
     depends on the grid and not its error against the real casting, no change is no proof, no
