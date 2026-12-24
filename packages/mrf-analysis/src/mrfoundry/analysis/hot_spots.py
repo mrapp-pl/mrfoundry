@@ -223,14 +223,16 @@ spots.
 
 The warning can also be a false alarm, on a plate tilted slightly against the grid. A line of
 voxels across it holds ``n`` centers at some places and ``n + 1`` at others, where ``n`` is
-the whole part of the thickness along that line in voxel edges ``h``. The field on the
-mid-plane is ``ceil(k / 2) h`` for ``k`` centers. For odd ``n`` it is the same for both
-counts; for even ``n`` it is one edge higher where there are ``n + 1``. Each such place is
-then a maximum of prominence ``h``, about 0.58 voxel diagonals of a cubic voxel, which is
-above the limit of one half although the plate has a single flat maximum. So the warning
-comes and goes with the spacing: the T0 plate rotated by (1, 2, 0) degrees gives it at
-exactly the spacings with an even ``n``, 30 of the 101 from 1.5 to 4 mm in steps of
-0.025 mm.
+the whole part of the thickness along that line in voxel edges ``h``. Where the count stays
+the same over a wide enough area, the field on the mid-plane is ``ceil(k / 2) h`` for ``k``
+centers: the same for both counts when ``n`` is odd, and one edge higher where there are
+``n + 1`` when ``n`` is even. Each such place is then a maximum of prominence ``h``, 0.58
+voxel diagonals of a cubic voxel, which is above the limit of one half although the plate has
+a single flat maximum. Measured on the T0 plate rotated by (1, 2, 0) degrees: it warns at
+exactly the spacings with an even ``n``, 30 of the 101 from 1.5 to 4 mm in steps of 0.025 mm.
+This is not a rule for every tilt: with less tilt the count may not change across the plate,
+and with more tilt the areas of one count are narrower, so the prominence can be smaller for
+an even ``n`` and larger than 0 for an odd one.
 
 Memory and time
 ---------------

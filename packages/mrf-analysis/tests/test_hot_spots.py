@@ -402,7 +402,7 @@ def test_position_on_tilted_solids() -> None:
     ("spacing_m", "voxels_across"),
     [(0.0024, 8), (0.0028, 7), (None, 6), (0.0032, 6), (0.0035, 5)],
 )
-def test_a_slightly_tilted_plate_warns_at_an_even_number_of_voxels_across(
+def test_the_plate_tilted_by_1_and_2_degrees_warns_at_an_even_number_of_voxels_across(
     spacing_m: float | None, voxels_across: int
 ) -> None:
     # The false alarm of the module docstring ("Warnings"): the mid-plane holds n or n + 1
