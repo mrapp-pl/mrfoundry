@@ -406,7 +406,8 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 
 ### `mrf info`
 
-Prints the project: name, schema version, units, dates, the casting model reference and its
+Prints the project: name, schema version (the one stored in the file, also when it is older than
+the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
 every stored analysis (same block as above, indented), and last the state of the eleven workflow
 steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
