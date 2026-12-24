@@ -34,6 +34,9 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
     HOT_SPOT_UNMATCHED_QUANTITY,
+    NECK_RADIUS_CHANGE_QUANTITY,
+    NECK_RADIUS_UNCHECKED_QUANTITY,
+    NECK_UNMATCHED_QUANTITY,
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
@@ -91,6 +94,7 @@ from mrfoundry.mesh.material_domain import (
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
+    OPEN_TOP_AREA_RATIO_QUANTITY,
 )
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -773,6 +777,23 @@ class FieldPanel(QDockWidget):
                 "finer grid places it, more than the two voxel sizes allow; its position "
                 "depends on the grid. Use the finer voxel spacing."
             ).format(offset=self.mm(warning.value))
+        if warning.quantity == NECK_RADIUS_CHANGE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, the radius of a neck changes by {change} mm, "
+                "more than the two voxel sizes allow; it depends on the grid. Use the finer voxel "
+                "spacing."
+            ).format(change=self.mm(warning.value))
+        if warning.quantity == NECK_UNMATCHED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A neck with a radius of {radius} mm found at one voxel spacing does not exist at "
+                "the other; the necks depend on the grid. Use the finer voxel spacing."
+            ).format(radius=self.mm(warning.value))
+        if warning.quantity == NECK_RADIUS_UNCHECKED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The change of the neck radius between the two voxel spacings was not checked "
+                "(necks: {count}): the distances were not measured to the surface of the casting, "
+                "so the uncertainty of the radius is not known."
+            ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
@@ -818,6 +839,12 @@ class FieldPanel(QDockWidget):
                 "metal surface, so a solidification simulation takes the heat transfer coefficient "
                 "there wrong by this factor. A finer voxel spacing does not change the factor for "
                 "an oblique or curved surface."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        if warning.quantity == OPEN_TOP_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces of an open riser or casting top have {ratio} times its area, so "
+                "a solidification simulation takes the heat lost through it wrong by about this "
+                "factor. A finer voxel spacing makes the difference smaller."
             ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
         if warning.quantity == INTERFACE_RATIO_UNCERTAINTY_QUANTITY and warning.value is not None:
             return self.tr(

@@ -31,8 +31,10 @@ Size of the mold box
 The outer sides of the mold are adiabatic unless the caller says otherwise. That is no
 disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
 than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
-all metal is solid, the box is too small for the result, and the run warns. A side given as
-:class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may get hot.
+all metal is solid, the box is too small for the result, and the run warns. The mold beside the
+empty shaft above an open metal surface does not count: it is warm because the metal is near. A
+side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
+get hot.
 """
 
 from __future__ import annotations
@@ -84,10 +86,11 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "2"
-"""Version of the method. Bump it whenever the same input would give other results. Version 2
-takes the liquidus time of an alloy that freezes at one temperature a little below the liquid end
-of its latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+SOLVER_VERSION: Final = "3"
+"""Version of the method. Bump it whenever the same input would give other results. Since version 2
+every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
+liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
+latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -326,7 +329,11 @@ class _Crossing:
         falling, rising = changed[now[changed]], changed[~now[changed]]
         before = old[cells[falling]]
         above = before - self._threshold
-        self.time_s[falling] = start_s + step_s * (above / (before - after[falling]))
+        # A cell poured so little above the threshold that rounding puts it there is at it from the
+        # start, also when its enthalpy did not change in the step.
+        fallen = before - after[falling]
+        share = np.divide(above, fallen, out=np.zeros_like(above), where=above > 0.0)
+        self.time_s[falling] = start_s + step_s * share
         self.time_s[rising] = np.nan
         self.undone[rising] = True
         self.reached = now

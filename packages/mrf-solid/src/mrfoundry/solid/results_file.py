@@ -38,7 +38,8 @@ import json
 import math
 import os
 import stat
-from collections.abc import Iterator
+import sys
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
@@ -124,6 +125,11 @@ requested output times, which the provenance lists, but not with the grid or the
 an ordinary run take kilobytes; a million output times take more than the cap, so such a result
 is refused when it is saved.
 """
+
+_TIME_ROUNDING: Final = 4.0 * float(np.finfo(np.float64).eps)
+"""How far a freezing time may be late, as a part of it. The solver adds a part of a step to the
+start of the step, so its rounding can put a time just after the end of that step: after the end
+of the run, or after a time in the next step."""
 
 _HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 # The oldest HDF5 file format that protects its own structures with checksums. Fixed, so that the
@@ -399,6 +405,7 @@ def _check_result(result: SolidificationResult) -> None:
         field = getattr(result, name)
         _check_array(field, name, domain.shape)
         _check_field(field, name, metal, unknown=True)
+    _check_freezing_times(result)
     _require(
         0 <= result.remelted_cells <= np.count_nonzero(metal),
         "remelted_cells must be a number of metal cells",
@@ -419,6 +426,29 @@ def _check_result(result: SolidificationResult) -> None:
         f"the limiting material {step.limiting_material!r} is not in the material table",
     )
     _check_thermocouples(result)
+
+
+def _check_freezing_times(result: SolidificationResult) -> None:
+    """The known times lie within the run, and no cell is solid before it began to freeze.
+
+    The solver takes both times back when a cell melts again, so this also holds then.
+    """
+    liquidus_s, solid_s = result.liquidus_time_s, result.solidification_time_s
+    # A comparison with NaN, a time that is not known, is false.
+    for name, field in (("liquidus_time_s", liquidus_s), ("solidification_time_s", solid_s)):
+        _require(not (field < 0.0).any(), f"{name} must not be negative")
+        _require(
+            not (field > result.end_time_s * (1.0 + _TIME_ROUNDING)).any(),
+            f"{name} must not be after the end of the run ({result.end_time_s} s)",
+        )
+    _require(
+        not (np.isnan(liquidus_s) & ~np.isnan(solid_s)).any(),
+        "a cell with a solidification_time_s needs a liquidus_time_s",
+    )
+    _require(
+        not (liquidus_s > solid_s * (1.0 + _TIME_ROUNDING)).any(),
+        "liquidus_time_s must not be after solidification_time_s",
+    )
 
 
 def _check_thermocouples(result: SolidificationResult) -> None:
@@ -571,6 +601,10 @@ def save_solidification_result(
     max_uncompressed_bytes: int = DEFAULT_MAX_RESULTS_BYTES,
 ) -> None:
     """Write ``result`` to an HDF5 file at ``path`` (``docs/solidification-results-format.md``).
+
+    The results of observers, such as the regions of ``LiquidRegions`` or the fields of ``Niyama``,
+    are not part of ``result`` and so not in the file, although its warnings and its provenance
+    name them. Store them separately if you need them.
 
     The file is written under a temporary name next to ``path``, synced and then moved into
     place, so an existing file is replaced as a whole or not at all. The same result gives the
@@ -898,6 +932,42 @@ def load_solidification_result(
     """
     _require_h5py()
     _check_limit(max_uncompressed_bytes)
+    return _read_file(path, lambda reader, size: reader.read(size, max_uncompressed_bytes))
+
+
+@dataclass(frozen=True)
+class ResultsLayout:
+    """Where a viewer finds the fields of a results file: the grid, the times and the names."""
+
+    shape: tuple[int, int, int]
+    """Numbers of cells along x, y and z."""
+    origin_m: tuple[float, float, float]
+    spacing_m: tuple[float, float, float]
+    output_time_s: tuple[float, ...]
+    fields: Mapping[str, FieldLayout]
+
+
+@dataclass(frozen=True)
+class FieldLayout:
+    """A dataset over the cells of the grid."""
+
+    unit: str
+    dtype: str
+    per_output: bool
+    """Whether it has a first axis with the output states."""
+
+
+def read_results_layout(path: str | os.PathLike[str]) -> ResultsLayout:
+    """Read what :mod:`mrfoundry.solid.results_xdmf` describes, without reading any field.
+
+    Raises the errors of :func:`load_solidification_result`. Damage inside a field is not found.
+    """
+    return _read_file(path, _Reader.layout)
+
+
+def _read_file[T](path: str | os.PathLike[str], read: Callable[[_Reader, int], T]) -> T:
+    """Open a results file and return ``read(reader, bytes of the file)``."""
+    _require_h5py()
     name = os.fspath(path)
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name)
@@ -912,7 +982,7 @@ def load_solidification_result(
             if stream.read(len(_HDF5_SIGNATURE)) != _HDF5_SIGNATURE:
                 raise CorruptedResultsFileError(f"{name} is not a results file: it is not HDF5")
             with h5py.File(stream, "r") as file:
-                result = _Reader(file, name).read(status.st_size, max_uncompressed_bytes)
+                result = read(_Reader(file, name), status.st_size)
             stream.raise_error()
         except (*_CONTENT_ERRORS, ResultsFileError) as error:
             if stream.error is not None:
@@ -949,6 +1019,32 @@ class _Reader:
         self._datasets: dict[str, h5py.Dataset] = {}
 
     def read(self, file_bytes: int, max_uncompressed_bytes: int) -> SolidificationResult:
+        result = self._result(self._open(file_bytes, max_uncompressed_bytes))
+        _check_result(result)
+        return result
+
+    def layout(self, file_bytes: int) -> ResultsLayout:
+        self._open(file_bytes, sys.maxsize)  # no field is read, so its size does not matter
+        nz, ny, nx = self._shape("material_ids")
+        origin, spacing = (_three(self._array(name).tolist()) for name in ("origin_m", "spacing_m"))
+        _require(all(map(math.isfinite, origin)), "origin_m must be finite")
+        _require(all(0 < edge < math.inf for edge in spacing), "spacing_m must be positive")
+        times = self._array("output_time_s")
+        _check_increasing(times, "output_time_s")
+        return ResultsLayout(
+            shape=(nx, ny, nz),
+            origin_m=origin,
+            spacing_m=spacing,
+            output_time_s=tuple(times.tolist()),
+            fields={
+                name: FieldLayout(kind.unit, kind.dtype, kind.axes == _GRID_PER_OUTPUT)
+                for name, kind in _ARRAYS.items()
+                if kind.axes is not None and name in self._datasets
+            },
+        )
+
+    def _open(self, file_bytes: int, max_uncompressed_bytes: int) -> _RunDocument:
+        """Check everything that the file declares, before any field is read."""
         # The version first: a newer file may differ in everything else.
         self._check_version()
         _check_attributes(self._file, "the root group", ("format", "format_version"))
@@ -964,9 +1060,7 @@ class _Reader:
         )
         run = self._validated(_RUN, _RUN_DOCUMENT)
         self._check_shapes(run)
-        result = self._result(run)
-        _check_result(result)
-        return result
+        return run
 
     def _check_version(self) -> None:
         if not h5py.h5a.exists(self._file.id, b"format") or (

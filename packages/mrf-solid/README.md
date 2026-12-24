@@ -35,12 +35,16 @@ What is here today:
   have the same bits as those of the NumPy step, for every number of threads. The module says why,
   and derives the bound for the outer heat. The NumPy step stays the default and the reference.
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
-  HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The reader
+  HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The results of
+  observers are not part of it. The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
   limit. Both need `h5py`, the extra `results` of this package; without it everything else works
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
   with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
   has been checked (#2435).
+- `mrfoundry.solid.save_xdmf_description`: a small XDMF file next to a results file, so that
+  ParaView can open it. It also needs `h5py`. Only results files with plain names can have one
+  (the same page says which).
 
 ```python
 result = simulate_solidification(
@@ -113,6 +117,9 @@ was 24 % too low to 19 % too high, and for alloys that release much of their hea
 kelvin up to about 60 % too low or 45 % too high in single cells.
 
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
+
+How the method works, why the step has a limit and how large the errors are:
+[docs/theory/solidification-solver.md](../../docs/theory/solidification-solver.md).
 
 Limits of the solver:
 

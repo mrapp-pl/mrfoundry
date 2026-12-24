@@ -14,9 +14,11 @@ from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
-from mrfoundry.assistant.call_log import LoggedWarning, NumberOrigin
+from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
+from mrfoundry.assistant.comparison import EVEN_FLOW_CODE, UNKNOWN_ERROR_CODE, comparison_tool
 from mrfoundry.assistant.tool_data import (
     Count,
     CubicMeters,
@@ -100,6 +102,7 @@ OLDER_ANALYSIS_CODE: Final = "older_analysis"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
+    | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
 
@@ -262,6 +265,12 @@ _SPACING: Final = (
     "does not store which."
 )
 _MIN_PROMINENCE: Final = "Prominence a maximum needs to be a hot spot: one voxel diagonal."
+_MAX_RADIUS_SHORTFALL: Final = (
+    "Half a voxel diagonal: an inscribed radius is the distance from a voxel center to the "
+    "surface, and the largest sphere there can be up to this much larger. Null when the distance "
+    "was measured to voxels outside the casting: it can then be too large or too small, and no "
+    "bound is known."
+)
 _VOXEL_VOLUME: Final = "Volume of the voxels, not of the casting surface."
 _MESH_VOLUME: Final = "Volume the casting surface encloses; null when it gives no reliable one."
 
@@ -300,6 +309,7 @@ class ModulusAndHotSpots(ToolOutput):
     hot_spot_method: str
     hot_spot_method_version: str
     min_prominence_m: Meters = Field(description=_MIN_PROMINENCE)
+    max_radius_shortfall_m: Meters | None = Field(description=_MAX_RADIUS_SHORTFALL)
     regional_maxima: Count = Field(
         description="Maxima of the distance field before the prominence threshold."
     )
@@ -339,6 +349,7 @@ class FeedingZones(ToolOutput):
     hot_spot_method: str
     hot_spot_method_version: str
     min_prominence_m: Meters = Field(description=_MIN_PROMINENCE)
+    max_radius_shortfall_m: Meters | None = Field(description=_MAX_RADIUS_SHORTFALL)
     voxel_volume_m3: CubicMeters = Field(description="Voxel volume of all zones together.")
     reference_volume_m3: CubicMeters | None = Field(description=_MESH_VOLUME)
     zones: tuple[FeedingZoneOutput, ...]
@@ -364,7 +375,7 @@ def _select_analysis(
 
 def _hot_spots(
     inputs: AnalysisInput, context: ToolContext
-) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, tuple[LoggedWarning, ...]]:
+) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
     analyzed = record.input_model
@@ -386,7 +397,20 @@ def _hot_spots(
         record.warnings,
     )
     last = len(context.loaded.project.analyses)
-    return number, record, result, (*_older_analysis_warnings(number, last), *warnings)
+    return (
+        number,
+        record,
+        result,
+        _max_radius_shortfall_m(field),
+        (*_older_analysis_warnings(number, last), *warnings),
+    )
+
+
+def _max_radius_shortfall_m(field: DistanceField) -> float | None:
+    """Return the most by which a peak of the field is below the radius of the largest sphere."""
+    if field.reference is not DistanceReference.SURFACE:
+        return None
+    return math.hypot(*field.grid.spacing_m) / 2.0
 
 
 def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...]:
@@ -427,7 +451,7 @@ def _casting_modulus(record: AnalysisRecord) -> CastingModulus | None:
 def _modulus_and_hot_spots(
     inputs: AnalysisInput, context: ToolContext
 ) -> ToolResult[ModulusAndHotSpots]:
-    number, record, result, warnings = _hot_spots(inputs, context)
+    number, record, result, shortfall_m, warnings = _hot_spots(inputs, context)
     origins = _argument_origins(inputs)
     if record.thinnest_wall_source == "given" and record.thinnest_wall_m is not None:
         origins["/thinnest_wall_m"] = "entered"
@@ -444,6 +468,7 @@ def _modulus_and_hot_spots(
             hot_spot_method=HOT_SPOT_METHOD,
             hot_spot_method_version=HOT_SPOT_METHOD_VERSION,
             min_prominence_m=result.min_prominence_m,
+            max_radius_shortfall_m=shortfall_m,
             regional_maxima=result.hot_spots.regional_maxima,
             hot_spots=tuple(
                 HotSpotOutput(
@@ -500,7 +525,7 @@ def _inconsistent_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarnin
 
 
 def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingZones]:
-    number, record, result, warnings = _hot_spots(inputs, context)
+    number, record, result, shortfall_m, warnings = _hot_spots(inputs, context)
     return ToolResult(
         output=FeedingZones(
             analysis_number=number,
@@ -508,6 +533,7 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
             hot_spot_method=HOT_SPOT_METHOD,
             hot_spot_method_version=HOT_SPOT_METHOD_VERSION,
             min_prominence_m=result.min_prominence_m,
+            max_radius_shortfall_m=shortfall_m,
             voxel_volume_m3=result.voxel_volume_m3,
             reference_volume_m3=result.reference_volume_m3,
             zones=tuple(
@@ -544,7 +570,7 @@ _GEOMETRIC_METHOD: Final = (
 
 MODULUS_AND_HOT_SPOTS: Final = Tool(
     name="modulus_and_hot_spots",
-    version="2",
+    version="3",
     description=f"Modulus of the whole casting and its hot spots. {_GEOMETRIC_METHOD}",
     input_model=AnalysisInput,
     output_model=ModulusAndHotSpots,
@@ -554,7 +580,7 @@ MODULUS_AND_HOT_SPOTS: Final = Tool(
 
 FEEDING_ZONES: Final = Tool(
     name="feeding_zones",
-    version="2",
+    version="3",
     description=(
         f"Feeding zones of the casting with their moduli, and the necks between them. "
         f"{_GEOMETRIC_METHOD}"
@@ -897,6 +923,14 @@ GATING_CALCULATION: Final = Tool(
 )
 
 
-def read_only_registry() -> ToolRegistry:
-    """Return a new registry with the read-only tools."""
-    return ToolRegistry([MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, GATING_CALCULATION])
+def read_only_registry(log: CallLog | None = None) -> ToolRegistry:
+    """Return a new registry with the read-only tools.
+
+    With the ``log`` of the conversation, there is also the tool that compares results in it.
+    """
+    registry = ToolRegistry(
+        [MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, GATING_CALCULATION]
+    )
+    if log is not None:
+        registry.register(comparison_tool(log))
+    return registry

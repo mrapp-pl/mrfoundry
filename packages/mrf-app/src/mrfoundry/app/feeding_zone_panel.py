@@ -713,6 +713,8 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
+        elif comparison.hot_spots_agree:
+            lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
         lines.append(self.stored_text())
