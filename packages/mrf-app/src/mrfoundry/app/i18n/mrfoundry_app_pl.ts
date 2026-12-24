@@ -811,12 +811,16 @@
         <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie: ustaw po tej stronie grubość masy równą 0. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
     </message>
     <message>
-        <source>A body, or a part of it, ends just before the plane where metal is cut, and gets mold beside its end. If all are cut at the same plane, make the faces of the cut lie in one plane.</source>
-        <translation>Bryła albo jej część kończy się tuż przed płaszczyzną, w której przecięty jest metal, więc przy jej końcu jest masa formierska. Jeśli wszystkie bryły są przecięte w tej samej płaszczyźnie, wyrównaj ich powierzchnie przecięcia do jednej płaszczyzny.</translation>
+        <source>A body, or a part of it, ends just before the plane where metal is cut, with mold between them. If it is cut at the same plane, make the faces of the cut lie in one plane.</source>
+        <translation>Bryła albo jej część kończy się tuż przed płaszczyzną, w której przecięty jest metal, a między nimi jest masa formierska. Jeśli jest przecięta w tej samej płaszczyźnie, wyrównaj powierzchnie przecięcia do jednej płaszczyzny.</translation>
     </message>
     <message>
-        <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, cut all metal bodies there; otherwise the calculated times are wrong.</source>
-        <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, przetnij w niej wszystkie bryły metalu; w przeciwnym razie obliczone czasy są błędne.</translation>
+        <source>A body is too thin for the grid at the plane where metal is cut, so it has no voxels there. Use a finer grid.</source>
+        <translation>Bryła jest zbyt cienka dla siatki przy płaszczyźnie, w której przecięty jest metal, więc nie ma tam wokseli. Użyj gęstszej siatki.</translation>
+    </message>
+    <message>
+        <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, the calculated times are wrong: cut all metal bodies there. If it is not, ignore this warning.</source>
+        <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
         <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest metal. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality.</source>

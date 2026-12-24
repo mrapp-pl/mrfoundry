@@ -93,6 +93,7 @@ from mrfoundry.mesh.material_domain import (
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
     OPEN_TOP_AREA_RATIO_QUANTITY,
+    THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
 )
 from mrfoundry.mesh.resolution import (
@@ -819,15 +820,20 @@ class FieldPanel(QDockWidget):
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == CUT_GAP_QUANTITY:
             return self.tr(
-                "A body, or a part of it, ends just before the plane where metal is cut, and gets "
-                "mold beside its end. If all are cut at the same plane, make the faces of the cut "
-                "lie in one plane."
+                "A body, or a part of it, ends just before the plane where metal is cut, with mold "
+                "between them. If it is cut at the same plane, make the faces of the cut lie in "
+                "one plane."
+            )
+        if warning.quantity == THIN_CUT_END_QUANTITY:
+            return self.tr(
+                "A body is too thin for the grid at the plane where metal is cut, so it has no "
+                "voxels there. Use a finer grid."
             )
         if warning.quantity == WHOLE_BODY_QUANTITY:
             return self.tr(
                 "On a side with a sand thickness of 0 one metal body ends with a flat face at the "
-                "middle of another. If that face is the plane of symmetry, cut all metal bodies "
-                "there; otherwise the calculated times are wrong."
+                "middle of another. If that face is the plane of symmetry, the calculated times "
+                "are wrong: cut all metal bodies there. If it is not, ignore this warning."
             )
         if warning.quantity == DISPUTED_CELLS_QUANTITY and warning.value is not None:
             return self.tr(
