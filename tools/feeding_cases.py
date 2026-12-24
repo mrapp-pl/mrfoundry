@@ -58,12 +58,15 @@ type Ids = NDArray[np.uint8]
 
 
 @cache
-def materials(freezing_range_k: float = 50.0) -> dict[str, ResolvedMaterial]:
+def materials(
+    freezing_range_k: float = 50.0, density_factor: float = 1.0
+) -> dict[str, ResolvedMaterial]:
     """The fictitious alloy and sand of ``solid_convergence_study``.
 
     The liquidus stays at 1750 K. A freezing range of 0 is an alloy that freezes at 1750 K.
+    ``density_factor`` below 1 gives every cell less metal, and so less heat.
     """
-    metal = _STUDY.METAL
+    metal = replace(_STUDY.METAL, density_kg_per_m3=_STUDY.METAL.density_kg_per_m3 * density_factor)
     if freezing_range_k > 0.0:
         solidus = 1750.0 - freezing_range_k
         metal = replace(metal, solidus_k=solidus, temperature_k=(300.0, solidus, 1750.0, 1800.0))
@@ -167,6 +170,7 @@ def run(
     observers: Sequence[Any],
     *,
     freezing_range_k: float = 50.0,
+    density_factor: float = 1.0,
     top: OuterCondition | None = None,
     end_time_s: float = 2e5,
     safety_factor: float | None = None,
@@ -174,7 +178,7 @@ def run(
     """Freeze ``case``; the open top loses no heat unless ``top`` says so."""
     return simulate_solidification(
         case.domain,
-        materials(freezing_range_k),
+        materials(freezing_range_k, density_factor),
         initial=InstantFill(POUR_K, MOLD_K),
         settings=RunSettings(
             end_time_s=end_time_s, stop_when_solid=True, safety_factor=safety_factor

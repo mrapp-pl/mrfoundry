@@ -8,8 +8,10 @@ Usage::
 
 **Every material and every shrinkage here is fictitious.** The parts take up to a minute each:
 ``box``, ``risers``, ``pipe``, ``bosses``, ``split``, ``height``, ``grid``, ``grid-fine`` (some
-minutes), ``sinking``, ``limit``, ``length``. ``sweep`` freezes invented castings with risers of
-rising size and takes about ten minutes for each of three shares.
+minutes), ``sinking``, ``feed-heat``, ``limit``, ``length``. ``sweep`` freezes invented castings
+with risers of rising size and takes about fifteen minutes for each of three shares. ``decision``
+does so for castings on which the modulus of a zone is weak (#2209, #2527); ``decision-report``
+prints it.
 
 Lengths are printed in millimeters and volumes in cubic centimeters; the program calculates in SI
 units.
@@ -396,6 +398,41 @@ def sinking() -> None:
     )
 
 
+def feed_heat() -> None:
+    """The heat of the feed metal: in the cells from the start, or never."""
+    rows = []
+    for diameter, height in ((14, 16), (12, 12), (8, 10)):
+        case = on_cube(diameter, height)
+        times = {}
+        for label, factor in (("solver", 1.0), ("only the poured mass", 1.0 - TOTAL)):
+            result, ledgers = freeze(case, {"": Model(SHRINKAGE)}, density_factor=factor)
+            pipe = prototype.riser_pipe(ledgers[""])
+            times[label] = (last_solid_s(case, result, C), last_solid_s(case, result, R))
+            rows.append(
+                [
+                    f"{diameter * 5} x {height * 5}",
+                    label,
+                    f"{times[label][0]:.1f}",
+                    f"{times[label][1]:.1f}",
+                    f"{times[label][1] / times[label][0]:.3f}",
+                    f"{pipe.casting_void_m3 * CM3:.3f}",
+                    f"{pipe.sink_m * MM:.0f}",
+                ]
+            )
+    table(
+        (
+            "riser, mm",
+            "mass of a cell",
+            "casting solid, s",
+            "riser solid, s",
+            "ratio",
+            "void in casting, cm3",
+            "sink, mm",
+        ),
+        rows,
+    )
+
+
 def limit() -> None:
     """The limit fraction of solid, for the riser that just suffices and one that does not."""
     rows = []
@@ -516,6 +553,161 @@ def sweep(share: str, out: Path) -> None:
             )
             out.write_text(json.dumps(records, indent=1) + "\n", encoding="utf-8")
         print(f"casting {seed} done", flush=True)
+
+
+def decision_cases() -> list[dict[str, Any]]:
+    """Castings on which the modulus of the whole zone is known to be weak, lengths in cells.
+
+    ``block_modulus`` is the volume of the thick block over its surface without the faces where a
+    wall joins it; ``zone_modulus`` takes the block and the walls that belong to it.
+    """
+    found = []
+    # Voxels of 2.5 mm, quarter models. A block of 40 mm.
+    for plate, t in ((48, 4), (80, 4), (48, 8), (80, 8)):
+        low = (plate - 16) // 2
+        metal = cases.blocks((C, (0, 0, 0), (plate, plate, t)), (C, (low, low, 0), (16, 16, 16)))
+        volume = plate * plate * t + 16 * 16 * (16 - t)
+        surface = 2 * plate * plate + 4 * plate * t + 4 * 16 * (16 - t)
+        found.append(
+            {
+                "name": f"block 40 on plate {plate * 2.5:g} x {plate * 2.5:g} x {t * 2.5:g}",
+                "metal": metal,
+                "h_m": 0.0025,
+                "centers": [(plate / 2.0, plate / 2.0)],
+                "zone": volume / surface,
+                "block": 16**3 / (6 * 256 - 4 * 16 * t),
+            }
+        )
+    for arm, t in ((16, 4), (32, 4), (16, 8), (32, 8)):
+        wide = 16 + 2 * arm
+        side = (wide - t) // 2
+        metal = cases.blocks(
+            (C, (0, side, 0), (wide, t, 16)),
+            (C, (side, 0, 0), (t, wide, 16)),
+            (C, (arm, arm, 0), (16, 16, 16)),
+        )
+        volume = 16**3 + 4 * arm * t * 16
+        surface = 6 * 256 - 4 * t * 16 + 4 * (2 * arm * 16 + 2 * arm * t + t * 16)
+        found.append(
+            {
+                "name": f"block 40 at the crossing of walls of {t * 2.5:g}, {arm * 2.5:g} long",
+                "metal": metal,
+                "h_m": 0.0025,
+                "centers": [(wide / 2.0, wide / 2.0)],
+                "zone": volume / surface,
+                "block": 16**3 / (6 * 256 - 4 * t * 16),
+            }
+        )
+    # Voxels of 5 mm, whole models. Two blocks of 40 mm on a bar of 20 x 20 mm.
+    for bar in (8, 20, 40):
+        metal = cases.blocks(
+            (C, (0, 0, 0), (8, 8, 8)), (C, (8, 2, 2), (bar, 4, 4)), (C, (8 + bar, 0, 0), (8, 8, 8))
+        )
+        for centers in ([(4.0, 4.0)], [(4.0, 4.0), (12.0 + bar, 4.0)]):
+            many = "one riser" if len(centers) == 1 else "a riser on each"
+            found.append(
+                {
+                    "name": f"two blocks 40 on a bar of 20 x 20 x {bar * 5}, {many}",
+                    "metal": metal,
+                    "h_m": 0.005,
+                    "centers": centers,
+                    # Half the casting: that is the zone when the bar is cut in the middle.
+                    "zone": (512 + 8 * bar) / (6 * 64 - 16 + 8 * bar),
+                    "block": 512 / (6 * 64 - 16),
+                }
+            )
+    return found
+
+
+def decision(share: str, out: Path) -> None:
+    """Risers of rising size on :func:`decision_cases`; one record per run."""
+    number, of = (int(part) for part in share.split("/"))
+    records = []
+    for given in decision_cases()[number::of]:
+        h_m, metal = given["h_m"], given["metal"]
+        quarter = h_m < 0.005
+        for mm in range(15, 61, 5) if quarter else range(20, 71, 10):
+            wide = round(mm * 1e-3 / h_m)
+            high = round(1.5 * wide)
+            if len(given["centers"]) == 2:
+                shape = _both(metal, wide, high)
+            else:
+                shape = cases.with_riser(metal, given["centers"][0], wide, high, square=True)
+            case = cases.mold("", shape, h_m, round(0.035 / h_m), open_top=True, quarter=quarter)
+            chosen = {n: VARIANTS[n] for n in ("highest, slurry", "highest, liquid only")}
+            result, ledgers = freeze(case, chosen, every_steps=8)
+            volume = np.count_nonzero(metal) * h_m**3 / (4 if quarter else 1)
+            records.append(
+                {
+                    "name": given["name"],
+                    "width_m": wide * h_m,
+                    "riser_modulus_m": wide * h_m / 4.0,
+                    "zone_modulus_m": given["zone"] * h_m,
+                    "block_modulus_m": given["block"] * h_m,
+                    "casting_solid_s": last_solid_s(case, result, C),
+                    "riser_solid_s": last_solid_s(case, result, R),
+                    "void_share": {
+                        name: prototype.riser_pipe(ledger).casting_void_m3 / volume
+                        for name, ledger in ledgers.items()
+                    },
+                }
+            )
+            out.write_text(json.dumps(records, indent=1) + "\n", encoding="utf-8")
+        print(f"{given['name']} done", flush=True)
+
+
+def _both(metal: Any, wide: int, high: int) -> Any:
+    """The two blocks with a riser on each: one half with its riser and the mirror image of it."""
+    left = metal[: metal.shape[0] // 2]
+    half = cases.with_riser(left, (4.0, 4.0), wide, high, square=True)
+    # A riser wider than the block grows over the low side only, because the bar goes on.
+    return np.concatenate([half, np.flip(half, 0)], axis=0)
+
+
+def decision_report(paths: Sequence[Path]) -> None:
+    """The smallest riser that suffices, over the modulus of the zone and that of the block."""
+    records = [r for path in paths for r in json.loads(path.read_text(encoding="utf-8"))]
+    rows = []
+    for name in dict.fromkeys(record["name"] for record in records):
+        runs = sorted((r for r in records if r["name"] == name), key=lambda r: r["width_m"])
+        first = runs[0]
+        row = [
+            name,
+            f"{first['zone_modulus_m'] * MM:.1f}",
+            f"{first['block_modulus_m'] * MM:.1f}",
+        ]
+        for variant, allowed in (
+            ("highest, slurry", 1e-2),
+            ("highest, slurry", 1e-3),
+            ("highest, liquid only", 1e-3),
+        ):
+            good = None
+            for record in reversed(runs):
+                if record["void_share"][variant] > allowed:
+                    break
+                good = record
+            if good is None:
+                least = 100 * min(r["void_share"][variant] for r in runs)
+                row.append(f"none (at best {least:.2f} %)")
+                continue
+            modulus = good["riser_modulus_m"]
+            row.append(
+                f"{good['width_m'] * MM:.0f} mm: {modulus * MM:.1f} = "
+                f"{modulus / first['zone_modulus_m']:.2f} zone = "
+                f"{modulus / first['block_modulus_m']:.2f} block"
+            )
+        rows.append(row)
+    table(
+        (
+            "casting, mm",
+            "M zone, mm",
+            "M block, mm",
+            "slurry, 1 % void",
+            "slurry, 0.1 % void",
+            "liquid only, 0.1 % void",
+        ),
+        rows,
+    )
 
 
 def _smallest(runs: list[dict[str, Any]], variant: str, limit: float) -> dict[str, Any] | None:
@@ -648,6 +840,7 @@ PARTS: dict[str, Callable[[], None]] = {
     "grid": grid,
     "grid-fine": grid_fine,
     "sinking": sinking,
+    "feed-heat": feed_heat,
     "limit": limit,
     "length": length,
 }
@@ -662,6 +855,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
     given = parser.parse_args(arguments)
     if given.parts == ["sweep"]:
         sweep(given.share, given.out)
+        return 0
+    if given.parts == ["decision"]:
+        decision(given.share, given.out)
+        return 0
+    if given.parts[0] == "decision-report":
+        decision_report([Path(name) for name in given.parts[1:]])
         return 0
     if given.parts[0] == "sweep-report":
         sweep_report([Path(name) for name in given.parts[1:]])
