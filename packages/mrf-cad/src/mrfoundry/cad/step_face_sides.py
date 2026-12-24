@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import chain
 from pathlib import Path
 from typing import Final
 
@@ -35,6 +34,7 @@ from OCP.GeomAbs import (
     GeomAbs_Cylinder,
     GeomAbs_Sphere,
     GeomAbs_SurfaceOfRevolution,
+    GeomAbs_SurfaceType,
     GeomAbs_Torus,
 )
 from OCP.gp import gp_Pnt, gp_Vec
@@ -172,28 +172,35 @@ def _is_complete(reader: STEPControl_Reader) -> bool:
 def _misplaced_faces(in_file: list[TopoDS_Face], read: list[TopoDS_Face]) -> list[TopoDS_Face]:
     """The faces of the file that no face read lies in place of.
 
-    The repair can change the order and the number of the faces, so the search starts where the
-    last match points and goes on to all others.
+    Each face read stands for one face of the file only: a casting and its mold can have the same
+    face, and the right one must not hide that the other is misplaced. The repair can change the
+    order and the number of the faces, so the faces that do not agree with the one at their
+    position are compared with all that are left.
     """
-    placed = [_ReadFace(face) for face in read]
-    misplaced: list[TopoDS_Face] = []
-    shift = 0
+    unused = dict(enumerate(map(_ReadFace, read)))
+    unmatched: list[tuple[TopoDS_Face, GeomAbs_SurfaceType, list[_EdgeSide]]] = []
     for index, face in enumerate(in_file):
         surface = BRepAdaptor_Surface(face, False)
         if not _closes_on_itself(surface):
             continue
+        kind = surface.GetType()
         sides = _edge_sides(face, stated=_states_side(surface))
-        start = min(max(index + shift, 0), len(placed))
-        for position in chain(range(start, len(placed)), range(start)):
-            other = placed[position]
-            if other.surface_type == surface.GetType() and all(
-                side.agrees(other) for side in sides
-            ):
-                shift = position - index
-                break
+        if index in unused and _is_in_place(unused[index], kind, sides):
+            del unused[index]
         else:
+            unmatched.append((face, kind, sides))
+    misplaced: list[TopoDS_Face] = []
+    for face, kind, sides in unmatched:
+        match = next((i for i, other in unused.items() if _is_in_place(other, kind, sides)), None)
+        if match is None:
             misplaced.append(face)
+        else:
+            del unused[match]
     return misplaced
+
+
+def _is_in_place(face: _ReadFace, kind: GeomAbs_SurfaceType, sides: list[_EdgeSide]) -> bool:
+    return face.surface_type == kind and all(side.agrees(face) for side in sides)
 
 
 class _FileSurface:

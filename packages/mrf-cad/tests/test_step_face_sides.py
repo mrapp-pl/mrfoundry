@@ -4,11 +4,12 @@ Every file is a fictitious solid written by OCCT, whose reader misplaced faces o
 """
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from OCP.BRep import BRep_Builder
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import (
@@ -36,7 +37,7 @@ from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopAbs import TopAbs_EDGE
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import StepError, read_step, volume_m3
 
@@ -203,6 +204,26 @@ def test_a_wrong_side_is_never_read_without_an_error(
         _assert_read_or_refused(turned, tmp_path / f"{name}.step")
         with _without_parameter_curves():
             _assert_read_or_refused(turned, tmp_path / f"{name}-no-curves.step")
+
+
+@pytest.mark.parametrize("mold_seam_deg", [0.0, 180.0])
+@pytest.mark.parametrize("joined", [_cut, _fused])
+def test_a_mold_with_the_same_face_does_not_hide_a_misread_casting(
+    joined: Callable[[TopoDS_Shape, TopoDS_Shape], TopoDS_Shape],
+    mold_seam_deg: float,
+    tmp_path: Path,
+) -> None:
+    casting = joined(_ball(), _arm())
+    core = joined(_turned(_ball(), (0.0, 0.0, 1.0), mold_seam_deg), _arm())
+    box = BRepPrimAPI_MakeBox(gp_Pnt(-0.08, -0.08, -0.08), 0.16, 0.16, 0.16).Shape()
+    both = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(both)
+    for solid in (casting, _cut(box, core)):
+        builder.Add(both, solid)
+
+    for index, pose in enumerate(SOME_POSES):
+        _assert_read(_turned(both, *pose), tmp_path / f"{index}.step")
 
 
 def test_a_face_that_no_repair_reads_right_is_refused_with_a_way_out(tmp_path: Path) -> None:
