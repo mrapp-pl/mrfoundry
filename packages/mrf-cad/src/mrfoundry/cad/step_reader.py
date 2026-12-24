@@ -23,7 +23,7 @@ from OCP.Precision import Precision
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
 
-from mrfoundry.cad.step_io import StepError, _read_step_with_hidden_bodies
+from mrfoundry.cad.step_io import StepError, _read_step_with_findings
 from mrfoundry.cad.tessellation import TessellationError, tessellate
 from mrfoundry.core.units import length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
@@ -78,7 +78,9 @@ class StepReader:
     requested, with a ``unit_unknown`` warning.
 
     Bodies that are hidden in CAD are read as part of the casting, with a ``hidden_bodies``
-    warning that gives their number.
+    warning that gives their number. A part that is stored in two representations is read once
+    when the file says that they are the same shape; when it does not and they are in the same
+    place, both are read, with a ``several_representations`` warning.
 
     The tessellation tolerance is relative to the model size. For a model so small that it
     would fall below the smallest tolerance OCCT accepts (a bounding-box diagonal below about
@@ -136,7 +138,7 @@ class StepReader:
                 is its ``__cause__``.
         """
         try:
-            shape, unit, hidden_bodies = _read_step_with_hidden_bodies(path, source_unit)
+            shape, unit, findings = _read_step_with_findings(path, source_unit)
         except (StepError, OSError, ValueError) as exc:
             # ``OSError`` covers a missing file, a directory, a file the user may not read
             # (``PermissionError``, #1556) and any other operating system error of the read,
@@ -193,13 +195,25 @@ class StepReader:
                 )
             )
 
-        if hidden_bodies:
+        if pairs := findings.overlapping_representations:
+            found.append(
+                ImportWarning(
+                    ImportWarningCode.SEVERAL_REPRESENTATIONS,
+                    f"{path.name} has a part with two shape representations in the same place "
+                    f"({len(pairs)} found, first: {pairs[0]}); both were read, so if they show the "
+                    "same part, the model has it twice: export the part again with only one of "
+                    "them before you repair anything in the model",
+                )
+            )
+
+        if findings.hidden_bodies:
             found.append(
                 ImportWarning(
                     ImportWarningCode.HIDDEN_BODIES,
-                    f"{path.name} has bodies that are hidden in CAD ({hidden_bodies} found); they "
-                    "were read as part of the casting, so its volume and modulus include them; if "
-                    "they do not belong to it, delete them in CAD and export the model again",
+                    f"{path.name} has bodies that are hidden in CAD ({findings.hidden_bodies} "
+                    "found); they were read as part of the casting, so its volume and modulus "
+                    "include them; if they do not belong to it, delete them in CAD and export the "
+                    "model again",
                 )
             )
 

@@ -783,6 +783,10 @@
         <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
+        <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
+    </message>
+    <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
     </message>
@@ -2049,6 +2053,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>3D view</source>
+        <translation>Widok 3D</translation>
+    </message>
+    <message>
         <source>Job progress</source>
         <translation>Postęp zadania</translation>
     </message>
@@ -3138,6 +3146,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not belong to it, delete them in CAD and export the model again.</source>
         <translation>Plik zawiera bryły ukryte w programie CAD; zostały wczytane jako część odlewu. Jeśli do niego nie należą, usuń je w programie CAD i wyeksportuj model ponownie.</translation>
+    </message>
+    <message>
+        <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
+        <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
     </message>
 </context>
 <context>
