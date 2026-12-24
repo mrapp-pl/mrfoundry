@@ -108,6 +108,18 @@ def test_run_case_measures_the_field_of_the_analysis_by_default(tool: ModuleType
     assert {s.distance for s in tool.build_specs(args)} == {"edt"}
 
 
+def test_run_case_on_separate_bodies(tool: ModuleType) -> None:
+    """The pins stand flat on the plate: the exact field, measured to the union of the bodies."""
+    spec = tool.CaseSpec(label="pins", voxel_m=0.004, t0_solid="pins", t0_size_m=0.3)
+    result = tool.run_case(spec)
+    assert result["distance_reference"] == "surface"
+    assert 0.0 < result["surface_s"] <= result["edt_s"]
+    # Half the plate, and up to half a voxel diagonal less; more under the pins.
+    assert 0.0115 < result["max_distance_m"] < 0.02
+    edt = tool.run_case(dataclasses.replace(spec, distance="edt"))
+    assert edt["distance_reference"] == "outside_voxel_center"
+
+
 def test_run_isolated_reports_child_failures(
     tool: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

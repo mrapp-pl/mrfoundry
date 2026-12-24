@@ -18,8 +18,10 @@ For every input the tool benchmarks two grid paths, each reported in its own row
 
 ``--paths`` selects the paths (default: both). ``--distance`` selects the distance field:
 
-* ``surface`` (default): the exact distance to the surface mesh, which the analysis of a
-  casting computes (ADR 0015);
+* ``surface`` (default): what the analysis of a casting computes: the exact distance to the
+  surface mesh (ADR 0015), or, where separate bodies nearly touch, the field of a bare grid
+  (``mrfoundry.analysis.edt_field``). The JSON file names it in ``distance_reference``, and
+  ``surface_s`` is the part of the time spent on the surface of the union of the bodies;
 * ``edt``: the distance to the nearest outside voxel center by the ``edt`` package, the field
   of a bare grid, for comparison.
 
@@ -38,7 +40,8 @@ Inputs:
   0008). STL files carry no length unit, so state it with ``--mesh-unit`` (default ``mm``);
   STEP files declare their own.
 * ``--t0``: generated T0 reference solids scaled to a realistic casting size
-  (``--t0-size-mm``, default 300 mm), so the benchmark runs without any customer file.
+  (``--t0-size-mm``, default 300 mm), so the benchmark runs without any customer file. The
+  solid ``pins`` has 101 separate bodies, for the cost of the union of bodies.
 
 Thresholds: ``--max-seconds`` (default 30) and ``--max-memory-gb`` (default 8) are the
 decision thresholds of ADR 0001 ("Language and architecture"): native code is brought in
@@ -122,7 +125,13 @@ PADDING_VOXELS = 1
 # A shape parameter of the benchmark, not a physical constant.
 _T0_WALL_FRACTION = 0.1
 
-T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "t_junction")
+T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "t_junction", "pins")
+"""Generated solids. ``pins`` is not a T0 solid but a mesh of 101 separate bodies: 100 round pins
+standing on a plate. The exact distance then first finds the surface of their union."""
+
+# Pins per side of the plate and facets per pin. Shape parameters, not physical constants.
+_PINS_PER_SIDE = 10
+_PIN_FACETS = 64
 
 DISTANCES = ("surface", "edt")
 """Distance fields: exact distance to the surface mesh, and distance to the nearest outside
@@ -341,12 +350,36 @@ def _t0_mesh(name: str, size_m: float) -> Any:
         return t0.plate(wall_m, size_m, size_m).mesh
     if name == "t_junction":
         return t0.t_junction(wall_m, size_m, size_m - wall_m, size_m).mesh
+    if name == "pins":
+        return _pins_on_a_plate(wall_m, size_m)
     raise ValueError(f"unknown T0 solid {name!r}; choose from {T0_SOLIDS}")
+
+
+def _pins_on_a_plate(wall_m: float, size_m: float) -> Any:
+    """A plate of ``wall_m`` with a square grid of pins on it, each a separate body whose
+    diameter is half the pitch."""
+    import trimesh
+
+    from mrfoundry.geometry import SurfaceMesh, t0
+
+    pitch_m = size_m / _PINS_PER_SIDE
+    bodies = [t0.boxes_union_mesh([((0.0, 0.0, 0.0), (size_m, size_m, wall_m))])]
+    for i in range(_PINS_PER_SIDE):
+        for j in range(_PINS_PER_SIDE):
+            pin = trimesh.creation.cylinder(pitch_m / 4.0, wall_m, sections=_PIN_FACETS)
+            pin.apply_translation([(i + 0.5) * pitch_m, (j + 0.5) * pitch_m, 1.5 * wall_m])
+            bodies.append(pin)
+    offsets = np.cumsum([0, *(len(body.vertices) for body in bodies[:-1])])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([body.vertices for body in bodies]),
+        np.concatenate([body.faces + o for body, o in zip(bodies, offsets, strict=True)]),
+        merge_vertices=False,
+    )
 
 
 def run_case(spec: CaseSpec) -> dict[str, Any]:
     """Build the grid of one case on its path, transform it and return the measurements."""
-    from mrfoundry.analysis.edt_field import distance_field_m
+    from mrfoundry.analysis.edt_field import distance_field_m, exact_field_surface
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.mesh import Alignment, generate_voxel_grid, layout_voxel_grid, voxelize
     from mrfoundry.mesh.surface_distance import surface_distance
@@ -390,8 +423,12 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
                 "warnings": [w.code.value for w in generated.warnings],
             }
         t_grid = time.perf_counter()
+        surface = None
         if spec.distance == "surface":
-            exact = surface_distance(grid, mesh, parallel=spec.threads)
+            surface = exact_field_surface(grid, mesh, parallel=spec.threads)
+        t_surface = time.perf_counter()
+        if surface is not None:
+            exact = surface_distance(grid, mesh, parallel=spec.threads, surface=surface)
             field = exact.distance_m.astype(np.float64)  # as the analysis keeps it
         else:
             field = distance_field_m(grid, parallel=spec.threads).values_m
@@ -409,6 +446,8 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
         "inside_voxels": int(np.count_nonzero(grid.mask)),
         "max_distance_m": float(field.max()),
         "grid_s": t_grid - t_start,
+        "distance_reference": "outside_voxel_center" if surface is None else "surface",
+        "surface_s": t_surface - t_grid,  # part of edt_s: the surface of the union of the bodies
         "edt_s": t_done - t_grid,  # either distance field; the name of earlier results files
         "tracemalloc_peak_bytes": int(traced_peak),
         "baseline_native_peak_bytes": baseline_peak,

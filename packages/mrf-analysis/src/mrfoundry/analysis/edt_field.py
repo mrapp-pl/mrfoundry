@@ -41,7 +41,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import edt
 import numpy as np
@@ -60,6 +60,10 @@ from mrfoundry.mesh.resolution import (
 from mrfoundry.mesh.shell_gaps import shells_face_across_gap
 from mrfoundry.mesh.surface_distance import require_mesh_in_grid, surface_distance
 
+if TYPE_CHECKING:
+    from mrfoundry.geometry.material_surface import MaterialSurface
+    from mrfoundry.geometry.surface_mesh import SurfaceMesh
+
 __all__ = [
     "EDT_MAX_SQUARED_EXTENT_M2",
     "EDT_MIN_SQUARED_SPACING_M2",
@@ -69,6 +73,7 @@ __all__ = [
     "DistanceField",
     "DistanceReference",
     "distance_field_m",
+    "exact_field_surface",
 ]
 
 EDT_ROUNDING_EPS_OFFSET = 1.0
@@ -190,6 +195,31 @@ class DistanceField:
         return eps * (EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * voxels)
 
 
+def exact_field_surface(
+    grid: VoxelGrid, surface_mesh: SurfaceMesh, *, parallel: int = 1
+) -> MaterialSurface | None:
+    """The surface the exact field of a grid is measured to, or ``None`` when separate bodies of
+    its mesh face each other across less than a voxel diagonal, so that the field of a bare grid
+    is used instead (module docstring).
+
+    Args:
+        grid: The voxel grid generated from ``surface_mesh``.
+        surface_mesh: The watertight surface mesh.
+        parallel: Number of threads, at least 1. It does not change the result.
+    """
+    structure = find_shells(surface_mesh)
+    surface = material_surface(surface_mesh, structure)
+    near = shells_face_across_gap(
+        surface_mesh,
+        structure,
+        surface,
+        width_m=math.hypot(*grid.spacing_m),
+        sample_step_m=min(grid.spacing_m),
+        threads=parallel,
+    )
+    return None if near else surface
+
+
 def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1) -> DistanceField:
     """Compute the distance field of a grid.
 
@@ -229,16 +259,8 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
     check_edt_float32_range(grid)
     if surface_mesh is not None:
         require_mesh_in_grid(surface_mesh, grid)
-        structure = find_shells(surface_mesh)
-        surface = material_surface(surface_mesh, structure)
-        if not shells_face_across_gap(
-            surface_mesh,
-            structure,
-            surface,
-            width_m=math.hypot(*grid.spacing_m),
-            sample_step_m=min(grid.spacing_m),
-            threads=threads,
-        ):
+        surface = exact_field_surface(grid, surface_mesh, parallel=threads)
+        if surface is not None:
             exact = surface_distance(grid, surface_mesh, parallel=threads, surface=surface)
             values = exact.distance_m.astype(np.float64)
             values.flags.writeable = False
