@@ -268,6 +268,7 @@ LEXICON: Final = Lexicon(
         r"niezweryfikowan\w+|niepotwierdzon\w+|bez (?:zweryfikowanego |potwierdzonego )?źródła|"
         r"brak (?:zweryfikowanego |potwierdzonego )?źródła|zbyt (?:duż\w+|mał\w+|wysok\w+|nisk\w+)"
     ),
+    calculated=r"oblicz\w+|wylicz\w+|policz\w+|wynik\w*",
     no_warning=(
         r"(?:brak|bez|żadn\w+|zero|nie ma(?: żadn\w+)?|nie zawiera\w*(?: żadn\w+)?|"
         r"nie daje(?: żadn\w+)?) (?:\w+ )?ostrzeże\w+|nie przekracza\w*|nie (?:jest|są|leży) poza|"

@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Literal
 
-from mrfoundry.assistant.call_log import CallLog, LoggedData, NumberSpec
+from mrfoundry.assistant.call_log import CallLog, LoggedData, NumberOrigin, NumberSpec
 from mrfoundry.assistant.number_validator import check_answer
 
 Language = Literal["en", "pl"]
@@ -132,12 +132,14 @@ class Case:
     """What was changed; empty for a right answer."""
 
 
-def _specs(node: Any, units: Mapping[str, str], path: str = "", key: str = "") -> list[NumberSpec]:
+def _specs(
+    node: Any, units: Mapping[str, str], origin: NumberOrigin, path: str = "", key: str = ""
+) -> list[NumberSpec]:
     if isinstance(node, Mapping):
-        return [s for k, v in node.items() for s in _specs(v, units, f"{path}/{k}", k)]
+        return [s for k, v in node.items() for s in _specs(v, units, origin, f"{path}/{k}", k)]
     if isinstance(node, list):
-        return [s for i, v in enumerate(node) for s in _specs(v, units, f"{path}/{i}", key)]
-    return [NumberSpec(path=path, unit=units.get(key, "1"))]
+        return [s for i, v in enumerate(node) for s in _specs(v, units, origin, f"{path}/{i}", key)]
+    return [NumberSpec(path=path, unit=units.get(key, "1"), origin=origin)]
 
 
 def _append(log: CallLog, name: str, inputs: Mapping[str, Any], output: Mapping[str, Any]) -> None:
@@ -146,8 +148,8 @@ def _append(log: CallLog, name: str, inputs: Mapping[str, Any], output: Mapping[
     log.append(
         tool_name=name,
         tool_version="1",
-        inputs=LoggedData(number_specs=tuple(_specs(inputs, units)), data=inputs),
-        output=LoggedData(number_specs=tuple(_specs(output, units)), data=output),
+        inputs=LoggedData(number_specs=tuple(_specs(inputs, units, "argument")), data=inputs),
+        output=LoggedData(number_specs=tuple(_specs(output, units, "computed")), data=output),
         started_at=datetime(2026, 1, 1, tzinfo=UTC),
         duration_s=0.0,
     )

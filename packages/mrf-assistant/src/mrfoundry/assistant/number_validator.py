@@ -33,6 +33,8 @@ A number is accepted when one entry of the log passes all of these:
 An input of a call is no source, because the language model chose it. The same holds for its
 copy in the output. A number the user gave is accepted when it is repeated exactly, in the same or
 a converted unit, and is not called another quantity; it is marked :attr:`Verdict.GIVEN_BY_USER`.
+A number that the engineer entered in the application follows the five rules and is marked
+:attr:`Verdict.ENTERED`; it is rejected when the text before it calls it calculated.
 
 An answer that uses a result with a warning must tell the reader about a warning.
 
@@ -95,6 +97,8 @@ class Verdict(StrEnum):
 
     SOURCED = "sourced"
     """It is a result in the call log."""
+    ENTERED = "entered"
+    """The engineer entered it in the application; the call log repeats it."""
     GIVEN_BY_USER = "given_by_user"
     NOT_A_RESULT = "not_a_result"
     """A list number, a date, a name or the number of a part that exists."""
@@ -120,6 +124,8 @@ class Reason(StrEnum):
     WRONG_PART = "wrong_part"
     UNNAMED = "unnamed"
     """A number without a unit whose sentence does not say what it is."""
+    NOT_CALCULATED = "not_calculated"
+    """The engineer entered the number, but the text calls it calculated."""
     UNKNOWN_PART = "unknown_part"
     WARNING_NOT_NAMED = "warning_not_named"
 
@@ -137,6 +143,7 @@ _REASON_TEXTS: Final = {
     Reason.WRONG_QUANTITY: "the logged value is another quantity than the text says",
     Reason.WRONG_PART: "the logged value belongs to another part than the text says",
     Reason.UNNAMED: "the text does not say what this number without a unit is",
+    Reason.NOT_CALCULATED: "the engineer entered this value; no tool calculated it",
     Reason.UNKNOWN_PART: "no part with this number is in the call log or in the question",
     Reason.WARNING_NOT_NAMED: "a result has a warning that the answer does not mention",
 }
@@ -255,6 +262,7 @@ _BELOW_RE: Final = _comparison_re("below")
 _ABOVE_RE: Final = _comparison_re("above")
 _WARNING_RE: Final = any_of("warning")
 _NO_WARNING_RE: Final = any_of("no_warning")
+_CALCULATED_RE: Final = any_of("calculated")
 _NUMBER_OF_RE: Final = re.compile(
     r"(?:number of|liczb\w+)(?: \w+)?(?: \w+)? ?(?:is|are|to|wynosi|:|=)? ?$", re.IGNORECASE
 )
@@ -321,8 +329,10 @@ class _Checker:
             if self._is_candidate(number, source)
         ]
         if good := [fit for fit in fits if fit.problem is None]:
+            good = [fit for fit in good if not fit.source.is_entered] or good
             confirmed = [fit for fit in good if fit.is_named] or good
-            return Verdict.SOURCED, confirmed[0], tuple(fit.source for fit in confirmed)
+            verdict = Verdict.ENTERED if good[0].source.is_entered else Verdict.SOURCED
+            return verdict, confirmed[0], tuple(fit.source for fit in confirmed)
         if self._is_given_by_user(number, named):
             return Verdict.GIVEN_BY_USER, None, ()
         if fits:
@@ -364,6 +374,8 @@ class _Checker:
                 is_named = is_named or self._names_key(number, source)
             if not is_named:
                 return _Fit(source, Reason.UNNAMED)
+        if source.is_entered and self._is_called_calculated(number):
+            return _Fit(source, Reason.NOT_CALCULATED)
         return _Fit(source, None, is_named)
 
     def _asked_kinds(self, number: TextNumber) -> frozenset[str]:
@@ -404,6 +416,14 @@ class _Checker:
             if word in words and len(values) > 1 and source.value != choose(values):
                 return False
         return True
+
+    def _is_called_calculated(self, number: TextNumber) -> bool:
+        """Whether such a word stands before the number, after the last other value."""
+        start, _ = self._context.sentence(number.start)
+        for other in self._context.numbers:
+            if other.kind is NumberKind.VALUE and start < other.end <= number.start:
+                start = other.end
+        return _CALCULATED_RE.search(self._text, start, number.start) is not None
 
     def _speaks_of_limit(self, number: TextNumber) -> bool:
         """Whether the sentence names a limit, and no numbered part between it and the number."""
@@ -510,7 +530,9 @@ class _Checker:
         assert number.value is not None
         for source in self._sources:
             for power in _PREFIX_POWERS:
-                if source.exponents and _has_value(number, Fraction(source.value) * 10**power):
+                if source.exponents and _has_value(
+                    number, Fraction(source.value) * Fraction(10) ** power
+                ):
                     return Reason.MISSING_UNIT if number.unit is None else Reason.WRONG_UNIT
         return Reason.NO_SOURCE
 

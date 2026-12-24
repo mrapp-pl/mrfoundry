@@ -1,9 +1,10 @@
 """The numbers of a call log that an answer may quote, with what their names say.
 
 Built from :class:`mrfoundry.assistant.call_log.CallLog`; it adds no second format. A number is
-a source when it stands in the output of a call that succeeded and is no copy of an input of
-that call: the inputs are chosen by the language model. The bounds of a validity range and the
-length of a list in the output are sources too.
+a source when it stands in the output of a call that succeeded, its origin in the log is not
+``argument``, and it is no copy of an input of that call: the inputs are chosen by the language
+model. The copies are found here a second time, because the log cannot check an origin. The
+bounds of a validity range and the length of a list in the output are sources too.
 """
 
 import math
@@ -48,6 +49,8 @@ class LogSource:
     has_warning: bool = False
     is_count: bool = False
     is_bound: bool = False
+    is_entered: bool = False
+    """The engineer entered it in the application. It is no calculated result."""
     is_input: bool = False
     """An argument of the call or a copy of one. It is no evidence for an answer."""
 
@@ -172,6 +175,7 @@ def _source(record: ToolCallRecord, data: Mapping[str, Any], number: LoggedNumbe
         labels=labels,
         has_warning=bool(record.warnings),
         is_bound="limit" in qualifiers,
+        is_entered=number.origin == "entered",
     )
 
 
@@ -228,12 +232,20 @@ def _record_sources(record: ToolCallRecord) -> Iterator[LogSource]:
         limits += [
             bound for limit in ranges for bound in (limit.min, limit.max) if math.isfinite(bound)
         ]
-        is_copy = (source.name, source.value, source.unit) in copies
+        is_copy = number.origin == "argument" or (
+            number.origin == "computed" and (source.name, source.value, source.unit) in copies
+        )
         yield replace(source, limits=tuple(limits), is_input=is_copy)
         if number.valid_range is not None:
             for mark, bound in (("min", number.valid_range.min), ("max", number.valid_range.max)):
                 if math.isfinite(bound):
-                    yield replace(source, path=f"{source.path}#{mark}", value=bound, is_bound=True)
+                    yield replace(
+                        source,
+                        path=f"{source.path}#{mark}",
+                        value=bound,
+                        is_bound=True,
+                        is_entered=False,
+                    )
     for index, warning in enumerate(record.warnings):
         if warning.valid_range is None:
             continue

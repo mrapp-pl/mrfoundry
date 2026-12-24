@@ -194,6 +194,7 @@ LEXICON: Final = Lexicon(
         r"low|large|small|fast)|unverified|not verified|low confidence|without (?:a )?"
         r"(?:verified )?source|no (?:verified )?source|not valid"
     ),
+    calculated=r"calculat\w+|comput(?:e|es|ed|ation)|results? (?:is|are|in|of)",
     no_warning=(
         r"(?:no|without(?: any)?|zero|not any|free of|does not (?:carry|have|give)(?: any| a)?|"
         r"never) (?:\w+ )?warnings?|no reason (?:for|to) \w+|not (?:outside|beyond|exceed\w*)|"

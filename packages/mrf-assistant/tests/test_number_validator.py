@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning, NumberSpec, ToolError
+from mrfoundry.assistant.call_log import (
+    CallLog,
+    LoggedData,
+    LoggedWarning,
+    NumberOrigin,
+    NumberSpec,
+    ToolError,
+)
 from mrfoundry.assistant.number_validator import AnswerCheck, Reason, Verdict, check_answer
 from mrfoundry.assistant.text_numbers import AnswerLanguage
 from mrfoundry.core.validity import ValidityRange
@@ -34,31 +41,52 @@ def unit_of(key: str) -> str:
 
 
 def _specs(
-    node: Any, path: str, key: str, ranges: Mapping[str, tuple[float, float]]
+    node: Any,
+    path: str,
+    key: str,
+    ranges: Mapping[str, tuple[float, float]],
+    origins: Mapping[str, NumberOrigin],
 ) -> list[NumberSpec]:
     if isinstance(node, Mapping):
-        return [s for k, item in node.items() for s in _specs(item, f"{path}/{k}", k, ranges)]
+        return [
+            s for k, item in node.items() for s in _specs(item, f"{path}/{k}", k, ranges, origins)
+        ]
     if isinstance(node, list | tuple):
-        return [s for i, item in enumerate(node) for s in _specs(item, f"{path}/{i}", key, ranges)]
+        return [
+            s
+            for i, item in enumerate(node)
+            for s in _specs(item, f"{path}/{i}", key, ranges, origins)
+        ]
     if isinstance(node, bool) or not isinstance(node, int | float):
         return []
     unit = unit_of(key)
     limits = ranges.get(key)
     valid = None if limits is None else ValidityRange(min=limits[0], max=limits[1], unit=unit)
-    return [NumberSpec(path=path, unit=unit, valid_range=valid)]
+    return [
+        NumberSpec(path=path, unit=unit, origin=origins.get(key, "computed"), valid_range=valid)
+    ]
 
 
 def logged(
-    data: Mapping[str, Any], ranges: Mapping[str, tuple[float, float]] | None = None
+    data: Mapping[str, Any],
+    ranges: Mapping[str, tuple[float, float]] | None = None,
+    origins: Mapping[str, NumberOrigin] | None = None,
 ) -> LoggedData:
     """Return ``data`` with the units its keys name."""
-    return LoggedData(number_specs=tuple(_specs(data, "", "", ranges or {})), data=data)
+    return LoggedData(
+        number_specs=tuple(_specs(data, "", "", ranges or {}, origins or {})), data=data
+    )
+
+
+def logged_inputs(data: Mapping[str, Any]) -> LoggedData:
+    return logged(data, origins=dict.fromkeys(data, "argument"))
 
 
 def make_log(
     *calls: tuple[str, Mapping[str, Any], Mapping[str, Any]],
     ranges: Mapping[str, tuple[float, float]] | None = None,
     warnings: Sequence[LoggedWarning] = (),
+    origins: Mapping[str, NumberOrigin] | None = None,
 ) -> CallLog:
     """Return a log of ``(tool name, inputs, output)`` calls; the warnings go to the last."""
     log = CallLog()
@@ -66,8 +94,8 @@ def make_log(
         log.append(
             tool_name=name,
             tool_version="1",
-            inputs=logged(inputs),
-            output=logged(output, ranges),
+            inputs=logged_inputs(inputs),
+            output=logged(output, ranges, origins),
             started_at=datetime(2026, 1, 1, tzinfo=UTC),
             duration_s=0.0,
             warnings=warnings if index == len(calls) - 1 else (),
@@ -75,7 +103,9 @@ def make_log(
     return log
 
 
-ZONES = (
+type Call = tuple[str, Mapping[str, Any], Mapping[str, Any]]
+
+ZONES: Call = (
     "find_feeding_zones",
     {"voxel_spacing_m": 0.0021},
     {
@@ -88,12 +118,12 @@ ZONES = (
         ],
     },
 )
-RISER = (
+RISER: Call = (
     "size_cylindrical_riser",
     {"required_modulus_m": 0.0185, "height_to_diameter": 1.5},
     {"diameter_m": 0.0925, "height_m": 0.13875, "volume_m3": 0.000932, "modulus_m": 0.0185},
 )
-GATING = (
+GATING: Call = (
     "ingate_velocities",
     {},
     {
@@ -101,7 +131,7 @@ GATING = (
         "ingates": [{"velocity_m_per_s": 0.504}, {"velocity_m_per_s": 0.41}],
     },
 )
-POUR = (
+POUR: Call = (
     "calculate_pouring",
     {},
     {
@@ -269,7 +299,7 @@ def test_a_failed_call_is_no_source() -> None:
     log.append(
         tool_name="size_riser",
         tool_version="1",
-        inputs=logged({"modulus_m": 0.0154}),
+        inputs=logged_inputs({"modulus_m": 0.0154}),
         error=ToolError(type="ValueError", message="modulus 15.4 mm"),
         started_at=LOG.records[0].started_at,
         duration_s=0.0,
@@ -313,6 +343,7 @@ def test_the_limit_of_a_warning_guards_the_rounding() -> None:
         code="out_of_range",
         message="too few voxels",
         quantity="thickness_m",
+        unit="m",
         valid_range=ValidityRange(min=0.004, max=1.0, unit="m"),
     )
     log = make_log(("measure", {}, {"thickness_m": 0.003996}), warnings=[warning])
@@ -321,7 +352,7 @@ def test_the_limit_of_a_warning_guards_the_rounding() -> None:
 
 
 def test_the_limit_of_a_range_guards_the_rounding() -> None:
-    call = ("measure", {}, {"thickness_m": 0.02004})
+    call: Call = ("measure", {}, {"thickness_m": 0.02004})
     log = make_log(call, ranges={"thickness_m": (0.0, 0.02)})
     assert not check("The thickness is 20.0 mm.", log=log).is_accepted
     assert check("The thickness is 20.04 mm.", log=log).is_accepted
@@ -330,3 +361,35 @@ def test_the_limit_of_a_range_guards_the_rounding() -> None:
 @pytest.mark.parametrize("text", ["", " ", "\n\n", "|", "| |", "5", "\ufffd", "&#48;", "zone", "-"])
 def test_odd_texts_do_not_fail(text: str) -> None:
     check(text)
+
+
+ENTERED_LOG = make_log(
+    ("project_inputs", {}, {"pour_temperature_k": 1673.15, "casting_mass_kg": 12.5}),
+    origins={"pour_temperature_k": "entered"},
+)
+
+
+def test_a_number_of_the_engineer_is_marked() -> None:
+    result = check("The pouring temperature is 1400 \u00b0C and the mass 12.5 kg.", log=ENTERED_LOG)
+    assert [n.verdict for n in result.numbers] == [Verdict.ENTERED, Verdict.SOURCED]
+    assert result.is_accepted
+
+
+@pytest.mark.parametrize(
+    ("answer", "language"),
+    [
+        ("The calculated pouring temperature is 1400 \u00b0C.", "en"),
+        ("Obliczona temperatura zalewania to 1400 \u00b0C.", "pl"),
+    ],
+)
+def test_a_number_of_the_engineer_is_no_result(answer: str, language: AnswerLanguage) -> None:
+    (number,) = check(answer, language, ENTERED_LOG).numbers
+    assert number.reason is Reason.NOT_CALCULATED
+
+
+def test_a_repeated_argument_is_no_source_under_any_name() -> None:
+    log = make_log(
+        ("size", {"modulus_m": 0.02}, {"target_m": 0.02}), origins={"target_m": "argument"}
+    )
+    (number,) = check("The modulus is 20 mm.", log=log).numbers
+    assert number.reason is Reason.MODEL_INPUT

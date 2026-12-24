@@ -87,7 +87,7 @@ def test_one_value(
 )
 def test_the_numbers_of_a_range_share_the_unit(text: str) -> None:
     first, second = read(text)
-    assert (first.value, second.value) == (4, 8)
+    assert [first.value, second.value] == [4, 8]
     assert first.unit == second.unit
     assert first.unit is not None
 

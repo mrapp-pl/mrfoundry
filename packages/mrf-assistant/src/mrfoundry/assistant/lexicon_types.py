@@ -210,5 +210,7 @@ class Lexicon:
     """Words per key of :data:`QUALIFIER_LOG_NAMES`."""
     warning: str
     """Words that tell the reader about a warning."""
+    calculated: str
+    """Words that call a number the result of a calculation."""
     no_warning: str
     """Phrases that say that there is no warning."""
