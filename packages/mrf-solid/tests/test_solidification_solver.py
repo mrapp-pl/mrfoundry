@@ -1002,7 +1002,8 @@ def test_the_box_may_end_at_a_symmetry_plane(side: Side) -> None:
             domain,
             cube_materials(),
             initial=FILL,
-            settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+            # The same step for all, because the limit of the half box is not that of the whole.
+            settings=RunSettings(end_time_s=300.0, time_step_s=0.01, stop_when_solid=True),
             outer=outer,
         )
 
@@ -1011,7 +1012,7 @@ def test_the_box_may_end_at_a_symmetry_plane(side: Side) -> None:
     half = run(grid(whole.material_ids[cut]), outer)
     result = run(whole, OuterConditions())
     np.testing.assert_allclose(
-        half.solidification_time_s, result.solidification_time_s[cut], rtol=1e-6
+        half.solidification_time_s, result.solidification_time_s[cut], rtol=1e-9
     )
     assert half.outputs[-1].outer_heat_j == 0.0
     assert quantities(half) == quantities(result)
