@@ -425,10 +425,10 @@ def _aligned_spacing(
 
     A plane combined with the bounding-box alignment needs a cell count that puts it on the
     grid, and :func:`layout_voxel_grid` looks for one from the ``n`` cells of the spacing up
-    to ``2 n + 1``. Where there is none, the next count ``m`` that does is first reached from
-    ``ceil((m - 1) / 2)`` cells, and the spacing becomes the extent over that number. A finer
-    spacing for one plane can put another one out of reach (through voxel centers only odd
-    multiples of a count do), so the planes are searched until none changes the spacing.
+    to ``2 n + 1``. Where there is none, the spacing becomes the extent over the smallest
+    larger ``n`` that has one (:func:`_fewest_cells_that_fit`). A finer spacing for one plane
+    can put another one out of reach (through voxel centers only odd multiples of a count
+    do), so the planes are searched until none changes the spacing.
 
     Returns:
         The spacing, or ``None`` when the grid would have more than ``max_cells`` cells, at
@@ -454,20 +454,48 @@ def _aligned_spacing(
             if _counts_that_fit(plane, distance, extent, np.arange(first, last + 1), band).any():
                 continue
             settled = False
-            start = last + 1
-            while True:  # one block of counts after the other
+            fewest = math.inf
+            start = first
+            while start <= _MAX_REFINEMENT_FACTOR * fewest + 1:  # one block after the other
                 counts = np.arange(start, start + _COUNT_BLOCK)
-                firsts = np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR)
-                bands = np.minimum(band_m / (extent / firsts), MAX_COORDINATE_BAND_VOXELS)
-                hits = np.flatnonzero(_counts_that_fit(plane, distance, extent, counts, bands))
-                index = int(hits[0]) if hits.size else _COUNT_BLOCK - 1
-                spacing_m = extent / float(firsts[index])
-                if _fewest_cells(extents, spacing_m) > max_cells:
-                    return None
-                if hits.size:
-                    break
+                fewest = min(
+                    fewest, _fewest_cells_that_fit(plane, distance, extent, counts, band_m, first)
+                )
                 start += _COUNT_BLOCK
+                # No later count is reached from fewer cells than this.
+                reached = min(fewest, math.ceil((start - 1) / _MAX_REFINEMENT_FACTOR))
+                if _fewest_cells(extents, extent / reached) > max_cells:
+                    return None
+            spacing_m = extent / fewest
     return spacing_m
+
+
+def _fewest_cells_that_fit(
+    plane: ReferencePlane,
+    distance_m: float,
+    extent_m: float,
+    counts: NDArray[np.int64],
+    band_m: float,
+    at_least: int,
+) -> float:
+    """The smallest cell number of a spacing, ``at_least`` or more, from which the layout reaches
+    one of these counts with the plane on the grid; infinite if there is none.
+
+    A count ``m`` is reached from ``ceil((m - 1) / 2)`` to ``m`` cells. The coordinate band is a
+    length, so in voxels it grows with the cells: a plane rounded to a micrometer can miss the
+    grid of ``m`` cells for the coarsest of these spacings and meet it for a finer one.
+    """
+    reached = np.maximum(np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR), at_least)
+    value = distance_m / (extent_m / counts) - _plane_offset(plane)
+    in_band = np.ceil(np.abs(value - np.round(value)) * (extent_m / band_m))
+    fewest = math.inf
+    # One cell more covers the rounding of in_band.
+    for cells in (reached, np.maximum(reached, in_band), np.maximum(reached, in_band + 1)):
+        bands = np.minimum(band_m / (extent_m / cells), MAX_COORDINATE_BAND_VOXELS)
+        fits = _counts_that_fit(plane, distance_m, extent_m, counts, bands) & (cells <= counts)
+        if fits.any():
+            fewest = min(fewest, float(cells[fits].min()))
+    return fewest
 
 
 def _counts_that_fit(
