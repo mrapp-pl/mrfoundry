@@ -685,12 +685,17 @@ zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 necks: 1
-neck: zones 1-2, radius 3 mm
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid)
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
 warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
+
+Each neck line says how much smaller and how much larger than the printed radius the true one can be
+because of the voxel grid. These are limits for any shape of neck, not estimates. When the first
+number equals the radius, the grid does not show that the neck exists. When the distances were not
+measured to the surface, the line says `uncertainty not known` instead.
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
 and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2
@@ -705,7 +710,12 @@ counterpart on the other grid and, for every match, the offset (the distance fro
 h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
 glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
-grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
+grid`. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
+radius of a neck at h and at h/2, the change and its limit. The limit is the largest change with
+which the two uncertainties allow the same true radius, so a change within it does not show that the
+radius is accurate. An `unmatched neck:` line names a neck that only one grid has; it counts as not
+converged. A neck without a known uncertainty is listed with `no limit known, not checked`; it does
+not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
 memory, and says the figures come from one computer only. The time part has the meaning of the
 window's text: "the whole check took about L to H s on the measurement computer for 1 million
@@ -726,11 +736,12 @@ convergence: spacing h = 4 mm, h/2 = 2 mm
 hot spots: 2 at h, 2 at h/2, 2 matched
 match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
+neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm (limit 3.859 mm)
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
-result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the radius of every neck changes by no more than its limit, which does not show that it is accurate (see the uncertainty of each radius)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
-neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
 ```
 

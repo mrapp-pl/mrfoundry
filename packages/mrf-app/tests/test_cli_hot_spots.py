@@ -1,6 +1,7 @@
 """``mrf hot-spots`` on small T0 projects (two cubes joined by a bar, a single cube)."""
 
 import argparse
+import dataclasses
 import io
 import os
 import re
@@ -11,11 +12,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spot_convergence import compare_hot_spots
+from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.app import cli
 from mrfoundry.app.cli_hot_spots import (
     _print_convergence,
     _print_convergence_cost,
     _spacing,
+    _uncertainty,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
@@ -24,8 +29,9 @@ from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh import CellLimitError
+from mrfoundry.mesh import CellLimitError, generate_voxel_grid
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -94,6 +100,12 @@ def _project(
     return project
 
 
+# Half a voxel diagonal is 3.464 mm at 4 mm, more than the radius of 3 mm.
+NECK_UNCERTAINTY = (
+    "(the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid)"
+)
+
+
 @pytest.fixture(scope="module")
 def dumbbell(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _project(tmp_path_factory.mktemp("hs"), DUMBBELL, "dumbbell")
@@ -117,7 +129,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, "
         "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
         "necks: 1",
-        "neck: zones 1-2, radius 3 mm",
+        f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
         "k = r / M is a number for comparison only, not a classification",
         "warnings: 1",
     ]
@@ -403,10 +415,13 @@ def test_convergence_prints_h_and_half_h(
         "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, "
         "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
+        "neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm "
+        "(limit 3.859 mm)",
         "largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm",
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
-        "geometry does not fix one position)",
+        "geometry does not fix one position); the radius of every neck changes by no more than "
+        "its limit, which does not show that it is accurate (see the uncertainty of each radius)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
@@ -518,7 +533,8 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     assert out[start:] == [
         "feeding routes: riser zones 1",
         "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm",
-        "neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm",
+        f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}, far peak zone 2 r = 18 mm, "
+        "deficit 15 mm",
         "unfed zones: none",
     ]
     assert not any(line.startswith("convergence") for line in out)
@@ -647,6 +663,10 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         unmatched_coarse=(spot("coarse"),),
         unmatched_fine=(spot("fine"),),
         max_shift_m=None,
+        neck_matches=(),
+        unmatched_necks=(),
+        hot_spots_agree=False,
+        necks_agree=True,
         agrees=False,
     )
     result = SimpleNamespace(
@@ -660,3 +680,40 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         "unmatched: zone 1 at h: position (12021, 0, 0) mm, r = 20 mm",
         "unmatched: zone 1 at h/2: position (12021.3, 0, 0) mm, r = 20 mm",
     ]
+
+
+def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
+    study = SimpleNamespace(coarse=coarse, fine=fine)
+    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study)
+    out = io.StringIO()
+    _print_convergence(result, out)  # type: ignore[arg-type]
+    return [line for line in out.getvalue().splitlines() if "neck" in line]
+
+
+def test_a_neck_on_one_grid_only_is_printed_as_not_converged() -> None:
+    mesh = boxes_union_mesh(DUMBBELL)
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    coarse, fine = (
+        find_hot_spots(distance_field_m(generate_voxel_grid(surface, h))) for h in (0.004, 0.002)
+    )
+    assert _printed_convergence(dataclasses.replace(coarse, connections=()), fine) == [
+        "unmatched neck: zones 1-2 at h/2: radius 4 mm",
+        "result: not converged: the necks depend on the grid",
+    ]
+
+
+def test_necks_without_a_known_uncertainty_are_said_to_be_unchecked() -> None:
+    mesh = boxes_union_mesh(DUMBBELL)
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    # Bare grids: their distances are measured to voxel centers.
+    coarse, fine = (
+        find_hot_spots(distance_field_m(generate_voxel_grid(surface, h).grid))
+        for h in (0.004, 0.002)
+    )
+    neck_line, verdict = _printed_convergence(coarse, fine)
+    assert neck_line.endswith("(no limit known, not checked)")
+    assert verdict.startswith("result: converged: ")
+    assert verdict.endswith("; not checked: the radius of 1 of 1 necks (no limit is known)")
+    assert _uncertainty(coarse.connections[0]) == (
+        "(uncertainty not known: the distances were not measured to the surface)"
+    )
