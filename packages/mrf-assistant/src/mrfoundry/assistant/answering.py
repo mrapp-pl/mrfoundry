@@ -89,6 +89,7 @@ _INGATE_RE: Final = re.compile(
 """The path of an ingate or of a value of one ingate."""
 
 _INSCRIBED_RADIUS_RE: Final = re.compile(r"/(?:hot_spots|zones)/\d+/inscribed_radius_m\Z")
+_NECK_RADIUS_RE: Final = re.compile(r"/necks/\d+/neck_radius_m\Z")
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
@@ -117,7 +118,7 @@ class AnswerPartKind(StrEnum):
     stored analysis comes from the project, or a tool that gave no result."""
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
-    an inscribed radius in it can be from the true one."""
+    an inscribed radius or the radius of a neck in it can be from the true one."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -264,6 +265,7 @@ def answer_question(
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
+                *_neck_errors(accepted),
             ],
             {definition["name"] for definition in registry.definitions()},
         ),
@@ -484,22 +486,37 @@ def _radius_errors(
         if record.call_id not in call_ids or record.output is None:
             continue
         path = "/max_radius_shortfall_m"
-        # A log of an earlier version of the tools does not have it.
-        if record.output.data.get(path[1:]) is None:
+        data = record.output.data
+        name = f"Inscribed radius of analysis {data['analysis_number']}"
+        if data.get(path[1:]) is not None:
             text = (
-                f"Inscribed radius of analysis {record.output.data['analysis_number']}: measured "
-                "from a voxel center to the voxels outside the casting. It can be too large or too "
-                "small, and no bound for that is known."
-            )
-            parts.append(AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path))
-        else:
-            text = (
-                "Inscribed radius: measured from a voxel center, so the true one can be larger, "
-                "but apart from rounding not smaller; {}"
+                f"{name}: measured from a voxel center, so the true one can be larger, but apart "
+                "from rounding not smaller; {}"
             )
             parts.append(_remark(text, record.call_id, path, log, wording, user_texts))
+            continue
+        # A log of an earlier version of the tools does not say what the distance was measured to.
+        how = " to the voxels outside the casting" if path[1:] in data else ""
+        text = (
+            f"{name}: measured from a voxel center{how}. It can be too large or too small, and no "
+            "bound for that is known."
+        )
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path))
     # A call that was repeated gives the same text again.
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
+    """Say once that the radius of a neck in an answer has an error that no tool gives."""
+    text = (
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
+        "bound for that is given."
+    )
+    return [
+        AnswerPart(AnswerPartKind.REMARK, text, segment.call_id, segment.path)
+        for segment in resolved.segments
+        if segment.path is not None and _NECK_RADIUS_RE.match(segment.path)
+    ][:1]
 
 
 def _remark(

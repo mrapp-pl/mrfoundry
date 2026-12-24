@@ -955,9 +955,9 @@ def test_radii_carry_half_a_voxel_diagonal_as_their_error(
     (remark,) = _remarks(_answer_about_radii(dumbbell, "\n".join(lines)))  # once for both
     assert (remark.call_id, remark.path) == (call, "/max_radius_shortfall_m")
     assert remark.text.startswith(
-        "Inscribed radius: measured from a voxel center, so the true one can be larger, but "
-        "apart from rounding not smaller; inscribed radius of a hot spot too small by at "
-        "most: 4.33 mm"
+        "Inscribed radius of analysis 1: measured from a voxel center, so the true one can be "
+        "larger, but apart from rounding not smaller; inscribed radius of a hot spot too small "
+        "by at most: 4.33 mm"
     )
 
 
@@ -1019,7 +1019,7 @@ def test_every_remark_about_radii_names_its_analysis(
     assert "no bound" in without_bound
     assert "analysis 1" in without_bound
     assert "4.00 mm" in with_bound
-    assert "analysis number: 2" in with_bound
+    assert with_bound.startswith("Inscribed radius of analysis 2: ")
     first, second = _radius_remarks(_log_with_radii(dumbbell, monkeypatch, None, None))
     assert "analysis 1" in first
     assert "analysis 2" in second
@@ -1041,6 +1041,7 @@ def test_a_log_of_an_earlier_tool_version_has_no_bound_for_the_radius(
     del data["records"][0]["output"]["data"]["max_radius_shortfall_m"]
     (remark,) = _radius_remarks(CallLog.from_json(json.dumps(data)))
     assert "no bound" in remark
+    assert "outside the casting" not in remark
 
 
 def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
@@ -1048,3 +1049,13 @@ def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
     values = np.ones((2, 2, 2))
     field = DistanceField(grid, values, np.dtype(np.float32), DistanceReference.SURFACE)
     assert read_tools._max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
+
+
+def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> None:
+    neck = "[[call-2:/necks/0/neck_radius_m]]"
+    (remark,) = _remarks(_answer_about_radii(dumbbell, f"The result: {neck}.\nAgain: {neck}."))
+    assert remark.text.startswith("Radius of a neck: ")
+    assert "too small or too large, and no bound for that is given" in remark.text
+    both = f"The results: {neck}, [[call-2:/zones/0/inscribed_radius_m]]."
+    starts = [part.text.split(":")[0] for part in _remarks(_answer_about_radii(dumbbell, both))]
+    assert starts == ["Inscribed radius of analysis 1", "Radius of a neck"]
