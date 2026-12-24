@@ -3,7 +3,9 @@
 The model sees only the names in ``PROGRAM_QUANTITIES``: any other one can be a text from a
 file, so it is left out. A new warning whose quantity is missing there loses its name without an
 error. This test finds the quantities in the source of all packages below the assistant: the
-constants ``*_QUANTITY``, the mappings ``*_QUANTITIES`` and the names written into a call.
+constants ``*_QUANTITY``, the mappings ``*_QUANTITIES`` and the names written into a call. A call
+that gives its quantity in another way fails too. Only a name that is passed on through a helper
+without the keyword ``quantity`` stays unseen.
 """
 
 import ast
@@ -59,14 +61,13 @@ def _sources() -> dict[str, Path]:
 
 
 def _constant_names(tree: ast.Module) -> Iterator[str]:
-    """Return the public constants of a module that hold quantities."""
+    """Return the constants of a module that hold quantities."""
     for node in tree.body:
         targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
         for target in targets:
             if (
                 isinstance(target, ast.Name)
                 and target.id.endswith(("_QUANTITY", "_QUANTITIES"))
-                and not target.id.startswith("_")
                 and target.id not in _NO_WARNING_NAMES
             ):
                 yield target.id
@@ -84,6 +85,23 @@ def _written_names(tree: ast.Module) -> Iterator[str]:
             yield node.value.value
 
 
+def _hidden_names(tree: ast.Module) -> Iterator[str]:
+    """Return the quantities of calls that the search cannot read.
+
+    A variable or a field in lower case is fine: it passes on a name from somewhere else.
+    """
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.keyword) and node.arg == "quantity"):
+            continue
+        value = node.value
+        name = {ast.Name: "id", ast.Attribute: "attr"}.get(type(value))
+        constant = "" if name is None else getattr(value, name)
+        if isinstance(value, ast.JoinedStr | ast.IfExp | ast.BinOp) or (
+            constant.isupper() and not constant.endswith("_QUANTITY")
+        ):
+            yield f"line {value.lineno}: {ast.unparse(value)}"
+
+
 def _values(names: Iterable[str]) -> Iterable[str]:
     return names.values() if isinstance(names, Mapping) else names
 
@@ -93,7 +111,9 @@ def _quantities(module_name: str, path: Path) -> set[str]:
     found = set(_written_names(tree))
     for name in _constant_names(tree):
         value = getattr(importlib.import_module(module_name), name)
-        found |= set([value] if isinstance(value, str) else _values(value))
+        names = {value} if isinstance(value, str) else set(_values(value))
+        assert all(isinstance(one, str) for one in names), f"{module_name}.{name} holds no names"
+        found |= names
     return found
 
 
@@ -114,21 +134,39 @@ def test_every_quantity_that_a_tool_can_return_is_known(missing: dict[str, set[s
 
 
 def test_every_exception_is_needed(missing: dict[str, set[str]]) -> None:
-    assert set(map(_exception, missing)) - {None} == NOT_RETURNED.keys()
+    needed = set(map(_exception, missing))
+    assert NOT_RETURNED.keys() - needed == set(), (
+        "take these out of NOT_RETURNED: the assistant knows their names now, or they have none"
+    )
+
+
+def test_every_quantity_can_be_read_from_the_source() -> None:
+    hidden = {
+        name: found
+        for name, path in _sources().items()
+        if (found := list(_hidden_names(ast.parse(path.read_text(encoding="utf-8")))))
+    }
+    assert hidden == {}, "give each quantity a constant *_QUANTITY, so that it can be found"
 
 
 def test_no_tool_uses_a_module_of_an_exception() -> None:
-    """It covers what the tools import themselves, not what those functions call."""
-    modules = {
-        name: getattr(value, "__module__", None) or getattr(value, "__name__", None)
-        for name, value in vars(read_tools).items()
-    }
-    used = {
-        name: module
-        for name, module in modules.items()
-        if isinstance(module, str) and _exception(module) is not None
-    }
-    assert used == {}
+    """It covers what the assistant imports itself, not what those functions call."""
+    used = set()
+    for path in sorted(Path(read_tools.__file__).parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                names = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+            else:
+                continue
+            used |= {(path.name, name) for name in names if _exception(name) is not None}
+    # A name can also come from the package that the module is in.
+    for name, value in vars(read_tools).items():
+        origin = getattr(value, "__module__", None)
+        if isinstance(origin, str) and _exception(origin) is not None:
+            used.add((name, origin))
+    assert used == set()
 
 
 def test_all_forms_of_a_quantity_are_found() -> None:
@@ -142,6 +180,21 @@ def test_all_forms_of_a_quantity_are_found() -> None:
         "def f():\n"
         "    return RuleWarning(quantity='e', message='m')\n"
         "g(quantity=A_QUANTITY)\n"
+        "g(quantity=given.quantity)\n"
+        "g(quantity=C_QUANTITIES[reason])\n"
+        "g(quantity=f'wall_{n}')\n"
+        "g(quantity='a' if n else 'b')\n"
+        "g(quantity=OTHER)\n"
     )
-    assert list(_constant_names(tree)) == ["A_QUANTITY", "B_QUANTITY", "C_QUANTITIES"]
+    assert list(_constant_names(tree)) == [
+        "A_QUANTITY",
+        "B_QUANTITY",
+        "C_QUANTITIES",
+        "_D_QUANTITY",
+    ]
     assert list(_written_names(tree)) == ["e"]
+    assert [text.partition(": ")[2] for text in _hidden_names(tree)] == [
+        "f'wall_{n}'",
+        "'a' if n else 'b'",
+        "OTHER",
+    ]

@@ -122,7 +122,7 @@ def _quantities(module: ModuleType) -> Iterable[str]:
     """Return the names of the quantities of a module: its constants ``*_QUANTITY`` and what its
     constants ``*_QUANTITIES`` hold, which can be a mapping to the names."""
     for name, value in vars(module).items():
-        if name.endswith("_QUANTITY"):
+        if name.endswith("_QUANTITY") and isinstance(value, str):
             yield value
         elif name.endswith("_QUANTITIES"):
             yield from value.values() if isinstance(value, Mapping) else value
