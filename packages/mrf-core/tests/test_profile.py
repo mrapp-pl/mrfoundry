@@ -373,6 +373,121 @@ def test_a_section_file_named_only_toml_is_reported_not_skipped(tmp_path: Path) 
     assert unexpected_profile_paths(profile) == (bare,)
 
 
+def link_directory(folder: Path, target: Path) -> None:
+    """Move ``folder`` to ``target`` and put a symbolic link in its place; skip if not possible."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    folder.rename(target)
+    make_link(folder, target)
+
+
+def make_link(link: Path, target: Path) -> None:
+    """Make ``link`` point to the directory ``target``; skip the test where links are refused.
+
+    Windows allows them only with a privilege or in developer mode.
+    """
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"symbolic links cannot be created: {error}")
+
+
+# Files in the sections of profile A that are not loaded, in the order they are reported.
+MISPLACED = (
+    "catalogs/extra.toml",
+    "catalogs/sleeves/EXTRA.TOML",
+    "catalogs/sleeves/sub/more.toml",
+    "process/.toml",
+    "process/EXTRA.TOML",
+    "process/sub/more.toml",
+)
+
+
+def add_misplaced(profile: Path) -> tuple[Path, ...]:
+    """Write the files of :data:`MISPLACED` to ``profile`` and return their paths."""
+    paths = tuple(profile / relative for relative in MISPLACED)
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# fictitious\n", encoding="utf-8")
+    return paths
+
+
+@pytest.mark.parametrize(
+    "linked",
+    [
+        ("process",),
+        ("catalogs",),
+        ("catalogs/sleeves",),
+        ("catalogs/sleeves", "catalogs"),  # a linked section in a linked catalogs/
+        ("process", "catalogs/sleeves", "catalogs"),
+    ],
+    ids="+".join,
+)
+@pytest.mark.parametrize("inside", [False, True], ids=["outside", "inside"])
+def test_misplaced_files_in_a_linked_section_are_reported_as_in_a_directory(
+    tmp_path: Path, linked: tuple[str, ...], inside: bool
+) -> None:
+    """Loading follows a linked section, so the search for misplaced files does too (#2220).
+
+    The target is outside the profile, or in its ``materials/``, which is not searched.
+    """
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    misplaced = add_misplaced(profile)
+    assert unexpected_profile_paths(profile) == misplaced  # with real directories
+    targets = profile / "materials" / "store" if inside else tmp_path / "elsewhere"
+    for number, section in enumerate(linked):
+        link_directory(profile / section, targets / str(number))
+    assert unexpected_profile_paths(profile) == misplaced
+    with pytest.raises(ProfileLoadError) as info:
+        load(profile)
+    assert info.value.path == misplaced[0]
+
+
+@pytest.mark.parametrize("section", ["process", "catalogs", "catalogs/sleeves"])
+def test_a_linked_section_with_only_good_files_loads(tmp_path: Path, section: str) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    files = profile_data_files(profile)
+    link_directory(profile / section, tmp_path / "elsewhere")
+    assert unexpected_profile_paths(profile) == ()
+    assert profile_data_files(profile) == files
+    assert load(profile).manifest.status == "released"  # the content hash still matches
+
+
+def test_a_link_cycle_in_a_linked_section_ends(tmp_path: Path) -> None:
+    """A link below a linked section is not followed, so the search ends (#2220)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    link_directory(profile / "process", tmp_path / "elsewhere")
+    make_link(tmp_path / "elsewhere" / "itself", tmp_path / "elsewhere")
+    make_link(tmp_path / "elsewhere" / "profile", profile)
+    assert unexpected_profile_paths(profile) == ()
+    extra = profile / "process" / "EXTRA.TOML"
+    extra.write_text("# fictitious\n", encoding="utf-8")
+    assert unexpected_profile_paths(profile) == (extra,)
+
+
+def test_a_section_linked_to_the_profile_itself_is_searched_once(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    make_link(profile / "protected", profile)
+    found = unexpected_profile_paths(profile)
+    # Every file below a subdirectory of the profile, once, through the link; the files directly
+    # in the profile are files of the section then.
+    assert found == tuple(
+        sorted(
+            profile / "protected" / path.relative_to(PROFILE_B)
+            for path in PROFILE_B.rglob("*.toml")
+            if path.parent != PROFILE_B
+        )
+    )
+
+
+@pytest.mark.parametrize("target", ["measurements", "no_such_directory"])
+def test_a_section_link_that_loops_or_dangles_has_no_files(tmp_path: Path, target: str) -> None:
+    """Such a link is no directory for the search and for the loading alike."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    make_link(profile / "measurements", profile / target)
+    assert unexpected_profile_paths(profile) == ()
+    assert "measurements" not in [section for section, _ in profile_data_files(profile)]
+
+
 def _load_in_thread(profile: Path) -> list[str]:
     """The error of loading ``profile`` (none: loaded), failing if the load hangs."""
     errors: list[str] = []
