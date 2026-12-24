@@ -24,11 +24,14 @@ from common.post import (
     energy_over_density_m5_per_s2,
     front_meetings,
     gate_values,
+    largest_meeting_m,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = 200
-"""Samples of the state over a run."""
+"""Samples of the whole state over a run."""
+LIGHT = 5
+"""Samples of the fill alone, for the arrival times, per sample of the state."""
 
 
 def run_case(
@@ -43,13 +46,14 @@ def run_case(
     history: dict[str, list[Any]] = {}
     clock, snapshots = 0.0, []
     for i in range(1, samples + 1):
-        begin = time.perf_counter()
-        solver.advance(case.end_time_s * i / samples)
-        clock += time.perf_counter() - begin
+        for j in range(1, LIGHT + 1):
+            begin = time.perf_counter()
+            solver.advance(case.end_time_s * (i - 1 + j / LIGHT) / samples)
+            clock += time.perf_counter() - begin
+            recorder.record(solver.fill, solver.time_s)
         fill, velocity, t = solver.fill, solver.velocity_m_per_s, solver.time_s
         if not (np.isfinite(fill).all() and np.isfinite(velocity).all()):
             raise FloatingPointError(f"{method} {case.name}: not finite at {t} s")
-        recorder.record(fill, t)
         kinetic, potential = (
             energy_over_density_m5_per_s2(case, fill, velocity) if fill.any() else (0.0, 0.0)
         )
@@ -82,7 +86,7 @@ def run_case(
         + history["outflow_m3"][-1]
     )
     reach = max(2, round(0.006 / case.dx_m))
-    meetings = front_meetings(case, recorder.arrival_s, reach, 2 * case.end_time_s / samples)
+    meetings = front_meetings(case, recorder.arrival_s, reach, case.end_time_s / samples / LIGHT)
     record = {
         "method": method,
         "case": case.name,
@@ -103,13 +107,12 @@ def run_case(
         "last_arrival_s": float(np.nanmax(recorder.arrival_s)),
         "enclosed_air_at_end": enclosed_air(case, fill)[:5],
         "meeting_cells": int(meetings.sum()),
-        "meeting_center_m": ((np.argwhere(meetings).mean(0) + 0.5) * case.dx_m).tolist()
-        if meetings.any()
-        else None,
+        "meeting_center_m": largest_meeting_m(case, meetings),
         "history": history,
     }
     fields = {
         "arrival_s": recorder.arrival_s,
+        "settled_s": recorder.settled_s,
         "fill": fill,
         "velocity_m_per_s": velocity,
         "pressure_pa": solver.pressure_pa,
@@ -140,7 +143,10 @@ def measure(case: Case, fill: Any, velocity: Any, pressure: Any) -> dict[str, fl
             "mean_error": float(u.mean() / case.info["mean_m_per_s"] - 1),
         }
     if case.name == "jet":
-        p = pressure[1:-1, 1:-1, 0] / rho
+        # Pressure on the plate from the two lowest cells: near a wall p = p_wall - c z**2.
+        first, second = pressure[1:-1, 1:-1, 0], pressure[1:-1, 1:-1, 1]
+        both = full[1:-1, 1:-1, 0] & full[1:-1, 1:-1, 1]
+        p = (first + np.where(both, (first - second) / 8, 0.0)) / rho
         middle = p.shape[0] // 2
         return {
             "force_over_exact": float(p.sum()) * dx**2 / case.info["force_over_density_m4_per_s2"],

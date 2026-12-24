@@ -37,7 +37,10 @@ def _energy_growth(record: dict[str, Any]) -> float:
 
 def _period(t: Any, x: Any) -> tuple[float, float]:
     """Mean period and the amplitude kept per period, from zero crossings and extremes."""
-    s = np.nonzero(np.sign(x[1:]) != np.sign(x[:-1]))[0]
+    s = np.nonzero((x[1:] >= 0) != (x[:-1] >= 0))[0]
+    # Only while the swing is alive: noise around zero would add crossings.
+    alive = np.array([np.abs(x[i:]).max() > 0.05 * np.abs(x[0]) for i in s], dtype=bool)
+    s = s[alive]
     cross = t[s] + (t[s + 1] - t[s]) * x[s] / (x[s] - x[s + 1])
     if cross.size < 3:
         return float("nan"), float("nan")
@@ -78,8 +81,10 @@ def evaluate(record: dict[str, Any]) -> dict[str, Any]:
         last = t > 0.8 * t[-1]
         left = _case_series(record, "left_level_m")[last]
         right = _case_series(record, "right_level_m")[last]
-        out["level_difference_m"] = float(np.abs(left - right).max())
-        out["level_error_m"] = float((left + right).mean() / 2 - info["level_m"])
+        out["swing_at_end_m"] = float(np.abs(left - right).max())
+        kept = record["history"]["outflow_m3"][-1] / record["dx_m"] / (2 * 0.012)
+        out["level_error_m"] = float((left + right).mean() / 2 - info["level_m"] + kept)
+        out["outflow_share"] = record["history"]["outflow_m3"][-1] / info["volume_m3"]
     elif name == "drain":
         level = _case_series(record, "level_m")
         middle = (t > 0.15 * t[-1]) & (t < 0.7 * t[-1])
@@ -87,7 +92,7 @@ def evaluate(record: dict[str, Any]) -> dict[str, Any]:
             record, "jet_exact_m_per_s"
         )
         out["jet_speed_ratio"] = float(ratio[middle].mean())
-        floor = info["hole_z_m"] + 0.003
+        floor = info["hole_z_m"]
         root = np.sqrt(np.maximum(level - floor, 0.0))
         slope = np.polyfit(t[middle], root[middle], 1)[0]
         out["discharge_coefficient"] = float(
@@ -125,7 +130,8 @@ def evaluate(record: dict[str, Any]) -> dict[str, Any]:
             flow = np.array([r["flow_over_area_m_per_s"] for r in rows])
             speed = np.array([r["metal_speed_m_per_s"] for r in rows])
             out[f"gate_{gate}_flow_m_per_s"] = float(flow[middle].mean())
-            out[f"gate_{gate}_first_peak_m_per_s"] = float(np.abs(speed).max())
+            wet = np.array([r["wet_share"] for r in rows]) > 0.5
+            out[f"gate_{gate}_peak_m_per_s"] = float(np.abs(speed[wet]).max(initial=0.0))
     return out
 
 
@@ -153,6 +159,7 @@ def arrival_difference(a: Any, b: Any, scale_s: float) -> dict[str, float]:
         "mean_abs_over_pour": float(np.abs(x - y).mean() / scale_s),
         "p95_over_pour": float(np.percentile(np.abs(x - y), 95) / scale_s),
         "rank_correlation": float(rank),
+        "cells_of_one_only": float((np.isnan(a[m]) != np.isnan(b[m])).sum() / max(1, both.sum())),
     }
 
 
@@ -173,7 +180,9 @@ def main() -> None:
         if name in CASTINGS and rest.isdigit() and archive.exists():
             with np.load(archive) as data:
                 fields[method, name, int(rest)] = on_coarse_grid(data["arrival_s"], int(rest))
-            summary["runs"][f"{method}/{stem}"]["pour_scale_s"] = record["end_time_s"] / 1.15
+            summary["runs"][f"{method}/{stem}"]["pour_scale_s"] = record["info"][
+                "ideal_fill_time_s"
+            ]
     for (method, name, n), field in fields.items():
         scale = summary["runs"][f"{method}/{name}_n{n}"]["pour_scale_s"]
         for (other, name2, n2), field2 in fields.items():

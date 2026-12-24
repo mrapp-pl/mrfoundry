@@ -121,7 +121,7 @@ def slot(n: int = 8, reynolds: float = 10.0) -> Case:
         dx,
         ct,
         fill,
-        0.6 * height**2 / nu,
+        1.2 * height**2 / nu,
         (f, 0.0, 0.0),
         periodic=(True, False, True),
         kinematic_viscosity_m2_per_s=nu,
@@ -170,7 +170,9 @@ def _u_shape(n: int, arm: int, gap: int, base: int) -> Any:
 def u_vessel(n: int = 8) -> Case:
     """Filled through one arm for a while, then left alone.
 
-    Exact: the volume is U * n * dx**2 * t_stop, and in the end both arms stand at one level.
+    Exact: the volume is U * n * dx**2 * t_stop, and the mean of the two levels follows from
+    it. The walls are frictionless, so the levels still swing at the end; how much they swing
+    shows the damping of the method and has no exact value.
     """
     width, speed = 0.012, 0.5
     dx = width / n
@@ -261,12 +263,12 @@ def _gate(shape: tuple[int, int, int], axis: int, index: Any) -> Gate:
 def plate(n: int = 4, speed: float = 0.5) -> Case:
     """Upright plate 120 x 12 x 96 mm, one ingate low on its left side, vent top right."""
     dx = WALL_M / n
-    ct = _empty((11 * n + 1, n + 2, 8 * n + 2), CellType.WALL)
+    ct = _empty((11 * n + 2, n + 2, 8 * n + 2), CellType.WALL)
     y = slice(1, n + 1)
-    ct[n + 1 :, y, 1 : 8 * n + 1] = CellType.OPEN
+    ct[n + 1 : -1, y, 1 : 8 * n + 1] = CellType.OPEN
     ct[1 : n + 1, y, 1 : n + 1] = CellType.OPEN
     ct[0, y, 1 : n + 1] = CellType.INLET
-    ct[-n:, y, -1] = CellType.OUTFLOW
+    ct[-n - 1 : -1, y, -1] = CellType.OUTFLOW
     gates = {"ingate": _gate(ct.shape, 0, (n, y, slice(1, n + 1)))}
     return _casting("plate", dx, ct, speed, n * n, gates)
 
@@ -277,12 +279,12 @@ def plate_two_ingates(n: int = 4, speed: float = 1.0) -> Case:
     Which ingate gives more, and where the two streams meet, are results.
     """
     dx = WALL_M / n
-    ct = _empty((11 * n + 1, n + 2, 10 * n + 2), CellType.WALL)
+    ct = _empty((11 * n + 2, n + 2, 10 * n + 2), CellType.WALL)
     y = slice(1, n + 1)
-    ct[n + 1 :, y, 2 * n + 1 : 10 * n + 1] = CellType.OPEN
+    ct[n + 1 : -1, y, 2 * n + 1 : 10 * n + 1] = CellType.OPEN
     ct[1 : 9 * n + 1, y, 1 : n + 1] = CellType.OPEN
     ct[0, y, 1 : n + 1] = CellType.INLET
-    ct[-n:, y, -1] = CellType.OUTFLOW
+    ct[-n - 1 : -1, y, -1] = CellType.OUTFLOW
     gates = {}
     for name, a in (("near", 2 * n + 1), ("far", 8 * n + 1)):
         ct[a : a + n, y, n + 1 : 2 * n + 1] = CellType.OPEN
@@ -296,7 +298,7 @@ def steps(n: int = 4, speed: float = 0.5) -> Case:
     The ingate is at the thick end. The thin step has only n / 2 cells across.
     """
     dx = WALL_M / n
-    ct = _empty((10 * n + 1, 2 * n + 2, 6 * n + 2), CellType.WALL)
+    ct = _empty((10 * n + 2, 2 * n + 2, 6 * n + 2), CellType.WALL)
     for k, wall in enumerate((2 * n, n, n // 2)):
         x = slice(1 + n + 3 * n * k, 1 + n + 3 * n * (k + 1))
         ct[x, 1 : wall + 1, 1 : 6 * n + 1] = CellType.OPEN
@@ -335,6 +337,7 @@ def sprue_plate(n: int = 4) -> Case:
 
     The pressure at the top of the sprue is that of 24 mm of metal. The energy balance
     limits the speed at the ingate to sqrt(2 g H), H from the basin level to the ingate.
+    Without any loss the filling takes about 0.86 s, with a loss of one velocity head 1.21 s.
     """
     dx = WALL_M / n
     ct = _empty((13 * n + 2, n + 2, 9 * n + 3), CellType.WALL)
@@ -353,11 +356,11 @@ def sprue_plate(n: int = 4) -> Case:
         dx,
         ct,
         np.zeros(ct.shape),
-        1.2,
+        2.0,
         inlet_pressure_pa=7000.0 * G * head,
         velocity_scale_m_per_s=limit,
         gates=gates,
-        info={"speed_limit_m_per_s": limit},
+        info={"speed_limit_m_per_s": limit, "ideal_fill_time_s": 0.86},
     )
 
 

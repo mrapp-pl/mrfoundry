@@ -14,17 +14,24 @@ FULL = 0.5
 
 
 class ArrivalRecorder:
-    """The time at which each cell first holds metal, linear between two samples."""
+    """When metal first reaches a cell and when it comes to stay, linear between two samples.
+
+    A splash or a wave can wet a cell long before the metal stays there.
+    """
 
     def __init__(self, case: Case, fill: Floats, time_s: float = 0.0) -> None:
         self.case = case
         self.arrival_s = np.where(case.open & (fill >= FULL), time_s, np.nan)
+        self.settled_s = self.arrival_s.copy()
         self._fill, self._time = fill.copy(), time_s
 
     def record(self, fill: Floats, time_s: float) -> None:
-        new = np.isnan(self.arrival_s) & (fill >= FULL) & self.case.open
-        share = (FULL - self._fill[new]) / (fill[new] - self._fill[new])
-        self.arrival_s[new] = self._time + share * (time_s - self._time)
+        rise = (self._fill < FULL) & (fill >= FULL) & self.case.open
+        share = (FULL - self._fill[rise]) / (fill[rise] - self._fill[rise])
+        self.settled_s[rise] = self._time + share * (time_s - self._time)
+        self.settled_s[fill < FULL] = np.nan
+        new = np.isnan(self.arrival_s) & rise
+        self.arrival_s[new] = self.settled_s[new]
         self._fill, self._time = fill.copy(), time_s
 
 
@@ -52,7 +59,9 @@ def front_meetings(case: Case, arrival_s: Floats, reach: int, least_s: float) ->
     """Cells where two fronts meet head on along a grid axis.
 
     The arrival time has a ridge there: ``reach`` cells away on both sides, without a wall
-    between, the metal came at least ``least_s`` earlier.
+    between, the metal came at least ``least_s`` earlier. Fronts faster than about
+    ``(reach - 1) * dx_m / least_s`` are missed, and so are meetings closer than ``reach`` to a
+    wall. A splash that wets cells early can add false ones.
     """
     known = case.open & ~np.isnan(arrival_s)
     t = np.where(known, arrival_s, np.inf)
@@ -74,6 +83,16 @@ def front_meetings(case: Case, arrival_s: Floats, reach: int, least_s: float) ->
             hit = (middle - low >= least_s) & (middle - high >= least_s)
         out[reach:-reach] |= free & top & hit & np.isfinite(middle)
     return ridge
+
+
+def largest_meeting_m(case: Case, ridge: Bools) -> list[float] | None:
+    """The center of the largest connected ridge."""
+    label, count = ndimage.label(ridge, np.ones((3, 3, 3)))
+    if not count:
+        return None
+    biggest = int(np.argmax(np.bincount(label.ravel())[1:])) + 1
+    center = np.argwhere(label == biggest).mean(0) + 0.5
+    return [float(c) * case.dx_m for c in center]
 
 
 def gate_values(case: Case, fill: Floats, velocity: Floats) -> dict[str, dict[str, float]]:

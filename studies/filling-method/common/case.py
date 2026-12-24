@@ -29,7 +29,7 @@ class CellType(IntEnum):
     INLET = 3
     """Always full of liquid that moves with ``inlet_velocity_m_per_s``."""
     PRESSURE_INLET = 4
-    """Always full of liquid at ``inlet_pressure_pa`` (gauge); the velocity is a result."""
+    """Always full of liquid at ``inlet_pressure_pa`` (gauge, at its center); velocity is free."""
     OUTFLOW = 5
     """Gauge pressure 0; liquid that enters disappears and is counted. Also a vent for air."""
 
