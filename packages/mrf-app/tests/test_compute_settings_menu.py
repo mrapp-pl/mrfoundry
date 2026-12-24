@@ -354,13 +354,13 @@ def test_the_entry_has_a_text_and_a_tip_in_both_languages(window: "MainWindow") 
     action = window.compute_settings_action
     assert action.text() == "&Computation settings..."
     assert action.statusTip() == (
-        "Choose a number of processor threads; it has no effect on the analysis at present"
+        "Choose how many processor threads the distance field of the analysis uses"
     )
     window.set_language("pl")
     try:
         assert action.text() == "&Ustawienia obliczeń..."
         assert action.statusTip() == (
-            "Wybierz liczbę wątków procesora; obecnie nie ma ona wpływu na analizę"
+            "Wybierz, ilu wątków procesora używa pole odległości w analizie"
         )
     finally:
         window.set_language("en")

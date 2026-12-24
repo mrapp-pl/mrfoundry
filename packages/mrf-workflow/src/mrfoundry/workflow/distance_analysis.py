@@ -35,9 +35,10 @@ keys), so a caller can show progress. :func:`load_distance_field` reads a stored
 field back for display, without recomputing it.
 
 Everything is stored in SI units. The results file is a standard NumPy ``.npz`` archive
-with the arrays ``distance_m`` (float32, the precision the distance transform computes
-in), ``origin_m`` and ``spacing_m``; its entries carry a fixed timestamp, so the same
-input gives the same bytes.
+with the arrays ``distance_m`` (float32, the precision of the distance field), ``origin_m``
+and ``spacing_m``, and ``distance_reference``, the name of what the distance is measured to
+(:class:`~mrfoundry.analysis.edt_field.DistanceReference`); its entries carry a fixed
+timestamp, so the same input gives the same bytes.
 """
 
 from __future__ import annotations
@@ -64,7 +65,7 @@ from mrfoundry.analysis.distance_analysis import (
     DistanceAnalysis,
     analyze_distance_field,
 )
-from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
@@ -102,6 +103,7 @@ from mrfoundry.workflow.model_import import (
 __all__ = [
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
+    "DISTANCE_REFERENCE_ARRAY",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
     "STAGE_MODEL_IMPORT",
@@ -135,12 +137,21 @@ StageReporter = Callable[[str], None]
 """Called with a stage key (``STAGE_*``) before the stage starts."""
 
 DISTANCE_FIELD_ARRAYS = ("distance_m", "origin_m", "spacing_m")
-"""Arrays stored in a distance-field results file."""
+"""Arrays every distance-field results file holds."""
+
+DISTANCE_REFERENCE_ARRAY = "distance_reference"
+"""Array of a results file with one string, the
+:class:`~mrfoundry.analysis.edt_field.DistanceReference` of the field. Files of analyses up to
+version 4 do not have it."""
 
 _RESULTS_FILE_STEM = "distance_field"
 _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 # Distributions whose versions are recorded in the provenance of an analysis.
-_TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "edt", "numpy", "scipy")
+_TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "mrf-native", "edt", "numpy", "scipy")
+
+_VOXEL_CENTER_VERSIONS = frozenset({"1", "2", "3", "4"})
+"""Versions of the analysis (``ANALYSIS_VERSION``) whose field always holds the distance to the
+nearest outside voxel center; later ones store what it is measured to."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -190,8 +201,8 @@ def analyze_casting_model(
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate.
-        parallel: Number of threads, at least 1. The distance transforms do not use it
-            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface, at least 1. The
+            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
             :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
 
@@ -383,8 +394,8 @@ def run_distance_analysis(
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads, at least 1. The distance transforms do not use it
-            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface, at least 1. The
+            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
             then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
             (writing the results and saving the project).
@@ -490,6 +501,7 @@ def run_distance_analysis(
             "requested_spacing_m": spacing_m,
             "given_thinnest_wall_m": thinnest_wall_m,
             "store_field": store_field,
+            "distance_reference": analysis.field.reference.value,
         },
         outputs=[results_file] if results_file is not None else [],
     )
@@ -552,18 +564,23 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     """Read the stored distance field of ``record`` for display, without recomputing it.
 
     The results file holds the distance, the origin and the spacing, not the material mask.
-    The mask is rebuilt from the distance: the field is exactly 0 outside the solid and at
-    least the smallest voxel edge inside it (see :mod:`mrfoundry.analysis.edt_field`), so
-    the voxels with a positive distance are the voxels inside the solid. The distance is
-    returned as float64, converted from the stored float32 without loss.
+    The mask is rebuilt from the distance: the field is exactly 0 outside the solid and
+    positive inside it (see :mod:`mrfoundry.analysis.edt_field`), so the voxels with a
+    positive distance are the voxels inside the solid. The distance is returned as float64,
+    converted from the stored float32 without loss. The file names what it is measured to
+    (:data:`DISTANCE_REFERENCE_ARRAY`); in an analysis up to version 4
+    (:data:`_VOXEL_CENTER_VERSIONS`) that is always the nearest outside voxel center. The
+    nearest triangles are not stored.
 
     Raises:
         ValueError: ``record`` has no results file, or the stored arrays are incomplete or
-            do not match the grid shape recorded in ``record``.
+            do not match the grid shape recorded in ``record``, or name an unknown reference.
         KeyError: The results file is not in the project.
     """
     arrays = read_distance_field(loaded, record)
-    missing = [name for name in DISTANCE_FIELD_ARRAYS if name not in arrays]
+    from_voxel_centers = record.version in _VOXEL_CENTER_VERSIONS
+    needed = DISTANCE_FIELD_ARRAYS + (() if from_voxel_centers else (DISTANCE_REFERENCE_ARRAY,))
+    missing = [name for name in needed if name not in arrays]
     if missing:
         raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
     stored = np.asarray(arrays["distance_m"])
@@ -578,8 +595,17 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     sx, sy, sz = (float(v) for v in arrays["spacing_m"])
     grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))
     values.flags.writeable = False
-    # The stored type is the precision the values carry (float32 from the transform).
-    return DistanceField(grid=grid, values_m=values, computed_dtype=stored.dtype)
+    # The stored type is the precision the values carry (float32).
+    return DistanceField(
+        grid=grid,
+        values_m=values,
+        computed_dtype=stored.dtype,
+        reference=(
+            DistanceReference.OUTSIDE_VOXEL_CENTER
+            if from_voxel_centers
+            else DistanceReference(arrays[DISTANCE_REFERENCE_ARRAY].item())
+        ),
+    )
 
 
 def _check_positive(name: str, value: float | None) -> None:
@@ -599,10 +625,11 @@ def _distance_field_npz(analysis: DistanceAnalysis) -> bytes:
     """A compressed ``.npz`` of the distance field, byte-for-byte reproducible."""
     grid = analysis.grid
     arrays: dict[str, NDArray[Any]] = {
-        # The distance transform computes in float32, so float32 storage is lossless.
+        # The distance field carries float32 precision, so float32 storage is lossless.
         "distance_m": analysis.field.values_m.astype(np.float32),
         "origin_m": np.asarray(grid.origin_m, dtype=np.float64),
         "spacing_m": np.asarray(grid.spacing_m, dtype=np.float64),
+        DISTANCE_REFERENCE_ARRAY: np.array([analysis.field.reference.value]),
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
