@@ -33,6 +33,7 @@ from mrfoundry.solid import (
     LiquidRegionsResult,
     ObservedRun,
     ObservedStep,
+    ObserverReport,
     OuterConditions,
     RegionEnd,
     RegionOrigin,
@@ -356,6 +357,17 @@ def test_gating_is_metal_but_no_riser() -> None:
     assert [part.isolated for part in result.splits[0].parts] == [True, False]
 
 
+def test_the_centroid_of_a_part_counts_from_the_corner_of_the_domain() -> None:
+    # Sand around the metal, and solid metal around the parts.
+    bodies = ["ssssssss", "sCCCCCCC", "sCCCCCCC"]
+    states = [".#######"] * 3, ["........", "........", "..##.##."], ["........"] * 3
+    first, second = track(bodies, *states).splits[0].parts
+    # Row 2 and the columns 2 and 3, then 5 and 6.
+    assert first.start_centroid_m == pytest.approx((1.025, 2.06, 3.015))
+    assert second.start_centroid_m == pytest.approx((1.025, 2.12, 3.015))
+    assert first.isolations[0].centroid_m == first.start_centroid_m
+
+
 def test_a_region_can_fall_into_three_parts() -> None:
     result = track("CCCCCC", "######", "#.##.#", "......")
     (split,) = result.splits
@@ -643,12 +655,95 @@ def test_there_is_a_result_only_after_the_run_and_each_run_begins_anew() -> None
 # --- Against a plain tracker with sets ------------------------------------------------------
 
 
-@pytest.mark.parametrize("connectivity", [6, 26])
-def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None:
-    rng = np.random.default_rng(7)
+def plain_tracker(
+    ids: NDArray[Any],
+    masks: Sequence[NDArray[np.bool_]],
+    times_s: Sequence[float],
+    connectivity: int,
+) -> tuple[list[Any], list[Any]]:
+    """The regions and splits of the states ``masks`` at ``times_s``, in the form of ``found``."""
+    regions: list[list[Any]] = []
+    splits: list[list[Any]] = []
+    alive: dict[int, frozenset[int]] = {}
+    riser = set(np.flatnonzero(ids == RISER).tolist())
+    seen_s = None
+    for time_s, mask in zip(times_s, masks, strict=True):
+        labels = flood_fill(mask, connectivity).reshape(-1)
+        now: dict[int, frozenset[int]] = {}
+        split_into: dict[int, list[int]] = {}
+        parts = [
+            frozenset(np.flatnonzero(labels == n).tolist()) for n in range(1, labels.max() + 1)
+        ]
+        touched = {n: [part for part in parts if part & old] for n, old in alive.items()}
+        for part in parts:
+            parents = sorted(n for n in alive if part in touched[n])
+            if len(parents) == 1 and len(touched[parents[0]]) == 1:
+                now[parents[0]] = part
+                events = regions[parents[0]][-1]
+                if alive[parents[0]] & riser and not part & riser:
+                    events.append([RISER_FROZE, seen_s, time_s, len(part), None])
+                elif part & riser and not alive[parents[0]] & riser:
+                    events[-1][-1] = time_s
+                continue
+            number = len(regions)
+            regions.append(
+                [time_s, len(part), tuple(parents), len(part & riser), None, None, None, []]
+            )
+            if not part & riser:
+                fed = [n for n in parents if alive[n] & riser]
+                if seen_s is None:
+                    cause = NO_RISER
+                elif not parents:
+                    cause = REMELTED
+                elif not fed:
+                    cause = INHERITED
+                elif any(other & riser for n in fed for other in touched[n]):
+                    cause = CUT_OFF
+                else:
+                    cause = RISER_FROZE
+                regions[number][-1].append([cause, seen_s, time_s, len(part), None])
+            now[number] = part
+            for parent in parents:
+                split_into.setdefault(parent, []).append(number)
+        for n, old in alive.items():
+            if n in now:
+                continue
+            end = [SOLID, MERGED][len(touched[n])] if len(touched[n]) < 2 else HAS_SPLIT
+            regions[n][4:7] = [end, time_s, sorted(old) if end is SOLID else None]
+            if end is HAS_SPLIT:
+                splits.append([n, seen_s, time_s, split_into[n]])
+        alive = now
+        seen_s = time_s
+    return regions, sorted(splits)
+
+
+def found(result: LiquidRegionsResult) -> tuple[list[Any], list[Any]]:
+    """Start, cells, parents, riser cells, end, its time, last cells and isolations of each
+    region; region, times and parts of each split."""
+    regions = [
+        [
+            region.start_s,
+            region.start_cell_count,
+            region.parents,
+            region.start_riser_cell_count,
+            region.end,
+            region.end_s,
+            None if region.last_to_freeze is None else region.last_to_freeze.cells.tolist(),
+            [list(event) for event in isolations(region)],
+        ]
+        for region in result.regions
+    ]
+    splits = [
+        [split.region, split.seen_s, split.time_s, [part.number for part in split.parts]]
+        for split in result.splits
+    ]
+    return regions, sorted(splits)
+
+
+def random_states(rng: np.random.Generator) -> list[tuple[NDArray[Any], list[Any]]]:
+    """Material IDs and states that shrink, split, melt again and end solid."""
     shape = (6, 7, 5)
-    seen: set[Any] = set()
-    causes: set[IsolationCause] = set()
+    cases = []
     for first, keep, melt in [(1, 0.7, 0.0), (0.1, 0.7, 0.05), (1, 0.5, 0.1), (0.2, 0.3, 0.03)]:
         ids = np.where(rng.random(shape) < 0.2, RISER, CASTING)
         ids[rng.random(shape) < 0.1] = SAND
@@ -657,85 +752,78 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
             random = rng.random(shape)
             masks.append(np.where(masks[-1], random < keep, random < melt) & (ids != SAND))
         masks.append(np.zeros(shape, dtype=np.bool_))
+        cases.append((ids, masks))
+    return cases
+
+
+@pytest.mark.parametrize("connectivity", [6, 26])
+def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None:
+    regions: list[LiquidRegion] = []
+    for ids, masks in random_states(np.random.default_rng(7)):
         result, warnings = drive(ids, masks, LiquidRegions(connectivity=connectivity))
         assert warnings == ()
+        assert found(result) == plain_tracker(ids, masks, range(len(masks)), connectivity)
+        regions += result.regions
+    # The states went through every way to begin, to end and to be isolated.
+    assert {region.origin for region in regions} == set(RegionOrigin)
+    assert {region.end for region in regions} == set(RegionEnd)
+    assert {event.cause for region in regions for event in region.isolations} == set(IsolationCause)
 
-        # Expected: number -> [start, cells, parents, riser cells, end, end time, last cells,
-        # isolations as [cause, time, cells, fed again]]
-        expected: list[list[Any]] = []
-        splits: list[tuple[int, float, list[int]]] = []
-        alive: dict[int, frozenset[int]] = {}
-        riser = set(np.flatnonzero(ids == RISER).tolist())
-        for time, mask in enumerate(masks):
-            labels = flood_fill(mask, connectivity).reshape(-1)
-            now: dict[int, frozenset[int]] = {}
-            split_into: dict[int, list[int]] = {}
-            parts = [
-                frozenset(np.flatnonzero(labels == n).tolist()) for n in range(1, labels.max() + 1)
-            ]
-            touched = {n: [part for part in parts if part & old] for n, old in alive.items()}
-            for part in parts:
-                parents = sorted(n for n in alive if part in touched[n])
-                if len(parents) == 1 and len(touched[parents[0]]) == 1:
-                    now[parents[0]] = part
-                    events = expected[parents[0]][7]
-                    if alive[parents[0]] & riser and not part & riser:
-                        events.append([RISER_FROZE, time, len(part), None])
-                    elif part & riser and not alive[parents[0]] & riser:
-                        events[-1][3] = time
-                    continue
-                number = len(expected)
-                expected.append(
-                    [time, len(part), tuple(parents), len(part & riser), None, None, None, []]
+
+def test_the_centroids_are_the_means_of_the_cell_centers() -> None:
+    ids, masks = random_states(np.random.default_rng(3))[0]
+    result, _ = drive(ids, masks, LiquidRegions())
+    labels = flood_fill(masks[2], 6)
+    begun = [region for region in result.regions if region.start_s == 2.0]
+    assert len(begun) > 2
+    centers = [
+        np.array(ORIGIN_M) + (np.argwhere(labels == n).mean(axis=0) + 0.5) * np.array(SPACING_M)
+        for n in range(1, labels.max() + 1)
+    ]
+    for region in begun:
+        assert any(region.start_centroid_m == pytest.approx(center) for center in centers)
+    assert len({region.start_centroid_m for region in begun}) == len(begun)
+
+
+def test_with_6_there_are_at_any_one_time_no_fewer_regions_than_with_26() -> None:
+    differ = 0
+    for ids, masks in random_states(np.random.default_rng(11)):
+        counts = []
+        for connectivity in (6, 26):
+            result, _ = drive(ids, masks, LiquidRegions(connectivity=connectivity))
+            alive, isolated = [], []
+            for time_s in range(len(masks)):
+                here = [r for r in result.regions if r.start_s <= time_s < (r.end_s or math.inf)]
+                alive.append(len(here))
+                isolated.append(
+                    sum(
+                        any(
+                            event.time_s <= time_s < (event.fed_again_s or math.inf)
+                            for event in region.isolations
+                        )
+                        for region in here
+                    )
                 )
-                if not part & riser:
-                    fed = [n for n in parents if alive[n] & riser]
-                    if time == 0:
-                        cause = NO_RISER
-                    elif not parents:
-                        cause = REMELTED
-                    elif not fed:
-                        cause = INHERITED
-                    elif any(other & riser for n in fed for other in touched[n]):
-                        cause = CUT_OFF
-                    else:
-                        cause = RISER_FROZE
-                    expected[number][7].append([cause, time, len(part), None])
-                now[number] = part
-                for parent in parents:
-                    split_into.setdefault(parent, []).append(number)
-            for n, old in alive.items():
-                if n in now:
-                    continue
-                end = [SOLID, MERGED][len(touched[n])] if len(touched[n]) < 2 else HAS_SPLIT
-                expected[n][4:7] = [end, time, sorted(old) if end is SOLID else None]
-                if end is HAS_SPLIT:
-                    splits.append((n, time, split_into[n]))
-            alive = now
-        found = [
-            [
-                region.start_s,
-                region.start_cell_count,
-                region.parents,
-                region.start_riser_cell_count,
-                region.end,
-                region.end_s,
-                None if region.last_to_freeze is None else region.last_to_freeze.cells.tolist(),
-                [[e.cause, e.time_s, e.cell_count, e.fed_again_s] for e in region.isolations],
-            ]
-            for region in result.regions
-        ]
-        assert found == expected
-        assert sorted(
-            (split.region, split.time_s, [part.number for part in split.parts])
-            for split in result.splits
-        ) == sorted(splits)
-        seen |= {(region.origin, region.end) for region in result.regions}
-        causes |= {event.cause for region in result.regions for event in region.isolations}
-    # The states went through every way to begin and to end.
-    assert {origin for origin, _ in seen} == set(RegionOrigin)
-    assert {end for _, end in seen} == set(RegionEnd)
-    assert causes == set(IsolationCause)
+            counts.append((np.array(alive), np.array(isolated)))
+        (more, more_isolated), (fewer, fewer_isolated) = counts
+        assert np.all(more >= fewer)
+        assert np.all(more_isolated >= fewer_isolated)
+        differ += int(np.count_nonzero(more_isolated > fewer_isolated))
+    assert differ > 0
+
+
+def test_over_a_whole_run_26_can_give_more_isolated_regions_than_6() -> None:
+    # Two bodies that touch at an edge. The right one has a riser cell, which freezes first.
+    states = (["##..", "..##"], ["##..", "..#."], ["#...", "..#."], ["....", "...."])
+    with_6 = track(["CCss", "ssCR"], *states).isolated_regions
+    with_26 = track(["CCss", "ssCR"], *states, connectivity=26).isolated_regions
+    assert [region.isolations[0].cause for region in with_6] == [NO_RISER, RISER_FROZE]
+    # The whole, and then each of its two parts.
+    assert [region.isolations[0].cause for region in with_26] == [
+        RISER_FROZE,
+        INHERITED,
+        INHERITED,
+    ]
 
 
 # --- Whole runs -----------------------------------------------------------------------------
@@ -798,10 +886,10 @@ def test_a_dumbbell_splits_when_its_neck_is_frozen_through() -> None:
 
 
 def test_a_riser_that_is_too_small_freezes_first_and_leaves_the_casting_isolated() -> None:
-    # A riser of 2 x 2 x 2 cells on a block of 6 x 6 x 6 cells, in sand.
-    ids = np.full((12, 12, 14), SAND, dtype=np.uint8)
-    ids[3:9, 3:9, 3:9] = CASTING
-    ids[5:7, 5:7, 9:11] = RISER
+    # A riser of 2 x 4 x 4 cells on a face of a block of 8 x 8 x 8 cells, in sand.
+    ids = np.full((16, 14, 14), SAND, dtype=np.uint8)
+    ids[3:11, 3:11, 3:11] = CASTING
+    ids[11:13, 5:9, 5:9] = RISER
     regions, run = simulate(ids)
     assert run.remelted_cells == 0
     assert regions.splits == ()
@@ -815,6 +903,90 @@ def test_a_riser_that_is_too_small_freezes_first_and_leaves_the_casting_isolated
     left = freezing_s[ids == CASTING] > event.time_s
     assert event.cell_count == np.count_nonzero(left) > 0
     assert event.volume_m3 == pytest.approx(event.cell_count * 1e-6)
+    # The numbers in the README of the package.
+    assert (region.start_cell_count, event.cell_count) == (544, 244)
+    assert event.time_s == pytest.approx(3.167, abs=5e-4)
+    assert not any(w.quantity == liquid_regions.OPEN_REGIONS_QUANTITY for w in run.warnings)
+
+
+class Masks:
+    """Keeps the cells that are not solid at every step."""
+
+    name = "masks"
+
+    def start(self, run: ObservedRun) -> None:
+        solid = run.metal_table.fully_solid_enthalpy_j_per_m3
+        assert solid is not None
+        self.solid_j_per_m3 = solid
+        self.metal = np.isin(run.domain.material_ids, TABLE.metal_ids)
+        self.times_s: list[float] = []
+        self.masks: list[NDArray[np.bool_]] = []
+
+    def observe(self, step: ObservedStep) -> None:
+        if not self.masks:
+            self._keep(step.start_s, step.old)
+        self._keep(step.end_s, step.new)
+
+    def _keep(self, time_s: float, state: ThermalState) -> None:
+        self.times_s.append(time_s)
+        self.masks.append(self.metal & (state.enthalpy_j_per_m3 > self.solid_j_per_m3))
+
+    def finish(self) -> ObserverReport:
+        return ObserverReport()
+
+
+def test_a_run_with_remelting_is_tracked_with_both_connectivities_and_every_third_step() -> None:
+    # Two bars that touch at an edge, with one cold sand cell at the end of the left one. It
+    # freezes that end and lets it melt again; more sand at the far ends freezes all metal.
+    ids = np.zeros((18, 6, 1), dtype=np.uint8)
+    ids[1:9, 2] = CASTING
+    ids[9:17, 3] = CASTING
+    ids[13:17, 3] = RISER
+    ids[8, 1] = SAND
+    ids[1:3, 3:] = ids[14:17, :3] = SAND
+    alloys = materials()
+    alloys["fictitious_alloy"] = material(
+        "fictitious_alloy",
+        entry("density_solid_kg_per_m3", "kg/m3", 1000.0, at_temperature_k=300.0),
+        table("specific_heat_j_per_kg_k", "J/(kg*K)", 100.0),
+        table("thermal_conductivity_w_per_m_k", "W/(m*K)", 10.0),
+        entry("latent_heat_j_per_kg", "J/kg", 2000.0),
+        entry("melting_temperature_k", "K", 800.0),
+        kind="alloy",
+        family="cast_steel",
+        thermal_model="cp_latent",
+    )
+    alloys["fictitious_contact"] = material(
+        "fictitious_contact",
+        entry("heat_transfer_coefficient_w_per_m2_k", "W/(m2*K)", 1e6),
+        kind="interface",
+        alloy_id="fictitious_alloy",
+        mold_id="fictitious_sand",
+    )
+    settings = [(6, 1), (26, 1), (6, 3), (26, 3)]
+    observers = [LiquidRegions(connectivity=c, every_steps=k, name=f"{c}/{k}") for c, k in settings]
+    seen = Masks()
+    run = simulate_solidification(
+        MaterialDomain(ids, (0.0, 0.0, 0.0), (0.002, 0.002, 0.002), TABLE),
+        alloys,
+        initial=InstantFill(1000.0, 300.0),
+        settings=RunSettings(end_time_s=100.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=Adiabatic()),
+        observers=[*observers, seen],
+    )
+    assert run.remelted_cells > 0
+    results = {}
+    for (connectivity, every), observer in zip(settings, observers, strict=True):
+        last = len(seen.masks) - 1
+        steps = sorted({*range(0, last + 1, every), last})
+        results[connectivity, every] = observer.result
+        assert found(observer.result) == plain_tracker(
+            ids, [seen.masks[i] for i in steps], [seen.times_s[i] for i in steps], connectivity
+        )
+    # With 26 the end that froze cuts the bars apart, and joins them when it melts again.
+    assert [region.origin for region in results[26, 3].regions] == [START, SPLIT, SPLIT, MERGE]
+    # The case tells the settings apart.
+    assert len({str(found(result)) for result in results.values()}) == len(settings)
 
 
 def test_a_symmetric_dumbbell_has_two_equal_parts() -> None:

@@ -56,6 +56,19 @@ of the thermal calculation, not a verdict on porosity. Regions of a few cells ca
 the voxel grid; they are reported with their cell count and not filtered. An event is known to the
 time between two labelings, not better: `seen_s` is the last time the old state was seen.
 
+A riser that is too small shows up without any split. In a test with fictitious materials the
+riser of a block is solid after 3.17 s, while 244 of the 544 metal cells are not:
+
+```python
+(region,) = regions.result.regions
+(event,) = region.isolations
+event.cause  # IsolationCause.RISER_FROZE
+event.cell_count  # 244, with volume_m3 and centroid_m
+```
+
+`isolated_regions` lists a region and also the parts it split into later. They hold the same
+metal at different times, so do not add up their volumes.
+
 Limits of the solver:
 
 - The mold is full at time zero; filling and flow are ignored. `result.assumptions` lists what

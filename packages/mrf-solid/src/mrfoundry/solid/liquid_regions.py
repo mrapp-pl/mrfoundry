@@ -17,8 +17,10 @@ What a region is
   this module "liquid" means these cells, also where they are nearly solid; a volume here is
   that of whole cells, not of the liquid metal in them.
 * Two such cells are connected when they share a face (connectivity 6, the default). With
-  connectivity 26 an edge or a corner is enough. With 6 a region falls apart earlier, so more
-  regions are reported as isolated and not fewer.
+  connectivity 26 an edge or a corner is enough. At any one time 6 gives at least as many regions
+  as 26, and at least as many without a riser cell, because every region with 26 consists of
+  whole regions with 6. This does not hold for the numbers over a whole run: with 26, two bodies
+  that touch at an edge are one region that can split later, and each part counts again.
 * The regions are **labeled** at time zero, after every ``every_steps``-th step, and at the end
   of the run. Labels, and with them the numbers of regions that begin at the same time, are in
   the order of the lowest linear cell index of the regions.
@@ -45,7 +47,7 @@ last time the old state was seen, which is recorded next to it (``seen_s``). Bet
 nothing is known: a part that separates and freezes within that time is not seen as a part, and
 the region only shrinks. ``every_steps`` above 1 makes that time longer: splits and frozen
 risers are found later and with fewer cells left, some are missed, and the last-to-freeze regions
-are larger.
+are larger. Metal that melts and freezes again between two labelings is not seen at all.
 
 Isolated regions
 ----------------
@@ -70,6 +72,10 @@ stays and gets that time as ``fed_again_s``; if the riser cell freezes once more
 follows. :attr:`LiquidRegion.isolated` says whether there is any record. A region in which the
 riser and all the rest were solid at the same labeling was never seen isolated and has none.
 
+A region and the parts it split into can all be isolated, and each is in
+:attr:`LiquidRegionsResult.isolated_regions`. They hold the same metal at different times, so
+their volumes must not be added up. The volumes of the parts of one split can be.
+
 An isolated region is a result of the thermal calculation. It is not a verdict on porosity, and
 no warning is given for it. No region is left out because it is small: on a voxel grid a region
 of one or two cells can be an effect of the grid, and its cell count is given to judge that.
@@ -78,8 +84,8 @@ Last-to-freeze region
 ---------------------
 
 The cells of a region that were still not solid the last time it was seen, before all of it was
-solid. They are connected, but they may be many: all cells that froze between two labelings
-belong to them, for example the whole middle of an even plate. The exact time of each is in
+solid. They are connected, but they may be many: whatever was left at that labeling belongs to
+them, for example the whole middle of an even plate. The exact time of each is in
 ``SolidificationResult.solidification_time_s``. The centroid of a curved set of cells can lie
 outside of it.
 
@@ -97,10 +103,17 @@ two can close too early or not exist on the grid.
 Memory
 ------
 
-Two bytes per cell of the box around the metal for the states, two for the metal and the riser,
-and four bytes per cell of the box around the liquid for the labels, twice while two labelings
-are compared. Finding a match takes up to 16 bytes per cell of that box for a moment. Regions
-are labeled only when the set of cells that are not solid changed.
+Held during a run: two bytes per cell of the box around the metal for the states, one for the
+metal, one more if there is a riser, and four per cell of the box around the liquid for the
+labels. Regions are labeled only when the set of cells that are not solid changed.
+
+Measured on a cube of 128 x 128 x 128 metal cells, with a riser, as the most memory held at one
+time per metal cell: 20 bytes at the first labeling, 19 at a split and 9 at a step without a
+change. A region that becomes solid takes about 80 bytes for each of its last cells for a
+moment. That is little when a few cells are left, and 83 bytes per metal cell when the whole
+cube becomes solid between two labelings.
+
+The result keeps :attr:`LastToFreeze.cells`, eight bytes for each last cell of every region.
 """
 
 from __future__ import annotations
@@ -311,7 +324,11 @@ class LiquidRegionsResult:
 
     @property
     def isolated_regions(self) -> tuple[LiquidRegion, ...]:
-        """The regions that were isolated at any time."""
+        """The regions that were isolated at any time.
+
+        A region and the parts it split into can all be here. They hold the same metal, so adding
+        up their volumes counts it more than once.
+        """
         return tuple(region for region in self.regions if region.isolated)
 
 
@@ -576,8 +593,14 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
         events[-1] = replace(events[-1], fed_again_s=now_s)
     lost = np.zeros(new.count + 1, dtype=np.bool_)
     lost[still] = fed_before[kept] & ~fed_now[still]
-    for label, cells in _cells_of(watch, new, lost).items():
-        event = _isolation(watch, IsolationCause.RISER_FROZE, cells)
+    begins = np.ones(new.count + 1, dtype=np.bool_)
+    begins[still] = begins[0] = False
+    if np.any(lost | begins):
+        cell_counts, centroids_m = _sizes(watch, new)
+    for label in np.flatnonzero(lost):
+        event = _isolation(
+            watch, IsolationCause.RISER_FROZE, int(cell_counts[label]), centroids_m[label]
+        )
         watch.tracks[new.regions[label]].isolations.append(event)
 
     came_from: defaultdict[int, list[int]] = defaultdict(list)
@@ -586,9 +609,7 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
         came_from[b].append(a)
         became[a].append(b)
 
-    begins = np.ones(new.count + 1, dtype=np.bool_)
-    begins[still] = begins[0] = False
-    for label, cells in _cells_of(watch, new, begins).items():
+    for label in np.flatnonzero(begins).tolist():
         parents = came_from[label]
         if first:
             origin = RegionOrigin.START
@@ -600,8 +621,8 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
             origin=origin,
             parents=tuple(sorted(int(old.regions[parent]) for parent in parents)),
             start_s=now_s,
-            cell_count=int(cells.size),
-            centroid_m=_centroid_m(watch.run, cells),
+            cell_count=int(cell_counts[label]),
+            centroid_m=centroids_m[label],
             riser_cell_count=int(new.riser_cells[label]),
         )
         if not fed_now[label]:
@@ -616,7 +637,7 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
                 cause = IsolationCause.CUT_OFF
             else:
                 cause = IsolationCause.RISER_FROZE
-            track.isolations.append(_isolation(watch, cause, cells))
+            track.isolations.append(_isolation(watch, cause, track.cell_count, track.centroid_m))
         new.regions[label] = len(watch.tracks)
         watch.tracks.append(track)
 
@@ -647,16 +668,43 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
         )
 
 
-def _isolation(watch: _Watch, cause: IsolationCause, cells: IndexArray) -> Isolation:
-    """The region of ``cells`` holds no riser cell that is not solid now."""
+def _isolation(
+    watch: _Watch, cause: IsolationCause, cell_count: int, centroid_m: tuple[float, float, float]
+) -> Isolation:
+    """A region of that size holds no riser cell that is not solid now."""
     return Isolation(
         cause=cause,
         seen_s=watch.seen_s,
         time_s=watch.now_s,
-        cell_count=int(cells.size),
-        volume_m3=cells.size * watch.run.problem.cell_volume_m3,
-        centroid_m=_centroid_m(watch.run, cells),
+        cell_count=cell_count,
+        volume_m3=cell_count * watch.run.problem.cell_volume_m3,
+        centroid_m=centroid_m,
     )
+
+
+def _sizes(
+    watch: _Watch, labeling: _Labeling
+) -> tuple[IndexArray, list[tuple[float, float, float]]]:
+    """Number of cells and centroid of each label; entry 0 has no meaning.
+
+    Counted plane by plane along each axis, so no index of every cell is held.
+    """
+    cell_counts = np.zeros(labeling.count + 1, dtype=np.intp)
+    centroids_m = []
+    for axis, (low, metal) in enumerate(zip(labeling.low, watch.box, strict=True)):
+        cell_counts[:] = 0
+        total = np.zeros_like(cell_counts)
+        for index, plane in enumerate(np.moveaxis(labeling.labels, axis, 0)):
+            here = np.bincount(plane.reshape(-1), minlength=cell_counts.size)
+            cell_counts += here
+            total += index * here
+        mean = total / np.maximum(cell_counts, 1)  # label 0 may have no cell
+        domain = watch.run.domain
+        position_m = (
+            domain.origin_m[axis] + (mean + low + metal.start + 0.5) * domain.spacing_m[axis]
+        )
+        centroids_m.append(position_m.tolist())
+    return cell_counts, list(zip(*centroids_m, strict=True))
 
 
 def _related(old: _Labeling, new: _Labeling) -> tuple[IndexArray, IndexArray]:
