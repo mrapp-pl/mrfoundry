@@ -79,8 +79,8 @@ _CODE_DIR = (
 _CITE = re.compile(r"`(?P<file>\w+\.py)`")
 _NAMES_BEFORE = re.compile(r"((?:`[\w.]+`(?:, | and ))*`[\w.]+`)(?: \(|, |; | in )$")
 _DOCSTRING_BEFORE = "module docstring, "  # compared in lower case
-# "Records (`profile.py`): `ladle`, `basin`, ...": the record kinds follow the cite.
-_RECORDS_BEFORE = "Records ("
+# "Records (`Record` in `profile.py`): `ladle`, `basin`, ...": the record kinds follow the cite.
+_RECORDS_BEFORE = "Records (`Record` in "
 # Mentions of a file as a whole, which point at no name in it.
 _WHOLE_FILE_BEFORE = ("/core/profile.py`, ", "(all in ")
 # Line numbers go stale with every change of the cited file, so the page uses none (#2346).
@@ -125,7 +125,8 @@ def _check_cite(line: str, cite: re.Match[str]) -> str | None:
     if before.endswith(_RECORDS_BEFORE):
         kinds = re.findall(r"`(\w+)`", line[cite.end() :])
         missing = [kind for kind in kinds if f'Literal["{kind}"]' not in code]
-        return f"record kinds {missing} not in {file}" if not kinds or missing else None
+        if not kinds or missing:
+            return f"record kinds {missing} not in {file}"
     names_before = _NAMES_BEFORE.search(before)
     if names_before is None:
         return f"{file} has no name the test can check"
@@ -138,6 +139,27 @@ def _cites(doc_text: str) -> list[tuple[str, re.Match[str]]]:
     return [(line, cite) for line in doc_text.splitlines() for cite in _CITE.finditer(line)]
 
 
+def _unchecked_files(doc_text: str) -> list[str]:
+    """Mentions of a Python file that are neither a cite nor a path from the repository root."""
+    mentions = re.findall(r"`?[\w./-]*\.py\b`?", doc_text)
+    return [
+        mention
+        for mention in mentions
+        if not _CITE.fullmatch(mention)
+        and not ("/" in mention and (DOC.parents[1] / mention.strip("`")).is_file())
+    ]
+
+
+def test_doc_mentions_files_in_a_form_the_test_checks(doc_text: str) -> None:
+    """A cite in another form, such as `` `Preset` (profile.py) ``, would be skipped silently."""
+    assert not _unchecked_files(doc_text)
+
+
+@pytest.mark.parametrize("mention", ["profile.py", "`core/profile.py`", "`tools/no_such_file.py`"])
+def test_file_mention_check_catches_other_forms(mention: str) -> None:
+    assert _unchecked_files(f"`Preset` ({mention}): `ratio`") == [mention]
+
+
 def test_doc_cites_code_without_line_numbers(doc_text: str) -> None:
     stale = [line for line in doc_text.splitlines() if _LINE_CITE.search(line)]
     assert not stale, f"line-number cites in {DOC.name}, cite a name instead: {stale}"
@@ -146,7 +168,7 @@ def test_doc_cites_code_without_line_numbers(doc_text: str) -> None:
 def test_doc_cites_names_that_exist(doc_text: str) -> None:
     """Every `` `name`, `file.py` `` cite in the page names something that the file defines."""
     cites = _cites(doc_text)
-    assert len(cites) >= 60  # a cite in another form would be skipped silently
+    assert len(cites) >= 40
     problems = [problem for line, cite in cites if (problem := _check_cite(line, cite))]
     assert not problems, f"stale or unchecked cites in {DOC.name}: " + "; ".join(problems)
 
@@ -164,8 +186,8 @@ def test_doc_cites_names_that_exist(doc_text: str) -> None:
         ("(`Manifest.is_draft`, `profile.py`)", "['Manifest.is_draft'] not defined in profile.py"),
         ("(`is_draft`, `profile.py`)", "['is_draft'] not defined in profile.py"),
         ("`SECTIONS` (`no_such_file.py`)", "no_such_file.py is not a file of mrfoundry.core"),
-        ("Records (`profile.py`): `ladel`", "record kinds ['ladel'] not in profile.py"),
-        ("Records (`profile.py`): none", "record kinds [] not in profile.py"),
+        ("Records (`Record` in `profile.py`): `ladel`", "record kinds ['ladel'] not in profile.py"),
+        ("Records (`Record` in `profile.py`): none", "record kinds [] not in profile.py"),
         ("the class is in `profile.py`", "profile.py has no name the test can check"),
     ],
 )
