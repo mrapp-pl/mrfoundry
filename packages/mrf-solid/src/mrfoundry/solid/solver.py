@@ -27,10 +27,17 @@ Size of the mold box
 --------------------
 
 The outer sides of the mold are adiabatic unless the caller says otherwise. That is no
-disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
-than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
-all metal is solid, the box is too small for the result, and the run warns. A side given as
-:class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may get hot.
+disturbance as long as the heat has not reached them. The run warns when the temperature of an
+outer mold cell has changed by more than :data:`BOX_HEATING_TOLERANCE` of the difference between
+pouring and mold temperature before all metal is solid:
+
+* **The box is too small** when the change goes beyond every temperature given for an outer face.
+  Only the heat of the metal can do that.
+* **The given temperatures act on the mold** when the change stays between the mold temperature and
+  those given. It can come from them, but heat of the metal can hide in it.
+
+A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
+get hot.
 """
 
 from __future__ import annotations
@@ -64,7 +71,7 @@ from mrfoundry.solid.result import (
     ThermocoupleRecord,
     TimeStepRecord,
 )
-from mrfoundry.solid.run_setup import RunSetup, set_up_run
+from mrfoundry.solid.run_setup import OPEN_METAL_QUANTITY, RunSetup, set_up_run
 from mrfoundry.solid.update_step import (
     NumpyUpdateStep,
     ThermalState,
@@ -95,11 +102,15 @@ mold, so the error of the temperature there is about half its warming, and less 
 The solidification times are far less sensitive. Measured on blocks of 4 x 4 x 4, 2 x 8 x 8 and
 3 x 3 x 10 cells with 2 to 16 cells of sand and five sets of fictitious properties, against the
 largest box: up to a warming of 1 % the last solidification time changed by less than 0.001 %,
-up to 5 % by less than 0.02 %, and at 9 to 10 % by up to 0.1 %."""
+up to 5 % by less than 0.02 %, and at 9 to 10 % by up to 0.1 %.
+
+That was measured with adiabatic sides. Where a side is held at a temperature, heat flows through
+it while the cell next to it hardly changes, so a change below the limit does not show that such a
+side is far enough away."""
 
 BOX_HEATING_QUANTITY: Final = "outer_mold_temperature_rise_k"
-"""Quantity of the warning that the sides of the mold box act on the result: the largest change of
-the temperature of an outer mold cell, negative where it cooled."""
+"""Quantity of the warnings about the sides of the mold box: the largest change of the temperature
+of an outer mold cell, negative where it cooled."""
 
 UNFINISHED_QUANTITY: Final = "metal_not_solid_volume_m3"
 """Quantity of the warning that the run ended before all metal was solid."""
@@ -374,26 +385,24 @@ class _Run:
         self.time_s = 0.0
         self.step_count = 0
         self.outputs: list[OutputState] = []
-        self.outer_change_k = 0.0
-        """Largest change of an outer mold cell while some metal was not solid; negative: cooled."""
+        self.outer_warming_k = 0.0
+        """Largest warming of an outer mold cell while some metal was not solid."""
+        self.outer_cooling_k = 0.0
+        """Largest cooling of an outer mold cell in that time, as a change: not above zero."""
         self._outer_heat_j = 0.0
         self._pending = list(settings.output_times_s)
         self._probe_times = [0.0]
         self._probe_values = [[probe.temperature_k(self._old.temperature_k)] for probe in probes]
 
     @property
-    def mold_side_temperatures_k(self) -> tuple[float, ...]:
-        """The temperatures given for outer mold faces that differ from that of the mold."""
-        return tuple(
-            sorted(
-                {
-                    faces.temperature_k
-                    for faces in self._problem.outer_faces
-                    if faces.temperature_k != self._mold_start_k
-                    and np.any(np.isin(faces.cells, self._setup.outer_mold_cells))
-                }
-            )
-        )
+    def setup_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings of the inputs."""
+        return self._setup.warnings
+
+    @property
+    def given_outer_temperatures_k(self) -> tuple[float, ...]:
+        """The temperatures given for outer faces, open metal included, in rising order."""
+        return tuple(sorted({faces.temperature_k for faces in self._problem.outer_faces}))
 
     @property
     def is_solid(self) -> bool:
@@ -453,8 +462,12 @@ class _Run:
 
         outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
         if outer.size and not was_solid:
-            for at_k in (float(np.max(outer)), float(np.min(outer))):
-                self.outer_change_k = max(self.outer_change_k, at_k - self._mold_start_k, key=abs)
+            self.outer_warming_k = max(
+                self.outer_warming_k, float(np.max(outer)) - self._mold_start_k
+            )
+            self.outer_cooling_k = min(
+                self.outer_cooling_k, float(np.min(outer)) - self._mold_start_k
+            )
         self._probe_times.append(span.end_s)
         for probe, values in zip(self._probes, self._probe_values, strict=True):
             values.append(probe.temperature_k(new.temperature_k))
@@ -547,37 +560,49 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
 
 
 def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
-    difference_k = abs(initial.pour_temperature_k - initial.mold_temperature_k)
-    limit_k = BOX_HEATING_TOLERANCE * difference_k
+    """Warnings about the sides of the mold box (module docstring, "Size of the mold box")."""
+    mold_k = initial.mold_temperature_k
+    limit_k = BOX_HEATING_TOLERANCE * abs(initial.pour_temperature_k - mold_k)
     accepted = ValidityRange(min=-limit_k, max=limit_k, unit="K")
-    if accepted.contains(run.outer_change_k):
-        return []
-    change = "warmed" if run.outer_change_k > 0.0 else "cooled"
-    seen = (
-        f"the outer mold cells {change} by up to {abs(run.outer_change_k):.6g} K before all metal "
-        f"was solid, more than the accepted {limit_k:.6g} K; "
-    )
-    if given_k := run.mold_side_temperatures_k:
-        given = ", ".join(f"{at_k:.6g} K" for at_k in given_k)
-        meaning = (
-            f"sides of the mold box have a temperature of their own ({given}, the mold starts at "
-            f"{initial.mold_temperature_k:.6g} K), so they and their distance from the metal are "
-            "part of the input and change the result; if they do not stand for real surfaces of "
-            "the mold, move them farther away or leave them insulated"
-        )
-    else:
-        meaning = (
+    given_k = [at_k for at_k in run.given_outer_temperatures_k if at_k != mold_k]
+    low_k = min([0.0, *(at_k - mold_k for at_k in given_k)])
+    high_k = max([0.0, *(at_k - mold_k for at_k in given_k)])
+    by_metal: list[float] = []
+    by_given: list[float] = []
+    for change_k in (run.outer_warming_k, run.outer_cooling_k):
+        if not accepted.contains(change_k):
+            beyond = not low_k - limit_k <= change_k <= high_k + limit_k
+            (by_metal if beyond else by_given).append(change_k)
+    found = []
+    if by_metal:
+        text = (
             "the mold box is too small, so its outer sides change the result; if the box ends at "
             "a plane of symmetry, give that side as a SymmetryPlane"
         )
+        if any(warning.quantity == OPEN_METAL_QUANTITY for warning in run.setup_warnings):
+            text += "; next to an open metal surface the sand changes in a box of any size"
+        found.append((max(by_metal, key=abs), text))
+    if by_given:
+        given = ", ".join(f"{at_k:.6g} K" for at_k in given_k)
+        text = (
+            f"the conditions of the outer faces ({given}; the mold starts at {mold_k:.6g} K) can "
+            "cause this and are then part of the input, but heat of the metal can hide in it; "
+            "whether the box is large enough shows only in a run with a larger one"
+        )
+        found.append((max(by_given, key=abs), text))
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=BOX_HEATING_QUANTITY,
-            value=run.outer_change_k,
+            value=change_k,
             valid_range=accepted,
-            message=seen + meaning,
+            message=(
+                f"the outer mold cells {'warmed' if change_k > 0.0 else 'cooled'} by up to "
+                f"{abs(change_k):.6g} K before all metal was solid, more than the accepted "
+                f"{limit_k:.6g} K; {text}"
+            ),
         )
+        for change_k, text in found
     ]
 
 
