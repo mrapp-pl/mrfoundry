@@ -147,7 +147,8 @@ def test_zone_names_its_warnings(warned: ToolContext) -> None:
     (zone,) = _expected(warned).zones
     assert zone.warnings
     assert shown["zone_warnings"] == tuple(
-        {"code": warning.code, "quantity": warning.quantity} for warning in zone.warnings
+        {"code": warning.code, "quantity": {"untrusted_text": warning.quantity}}
+        for warning in zone.warnings
     )
 
 
