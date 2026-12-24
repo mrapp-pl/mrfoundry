@@ -15,6 +15,8 @@ What is here today:
   leaves the range of the initial and outer temperatures.
 - `mrfoundry.solid.update_step`: one explicit time step, in NumPy. Another implementation can
   replace it (`update_step=`); the rest of the run stays the same.
+- `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
+  output times are too coarse for.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
