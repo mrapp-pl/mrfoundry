@@ -22,8 +22,9 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
-The report describes the project **as saved in its file**. In the desktop app, an analysis that
-was run but not saved yet is not in it.
+The report describes the project **as saved in its file**. In the desktop app, a change of the mold
+top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
+asks "Save them before exporting?" and leaves the change out only after "Export saved version".
 
 ## Sections
 
@@ -142,12 +143,12 @@ and when the project has no casting model. The "Project" table counts these anal
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
-| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v2, current v3); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v3, current v4); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
 | Modulus unattributed area | Casting surface with no region voxel near it, in cm2. |
-| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Compare it with V: the voxel volume approximates the mesh volume, and the difference is an error the modulus carries. |
+| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the voxel volume approximates the mesh volume, and the difference is an error the modulus carries. |
 | Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
 | Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
 | Results file | The path of the stored distance field (`results/distance_field_001.npz`) and its SHA-256, or `none` (for example when the analysis was run with `--no-field`). |

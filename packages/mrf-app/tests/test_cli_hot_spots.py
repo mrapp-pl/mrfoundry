@@ -2,7 +2,10 @@
 
 import argparse
 import io
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +25,7 @@ from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.mesh import CellLimitError
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -29,6 +33,7 @@ from mrfoundry.workflow import (
     load_distance_field,
 )
 
+CLI_TIMEOUT_S = 120
 # Two 40 mm cubes joined by a 10 mm bar, in meters.
 DUMBBELL = [
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -404,6 +409,86 @@ def test_convergence_prints_h_and_half_h(
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
     assert dumbbell.read_bytes() == before  # nothing is stored
+
+
+def test_convergence_over_the_cell_limit_keeps_the_results_at_h(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2405: the finished zones were lost and the advice was to raise ``max_cells``."""
+
+    def without_time(out: str) -> list[str]:
+        return [line for line in out.splitlines() if not line.startswith("total time: ")]
+
+    args = ["hot-spots", str(dumbbell), "--riser-zone", "1"]
+    assert cli.main(args) == cli.EXIT_OK
+    plain = capsys.readouterr()
+
+    def over_the_limit(*_args: object) -> None:
+        raise CellLimitError(
+            "the grid would have 11 cells, more than max_cells=10; "
+            "use a coarser spacing or raise max_cells"
+        )
+
+    monkeypatch.setattr(
+        "mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence", over_the_limit
+    )
+    assert cli.main([*args, "--convergence"]) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert "zones: 2" in captured.out
+    assert "feeding routes: riser zones 1" in captured.out
+    assert without_time(captured.out) == without_time(plain.out)
+    *warnings, error = captured.err.splitlines()
+    assert warnings == plain.err.splitlines()  # the warnings at h are kept too
+    assert error == (
+        "error: the convergence check needs a finer grid (h/2), which would exceed the cell "
+        "limit: the grid would have 11 cells, more than max_cells=10; the results at h are "
+        "printed on stdout; for the check, run a coarser analysis first "
+        "(mrf analyze --spacing-mm), or run without --convergence"
+    )
+
+
+_RUN_MRF_OVER_THE_CELL_LIMIT = """
+import sys
+from mrfoundry.app import cli, feeding_zone_extras_job
+from mrfoundry.mesh import CellLimitError
+
+def over_the_limit(*args):
+    raise CellLimitError("too many cells; raise max_cells")
+
+feeding_zone_extras_job.run_hot_spot_convergence = over_the_limit
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+def test_convergence_over_the_cell_limit_without_a_reader_of_stdout_exits_with_1(
+    dumbbell: Path,
+) -> None:
+    """The buffered results must not fail again in Python's flush at shutdown (exit code 120)."""
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _RUN_MRF_OVER_THE_CELL_LIMIT,
+                "hot-spots",
+                str(dumbbell),
+                "--convergence",
+            ],
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": ""},
+            timeout=CLI_TIMEOUT_S,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+    assert result.returncode == cli.EXIT_ERROR
+    assert "error: the convergence check needs a finer grid (h/2)" in result.stderr
+    assert "Exception ignored" not in result.stderr
 
 
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:

@@ -60,6 +60,7 @@ from typing import Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import (
     Result,
@@ -495,7 +496,8 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(parts))
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
-        raise ValueError(f"the fractions of {name} add up to {total}, not 1")
+        total_text, _ = outside_limit_texts(total, 1.0, side="above" if total > 1.0 else "below")
+        raise ValueError(f"the fractions of {name} add up to {total_text}, not 1")
     # A total above 1 can make a fraction near the smallest normal float subnormal; that
     # fraction would pass its lost precision on to an area or a flow that is normal again.
     return tuple(
