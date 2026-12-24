@@ -17,11 +17,12 @@ The count can be too high in two rare cases, where a body is hidden in a part of
 one component deep in a nested assembly (``SPECIFIED_HIGHER_USAGE_OCCURRENCE``) counts in every copy
 of its subassembly, and one of several mapped items, hidden in one placement of a component, counts
 as if the whole component were hidden there.
+
+A body also counts when only its exact form is hidden and linked triangles in another representation
+are not.
 """
 
 from __future__ import annotations
-
-from typing import Literal
 
 from OCP.StepRepr import (
     StepRepr_NextAssemblyUsageOccurrence,
@@ -53,9 +54,11 @@ _TESSELLATED_BODY_TYPES = (StepVisual_TessellatedShell, StepVisual_TessellatedSo
 
 _CONTEXT_STYLE = "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM"
 
-# A node on the way from a product to a body: a kind and an entity. A representation has two, as in
-# :meth:`~mrfoundry.cad.step_shape_graph._ShapeGraph._built_copies`.
-type _Node = tuple[Literal["product", "shape", "items", "body"], int]
+# A node on the way from a product to a body: a kind and an entity. The kinds are ``"product"``,
+# ``"body"``, ``"shape"`` and ``"items"`` for a representation, as in
+# :meth:`~mrfoundry.cad.step_shape_graph._ShapeGraph._built_copies`, and one more for a
+# representation as a part of one product; see :func:`_parents`.
+type _Node = tuple[str, int]
 
 
 def hidden_body_count(graph: _ShapeGraph) -> int:
@@ -93,7 +96,7 @@ def hidden_body_count(graph: _ShapeGraph) -> int:
     for path, shape in graph._definitions:
         if shape in hidden_in:
             hidden_in[path[2]] = hidden_in.get(path[2], set()) | hidden_in[shape]
-    parents = _parents(graph, bodies)
+    parents = _parents(graph, bodies, hidden | hidden_in.keys())
     # Bodies in the same places are hidden alike, so each such group is counted once.
     groups: dict[object, list[int]] = {}
     for body in bodies:
@@ -177,19 +180,40 @@ def _placed_uses(graph: _ShapeGraph) -> dict[int, set[int]]:
     }
 
 
-def _parents(graph: _ShapeGraph, bodies: set[int]) -> dict[_Node, list[tuple[_Node, int | None]]]:
+def _parents(
+    graph: _ShapeGraph, bodies: set[int], maybe_hidden: set[int]
+) -> dict[_Node, list[tuple[_Node, int | None]]]:
     """The nodes that lead to each node, each with the entity that places the copy, if any.
 
-    That entity is a ``MAPPED_ITEM`` or a ``NEXT_ASSEMBLY_USAGE_OCCURRENCE``. The ways are those
-    OCCT takes, as in :meth:`~mrfoundry.cad.step_shape_graph._ShapeGraph._built_copies`.
+    That entity is a ``MAPPED_ITEM`` or a ``NEXT_ASSEMBLY_USAGE_OCCURRENCE``, or the representation
+    that defines a product and leads to another one. The ways are those OCCT takes, as in
+    :meth:`~mrfoundry.cad.step_shape_graph._ShapeGraph._built_copies`. A body that a product
+    reaches in several ways is in the shape once
+    (:mod:`mrfoundry.cad.step_repeated_shapes`), so only one way is kept: one that
+    is not in ``maybe_hidden``, if there is one.
     """
     parents: dict[_Node, list[tuple[_Node, int | None]]] = {}
 
     def add(parent: _Node, child: _Node, placed_by: int | None = None) -> None:
         parents.setdefault(child, []).append((parent, placed_by))
 
-    for product, representation in {(path[2], shape) for path, shape in graph._definitions}:
-        add(("product", product), ("shape", representation))
+    for product, ways in graph._representation_ways().items():
+        reached: set[int] = set()
+        listed: set[int] = set()  # the items of these representations
+        for definition, representation in sorted(
+            ways, key=lambda way: not maybe_hidden.isdisjoint(way)
+        ):
+            if representation in reached:
+                continue
+            own: _Node = (f"items of product {product}", representation)
+            add(("product", product), own, definition)
+            for body in set(graph._targets(representation, bodies)) - listed:
+                add(own, ("body", body))
+            for item in set(graph._targets(representation, graph._items)) - listed:
+                for mapped in graph._mapped(item):
+                    add(own, ("shape", mapped), item)
+            reached.add(representation)
+            listed.update(graph._references[representation])
     for representation in graph._representations:
         related = {
             other

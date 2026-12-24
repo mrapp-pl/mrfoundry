@@ -3147,6 +3147,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not belong to it, delete them in CAD and export the model again.</source>
         <translation>Plik zawiera bryły ukryte w programie CAD; zostały wczytane jako część odlewu. Jeśli do niego nie należą, usuń je w programie CAD i wyeksportuj model ponownie.</translation>
     </message>
+    <message>
+        <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
+        <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
+    </message>
 </context>
 <context>
     <name>OfferBox</name>

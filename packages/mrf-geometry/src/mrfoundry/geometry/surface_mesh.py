@@ -70,6 +70,8 @@ class ImportWarningCode(StrEnum):
     """The file declares no length unit or an inconsistent one; an assumption was made."""
     HIDDEN_BODIES = "hidden_bodies"
     """The file has bodies that are hidden in CAD; they were read as part of the casting."""
+    SEVERAL_REPRESENTATIONS = "several_representations"
+    """A part of the file has two shapes in the same place; both were read."""
 
 
 VOLUME_UNRELIABLE_CODES: Final = frozenset(

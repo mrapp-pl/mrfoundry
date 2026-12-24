@@ -213,8 +213,11 @@ line prints the reason itself after `error:`. The reason is one of:
   in CAD before the analysis. If the model has several separate bodies, overlaps between them
   were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
-- **Cause:** holes, or edges that are not shared by exactly two triangles.
-- **What to do:** repair the model in CAD. The analysis cannot run on an open surface; the
+- **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
+  part in two forms gives this too, although the model is sound: the import then also warns about two
+  shape representations in the same place, see [Other import warnings](#other-import-warnings).
+- **What to do:** with that other warning, export the part again with only one of the two forms.
+  Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
   analyzed. Repair it in CAD first." The English message "voxelization needs a watertight surface
   mesh; repair the model in CAD first" is under **Show Details...**, in the log file, and printed
@@ -285,6 +288,18 @@ column):
   mark the body itself although only one copy of the component is hidden (files written with the
   OCCT library do so); N then counts all its copies. A body hidden in only one view of a drawing gives no warning
   (`mrf-cad/src/mrfoundry/cad/step_hidden_bodies.py`, `hidden_body_count`).
+- "The file has a part with two shape representations in the same place; both were read. If they
+  show the same part, the model has it twice: export the part again with only one of them." (STEP) A
+  STEP file can store a part in several forms: its exact faces and a mesh of triangles, or the exact
+  shape and a simplified one. When the file lists the same body in both forms, or links the triangles
+  to the exact body, the part is read once and there is no warning. Otherwise the app cannot know whether the second form is the same part or
+  another body, so it reads both. The volume is then too large, and the import can also say that the
+  surface is not watertight or that bodies overlap. In that case do not repair the model: look in the
+  export settings of the CAD program for the shape forms it writes, choose one, and export again. If
+  the two shapes are different bodies, for example a pin in a recess, there is nothing to do. The
+  tooltip of the warnings and the command line name the two:
+  `<file> has a part with two shape representations in the same place (N found, first: ... and ...); ...`
+  (`mrf-cad/src/mrfoundry/cad/step_repeated_shapes.py`, `overlapping_representations`).
 
 ## Opening and saving a project
 
@@ -700,6 +715,7 @@ available only when the project holds a STEP solid.
 | `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `warning: <file> has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: <file> has a part with two shape representations in the same place (N found, first: ... and ...); both were read, ...` | A STEP file that stores a part in two forms, for example exact and simplified. If both show the same part, export it again with only one of them; do not repair the model. See [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |

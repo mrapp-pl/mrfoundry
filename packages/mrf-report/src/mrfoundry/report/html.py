@@ -513,6 +513,11 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "casting. If they do not belong to it, delete them in CAD and export the model "
             "again."
         ),
+        "several_representations": (
+            "The file has a part with two shape representations in the same place; both were "
+            "read. If they show the same part, the model has it twice: export the part again "
+            "with only one of them."
+        ),
     }
 )
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
