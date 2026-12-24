@@ -148,8 +148,8 @@ def test_a_tie_is_named_as_a_tie(chat: Chat) -> None:
     )
     assert chat.shown("[[call-2:/ascending]]") == (
         "3 compared values, the smallest first: modulus of zone 1 = 12.0 mm; "
-        "equal to a smaller one within rounding and stated uncertainty: modulus of zone 2 = 12.0 mm; "
-        "modulus of zone 3 = 20.0 mm"
+        "equal to a smaller one within rounding and stated uncertainty: "
+        "modulus of zone 2 = 12.0 mm; modulus of zone 3 = 20.0 mm"
     )
 
 
