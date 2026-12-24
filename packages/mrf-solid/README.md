@@ -41,6 +41,8 @@ Limits of the solver:
   front it belongs to the far side of the cell and not to its center.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).
+- Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
+  and 8 more for the solid fraction. Ask for few output times on a large grid.
 - The solution is not yet compared with an analytic solution of freezing: that needs a page of
   a handbook (`TODO(source)`). The tests use hand calculations and conservation laws.
 
