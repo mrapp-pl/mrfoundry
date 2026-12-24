@@ -103,6 +103,9 @@ _LIMITS: Final = (
     "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
     "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
     "ingate area.",
+    "Entered ingate areas are compared with the surface of the casting only as a whole: a warning "
+    "says when they are together larger than it. An area that is wrong but still fits on the "
+    "casting is not found, and areas from the gating ratio are not compared with the surface.",
     "The layout checks that need more than these inputs (velocity reducer, filter in free fall, "
     "one-sided runner) and the sprue taper (G5) are not made.",
 )
