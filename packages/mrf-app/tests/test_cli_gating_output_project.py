@@ -1,6 +1,8 @@
 """``mrf gating`` and ``mrf mesh --surface-out`` do not write over another project (#2353).
 
-Also with ``--force``. ``mrf export-step`` and ``mrf report`` are in ``test_cli_output_suffix.py``.
+Also with ``--force``. The chain of links (#2376) is tested for all four commands that write a
+file: ``mrf gating``, ``mrf mesh``, ``mrf report`` and ``mrf export-step``. The other tests of
+``mrf export-step`` and ``mrf report`` are in ``test_cli_output_suffix.py``.
 The project is built in ``tmp_path`` from a generated box, and every input is fictitious.
 """
 
@@ -162,3 +164,39 @@ def test_mesh_refuses_a_surface_link_to_another_project(
     assert capsys.readouterr() == ("", message)
     assert other.read_bytes() == KEEP
     assert link.is_symlink()
+
+
+def _export(project: Path, command: str, output: Path) -> int:
+    """Run ``command`` with ``--force`` and ``output`` as its file."""
+    if command == "gating":
+        return _gating(project, "--html", output, "--force")
+    option = "--surface-out" if command == "mesh" else "-o"
+    return main([command, str(project), option, str(output), "--force"])
+
+
+COMMANDS = pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ("gating", "x.html"),
+        ("mesh", "x.stl"),
+        ("report", "x.html"),
+        ("export-step", "x.step"),
+    ],
+)
+
+
+@COMMANDS
+def test_a_project_that_is_a_link_is_not_replaced_through_another_link(
+    project: Path, capsys: pytest.CaptureFixture[str], command: str, name: str
+) -> None:
+    blob = project.with_name("blob")
+    blob.write_bytes(KEEP)
+    other = _link(project.with_name("two.mrcast"), blob)
+    output = _link(project.with_name(name), other)
+
+    assert _export(project, command, output) == 1
+
+    assert "a link to" in capsys.readouterr().err
+    assert blob.read_bytes() == KEEP
+    assert output.is_symlink()
+    assert other.is_symlink()
