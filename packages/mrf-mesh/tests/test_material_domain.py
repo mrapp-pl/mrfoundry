@@ -1816,3 +1816,64 @@ def test_a_chill_past_the_plane_is_cut_without_a_warning() -> None:
         if w.quantity == material_domain.CUT_BODY_QUANTITY
     ]
     assert cut_off == [2 * 6 * 2]
+
+
+@pytest.mark.parametrize("at_maximum", [False, True])
+def test_a_body_that_ends_just_before_the_plane_gives_a_warning(at_maximum: bool) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+
+    def with_riser(gap: float) -> GeneratedMaterialDomain:
+        low, high = (4.0, 8.0 - gap) if at_maximum else (gap, 4.0)
+        riser = _body("riser", RISER, _box((low, 0, 4), (high, 8, 8)))
+        return _cut(casting, riser, sides=((0, at_maximum),))
+
+    def gaps(result: GeneratedMaterialDomain) -> list[float | None]:
+        return [w.value for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+
+    # A gap of up to half a cell still has the cells of the last layer; one of a whole cell is seen.
+    for gap in (0.0, 0.25):
+        both = with_riser(gap)
+        assert {face.name for face in both.cut_faces} == {"casting", "riser"}
+        assert gaps(both) == []
+    short = with_riser(0.75)
+    assert [face.name for face in short.cut_faces] == ["casting"]
+    assert gaps(short) == pytest.approx([0.75])
+    assert gaps(with_riser(1.0)) == []
+
+
+def test_two_cut_sides_are_both_checked() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    # Cut at the maximum of x, but its end towards the maximum of y is a ridge.
+    ridge = SurfaceMesh.from_arrays(
+        [(x * H, y * H, z * H) for x in (4, 8) for y, z in ((6, 4), (8, 8), (6, 12))],
+        [(0, 2, 1), (3, 4, 5), (0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (2, 0, 3), (2, 3, 5)],
+    )
+    sides = ((0, True), (1, True))
+    result = _cut(casting, sides=sides)
+    assert [(face.axis, face.at_maximum) for face in result.cut_faces] == list(sides)
+    with pytest.raises(ValueError, match="cut face on y_max of body 'riser' is not flat") as error:
+        _cut(casting, _body("riser", RISER, ridge), sides=sides)
+    assert "cut all metal bodies at the plane of symmetry" in str(error.value)
+
+
+def test_a_chill_behind_the_plane_says_so() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    chill = _body("chill", CHILL, _box((-5, 0, 4), (-1, 6, 8)), CHILL_METAL)
+    messages = [
+        w.message
+        for w in _cut(casting, chill).warnings
+        if w.quantity == material_domain.BODY_CELLS_QUANTITY
+    ]
+    assert len(messages) == 1
+    assert "behind the plane where the model is cut" in messages[0]
+
+
+def test_the_record_of_a_cut_face_has_both_areas() -> None:
+    # The face is 8.25 cells high, its voxel faces 8.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 8.25)))
+    [face] = _cut(casting).cut_faces
+    assert face.voxel_area_m2 == pytest.approx(64 * H * H)
+    assert face.surface_area_m2 == pytest.approx(66 * H * H)
+    record = face.to_provenance()
+    assert record["voxel_area_m2"] == face.voxel_area_m2
+    assert record["surface_area_m2"] == face.surface_area_m2

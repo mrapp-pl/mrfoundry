@@ -1617,3 +1617,12 @@ def test_the_warning_names_the_uncut_side_and_the_body_there() -> None:
     )
     [warning] = [w for w in run.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
     assert "(y_max: tall)" in warning.message
+
+
+def test_a_riser_that_just_misses_the_plane_gives_a_warning() -> None:
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.006, -0.02, 0.02), (0.04, 0.02, 0.06)))
+    run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert [face.name for face in run.domain.cut_faces] == ["casting"]
+    assert "cut_face_gap_voxels" in quantities(run)
+    assert UNCUT_CASTING_QUANTITY not in quantities(run)

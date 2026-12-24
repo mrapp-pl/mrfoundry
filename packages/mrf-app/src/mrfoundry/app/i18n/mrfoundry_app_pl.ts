@@ -811,6 +811,10 @@
         <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie: ustaw po tej stronie grubość masy równą 0. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
     </message>
     <message>
+        <source>A metal body ends less than a voxel before the plane where other metal is cut, and gets mold beside its end. If all are cut at the same plane, make the faces of the cut lie in one plane.</source>
+        <translation>Bryła metalu kończy się mniej niż jeden woksel przed płaszczyzną, w której przecięty jest inny metal, więc przy jej końcu jest masa formierska. Jeśli wszystkie bryły są przecięte w tej samej płaszczyźnie, wyrównaj ich powierzchnie przecięcia do jednej płaszczyzny.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>

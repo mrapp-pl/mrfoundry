@@ -88,6 +88,7 @@ from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     CUT_BODY_QUANTITY,
+    CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
@@ -808,6 +809,12 @@ class FieldPanel(QDockWidget):
                 "The voxel grid of the casting and the mold cuts off part of a chill or a sleeve "
                 "(voxels: {count}). Give a larger sand thickness on that side."
             ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CUT_GAP_QUANTITY:
+            return self.tr(
+                "A metal body ends less than a voxel before the plane where other metal is cut, "
+                "and gets mold beside its end. If all are cut at the same plane, make the faces of "
+                "the cut lie in one plane."
+            )
         if warning.quantity == DISPUTED_CELLS_QUANTITY and warning.value is not None:
             return self.tr(
                 "Bodies of different mold materials overlap, and no rule says which one comes "
