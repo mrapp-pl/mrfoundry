@@ -244,8 +244,10 @@ def _position_regions_m(
             values[box] >= spot.inscribed_radius_m - depth
         )
         if spot.unresolved_saddle_m is not None:
-            # The peak lies above the saddle (its prominence is positive), so it stays in.
-            candidate &= values[box] > spot.unresolved_saddle_m
+            # As in the core, the peak stays in where it does not lie above the saddle.
+            candidate &= (values[box] > spot.unresolved_saddle_m) | (
+                values[box] == spot.inscribed_radius_m
+            )
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
         region = np.argwhere(labels == labels[peak]) + start

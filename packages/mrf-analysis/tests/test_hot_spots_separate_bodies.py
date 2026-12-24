@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis import hot_spots
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import FEEDING_UNFED_ZONE_QUANTITY, feeding_routes
-from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+from mrfoundry.analysis.hot_spot_convergence import _position_regions_m, hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
     HotSpot,
@@ -167,6 +167,59 @@ def test_every_body_gives_the_result_it_gives_alone(
         assert together.regional_maxima == maxima
         bodies_seen += count
     assert bodies_seen > 60
+
+
+def _smooth_body(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """A random solid and a smooth field on it, both with an empty border."""
+    noise = ndimage.gaussian_filter(rng.random((14, 15, 16)), 1.0)
+    mask = np.pad(noise > np.quantile(noise, 0.5), 1)
+    values = ndimage.gaussian_filter(rng.random(mask.shape), 0.8)
+    values = (values - values.min()) / np.ptp(values) * 0.012 + 0.0005
+    return mask, np.where(mask, values, 0.0)
+
+
+@pytest.mark.parametrize("reference", list(DistanceReference))
+def test_bodies_that_do_not_touch_do_not_change_each_other(reference: DistanceReference) -> None:
+    """The passes of one body must not decide the steps in which another one is divided."""
+    rng = np.random.default_rng(2209)
+    for _ in range(12):
+        bodies = [_smooth_body(rng) for _ in range(2)]
+        both = VoxelGrid(
+            mask=np.concatenate([mask for mask, _ in bodies]),
+            origin_m=(0.0, 0.0, 0.0),
+            spacing_m=(0.001, 0.001, 0.001),
+        )
+        values = np.concatenate([value for _, value in bodies])
+        together = find_hot_spots(
+            DistanceField(both, values, reference=reference), min_prominence_m=5e-4
+        )
+        for number, (mask, value) in enumerate(bodies):
+            grid = replace(both, mask=mask)
+            alone = find_hot_spots(
+                DistanceField(grid, value, reference=reference), min_prominence_m=5e-4
+            )
+            zones = together.zones[number * len(mask) :][: len(mask)]
+            pairs = np.unique(np.stack([zones[mask], alone.zones[mask]]), axis=1)
+            assert pairs.shape[1] == len(alone.hot_spots)
+
+
+def test_the_position_region_keeps_a_peak_below_a_saddle_of_its_zone() -> None:
+    """A border drawn again can give a zone a maximum whose saddle is above its own peak. The
+    core and the position region are then the peak alone, not everything outside the region."""
+    rng = np.random.default_rng(2)
+    seen = 0
+    for _ in range(40):
+        mask, values = _smooth_body(rng)
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.001, 0.0012, 0.0015))
+        field = DistanceField(grid, values, reference=DistanceReference.SURFACE)
+        analysis = find_hot_spots(field, min_prominence_m=0.0005)
+        regions = _position_regions_m(analysis)
+        for spot, region in zip(analysis.hot_spots, regions, strict=True):
+            saddle_m = spot.unresolved_saddle_m
+            if saddle_m is not None and saddle_m >= spot.inscribed_radius_m:
+                seen += 1
+                assert len(region) == spot.core_voxel_count == 1
+    assert seen > 0
 
 
 def _joined_everywhere(field: DistanceField) -> HotSpotAnalysis:

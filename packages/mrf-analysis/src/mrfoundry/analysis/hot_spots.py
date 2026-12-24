@@ -79,15 +79,16 @@ surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_me
   center into another body leaves the first one through its own surface.
 
 No tolerance on the grid enters. This rule never splits a casting that is one body: it gives the
-result of version 3, also with voxels that touch only at an edge or a corner at a tilted corner or
-in a thin tilted web. A web whose voxels do not touch at all is still lost, as in version 3: at 0.6
-voxels of thickness that split 3 of the 60 tilted grids of two blocks described below. Measured at
-2 mm voxels:
+bodies and necks of version 3, also with voxels that touch only at an edge or a corner at a tilted
+corner or in a thin tilted web. A web whose voxels do not touch at all is still lost, as in version
+3: at 0.6 voxels of thickness that split 3 of the 60 tilted grids of two blocks described below.
+Measured at 2 mm voxels:
 
 * A 40 mm and a 30 mm cube 0.5 to 2 voxels apart, 60 random rotations: of the 49 grids that
   separate the cubes by faces, version 3 gave a neck on 24 and this version on none.
 * 171 random rotations each of a cube, a plate and an L, T and X junction: 11 of the 855 grids
-  hold a corner voxel without a face link to the rest. All 855 results are those of version 3.
+  hold a corner voxel without a face link to the rest. All 855 gave the bodies and
+  necks of version 3.
 
 **Without a surface mesh** (a bare voxel grid, or a mesh that is not watertight) a body is a part
 of the solid connected through voxel faces only. The choice is between two errors. Joining voxels
@@ -153,6 +154,9 @@ be told from the peak on this grid. When the zone holds an unresolved maximum (s
 saddle, so it does not reach across the neck to that maximum. Its voxel count and centroid
 are reported, and so is the highest saddle of an unresolved maximum of the zone
 (:attr:`HotSpot.unresolved_saddle_m`), so that other analyses can stop at it as well.
+A border drawn again (step 4) can put such a maximum into a zone whose own peak is not above the
+saddle, with a threshold below one voxel diagonal; the core is then only the connected voxels with
+the peak value.
 
 The core is not a good place to look for the position. Next to a junction of plates the
 true distance over the mid-planes of the plates is lower than at the junction by much less
@@ -503,9 +507,9 @@ class HotSpot:
         zone_voxel_count: Number of voxels in the feeding zone.
         zone_volume_m3: Voxel volume of the feeding zone.
         unresolved_saddle_m: Highest saddle of an unresolved maximum of the zone (module
-            docstring, "Warnings"): the core keeps only the voxels above it (module
-            docstring, "Core and position"), which changes the core only when it lies
-            within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
+            docstring, "Warnings"): the core keeps only the voxels above it and those
+            as high as the peak (module docstring, "Core and position"). That changes the core
+            only when it lies within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
             unresolved maximum.
         warnings: Warnings (rule 11).
     """
@@ -1512,28 +1516,25 @@ def find_hot_spots(
     del zones
 
     if ascent is not None:
-        if body is None:
-            zone = _split_at_narrowest_stretch(
-                zone, values, ascent, inside, lookup, padded_shape, spacing, roots[hot_basins]
+        # Each body alone, as if the others were mold.
+        part = _components(inside, padded_shape) if body is None else body
+        hot_roots = roots[hot_basins]
+        lookup_own = np.full_like(lookup, -1)
+        for label in np.flatnonzero(np.bincount(part[hot_roots]) > 1).tolist():
+            own = np.flatnonzero(part == label).astype(index_dtype)
+            lookup_own[inside[own]] = np.arange(own.size, dtype=index_dtype)
+            zone[own] = _split_at_narrowest_stretch(
+                zone[own],
+                values[own],
+                np.searchsorted(own, ascent[own]).astype(index_dtype),
+                inside[own],
+                lookup_own,
+                padded_shape,
+                spacing,
+                np.searchsorted(own, hot_roots[part[hot_roots] == label]),
             )
-        else:
-            # Each body alone, as if the others were mold.
-            peaks_per_body = np.bincount(body[roots[hot_basins]])
-            for label in np.flatnonzero(peaks_per_body > 1).tolist():
-                own = np.flatnonzero(body == label).astype(index_dtype)
-                lookup_own = np.full_like(lookup, -1)
-                lookup_own[inside[own]] = np.arange(own.size, dtype=index_dtype)
-                own_peaks = roots[hot_basins][body[roots[hot_basins]] == label]
-                zone[own] = _split_at_narrowest_stretch(
-                    zone[own],
-                    values[own],
-                    np.searchsorted(own, ascent[own]).astype(index_dtype),
-                    inside[own],
-                    lookup_own,
-                    padded_shape,
-                    spacing,
-                    np.searchsorted(own, own_peaks),
-                )
+            lookup_own[inside[own]] = -1
+        del part, lookup_own
         del ascent
 
     # Cores: voxels of the zone, connected to the peak within the zone, within the
