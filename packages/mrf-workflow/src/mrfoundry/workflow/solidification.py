@@ -139,6 +139,7 @@ from mrfoundry.workflow.model_import import (
 __all__ = [
     "CASTING_BODY_NAME",
     "METAL_BYTES_PER_CELL",
+    "MOLD_HEIGHT_QUANTITY",
     "MOLD_TEMPERATURE_PARAMETER",
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
@@ -230,6 +231,9 @@ SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
 """Quantity of the warning that a symmetry plane has mold before it, so it does not cut the
 casting."""
 
+MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
+"""Quantity of the warning that the height of the mold above an open top was not given."""
+
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
 
@@ -319,6 +323,9 @@ class SolidificationInputs:
         open_casting_top: whether the top of the casting is open to the air.
         up: the direction that is up, for the open tops; from the mold orientation of the
             project when left out. Without an open top it is not used and not checked.
+        mold_above_open_top_m: how far the mold stands above the highest open top; 0 when they are
+            level. It replaces the sand thickness on that side. Left out, the sand thickness sets
+            the height of the mold, and the run warns.
         thermocouples: points where the temperature of every step is recorded.
     """
 
@@ -337,6 +344,7 @@ class SolidificationInputs:
     thermocouples: Sequence[Thermocouple] = ()
     open_casting_top: bool = False
     up: ArrayLike | None = None
+    mold_above_open_top_m: float | None = None
 
     def __post_init__(self) -> None:
         _require_bool("open_casting_top", self.open_casting_top)
@@ -673,6 +681,7 @@ def prepare_solidification(
         sand_material=given.sand_material,
         open_tops=open_tops,
         up=up,
+        mold_above_open_top_m=inputs.mold_above_open_top_m,
         max_cells=limits.max_cells,
     )
     _require_contacts(domain.domain, given)
@@ -685,6 +694,7 @@ def prepare_solidification(
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
+        *(_rule_warning(w) for w in _mold_height_warnings(domain)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -780,6 +790,11 @@ def _open_tops(inputs: SolidificationInputs) -> tuple[str, ...]:
     names = tuple(body.name for body in inputs.bodies if body.open_top)
     if inputs.open_casting_top:
         names = (CASTING_BODY_NAME, *names)
+    if not names and inputs.mold_above_open_top_m is not None:
+        raise ValueError(
+            "mold_above_open_top_m is given, but no body has an open top; set open_top of the "
+            "riser or open_casting_top, or leave it out"
+        )
     if not names and inputs.outer is not None and inputs.outer.open_metal is not None:
         raise ValueError(
             "outer gives a condition for open metal, but no body has an open top; set open_top of "
@@ -1314,6 +1329,28 @@ def _symmetry_warnings(
     )
 
 
+def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
+    """The height of the mold above an open top was not given (#2503)."""
+    if not domain.open_tops or domain.mold_above_open_top_m is not None:
+        return ()
+    top = domain.open_tops[0]
+    height_m = domain.sand_cells[top.axis][top.upwards] * domain.domain.spacing_m[top.axis]
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MOLD_HEIGHT_QUANTITY,
+            value=height_m,
+            message=(
+                f"the mold ends {height_m:.3g} m above the highest metal, as the sand thickness "
+                "says, because its height above the open top was not given. If the open top is "
+                "level with the mold, the mold above it takes up heat that it would not take up in "
+                "reality, and the metal freezes too soon. Give mold_above_open_top_m, 0 for a "
+                "level top"
+            ),
+        ),
+    )
+
+
 def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
     """Another metal body reaches a side without sand, and the casting ends before it (#2482)."""
     cut = {(face.name, face.axis, face.at_maximum) for face in domain.cut_faces}
@@ -1321,7 +1358,7 @@ def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarnin
         (pair[at_maximum], [name for name, *where in sorted(cut) if where == [axis, at_maximum]])
         for axis, pair in enumerate(_SIDES)
         for at_maximum in (False, True)
-        if domain.sand_cells[axis][at_maximum] == 0
+        if domain.sand_thickness_m[axis][at_maximum] == 0
         and (CASTING_BODY_NAME, axis, at_maximum) not in cut
     ]
     if not sides:
@@ -1427,6 +1464,7 @@ def _provenance(
             ],
             "open_tops": list(open_tops),
             "up": None if up is None else list(up),
+            "mold_above_open_top_m": _plain(inputs.mold_above_open_top_m),
             "thermocouples": [
                 {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples

@@ -84,6 +84,7 @@ from mrfoundry.workflow import (
 )
 from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.solidification import (
+    MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
@@ -1626,3 +1627,42 @@ def test_a_riser_that_just_misses_the_plane_gives_a_warning() -> None:
     assert [face.name for face in run.domain.cut_faces] == ["casting"]
     assert "cut_face_gap_voxels" in quantities(run)
     assert UNCUT_CASTING_QUANTITY not in quantities(run)
+
+
+def test_the_mold_can_end_level_with_an_open_top() -> None:
+    given: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": (0.0, 0.0, 1.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "settings": RunSettings(end_time_s=1000.0, stop_when_solid=True),
+        "spacing_m": 0.01,
+        "sand_thickness_m": 0.03,
+    }
+    high = run_solidification(CUBE.mesh, inputs(**given))
+    [warning] = [w for w in high.warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.value == pytest.approx(0.03)
+
+    level = run_solidification(CUBE.mesh, inputs(**given, mold_above_open_top_m=0.0))
+    assert MOLD_HEIGHT_QUANTITY not in quantities(level)
+    assert UNCUT_CASTING_QUANTITY not in quantities(level)
+    assert level.provenance["inputs"]["mold_above_open_top_m"] == 0.0
+    # The same domain without the three layers above the metal, given to the solver directly.
+    ids = high.domain.domain.material_ids
+    np.testing.assert_array_equal(level.domain.domain.material_ids, ids[:, :, :-3])
+    [slow], [fast] = level.regions, high.regions
+    assert slow.last_solidification_time_s is not None
+    assert fast.last_solidification_time_s is not None
+    assert slow.last_solidification_time_s > fast.last_solidification_time_s
+
+    # A top without heat flow is a plane of symmetry: the block and its mirror image freeze alike.
+    double = box((0.0, 0.0, 0.0), (0.04, 0.04, 0.08))
+    del given["open_casting_top"], given["outer"]
+    whole = run_solidification(double, inputs(**given))
+    np.testing.assert_allclose(
+        level.result.solidification_time_s,
+        whole.result.solidification_time_s[:, :, : level.domain.domain.shape[2]],
+        rtol=1e-9,
+    )
+
+    with pytest.raises(ValueError, match="no body has an open top"):
+        run_solidification(CUBE.mesh, inputs(mold_above_open_top_m=0.0))

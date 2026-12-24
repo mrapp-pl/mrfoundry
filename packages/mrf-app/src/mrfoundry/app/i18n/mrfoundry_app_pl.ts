@@ -815,6 +815,10 @@
         <translation>Bryła metalu kończy się mniej niż jeden woksel przed płaszczyzną, w której przecięty jest inny metal, więc przy jej końcu jest masa formierska. Jeśli wszystkie bryły są przecięte w tej samej płaszczyźnie, wyrównaj ich powierzchnie przecięcia do jednej płaszczyzny.</translation>
     </message>
     <message>
+        <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest metal. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality.</source>
+        <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższym metalem. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>

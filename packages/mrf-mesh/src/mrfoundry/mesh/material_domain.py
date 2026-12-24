@@ -40,8 +40,11 @@ Open tops
 A riser, or the casting, can have a top that is open to the air. The caller names such a body in
 ``open_tops`` and gives the direction that is up. The cells above its highest layer of cells are
 then not in the domain, up to the end of the box (:data:`OUTSIDE_DOMAIN_ID`), so the metal has
-an open surface there. The mold beside this shaft stays as high as the sand thickness makes it.
-What the surface gives off to the air is a condition of the run, not of the domain.
+an open surface there. The mold beside this shaft stays as high as the sand thickness makes it, so
+it always stands above the open top. ``mold_above_open_top_m`` replaces the sand thickness on that
+side of the box: the mold then ends that far above the highest open top, rounded up to whole cells,
+and 0 makes it level with that top. All other metal must lie at least one cell below the end of the
+mold. What the surface gives off to the air is a condition of the run, not of the domain.
 
 The level of the liquid is flat, so the top must be flat across the up direction, and up must lie
 along an axis of the grid. The top is the part of the surface that lies at most
@@ -177,7 +180,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
@@ -916,6 +919,8 @@ class GeneratedMaterialDomain:
         warnings: Warnings (rule 11, module docstring).
         open_tops: The open tops, in the order of the bodies.
         cut_faces: The faces of the metal on the sides without sand, in the order of the bodies.
+        mold_above_open_top_m: The height of the mold above the highest open top asked for; it
+            replaces ``sand_thickness_m`` on that side. ``None`` when it was left out.
     """
 
     domain: MaterialDomain
@@ -929,6 +934,7 @@ class GeneratedMaterialDomain:
     warnings: tuple[RuleWarning, ...] = ()
     open_tops: tuple[OpenTop, ...] = ()
     cut_faces: tuple[CutFace, ...] = ()
+    mold_above_open_top_m: float | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -948,6 +954,7 @@ class GeneratedMaterialDomain:
             "unattributed_area_m2": self.unattributed_area_m2,
             "open_tops": [top.to_provenance() for top in self.open_tops],
             "cut_faces": [face.to_provenance() for face in self.cut_faces],
+            "mold_above_open_top_m": self.mold_above_open_top_m,
             "warnings": [
                 {
                     "code": w.code.value,
@@ -1226,6 +1233,7 @@ def generate_material_domain(
     sand_material: str,
     open_tops: Collection[str] = (),
     up: ArrayLike | None = None,
+    mold_above_open_top_m: float | None = None,
     max_cells: int = MAX_CELLS,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
@@ -1244,6 +1252,8 @@ def generate_material_domain(
         open_tops: Names of the metal bodies whose top is open to the air.
         up: The direction that is up, along an axis of the grid, of any length. Required with
             ``open_tops``; without them it is not used.
+        mold_above_open_top_m: How far the mold stands above the highest open top, zero included.
+            Left out, the sand thickness on that side sets the height of the mold.
         max_cells: Software limit on the number of cells of the domain; an integer.
 
     Returns:
@@ -1282,6 +1292,7 @@ def generate_material_domain(
             f"the open top points to {_side_name(*direction)}, where the sand thickness is 0: a "
             "liquid surface is no plane of symmetry"
         )
+    mold_height = _checked_mold_height(mold_above_open_top_m, direction)
     table = MaterialTable.of(
         [(body.category, body.material) for body in given]
         + [(MaterialCategory.SAND, sand_material)]
@@ -1304,6 +1315,13 @@ def generate_material_domain(
         [_cells_to_cover(side, h, 0.0) if side else 0 for side in pair]
         for pair, h in zip(thickness, grid.spacing_m, strict=True)
     ]
+    if mold_height is not None and direction is not None:
+        axis, upwards = direction
+        sand[axis][int(upwards)] = _sand_above_metal(
+            {given[index].name: (fill, index in opened) for index, fill in metal.items()},
+            direction,
+            _cells_to_cover(mold_height, grid.spacing_m[axis], 0.0) if mold_height else 0,
+        )
     # Python integers: the product of the shape cannot overflow before it is checked.
     low = [int(first) - before for first, (before, _) in zip(metal_low, sand, strict=True)]
     shape = [
@@ -1373,7 +1391,7 @@ def generate_material_domain(
     open_faces = tuple(
         tops[index].record(cells[index].material_id, grid.spacing_m) for index in sorted(tops)
     )
-    _check_no_other_open_metal(domain, tops.values())
+    _check_no_other_open_metal(domain, tops.values(), corner)
     cut_faces = tuple(
         cut.record_cut(cells[index].material_id, grid.spacing_m)
         for index, cut in sorted(cuts, key=lambda item: item[0])
@@ -1421,6 +1439,7 @@ def generate_material_domain(
         ),
         open_tops=open_faces,
         cut_faces=cut_faces,
+        mold_above_open_top_m=mold_height,
     )
 
 
@@ -1524,6 +1543,50 @@ def _up_axis(up: ArrayLike | None) -> tuple[int, bool]:
             "oblique liquid level the cells form a staircase. Turn the model first"
         )
     return axis, bool(vector[axis] > 0.0)
+
+
+def _checked_mold_height(value: float | None, up: tuple[int, bool] | None) -> float | None:
+    if value is None:
+        return None
+    height = _real_as_float(value, "mold_above_open_top_m")
+    if not (math.isfinite(height) and height >= 0.0):
+        raise ValueError(f"mold_above_open_top_m must be finite and not negative, got {value!r}")
+    if up is None:
+        raise ValueError("mold_above_open_top_m needs a body with an open top; open_tops is empty")
+    return height
+
+
+def _sand_above_metal(
+    metal: Mapping[str, tuple[_Fill, bool]], up: tuple[int, bool], above: int
+) -> int:
+    """Cells of sand above all metal when the mold ends ``above`` cells over the highest open top.
+
+    ``metal`` gives the cells of each metal body and whether its top is open. Metal without an open
+    top needs a cell of mold above it.
+    """
+    axis, upwards = up
+    heights = {
+        name: int(fill.high[axis]) if upwards else -int(fill.low[axis])
+        for name, (fill, _) in metal.items()
+        if fill.mask.size
+    }
+    levels = [heights[name] for name, (_, is_open) in metal.items() if is_open and name in heights]
+    if not levels:
+        return above  # an open body without a cell: an error with its own text follows
+    end = max(levels) + above
+    bare = [
+        name
+        for name, (_, is_open) in metal.items()
+        if not is_open and heights.get(name, end - 1) >= end
+    ]
+    if bare:
+        names = ", ".join(repr(name) for name in bare)
+        raise ValueError(
+            f"the mold ends {above} cells above the highest open top, but {names} "
+            "reaches that height without an open top; give a larger mold_above_open_top_m, or open "
+            "the top of that body as well"
+        )
+    return end - max(heights.values())
 
 
 @dataclass(frozen=True)
@@ -1771,8 +1834,13 @@ def _triangles_over(
     return under, inside
 
 
-def _check_no_other_open_metal(domain: MaterialDomain, tops: Collection[_Top]) -> None:
-    """The metal must be open at the tops only, not beside a shaft."""
+def _check_no_other_open_metal(
+    domain: MaterialDomain, tops: Collection[_Top], low: NDArray[np.int64]
+) -> None:
+    """The metal must be open at the tops only, not beside a shaft.
+
+    A top at the end of the box has no cells above it, so it has no faces to count.
+    """
     if not tops:
         return
     faces = sum(
@@ -1780,7 +1848,8 @@ def _check_no_other_open_metal(domain: MaterialDomain, tops: Collection[_Top]) -
         for axis in range(3)
         for number in domain.table.metal_ids
     )
-    if faces != sum(int(np.count_nonzero(top.columns)) for top in tops):
+    shafts = [top for top in tops if any(True for _ in top.layers(domain.material_ids, low))]
+    if faces != sum(int(np.count_nonzero(top.columns)) for top in shafts):
         names = ", ".join(repr(top.name) for top in tops)
         raise ValueError(
             f"metal lies beside the air above an open top ({names}): it would stand higher than "

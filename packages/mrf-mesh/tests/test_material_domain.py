@@ -1877,3 +1877,95 @@ def test_the_record_of_a_cut_face_has_both_areas() -> None:
     record = face.to_provenance()
     assert record["voxel_area_m2"] == face.voxel_area_m2
     assert record["surface_area_m2"] == face.surface_area_m2
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize(("height", "layers"), [(0.0, 0), (0.4, 1), (2.0, 2), (6.0, 6)])
+def test_the_mold_ends_above_the_highest_open_top(
+    axis: int, sign: int, height: float, layers: int
+) -> None:
+    # Two open risers of 6 and 9 cells on a covered casting of 3 cells.
+    def along(low: float, high: float, x: tuple[float, float]) -> SurfaceMesh:
+        ends = sorted((sign * low, sign * high))
+        across = [(x[0], x[1]), (0.0, 4.0)]
+        across.insert(axis, (ends[0], ends[1]))
+        a, b, c = across
+        return _box((a[0], b[0], c[0]), (a[1], b[1], c[1]))
+
+    up = np.zeros(3)
+    up[axis] = sign
+    result = generate_material_domain(
+        [
+            _body("casting", CASTING, along(0, 3, (0, 12))),
+            _body("low", RISER, along(3, 6, (0, 4))),
+            _body("high", RISER, along(3, 9, (8, 12))),
+        ],
+        _lattice(),
+        sand_thickness_m=4 * H,
+        sand_material=FILLING_SAND,
+        open_tops=["low", "high"],
+        up=up,
+        mold_above_open_top_m=height * H,
+    )
+    at_maximum = sign > 0
+    assert result.sand_cells[axis] == ((4, layers) if at_maximum else (layers, 4))
+    assert result.domain.shape[axis] == 4 + 9 + layers
+    assert result.mold_above_open_top_m == height * H
+    assert result.to_provenance()["generation"]["mold_above_open_top_m"] == height * H
+    # Air above the tops of 4 x 4 cells: 3 more layers above the low one.
+    ids = result.domain.material_ids
+    assert np.count_nonzero(ids == 0) == 16 * (3 + layers) + 16 * layers
+    assert [top.voxel_area_m2 for top in result.open_tops] == pytest.approx([16 * H * H] * 2)
+    [riser] = [i for i in result.interfaces if i.category is RISER]
+    # Walls of 3 and 6 layers with 16 faces each; the tops do not meet the mold.
+    assert riser.voxel_area_m2 == pytest.approx(16 * (3 + 6) * H * H)
+
+
+def test_covered_metal_needs_mold_above_it() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 6)))
+    riser = _body("riser", RISER, _box((6, 0, 0), (10, 4, 5)))
+
+    def with_mold(cells: float) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, riser],
+            _lattice(),
+            sand_thickness_m=4 * H,
+            sand_material=FILLING_SAND,
+            open_tops=["riser"],
+            up=(0, 0, 1),
+            mold_above_open_top_m=cells * H,
+        )
+
+    for cells in (0, 1):
+        with pytest.raises(ValueError, match="'casting' reaches that height without an open top"):
+            with_mold(cells)
+    assert with_mold(2).sand_cells[2] == (4, 1)
+
+
+@pytest.mark.parametrize(
+    ("height", "error", "match"),
+    [
+        (-0.001, ValueError, "finite and not negative"),
+        (math.nan, ValueError, "finite and not negative"),
+        (math.inf, ValueError, "finite and not negative"),
+        (True, TypeError, "mold_above_open_top_m"),
+        ("1", TypeError, "mold_above_open_top_m"),
+    ],
+)
+def test_a_height_of_the_mold_that_is_no_height_is_refused(
+    height: Any, error: type[Exception], match: str
+) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    given: dict[str, Any] = {"sand_thickness_m": 4 * H, "sand_material": FILLING_SAND}
+    with pytest.raises(error, match=match):
+        generate_material_domain(
+            [casting],
+            _lattice(),
+            **given,
+            open_tops=["casting"],
+            up=(0, 0, 1),
+            mold_above_open_top_m=height,
+        )
+    with pytest.raises(ValueError, match="needs a body with an open top"):
+        generate_material_domain([casting], _lattice(), **given, mold_above_open_top_m=0.0)
