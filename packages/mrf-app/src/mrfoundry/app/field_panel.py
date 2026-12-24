@@ -93,6 +93,7 @@ from mrfoundry.workflow.gating import (
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
@@ -734,10 +735,11 @@ class FieldPanel(QDockWidget):
                 "shape. Their mass is in the poured mass."
             )
         if warning.quantity == POURED_MASS_QUANTITY:
+            # What is too large because of it depends on what the result has: the panel with the
+            # gating result says that.
             return self.tr(
                 "The metal level is too low to fill the casting, but the poured mass is that of "
-                "the whole casting. The choke, the flow and the ingate velocities are larger than "
-                "needed to fill the part that fills in the pour time."
+                "the whole casting."
             )
         if warning.quantity == INGATE_LEVEL_QUANTITY and warning.value is not None:
             return self.tr(
@@ -761,7 +763,16 @@ class FieldPanel(QDockWidget):
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
             return self.tr(
                 "With the entered ingate areas the smallest element of the gating system is not "
-                "the calculated choke, so the pour does not take the requested pour time."
+                "the calculated choke, so at the calculated effective head the flow is not the "
+                "calculated flow."
+            )
+        if warning.quantity == OPEN_INGATE_AREA_QUANTITY:
+            return self.tr(
+                "The ingates below the metal level, with their areas from the gating ratio, are "
+                "together narrower than the calculated choke. They are the smallest element of the "
+                "gating system, because the choke by the gating ratio counts all ingates, also "
+                "those left out. At the calculated effective head the flow is smaller than the "
+                "calculated flow, for which the ingate velocities are given."
             )
         if warning.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
             return self.tr(
