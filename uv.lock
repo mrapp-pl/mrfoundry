@@ -1248,6 +1248,7 @@ dependencies = [
     { name = "mrf-mesh" },
     { name = "mrf-project" },
     { name = "mrf-rules" },
+    { name = "mrf-solid" },
     { name = "numpy" },
 ]
 
@@ -1259,6 +1260,7 @@ requires-dist = [
     { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "mrf-rules", editable = "packages/mrf-rules" },
+    { name = "mrf-solid", editable = "packages/mrf-solid" },
     { name = "numpy", specifier = ">=2.2" },
 ]
 
