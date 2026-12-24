@@ -30,7 +30,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from mrfoundry.solid import LiquidRegions
+from mrfoundry.rules.riser import riser_feed_volume_check
+from mrfoundry.solid import LiquidRegions, build_enthalpy_table
 
 cases: Any = importlib.import_module("feeding_cases")
 prototype: Any = importlib.import_module("feeding_prototype")
@@ -145,15 +146,20 @@ def risers() -> None:
         table(PIPE_HEAD, [pipe_row(name, ledger) for name, ledger in ledgers.items()])
 
 
+def two_bosses(wall: int) -> Any:
+    """Two cubes of 50 mm on a wall of ``wall`` cells; a riser stands on the first."""
+    metal = cases.blocks(
+        (C, (0, 0, 0), (10, 10, 10)), (C, (10, 0, 0), (8, 10, wall)), (C, (18, 0, 0), (10,) * 3)
+    )
+    metal = cases.with_riser(metal, (5.0, 5.0), 14, 14)
+    return cases.mold(f"wall {wall}", metal, H_M, 8, open_top=True)
+
+
 def bosses() -> None:
     """Two equal bosses on a thin wall, one with a riser, with the cut-off liquid as a check."""
     rows = []
     for wall in (2, 4, 6, 8, 10):
-        metal = cases.blocks(
-            (C, (0, 0, 0), (10, 10, 10)), (C, (10, 0, 0), (8, 10, wall)), (C, (18, 0, 0), (10,) * 3)
-        )
-        metal = cases.with_riser(metal, (5.0, 5.0), 14, 14)
-        case = cases.mold(f"wall {wall}", metal, H_M, 8, open_top=True)
+        case = two_bosses(wall)
         regions = LiquidRegions()
         model = {"": Model(SHRINKAGE)}
         result, ledgers = freeze(case, model, observers=[regions], every_steps=1)
@@ -218,14 +224,18 @@ def split() -> None:
     table(("variant", "large end", "neck", "small end", "sum, cm3", "by hand, cm3"), rows)
 
 
+def high_boss() -> Any:
+    """A boss of 100 mm beside a lower block of 40 mm with a riser of 30 mm."""
+    metal = np.zeros((26, 10, 20), dtype=np.uint8)
+    metal[:10] = C
+    metal[10:, :, :8] = C
+    metal[16:, :, 8:14] = R
+    return cases.mold("high boss", metal, H_M, 8, open_top=False)
+
+
 def height() -> None:
     """A boss higher than the riser: who gives the metal?"""
-    metal = np.zeros((28, 10, 24), dtype=np.uint8)
-    metal[:10, :, :20] = C
-    metal[10:16, :, :8] = C
-    metal[16:26, :, :8] = C
-    metal[16:26, :, 8:14] = R
-    case = cases.mold("high boss", metal[:26, :, :20], H_M, 8, open_top=False)
+    case = high_boss()
     _, ledgers = freeze(case, VARIANTS)
     rows = []
     for name, ledger in ledgers.items():
@@ -242,6 +252,56 @@ def height() -> None:
             ]
         )
     table(("variant", "riser, cm3", "high boss, cm3", "rest, cm3", "top of the boss, mm"), rows)
+
+
+def slab_pipe(columns: int) -> Any:
+    """Depth of the pipe over the height in half the columns of a slab that freezes from its sides.
+
+    No thermal run: the columns freeze in turn, so the depth has a formula.
+    """
+    rows = 2 * columns
+    ids = np.full((columns, 1, rows), R, dtype=np.uint8)
+    domain = cases.MaterialDomain(ids, (0.0, 0.0, 0.0), (0.01,) * 3, cases.TABLE)
+    alloy = build_enthalpy_table(cases.materials(0.0)["fictitious_alloy"])
+    solid, liquid = alloy.fully_solid_enthalpy_j_per_m3, alloy.fully_liquid_enthalpy_j_per_m3
+    assert solid is not None
+    assert liquid is not None
+    enthalpy = np.full(ids.shape, liquid)
+    model = Model(prototype.Shrinkage(SHRINKAGE.solidification, 0.0))
+    ledger = prototype.FeedingLedger(
+        domain, alloy, np.arange(ids.size), enthalpy.reshape(-1), model
+    )
+    for column in range(columns // 2):
+        enthalpy[[column, -1 - column]] = solid
+        ledger.advance(enthalpy.reshape(-1))
+    return np.mean(ledger.open_void().reshape(ids.shape), axis=(1, 2))[: columns // 2]
+
+
+def pipe() -> None:
+    """The pipe of a slab against h = H * (w / W) ** (b / (1 - b))."""
+    beta = SHRINKAGE.solidification
+    rows = []
+    for columns in (10, 20, 40, 80, 160):
+        found = slab_pipe(columns)
+        width = 1.0 - (np.arange(found.size) + 0.5) * 2.0 / columns
+        by_hand = 1.0 - width ** (beta / (1.0 - beta))
+        at_half = float(np.interp(0.5, width[::-1], found[::-1]))
+        error = float(np.max(np.abs(found - by_hand)[:-1]))
+        rows.append(
+            [columns, f"{at_half:.4f}", f"{found[-1]:.3f}", f"{by_hand[-1]:.3f}", f"{error:.4f}"]
+        )
+    exact = 1.0 - 0.5 ** (beta / (1.0 - beta))
+    print(f"By hand the depth where half the width is left is {exact:.4f} of the height.\n")
+    table(
+        (
+            "cells across",
+            "depth at half width",
+            "depth of the tip",
+            "tip by hand",
+            "largest error beside the tip",
+        ),
+        rows,
+    )
 
 
 # --- grid, sinking level, limit fraction, length --------------------------------------------
@@ -458,9 +518,130 @@ def sweep(share: str, out: Path) -> None:
         print(f"casting {seed} done", flush=True)
 
 
+def _smallest(runs: list[dict[str, Any]], variant: str, limit: float) -> dict[str, Any] | None:
+    """The smallest riser from which on no larger one leaves more void than ``limit``."""
+    good = None
+    for record in reversed(runs):
+        if record["variants"][variant]["casting_void_share"] > limit:
+            break
+        good = record
+    return good
+
+
+def _quartiles(values: Sequence[float]) -> str:
+    if not values:
+        return "-"
+    low, middle, high = np.quantile(values, (0.0, 0.5, 1.0))
+    return f"{middle:.2f} ({low:.2f} to {high:.2f})"
+
+
+FICTITIOUS_EFFICIENCY = 0.3
+"""Largest share of the riser that the pipe may take, for the volume rule. TODO(source)."""
+
+
+def sweep_report(paths: Sequence[Path]) -> None:
+    """What the model asks for against what the rules ask for."""
+    records = [r for path in paths for r in json.loads(path.read_text(encoding="utf-8"))]
+    castings: dict[int, list[dict[str, Any]]] = {}
+    for record in sorted(records, key=lambda r: (r["seed"], r["wide"])):
+        castings.setdefault(record["seed"], []).append(record)
+    kinds = sorted({record["kind"] for record in records})
+    loss = max(abs(v["imbalance"]) for r in records for v in r["variants"].values())
+    print(f"{len(castings)} castings, {len(records)} runs, largest loss of metal {loss:.0e}.\n")
+
+    print("Riser modulus over casting modulus of the smallest riser that suffices.\n")
+    rows = []
+    for limit in (1e-2, 1e-3, 1e-4):
+        for variant in SWEEP_VARIANTS:
+            row: list[object] = [f"{100 * limit:g} %", variant]
+            for kind in kinds:
+                runs = [r for r in castings.values() if r[0]["kind"] == kind]
+                found = [_smallest(r, variant, limit) for r in runs]
+                ratios = [r["riser_modulus"] / r["casting_modulus"] for r in found if r]
+                never = sum(r is None for r in found)
+                row.append(_quartiles(ratios) + (f", {never} never" if never else ""))
+            rows.append(row)
+    table(("void allowed", "variant", *kinds), rows)
+
+    print("Share of the riser that is void at that size (0.1 % allowed).\n")
+    rows = []
+    for variant in SWEEP_VARIANTS:
+        row = [variant]
+        for kind in kinds:
+            runs = [r for r in castings.values() if r[0]["kind"] == kind]
+            found = [_smallest(r, variant, 1e-3) for r in runs]
+            row.append(_quartiles([r["variants"][variant]["riser_void_share"] for r in found if r]))
+        rows.append(row)
+    table(("variant", *kinds), rows)
+
+    print(
+        f"Every run judged by the rules (modulus margin, volume with an efficiency of "
+        f"{FICTITIOUS_EFFICIENCY:g}, both fictitious) and by the model (highest, slurry; at most "
+        "0.1 % void in the casting).\n"
+    )
+    rows = []
+    for margin in (1.0, 1.2):
+        for kind in kinds:
+            count = {(rule, model): 0 for rule in (True, False) for model in (True, False)}
+            by_modulus = by_volume = 0
+            for record in records:
+                if record["kind"] != kind:
+                    continue
+                thick = record["riser_modulus"] >= margin * record["casting_modulus"]
+                volume = riser_feed_volume_check(
+                    record["riser_volume"],
+                    record["casting_volume"],
+                    feed_efficiency=FICTITIOUS_EFFICIENCY,
+                    feed_efficiency_source_keys=(),
+                    shrinkage=TOTAL,
+                    shrinkage_source_keys=(),
+                ).value.sufficient
+                found = record["variants"]["highest, slurry"]["casting_void_share"] <= 1e-3
+                count[thick and volume, found] += 1
+                by_modulus += found and not thick
+                by_volume += found and thick and not volume
+            rows.append(
+                [
+                    f"{margin:g}",
+                    kind,
+                    count[True, True],
+                    count[False, False],
+                    count[True, False],
+                    count[False, True],
+                    by_modulus,
+                    by_volume,
+                ]
+            )
+    table(
+        (
+            "margin",
+            "casting",
+            "both enough",
+            "both too small",
+            "rules enough, model not",
+            "model enough, rules not",
+            "of these: modulus",
+            "volume only",
+        ),
+        rows,
+    )
+    print("Runs in which the rules are content (margin 1.2) and the model is not:\n")
+    for record in records:
+        ratio = record["riser_modulus"] / record["casting_modulus"]
+        void = record["variants"]["highest, slurry"]["casting_void_share"]
+        if ratio >= 1.2 and void > 1e-3:
+            print(
+                f"- casting {record['seed']} ({record['kind']}), modulus ratio {ratio:.2f}, void "
+                f"{100 * void:.2f} %, casting solid {record['casting_solid_s']:.0f} s, riser "
+                f"{record['riser_solid_s']:.0f} s"
+            )
+    print()
+
+
 PARTS: dict[str, Callable[[], None]] = {
     "box": box,
     "risers": risers,
+    "pipe": pipe,
     "bosses": bosses,
     "split": split,
     "height": height,
@@ -481,6 +662,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     given = parser.parse_args(arguments)
     if given.parts == ["sweep"]:
         sweep(given.share, given.out)
+        return 0
+    if given.parts[0] == "sweep-report":
+        sweep_report([Path(name) for name in given.parts[1:]])
         return 0
     for part in given.parts:
         if part not in PARTS:
