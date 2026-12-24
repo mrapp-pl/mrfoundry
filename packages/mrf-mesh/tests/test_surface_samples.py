@@ -108,3 +108,29 @@ def test_a_triangle_without_area_keeps_one_sample() -> None:
     points, weights = _all(_SurfaceSamples.of(line, 0.01))
     assert len(points) == 1
     assert weights.tolist() == [0.0]
+
+
+def test_small_slender_triangles_do_not_use_up_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Many slender triangles shorter than an edge take one sample each, so the few large
+    # triangles beside them keep their fine samples.
+    small = np.repeat(_right_triangle(0.9, 0.1), 5000, axis=0)
+    triangles = np.concatenate([small, _right_triangle(40.0, 40.0)])
+    monkeypatch.setattr(surface_attribution, "MAX_SURFACE_SAMPLES", 4000)
+    samples = _SurfaceSamples.of(triangles, 1.0)
+    assert samples.edge_m == 1.0
+    points, _ = _all(samples)
+    assert len(points) == 5000 + math.ceil(40.0 * math.sqrt(2.0)) ** 2
+
+
+def test_many_slender_triangles_longer_than_an_edge_still_meet_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # More triangles than the limit, each a little longer than an edge: the samples grow
+    # only until each of them takes one, not to the longest edge of the mesh.
+    small = np.repeat(_right_triangle(1.5, 0.1), 5000, axis=0)
+    triangles = np.concatenate([small, _right_triangle(40.0, 40.0)])
+    monkeypatch.setattr(surface_attribution, "MAX_SURFACE_SAMPLES", 4000)
+    samples = _SurfaceSamples.of(triangles, 1.0)
+    assert 1.4 < samples.edge_m < 1.6
+    points, _ = _all(samples)
+    assert len(points) <= 4000 + len(triangles)

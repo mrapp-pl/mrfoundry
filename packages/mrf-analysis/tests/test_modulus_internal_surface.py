@@ -164,7 +164,7 @@ def test_the_internal_area_is_recorded() -> None:
     record = json.loads(json.dumps(result.to_provenance()))
 
     assert record["internal_area_m2"] == pytest.approx(200 * CM2, rel=AREA_RTOL)
-    assert record["version"] == "4"
+    assert record["version"] == "5"
 
 
 # A 50 x 50 mm riser flush with the x = 0 side of the casting, reaching 20 mm into it.

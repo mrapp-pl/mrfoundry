@@ -109,7 +109,7 @@ contact area take a few one-byte arrays of the grid.
 So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
 strips of long, thin triangles (some 20 MB), plus the surface mesh rebuilt for the
 internal-surface test, which grows with the triangles, not with the samples (and the answers
-handed on for the tested voxels of a piece of a triangle split over several blocks, 9 bytes
+handed on for the tested voxels of the triangles split over several blocks, 9 bytes
 each, and the pairs of triangles of different shells in one plane, 8 bytes each, found and
 tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x
 300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 13 MB; the same plate as two touching bodies of
@@ -176,11 +176,11 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "4"
+MODULUS_METHOD_VERSION: Final = "5"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
-outer faces of overlapping bodies once; version 4 samples long, thin triangles of the surface
+outer faces of overlapping bodies once; version 5 samples long, thin triangles of the surface
 by their area."""
 
 CASTING_REGION: Final = 1

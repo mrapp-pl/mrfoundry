@@ -173,6 +173,39 @@ def test_coarsened_sampling_keeps_the_area_exact(monkeypatch: pytest.MonkeyPatch
     assert warning.value == halves.border_width_voxels
 
 
+def test_the_warning_does_not_depend_on_the_samples_hitting_a_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A region of one voxel column that the large samples can miss: the labels have a border.
+    solid = t0.plate(0.02, 0.12, 0.1)
+    grid = generate_voxel_grid(solid.mesh, 0.0032).grid
+    monkeypatch.setattr(attribution_module, "MAX_SURFACE_SAMPLES", 10)
+    for column in ((3, 3), (10, 12), (17, 8)):
+        labels = grid.mask.astype(np.int64)
+        labels[column[0], column[1]] *= 2
+        result = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
+        assert SURFACE_BORDER_WIDTH_QUANTITY in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("void", [True, False])
+def test_only_a_second_body_makes_large_samples_uncertain(
+    monkeypatch: pytest.MonkeyPatch, void: bool
+) -> None:
+    # The surface of a void in the one body is all cooling surface, whatever the samples.
+    outer = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+    inner = trimesh.creation.box(extents=(0.05, 0.05, 0.05))
+    if void:
+        inner.invert()
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([outer.vertices, inner.vertices]),
+        np.concatenate([outer.faces, inner.faces + len(outer.vertices)]),
+    )
+    grid = generate_voxel_grid(mesh, 0.005).grid
+    monkeypatch.setattr(attribution_module, "MAX_SURFACE_SAMPLES", 500)
+    quantities = {w.quantity for w in casting_modulus(grid, mesh.triangles_m).warnings}
+    assert (SURFACE_BORDER_WIDTH_QUANTITY in quantities) == (not void)
+
+
 @pytest.mark.parametrize("dtype", [np.bool_, np.uint8, np.int16, np.int32, np.uint64])
 def test_labels_of_any_integer_type_give_the_same_modulus(dtype: type) -> None:
     # The label array is used without a copy in its own type (bool as 0 and 1).

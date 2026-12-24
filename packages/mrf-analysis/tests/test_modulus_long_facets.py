@@ -62,10 +62,11 @@ def test_the_end_of_a_long_bar_keeps_its_area(sections: int) -> None:
     boss_facet_m = 2.0 * BOSS_RADIUS_M * math.sin(math.pi / BOSS_SECTIONS)
     boss = BOSS_SECTIONS * boss_facet_m * BOSS_HEIGHT_M + contact
     # The border of a region is resolved to a voxel; the samples on both sides of it average
-    # out to a few percent. The contact faces of both bodies are internal.
+    # out to a few percent. The contact faces of both bodies are internal; their edge is
+    # resolved to a voxel per triangle, a sixth of the boss diameter here.
     assert result.area_by_label_m2[2] == pytest.approx(end, rel=0.03)
     assert result.area_by_label_m2[3] == pytest.approx(boss, rel=0.03)
-    assert result.internal_area_m2 == pytest.approx(2.0 * contact, rel=0.06)
+    assert result.internal_area_m2 == pytest.approx(2.0 * contact, rel=0.1)
     assert result.unattributed_area_m2 == 0.0
     assert result.border_width_voxels == 1.0
     parts = [*result.area_by_label_m2.values(), result.internal_area_m2]
