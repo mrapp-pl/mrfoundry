@@ -87,6 +87,7 @@ the ``watched`` cells, for thermocouples, which are written as of now in every c
 
 Usage::
 
+    uv run python tools/solid_speed/local_steps.py checks
     uv run python tools/solid_speed/local_steps.py counts
     uv run python tools/solid_speed/local_steps.py accuracy [--voxel-mm 4] [--case plain]
     uv run python tools/solid_speed/local_steps.py random
@@ -801,6 +802,103 @@ def _around(
     return result[0], result[1]
 
 
+def swing_study(problems: int, seed: int = 1) -> None:
+    """Whether a pattern can change its sign: eigenvalues of a whole cycle, constant properties.
+
+    One cycle maps the temperatures of a small random network of cells on new ones. By the maximum
+    principle this matrix has no negative entry and its rows add up to 1.
+    """
+    print("\n| what a cell shows | safety factor | least entry | least eigenvalue | largest |")
+    print("|---|---:|---:|---:|---:|")
+    for live in (False, True):
+        for factor in (0.5, 1.0):
+            rng = np.random.default_rng(seed)
+            entry = least = largest = 1.0
+            for _ in range(problems):
+                matrix = _cycle_matrix(rng, factor, live)
+                values = np.linalg.eigvals(matrix)
+                entry = min(entry, float(matrix.min()))
+                least = min(least, float(values.real.min()))
+                largest = max(largest, float(np.abs(values).max()))
+            name = "live" if live else "held"
+            print(f"| {name} | {factor} | {entry:.1g} | {least:.4f} | {largest:.12g} |")
+
+
+def _cycle_matrix(rng: np.random.Generator, factor: float, live: bool) -> FloatArray:
+    """The map of the temperatures over one cycle of the coarsest cell of a random network."""
+    cells = int(rng.integers(3, 9))
+    conductance = np.zeros((cells, cells))
+    for i in range(cells - 1):
+        conductance[i, i + 1] = 10.0 ** rng.uniform(-2, 1)
+        if i + 2 < cells and rng.random() < 0.3:
+            conductance[i, i + 2] = 10.0 ** rng.uniform(-2, 1)
+    capacity = 10.0 ** rng.uniform(-1, 1, cells)
+    limit = capacity / (conductance + conductance.T).sum(axis=0)
+    tick = factor * limit.min()
+    level = np.minimum(np.floor(np.log2(limit / limit.min()) + 1e-12), 5).astype(np.int64)
+    state = np.eye(cells)  # as of now, a row for each cell
+    shown = state.copy()
+    flow: dict[tuple[int, int], FloatArray] = {}
+    for at in range(2 ** int(level.max())):
+        for i, j in np.argwhere(conductance > 0.0):
+            if at % 2 ** min(level[i], level[j]) == 0:
+                flow[i, j] = conductance[i, j] * (shown[j] - shown[i])
+        for (i, j), rate in flow.items():
+            state[i] += tick * rate / capacity[i]
+            state[j] -= tick * rate / capacity[j]
+        for i in range(cells):
+            if live or (at + 1) % 2 ** level[i] == 0:
+                shown[i] = state[i]
+    return state
+
+
+def checks(case: Case) -> None:
+    """What must hold bit for bit, and the balance in the middle of a cycle."""
+    present, zero = run_case(case), run_local(case, LevelRule(top=0))
+    print(f"{case.name}: all levels 0 give the bits of the present step:", _same(present, zero))
+    one = run_local(case, LevelRule(graded=True))
+    views: tuple[tuple[int, View], ...] = ((3, "live"), (2, "held"))
+    for threads, view in views:
+        other = run_local(case, LevelRule(graded=True), view=view, threads=threads)
+        print(f"  {threads} threads, view {view}: metal and curves have the same bits:", end=" ")
+        print(_same(one, other))
+
+    problem = problem_of(case)
+    setup = set_up_run(make_domain(case), make_materials(case), FILL, make_outer(case))
+    levels, caller, tick_s = make_levels(problem, LevelRule(graded=True))
+    step = LocalStep(problem, levels, caller, view="held")
+    old = ThermalState(
+        problem.per_cell(lambda n, _: setup.initial_enthalpy_j_per_m3[n]),
+        problem.per_cell(lambda n, _: setup.initial_temperature_k[n]),
+    )
+    first = old.enthalpy_j_per_m3.copy()
+    new, seen = ThermalState.empty(problem.shape), ThermalState.empty(problem.shape)
+    entered_j = 0.0
+    print("  call | length | balance of what the caller holds | of the completed state")
+    for call in range(1, 24):
+        # A shorter step in the middle of a cycle brings all cells to the same time.
+        share = 0.3 if call == 13 else 1.0
+        entered_j += step.advance(old, new, 0.5 * share * tick_s * 2**caller)
+        step.complete(seen)
+        opens = [
+            (float((state.enthalpy_j_per_m3 - first).sum()) * problem.cell_volume_m3 - entered_j)
+            / _latent_j(case)
+            for state in (new, seen)
+        ]
+        if call in (1, 5, 8, 12, 13, 14, 23):
+            print(f"  {call:4d} | {share} | {opens[0]:.1e} | {opens[1]:.1e}")
+        old, new = new, old
+
+
+def _same(one: Outcome, other: Outcome) -> bool:
+    names = ("solidification_time_s", "liquidus_time_s", "gradient_k_per_m", "niyama")
+    return (
+        all(np.array_equal(getattr(one, n), getattr(other, n), equal_nan=True) for n in names)
+        and all(np.array_equal(one.curves_k[n], other.curves_k[n]) for n in one.curves_k)
+        and one.isolated == other.isolated
+    )
+
+
 def plate(voxel_m: float, voxels: int, contact_w_per_m2_k: float) -> None:
     """Time errors on a plate against the one-dimensional solution on the same cells.
 
@@ -1033,12 +1131,13 @@ def speed(case: Case, threads: int, cycles: int) -> None:
         )
 
 
+PARTS = ("checks", "counts", "accuracy", "random", "plate", "dynamic", "speed")
+
+
 def main() -> int:
     """Run one part of the study."""
     parser = argparse.ArgumentParser(description="Local time steps: see the module docstring.")
-    parser.add_argument(
-        "part", choices=("counts", "accuracy", "random", "plate", "dynamic", "speed")
-    )
+    parser.add_argument("part", choices=PARTS)
     parser.add_argument("--voxel-mm", type=float, default=4.0)
     parser.add_argument("--case", action="append", help="name of a case; all without it")
     parser.add_argument("--scheme", action="append", help=f"one of {list(RULES)}")
@@ -1055,12 +1154,15 @@ def main() -> int:
         accuracy(cases, args.scheme or list(RULES), args.reference)
     elif args.part == "random":
         random_study(args.problems)
+        swing_study(args.problems)
     elif args.part == "plate":
         for contact_w_per_m2_k in (800.0, 3000.0):
             plate(voxel_m, round(0.008 / voxel_m), contact_w_per_m2_k)
     for case in cases:
         if args.part == "dynamic":
             dynamic(case)
+        elif args.part == "checks":
+            checks(case)
         elif args.part == "speed":
             speed(case, args.threads, args.cycles)
     return 0
