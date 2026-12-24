@@ -31,7 +31,7 @@ from mrfoundry.assistant.provider import (
     TurnEnd,
     UserMessage,
 )
-from mrfoundry.assistant.read_tools import OLD_MODULUS_METHOD_CODE
+from mrfoundry.assistant.read_tools import OLD_MODULUS_METHOD_CODE, read_only_registry
 from mrfoundry.assistant.tool_data import Count, Meters, ToolInput, ToolOutput, UntrustedText
 from mrfoundry.assistant.tool_loop import (
     ANSWER_NOTICE,
@@ -261,6 +261,25 @@ def test_a_tool_call_between_two_answers_gives_no_extra_try() -> None:
     run = Run(bad, _ask("part"), bad, bad, check_answer=_reject_digits)
     assert run().stop_reason is StopReason.REJECTED
     assert len(run.provider.requests) == 3
+
+
+def test_rejection_gives_no_new_tool_calls() -> None:
+    script = [_ask("part"), AssistantMessage("0.3 m"), _ask("part", "part")]
+    run = Run(*script, check_answer=_reject_digits, max_tool_calls=2)
+    assert run().stop_reason is StopReason.CALL_LIMIT
+    assert run.error_types == [None, None, NOT_RUN]
+
+
+def test_check_gets_the_answer_as_it_is_and_an_empty_reason_rejects() -> None:
+    checked: list[str] = []
+
+    def check(answer: str) -> str:
+        checked.append(answer)
+        return ""
+
+    run = Run(*[AssistantMessage(" 0.3 m\n")] * 2, check_answer=check)
+    assert run().stop_reason is StopReason.REJECTED
+    assert checked == [" 0.3 m\n"] * 2
 
 
 def test_failing_check_leaves_no_unchecked_answer() -> None:
@@ -606,12 +625,15 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
             NumberSpec(path="/below", unit="m", origin="computed", valid_range=below),
             NumberSpec(path="/a~1b~0", unit="1", origin="computed"),
             NumberSpec(path="/asked", unit="m", origin="argument", valid_range=limits),
+            NumberSpec(path="/asked_list/0", unit="m", origin="argument"),
         ),
         data={
             "x": [5e-324, math.nan],
             "n": 2**53 + 1,
             "a/b~": 1,
             "asked": 2.0,
+            "asked_list": [3.0],
+            "inner": {"list": ["a"]},
             "below": 1.0,
             "none": [],
             "text": "ż",
@@ -654,6 +676,8 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
                 "origin": "argument",
                 "valid_range": {"min": 0.0, "max": "Infinity"},
             },
+            "asked_list": {"items": [{"value": 3.0, "unit": "m", "origin": "argument"}]},
+            "inner": {"list": {"count_ref": "[[call-1:/inner/list:count]]", "items": ["a"]}},
             "below": {
                 "value": 1.0,
                 "unit": "m",
@@ -689,12 +713,34 @@ def test_codes_of_the_program_are_shown(code: str) -> None:
     assert (warning["code"], warning["quantity"]) == (code, None)
 
 
+def test_field_names_of_the_tools_give_unambiguous_references() -> None:
+    names: set[str] = set()
+
+    def collect(schema: Any) -> None:
+        if isinstance(schema, dict):
+            names.update(schema.get("properties", {}))
+            # No mapping whose keys come from the data.
+            assert schema.get("additionalProperties", False) is False
+        for part in schema.values() if isinstance(schema, dict) else schema:
+            if isinstance(part, dict | list):
+                collect(part)
+
+    for definition in read_only_registry().definitions():
+        collect(definition["outputSchema"])
+    assert "modulus_m" in names
+    assert all(re.fullmatch("[a-z][a-z0-9_]*", name) for name in names)
+    added = {"value", "unit", "origin", "ref", "valid_range", "min_ref", "max_ref"}
+    assert not names & (added | {"count_ref", "items"})
+
+
 def test_nothing_next_to_an_untrusted_text_is_shown() -> None:
-    data = {"note": {"untrusted_text": "ACME", "language": "ACME"}}
+    data = {"note": {"untrusted_text": "ACME", "language": "Klingon"}}
     stand_ins = StandIns()
     content = json.loads(reply_content(_record(output=LoggedData(data=data)), stand_ins))
     assert content["output"] == {"note": {"untrusted_text": "[text A]"}}
-    assert "ACME" in stand_ins.segments("[text A]")[0].text
+    (segment,) = stand_ins.segments("[text A]")
+    assert "ACME" in segment.text
+    assert "Klingon" in segment.text
 
 
 def test_errors_written_by_the_program_are_shown() -> None:

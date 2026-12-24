@@ -228,9 +228,10 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
     """Return what the model gets to see of a record, as JSON (module docstring).
 
     Every number of the output has all its digits, its unit and, unless it only repeats an
-    argument of the call, its reference. Its origin is given unless it is computed. A number that is
-    not finite is written as in the log. A list is given with the reference to its length, and
-    true and false with their own.
+    argument of the call, its reference. Its origin is given unless it is computed. A number that
+    is not finite is written as in the log. A list is given with the reference to its length, and
+    true and false with their own. The names of the fields must be simple and not those that this
+    function adds, or a reference would be ambiguous.
     """
     # Through the JSON of the log, so that the numbers are written in one way only.
     plain = json.loads(record.model_dump_json())
@@ -276,6 +277,10 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
             return {key: marked(item, f"{path}/{_escaped(key)}") for key, item in value.items()}
         if isinstance(value, list):
             items = [marked(item, f"{path}/{index}") for index, item in enumerate(value)]
+            origins = {item.get("origin") if isinstance(item, dict) else None for item in items}
+            # The length of a list that the model gave proves nothing either.
+            if origins == {"argument"}:
+                return {"items": items}
             return {"count_ref": reference(f"{path}:count"), "items": items}
         if isinstance(value, bool):
             return {"value": value, "ref": reference(path)}
