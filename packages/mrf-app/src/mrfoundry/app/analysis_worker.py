@@ -87,17 +87,21 @@ def analyze_project(
 
     ``held`` is the project the window shows; the file must hold the same casting model
     (:class:`~mrfoundry.app.report_export.ProjectReplacedError` otherwise), checked before
-    the analysis starts and again on the project read back, as for save and exports.
+    the analysis starts, by the workflow right before it saves, and again on the project read
+    back, as for save and exports.
     """
     _require_same_model(read_project_once(project)[0], held)
-    run = run_distance_analysis(
-        project,
-        resolution.spacing_m,
-        registry=registry(),
-        thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=analysis_threads() if threads is None else threads,
-        report_stage=report_stage,
-    )
+    try:
+        run = run_distance_analysis(
+            project,
+            resolution.spacing_m,
+            registry=registry(),
+            thinnest_wall_m=resolution.thinnest_wall_m,
+            parallel=analysis_threads() if threads is None else threads,
+            report_stage=report_stage,
+        )
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
     loaded = load_project(project)
     _require_same_model(loaded, held)
     return ProjectAnalysis(run=run, loaded=loaded)

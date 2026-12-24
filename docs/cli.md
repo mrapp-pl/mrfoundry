@@ -234,6 +234,13 @@ saving the results in the project...
 These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
 left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
 
+Right before saving, `mrf analyze` reads the project file again and adds only the new analysis to
+it, as [`mrf set-mold`](#mrf-set-mold) does with its own change. An analysis, a mold top, a parting
+plane or an alloy that another command or the desktop app stored during the calculation is kept. If
+the file then holds another casting model, cannot be read or no longer exists, the command stops
+with `error:` (exit 1), leaves the file as it is, and the result is lost. There is no file lock: a
+change written between that second read and the end of the save is still lost.
+
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
@@ -445,8 +452,8 @@ workflow step 4 alloy_and_mold: not_set (alloy_not_set)
 workflow step 5 mesh: not_tracked (mesh_not_stored)
 workflow step 6 modulus_analysis: not_set
 workflow step 7 risers: not_available_yet (needs_riser_rules)
-workflow step 8 gating: not_available_yet (needs_gating_rules)
-workflow step 9 yield: not_available_yet (needs_risers_and_gating)
+workflow step 8 gating: not_tracked (gating_not_stored)
+workflow step 9 yield: not_tracked (yield_not_stored)
 workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
@@ -470,15 +477,18 @@ reason. The words are fixed identifiers, not translated:
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
   program cannot do the step in a project yet) or `not_tracked` (the project file does not store
-  the step, so its state is unknown). Steps 7, 8 and 9 are always `not_available_yet`:
-  `mrf size-riser` and `mrf gating` calculate, but the program does not design risers or a gating
-  system in a project yet, and the project file stores neither them nor a yield.
+  the step, so its state is unknown). Step 7 is always `not_available_yet`: `mrf size-riser`
+  calculates a riser from the numbers you enter, but the program does not size the risers of a
+  project yet. Steps 5, 8, 9 and 11 are always `not_tracked`: the program can make a mesh, a
+  gating calculation with its yield, and a report, but the project file stores none of them.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
   stored, but each ran on another model than the project's or has no modulus of the current
-  method version), `needs_riser_rules`, `needs_gating_rules`,
-  `needs_risers_and_gating` (steps 7, 8 and 9), `model_not_step` (step 10: the casting model
+  method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
+  the gating calculation, for the gating mass and the riser volumes entered there, and is not
+  stored either), `model_not_step` (step 10: the casting model
   is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
   (step 10: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
   (step 11: a report is made on demand and not stored in the project).
@@ -1130,7 +1140,10 @@ warning: the volume profile covers the casting alone: the risers fill together w
   With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
   with its area.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
-  them, with those of reading the casting model.
+  them, with those of reading the casting model. When several warnings have the same text, each of
+  these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
+  example, the warning about the choke formula is printed as `warning: out_of_range: ...` and as
+  `warning: low_confidence: ...`.
 - When the pour time chart does not cover the mass, the result is incomplete: a chart is never
   extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
   the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
