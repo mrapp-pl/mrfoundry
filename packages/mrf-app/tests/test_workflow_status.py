@@ -30,8 +30,8 @@ NOW = datetime(2026, 12, 7, tzinfo=UTC)
 MODEL_PATH = "input/part.stl"
 MODEL_BYTES = b"solid part"
 SHA256 = hashlib.sha256(MODEL_BYTES).hexdigest()
-NOT_AVAILABLE = {7, 8, 9}
-NOT_TRACKED = {5, 11}
+NOT_AVAILABLE = {7}
+NOT_TRACKED = {5, 8, 9, 11}
 
 
 def _modulus(version: str) -> ModulusRecord:
@@ -177,14 +177,25 @@ def test_the_mesh_step_is_not_tracked_whatever_the_project_holds() -> None:
         )
 
 
+def test_gating_and_yield_are_not_tracked_whatever_the_project_holds() -> None:
+    everything = _loaded(
+        model=True, orientation=True, parting=True, analysis=True, cad=True, alloy_id="AlSi7Mg"
+    )
+    for loaded in (None, _loaded(), _loaded(model=True), everything):
+        assert workflow_status(loaded)[7:9] == [
+            StepStatus(WorkflowStep.GATING, StepState.NOT_TRACKED, StepReason.GATING_NOT_STORED),
+            StepStatus(WorkflowStep.YIELD, StepState.NOT_TRACKED, StepReason.YIELD_NOT_STORED),
+        ]
+
+
 def test_reasons_only_for_states_that_need_one() -> None:
     statuses = workflow_status(_loaded(model=True, analysis=True, cad=True))
     reasons = {int(s.step): s.reason for s in statuses}
     assert reasons[4] is StepReason.ALLOY_NOT_SET
     assert reasons[5] is StepReason.MESH_NOT_STORED
     assert reasons[7] is StepReason.NEEDS_RISER_RULES
-    assert reasons[8] is StepReason.NEEDS_GATING_RULES
-    assert reasons[9] is StepReason.NEEDS_RISERS_AND_GATING
+    assert reasons[8] is StepReason.GATING_NOT_STORED
+    assert reasons[9] is StepReason.YIELD_NOT_STORED
     assert reasons[11] is StepReason.REPORT_NOT_STORED
     assert reasons[3] is StepReason.MOLD_TOP_NOT_SET
     assert all(reasons[n] is None for n in (1, 2, 6, 10))

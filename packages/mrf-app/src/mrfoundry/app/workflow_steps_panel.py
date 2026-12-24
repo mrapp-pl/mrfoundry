@@ -175,11 +175,11 @@ class WorkflowStepsPanel(QDockWidget):
                 "run the analysis again."
             ),
             StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
-            StepReason.NEEDS_GATING_RULES: self.tr(
-                "The program does not design the gating system yet."
+            StepReason.GATING_NOT_STORED: self.tr(
+                "A gating calculation is not saved in the project file, so its state is unknown."
             ),
-            StepReason.NEEDS_RISERS_AND_GATING: self.tr(
-                "The yield needs the risers and the gating system."
+            StepReason.YIELD_NOT_STORED: self.tr(
+                "The yield for the entered gating mass and riser volumes is not saved."
             ),
             StepReason.MODEL_NOT_STEP: self.tr(
                 "The model is not a STEP file, so the project has no solid to export."
