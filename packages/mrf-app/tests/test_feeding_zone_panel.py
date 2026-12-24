@@ -896,7 +896,7 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
         assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
         assert route.max_deficit_error_m is not None
         error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
-        assert en.endswith(f" the missing radius can be larger, by at most {error} mm.")
+        assert en.endswith(f" the deficit on this route can be larger, by at most {error} mm.")
         assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
 
 

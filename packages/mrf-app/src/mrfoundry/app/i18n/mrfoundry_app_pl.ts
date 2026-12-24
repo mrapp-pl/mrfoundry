@@ -388,8 +388,8 @@
         <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
     </message>
     <message>
-        <source>Because of the voxel grid the missing radius can be larger, by at most {error} mm.</source>
-        <translation>Z powodu siatki wokseli brakujący promień może być większy, o co najwyżej {error} mm.</translation>
+        <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
+        <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
     <message>
         <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>

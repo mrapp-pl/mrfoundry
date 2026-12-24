@@ -14,7 +14,7 @@ import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis import feeding as feeding_module
-from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_METHOD,
@@ -755,6 +755,8 @@ def test_the_true_deficit_is_within_the_grid_error(
     assert neck.deficit_m <= true_deficit_m * (1 + 1e-6)
     assert true_deficit_m <= neck.deficit_m + neck.deficit_error_m
     half_diagonal_m = math.sqrt(3) / 2 * h
+    # The part of the neck alone, without that of the hot spot.
+    assert neck.neck_radius_m - neck_m <= neck.deficit_error_m - half_diagonal_m
     assert half_diagonal_m < neck.deficit_error_m < 2 * half_diagonal_m
     (warning,) = route.warnings
     assert warning.value == neck.deficit_m
@@ -769,6 +771,20 @@ def test_a_bare_grid_names_no_grid_error() -> None:
     assert route.max_deficit_error_m is None
     assert route.necks[0].deficit_error_m is None
     assert "at most" not in route.warnings[0].message
+
+
+def test_the_grid_error_on_voxels_of_unequal_edges() -> None:
+    # Edges of 2, 3 and 6 mm: a diagonal of 7 mm. Neck radius 12.5 mm: sqrt(12.5^2 - 3.5^2) = 12.
+    grid = VoxelGrid(
+        mask=np.ones((3, 3, 3), dtype=bool),
+        origin_m=(0.0, 0.0, 0.0),
+        spacing_m=(0.002, 0.003, 0.006),
+    )
+    field = DistanceField(
+        grid=grid, values_m=np.full((3, 3, 3), 0.0125), reference=DistanceReference.SURFACE
+    )
+    analysis = find_hot_spots(field)
+    assert feeding_module._deficit_error_m(analysis, 0.0125) == pytest.approx(0.0035 + 0.0005)
 
 
 def test_the_grid_error_of_a_neck_thinner_than_half_a_diagonal() -> None:
