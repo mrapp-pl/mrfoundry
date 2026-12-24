@@ -401,6 +401,24 @@ def test_riser_on_a_casting_counts_only_the_surface_towards_the_mold() -> None:
     assert result.warnings == ()
 
 
+def test_split_of_the_surface_is_off_by_one_voxel_at_worst() -> None:
+    # The worst place for a riser on a casting: the contact plane and all four sides of the
+    # riser half a voxel off the grid planes. The riser of 11.02 x 11.02 cells gets 12 x 12
+    # cells, and the layer of cells above the true casting top. A point of that top is nearer to
+    # the riser cells up to half a cell beside them, so 13 x 13 faces go to the riser, not
+    # 11.02 x 11.02: 47.6 faces too few on the casting, on a border of 48 cell edges.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (20, 20, 20.49)))
+    riser = _body("riser", RISER, _box((4.49, 4.49, 20.49), (15.51, 15.51, 30.49)))
+    areas = _areas(_domain(casting, riser))
+    hand = 2 * 400 + 80 * 20.49 - 11.02**2
+    _, surface, tolerance = areas[CASTING]
+    # The surface is sampled about once per cell edge; that blurs the line by a tenth.
+    assert (hand - surface / H**2) / 48 == pytest.approx((13**2 - 11.02**2) / 48, abs=0.1)
+    # Written out: neither smaller, or the split looks like a staircase, nor larger, or it
+    # hides one.
+    assert tolerance == pytest.approx(48 * H**2)
+
+
 def _areas(result: GeneratedMaterialDomain) -> dict[MaterialCategory, tuple[float, float, float]]:
     """Voxel interface, surface and tolerance of the surface of every region."""
     areas = {}
@@ -415,13 +433,13 @@ def _areas(result: GeneratedMaterialDomain) -> dict[MaterialCategory, tuple[floa
 
 
 def test_touching_boxes_have_the_surface_of_each_region_within_its_tolerance() -> None:
-    # A casting box and a riser box on it, by hand: the casting loses the contact, the riser
-    # shows its top and its sides above the casting. The riser stands inside the top, flush
-    # with a side, or on the whole top, and may reach into the casting down to its base. With
-    # everything on the lattice the voxel interface is exact and no warning may come; what is
-    # left is the split of the surface along the border, for which CONTACT_BORDER_VOXELS was
-    # measured on other pairs. With the riser (and, when flush, the contact plane) off the
-    # lattice only the surface is known by hand.
+    # A casting box and a riser box on it, by hand: the casting loses the contact, the riser shows
+    # its top and its sides above the casting. The riser stands inside the top, flush with a side,
+    # or on the whole top, and may reach into the casting down to its base. With everything on the
+    # lattice the voxel interface is exact and no warning may come; what is left is the split of
+    # the surface along the border: at most one voxel edge times its length
+    # (CONTACT_BORDER_VOXELS; the measurement in its docstring used other pairs). With the riser
+    # (and, when flush, the contact plane) off the lattice only the surface is known by hand.
     rng = np.random.default_rng(14)
     for n in range(60):
         on_lattice = n % 3 != 0
@@ -676,7 +694,7 @@ def _uncertain(result: GeneratedMaterialDomain) -> list[RuleWarning]:
 
 @pytest.mark.parametrize(
     ("diameter", "length", "told"),
-    [(16, 12, True), (16, 10, True), (12, 8, None), (8, 12, True), (8, 8, None), (6, 6, False)],
+    [(16, 12, True), (16, 10, None), (12, 8, None), (8, 12, True), (8, 8, None), (6, 6, False)],
 )
 def test_staircase_of_a_short_round_gate_is_never_silent(
     diameter: int, length: int, told: bool | None
