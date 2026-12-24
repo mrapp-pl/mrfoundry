@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spots import (
@@ -669,6 +670,29 @@ def test_an_unknown_overlap_warns_that_the_volume_was_not_checked() -> None:
     result = _checked_the_unavailable(casting, turned)
     (warning,) = (w for w in result.warnings if w.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY)
     assert "not consistently oriented" in warning.message
+
+
+@pytest.mark.parametrize("turned", [1, 5])
+def test_a_single_body_with_turned_triangles_warns_that_it_was_not_checked(turned: int) -> None:
+    # Issue #2521: the grid holds the block whichever way its triangles face, but the volume
+    # enclosed by the surface is not its volume, so it says nothing about the modulus. It was
+    # compared with it, and a correct modulus was called unreliable.
+    box = trimesh.creation.box(extents=(0.1, 0.06, 0.03)).subdivide()
+    faces = np.asarray(box.faces).copy()
+    which = np.random.default_rng(2521).choice(len(faces), turned, replace=False)
+    faces[which] = faces[which][:, ::-1]
+    mesh = SurfaceMesh.from_arrays(np.asarray(box.vertices), faces)
+    casting = analyze_casting_model(mesh, 0.002)
+    assert casting.modulus.volume_m3 == pytest.approx(1.8e-4)
+    assert casting.modulus.modulus_m == pytest.approx(1.8e-4 / 0.0216)
+    assert casting.modulus.reference_volume_m3 is None
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY not in [w.quantity for w in casting.warnings]
+    result = _checked_the_unavailable(casting, mesh)
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY not in [w.quantity for w in result.warnings]
+    for warnings in (casting.warnings, result.warnings):
+        (warning,) = (w for w in warnings if w.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY)
+        assert "not consistently oriented" in warning.message
+        assert "overlap" not in warning.message
 
 
 def test_more_overlap_on_the_grid_than_body_volume_warns() -> None:

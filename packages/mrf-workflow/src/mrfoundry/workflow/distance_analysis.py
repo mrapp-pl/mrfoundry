@@ -19,7 +19,8 @@ command and by the desktop app when a project is open. It chains the layers:
    :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %). Where bodies
    overlap, both volumes count the overlap once
    (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); a mesh that gives no such
-   volume gets a warning that the check was not possible;
+   volume, for example because its triangles are not consistently oriented, gets a warning
+   that the check was not possible;
 5. optionally the distance field is written as a compressed ``.npz`` file under
    ``results/``;
 6. an :class:`~mrfoundry.project.AnalysisRecord` with the full provenance (the modulus in
@@ -76,7 +77,6 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.geometry.shells import count_shells
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.project import (
@@ -243,25 +243,27 @@ def _reference_volume(
 ) -> tuple[float | None, tuple[RuleWarning, ...]]:
     """The reference volume of the modulus check, or ``None`` with the warning that the mesh
     gives none. The stacked voxel volume is the one of the grid's fill check."""
+    # The volume enclosed by such a surface is not that of the casting, and the fill cannot tell
+    # an overlap (parity rule).
+    if not mesh.to_trimesh().is_winding_consistent:
+        return None, (unknown_volume_warning("the modulus"),)
     fill = generated.fill_check
     if fill is None:
         volume = mesh.volume_m3
         return (volume if math.isfinite(volume) and volume > 0.0 else None), ()
-    # Without a consistent orientation the fill cannot tell an overlap (parity rule).
-    if count_shells(mesh) > 1 and not mesh.to_trimesh().is_winding_consistent:
-        return None, (unknown_overlap_warning("the modulus"),)
     return union_reference_volume(
         fill.mesh_volume_m3, fill.voxel_volume_m3, generated.grid, subject="the modulus"
     )
 
 
-def unknown_overlap_warning(subject: str) -> RuleWarning:
-    """The warning that ``subject`` has no reference volume, as the overlap is not known."""
+def unknown_volume_warning(subject: str) -> RuleWarning:
+    """The warning that ``subject`` has no reference volume, as the triangles of the surface are
+    not consistently oriented."""
     return reference_volume_warning(
         subject=subject,
         reason=(
-            "the triangles of the surface mesh are not consistently oriented, so the volume "
-            "of its bodies and of their overlap is not known"
+            "the triangles of the surface mesh are not consistently oriented and enclose no "
+            "known volume"
         ),
     )
 
