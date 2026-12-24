@@ -243,7 +243,30 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
-- Saving from the panel does not keep comments.
+- Saving from the panel does not keep comments. See the next section.
+
+### When saving asks before it replaces a file
+
+Saving writes the whole file anew. After you chose the file, the dialog "Replace file" therefore opens
+if the save would lose something, even if you already agreed to replace the file:
+
+- "Another program changed \<name> after it was loaded or saved here. Saving replaces those changes
+  with the inputs in the panel."
+- "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
+  line that the panel itself writes at the top does not count.
+- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+
+If several of these apply, they are in one question. Its buttons are:
+
+- "Replace" writes the inputs of the panel to the file. The changes or comments named are lost.
+- "Choose another file..." leaves this file as it is and opens the save dialog again, for example to
+  save under another name.
+- Cancel, the preselected button, writes nothing and keeps the inputs in the panel.
+
+After Cancel, the panel shows "Unsaved changes" if another program changed the file, even if you
+changed nothing in the panel. To take over the changes of the other program, choose Cancel, load the
+file again and answer the question about unsaved changes with Discard. The inputs in the panel are then
+replaced by those of the file.
 
 ## Worked example
 
