@@ -111,6 +111,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -496,12 +497,21 @@ class _Watch:
         self._low_k, self._high_k = problem.temperature_range_k
         self._entered_j = self._beyond_k = self._open_j = 0.0
         self._start: FloatArray | None = None
+        metal = metal_mask(problem)
+        self._metal = np.flatnonzero(metal)
+        table = problem.enthalpy_tables[int(problem.material_ids[metal][0])]
+        self._solid_j_per_m3 = table.fully_solid_enthalpy_j_per_m3
+        self._was_solid = np.zeros(self._metal.size, dtype=np.bool_)
+        self._remelted = self._was_solid.copy()
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         if self._start is None:
             self._start = old.enthalpy_j_per_m3[self._inside].copy()
         heat_j: float = self.inner.advance(old, new, time_step_s)
         self._entered_j += heat_j
+        solid = new.enthalpy_j_per_m3.reshape(-1)[self._metal] <= self._solid_j_per_m3
+        self._remelted |= self._was_solid & ~solid
+        self._was_solid = solid
         if self._check:
             temperature = new.temperature_k[self._inside]
             beyond = max(
@@ -513,8 +523,12 @@ class _Watch:
         return heat_j
 
     def findings(self) -> dict[str, float]:
-        """How far a temperature went beyond the range of the run, and the largest open balance."""
-        return {"beyond_k": self._beyond_k, "largest_open_j": self._open_j}
+        """The excess over the range of the run, the largest open balance, cells that melt again."""
+        return {
+            "beyond_k": self._beyond_k,
+            "largest_open_j": self._open_j,
+            "remelted": float(np.count_nonzero(self._remelted)),
+        }
 
 
 # --- the study --------------------------------------------------------------------------------
@@ -857,6 +871,8 @@ def checks(case: Case) -> None:
     present, zero = run_case(case), run_local(case, LevelRule(top=0))
     print(f"{case.name}: all levels 0 give the bits of the present step:", _same(present, zero))
     one = run_local(case, LevelRule(graded=True))
+    remelted = [int(run.extra["remelted"]) for run in (zero, one)]
+    print(f"  cells that melt again: {remelted[0]} at present, {remelted[1]} with local steps")
     views: tuple[tuple[int, View], ...] = ((3, "live"), (2, "held"))
     for threads, view in views:
         other = run_local(case, LevelRule(graded=True), view=view, threads=threads)
@@ -1082,16 +1098,11 @@ def speed(case: Case, threads: int, cycles: int) -> None:
         ("present", lambda: NativeUpdateStep(problem, threads=threads), 0),
         ("this kernel, all levels 0", lambda: LocalStep(problem, zeros, threads=threads), 0),
     ]
-    for interface in ("held", "live"):
-        schemes.append(
-            (
-                f"local, {interface}",
-                lambda interface=interface: LocalStep(  # type: ignore[misc]
-                    problem, levels, caller, interface=interface, view="held", threads=threads
-                ),
-                caller,
-            )
-        )
+    for name in ("held", "live", "live, graded"):
+        rule, interface = RULES[name]
+        local, _, _ = make_levels(problem, rule)
+        make = partial(LocalStep, problem, local, caller, interface=interface, view="held")
+        schemes.append((f"local, {name}", partial(make, threads=threads), caller))
     base = 0.0
     # On one thread the time of the processor, which other programs disturb less.
     clock = time.process_time if threads == 1 else time.perf_counter
