@@ -48,6 +48,7 @@ from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Message import Message, Message_Printer
+from OCP.StepBasic import StepBasic_ProductDefinition
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
@@ -70,19 +71,29 @@ from OCP.StepRepr import (
     StepRepr_RepresentationContext,
     StepRepr_RepresentationMap,
     StepRepr_RepresentationRelationshipWithTransformation,
+    StepRepr_ShapeRepresentationRelationship,
     StepRepr_ShapeRepresentationRelationshipWithTransformation,
 )
 from OCP.StepShape import (
+    StepShape_Block,
+    StepShape_BooleanResult,
     StepShape_ConnectedFaceSet,
     StepShape_ContextDependentShapeRepresentation,
     StepShape_Edge,
     StepShape_Face,
     StepShape_FaceBasedSurfaceModel,
+    StepShape_HalfSpaceSolid,
     StepShape_OrientedEdge,
+    StepShape_RightAngularWedge,
+    StepShape_RightCircularCone,
+    StepShape_RightCircularCylinder,
+    StepShape_ShapeDefinitionRepresentation,
     StepShape_ShapeRepresentation,
     StepShape_ShellBasedSurfaceModel,
     StepShape_SolidModel,
+    StepShape_Sphere,
     StepShape_TopologicalRepresentationItem,
+    StepShape_Torus,
     StepShape_VertexPoint,
 )
 from OCP.TCollection import TCollection_HAsciiString
@@ -205,6 +216,110 @@ _FACE_HOLDER_TYPES = (
 # What OCCT writes when it leaves a part out of the shape, for example "a Face from Shell not
 # mapped to TopoDS" or "OuterShell from ManifoldSolidBrep not mapped to TopoDS".
 _NOT_MAPPED = "not mapped"
+
+# The OCCT classes of the items of a representation that stand for a solid body. OCCT 8.0
+# translates only ``MANIFOLD_SOLID_BREP`` and its subtypes ``FACETED_BREP`` and
+# ``BREP_WITH_VOIDS``. It leaves the others out without a message: swept solids, ``CSG_SOLID``,
+# ``SOLID_REPLICA``, half spaces, Boolean results and the CSG primitives (#2267).
+_SOLID_TYPES = (
+    StepShape_SolidModel,
+    StepShape_HalfSpaceSolid,
+    StepShape_BooleanResult,
+    StepShape_Block,
+    StepShape_RightAngularWedge,
+    StepShape_RightCircularCone,
+    StepShape_RightCircularCylinder,
+    StepShape_Sphere,
+    StepShape_Torus,
+)
+
+# The STEP names of the entities that stand for a solid body, for an entity OCCT does not
+# resolve: a type it has no class for, or a complex entity of an unregistered combination.
+# These are ``solid_model`` and ``half_space_solid`` with their subtypes, ``boolean_result``
+# and the CSG primitives in the AP242 schema (ISO 10303-242,
+# ``ap242_managed_model_based_3d_engineering_mim_lf``), without the 2D ones.
+_SOLID_NAMES = frozenset(
+    {
+        "BLOCK",
+        "BOOLEAN_RESULT",
+        "BOXED_HALF_SPACE",
+        "BREP_WITH_VOIDS",
+        "COMPLEX_SHELLED_SOLID",
+        "CONVEX_HEXAHEDRON",
+        "CSG_SOLID",
+        "CYCLIDE_SEGMENT_SOLID",
+        "DOUBLE_OFFSET_SHELLED_SOLID",
+        "ECCENTRIC_CONE",
+        "EDGE_BLENDED_SOLID",
+        "ELLIPSOID",
+        "EXTRUDED_AREA_SOLID",
+        "EXTRUDED_FACE_SOLID",
+        "EXTRUDED_FACE_SOLID_WITH_DRAFT_ANGLE",
+        "EXTRUDED_FACE_SOLID_WITH_MULTIPLE_DRAFT_ANGLES",
+        "EXTRUDED_FACE_SOLID_WITH_TRIM_CONDITIONS",
+        "FACETED_BREP",
+        "FACETED_PRIMITIVE",
+        "HALF_SPACE_SOLID",
+        "MANIFOLD_SOLID_BREP",
+        "MODIFIED_SOLID",
+        "MODIFIED_SOLID_WITH_PLACED_CONFIGURATION",
+        "RECTANGULAR_PYRAMID",
+        "REVOLVED_AREA_SOLID",
+        "REVOLVED_FACE_SOLID",
+        "REVOLVED_FACE_SOLID_WITH_TRIM_CONDITIONS",
+        "RIGHT_ANGULAR_WEDGE",
+        "RIGHT_CIRCULAR_CONE",
+        "RIGHT_CIRCULAR_CYLINDER",
+        "RULED_SURFACE_SWEPT_AREA_SOLID",
+        "SCULPTURED_SOLID",
+        "SHELLED_SOLID",
+        "SOLID_MODEL",
+        "SOLID_REPLICA",
+        "SOLID_WITH_ANGLE_BASED_CHAMFER",
+        "SOLID_WITH_CHAMFERED_EDGES",
+        "SOLID_WITH_CIRCULAR_PATTERN",
+        "SOLID_WITH_CIRCULAR_POCKET",
+        "SOLID_WITH_CIRCULAR_PROTRUSION",
+        "SOLID_WITH_CONICAL_BOTTOM_ROUND_HOLE",
+        "SOLID_WITH_CONSTANT_RADIUS_EDGE_BLEND",
+        "SOLID_WITH_CURVED_SLOT",
+        "SOLID_WITH_DEPRESSION",
+        "SOLID_WITH_DOUBLE_OFFSET_CHAMFER",
+        "SOLID_WITH_FLAT_BOTTOM_ROUND_HOLE",
+        "SOLID_WITH_GENERAL_POCKET",
+        "SOLID_WITH_GENERAL_PROTRUSION",
+        "SOLID_WITH_GROOVE",
+        "SOLID_WITH_HOLE",
+        "SOLID_WITH_INCOMPLETE_CIRCULAR_PATTERN",
+        "SOLID_WITH_INCOMPLETE_RECTANGULAR_PATTERN",
+        "SOLID_WITH_POCKET",
+        "SOLID_WITH_PROTRUSION",
+        "SOLID_WITH_RECTANGULAR_PATTERN",
+        "SOLID_WITH_RECTANGULAR_POCKET",
+        "SOLID_WITH_RECTANGULAR_PROTRUSION",
+        "SOLID_WITH_SHAPE_ELEMENT_PATTERN",
+        "SOLID_WITH_SINGLE_OFFSET_CHAMFER",
+        "SOLID_WITH_SLOT",
+        "SOLID_WITH_SPHERICAL_BOTTOM_ROUND_HOLE",
+        "SOLID_WITH_STEPPED_ROUND_HOLE",
+        "SOLID_WITH_STEPPED_ROUND_HOLE_AND_CONICAL_TRANSITIONS",
+        "SOLID_WITH_STRAIGHT_SLOT",
+        "SOLID_WITH_TEE_SECTION_SLOT",
+        "SOLID_WITH_THROUGH_DEPRESSION",
+        "SOLID_WITH_TRAPEZOIDAL_SECTION_SLOT",
+        "SOLID_WITH_VARIABLE_RADIUS_EDGE_BLEND",
+        "SPHERE",
+        "SURFACE_CURVE_SWEPT_AREA_SOLID",
+        "SWEPT_AREA_SOLID",
+        "SWEPT_DISK_SOLID",
+        "SWEPT_FACE_SOLID",
+        "TETRAHEDRON",
+        "THICKENED_FACE_SOLID",
+        "TORUS",
+        "TRACK_BLENDED_SOLID",
+        "TRACK_BLENDED_SOLID_WITH_END_CONDITIONS",
+    }
+)
 
 # The entities OCCT follows when it builds a shape: those above, every representation, and the
 # mapped items and representation maps that place one representation in another. A reference
@@ -442,8 +557,9 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             socket); checked before OCCT reads the file. Also when the file cannot be parsed,
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
             reference cycle) or reports as left out of the shape (a solid or a face it
-            failed to build), or contains no transferable shape, or its length unit has a
-            conversion factor that is zero, negative or not finite. Also when a
+            failed to build), has a solid of a type OCCT does not translate (for example a
+            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), or contains no transferable shape, or its
+            length unit has a conversion factor that is zero, negative or not finite. Also when a
             ``MAPPED_ITEM`` or an assembly placement
             (``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) places a shape with a
             ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
@@ -502,10 +618,11 @@ def read_step_with_unit(
             socket); checked before OCCT reads the file. Also when the file cannot be parsed,
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
             reference cycle) or reports as left out of the shape (a solid or a face it
-            failed to build), or contains no transferable shape, or its length unit has a
-            conversion factor that is zero, negative or not finite, or a ``MAPPED_ITEM``
-            places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or
-            whose axes form a left-handed frame (a mirror), which OCCT would build with the
+            failed to build), has a solid of a type OCCT does not translate (for example a
+            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), or contains no transferable shape, or its
+            length unit has a conversion factor that is zero, negative or not finite, or a
+            ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that
+            scales or whose axes form a left-handed frame (a mirror), which OCCT would build with the
             wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
             not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
             process crashed. Each names the file.
@@ -656,6 +773,12 @@ def _read_step_in_process(
             f"STEP file has geometry OCCT could not transfer ({len(losses)} reported, "
             f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
         )
+    dropped = _dropped_solids(reader, file_path)
+    if dropped:
+        raise StepError(
+            f"STEP file has solids of a type OCCT does not translate ({len(dropped)} found, "
+            f"first: {dropped[0]}); the geometry would be incomplete: {file_path}"
+        )
     if not unit.declared:
         if assumed_unit is not None:
             unit = StepLengthUnit(
@@ -682,8 +805,8 @@ def _transfer_losses(reader: STEPControl_Reader) -> list[str]:
 
     Not reported here: an edge OCCT could not build (its face stays in the shape but can lose
     its boundary, and the solid can fall apart into open shells), a surface of a geometric set,
-    and an item of a type OCCT does not translate, such as an ``EXTRUDED_AREA_SOLID``, for
-    which the check list can be empty.
+    and a solid of a type OCCT does not translate, such as an ``EXTRUDED_AREA_SOLID``, for
+    which the check list can be empty (:func:`_dropped_solids` finds it).
     """
     session = reader.WS()
     model = session.Model()
@@ -704,6 +827,128 @@ def _transfer_losses(reader: STEPControl_Reader) -> list[str]:
         messages.extend(warning for warning in warnings if _NOT_MAPPED in warning)
         losses.extend(f"{_entity_name(index, entity)}: {text.strip()}" for text in messages)
     return losses
+
+
+def _dropped_solids(reader: STEPControl_Reader, file_path: Path) -> list[str]:
+    """The solids a product of the file asks for and OCCT left without a result (#2267).
+
+    OCCT records nothing at all for an item of a type it does not translate, so the items of
+    the representations are compared with the results of the transfer. An item counts when it
+    is of a type that stands for a solid (:data:`_SOLID_TYPES`, or :data:`_SOLID_NAMES` for one
+    OCCT does not resolve). Curves, points, axes, annotations, surfaces and tessellated items
+    are not compared. A solid that only defines another one, such as the ``BLOCK`` in a
+    ``CSG_SOLID``, is not an item itself.
+
+    The representations are those OCCT built a shape from and those that define the shape of a
+    product, with everything they place or relate to (:func:`_used_representations`). OCCT adds
+    up all representations of a product. When one of them only repeats the part in another form
+    (a CSG model next to its B-rep), the file is still rejected, because that is not visible in
+    the file.
+    """
+    model = reader.StepModel()
+    entities = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
+    # Compared by ``id``: OCP returns the same Python object for the same OCCT entity while it is
+    # alive, and ``entities`` keeps all of them alive. Looking an entity up in the transfer
+    # (``Find``) or in the model (``Number``) finds nothing with the OCP build in uv.lock.
+    position = {id(entity): index for index, entity in enumerate(entities, start=1)}
+    process = reader.WS().TransferReader().TransientProcess()
+    built: set[int] = set()
+    for number in range(1, process.NbMapped() + 1):
+        binder = process.MapItem(number)
+        if binder is not None and binder.HasResult():
+            built.add(id(process.Mapped(number)))
+    dropped: dict[int, str] = {}
+    unresolved: list[int] = []
+    for representation in _used_representations(entities, built):
+        for number in range(1, representation.NbItems() + 1):
+            item = representation.ItemsValue(number)
+            if item is None:
+                unresolved.append(position[id(representation)])
+            elif isinstance(item, _SOLID_TYPES) and id(item) not in built:
+                index = position[id(item)]
+                dropped[index] = _entity_name(index, item)
+    if unresolved:
+        dropped.update(_unresolved_solids(entities, unresolved, file_path))
+    return [dropped[index] for index in sorted(dropped)]
+
+
+def _used_representations(entities: list[object], built: set[int]) -> list[StepRepr_Representation]:
+    """The representations the shape of a product is made of.
+
+    Starts from the shape representations OCCT built (their ``id`` is in ``built``) and those a
+    ``SHAPE_DEFINITION_REPRESENTATION`` gives to a product, and follows mapped items and
+    ``SHAPE_REPRESENTATION_RELATIONSHIP`` in both directions, as OCCT does. The second start is
+    needed because OCCT records nothing for a representation that holds only solids it does not
+    translate. A representation of a drawing, of construction geometry or of a feature
+    (``SHAPE_ASPECT``) is not reached unless OCCT built a shape from it.
+    """
+    pending: list[StepRepr_Representation] = []
+    related: dict[int, list[StepRepr_Representation]] = {}
+    for entity in entities:
+        if isinstance(entity, StepShape_ShapeRepresentation) and id(entity) in built:
+            pending.append(entity)
+        elif isinstance(entity, StepShape_ShapeDefinitionRepresentation):
+            used = entity.UsedRepresentation()
+            definition = entity.Definition().PropertyDefinition()
+            if (
+                isinstance(used, StepShape_ShapeRepresentation)
+                and definition is not None
+                and isinstance(definition.Definition().Value(), StepBasic_ProductDefinition)
+            ):
+                pending.append(used)
+        elif isinstance(entity, StepRepr_ShapeRepresentationRelationship):
+            first, second = entity.Rep1(), entity.Rep2()
+            if isinstance(first, StepShape_ShapeRepresentation) and isinstance(
+                second, StepShape_ShapeRepresentation
+            ):
+                related.setdefault(id(first), []).append(second)
+                related.setdefault(id(second), []).append(first)
+    found: dict[int, StepRepr_Representation] = {}
+    while pending:
+        representation = pending.pop()
+        if id(representation) in found:
+            continue
+        found[id(representation)] = representation
+        pending.extend(related.get(id(representation), []))
+        pending.extend(
+            mapped for _item, mapped in _mapped_items(representation) if mapped is not None
+        )
+    return list(found.values())
+
+
+def _unresolved_solids(
+    entities: list[object], representations: list[int], file_path: Path
+) -> dict[int, str]:
+    """The solids OCCT does not resolve among the items of ``representations``, by position.
+
+    OCCT returns ``None`` for such an item, so its position is read from the text of the file:
+    the k-th entity instance in the file is entity k of the model. ``representations`` holds
+    positions too.
+    """
+    references = _instance_references(file_path.read_bytes())
+    if len(references) != len(entities):
+        return {}
+    names = list(references)
+    position = {name: index for index, name in enumerate(names, start=1)}
+    solids: dict[int, str] = {}
+    for representation in representations:
+        for name in references[names[representation - 1]]:
+            index = position.get(name)
+            entity = entities[index - 1] if index is not None else None
+            if index is None or not isinstance(entity, StepData_UndefinedEntity):
+                continue
+            solid = next((part for part in _type_names(entity) if part in _SOLID_NAMES), None)
+            if solid is not None:
+                solids[index] = f"{solid} (entity {index} in the file)"
+    return solids
+
+
+def _type_names(entity: StepData_UndefinedEntity) -> Iterator[str]:
+    """The STEP type names of an entity OCCT does not resolve; several for a complex entity."""
+    part: StepData_UndefinedEntity | None = entity
+    while part is not None:
+        yield part.StepType()
+        part = part.Next()
 
 
 def _read_by_name_or_stream[Status](
