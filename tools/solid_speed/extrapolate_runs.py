@@ -111,6 +111,7 @@ NAMES: dict[str, Shape] = {
     "medium": Shape(scale=10 / 3, wall_scale=10 / 3, sand_m=0.08),
     "large": Shape(scale=10.0, wall_scale=10.0, sand_m=0.24),
     "medium-thin": Shape(scale=10 / 3),
+    "large-thin": Shape(scale=10.0),
 }
 
 
