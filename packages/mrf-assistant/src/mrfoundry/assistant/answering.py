@@ -266,7 +266,7 @@ def answer_question(
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
-                *_neck_errors(accepted),
+                *_neck_errors(accepted, wording),
             ],
             {definition["name"] for definition in registry.definitions()},
             wording,
@@ -481,7 +481,12 @@ def _moved_points(
     )
     shown = {(segment.call_id, segment.path) for segment in resolved.segments}
     return [
-        _remark(wording.moved_point, call_id, path, log, wording, user_texts)
+        AnswerPart(
+            AnswerPartKind.REMARK,
+            wording.moved_point.format(_logged(call_id, path, log, wording, user_texts)),
+            call_id,
+            path,
+        )
         for call_id, path in paths
         if (call_id, path) not in shown
     ]
@@ -502,50 +507,36 @@ def _radius_errors(
             continue
         path = "/max_radius_shortfall_m"
         data = record.output.data
-        name = f"Inscribed radius of analysis {data['analysis_number']}"
+        number = data["analysis_number"]
         if data.get(path[1:]) is not None:
-            text = (
-                f"{name}: measured from a voxel center, so the true one can be larger, but apart "
-                "from rounding not smaller; {}"
-            )
-            parts.append(_remark(text, record.call_id, path, log, wording, user_texts))
-            continue
+            value = _logged(record.call_id, path, log, wording, user_texts)
+            text = wording.radius_bound.format(analysis=number, value=value)
         # A log of an earlier version of the tools does not say what the distance was measured to.
-        how = " to the voxels outside the casting" if path[1:] in data else ""
-        text = (
-            f"{name}: measured from a voxel center{how}. It can be too large or too small, and no "
-            "bound for that is known."
-        )
+        elif path[1:] in data:
+            text = wording.radius_to_voxels.format(analysis=number)
+        else:
+            text = wording.radius_without_bound.format(analysis=number)
         parts.append(AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path))
     # A call that was repeated gives the same text again.
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
-def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
+def _neck_errors(resolved: ResolvedAnswer, wording: Wording) -> list[AnswerPart]:
     """Say once that the radius of a neck in an answer has an error that no tool gives."""
-    text = (
-        "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
-        "bound for that is given."
-    )
     return [
-        AnswerPart(AnswerPartKind.REMARK, text, call_id, path)
+        AnswerPart(AnswerPartKind.REMARK, wording.neck_without_bound, call_id, path)
         for call_id, path in _entries(resolved)
         if _NECK_RADIUS_RE.match(path)
     ][:1]
 
 
-def _remark(
-    text: str,
-    call_id: str | None,
-    path: str,
-    log: CallLog,
-    wording: Wording,
-    user_texts: Sequence[str],
-) -> AnswerPart:
-    """Return a remark with the logged value at ``path`` in place of ``{}``."""
+def _logged(
+    call_id: str | None, path: str, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> str:
+    """Return the logged value at ``path`` with its name, as an answer shows it."""
     # The numbers of the engineer are limits for the rounding.
     phrases = resolve_answer(
         f"[[{call_id}:{path}]]", log=log, wording=wording, user_texts=user_texts
     )
     (value,) = (one.text for one in phrases.segments if one.kind is SegmentKind.LOGGED_VALUE)
-    return AnswerPart(AnswerPartKind.REMARK, text.format(value), call_id, path)
+    return value

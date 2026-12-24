@@ -1,0 +1,1238 @@
+"""Solidification simulation of a casting in its mold, from a project or a surface mesh.
+
+:func:`run_solidification` connects the parts of ADR 0014:
+
+1. the casting: the model stored in a project, imported again, or a surface mesh;
+2. the process inputs and the materials, each from the caller or from the foundry profile;
+3. the voxel grid of the casting (``mrfoundry.mesh``) and on its lattice the domain of casting
+   and mold, with the other bodies in their roles (:class:`BodyRole`);
+4. an estimate of the time steps, the memory and the duration, checked against the limits the
+   caller gives;
+5. the run (``mrfoundry.solid``).
+
+:func:`prepare_solidification` does the steps 1 to 4 alone, so that a caller can show the
+estimate and start the run later. Nothing is stored and a project file is not changed.
+
+Inputs without a default
+------------------------
+
+No physical value has a default. Alloy, sand, pouring temperature, initial mold temperature and
+sand thickness, and the properties the run needs of every material, must be given. The two
+temperatures can also come from the foundry profile, as the parameters
+:data:`POUR_TEMPERATURE_PARAMETER` and :data:`MOLD_TEMPERATURE_PARAMETER`; the value of the caller
+wins. The alloy can come from the project; another alloy from the caller is an error, because it
+would not be clear which one the result is for.
+
+:class:`MissingInputsError` names everything that is missing at once. Whether an alloy and a mold
+material need a heat transfer coefficient is known only when the domain is built: only pairs that
+touch need one. When something else is missing already, but the alloy is known, the message also
+lists the pairs without a coefficient and says that they need one if they touch.
+
+A temperature without a source gives a ``missing_source`` warning, and so does a material property
+(rule 11). Materials of the run that a draft profile holds or changes
+give a warning, as its parameters do.
+
+Estimate
+--------
+
+The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
+earlier because all metal is solid. The *memory* is that of the solver with its NumPy step
+(:data:`RUN_BYTES_PER_CELL`), checked before any of it is taken. The *duration* is measured: the
+first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
+on what else runs on it.
+
+Cancelling
+----------
+
+``check_cancelled`` is called before every stage and before every time step, those of the trial
+included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
+single stage or step is not interrupted.
+
+An open riser
+-------------
+
+The domain puts sand around all metal, also above a riser. A riser that is open to the air cannot
+be described yet; ``outer`` acts on the outer sides of the mold box only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import statistics
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Final
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
+from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
+from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import (
+    DomainBody,
+    GeneratedMaterialDomain,
+    GeneratedVoxelGrid,
+    MaterialCategory,
+    MaterialDomain,
+    generate_material_domain,
+    generate_voxel_grid,
+)
+from mrfoundry.mesh.generate import MAX_CELLS
+from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
+from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
+from mrfoundry.solid import (
+    ConductionProblem,
+    InstantFill,
+    NumpyUpdateStep,
+    OuterConditions,
+    RunSettings,
+    SolidificationResult,
+    SymmetryPlane,
+    ThermalState,
+    Thermocouple,
+    UpdateStep,
+    UpdateStepFactory,
+    simulate_solidification,
+)
+from mrfoundry.solid.conduction import step_limit
+from mrfoundry.workflow.distance_analysis import (
+    STAGE_MODEL_IMPORT,
+    StageReporter,
+    _import_warning,
+    _rule_warning,
+)
+from mrfoundry.workflow.gating import SourcedValue
+from mrfoundry.workflow.model_import import (
+    ImportResult,
+    _import_distributions,
+    import_casting_model_from_project,
+    tool_versions,
+)
+
+__all__ = [
+    "CASTING_BODY_NAME",
+    "METAL_BYTES_PER_CELL",
+    "MOLD_TEMPERATURE_PARAMETER",
+    "OUTPUT_BYTES_PER_CELL",
+    "POUR_TEMPERATURE_PARAMETER",
+    "PROFILE_MATERIALS_QUANTITY",
+    "RUN_BYTES_PER_CELL",
+    "STAGE_MATERIAL_DOMAIN",
+    "STAGE_RUN_ESTIMATE",
+    "STAGE_SOLIDIFICATION",
+    "SYMMETRY_PLANE_QUANTITY",
+    "TRIAL_STEPS",
+    "WORKFLOW_NAME",
+    "WORKFLOW_VERSION",
+    "BodyRole",
+    "CancelCheck",
+    "MissingInputsError",
+    "MoldAssemblyBody",
+    "PreparedSolidification",
+    "RegionTimes",
+    "RunEstimate",
+    "RunLimits",
+    "RunRefusedError",
+    "SolidificationInputs",
+    "SolidificationRun",
+    "prepare_solidification",
+    "run_solidification",
+]
+
+WORKFLOW_NAME: Final = "mrfoundry.workflow.run_solidification"
+WORKFLOW_VERSION: Final = "1"
+"""Version of this step. Bump it whenever the same input would give other results."""
+
+STAGE_MATERIAL_DOMAIN: Final = "material_domain"
+"""Timing key of building the domain of casting and mold."""
+
+STAGE_RUN_ESTIMATE: Final = "run_estimate"
+"""Timing key of the estimate, the trial steps included."""
+
+STAGE_SOLIDIFICATION: Final = "solidification"
+"""Timing key of the run itself."""
+
+POUR_TEMPERATURE_PARAMETER: Final = "pouring_temperature_target_k"
+"""Id of the profile parameter with the pouring temperature."""
+
+MOLD_TEMPERATURE_PARAMETER: Final = "initial_mold_temperature_k"
+"""Id of the profile parameter with the temperature of the mold before pouring."""
+
+CASTING_BODY_NAME: Final = "casting"
+"""Name of the body of the project or mesh in the domain."""
+
+RUN_BYTES_PER_CELL: Final = 121
+"""Peak memory of a run per cell of the domain, without outputs. A numerical parameter.
+
+The peak lies inside a time step, where the solver holds the output states stored so far. Measured
+with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
+them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 8 per cell
+and stored field describe all of them within 1 %. Another implementation of the time step can
+take less or more."""
+
+METAL_BYTES_PER_CELL: Final = 28
+"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL`; measured with it."""
+
+OUTPUT_BYTES_PER_CELL: Final = np.dtype(np.float64).itemsize
+"""Memory of one stored field per cell. A state stores the temperature and, unless the alloy is
+described by an enthalpy table, the solid fraction."""
+
+_CURVE_BYTES_PER_STEP: Final = 40
+"""Memory of one value of a thermocouple curve: a Python float in a list (24 + 8 bytes) and its
+copy in the result (8 bytes). The times are one more curve."""
+
+TRIAL_STEPS: Final = 3
+"""Steps that are timed for the estimate of the duration. A numerical parameter: the median
+leaves out the first step, which also warms up the caches."""
+
+PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
+"""Quantity of the warning that the materials come from a draft profile."""
+
+SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
+"""Quantity of the warning that a side of the mold box is a symmetry plane, which cannot cut the
+casting."""
+
+_TRACKED_DISTRIBUTIONS = (
+    "mrf-core",
+    "mrf-geometry",
+    "mrf-mesh",
+    "mrf-project",
+    "mrf-solid",
+    "mrf-workflow",
+    "edt",
+    "numpy",
+    "scipy",
+    "trimesh",
+)
+
+type CancelCheck = Callable[[], None]
+
+
+class BodyRole(StrEnum):
+    """What a body is in the mold."""
+
+    CASTING = "casting"
+    RISER = "riser"
+    GATING = "gating"
+    CHILL = "chill"
+    SLEEVE = "sleeve"
+    CORE = "core"
+    """A core, or another body of sand, with a material of its own."""
+
+    @property
+    def category(self) -> MaterialCategory:
+        """The category of its cells: a core is sand."""
+        return MaterialCategory.SAND if self is BodyRole.CORE else MaterialCategory(self.value)
+
+
+@dataclass(frozen=True, eq=False)
+class MoldAssemblyBody:
+    """A body besides the casting.
+
+    Attributes:
+        name: name in warnings and the provenance, unique within the run.
+        role: what it is.
+        surface_mesh: its closed surface in meters, in the coordinates of the casting.
+        material: id of its material; left out for metal, which is the alloy of the casting.
+    """
+
+    name: str
+    role: BodyRole
+    surface_mesh: SurfaceMesh
+    material: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "role", BodyRole(self.role))
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class SolidificationInputs:
+    """The inputs of a run. ``None`` means not given (module docstring).
+
+    Attributes:
+        settings: end time, output times and time step.
+        alloy_id: the alloy; from the project when left out.
+        sand_material: material of the filling sand.
+        pour_temperature_k: temperature of all metal at time zero.
+        mold_temperature_k: temperature of sand, cores, chills and sleeves at time zero.
+        sand_thickness_m: sand around all metal: one value, or a pair (minimum side, maximum
+            side) for each axis.
+        bodies: the bodies besides the casting.
+        materials: the resolved materials by id; from the profile when left out.
+        mold_type: mold type for the parameters of the profile, if they depend on it.
+        spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
+        thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
+        outer: conditions on the outer sides of the mold box; adiabatic when left out. A
+            ``SymmetryPlane`` there lies in the mold and cannot cut the casting; the run warns.
+        thermocouples: points where the temperature of every step is recorded.
+    """
+
+    settings: RunSettings
+    alloy_id: str | None = None
+    sand_material: str | None = None
+    pour_temperature_k: SourcedValue | None = None
+    mold_temperature_k: SourcedValue | None = None
+    sand_thickness_m: ArrayLike | None = None
+    bodies: Sequence[MoldAssemblyBody] = ()
+    materials: Mapping[str, ResolvedMaterial] | None = None
+    mold_type: str | None = None
+    spacing_m: float | None = None
+    thinnest_wall_m: float | None = None
+    outer: OuterConditions | None = None
+    thermocouples: Sequence[Thermocouple] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunLimits:
+    """Limits of a run; ``None`` means no limit.
+
+    Attributes:
+        max_time_steps: largest number of time steps.
+        max_memory_bytes: largest memory of the run.
+        max_duration_s: longest duration.
+        max_cells: largest number of cells of the grid and of the domain.
+    """
+
+    max_time_steps: int | None = None
+    max_memory_bytes: int | None = None
+    max_duration_s: float | None = None
+    max_cells: int = MAX_CELLS
+
+    def __post_init__(self) -> None:
+        for name, value in asdict(self).items():
+            if value is not None and not 0 < value < math.inf:
+                raise ValueError(f"{name} must be a finite number above zero, got {value!r}")
+
+
+@dataclass(frozen=True)
+class RunEstimate:
+    """What a run will take (module docstring, "Estimate").
+
+    ``None`` stands for a figure that was not worked out because the memory alone is above its
+    limit.
+
+    Attributes:
+        cells: cells of the domain.
+        metal_cells: those of them that hold metal.
+        memory_bytes: peak memory of the run.
+        time_step_s: length of a time step.
+        time_steps: number of time steps up to the end time.
+        limiting_material: material of the cell that sets the step limit.
+        duration_s: time the steps take on this machine.
+    """
+
+    cells: int
+    metal_cells: int
+    memory_bytes: int
+    time_step_s: float | None = None
+    time_steps: int | None = None
+    limiting_material: str | None = None
+    duration_s: float | None = None
+
+
+class MissingInputsError(ValueError):
+    """Inputs of a run are missing.
+
+    Attributes:
+        missing: one line for each of them.
+    """
+
+    def __init__(self, missing: Sequence[str]) -> None:
+        self.missing = tuple(missing)
+        lines = "".join(f"\n- {line}" for line in self.missing)
+        super().__init__(
+            "the solidification run needs inputs that are missing (there are no defaults):" + lines
+        )
+
+
+def _remedy(settings: RunSettings) -> str:
+    if settings.time_step_s is None:
+        text = "A coarser grid, less sand or an earlier end time makes it smaller"
+        if settings.safety_factor is not None and settings.safety_factor < 1.0:
+            text += ", and a larger safety factor takes fewer steps"
+        return text
+    return (
+        f"The inputs give a time step of {settings.time_step_s:.6g} s: a longer one or an earlier "
+        "end time takes fewer steps; a coarser grid or less sand takes less memory and time"
+    )
+
+
+class RunRefusedError(ValueError):
+    """The estimate of a run is above a limit the caller gave.
+
+    Attributes:
+        estimate: the estimate.
+        exceeded: one line for each limit it is above.
+    """
+
+    def __init__(
+        self, estimate: RunEstimate, exceeded: Sequence[str], settings: RunSettings
+    ) -> None:
+        self.estimate = estimate
+        self.exceeded = tuple(exceeded)
+        super().__init__(
+            f"the solidification run was not started: {'; '.join(exceeded)}. {_remedy(settings)}"
+        )
+
+
+@dataclass(frozen=True)
+class RegionTimes:
+    """When one kind of metal froze.
+
+    Attributes:
+        category: casting, riser or gating.
+        volume_m3: volume of its cells.
+        last_solidification_time_s: when its last cell became fully solid; ``None`` when part of
+            it was not solid at the end of the run.
+        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+    """
+
+    category: MaterialCategory
+    volume_m3: float
+    last_solidification_time_s: float | None
+    unfinished_volume_m3: float
+
+
+@dataclass(frozen=True, eq=False)
+class SolidificationRun:
+    """A finished run.
+
+    Attributes:
+        result: the fields, times and curves of the solver.
+        regions: the times of casting, risers and gating, for those that have cells.
+        domain: the domain of the run with its bodies and interface areas.
+        estimate: the estimate made before it.
+        timings_s: wall-clock time of each stage.
+        warnings: every warning of the import, the inputs, the grid, the domain and the solver
+            (rule 11), in the form a project stores them.
+        source_keys: keys of the sources of the two temperatures and the material properties.
+        provenance: JSON-serializable record of the model, the inputs, the materials, the grid
+            and the solver.
+    """
+
+    result: SolidificationResult
+    regions: tuple[RegionTimes, ...]
+    domain: GeneratedMaterialDomain
+    estimate: RunEstimate
+    timings_s: Mapping[str, float]
+    warnings: tuple[AnalysisWarning, ...]
+    source_keys: tuple[str, ...]
+    provenance: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _Temperature:
+    """One of the two temperatures, with where it comes from."""
+
+    value_k: float
+    source_keys: tuple[str, ...]
+    origin: str
+    warnings: tuple[RuleWarning, ...]
+
+    def to_provenance(self) -> dict[str, Any]:
+        return {
+            "value_k": self.value_k,
+            "source_keys": list(self.source_keys),
+            "origin": self.origin,
+        }
+
+
+@dataclass(frozen=True, eq=False)
+class PreparedSolidification:
+    """A run that is ready to start: its inputs are complete and it is within the limits.
+
+    Attributes:
+        domain: the domain of casting and mold.
+        estimate: what the run will take.
+    """
+
+    domain: GeneratedMaterialDomain
+    estimate: RunEstimate
+    _inputs: SolidificationInputs
+    _materials: Mapping[str, ResolvedMaterial]
+    _pour: _Temperature
+    _mold: _Temperature
+    _update_step: UpdateStepFactory
+    _warnings: tuple[AnalysisWarning, ...]
+    _provenance: Mapping[str, Any]
+    _timings_s: Mapping[str, float] = field(default_factory=dict)
+
+    def run(
+        self,
+        *,
+        check_cancelled: CancelCheck | None = None,
+        report_stage: StageReporter | None = None,
+    ) -> SolidificationRun:
+        """Simulate the solidification.
+
+        Args:
+            check_cancelled: called before the run and before every time step; raises to stop.
+            report_stage: called with :data:`STAGE_SOLIDIFICATION`.
+        """
+        stages = _Stages(check_cancelled, report_stage, dict(self._timings_s))
+        stages.start(STAGE_SOLIDIFICATION)
+        result = _simulate(
+            self.domain,
+            self._inputs,
+            self._materials,
+            self._pour,
+            self._mold,
+            lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
+        )
+        stages.stop()
+        warnings = _unique([*self._warnings, *(_rule_warning(w) for w in result.warnings)])
+        keys = (*self._pour.source_keys, *self._mold.source_keys, *result.source_keys)
+        return SolidificationRun(
+            result=result,
+            regions=_region_times(result),
+            domain=self.domain,
+            estimate=self.estimate,
+            timings_s=stages.timings_s,
+            warnings=warnings,
+            source_keys=tuple(dict.fromkeys(keys)),
+            provenance={
+                **self._provenance,
+                "simulation": result.provenance,
+                "warnings": [warning.model_dump(mode="json") for warning in warnings],
+            },
+        )
+
+
+def run_solidification(
+    model: str | os.PathLike[str] | LoadedProject | SurfaceMesh,
+    inputs: SolidificationInputs,
+    *,
+    registry: ReaderRegistry | None = None,
+    resolver: ProfileResolver | None = None,
+    limits: RunLimits | None = None,
+    update_step: UpdateStepFactory = NumpyUpdateStep,
+    check_cancelled: CancelCheck | None = None,
+    report_stage: StageReporter | None = None,
+    now: datetime | None = None,
+) -> SolidificationRun:
+    """Simulate how the casting freezes in its mold (module docstring).
+
+    The arguments and errors are those of :func:`prepare_solidification`.
+    """
+    prepared = prepare_solidification(
+        model,
+        inputs,
+        registry=registry,
+        resolver=resolver,
+        limits=limits,
+        update_step=update_step,
+        check_cancelled=check_cancelled,
+        report_stage=report_stage,
+        now=now,
+    )
+    return prepared.run(check_cancelled=check_cancelled, report_stage=report_stage)
+
+
+def prepare_solidification(
+    model: str | os.PathLike[str] | LoadedProject | SurfaceMesh,
+    inputs: SolidificationInputs,
+    *,
+    registry: ReaderRegistry | None = None,
+    resolver: ProfileResolver | None = None,
+    limits: RunLimits | None = None,
+    update_step: UpdateStepFactory = NumpyUpdateStep,
+    check_cancelled: CancelCheck | None = None,
+    report_stage: StageReporter | None = None,
+    now: datetime | None = None,
+) -> PreparedSolidification:
+    """Check the inputs, build the domain and estimate the run.
+
+    Args:
+        model: the casting: a ``.mrcast`` file, a loaded project or a surface mesh in meters.
+        inputs: the inputs of the run.
+        registry: readers for the model of a project; not needed for a surface mesh.
+        resolver: the foundry profile, for temperatures and materials the inputs leave out.
+        limits: limits of the run; without them only the number of cells is limited.
+        update_step: makes the implementation of the time step.
+        check_cancelled: called before every stage and trial step; raises to stop.
+        report_stage: called with the key of each stage before it starts.
+        now: time of the run for the provenance; the current UTC time when left out.
+
+    Raises:
+        MissingInputsError: inputs are missing; the error names all of them.
+        RunRefusedError: the estimate is above a limit.
+        mrfoundry.mesh.errors.CellLimitError: the grid or the domain has too many cells.
+        ValueError: an input cannot be used, or the project has no casting model.
+        TypeError: a project is given without ``registry``.
+        mrfoundry.core.profile.ProfileResolutionError: the profile gives no clear answer.
+        mrfoundry.project.ProjectFileError: the project file cannot be read.
+        mrfoundry.geometry.model_readers.ModelImportError: the stored model cannot be read.
+    """
+    limits = RunLimits() if limits is None else limits
+    created_at = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
+    stages = _Stages(check_cancelled, report_stage, {})
+
+    project: LoadedProject | None = None
+    if not isinstance(model, SurfaceMesh):
+        project = model if isinstance(model, LoadedProject) else load_project(Path(model))
+    alloy_id = _alloy_id(inputs, project)
+    _check_bodies(inputs.bodies, alloy_id)
+    given = _Given.collect(inputs, alloy_id, resolver)
+
+    imported: ImportResult | None = None
+    if project is not None:
+        if registry is None:
+            raise TypeError("a project needs the registry of readers for its casting model")
+        if project.project.casting_model is None:
+            raise ValueError(f"project {project.project.name!r} has no casting model to simulate")
+        stages.start(STAGE_MODEL_IMPORT)
+        imported = import_casting_model_from_project(project, registry, now=created_at)
+        mesh = imported.mesh
+    else:
+        assert isinstance(model, SurfaceMesh)
+        mesh = model
+
+    stages.start(STAGE_GRID_GENERATION)
+    grid = generate_voxel_grid(
+        mesh,
+        inputs.spacing_m,
+        thinnest_wall_m=inputs.thinnest_wall_m,
+        max_cells=limits.max_cells,
+    )
+    stages.start(STAGE_MATERIAL_DOMAIN)
+    casting = MoldAssemblyBody(CASTING_BODY_NAME, BodyRole.CASTING, mesh)
+    bodies = (casting, *inputs.bodies)
+    domain = generate_material_domain(
+        [
+            DomainBody(
+                body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
+            )
+            for body in bodies
+        ],
+        grid.grid,
+        sand_thickness_m=given.sand_thickness_m,
+        sand_material=given.sand_material,
+        max_cells=limits.max_cells,
+    )
+    _require_contacts(domain.domain, given)
+
+    stages.start(STAGE_RUN_ESTIMATE)
+    estimate = _estimate(domain, inputs, given, limits, update_step, check_cancelled)
+    stages.stop()
+
+    warnings = [
+        *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
+        *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+    ]
+    return PreparedSolidification(
+        domain=domain,
+        estimate=estimate,
+        _inputs=inputs,
+        _materials=given.materials,
+        _pour=given.pour,
+        _mold=given.mold,
+        _update_step=update_step,
+        _warnings=_unique(warnings),
+        _provenance=_provenance(
+            created_at, project, imported, bodies, inputs, given, grid, limits, estimate, resolver
+        ),
+        _timings_s=stages.timings_s,
+    )
+
+
+class _Stages:
+    """Announces the stages, checks for a cancel before each and takes their times."""
+
+    def __init__(
+        self,
+        check_cancelled: CancelCheck | None,
+        report_stage: StageReporter | None,
+        timings_s: dict[str, float],
+    ) -> None:
+        self._check = check_cancelled
+        self._report = report_stage
+        self.timings_s = timings_s
+        self._running: tuple[str, float] | None = None
+
+    def start(self, stage: str) -> None:
+        self.stop()
+        if self._check is not None:
+            self._check()
+        if self._report is not None:
+            self._report(stage)
+        self._running = (stage, time.perf_counter())
+
+    def stop(self) -> None:
+        if self._running is not None:
+            stage, start = self._running
+            self.timings_s[stage] = time.perf_counter() - start
+            self._running = None
+
+
+# --- the inputs -----------------------------------------------------------------------------
+
+
+def _alloy_id(inputs: SolidificationInputs, project: LoadedProject | None) -> str | None:
+    stored = None if project is None else project.project.alloy_id
+    if inputs.alloy_id is not None and stored is not None and inputs.alloy_id != stored:
+        raise ValueError(
+            f"the inputs name the alloy {inputs.alloy_id!r}, but the project is for {stored!r}; "
+            "give the alloy of the project or leave it out"
+        )
+    return stored if inputs.alloy_id is None else inputs.alloy_id
+
+
+def _check_bodies(bodies: Sequence[MoldAssemblyBody], alloy_id: str | None) -> None:
+    names = {CASTING_BODY_NAME}
+    for body in bodies:
+        if body.name in names:
+            raise ValueError(
+                f"the body name {body.name!r} is taken: every body needs its own name, and "
+                f"{CASTING_BODY_NAME!r} is the name of the casting itself"
+            )
+        names.add(body.name)
+        if body.role.category.is_metal and alloy_id and body.material not in (None, alloy_id):
+            raise ValueError(
+                f"the {body.role.value} {body.name!r} is of {body.material!r}, but the casting is "
+                f"of {alloy_id!r}: all metal of a run is one alloy"
+            )
+
+
+@dataclass(frozen=True, eq=False)
+class _Given:
+    """The complete inputs."""
+
+    alloy_id: str
+    sand_material: str
+    sand_thickness_m: ArrayLike
+    pour: _Temperature
+    mold: _Temperature
+    materials: Mapping[str, ResolvedMaterial]
+    materials_from: str
+    warnings: tuple[RuleWarning, ...]
+
+    @classmethod
+    def collect(
+        cls,
+        inputs: SolidificationInputs,
+        alloy_id: str | None,
+        resolver: ProfileResolver | None,
+    ) -> _Given:
+        """Take every input from the caller or the profile.
+
+        Raises:
+            MissingInputsError: some are in neither.
+        """
+        known = None if resolver is None else resolver.materials
+        materials = inputs.materials if inputs.materials is not None else known
+        query = ProfileQuery(mold_type=inputs.mold_type)
+        if alloy_id is not None and alloy_id in (known or {}):
+            query = ProfileQuery(alloy_id=alloy_id, mold_type=inputs.mold_type)
+        elif alloy_id is not None and alloy_id in (materials or {}):
+            # The profile does not know the alloy of the caller, but may hold values for its
+            # family, or for any alloy.
+            family = (materials or {})[alloy_id].material.family
+            query = ProfileQuery(alloy_family=family, mold_type=inputs.mold_type)
+        pour = _temperature(
+            "pour_temperature_k",
+            inputs.pour_temperature_k,
+            POUR_TEMPERATURE_PARAMETER,
+            resolver,
+            query,
+        )
+        mold = _temperature(
+            "mold_temperature_k",
+            inputs.mold_temperature_k,
+            MOLD_TEMPERATURE_PARAMETER,
+            resolver,
+            query,
+        )
+
+        missing: list[str] = []
+        if alloy_id is None:
+            missing.append("alloy_id: the alloy of the casting (or the alloy of the project)")
+        if inputs.sand_material is None:
+            missing.append("sand_material: the material of the molding sand")
+        if pour is None:
+            missing.append(
+                "pour_temperature_k: the pouring temperature with its source (or the profile "
+                f"parameter {POUR_TEMPERATURE_PARAMETER} for this alloy)"
+            )
+        if mold is None:
+            missing.append(
+                "mold_temperature_k: the temperature of the mold before pouring with its source "
+                f"(or the profile parameter {MOLD_TEMPERATURE_PARAMETER})"
+            )
+        if inputs.sand_thickness_m is None:
+            missing.append("sand_thickness_m: the thickness of the sand around the metal")
+        for body in inputs.bodies:
+            if body.material is None and not body.role.category.is_metal:
+                missing.append(f"material of the {body.role.value} {body.name!r}")
+        mold_ids = [
+            inputs.sand_material,
+            *(body.material for body in inputs.bodies if not body.role.category.is_metal),
+        ]
+        used = [name for name in dict.fromkeys([alloy_id, *mold_ids]) if name is not None]
+        if materials is None:
+            missing.append(f"materials: the data of {', '.join(used) or 'all materials'}")
+        else:
+            if alloy_id is not None:
+                missing += _missing_properties(alloy_id, materials, is_alloy=True)
+            for mold_id in dict.fromkeys(mold_ids):
+                if mold_id is not None:
+                    missing += _missing_properties(mold_id, materials, is_alloy=False)
+        if missing and alloy_id is not None:
+            # Whether they touch is not known without the domain.
+            missing += [
+                f"{line}, if they touch"
+                for mold_id in dict.fromkeys(mold_ids)
+                if mold_id is not None
+                for line in _missing_contact(alloy_id, mold_id, materials or {})
+            ]
+        if missing:
+            raise MissingInputsError(missing)
+        assert alloy_id is not None
+        assert inputs.sand_material is not None
+        assert inputs.sand_thickness_m is not None
+        assert pour is not None
+        assert mold is not None
+        assert materials is not None
+        origin = "caller"
+        warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer))
+        if inputs.materials is None and resolver is not None:
+            profile = resolver.profile
+            origin = "public" if profile is None else "profile"
+            own = any(
+                resolved.layer is Layer.USER
+                for material in materials.values()
+                if material.id in used
+                or (
+                    material.material.kind is MaterialKind.INTERFACE
+                    and material.material.alloy_id == alloy_id
+                    and material.material.mold_id in mold_ids
+                )
+                for resolved in material.entries.values()
+            )
+            if profile is not None and profile.is_draft and own:
+                draft = RuleWarning(
+                    code=WarningCode.LOW_CONFIDENCE,
+                    quantity=PROFILE_MATERIALS_QUANTITY,
+                    message=(
+                        f"the materials come from the foundry profile {profile.id!r} "
+                        f"r{profile.revision}, which is a draft: its values are not reviewed and "
+                        "released"
+                    ),
+                )
+                warnings = (*warnings, draft)
+        return cls(
+            alloy_id=alloy_id,
+            sand_material=inputs.sand_material,
+            sand_thickness_m=inputs.sand_thickness_m,
+            pour=pour,
+            mold=mold,
+            materials=materials,
+            materials_from=origin,
+            warnings=warnings,
+        )
+
+
+def _temperature(
+    name: str,
+    given: SourcedValue | None,
+    parameter: str,
+    resolver: ProfileResolver | None,
+    query: ProfileQuery,
+) -> _Temperature | None:
+    """The temperature of the caller, or else that of the profile."""
+    if given is not None:
+        value = check_finite(given.value, name=name)
+        keys = check_source_keys(given.source_keys, parameter=name)
+        warnings = () if keys else (missing_source_warning(quantity=name, value=value),)
+        return _Temperature(value, keys, "caller", warnings)
+    if resolver is None:
+        return None
+    resolved = resolver.parameter(parameter, query, unit="K")
+    if resolved is None:
+        return None
+    result = resolved.result
+    origin = "profile" if resolved.layer is ResolutionLayer.PROFILE else resolved.layer.value
+    return _Temperature(result.value, tuple(result.source_keys), origin, tuple(result.warnings))
+
+
+def _missing_properties(
+    name: str, materials: Mapping[str, ResolvedMaterial], *, is_alloy: bool
+) -> list[str]:
+    """What the run needs of one alloy or mold material and does not find.
+
+    Raises:
+        ValueError: the material is of another kind.
+    """
+    material = materials.get(name)
+    if material is None:
+        return [f"material {name}"]
+    kind = MaterialKind.ALLOY if is_alloy else MaterialKind.MOLD
+    if material.material.kind is not kind:
+        raise ValueError(
+            f"the material {name!r} is of the kind {material.material.kind.value!r}, but the run "
+            f"uses it as {kind.value!r}"
+        )
+    has = {resolved.entry.prop for resolved in material.entries.values()}
+    needed = ["density_solid_kg_per_m3", "thermal_conductivity_w_per_m_k"]
+    missing: list[str] = []
+    model = material.material.thermal_model
+    if not is_alloy:
+        needed.append("specific_heat_j_per_kg_k")
+    elif model is ThermalModel.ENTHALPY:
+        needed += ["enthalpy_j_per_kg", "liquidus_temperature_k", "solidus_temperature_k"]
+    else:
+        needed += ["specific_heat_j_per_kg_k", "latent_heat_j_per_kg"]
+        if model is None:
+            missing.append(f"{name}: thermal_model")
+        if not has & {"solid_fraction", "melting_temperature_k"}:
+            missing.append(f"{name}: solid_fraction or melting_temperature_k")
+        if any(
+            resolved.entry.prop == "solid_fraction" and resolved.entry.basis == "volume"
+            for resolved in material.entries.values()
+        ):
+            needed.append("density_liquid_kg_per_m3")
+    return [f"{name}: {prop}" for prop in needed if prop not in has] + missing
+
+
+def _missing_contact(
+    alloy_id: str, mold_id: str, materials: Mapping[str, ResolvedMaterial]
+) -> list[str]:
+    """The heat transfer coefficient of a pair, when it is missing."""
+    prop = "heat_transfer_coefficient_w_per_m2_k"
+    for material in materials.values():
+        pair = (material.material.alloy_id, material.material.mold_id)
+        has = any(resolved.entry.prop == prop for resolved in material.entries.values())
+        if material.material.kind is MaterialKind.INTERFACE and pair == (alloy_id, mold_id) and has:
+            return []
+    return [f"interface of {alloy_id} and {mold_id}: {prop}"]
+
+
+def _require_contacts(domain: MaterialDomain, given: _Given) -> None:
+    """Every alloy and mold pair that touches needs its heat transfer coefficient."""
+    table = domain.table
+    touching = dict.fromkeys(
+        table[mold].material
+        for mold in table.mold_ids
+        if any(domain.face_area_m2(metal, mold) > 0.0 for metal in table.metal_ids)
+    )
+    missing = [
+        line
+        for mold_id in touching
+        for line in _missing_contact(given.alloy_id, mold_id, given.materials)
+    ]
+    if missing:
+        raise MissingInputsError(missing)
+
+
+# --- the run and its estimate ---------------------------------------------------------------
+
+
+def _simulate(
+    domain: GeneratedMaterialDomain,
+    inputs: SolidificationInputs,
+    materials: Mapping[str, ResolvedMaterial],
+    pour: _Temperature,
+    mold: _Temperature,
+    update_step: UpdateStepFactory,
+) -> SolidificationResult:
+    return simulate_solidification(
+        domain,
+        materials,
+        initial=InstantFill(pour_temperature_k=pour.value_k, mold_temperature_k=mold.value_k),
+        settings=inputs.settings,
+        outer=inputs.outer,
+        thermocouples=inputs.thermocouples,
+        update_step=update_step,
+    )
+
+
+class _CheckedStep:
+    """A time step that can be cancelled before it starts."""
+
+    def __init__(self, step: UpdateStep, check_cancelled: CancelCheck | None) -> None:
+        self._step = step
+        self._check = check_cancelled
+
+    @property
+    def name(self) -> str:
+        return self._step.name
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        if self._check is not None:
+            self._check()
+        return self._step.advance(old, new, time_step_s)
+
+
+class _TrialOver(Exception):
+    """Ends the trial once enough steps are timed."""
+
+
+class _Trial:
+    """Times the first steps of a run, everything the solver does in a step included."""
+
+    def __init__(self, update_step: UpdateStepFactory, check_cancelled: CancelCheck | None) -> None:
+        self._factory = update_step
+        self._check = check_cancelled
+        self.starts: list[float] = []
+        self.time_step_s = 0.0
+        self.problem: ConductionProblem | None = None
+
+    def __call__(self, problem: ConductionProblem) -> UpdateStep:
+        self.problem = problem
+        return _TimedStep(_CheckedStep(self._factory(problem), self._check), self)
+
+    def seconds_per_step(self) -> float:
+        return statistics.median(np.diff(self.starts).tolist())
+
+
+class _TimedStep:
+    def __init__(self, step: UpdateStep, trial: _Trial) -> None:
+        self._step = step
+        self._trial = trial
+
+    @property
+    def name(self) -> str:
+        return self._step.name
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        trial = self._trial
+        trial.starts.append(time.perf_counter())
+        if len(trial.starts) > TRIAL_STEPS:
+            raise _TrialOver
+        if len(trial.starts) == 1:
+            trial.time_step_s = time_step_s
+        return self._step.advance(old, new, time_step_s)
+
+
+def _estimate(
+    domain: GeneratedMaterialDomain,
+    inputs: SolidificationInputs,
+    given: _Given,
+    limits: RunLimits,
+    update_step: UpdateStepFactory,
+    check_cancelled: CancelCheck | None,
+) -> RunEstimate:
+    """Estimate the run and refuse it above a limit."""
+    cells = domain.domain.cell_count
+    metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
+    # The state at the end is stored after the last step, when the memory of the step is free.
+    model = given.materials[given.alloy_id].material.thermal_model
+    fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
+    memory = (
+        cells * (RUN_BYTES_PER_CELL + OUTPUT_BYTES_PER_CELL * fields)
+        + metal_cells * METAL_BYTES_PER_CELL
+    )
+    estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
+    # The trial takes the memory of the run, so this comes first.
+    _refuse_above(estimate, limits, inputs.settings)
+
+    trial = _Trial(update_step, check_cancelled)
+    try:
+        _simulate(domain, inputs, given.materials, given.pour, given.mold, trial)
+        trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
+    except _TrialOver:
+        pass
+    assert trial.problem is not None
+    limiting = step_limit(trial.problem).material_id
+    steps = _step_count(inputs.settings.end_time_s, trial.time_step_s)
+    curves = len(inputs.thermocouples) + 1
+    estimate = RunEstimate(
+        cells=cells,
+        metal_cells=metal_cells,
+        memory_bytes=memory + curves * (steps + 1) * _CURVE_BYTES_PER_STEP,
+        time_step_s=trial.time_step_s,
+        time_steps=steps,
+        limiting_material=None if limiting is None else domain.domain.table[limiting].material,
+        duration_s=steps * trial.seconds_per_step(),
+    )
+    _refuse_above(estimate, limits, inputs.settings)
+    return estimate
+
+
+def _step_count(end_time_s: float, time_step_s: float) -> int:
+    """Steps of equal length up to the end time, the last one shorter, as the solver takes them."""
+    quotient = end_time_s / time_step_s
+    if not math.isfinite(quotient):
+        raise ValueError(f"a time step of {time_step_s} s is too short to reach {end_time_s} s")
+    steps = math.ceil(quotient)
+    # The quotient is rounded; the solver compares the products.
+    while steps * time_step_s < end_time_s:
+        steps += 1
+    while steps > 1 and (steps - 1) * time_step_s >= end_time_s:
+        steps -= 1
+    return steps
+
+
+def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
+    exceeded: list[str] = []
+    if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
+        exceeded.append(
+            f"it needs about {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
+            f"above the limit of {limits.max_memory_bytes} bytes"
+        )
+    steps = estimate.time_steps
+    if limits.max_time_steps is not None and steps is not None and steps > limits.max_time_steps:
+        reason = f"the material {estimate.limiting_material} sets the step limit"
+        if settings.time_step_s is not None:
+            reason = "the inputs give the time step"
+        elif settings.safety_factor is not None:
+            reason += f", times the safety factor {settings.safety_factor:.6g} of the inputs"
+        exceeded.append(
+            f"it needs {steps} time steps of {estimate.time_step_s:.6g} s ({reason}), "
+            f"above the limit of {limits.max_time_steps} steps"
+        )
+    duration = estimate.duration_s
+    longest = limits.max_duration_s
+    if longest is not None and duration is not None and duration > longest:
+        exceeded.append(
+            f"it would take about {duration:.3g} s on this machine, above the limit of "
+            f"{longest:.6g} s"
+        )
+    if exceeded:
+        raise RunRefusedError(estimate, exceeded, settings)
+
+
+# --- the result -----------------------------------------------------------------------------
+
+
+def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
+    domain = result.domain
+    regions = []
+    for category in MaterialCategory:
+        if not category.is_metal:
+            continue
+        times = result.solidification_time_s[domain.mask_of(category)]
+        if not times.size:
+            continue
+        unfinished = int(np.count_nonzero(np.isnan(times)))
+        regions.append(
+            RegionTimes(
+                category=category,
+                volume_m3=times.size * domain.cell_volume_m3,
+                last_solidification_time_s=None if unfinished else float(np.max(times)),
+                unfinished_volume_m3=unfinished * domain.cell_volume_m3,
+            )
+        )
+    return tuple(regions)
+
+
+def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]:
+    """The domain has mold between the metal and every side of the box (#2482)."""
+    conditions = {} if outer is None else outer.sides
+    sides = [side.value for side, given in conditions.items() if isinstance(given, SymmetryPlane)]
+    if not sides:
+        return ()
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=SYMMETRY_PLANE_QUANTITY,
+            message=(
+                f"the symmetry plane on {', '.join(sides)} lies in the mold, not in the metal: "
+                "there is always mold between the metal and the sides of the mold box. If the "
+                "model is a casting cut in half there, the cut face gives off heat to that mold "
+                "and the calculated times can be much too short; model the whole casting. The "
+                "plane is right only where the mold holds the mirror image of the casting on the "
+                "other side of it"
+            ),
+        ),
+    )
+
+
+def _unique(warnings: Sequence[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+    unique: list[AnalysisWarning] = []
+    for warning in warnings:
+        if warning not in unique:
+            unique.append(warning)
+    return tuple(unique)
+
+
+def _plain(value: Any) -> Any:
+    """A NumPy scalar as the Python number, which JSON can hold."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _surface_sha256(mesh: SurfaceMesh) -> str:
+    """Hash of the vertices (float64) and triangles (int64) of a surface, little-endian."""
+    digest = hashlib.sha256(np.ascontiguousarray(mesh.vertices_m, dtype="<f8").tobytes())
+    digest.update(np.ascontiguousarray(mesh.faces, dtype="<i8").tobytes())
+    return digest.hexdigest()
+
+
+def _provenance(
+    created_at: datetime,
+    project: LoadedProject | None,
+    imported: ImportResult | None,
+    bodies: Sequence[MoldAssemblyBody],
+    inputs: SolidificationInputs,
+    given: _Given,
+    grid: GeneratedVoxelGrid,
+    limits: RunLimits,
+    estimate: RunEstimate,
+    resolver: ProfileResolver | None,
+) -> dict[str, Any]:
+    model: dict[str, Any] | None = None
+    if project is not None and imported is not None:
+        reference = project.project.casting_model
+        assert reference is not None
+        model = {
+            "project": project.project.name,
+            "path": reference.path,
+            "sha256": imported.sha256,
+            "source_unit": imported.source_unit,
+            "scale_to_m": imported.scale_to_m,
+            "reader": imported.reader,
+            "import": imported.provenance.model_dump(mode="json"),
+        }
+    profile = None if resolver is None else resolver.profile
+    return {
+        "workflow": {"name": WORKFLOW_NAME, "version": WORKFLOW_VERSION},
+        "created_at": created_at.isoformat(),
+        "tool_versions": tool_versions(
+            dict.fromkeys(
+                (
+                    *_TRACKED_DISTRIBUTIONS,
+                    *(() if imported is None else _import_distributions(imported.reader)),
+                )
+            )
+        ),
+        "model": model,
+        "profile": None
+        if profile is None
+        else {"id": profile.id, "revision": profile.revision, "draft": profile.is_draft},
+        "inputs": {
+            "alloy_id": given.alloy_id,
+            "sand_material": given.sand_material,
+            "pour_temperature": given.pour.to_provenance(),
+            "mold_temperature": given.mold.to_provenance(),
+            "sand_thickness_m": np.asarray(given.sand_thickness_m, dtype=np.float64).tolist(),
+            "materials_from": given.materials_from,
+            "mold_type": inputs.mold_type,
+            "spacing_m": _plain(inputs.spacing_m),
+            "thinnest_wall_m": _plain(inputs.thinnest_wall_m),
+            "bodies": [
+                {
+                    "name": body.name,
+                    "role": body.role.value,
+                    "material": body.material or given.alloy_id,
+                    "surface_sha256": _surface_sha256(body.surface_mesh),
+                }
+                for body in bodies
+            ],
+            "thermocouples": [
+                {"name": point.name, "position_m": [float(x) for x in point.position_m]}
+                for point in inputs.thermocouples
+            ],
+        },
+        "grid": grid.to_provenance(),
+        "limits": {name: _plain(value) for name, value in asdict(limits).items()},
+        "estimate": asdict(estimate),
+    }

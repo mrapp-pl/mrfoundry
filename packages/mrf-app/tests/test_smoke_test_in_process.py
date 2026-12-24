@@ -312,8 +312,12 @@ def test_report_check_rejects_a_file_that_is_not_a_pdf(monkeypatch: pytest.Monke
         smoke_test._check_report(_Log(io.StringIO()))
 
 
-def _tools_distributions() -> tuple[str, ...]:
+def _tools_distributions() -> set[str]:
+    """The tracked list of the bundle check, without the names that only a solidification run
+    records: the smoke test imports and analyzes a model and does not run one."""
     import importlib.util
+
+    from mrfoundry.workflow import distance_analysis, model_import, solidification
 
     tool = Path(__file__).resolve().parents[3] / "tools" / "check_bundle_tool_versions.py"
     spec = importlib.util.spec_from_file_location("l14_check_bundle_tool_versions", tool)
@@ -322,7 +326,13 @@ def _tools_distributions() -> tuple[str, ...]:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     names: tuple[str, ...] = module.TRACKED_DISTRIBUTIONS
-    return names
+    only_solidification = (
+        set(solidification._TRACKED_DISTRIBUTIONS)
+        - set(model_import._TRACKED_DISTRIBUTIONS)
+        - set(distance_analysis._TRACKED_DISTRIBUTIONS)
+    )
+    assert only_solidification == {"mrf-solid"}
+    return set(names) - only_solidification
 
 
 @pytest.mark.gui  # renders the PDF, which needs a QApplication
@@ -331,13 +341,13 @@ def test_report_check_logs_the_recorded_tool_versions() -> None:
     smoke_test._check_report(_Log(stream))
     line = next(x for x in stream.getvalue().splitlines() if "] versions: " in x)
     recorded = dict(item.split("=", 1) for item in line.split("versions: ", 1)[1].split(", "))
-    assert set(recorded) == set(_tools_distributions())
+    assert set(recorded) == _tools_distributions()
     assert all(recorded.values())
 
 
 def test_expected_distributions_equal_the_tracked_list_of_the_bundle_check() -> None:
     """The bundle has no tools/ folder, so the smoke test reads the names from the code."""
-    assert set(smoke_test._expected_distributions("step")) == set(_tools_distributions())
+    assert set(smoke_test._expected_distributions("step")) == _tools_distributions()
 
 
 def test_step_only_names_are_the_step_names_of_the_model_import() -> None:
