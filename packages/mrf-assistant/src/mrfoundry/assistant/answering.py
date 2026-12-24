@@ -198,6 +198,7 @@ def answer_question(
     max_turns: int,
     max_tool_calls: int,
     confirm: Callable[[PendingCall], Confirmation | None] | None = None,
+    report_tool: Callable[[str], None] | None = None,
 ) -> AnsweredQuestion:
     """Answer the last message of ``conversation`` in ``language``.
 
@@ -264,6 +265,7 @@ def answer_question(
         max_turns=max_turns,
         max_tool_calls=max_tool_calls,
         confirm=confirm,
+        report_tool=report_tool,
     )
     if result.answer is None or accepted is None:
         return AnsweredQuestion(result.stop_reason, None)

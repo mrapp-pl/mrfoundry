@@ -369,6 +369,7 @@ def run_tool_loop(
     max_turns: int,
     max_tool_calls: int,
     confirm: Callable[[PendingCall], Confirmation | None] | None = None,
+    report_tool: Callable[[str], None] | None = None,
 ) -> LoopResult:
     """Let the model call tools until it answers or a limit is reached.
 
@@ -400,18 +401,26 @@ def run_tool_loop(
             last one.
         max_tool_calls: Largest number of tool calls in all turns together, 0 or more.
         confirm: As for :func:`~mrfoundry.assistant.tools.execute`.
+        report_tool: Called with the name of the tool before every call, to show what runs. A
+            name that the model made up is not reported.
 
     Raises:
         ValueError: if a limit is too small.
         InvalidTurnError: if the provider breaks its contract.
-        BaseException: whatever the provider or ``check_answer`` raises, and an interrupt of a
-            tool.
+        BaseException: whatever the provider, ``check_answer``, ``report_tool`` or
+            :attr:`~mrfoundry.assistant.tools.ToolContext.check_cancelled` raises, and an
+            interrupt of a tool.
     """
     if max_turns < 1 or max_tool_calls < 0:
         raise ValueError(f"limits too small: {max_turns} turns, {max_tool_calls} tool calls")
     full_instructions = f"{instructions}\n\n{TOOL_RESULT_NOTICE}\n\n{ANSWER_NOTICE}"
     calls_left = max_tool_calls
     tries_left = _ANSWER_TRIES
+    tool_names = {definition["name"] for definition in registry.definitions()}
+
+    def stop_if_asked() -> None:
+        if context.check_cancelled is not None:
+            context.check_cancelled()
 
     def not_run(request: ToolRequest, reason: str) -> ToolCallRecord:
         return log.append(
@@ -427,6 +436,9 @@ def run_tool_loop(
         # The placeholders of the turn are the last message of the conversation.
         for index, request in enumerate(turn.tool_requests):
             if index < allowed:
+                stop_if_asked()
+                if report_tool is not None and request.name in tool_names:
+                    report_tool(request.name)
                 _set_reply(conversation, index, _placeholder(request, _MAY_HAVE_RUN))
                 record = execute(
                     registry, log, context, request.name, request.arguments, confirm=confirm
@@ -438,6 +450,7 @@ def run_tool_loop(
             _set_reply(conversation, index, ToolReply(request.request_id, content, is_error))
 
     for turns_left in reversed(range(max_turns)):
+        stop_if_asked()
         turn = _checked(
             provider.complete(
                 ProviderRequest(

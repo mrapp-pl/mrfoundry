@@ -1,5 +1,6 @@
 """The loop between a scripted model and the tools, and what the model gets to see."""
 
+import dataclasses
 import json
 import math
 import re
@@ -48,6 +49,7 @@ from mrfoundry.assistant.tool_loop import (
 )
 from mrfoundry.assistant.tools import (
     RESULT_NOT_LOGGED,
+    STOPPED,
     Confirmation,
     PendingCall,
     Tool,
@@ -380,6 +382,87 @@ def test_conversation_can_go_on_after_an_interrupt() -> None:
     assert done["output"]["length_m"] == LENGTH
     assert "may have run" in interrupted["error"]["message"]
     assert waiting["error"]["message"].startswith("not run")
+
+
+class StopWanted(Exception):
+    """What an application raises when the engineer presses stop."""
+
+
+class Stop:
+    """Lets ``allowed`` checks pass, then raises."""
+
+    def __init__(self, allowed: int) -> None:
+        self.allowed = allowed
+
+    def __call__(self) -> None:
+        self.allowed -= 1
+        if self.allowed < 0:
+            raise StopWanted
+
+
+@pytest.mark.parametrize(
+    ("allowed", "turns", "replies"),
+    [
+        (0, 0, []),
+        (1, 1, ["not run", "not run"]),
+        (2, 1, ["output", "not run"]),
+        (3, 1, ["output", "output"]),
+    ],
+)
+def test_the_engineer_can_stop_before_every_turn_and_call(
+    allowed: int, turns: int, replies: list[str]
+) -> None:
+    run = Run(_ask("part", "part"), AssistantMessage("done"))
+    run.context = dataclasses.replace(run.context, check_cancelled=Stop(allowed))
+    with pytest.raises(StopWanted):
+        run()
+    assert len(run.provider.requests) == turns
+    assert run.error_types == [None] * replies.count("output")
+    _assert_every_request_has_its_reply(run.conversation)
+    for reply, expected in zip(run.replies, replies, strict=True):
+        assert expected in reply or reply["error"]["message"].startswith(expected)
+    if turns:
+        run.context = _context()
+        assert run().answer == "done"
+
+
+def test_a_running_tool_can_be_stopped() -> None:
+    def slow(_inputs: PartInput, context: ToolContext) -> ToolResult[PartOutput]:
+        try:
+            context.raise_if_cancelled()
+        except Exception:  # a tool may handle errors, but this is none
+            pytest.fail("the tool caught the stop")
+        raise AssertionError("not reached")
+
+    tool = Tool(
+        name="slow",
+        version="1",
+        description="slow",
+        input_model=PartInput,
+        output_model=PartOutput,
+        function=slow,
+        side_effects=False,
+    )
+    run = Run(_ask("slow", "slow"), registry=ToolRegistry([tool]))
+    run.context = dataclasses.replace(run.context, check_cancelled=Stop(2))
+    with pytest.raises(StopWanted):
+        run()
+    assert run.error_types == [STOPPED]
+    stopped, waiting = run.replies
+    assert "may have run" in stopped["error"]["message"]
+    assert waiting["error"]["message"].startswith("not run")
+
+
+def test_a_tool_runs_on_when_nobody_can_stop_it() -> None:
+    _context().raise_if_cancelled()
+
+
+def test_every_call_of_a_known_tool_is_reported_before_it_runs() -> None:
+    run = Run(_ask("part", "made up 7", "fail"), AssistantMessage("done"))
+    reported: list[tuple[str, int]] = []
+    run.changes["report_tool"] = lambda name: reported.append((name, len(run.log)))
+    run()
+    assert reported == [("part", 0), ("fail", 2)]
 
 
 def test_interrupt_at_any_line_leaves_true_replies() -> None:

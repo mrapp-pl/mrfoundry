@@ -22,6 +22,14 @@ A tool that changes anything outside its own result (a file, a project) has ``si
 It runs only with a :class:`Confirmation` of this very call: same tool, same version, same
 inputs, same open project, used once. The application creates it after a person has agreed to the
 :class:`PendingCall`; a language model has no way to create one.
+
+Stopping
+--------
+
+The application can give a function that raises when the engineer wants to stop
+(:attr:`ToolContext.check_cancelled`). A slow tool calls :meth:`ToolContext.raise_if_cancelled`
+between its stages. The exception ends the call, gets a record, and leaves :func:`execute`, unlike
+an error of the tool.
 """
 
 import json
@@ -49,6 +57,7 @@ from mrfoundry.workflow import GatingInputs, ImportResult, import_casting_model_
 
 __all__ = [
     "RESULT_NOT_LOGGED",
+    "STOPPED",
     "Confirmation",
     "ConfirmationRequiredError",
     "EnteredGating",
@@ -64,6 +73,9 @@ __all__ = [
 
 RESULT_NOT_LOGGED: Final = "ResultNotLoggedError"
 """``ToolError.type`` of a call whose tool ran, but whose result the log cannot keep."""
+
+STOPPED: Final = "StoppedError"
+"""``ToolError.type`` of a call that the engineer stopped."""
 
 _NAME_RE: Final = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -81,6 +93,17 @@ class ToolRefusedError(ValueError):
 
     Its message is written by the program and never quotes text from a file or a person.
     """
+
+
+class _Stop(BaseException):
+    """Carries the exception of :attr:`ToolContext.check_cancelled` out of a tool.
+
+    It is no ``Exception``, so that no tool takes it for an error of its own.
+    """
+
+    def __init__(self, reason: Exception) -> None:
+        super().__init__()
+        self.reason = reason
 
 
 _OWN_ERRORS: Final = (UnknownToolError, ConfirmationRequiredError, ToolRefusedError)
@@ -127,12 +150,25 @@ class ToolContext:
         readers: Readers for the casting model of the project.
         gating: What the engineer entered for the gating calculation, or ``None``.
         risers: Which feeding zones carry a riser, or ``None``. The project does not store it.
+        check_cancelled: Raises an exception when the engineer wants to stop, or ``None``. It is
+            called before every turn of the model, before every call and between the stages of a
+            slow tool.
     """
 
     loaded: LoadedProject
     readers: ReaderRegistry
     gating: EnteredGating | None = None
     risers: SelectedRisers | None = None
+    check_cancelled: Callable[[], None] | None = None
+
+    def raise_if_cancelled(self) -> None:
+        """Stop the running tool if the engineer wants to. For the function of a tool."""
+        if self.check_cancelled is None:
+            return
+        try:
+            self.check_cancelled()
+        except Exception as exc:
+            raise _Stop(exc) from exc
 
     @cached_property
     def imported(self) -> ImportResult:
@@ -324,13 +360,15 @@ def _utc_now() -> datetime:
 
 
 def _tool_error(exc: BaseException) -> ToolError:
+    if isinstance(exc, _Stop):
+        return ToolError(type=STOPPED, message="the engineer stopped the call")
     try:
         message = str(exc)
     except Exception:
         message = "the error has no readable message"
     kind = type(exc)
     name = kind.__name__
-    own_names = {RESULT_NOT_LOGGED, *(own.__name__ for own in _OWN_ERRORS)}
+    own_names = {RESULT_NOT_LOGGED, STOPPED, *(own.__name__ for own in _OWN_ERRORS)}
     if name in own_names and kind not in _OWN_ERRORS:
         # Another class of the same name: its message may quote anything.
         name = f"{kind.__module__}.{name}"
@@ -366,6 +404,7 @@ def execute(
 
     Raises:
         ValueError: if ``now`` gives a time without a zone. Nothing has run then.
+        Exception: that of :attr:`ToolContext.check_cancelled`, after its record was written.
         BaseException: one that is no ``Exception``, such as ``KeyboardInterrupt``, is raised
             again after its record was written. Only an interrupt during the few
             microseconds in which the record of an error is written leaves no record.
@@ -436,6 +475,8 @@ def execute(
                     append(error=lost, warnings=result.warnings)
                 except Exception:  # the warnings can be what the log refuses
                     append(error=lost)
+        if isinstance(exc, _Stop):
+            raise exc.reason from None
         if isinstance(exc, Exception):
             return log.records[-1]
         raise
