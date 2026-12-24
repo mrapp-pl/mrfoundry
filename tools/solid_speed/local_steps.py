@@ -90,6 +90,7 @@ Usage::
     uv run python tools/solid_speed/local_steps.py counts
     uv run python tools/solid_speed/local_steps.py accuracy [--voxel-mm 4] [--case plain]
     uv run python tools/solid_speed/local_steps.py random
+    uv run python tools/solid_speed/local_steps.py plate [--voxel-mm 4]
     uv run python tools/solid_speed/local_steps.py speed [--voxel-mm 2] [--threads 1]
     uv run python tools/solid_speed/local_steps.py dynamic
 
@@ -119,16 +120,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases import (  # type: ignore[import-not-found]
     FILL,
+    TABLE,
     Case,
     make_domain,
     make_materials,
     make_outer,
     make_thermocouples,
+    radial,
+    study,
     variants,
 )
 from outcome import Outcome, compare, run_case  # type: ignore[import-not-found]
 
-from mrfoundry.solid import ConductionProblem, NativeUpdateStep, ThermalState, solver
+from mrfoundry.mesh import MaterialDomain
+from mrfoundry.solid import (
+    ConductionProblem,
+    NativeUpdateStep,
+    OuterConditions,
+    Side,
+    SymmetryPlane,
+    ThermalState,
+    solver,
+)
 from mrfoundry.solid.conduction import AXES, StepLimit, lower_cells, upper_cells
 from mrfoundry.solid.probes import locate_probe
 from mrfoundry.solid.run_setup import set_up_run
@@ -788,6 +801,78 @@ def _around(
     return result[0], result[1]
 
 
+def plate(voxel_m: float, voxels: int, contact_w_per_m2_k: float) -> None:
+    """Time errors on a plate against the one-dimensional solution on the same cells.
+
+    The reference has the grid error of the solver but no time error, and shares no code with it.
+    The steps are those of a three-dimensional casting: a cell in the middle of a plate has two
+    faces that pass heat instead of six, so a third of the safety factor gives the same step.
+    """
+    half_m, sand_m = voxels * voxel_m, 0.040
+    sand_cells = round(sand_m / voxel_m)
+    ids = np.array([1] * voxels + [3] * sand_cells, dtype=np.uint8).reshape(1, 1, -1)
+    domain = MaterialDomain(ids, (0.0, 0.0, 0.0), (voxel_m,) * 3, TABLE)
+    planes = (Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN)
+    materials = study.solver_materials(study.METAL, study.SAND, contact_w_per_m2_k)
+    outer = OuterConditions({side: SymmetryPlane() for side in planes})
+    setup = set_up_run(domain, materials, FILL, outer)
+    problem = setup.problem
+    case = radial.RadialCase("plate", half_m, sand_m, contact_w_per_m2_k, 1800.0, 300.0)
+    edges = (
+        radial.uniform_edges_m(0.0, half_m, voxels),
+        radial.uniform_edges_m(half_m, half_m + sand_m, sand_cells),
+    )
+    centers_m = tuple((voxels + k + 0.5) * voxel_m for k in (-1, 0, 1, 2))
+    solid_j_per_m3 = setup.metal_table.fully_solid_enthalpy_j_per_m3
+    assert solid_j_per_m3 is not None
+
+    print(f"\nplate of {2 * voxels} voxels of {1000 * voxel_m:g} mm, h = {contact_w_per_m2_k:g}\n")
+    print(
+        "| scheme | cell updates | last solid % | metal at the contact, K | sand cell 1, K | ",
+        end="",
+    )
+    print("cell 2 | cell 3 | first 10 s: metal | cell 1 | cell 2 | cell 3 |")
+    print("|---|" + "---:|" * 10)
+    levels, caller, tick_s = make_levels(problem, LevelRule())
+    schemes: list[tuple[str, Any, float]] = [
+        (f"present, {0.5 * share:g}", NativeUpdateStep(problem), share) for share in (1.0, 0.5, 0.1)
+    ]
+    for name, (rule, interface) in RULES.items():
+        levels, caller, _ = make_levels(problem, rule)
+        assert caller == 0
+        schemes.append((name, LocalStep(problem, levels, interface=interface), 1.0))
+    for name, step, share in schemes:
+        dt_s = 0.5 / 3.0 * tick_s * share
+        initial = setup.initial_enthalpy_j_per_m3
+        old = ThermalState(
+            problem.per_cell(lambda n, _, start=initial: start[n]),  # type: ignore[misc]
+            problem.per_cell(lambda n, _: setup.initial_temperature_k[n]),
+        )
+        new, solid_s = ThermalState.empty(problem.shape), 0.0
+        times: list[float] = []
+        curves: list[FloatArray] = []
+        while solid_s == 0.0:
+            step.advance(old, new, dt_s)
+            before = float(old.enthalpy_j_per_m3[0, 0, 0])
+            after = float(new.enthalpy_j_per_m3[0, 0, 0])
+            if after <= solid_j_per_m3:
+                solid_s = dt_s * (len(times) + (before - solid_j_per_m3) / (before - after))
+            times.append(dt_s * (len(times) + 1))
+            curves.append(new.temperature_k[0, 0, voxels - 1 : voxels + 3].copy())
+            old, new = new, old
+        exact = radial.solve(
+            case, study.METAL, study.SAND, *edges, end_time_s=1e4, probes_m=centers_m,
+            output_times_s=times, relative_tolerance=1e-8,
+        )  # fmt: skip
+        error = np.abs(np.array(curves)[: exact.time_s.size] - exact.temperature_k)
+        early = error[exact.time_s <= 10.0].max(axis=0)
+        updates = len(times) * ids.size
+        if isinstance(step, LocalStep):
+            updates = int(step.counts()[:, 0].sum())
+        row = [100 * (solid_s / exact.solidification_time_s - 1), *error.max(axis=0), *early]
+        print(f"| {name} | {updates} | " + " | ".join(f"{value:.3g}" for value in row) + " |")
+
+
 class _ActualLimits:
     """Observer that counts the work if each cell stepped by its actual state (upper bound)."""
 
@@ -951,7 +1036,9 @@ def speed(case: Case, threads: int, cycles: int) -> None:
 def main() -> int:
     """Run one part of the study."""
     parser = argparse.ArgumentParser(description="Local time steps: see the module docstring.")
-    parser.add_argument("part", choices=("counts", "accuracy", "random", "dynamic", "speed"))
+    parser.add_argument(
+        "part", choices=("counts", "accuracy", "random", "plate", "dynamic", "speed")
+    )
     parser.add_argument("--voxel-mm", type=float, default=4.0)
     parser.add_argument("--case", action="append", help="name of a case; all without it")
     parser.add_argument("--scheme", action="append", help=f"one of {list(RULES)}")
@@ -968,6 +1055,9 @@ def main() -> int:
         accuracy(cases, args.scheme or list(RULES), args.reference)
     elif args.part == "random":
         random_study(args.problems)
+    elif args.part == "plate":
+        for contact_w_per_m2_k in (800.0, 3000.0):
+            plate(voxel_m, round(0.008 / voxel_m), contact_w_per_m2_k)
     for case in cases:
         if args.part == "dynamic":
             dynamic(case)
