@@ -1720,7 +1720,7 @@ def test_a_level_mold_is_no_side_without_sand() -> None:
 def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
     # An open riser that ends 0.02 m below the covered casting, with the top towards the minimum.
     riser = MoldAssemblyBody(
-        "riser", BodyRole.RISER, box((0.0, 0.02, -0.02), (0.02, 0.06, 0.02)), open_top=True
+        "riser", BodyRole.RISER, box((0.0, 0.04, -0.02), (0.02, 0.08, 0.02)), open_top=True
     )
     given: dict[str, Any] = {
         "bodies": (riser,),
@@ -1736,7 +1736,7 @@ def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
     assert "mold_above_open_top_m" in warning.message
     assert default.provenance["inputs"]["mold_above_open_top_m"] is None
 
-    height_m = np.float32(0.05)
+    height_m = np.float32(0.045)  # 5 voxels when rounded up
     again = run_solidification(
         CUBE.mesh, inputs(**given, sand_thickness_m=sand, mold_above_open_top_m=height_m)
     )
@@ -1744,5 +1744,5 @@ def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
         again.domain.domain.material_ids, default.domain.domain.material_ids
     )
     assert json.loads(json.dumps(again.provenance))["inputs"]["mold_above_open_top_m"] == (
-        pytest.approx(0.05)
+        pytest.approx(0.045)
     )
