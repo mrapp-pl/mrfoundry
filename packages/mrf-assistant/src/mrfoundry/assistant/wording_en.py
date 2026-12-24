@@ -15,16 +15,31 @@ ENGLISH: Final = Wording(
         "choke_to_literature_choke_ratio": "ratio of the choke area to that of the literature",
         "gating_mass": "mass of the gating system",
         "gross_poured_mass": "poured mass (casting, gating system and risers)",
-        "ingate_areas": "ingate area",
-        "ingate_total": "total area of the ingates",
+        "ingate_areas": "area by the gating ratio of ingate",
+        "riser_masses": "mass of riser",
+        "riser_volumes": "volume of riser",
+        "flow_split": "share of the flow of ingate",
+        "flow": "mean flow",
+        "velocity": "mean velocity",
+        "ingate_total": "total area of the ingates by the gating ratio",
+        "required_m2": "area that is needed",
+        "from_capacity_m2": "area from the capacity",
+        "from_choke_m2": "area from the choke",
         "is_watertight": "watertight",
         "density_liquid": "density of the liquid metal",
         "density_solid": "density of the casting",
         "contact_area": "contact section",
         "cooling_area": "cooling surface",
-        "exceeds_velocity_limit": "exceeded velocity limit",
+        "exceeds_velocity_limit": "mean velocity above the limit",
+        "casting_volume": "volume of the casting for the gating calculation",
         "head": "metal head",
-        "gate_level": "reference gate level",
+        "hidden_section_thickness": "thickness of the hidden section",
+        "hot_spot_voxels_across": "voxels across the hot spot",
+        "ingate_velocity": "mean velocity in the ingates",
+        "loss_coefficient": "loss coefficient",
+        "reference_level": "reference gate level",
+        "velocity_limit_verified": "velocity limit marked as verified by the engineer",
+        "gate_level": "level of the gate",
         "left_out": "lack of metal flow",
         "loss_coefficient_max": "largest valid loss coefficient",
         "loss_coefficient_min": "smallest valid loss coefficient",
@@ -51,6 +66,7 @@ ENGLISH: Final = Wording(
         "analysis": PartName("analysis", "of analysis"),
         "casting": PartName("casting", "of the casting"),
         "entered": PartName("", ""),
+        "filter_areas": PartName("filter", "of each filter"),
         "hot_spots": PartName("hot spot", "of hot spot"),
         "ingates": PartName("ingate", "of ingate"),
         "neck": PartName("neck", "of the neck"),
@@ -63,6 +79,10 @@ ENGLISH: Final = Wording(
     of_unknown_part="of {}",
     count="number of {}",
     counted={
+        "flow_split": "shares of the flow",
+        "gating_ratio": "parts of the gating ratio",
+        "mass_kg": "mass values",
+        "pour_time_s": "pour time values",
         "hot_spots": "hot spots",
         "ingates": "ingates",
         "riser_masses_kg": "risers",
@@ -72,6 +92,7 @@ ENGLISH: Final = Wording(
         "risers": "risers",
         "zones": "feeding zones",
     },
+    tools={},
     of_tool={"model_summary": "of the model"},
     yes="yes",
     no="no",
@@ -85,11 +106,12 @@ ENGLISH: Final = Wording(
     at_least="at least {}",
     at_most="at most {}",
     between="{} to {}",
+    message="\u201c{}\u201d",
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     note=(
-        "The numbers come from the calculation. The sentences around them are written by a "
-        "language model and are not checked."
+        "Values and warnings come from the program's calculations. The text around them was "
+        "written by a language model and is not checked."
     ),
     letters="A-Za-z",
     suffixes="s|t|re|ve|ll|d|m",
@@ -98,14 +120,14 @@ ENGLISH: Final = Wording(
         r"the|an|is|are|were|been|of|and|or|for|with|without|from|as|it|its|this|that|these|"
         r"those|there|here|you|your|yours|our|have|has|had|does|did|can|cannot|could|would|"
         r"should|must|not|which|what|who|how|where|when|why|if|but|because|then|please|be|into|"
-        r"about|yet|only|also|"
+        r"about|yet|only|also|shall|may|might|they|their|them|now|some|each|every|very|after|before|"
         r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|pour(?:ed)?|"
         r"results?|risers?|sized?|speeds?|velocity|zones?"
     ),
     number_words=(
         r"zero\w*|nil|nought|naught|ones?|two\w*|three\w*|four\w*|fif\w+|five\w*|six\w*|seven\w*|"
         r"eight\w*|nine\w*|nint\w+|ten|tens|tenth\w*|tenfold|eleven\w*|twel\w+|twent\w+|"
-        r"thir(?:d|t)\w*|for(?:ty|tieth)\w*|\w+teen\w*|hundred\w*|thousand\w*|"
+        r"thir(?:d|t)\w*|fort(?:y|ies|ieth)\w*|\w+teen\w*|hundred\w*|thousand\w*|"
         r"\w*(?:m|b|tr)illion\w*|"
         r"dozens?|scores?|couple|pairs?|half|halves|halv\w+|quarter\w*|doubl\w+|twice|thrice|"
         r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|sole|lone|solitary|dual|twin\w*|"

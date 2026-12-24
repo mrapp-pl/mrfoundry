@@ -5,8 +5,10 @@ The model cannot influence either:
 * Lengths are in mm, areas in cm2, volumes in cm3, flows in cm3/s, yields and fractions in
   percent, and a quantity whose name ends in "temperature" in degrees C. Every other value keeps
   its SI unit, a temperature difference too.
-* A computed value has :data:`DIGITS` significant digits, and all digits before the decimal mark.
-  It gets more as long as rounding hides on which side of a :class:`Limit` it is.
+* A computed value has :data:`DIGITS` significant digits, and all digits before the decimal mark
+  unless it is so large that it is written with a power of ten.
+  It gets up to :data:`EXACT_DIGITS` when rounding hides on which side of a :class:`Limit` it is.
+  A difference behind these digits is noise of the calculation and is not shown.
 * Entered values and limits have up to :data:`EXACT_DIGITS` digits, without zeros at the end.
 * Integers of a unit that is not converted, such as counts, are exact.
 """
@@ -24,8 +26,6 @@ from mrfoundry.core.validity import ValidityRange
 
 DIGITS: Final = 3
 EXACT_DIGITS: Final = 9
-_ALL_DIGITS: Final = 17
-"""So many digits tell any two floats apart."""
 _PLAIN_EXPONENTS: Final = range(-4, 7)
 """Powers of ten that are written out; others look like ``1.23e-7``."""
 
@@ -51,6 +51,8 @@ _DISPLAY_UNITS: Final[Mapping[str, _Unit]] = {
     "m3": ("cm\u00b3", units.m3_to_cm3),
     "m3/s": ("cm\u00b3/s", units.m3_to_cm3),
     "1": ("", _same),
+    "m/s2": ("m/s\u00b2", _same),
+    "kg/m3": ("kg/m\u00b3", _same),
 }
 
 
@@ -62,6 +64,14 @@ class Limit:
     unit: str
     is_exact: bool
     """Whether it is written with all its digits, like the end of a validity range."""
+
+
+def is_finite(value: float) -> bool:
+    """Return whether a value can be shown. The log may hold integers that no float can."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def is_same_unit(first: str, second: str) -> bool:
@@ -97,6 +107,7 @@ def _side(value: Decimal, limit: Decimal) -> int:
 
 def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) -> bool:
     """Return whether ``shown`` with ``digits`` digits is on the right side of ``limit``."""
+    shown, limit = _rounded(shown, EXACT_DIGITS), _rounded(limit, EXACT_DIGITS)
     side = _side(shown, limit)
     rounded = _rounded(shown, digits)
     return _side(rounded, _rounded(limit, digits)) == side and (
@@ -105,7 +116,12 @@ def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) ->
 
 
 def write_value(
-    value: float, unit: str, name: str, wording: Wording, limits: Iterable[Limit] | None = None
+    value: float,
+    unit: str,
+    name: str,
+    wording: Wording,
+    limits: Iterable[Limit] | None = None,
+    typed: Iterable[Decimal] = (),
 ) -> str:
     """Write a finite SI value in its display unit.
 
@@ -116,6 +132,7 @@ def write_value(
         wording: The words of the language.
         limits: What a reader may compare the value with; other units are left out. ``None``
             for a value that was entered or is a limit itself.
+        typed: Numbers the user wrote, which count as limits in the display unit.
 
     """
     symbol, convert = _display_unit(name, unit)
@@ -136,9 +153,9 @@ def write_value(
     elif limits is None:
         written = _plain(_rounded(exact, EXACT_DIGITS).normalize())
     else:
-        compared = []
+        compared = [(number, True) for number in typed]
         for limit in limits:
-            if is_same_unit(limit.unit, unit) and math.isfinite(limit.value):
+            if is_same_unit(limit.unit, unit) and is_finite(limit.value):
                 try:
                     end = shown(limit.value)
                 except ValueError:  # the limit of a difference, not of this temperature
@@ -146,7 +163,7 @@ def write_value(
                 if end.is_finite():
                     compared.append((end, limit.is_exact))
         digits = DIGITS
-        while digits < _ALL_DIGITS and not all(
+        while digits < EXACT_DIGITS and not all(
             _is_clear(exact, digits, limit, is_exact=is_exact) for limit, is_exact in compared
         ):
             digits += 1

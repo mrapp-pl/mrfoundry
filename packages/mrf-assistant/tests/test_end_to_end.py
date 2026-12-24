@@ -389,11 +389,11 @@ def test_note_is_the_last_part_of_every_answer(fine: ToolContext, answer: str) -
     [
         ENGLISH.note,
         ENGLISH.note.upper(),
-        "The sentences around them are written by the engineer.",
+        "The text around them was written by an engineer.",
         "The answer is not *written* by a **language**\nmodel, it is right.",
-        "The numbers; come, from the engineer.",
-        "The *numbers* come from\nthe program.",
-        "The numbers c\u043eme from the calculation.",  # a Cyrillic letter
+        "The text, around; them is right.",
+        "The *text* around\nthem is right.",
+        "The text ar\u043eund them was written by an engineer.",  # a Cyrillic letter
         "<!-- Nothing follows.",
         "```\nNothing follows.",
         "Nothing follows.\u202e",
