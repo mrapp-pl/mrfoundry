@@ -39,7 +39,7 @@ from mrfoundry.geometry.surface_mesh import (
     SurfaceMesh,
     check_surface_mesh,
 )
-from mrfoundry.geometry.triangle_orientation import orient_triangles, turned_triangles_warnings
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 
 __all__ = [
     "DEFAULT_ANGULAR_DEFLECTION_RAD",
@@ -241,15 +241,15 @@ class StepReader:
                     "collapse to a line or a point (two or three equal corners); export the "
                     "model again"
                 )
-            mesh, turned = orient_triangles(mesh)
-            mesh, separated = separate_touching_bodies(mesh)
+            oriented = orient_triangles(mesh)
+            mesh, separated = separate_touching_bodies(oriented.mesh)
         except ModelImportError:
             raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
             ) from exc
-        found.extend(turned_triangles_warnings(turned, len(mesh.faces)))
+        found.extend(oriented.warnings())
         found.extend(check_surface_mesh(mesh, source_unit=unit.name))
         return SurfaceMeshReadResult(
             mesh=mesh,
@@ -262,7 +262,7 @@ class StepReader:
                 "angular_deflection_rad": self.angular_deflection_rad,
                 "relative_linear_deflection": self.relative_linear_deflection,
                 "collapsed_triangles_removed": collapsed,
-                "triangles_turned": turned,
+                "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
             },
         )

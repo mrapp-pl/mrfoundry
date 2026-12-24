@@ -30,7 +30,7 @@ import numpy as np
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh, check_surface_mesh
-from mrfoundry.geometry.triangle_orientation import orient_triangles, turned_triangles_warnings
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 
 __all__ = [
     "ModelImportError",
@@ -276,20 +276,20 @@ class StlReader:
                 f"{path} contains no triangles with an area: all {collapsed} facets collapse "
                 "to a line or a point (two or three equal corners); export the model again"
             )
-        mesh, turned = orient_triangles(mesh)
-        mesh, separated = separate_touching_bodies(mesh)
+        oriented = orient_triangles(mesh)
+        mesh, separated = separate_touching_bodies(oriented.mesh)
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=source_unit,
             scale_to_m=scale_to_m,
             reader=self.name,
             warnings=(
-                *turned_triangles_warnings(turned, len(mesh.faces)),
+                *oriented.warnings(),
                 *check_surface_mesh(mesh, source_unit=source_unit),
             ),
             parameters={
                 "collapsed_triangles_removed": collapsed,
-                "triangles_turned": turned,
+                "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
                 "trailing_bytes_ignored": trailing_bytes,
             },

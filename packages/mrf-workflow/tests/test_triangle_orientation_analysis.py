@@ -5,9 +5,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
+from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis.modulus import MODULUS_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader
+from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
 from mrfoundry.workflow.distance_analysis import CastingModelAnalysis, analyze_casting_model
 
 SPACING_M = 2e-3
@@ -19,10 +22,12 @@ SHAPES = {
 }
 
 
-def _analyze(folder: Path, vertices_mm: np.ndarray, faces: np.ndarray) -> CastingModelAnalysis:
+def _analyze(
+    folder: Path, vertices_mm: np.ndarray, faces: np.ndarray, spacing_m: float | None = SPACING_M
+) -> CastingModelAnalysis:
     path = folder / "model.stl"
     trimesh.Trimesh(vertices_mm, faces, process=False).export(path)
-    return analyze_casting_model(StlReader().read(path, "mm").mesh, SPACING_M)
+    return analyze_casting_model(StlReader().read(path, "mm").mesh, spacing_m)
 
 
 @pytest.mark.parametrize("shape", SHAPES)
@@ -63,6 +68,66 @@ def test_a_block_with_half_of_its_triangles_turned_is_analyzed(
     assert casting.modulus.volume_m3 == pytest.approx(180e-6, rel=1e-9)
     assert casting.modulus.modulus_m == pytest.approx(180e-6 / 0.0216, rel=1e-6)
     assert casting.modulus.reference_volume_m3 is None
-    (warning,) = casting.warnings
-    assert "not consistently oriented" in warning.message
-    assert "spacing" not in warning.message
+    assert [w.quantity for w in casting.warnings] == [
+        SURFACE_ORIENTATION_QUANTITY,
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
+    ]
+
+
+SPHERE = trimesh.creation.icosphere(subdivisions=3, radius=30.0)
+SPLIT_BLOCK = trimesh.creation.box(extents=(100.0, 60.0, 30.0)).subdivide()
+TILTED = trimesh.Trimesh(
+    SPLIT_BLOCK.vertices @ Rotation.from_euler("xyz", [20, 35, 50], degrees=True).as_matrix().T,
+    SPLIT_BLOCK.faces,
+)
+
+
+@pytest.mark.parametrize(
+    ("solid_mm", "spacing_m"),
+    [(SPHERE, 6e-3), (SPLIT_BLOCK, 2e-3), (SPLIT_BLOCK, None), (TILTED, 4e-3)],
+    ids=["sphere", "block", "block-automatic", "tilted-block"],
+)
+def test_an_imported_solid_gives_the_values_of_the_clean_file(
+    tmp_path: Path, solid_mm: trimesh.Trimesh, spacing_m: float | None
+) -> None:
+    clean = _analyze(tmp_path, solid_mm.vertices, solid_mm.faces, spacing_m)
+    for turned in (1, 3, 10):
+        faces = np.array(solid_mm.faces)
+        rows = np.random.default_rng(0).choice(len(faces), turned, replace=False)
+        faces[rows] = faces[rows][:, ::-1]
+        found = _analyze(tmp_path, solid_mm.vertices, faces, spacing_m)
+        assert found.modulus.volume_m3 == clean.modulus.volume_m3
+        assert found.modulus.modulus_m == pytest.approx(clean.modulus.modulus_m, rel=1e-9)
+        assert found.modulus.reference_volume_m3 == pytest.approx(
+            clean.modulus.reference_volume_m3, rel=1e-9
+        )
+        assert [w.message for w in found.warnings] == [w.message for w in clean.warnings]
+
+
+def test_a_web_between_two_flanges_gives_the_grid_of_the_clean_file(tmp_path: Path) -> None:
+    # Two flanges 30 mm thick and a web 12 mm thick: one turned triangle hid the web.
+    outline = [
+        [0, 0], [100, 0], [100, 30], [56, 30], [56, 60], [100, 60],
+        [100, 90], [0, 90], [0, 60], [44, 60], [44, 30], [0, 30],
+    ]  # fmt: skip
+    cap = [
+        [11, 0, 1], [11, 1, 2], [11, 2, 3], [11, 3, 10], [10, 3, 4], [10, 4, 9],
+        [8, 9, 4], [8, 4, 5], [8, 5, 6], [8, 6, 7],
+    ]  # fmt: skip
+    lower = np.column_stack([outline, np.zeros(12)])
+    vertices = np.vstack([lower, lower + np.array([0.0, 0.0, 100.0])])
+    here, after = np.arange(12), np.roll(np.arange(12), -1)
+    faces = np.vstack(
+        [
+            np.array(cap)[:, ::-1],
+            np.array(cap) + 12,
+            np.column_stack([here, after, after + 12]),
+            np.column_stack([here, after + 12, here + 12]),
+        ]
+    )
+    clean = _analyze(tmp_path, vertices, faces, None)
+    faces[0] = faces[0, ::-1]
+    found = _analyze(tmp_path, vertices, faces, None)
+    assert found.analysis.grid.spacing_m == clean.analysis.grid.spacing_m
+    assert found.modulus.modulus_m == pytest.approx(clean.modulus.modulus_m, rel=1e-9)
+    assert [w.message for w in found.warnings] == [w.message for w in clean.warnings]

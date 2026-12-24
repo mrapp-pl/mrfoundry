@@ -250,13 +250,15 @@ column):
   import. ..." The analysis uses the repaired surface, the same for the volume, the voxel grid and
   the modulus; the file is not changed. The tooltip of the warnings and the command line give the
   number of triangles. In a closed part of the surface, neighbors fix each other's orientation, but
-  not which side is the outside: the import keeps the side that most of the triangles have, by
-  number and by area. Check the model in CAD if many triangles were turned. The import does not turn
-  a whole body or the wall of a cavity whose normals all point the wrong way. An older version left
-  the overlap of two bodies empty in such a model, so analyze such a project again.
+  not which side is the outside: the import takes the side that most of the area has in the file.
+  For a part inside a body, this side decides between cavity and metal. Then at least two thirds of
+  the area must agree, and the tooltip and the command line give the size and the position of the
+  part and say what it was taken for: check it in CAD. The import does not turn a whole body or the
+  wall of a cavity whose normals all point the wrong way. An older version left the overlap of two
+  bodies empty in such a model, so analyze such a project again.
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
-  the voxel grid is empty; ..." The import could not repair the orientation: about half of the
-  triangles of a closed part of the surface face each way, or it has no inside and outside. Fix the
+  the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
+  of a closed part of the surface faces each way, or it has no inside and outside. Fix the
   triangle orientation in CAD and import the model again. A finer voxel spacing does not fill the
   overlap. The last sentence means the same as for a surface that
   [is not watertight](#the-surface-is-not-watertight).
@@ -537,6 +539,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   finer spacing makes the error smaller but does not bring the distance to the surface back: next to
   its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
   cut to the round of a cylinder, merge them in CAD.
+- "The voxel volume was not checked against the model: the triangles of the surface mesh are not
+  consistently oriented ..." The import could not repair the orientation, see
+  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis

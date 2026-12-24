@@ -497,9 +497,9 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "triangles_turned": (
             "Some triangles of the surface faced the other way than their neighbors and were "
-            "turned at import. Each closed part of the surface faces the way most of its "
-            "triangles do in the file, which the import cannot check. If a result looks "
-            "wrong, repair the orientation in CAD."
+            "turned at import. Each closed part of the surface now faces the way most of its "
+            "area does in the file. If a repaired part lies inside a body, check that a cavity "
+            "was not taken for metal, or metal for a cavity."
         ),
         "inverted": (
             "The surface, or one of the separate bodies of the model, is closed but its "

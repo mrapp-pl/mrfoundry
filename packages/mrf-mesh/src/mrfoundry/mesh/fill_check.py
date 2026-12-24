@@ -169,6 +169,10 @@ UNRESOLVED_GAP_QUANTITY = "unresolved_gap_fraction"
 """Quantity of the warning that part of the surface has no outside voxel near it (a gap
 closed on the grid)."""
 
+SURFACE_ORIENTATION_QUANTITY = "surface_orientation"
+"""Quantity of the warning that the triangles are not consistently oriented, so that the
+voxel volume was not checked and the overlap of bodies is empty."""
+
 THIN_SECTION_QUANTITY = "thin_section_fraction"
 """Quantity of the warning that part of the surface lies on a section with fewer voxels
 across it than required."""
@@ -942,6 +946,21 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
     """Warnings (rule 11) that part of the solid is not resolved by the grid."""
     warnings: list[RuleWarning] = []
     prefix = "part of the solid is not resolved by the voxel grid"
+    if check.mesh_volume_m3 is None:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SURFACE_ORIENTATION_QUANTITY,
+                value=None,
+                valid_range=None,
+                message=(
+                    "the voxel volume was not checked against the model: the triangles of the "
+                    "surface mesh are not consistently oriented, so the volume they enclose is "
+                    "not known; where bodies overlap, the voxel grid is empty, whatever its "
+                    "spacing; repair the orientation in CAD"
+                ),
+            )
+        )
     deviation = check.volume_deviation
     if deviation is not None and not check.volume_resolved:
         deviation_text = percent_above_limit_text(deviation, VOLUME_DEVIATION_RTOL, sign="+")
@@ -965,9 +984,9 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
         cause = f"walls thinner than a voxel are missing from the grid; {FINER_INPUT_ADVICE}"
         if check.mesh_volume_m3 is None:
             cause = (
-                "bodies overlap or walls thinner than a voxel are missing from the grid; the "
-                "triangles are not consistently oriented, and the grid is then empty where "
-                "bodies overlap, whatever its spacing: repair the orientation in CAD"
+                "the overlap of bodies or walls thinner than a voxel are missing from the grid; "
+                "repair the orientation of the triangles in CAD first, because a finer voxel "
+                "spacing does not fill an overlap"
             )
         surface_text = percent_above_limit_text(
             check.unresolved_surface_fraction, UNRESOLVED_SURFACE_TOLERANCE

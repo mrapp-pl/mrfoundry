@@ -12,10 +12,9 @@ import trimesh
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
-from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.model_readers import StlReader, SurfaceMeshReadResult
-from mrfoundry.geometry.shells import find_shells
-from mrfoundry.geometry.triangle_orientation import orient_triangles, turned_triangles_warnings
+from mrfoundry.geometry.shells import ShellRole, find_shells
+from mrfoundry.geometry.triangle_orientation import INNER_SHELL_MAJORITY, orient_triangles
 
 Part = trimesh.Trimesh
 
@@ -56,12 +55,9 @@ BLOCK = _box([0.0, 0.0, 0.0], [0.12, 0.08, 0.04])
 SUNK_RISER = _box([0.03, 0.01, 0.0], [0.09, 0.07, 0.12])
 VOID = _inward(_box([0.02, 0.02, 0.01], [0.1, 0.06, 0.03]))
 APART = _box([0.2, 0.0, 0.0], [0.25, 0.08, 0.04])
-BESIDE_ONE_EDGE = _box([0.12, 0.08, 0.0], [0.2, 0.16, 0.04])
+STANDING = _box([0.03, 0.01, 0.04], [0.09, 0.07, 0.12])
+SHARED_EDGE = _box([0.12, 0.08, 0.0], [0.2, 0.16, 0.04])
 SAME_FOOTPRINT = _box([0.0, 0.0, 0.04], [0.12, 0.08, 0.1])
-MIRRORED = trimesh.Trimesh(
-    BLOCK.vertices * [1, 1, -1] + [0, 0, 0.08], BLOCK.faces[:, ::-1], process=False
-)
-TWINS = "bodies-that-share-a-footprint-and-its-diagonal"
 
 CLEAN = {
     "single-body": _joined(BLOCK),
@@ -71,42 +67,32 @@ CLEAN = {
     # A void that faces the wrong way as a whole is not judged here (issue #2522).
     "body-with-a-void-that-faces-outwards": _joined(BLOCK, _inward(VOID)),
     "overlapping-bodies": _joined(BLOCK, SUNK_RISER),
-    "bodies-that-share-an-edge": _joined(BLOCK, BESIDE_ONE_EDGE),
-    "bodies-that-share-a-footprint": _joined(BLOCK, SAME_FOOTPRINT),
-    TWINS: _joined(BLOCK, MIRRORED),
+    "touching-bodies": _joined(BLOCK, STANDING),
     "duplicated-body": _joined(BLOCK, BLOCK, merge=False),
 }
 
 
 @pytest.mark.parametrize("name", CLEAN)
 def test_a_clean_surface_is_returned_as_the_same_object(name: str) -> None:
-    mesh, turned = orient_triangles(CLEAN[name])
-    assert mesh is CLEAN[name]
-    assert turned == 0
+    result = orient_triangles(CLEAN[name])
+    assert result.mesh is CLEAN[name]
+    assert result.triangles_turned == 0
+    assert result.warnings() == []
 
 
 @pytest.mark.parametrize("name", CLEAN)
 def test_every_single_flipped_triangle_is_turned_back(name: str) -> None:
     clean = CLEAN[name]
-    clean_apart, clean_edges = separate_touching_bodies(clean)
-    reference = find_shells(clean_apart)
+    reference = find_shells(clean)
     assert reference.oriented
     for triangle in range(len(clean.faces)):
-        repaired, turned = orient_triangles(_flipped(clean, [triangle]))
-        assert turned == 1, triangle
-        np.testing.assert_array_equal(repaired.vertices_m, clean.vertices_m)
-        found, expected = _cyclic(repaired.faces), _cyclic(clean.faces)
-        if name == TWINS:  # turning the same triangle of the other body gives the same surface
-            found, expected = (f[np.lexsort(f.T)] for f in (found, expected))
-        np.testing.assert_array_equal(found, expected)
-        apart, edges = separate_touching_bodies(repaired)
-        structure = find_shells(apart)
-        assert edges == clean_edges
+        result = orient_triangles(_flipped(clean, [triangle]))
+        assert result.triangles_turned == 1, triangle
+        np.testing.assert_array_equal(result.mesh.vertices_m, clean.vertices_m)
+        np.testing.assert_array_equal(_cyclic(result.mesh.faces), _cyclic(clean.faces))
+        structure = find_shells(result.mesh)
         assert structure.oriented
         assert [s.role for s in structure.shells] == [s.role for s in reference.shells]
-        assert structure.material_volume_m3 == pytest.approx(
-            reference.material_volume_m3, rel=1e-12
-        )
 
 
 def test_random_triangles_are_turned_back() -> None:
@@ -115,31 +101,13 @@ def test_random_triangles_are_turned_back() -> None:
     ball.apply_translation([0.3, 0.0, 0.0])
     hollow = trimesh.creation.icosphere(subdivisions=2, radius=0.02)
     hollow.apply_translation([0.3, 0.0, 0.0])
-    block = BLOCK.subdivide().subdivide()
-    clean = {
-        "overlapping": _joined(ball, _inward(hollow), block, SUNK_RISER.subdivide().subdivide()),
-        "touching": _joined(block, SAME_FOOTPRINT.subdivide().subdivide(), ball),
-    }
-    for name, mesh in clean.items():
-        assert orient_triangles(mesh)[1] == 0
-        reference = find_shells(separate_touching_bodies(mesh)[0])
-        for _ in range(40):
-            chosen = np.flatnonzero(rng.random(len(mesh.faces)) < rng.uniform(0.0, 0.2))
-            repaired, turned = orient_triangles(_flipped(mesh, chosen))
-            if name == "overlapping":
-                assert turned == len(chosen)
-                np.testing.assert_array_equal(_cyclic(repaired.faces), _cyclic(mesh.faces))
-                continue
-            # In the plane where two bodies touch, a patch of the one and the patch of the other
-            # that fills the same outline can change places, which can turn fewer triangles. The
-            # bodies stay the same.
-            assert turned <= len(chosen)
-            apart, _ = separate_touching_bodies(repaired)
-            structure = find_shells(apart)
-            assert structure.oriented
-            volumes = [shell.volume_m3 for shell in structure.shells]
-            expected = [shell.volume_m3 for shell in reference.shells]
-            np.testing.assert_allclose(volumes, expected, rtol=1e-12)
+    block, riser = BLOCK.subdivide().subdivide(), SUNK_RISER.subdivide().subdivide()
+    mesh = _joined(ball, _inward(hollow), block, riser)
+    for _ in range(60):
+        chosen = np.flatnonzero(rng.random(len(mesh.faces)) < rng.uniform(0.0, 0.2))
+        result = orient_triangles(_flipped(mesh, chosen))
+        assert result.triangles_turned == len(chosen)
+        np.testing.assert_array_equal(_cyclic(result.mesh.faces), _cyclic(mesh.faces))
 
 
 def _klein_bottle() -> SurfaceMesh:
@@ -164,52 +132,124 @@ def _klein_bottle() -> SurfaceMesh:
     return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
 
 
-def test_half_of_the_triangles_is_a_tie() -> None:
-    mesh = _flipped(CLEAN["single-body"], np.arange(6))
-    assert orient_triangles(mesh) == (mesh, 0)
+def _cube_with_an_uneven_split(excess: float) -> SurfaceMesh:
+    """A box of 0.1 x 0.1 x 0.1 (1 + excess) m whose faces z = 0, z = top and x = 0 are turned.
+
+    The area turned is ``2 (0.1 m)^2 excess`` smaller than the rest."""
+    box = _box([0.0, 0.0, 0.0], [0.1, 0.1, 0.1 * (1.0 + excess)])
+    normals = np.asarray(box.face_normals)
+    mesh = _joined(box)
+    return _flipped(mesh, np.flatnonzero((normals[:, 2] != 0.0) | (normals[:, 0] < 0.0)))
 
 
-def test_number_and_area_must_agree() -> None:
-    # Two cones on one rim: the flat one is divided finely, the tall one has most of the area.
-    ring = 2 * np.pi * np.arange(32) / 32
-    rim = np.stack([0.1 * np.cos(ring), 0.1 * np.sin(ring), np.zeros(32)], axis=1)
-    here, after = np.arange(32), np.roll(np.arange(32), -1)
-    flat_top, tall_bottom, middle = 32, 33, np.arange(34, 66)
-    inner = 0.5 * rim + [0.0, 0.0, 0.005]
-    faces = [
-        *zip(here, after, middle[after], strict=True),
-        *zip(here, middle[after], middle, strict=True),
-        *zip(middle, middle[after], np.full(32, flat_top), strict=True),
-        *zip(after, here, np.full(32, tall_bottom), strict=True),
-    ]
-    vertices = np.vstack([rim, [[0.0, 0.0, 0.01], [0.0, 0.0, -0.5]], inner])
-    mesh = SurfaceMesh.from_arrays(vertices, faces)
-    assert mesh.is_watertight
-    assert orient_triangles(mesh) == (mesh, 0)
-    # 96 of 128 triangles, and less than a third of the area.
-    wrong = _flipped(mesh, np.arange(96))
-    assert orient_triangles(wrong) == (wrong, 0)
+def test_only_a_split_within_the_rounding_of_the_file_is_a_tie() -> None:
+    # The bound of the module docstring: half a float32 ulp of 0.1 m, and the perimeters of
+    # twelve right triangles with legs of 0.1 m.
+    corner_m = 0.5 * float(np.finfo(np.float32).eps) * 0.1
+    bound_m2 = 0.5 * 3**0.5 * corner_m * 12 * 0.1 * (2 + 2**0.5)
+    excess = bound_m2 / (2 * 0.1**2)
+    for inside_bound in (0.0, 0.5 * excess, -0.5 * excess):
+        tie = _cube_with_an_uneven_split(inside_bound)
+        assert orient_triangles(tie).mesh is tie
+    for outside_bound, volume_sign in ((2.0 * excess, 1.0), (-2.0 * excess, -1.0)):
+        result = orient_triangles(_cube_with_an_uneven_split(outside_bound))
+        assert result.triangles_turned == 6
+        assert result.inner_shells == ()
+        assert result.mesh.volume_m3 == pytest.approx(volume_sign * 1e-3, rel=1e-3)
+
+
+def test_a_finely_divided_part_is_judged_by_its_area() -> None:
+    # A ball whose lower half is stretched to a long cone-like tail: the upper half and the
+    # triangles next to it are more than half of the triangles and little of the area.
+    ball = trimesh.creation.icosphere(subdivisions=4, radius=0.03)
+    upper = np.flatnonzero(ball.triangles_center[:, 2] > -0.004)
+    shape = np.array(ball.vertices)
+    shape[:, 2] *= np.where(shape[:, 2] > 0.0, 0.01, 10.0)
+    mesh = SurfaceMesh.from_arrays(shape, ball.faces, merge_vertices=False)
+    assert 2 * len(upper) > len(mesh.faces)
+    result = orient_triangles(_flipped(mesh, upper))
+    assert result.triangles_turned == len(upper)
+    np.testing.assert_array_equal(_cyclic(result.mesh.faces), _cyclic(mesh.faces))
+
+
+def _with_turned_void_faces(sides: int) -> SurfaceMesh:
+    """A block with a cubic void, ``sides`` of the six sides of the void turned."""
+    void = _inward(_box([0.05, 0.03, 0.01], [0.07, 0.05, 0.03]))
+    mesh = _joined(BLOCK, void)
+    normals = np.asarray(void.face_normals)
+    _, side = np.unique(np.round(normals), axis=0, return_inverse=True)
+    return _flipped(mesh, 12 + np.flatnonzero(side.ravel() < sides))
+
+
+@pytest.mark.parametrize(
+    ("sides", "taken_for"),
+    [(1, ShellRole.VOID), (2, ShellRole.VOID), (4, ShellRole.BODY), (5, ShellRole.BODY)],
+)
+def test_a_shell_inside_another_one_is_named_with_its_role(
+    sides: int, taken_for: ShellRole
+) -> None:
+    result = orient_triangles(_with_turned_void_faces(sides))
+    assert result.triangles_turned == 2 * min(sides, 6 - sides)
+    (shell,) = result.inner_shells
+    assert shell.role is taken_for
+    assert shell.triangles_turned == result.triangles_turned
+    assert shell.center_m == pytest.approx((0.06, 0.04, 0.02))
+    assert shell.extent_m == pytest.approx((0.02, 0.02, 0.02))
+    (warning,) = result.warnings()
+    taken, other = ("a cavity", "a body") if sides < 3 else ("a body", "a cavity")
+    assert (
+        "the shell of 0.02 x 0.02 x 0.02 m around (0.06, 0.04, 0.02) m, inside another one or "
+        f"partly inside, was taken for {taken}: check that it is not {other}"
+    ) in warning.message
+
+
+def test_an_inner_shell_needs_two_thirds_of_its_area_and_an_outer_one_does_not() -> None:
+    # Seven of twelve triangles of equal area: 58 %.
+    cube = _box([0.05, 0.03, 0.01], [0.07, 0.05, 0.03])
+    assert INNER_SHELL_MAJORITY > 7 / 12
+    alone = _flipped(_joined(cube), np.arange(5))
+    assert orient_triangles(alone).triangles_turned == 5
+    inside = _flipped(_joined(BLOCK, _inward(cube)), np.arange(12, 17))
+    assert orient_triangles(inside).mesh is inside
+
+
+def test_a_shell_that_is_only_partly_inside_counts_as_inside() -> None:
+    # Two crossing bars: no triangle center of the one lies in the other.
+    bar = _box([-0.1, -0.01, -0.01], [0.1, 0.01, 0.01])
+    across = _box([-0.009, -0.1, -0.009], [0.009, 0.1, 0.009])
+    result = orient_triangles(_flipped(_joined(bar, across), [0]))
+    (shell,) = result.inner_shells
+    assert shell.role is ShellRole.BODY
+    touching = orient_triangles(_flipped(CLEAN["touching-bodies"], [0, 15]))
+    assert touching.triangles_turned == 2
+    assert touching.inner_shells == ()
 
 
 def test_a_surface_without_an_inside_is_left_alone() -> None:
     mesh = _klein_bottle()
     assert mesh.is_watertight
-    assert orient_triangles(mesh) == (mesh, 0)
+    assert orient_triangles(mesh).mesh is mesh
 
 
-@pytest.mark.parametrize("fault", ["open", "crowded"])
-def test_a_surface_that_is_not_closed_or_not_separable_is_left_alone(fault: str) -> None:
+@pytest.mark.parametrize("fault", ["open", "same-vertices", "shared-edge", "shared-footprint"])
+def test_an_edge_without_exactly_two_triangles_prevents_the_repair(fault: str) -> None:
     clean = CLEAN["single-body"]
+    if fault == "shared-edge":
+        clean = _joined(BLOCK, SHARED_EDGE)
+    elif fault == "shared-footprint":
+        clean = _joined(BLOCK, SAME_FOOTPRINT)
     faces = _flipped(clean, [0]).faces
-    # Crowded: the same body twice on the same vertices, as after a merge.
-    faces = faces[:-1] if fault == "open" else np.concatenate([faces, clean.faces])
+    if fault == "open":
+        faces = faces[:-1]
+    elif fault == "same-vertices":
+        faces = np.concatenate([faces, clean.faces])
     mesh = SurfaceMesh.from_arrays(clean.vertices_m, faces, merge_vertices=False)
-    assert orient_triangles(mesh) == (mesh, 0)
+    assert orient_triangles(mesh).mesh is mesh
 
 
 def test_one_shell_that_cannot_be_repaired_leaves_all_as_they_are() -> None:
     mesh = _flipped(CLEAN["overlapping-bodies"], [0, *range(12, 18)])
-    assert orient_triangles(mesh) == (mesh, 0)
+    assert orient_triangles(mesh).mesh is mesh
 
 
 def _read(folder: Path, mesh: SurfaceMesh) -> SurfaceMeshReadResult:
@@ -225,15 +265,9 @@ def test_the_stl_import_turns_triangles_with_a_warning(tmp_path: Path) -> None:
     assert result.parameters["triangles_turned"] == 3
     turned, *others = result.warnings
     assert turned.code is ImportWarningCode.TRIANGLES_TURNED
-    assert turned.message.startswith("3 of the 24 triangles of the surface were turned at import")
+    assert turned.message.startswith("3 of the 24 triangles of the surface were turned to match")
     assert [w.code for w in others] == [ImportWarningCode.OVERLAPPING_SHELLS]
     assert result.mesh.volume_m3 == pytest.approx(clean.mesh.volume_m3, rel=1e-12)
-
-
-def test_the_warning_for_one_triangle_and_for_none() -> None:
-    assert turned_triangles_warnings(0, 12) == []
-    (warning,) = turned_triangles_warnings(1, 12)
-    assert warning.message.startswith("1 of the 12 triangles of the surface was turned")
 
 
 def test_the_import_says_what_an_orientation_it_cannot_repair_does(tmp_path: Path) -> None:

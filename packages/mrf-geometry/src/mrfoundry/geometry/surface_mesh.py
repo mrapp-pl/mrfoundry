@@ -141,6 +141,10 @@ class SurfaceMesh:
     ) -> SurfaceMesh:
         """Build a surface mesh from coordinates in meters and triangle indices.
 
+        The triangles are taken with the orientation they have. The file readers turn single
+        triangles that face the other way than their neighbors; for arrays from another source
+        call :func:`mrfoundry.geometry.triangle_orientation.orient_triangles` on the result.
+
         Args:
             vertices_m: Vertex coordinates in meters, shape ``(n, 3)``.
             faces: Triangle vertex indices, shape ``(m, 3)``.

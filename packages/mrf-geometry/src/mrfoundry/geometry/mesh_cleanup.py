@@ -27,8 +27,7 @@ of its edges once in each direction), and a triangle lying in the same half-plan
 shared by two touching bodies) counts as a full turn away. When this pairing is not
 one-to-one, or two candidates lie in the same half-plane, the edge is left as it is and
 the surface is reported as not watertight, as before: for example two coincident copies of
-the same body, which are not two touching bodies. Single triangles that face the wrong way are
-turned before (:mod:`mrfoundry.geometry.triangle_orientation`), so they do not spoil the pairing.
+the same body, which are not two touching bodies.
 """
 
 from __future__ import annotations
