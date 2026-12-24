@@ -312,7 +312,8 @@ def _tool_error(exc: BaseException) -> ToolError:
         message = "the error has no readable message"
     kind = type(exc)
     name = kind.__name__
-    if name in {trusted.__name__ for trusted in _OWN_ERRORS} and kind not in _OWN_ERRORS:
+    own_names = {RESULT_NOT_LOGGED, *(own.__name__ for own in _OWN_ERRORS)}
+    if name in own_names and kind not in _OWN_ERRORS:
         # Another class of the same name: its message may quote anything.
         name = f"{kind.__module__}.{name}"
     return ToolError(type=name, message=message)
@@ -332,7 +333,8 @@ def execute(
 
     Args:
         registry: The tools.
-        log: The log the record is appended to. The tool must not write to it itself.
+        log: The log the record is appended to. The tool must not write to it itself;
+            ``confirm`` can, for example to show the person the result of another tool.
         context: What the application gives to the tools.
         name: Name the caller asked for.
         arguments: Arguments the caller gave, not checked yet.
@@ -352,6 +354,9 @@ def execute(
     version: str | None = None
     inputs: LoggedData | None = None
     started_at, start_s = _aware(now()), time.perf_counter()
+    # Length of the log right before this call writes its record. ``confirm`` can take long, and
+    # other calls can be logged in the meantime.
+    length_before: int | None = None
 
     def append(
         *,
@@ -360,6 +365,8 @@ def execute(
         warnings: tuple[LoggedWarning, ...] = (),
         source_keys: tuple[str, ...] = (),
     ) -> ToolCallRecord:
+        nonlocal length_before
+        length_before = len(log)
         return log.append(
             tool_name=name if isinstance(name, str) else repr(name),
             tool_version=version,
@@ -372,7 +379,6 @@ def execute(
             duration_s=time.perf_counter() - start_s,
         )
 
-    records_before = len(log)
     result: Any = _NOTHING
     try:
         tool = registry.get(name)
@@ -393,7 +399,8 @@ def execute(
             source_keys=result.source_keys,
         )
     except BaseException as exc:
-        if len(log) == records_before:  # else the interrupt came right after the record
+        # Otherwise the interrupt came right after the record.
+        if length_before is None or len(log) == length_before:
             error = _tool_error(exc)
             if result is _NOTHING:
                 append(error=error)

@@ -381,8 +381,10 @@ def test_interrupt_right_after_the_record_gives_no_second_one(context: ToolConte
 
 def test_other_error_with_the_name_of_an_own_one_is_told_apart(context: ToolContext) -> None:
     other = type("ToolRefusedError", (Exception,), {"__module__": "somewhere"})
+    lost = type(RESULT_NOT_LOGGED, (Exception,), {"__module__": "somewhere"})
     for error, name in (
         (other("x"), "somewhere.ToolRefusedError"),
+        (lost("x"), f"somewhere.{RESULT_NOT_LOGGED}"),
         (ToolRefusedError("x"), "ToolRefusedError"),
     ):
         registry = ToolRegistry([_tool(Spy(error))])
@@ -495,6 +497,42 @@ def test_arguments_cannot_confirm_a_call(context: ToolContext) -> None:
     )
     assert record.error is not None
     assert spy.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("answer", "error", "expected"),
+    [
+        ("agree", None, None),
+        ("agree", OSError("full"), "OSError"),
+        ("refuse", None, "ConfirmationRequiredError"),
+        ("fail", None, "RuntimeError"),
+        ("interrupt", None, "KeyboardInterrupt"),
+    ],
+)
+def test_call_logged_while_the_person_is_asked_hides_nothing(
+    context: ToolContext, answer: str, error: Exception | None, expected: str | None
+) -> None:
+    log = CallLog()
+    registry = ToolRegistry([_tool(Spy(error), side_effects=True, name="save"), _tool(Spy())])
+
+    def confirm(call: PendingCall) -> Confirmation | None:
+        execute(registry, log, context, "echo", {"length_m": 0.2})
+        if answer == "fail":
+            raise RuntimeError
+        if answer == "interrupt":
+            raise KeyboardInterrupt
+        return Confirmation(call) if answer == "agree" else None
+
+    arguments = {"length_m": 0.1}
+    if answer == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            execute(registry, log, context, "save", arguments, confirm=confirm)
+    else:
+        record = execute(registry, log, context, "save", arguments, confirm=confirm)
+        assert record is log.records[-1]
+    assert [record.tool_name for record in log.records] == ["echo", "save"]
+    last = log.records[-1]
+    assert (last.error and last.error.type) == expected
 
 
 def test_waiting_for_a_person_is_not_the_time_of_the_call(context: ToolContext) -> None:
