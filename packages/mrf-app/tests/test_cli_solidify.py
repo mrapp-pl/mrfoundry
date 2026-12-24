@@ -602,3 +602,63 @@ def test_an_adiabatic_open_top_needs_no_other_value(bench: Bench) -> None:
             mold_above_open_top_m=0.0,
         ),
     )
+
+
+# --- the documentation --------------------------------------------------------------------
+
+DOCS = Path(__file__).resolve().parents[3] / "docs"
+
+
+def _section() -> str:
+    text = (DOCS / "cli.md").read_text("utf-8").split("### `mrf solidify`\n")[1]
+    return text.split("\n### ")[0]
+
+
+def test_docs_show_the_help_of_the_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit):
+        cli._parser().parse_args(["solidify", "--help"])
+    assert f"$ mrf solidify --help\n{capsys.readouterr().out}```" in _section()
+
+
+def test_the_docs_example_prints_what_the_command_prints(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    section = _section()
+    assert "**Every value in this example is fictitious**" in section
+    monkeypatch.chdir(bench.folder)
+    toml = section.split("```toml\n")[1].split("```")[0]
+    Path("solidify.toml").write_text(toml, "utf-8")
+    example = section.split("```text\n$ mrf ")[2].split("```")[0]
+    command, expected = example.split("\n", 1)
+    code, out, err = bench.main(*command.split())
+    assert code == cli.EXIT_OK, err
+
+    def without_machine(text: str) -> list[str]:
+        """The duration depends on the computer."""
+        return [line for line in text.splitlines() if not line.startswith("estimate duration: ")]
+
+    assert without_machine(out + err) == without_machine(expected)
+
+
+def test_the_template_of_the_user_page_has_only_keys_of_the_file(bench: Bench) -> None:
+    page = (DOCS / "user" / "solidification.md").read_text("utf-8")
+    template = page.split("```toml\n")[1].split("```")[0]
+    bench.write(template)
+    assert str(bench.inputs) in bench.error("--no-file", "--yes")  # nothing runs with "..."
+    values = {
+        "end_time_s = ...": "end_time_s = 1000.0",
+        'sand_material = "..."': f'sand_material = "{fake.SAND}"',
+        "pour_temperature_k = { value = ...": "pour_temperature_k = { value = 1000.0",
+        "mold_temperature_k = { value = ...": "mold_temperature_k = { value = 300.0",
+        'source_keys = ["..."]': 'source_keys = ["Fake2000"]',
+        "sand_thickness_m = ...": "sand_thickness_m = 0.02",
+    }
+    for old, new in values.items():
+        assert old in template
+        template = template.replace(old, new)
+    bench.write(template)
+    code, _, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err

@@ -4,6 +4,7 @@
 - [The eleven workflow steps](workflow-steps.md): for each step of the casting engineer's workflow, what the program does today and what it does not do yet, and how to read the workflow steps panel of the app.
 - [Hot spots and feeding zones](hot-spots-and-feeding-zones.md): what the hot spot analysis computes, how to read its table and what its warnings mean.
 - [Gating calculation](gating.md): how to enter the inputs, place the ingates in the 3D view, read the result and save the inputs to a file, with a worked example.
+- [Solidification simulation](solidification.md): how to simulate the freezing of a casting with the command `mrf solidify`, from the STL file to the result, and what the usual errors mean.
 - [Model size, memory and time](model-size-and-memory.md): measured model sizes, memory use and step durations, each with its source.
 - [How the program uses the computer](computer-resources.md): what `mrf hardware` prints, which step of the analysis uses several threads and how to change their number, which device computes, and what the program checks before a large analysis.
 - [Keyboard shortcuts](keyboard-shortcuts.md): the keys of the window's menu actions, on Windows and on other systems.

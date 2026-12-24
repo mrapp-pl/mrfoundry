@@ -39,6 +39,8 @@ positional arguments:
                  is stored)
     gating       calculate the gating system of a project from an input file
                  (nothing is stored)
+    solidify     simulate how the casting of a project freezes (nothing is
+                 stored in the project)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
     profile      show or check a foundry profile directory
@@ -1278,6 +1280,145 @@ warning: the volume profile covers the casting alone: the risers fill together w
   complete and stay, and the `error:` line names them (exit code 1, no result printed). The failed
   file and those after it are not written: a file from before is then unchanged.
 
+### `mrf solidify`
+
+Simulates how the casting of a project freezes in its mold: when each kind of metal (casting, risers,
+gating system) is solid and which place freezes last. The casting, its alloy and its mold top come
+from the project, the materials from a foundry profile (`--profile`), everything else from a TOML
+file (`--inputs`). Nothing is stored in the project.
+
+It is a simulation of the heat flow. The results have **not been compared with measured castings**.
+It does not predict shrinkage or porosity, and it starts with the mold already full.
+[Solidification of a casting in its mold](solidification-workflow.md) describes the calculation and
+its warnings, and the user guide has [a page for the first run](user/solidification.md).
+
+```text
+$ mrf solidify --help
+usage: mrf solidify [-h] --inputs FILE [--profile DIR]
+                    [--public-materials DIR] (-o RESULTS | --no-file |
+                    --estimate-only) [--yes] [--max-minutes N]
+                    [--max-memory-mb N] [--threads N] [--force]
+                    project
+
+Simulate how the casting of the project freezes in its mold, with the inputs
+of a TOML file and the materials of a foundry profile. No physical value has a
+default: whatever is missing is named. The estimated memory and duration are
+shown before the run starts. The results have not been compared with measured
+castings. The project file is not changed.
+
+positional arguments:
+  project               the .mrcast project file (not changed)
+
+options:
+  -h, --help            show this help message and exit
+  --inputs FILE         the TOML file with the inputs, in SI units
+  --profile DIR         the foundry profile directory with the materials (ADR
+                        0017)
+  --public-materials DIR
+                        the public material directory (default: data/materials
+                        of the source checkout)
+  -o, --output RESULTS  the results file to write (HDF5, usually .h5)
+  --no-file             only print the summary; the fields are lost
+  --estimate-only       check the inputs, print the estimate and stop
+  --yes                 start the run without asking (needed in a script)
+  --max-minutes N       do not start a run that is estimated to take longer,
+                        in minutes
+  --max-memory-mb N     do not start a run that is estimated to need more
+                        memory, in MB (10^6 bytes)
+  --threads N           processor threads of the run (default: 1); more do not
+                        change the result and are faster only on an idle
+                        computer
+  --force               overwrite the results file if it exists
+```
+
+The input file is in SI units: meters, seconds and **kelvin**. The module docstring of
+[`mrfoundry.app.solidification_input_file`](../packages/mrf-app/src/mrfoundry/app/solidification_input_file.py)
+lists every key. No physical value has a default. The pour temperature and the mold temperature can
+also come from the profile; a value without source keys is used and gives a warning.
+
+**Every value in this example is fictitious**: none is a value of a real alloy, sand or foundry, and
+the source keys name no real source. Do not copy them. The project is a cube of 40 mm with a riser
+of 20 mm on it, after `mrf set-mold` and `mrf set-alloy`, and `solidify.toml` is:
+
+```toml
+# Fictitious values: not those of a real alloy, sand or foundry.
+end_time_s = 1000.0
+sand_material = "fictitious_sand"
+pour_temperature_k = { value = 1000.0, source_keys = ["FakePour2000"] }
+mold_temperature_k = { value = 300.0, source_keys = ["FakeMold2000"] }
+sand_thickness_m = 0.02
+spacing_m = 0.005
+
+[[bodies]]
+name = "riser 1"
+role = "riser"
+file = "riser.stl"
+unit = "mm"
+```
+
+```text
+$ mrf solidify cube.mrcast --inputs solidify.toml --profile profile -o cube.h5 --yes
+input pour temperature: 1000 K (726.85 degC), source keys: FakePour2000
+input mold temperature: 300 K (26.85 degC), source keys: FakeMold2000
+input sand: fictitious_sand, 20 mm on every side
+input end time: 1000 s, or when all metal is solid
+input body riser 1: riser, riser.stl
+voxel size: 5 x 5 x 5 mm
+estimate cells: 5120, 576 of them metal
+estimate memory: 2.3 MB
+estimate time steps: at most 48000 of 0.02083 s
+estimate duration: at most about 6.218 s on this computer
+model: simulation of the heat flow, not compared with measured castings
+stored: nothing is stored in the project
+alloy: fictitious_alloy
+pour temperature: 1000 K (726.85 degC), from the input file, source keys: FakePour2000
+mold temperature: 300 K (26.85 degC), from the input file, source keys: FakeMold2000
+all metal solid after: 6.416 s
+casting: solid after 6.416 s, volume 64 cm3
+risers: solid after 3.485 s, volume 8 cm3
+last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
+warnings: 4
+wrote cube.h5
+warning: the materials come from the foundry profile 'fictitious_solidification' r1, which is a draft: its values are not reviewed and released
+warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
+warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
+warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In test cases with fictitious materials the last solidification time was then too long by up to 190 %. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. In the last case, and in a mold that conducts several times better when hot, the error can be larger. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+note: warnings above that the results file does not hold: 1 of 4; keep this output with the file
+```
+
+- **Order of the checks.** Before anything long starts, everything that is missing in the file, the
+  project and the profile is named in one `error:` with a line for each value. Only a missing heat
+  transfer coefficient between two materials is found later, when the grid shows that they touch.
+- **The lines before the run** show the inputs of the file, the voxel size and an estimate. Check the
+  temperatures and lengths there: they are repeated in degC and mm. The time steps and the duration
+  are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
+  has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+- **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
+  with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
+  `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
+  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+- **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
+  and written to the results file, with the line `stopped by Ctrl-C at:`, and the command still ends
+  with `error: interrupted` and exit code 130. A second Ctrl-C ends it without a result.
+- **The times** are those of a kind of metal, not of a single body: with two risers the line `risers:`
+  has the time of the later one.
+- **`last place to freeze`** is the center of the voxel with the latest time. When several places
+  freeze at the same time, only one of them is given. In the example it is a voxel next to the axis of
+  the cube, not a point on it.
+- **Not all metal solid** at `end_time_s` is not an error (exit code 0). The line `all metal solid
+  after:` then says `not reached`, with the share of the metal that was not solid.
+- **The warnings** go to stderr in full; the `warnings:` line counts them. In the example the voxels
+  are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
+- **The results file** (`-o`) holds the whole result as HDF5, described in
+  [solidification-results-format.md](solidification-results-format.md). It does not hold the warnings
+  about the inputs, the profile and the bodies
+  ([#2551](https://github.com/mrapp-pl/mrfoundry/issues/2551)); a `note:` counts them. An existing file is
+  replaced only with `--force`, and the project, the input file and the models of the bodies never.
+  When it cannot be written after the run, the summary is still printed, followed by an `error:`.
+- **The installed program** cannot write the results file yet, because it does not contain h5py
+  ([#2435](https://github.com/mrapp-pl/mrfoundry/issues/2435)). `-o` is then refused before the run;
+  `--no-file` prints the summary. In a checkout, `uv sync --all-packages` installs h5py.
+
 ### `mrf report`
 
 Writes a report of the project and its stored analyses: a self-contained HTML file, or a draft PDF. It only shows
@@ -1620,8 +1761,8 @@ such a character instead of the escapes above.
 | --- | --- |
 | 0 | Success (warnings allowed) |
 | 1 | Error |
-| 2 | Invalid command line: reported by the argument parser (usage text and an `error:` line), or by the command itself (one `error:` line without the usage text, for example a `--riser-zone` of `mrf hot-spots` that is not a zone label, or a combination of `mrf size-riser` options that is not valid); or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
-| 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
+| 2 | Invalid command line: reported by the argument parser (usage text and an `error:` line), or by the command itself (one `error:` line without the usage text, for example a `--riser-zone` of `mrf hot-spots` that is not a zone label, a combination of `mrf size-riser` options that is not valid, or `mrf solidify` without `--yes` where nobody can be asked); or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
+| 130 | Interrupted with Ctrl-C (prints `error: interrupted`); `mrf solidify` prints and stores the result so far first |
 
 When the reader of stdout goes away before `mrf` has written everything (for example
 `mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
@@ -1649,7 +1790,7 @@ convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT afte
 an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
 instead of going on with the next command; the shell reports the exit status as 130.
 
-An error is one line on stderr, starting with `error:`. Examples with their exit codes:
+An error is one line on stderr, starting with `error:` (`mrf solidify` adds one line for each missing input). Examples with their exit codes:
 
 ```text
 $ mrf import nofile.stl -o x.mrcast
@@ -1685,7 +1826,7 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out`, `mrf solidify -o` and
 `mrf gating` with `--json`, `--html` or `--pdf` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
