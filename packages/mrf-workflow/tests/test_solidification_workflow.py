@@ -10,11 +10,13 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 import hashlib
 import json
 import math
+import re
 import shutil
 import tracemalloc
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -53,6 +55,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    NativeUpdateStep,
     NumpyUpdateStep,
     OuterConditions,
     PrescribedTemperature,
@@ -61,6 +64,7 @@ from mrfoundry.solid import (
     SymmetryPlane,
     ThermalState,
     Thermocouple,
+    UpdateStepFactory,
     simulate_solidification,
 )
 from mrfoundry.workflow import (
@@ -84,11 +88,13 @@ from mrfoundry.workflow import (
 )
 from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.solidification import (
+    MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
+    _shown_height_m,
     _step_count,
 )
 
@@ -1297,10 +1303,20 @@ def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> No
 
 
 @pytest.mark.parametrize("model", ["cp_latent", "enthalpy"])
-@pytest.mark.parametrize("outputs", [(), (0.0, 0.05, 0.1)])
+@pytest.mark.parametrize(
+    ("step", "outputs"),
+    [
+        (NumpyUpdateStep, ()),
+        (NumpyUpdateStep, (0.0, 0.05, 0.1)),
+        (NativeUpdateStep, ()),
+        (NativeUpdateStep, (0.0, 0.05, 0.1)),
+        # All inside the last time step. The peak of the NumPy step comes before they are stored.
+        (NativeUpdateStep, (0.21, 0.22, 0.23)),
+    ],
+)
 @pytest.mark.parametrize("sand_m", [0.01, 0.15])
 def test_the_memory_of_the_estimate_is_that_of_the_run(
-    outputs: tuple[float, ...], sand_m: float, model: str
+    outputs: tuple[float, ...], sand_m: float, model: str, step: UpdateStepFactory
 ) -> None:
     prepared = prepare_solidification(
         t0.cube(0.6).mesh,
@@ -1309,6 +1325,7 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
             sand_thickness_m=sand_m,
             settings=RunSettings(end_time_s=0.25, output_times_s=outputs),
         ),
+        update_step=step,
     )
     tracemalloc.start()
     try:
@@ -1317,8 +1334,10 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
     finally:
         tracemalloc.stop()
     # Measured: 1.8 % low to 0.8 % high on these domains, which are smaller than those the constant
-    # comes from. The rest is room for another version of NumPy.
-    assert prepared.estimate.memory_bytes == pytest.approx(peak, rel=0.04)
+    # comes from. The rest is room for another version of NumPy. With the native step the solid
+    # fraction, which an enthalpy table does not need, is counted all the same.
+    unused = 8 * prepared.estimate.cells if step is NativeUpdateStep and model == "enthalpy" else 0
+    assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak + unused
 
 
 def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
@@ -1523,6 +1542,70 @@ def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
 
 
+def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, output_times_s=(1.0,), stop_when_solid=True)
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((0.0, 0.0, 0.04), (0.04, 0.04, 0.08)), open_top=True
+    )
+    given = inputs(
+        settings=settings,
+        bodies=(riser,),
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Convection(50.0, 300.0, "fictitious")),
+        spacing_m=0.005,
+    )
+    default = run_solidification(CUBE.mesh, given)
+    assert default.estimate.cells >= 2 * 4096  # the core gives each thread at least 4096 cells
+    reference = run_solidification(CUBE.mesh, given, update_step=NumpyUpdateStep)
+    threads = run_solidification(CUBE.mesh, given, update_step=partial(NativeUpdateStep, threads=2))
+    assert default.provenance["simulation"]["solver"]["update_step"] == NativeUpdateStep.name
+    assert reference.provenance["simulation"]["solver"]["update_step"] == NumpyUpdateStep.name
+    for run in (reference, threads):
+        assert run.regions == default.regions
+        np.testing.assert_array_equal(
+            run.result.solidification_time_s, default.result.solidification_time_s
+        )
+        np.testing.assert_array_equal(
+            run.result.outputs[0].temperature_k, default.result.outputs[0].temperature_k
+        )
+    assert threads.estimate.memory_bytes == default.estimate.memory_bytes
+    # 74 bytes per cell in place of 121.
+    saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
+    assert saved == 47 * default.estimate.cells
+    assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (
+        default.estimate.memory_bytes
+    )
+
+    class OwnStep(NativeUpdateStep):
+        """A step of the caller: nothing is known about its memory."""
+
+    own = prepare_solidification(CUBE.mesh, given, update_step=OwnStep)
+    assert own.estimate.memory_bytes == reference.estimate.memory_bytes
+
+
+def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
+    limits = RunLimits(max_time_steps=11, max_duration_s=1e-9)
+    open_end = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(CUBE.mesh, inputs(settings=open_end), limits=limits)
+    message = str(caught.value)
+    assert "needs at most 12000 time steps" in message
+    assert "take at most about" in message
+    assert "up to the end time of 1000 s" in message
+    # The memory does not depend on the end time.
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(
+            CUBE.mesh, inputs(settings=open_end), limits=RunLimits(max_memory_bytes=1000)
+        )
+    assert "end time" not in str(caught.value)
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(CUBE.mesh, inputs(), limits=limits)
+    message = str(caught.value)
+    assert "needs 12 time steps" in message
+    assert "take about" in message
+    assert "at most" not in message
+
+
 def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
     """Inputs for a casting that is cut on these sides."""
     order = [Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX]
@@ -1647,6 +1730,45 @@ def test_a_riser_that_just_misses_the_plane_gives_a_warning() -> None:
     assert UNCUT_CASTING_QUANTITY not in quantities(run)
 
 
+def test_the_mold_can_end_level_with_an_open_top() -> None:
+    given: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": (0.0, 0.0, 1.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "settings": RunSettings(end_time_s=1000.0, stop_when_solid=True),
+        "spacing_m": 0.01,
+        "sand_thickness_m": 0.03,
+    }
+    high = run_solidification(CUBE.mesh, inputs(**given))
+    [warning] = [w for w in high.warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.value == pytest.approx(0.03)
+
+    level = run_solidification(CUBE.mesh, inputs(**given, mold_above_open_top_m=0.0))
+    assert MOLD_HEIGHT_QUANTITY not in quantities(level)
+    assert UNCUT_CASTING_QUANTITY not in quantities(level)
+    assert level.provenance["inputs"]["mold_above_open_top_m"] == 0.0
+    # The same domain without the three layers above the metal, given to the solver directly.
+    ids = high.domain.domain.material_ids
+    np.testing.assert_array_equal(level.domain.domain.material_ids, ids[:, :, :-3])
+    [slow], [fast] = level.regions, high.regions
+    assert slow.last_solidification_time_s is not None
+    assert fast.last_solidification_time_s is not None
+    assert slow.last_solidification_time_s > fast.last_solidification_time_s
+
+    # A top without heat flow is a plane of symmetry: the block and its mirror image freeze alike.
+    double = box((0.0, 0.0, 0.0), (0.04, 0.04, 0.08))
+    del given["open_casting_top"], given["outer"]
+    whole = run_solidification(double, inputs(**given))
+    np.testing.assert_allclose(
+        level.result.solidification_time_s,
+        whole.result.solidification_time_s[:, :, : level.domain.domain.shape[2]],
+        rtol=1e-9,
+    )
+
+    with pytest.raises(ValueError, match="no body has an open top"):
+        run_solidification(CUBE.mesh, inputs(mold_above_open_top_m=0.0))
+
+
 def test_a_whole_casting_beside_a_cut_riser_gives_a_warning() -> None:
     whole = box((-0.04, -0.02, -0.02), (0.04, 0.02, 0.02))
     riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, -0.02, 0.02), (0.02, 0.02, 0.06)))
@@ -1655,3 +1777,161 @@ def test_a_whole_casting_beside_a_cut_riser_gives_a_warning() -> None:
     half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
     run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
     assert "whole_body_at_cut_side" not in quantities(run)
+
+
+def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
+    warming = "outer_mold_temperature_rise_k"
+
+    def run(sand_m: float, sides: dict[Side, Any]) -> SolidificationRun:
+        return run_solidification(
+            CUBE.mesh,
+            inputs(
+                open_casting_top=True,
+                up=(0.0, 0.0, 1.0),
+                outer=OuterConditions(sides, open_metal=Adiabatic()),
+                settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+                spacing_m=0.01,
+                sand_thickness_m=sand_m,
+                mold_above_open_top_m=0.0,
+            ),
+        )
+
+    air = {Side.Z_MAX: Convection(20.0, 300.0, "fictitious")}
+    # The sand beside the top gets hot. That is an error of the box only without a condition.
+    assert warming in quantities(run(0.1, {}))
+    assert warming not in quantities(run(0.1, air))
+    # The same physics as without a condition, so the same warning.
+    adiabatic = run(0.1, {Side.Z_MAX: Adiabatic()})
+    assert warming in quantities(adiabatic)
+    # The other sides still count.
+    assert warming in quantities(run(0.01, air))
+
+    plane = {Side.Z_MAX: SymmetryPlane()}
+    with pytest.raises(ValueError, match="would close the open top"):
+        run(0.1, plane)
+    # A run without the workflow is refused as well.
+    with pytest.raises(ValueError, match="would close an open top"):
+        simulate_solidification(
+            adiabatic.domain,
+            MATERIALS,
+            initial=InstantFill(1000.0, 300.0),
+            settings=RunSettings(end_time_s=1.0),
+            outer=OuterConditions(plane, open_metal=Adiabatic()),
+        )
+
+
+def test_a_held_side_and_the_end_of_the_mold_are_judged_apart() -> None:
+    def box_warnings(sand_m: float, upper: Any, held_k: float) -> list[tuple[float, str]]:
+        run = run_solidification(
+            CUBE.mesh,
+            inputs(
+                open_casting_top=True,
+                up=(0.0, 0.0, 1.0),
+                outer=OuterConditions(
+                    {Side.Z_MAX: upper, Side.X_MIN: PrescribedTemperature(held_k)},
+                    open_metal=Adiabatic(),
+                ),
+                settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+                spacing_m=0.01,
+                sand_thickness_m=sand_m,
+                mold_above_open_top_m=0.0,
+            ),
+        )
+        return [
+            (float(w.value or 0.0), w.message)
+            for w in run.warnings
+            if w.quantity == "outer_mold_temperature_rise_k"
+        ]
+
+    air = Convection(20.0, 300.0, "fictitious")
+    # The mold starts at 300 K. Held at that temperature the side changes nothing.
+    assert box_warnings(0.1, air, 300.0) == []
+    # Held at 500 K it warms its cells by up to 200 K. The hotter sand beside the top is the end
+    # of the mold and does not count.
+    [(rise_k, message)] = box_warnings(0.1, air, 500.0)
+    assert 0.0 < rise_k <= 200.0
+    assert "the conditions of the outer faces (500 K;" in message
+    # Without a Convection the sand beside the top counts, as in a box that is too small.
+    [(rise_k, message)] = box_warnings(0.1, Adiabatic(), 500.0)
+    assert rise_k > 200.0
+    assert "too small" in message
+    # The metal heats the other sides of a thin box beyond the temperature that is held.
+    [(rise_k, message)] = box_warnings(0.01, air, 350.0)
+    assert rise_k > 50.0
+    assert "too small" in message
+
+
+def test_a_level_mold_is_no_side_without_sand() -> None:
+    given = inputs(
+        open_casting_top=True,
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Adiabatic()),
+        sand_thickness_m=[(0.03, 0.03), (0.03, 0.03), (0.03, 0.0)],
+    )
+    with pytest.raises(ValueError, match="set mold_above_open_top_m to 0"):
+        run_solidification(CUBE.mesh, given)
+
+
+def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
+    # An open riser that ends 0.02 m below the covered casting, with the top towards the minimum.
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((0.0, 0.04, -0.02), (0.02, 0.08, 0.02)), open_top=True
+    )
+    given: dict[str, Any] = {
+        "bodies": (riser,),
+        "up": (-1.0, 0.0, 0.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "spacing_m": 0.01,
+    }
+    # 0.025 m of sand become 3 voxels; the riser lies 2 voxels deeper.
+    sand = [(0.025, 0.06), (0.04, 0.04), (0.04, 0.04)]
+    default = run_solidification(CUBE.mesh, inputs(**given, sand_thickness_m=sand))
+    [warning] = [w for w in default.warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.value == pytest.approx(0.05)
+    assert "mold_above_open_top_m" in warning.message
+    assert default.provenance["inputs"]["mold_above_open_top_m"] is None
+
+    height_m = np.float32(0.045)  # 5 voxels when rounded up
+    again = run_solidification(
+        CUBE.mesh, inputs(**given, sand_thickness_m=sand, mold_above_open_top_m=height_m)
+    )
+    np.testing.assert_array_equal(
+        again.domain.domain.material_ids, default.domain.domain.material_ids
+    )
+    assert json.loads(json.dumps(again.provenance))["inputs"]["mold_above_open_top_m"] == (
+        pytest.approx(0.045)
+    )
+
+
+@pytest.mark.parametrize("voxels_across", [3, 6, 7, 9, 11])
+def test_the_height_in_the_warning_can_be_copied(voxels_across: int) -> None:
+    spacing_m = 0.04 / voxels_across
+    given: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": (0.0, 0.0, 1.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "spacing_m": spacing_m,
+    }
+    for layers in range(1, 8):
+        sand = {"sand_thickness_m": layers * spacing_m}
+        prepared = prepare_solidification(CUBE.mesh, inputs(**given, **sand))
+        # The solver is not needed for this warning.
+        [warning] = [w for w in prepared._warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+        printed = re.search(r"the mold ends (\S+) m above", warning.message)
+        assert printed is not None
+        shown = float(printed[1])
+        assert shown == warning.value == pytest.approx(layers * spacing_m, abs=1e-5)
+        again = prepare_solidification(
+            CUBE.mesh, inputs(**given, **sand, mold_above_open_top_m=shown)
+        )
+        assert again.domain.domain.shape == prepared.domain.domain.shape
+
+
+def test_the_height_in_the_warning_is_never_above_the_real_one() -> None:
+    # Four digits, the last one at least 0.01 mm: 113.087 mm would be shown as 113.1 mm.
+    assert _shown_height_m(22 * 0.005140310228) == 0.113
+    assert _shown_height_m(0.0266666667) == 0.02666
+    assert _shown_height_m(0.05) == 0.05
+    assert _shown_height_m(3 * 0.1) == 0.3
+    assert _shown_height_m(1.23456) == 1.234
+    assert _shown_height_m(0.0005) == 0.0005

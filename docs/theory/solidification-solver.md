@@ -395,7 +395,8 @@ cause is the sand, not the metal: at first its heated layer is thinner than a vo
 sand cells take up heat too slowly (issue
 [#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409)). After a run whose metal is all solid,
 the solver warns when that layer is thinner than 4 voxels at the last solidification time
-(`grid_check.py`).
+(`grid_check.py`). Next to a chill the metal can be the cause as well, so there the layer of metal
+that the heat crosses is checked too.
 
 One part has no grid error at all. Assume freezing at one temperature, a held outer temperature, and
 a latent heat so large that sensible heat does not count. Let `dT = T_m - T_b` be the difference

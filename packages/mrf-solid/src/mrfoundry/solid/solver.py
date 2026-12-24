@@ -29,8 +29,8 @@ Size of the voxels
 ------------------
 
 After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
-layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
-times.
+layer of the mold with the voxel size, and next to a chill also the layer of metal that the heat
+crosses. It warns when the grid was too coarse for the solidification times.
 
 Size of the mold box
 --------------------
@@ -52,7 +52,9 @@ sides are at the temperature of the mold. A side at another temperature can caus
 
 The mold beside the empty shaft above an open metal surface does not count: it is warm because the
 metal is near. A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the
-sand there may get hot.
+sand there may get hot. So is the upper side when the height of the mold above an open top and a
+:class:`~mrfoundry.solid.conditions.Convection` for that side are given: the mold ends there. The
+other sides are still judged as above, and the temperature of that condition is one of those given.
 """
 
 from __future__ import annotations
@@ -72,15 +74,22 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
 from mrfoundry.solid.conditions import (
     DEFAULT_SAFETY_FACTOR,
+    Convection,
     InstantFill,
     OuterConditions,
     RunSettings,
+    Side,
+    SymmetryPlane,
     Thermocouple,
 )
 from mrfoundry.solid.conduction import ConductionProblem, OuterFaces, StepLimit, step_limit
-from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
+from mrfoundry.solid.grid_check import (
+    MIN_HEATED_LAYER_VOXELS,
+    MIN_HEATED_METAL_LAYER_VOXELS,
+    heated_layer_warnings,
+)
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
-from mrfoundry.solid.probes import Probe, locate_probe
+from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -107,11 +116,12 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "3"
+SOLVER_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
-latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
+materials in the metal, then in the chill or sleeve, then in the sand."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -232,7 +242,7 @@ def simulate_solidification(
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
-    setup = set_up_run(grid, materials, initial, outer)
+    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer))
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -252,7 +262,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings]
+    warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
     warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup))
     if run.is_solid:
         last_solid_s = float(np.nanmax(run.solidus.time_s))
@@ -303,6 +313,7 @@ def simulate_solidification(
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
                 "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
                 "side_heat_tolerance": SIDE_HEAT_TOLERANCE,
+                "min_heated_metal_layer_voxels": MIN_HEATED_METAL_LAYER_VOXELS,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,
@@ -568,11 +579,7 @@ class _Run:
             if at_s == span.end_s:
                 self._store(at_s, new, self._outer_heat_j + heat_j)
                 continue
-            enthalpy = old.enthalpy_j_per_m3 + share * (
-                new.enthalpy_j_per_m3 - old.enthalpy_j_per_m3
-            )
-            state = ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
-            self._store(at_s, state, self._outer_heat_j + share * heat_j)
+            self._store(at_s, self._state_between(share), self._outer_heat_j + share * heat_j)
 
         if not was_solid:
             for side_heat in self.side_heats:
@@ -600,6 +607,16 @@ class _Run:
         self._old, self._new = new, old
         self._old_view, self._new_view = self._new_view, self._old_view
 
+    def _state_between(self, share: float) -> ThermalState:
+        # In a function, so that two of these states are never held at the same time.
+        old, new = self._old.enthalpy_j_per_m3, self._new.enthalpy_j_per_m3
+        # old + share * (new - old). In place, because NumPy reuses the memory of the intermediate
+        # results by itself only on some systems, and not on Windows.
+        enthalpy = new - old
+        enthalpy *= share
+        enthalpy += old
+        return ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
+
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
         fraction: FloatArray | None = None
@@ -620,10 +637,12 @@ class _Run:
         """Heat stored in the cells of the domain, over that at time zero."""
         flat = state.enthalpy_j_per_m3.reshape(-1)
         initial = self._setup.initial_enthalpy_j_per_m3
-        changes = [
-            float(np.sum(flat[cells] - initial[number]))
-            for number, cells in self._problem.cells_of.items()
-        ]
+        changes: list[float] = []
+        for number, cells in self._problem.cells_of.items():
+            change = flat[cells]
+            change -= initial[number]  # in place: this is the peak of the memory of a run
+            changes.append(float(np.sum(change)))
+            del change  # before the next material takes its own
         return math.fsum(changes) * self._problem.cell_volume_m3
 
     def on_grid(self, metal_values: FloatArray) -> FloatArray:
@@ -676,6 +695,33 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
     )
 
 
+def _mold_end(
+    domain: GeneratedMaterialDomain | MaterialDomain, outer: OuterConditions
+) -> Side | None:
+    """The upper side, when the height of the mold and a ``Convection`` for it are given.
+
+    ``Adiabatic`` does not count: a surface that takes no heat away gets as warm as the end of a
+    box that is too small, so the warning stays. ``PrescribedTemperature`` does not count either:
+    it is for verification cases, not for the surface of a mold.
+
+    Raises:
+        ValueError: if a symmetry plane lies there: the mold ends there, and the plane would close
+            a top at that level.
+    """
+    if not isinstance(domain, GeneratedMaterialDomain) or domain.mold_above_open_top_m is None:
+        return None
+    top = domain.open_tops[0]
+    side = Side(f"{'xyz'[top.axis]}_{'max' if top.upwards else 'min'}")
+    condition = outer.sides.get(side)
+    if isinstance(condition, SymmetryPlane):
+        raise ValueError(
+            f"the mold ends at the upper side {side.value}, so it cannot be a SymmetryPlane, "
+            "which would close an open top at that level; give the side a condition of the upper "
+            "surface of the mold"
+        )
+    return side if isinstance(condition, Convection) else None
+
+
 def _heat_per_cooling_area_j_per_m2(domain: MaterialDomain, setup: RunSetup) -> float:
     """What the metal gives off until it is solid, per area of its faces toward the mold; infinite
     without such faces, so that no heat through the mold counts then."""
@@ -715,7 +761,8 @@ def _box_warnings(
     too_small = (
         f"the mold box {'may be' if open_metal else 'is'} too small, so that its outer sides "
         "change the result, unless they are real surfaces of the mold; if the box ends at a "
-        "plane of symmetry, give that side as a SymmetryPlane"
+        "plane of symmetry, give that side as a SymmetryPlane; if the mold really ends at the "
+        "level of an open top, give the domain mold_above_open_top_m and that side a Convection"
     )
     if open_metal:
         too_small += (

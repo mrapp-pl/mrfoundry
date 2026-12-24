@@ -439,7 +439,7 @@ class ModulusRecord(_FiniteFrozenModel):
     """Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).
 
     In M0 the region is the whole casting (``region`` ``"whole_casting"``): ``V`` is the
-    voxel volume of the casting and ``A`` the area of its surface mesh. Analyses stored
+    volume of the casting on the voxel grid and ``A`` the area of its surface mesh. Analyses stored
     before the modulus was computed have no such record.
     """
 
@@ -452,7 +452,7 @@ class ModulusRecord(_FiniteFrozenModel):
         default=None,
         description="V/A; None when the region has no voxel or no cooling surface.",
     )
-    volume_m3: _NonNegativeNumber = Field(description="Voxel volume of the region.")
+    volume_m3: _NonNegativeNumber = Field(description="Volume of the region on the voxel grid.")
     cooling_area_m2: _NonNegativeNumber = Field(
         description="Area of the casting surface attributed to the region."
     )

@@ -106,7 +106,7 @@ class RunSetup:
         materials: the materials used, by id, interfaces included.
         outer_mold_cells: flat indices of the mold cells with an outer face, other than one on
             a symmetry plane or toward the shaft above an open metal surface.
-        outer_mold_faces: the faces of those cells that let heat pass, without the shafts.
+        outer_mold_faces: the faces of those cells that let heat pass, without those left out.
         warnings: warnings of the inputs.
         source_keys: BibTeX keys of the properties used.
     """
@@ -127,8 +127,11 @@ def set_up_run(
     materials: Mapping[str, ResolvedMaterial],
     initial: InstantFill,
     outer: OuterConditions,
+    mold_end: Side | None = None,
 ) -> RunSetup:
     """Check the inputs of a run and build its conduction problem.
+
+    ``mold_end`` is a side where the real mold ends, so that its cells may get warm.
 
     Raises:
         ValueError: for any input the run cannot use (module docstring).
@@ -160,7 +163,9 @@ def set_up_run(
             contact[metal.material_id, mold.material_id] = resistance
             contact[mold.material_id, metal.material_id] = resistance
 
-    faces, outer_mold_cells, outer_mold_faces, open_metal_m2 = _outer_faces(domain, outer, notes)
+    faces, outer_mold_cells, outer_mold_faces, open_metal_m2 = _outer_faces(
+        domain, outer, notes, mold_end
+    )
     start_k = {
         entry.material_id: (
             initial.pour_temperature_k if entry.category.is_metal else initial.mold_temperature_k
@@ -398,10 +403,10 @@ def _shafts(domain: MaterialDomain, metal: NDArray[np.bool_]) -> NDArray[np.bool
 
 
 def _outer_faces(
-    domain: MaterialDomain, outer: OuterConditions, notes: _Notes
+    domain: MaterialDomain, outer: OuterConditions, notes: _Notes, mold_end: Side | None
 ) -> tuple[tuple[OuterFaces, ...], IndexArray, tuple[OuterFaces, ...], float]:
     """The outer faces that let heat pass, the outer mold cells, those of the faces that belong to
-    them (both without the shafts) and the open metal area."""
+    them (both without the shafts and the end of the mold) and the open metal area."""
     metal = domain.mask_of(*(category for category in MaterialCategory if category.is_metal))
     groups: list[OuterFaces] = []
     mold_groups: list[OuterFaces] = []
@@ -422,15 +427,17 @@ def _outer_faces(
                 )
             if isinstance(condition, SymmetryPlane):
                 continue  # neither an end of the mold box nor an open metal surface
+            box_side = np.zeros_like(mask)
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
-            else:
-                outer_mold |= mask & ~to_shaft
+            elif side is not mold_end:
+                box_side = mask & ~to_shaft
+                outer_mold |= box_side
             _note_source(condition, notes)
             if not isinstance(condition, Adiabatic):
                 groups.append(_faces(cells, axis, condition))
-                box_cells = np.flatnonzero(mask & ~to_shaft)
-                if not is_metal and box_cells.size:
+                box_cells = np.flatnonzero(box_side)
+                if box_cells.size:
                     mold_groups.append(_faces(box_cells, axis, condition))
     return tuple(groups), np.flatnonzero(outer_mold), tuple(mold_groups), open_metal_m2
 

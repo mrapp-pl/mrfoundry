@@ -206,6 +206,8 @@ def test_the_page_names_the_inputs_of_every_project() -> None:
     projects = {name: tool._project(file.setup) for name, file in files.items()}
     assert "corners ((0 mm, 0 mm, 0 mm), (100 mm, 100 mm, 40 mm))" in projects["box_with_riser"]
     assert "mold top not set; no analysis" in projects["no_mold_top"]
+    assert "zones selected as carrying a riser: 1;" in projects["four_cubes"]
+    assert "no zone selected as carrying a riser" in projects["no_selected_risers"]
     assert "loss coefficient 0.5, loss coefficient range (0.4, 0.9)" in projects["gating"]
     assert "density 8000 kg/m\u00b3" in projects["gating"]
 

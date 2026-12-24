@@ -23,7 +23,7 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
-from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, MIN_HEATED_METAL_LAYER_VOXELS
 from mrfoundry.solid.liquid_regions import (
     Isolation,
     IsolationCause,
@@ -89,6 +89,7 @@ __all__ = [
     "DEFAULT_SAFETY_FACTOR",
     "MAX_JSON_BYTES",
     "MIN_HEATED_LAYER_VOXELS",
+    "MIN_HEATED_METAL_LAYER_VOXELS",
     "RESULTS_FORMAT_VERSION",
     "SIDE_HEAT_TOLERANCE",
     "Adiabatic",
