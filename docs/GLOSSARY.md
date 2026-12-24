@@ -133,7 +133,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | stosunek przepływu największego do średniego | peak-to-mean flow ratio | `peak_to_mean_flow_ratio` | Largest volume flow during the pour over the mean flow, at least 1. |
 | współczynnik wydatku (strat) | loss coefficient | `loss_coefficient` | μ in the choke formula, in (0, 1]. |
 | zbieżność wlewu głównego | sprue taper | `sprue_top_area_m2` | Sprue shaped like the falling stream. |
-| prędkość w wlewie doprowadzającym | ingate velocity | `ingate_velocity_m_per_s` | Mean velocity Q_i/A_i at one ingate. |
+| prędkość w wlewie doprowadzającym | ingate velocity | `ingate_velocity_m_per_s` | Mean velocity Q_i/A_i at one ingate. An ingate at the metal level or above it is left out (`left_out`) and has none. |
 | filtr piankowy | foam filter | `filter` | |
 | wydajność filtra | filter capacity | `capacity_kg_per_m2` | Mass of metal one square meter of filter face passes. |
 | forma piaskowa / trwała | sand / permanent mold | `MoldClass` | Mold class for the applicability of the choke formula. |

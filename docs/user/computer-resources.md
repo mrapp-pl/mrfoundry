@@ -7,7 +7,8 @@ it checks before a large analysis. Measured memory use and times are on a separa
 In short:
 
 - The computations run on the processor. No computation uses the graphics card.
-- The analysis uses all available processor threads unless you choose fewer in the app.
+- The distance field of the analysis uses all available processor threads unless you choose fewer in
+  the app.
 - The program limits the number of cells of the voxel grid. It does not compare the grid with the
   memory of your computer.
 
@@ -42,26 +43,25 @@ available memory and the names of the OpenCL devices too.
 
 ## Threads
 
-**The default.** The analysis uses all available threads. On Windows that is the number of logical
-cores. On Linux it is the number of processors this process may run on, which can be lower.
+**What uses them.** One step of the analysis runs on several threads: the distance field, which
+measures the distance from each voxel to the surface of the casting. On a fine grid of a model with
+many triangles it is the longest step. The distance transforms, in the estimate of the thinnest wall
+and in the distance field of a model whose separate bodies nearly touch, always run on one thread,
+because more threads made them slower on most of the grids measured on one Linux computer
+([measurements](../measurements/edt-threads.md)). So do not expect half the time from twice the
+threads. The result of the analysis does not depend on the number of threads.
 
-**How to change it.** In the app, open **Analysis > Computation settings**. Under "Threads" keep
-"All available threads", or choose "Number of threads:" and enter a whole number from 1 to the
-number available. Fewer threads leave more of the processor to other programs. The result of the
-analysis does not depend on the number of threads.
+**The setting.** In the app, **Analysis > Computation settings** has the box "Threads" with "All
+available threads" (the default) and "Number of threads:", a whole number from 1 to the number
+available. On Windows the number available is the number of logical cores. On Linux it is the number
+of processors this process may run on, which can be lower. Fewer threads leave more of the processor
+to other programs. The app remembers the choice and uses it from the next **Analysis > Analyze** on.
+If the stored number is higher than this computer allows, the analysis uses the available threads;
+the dialog says so, and the log file has a warning.
 
-**When it takes effect.** After OK, from the next **Analysis > Analyze** on; you do not need to
-restart the app, and the app remembers the choice. A running analysis keeps the number it started
-with, so the menu item is disabled while the app works. If the stored number is higher than this
-computer allows, the analysis uses the available threads; the dialog says so, and the log file has
-a warning.
-
-**What it covers.** The choice applies to **Analysis > Analyze** only, not to **Find hot spots**,
-**Check convergence (h/2)** or **Feeding routes**. Within the analysis, only the
-distance field uses this number of threads, so do not expect half the time from twice the threads.
-
-**The command line.** `mrf analyze`, `mrf run` and `mrf mesh` always use all available threads.
-They have no option for the number and do not read the choice made in the app. If you run `mrf`
+**The command line.** `mrf analyze`, `mrf run` and `mrf mesh` have no option for the number of
+threads and do not read the choice made in the app: `mrf analyze` and `mrf run` use all available
+threads, and `mrf mesh`, which computes no distance field, runs on one. If you run `mrf` or the app
 from the source code, the environment variable `PYTHON_CPU_COUNT` of Python sets how many threads
 count as available; `mrf hardware` then prints that number as `logical cores` too.
 

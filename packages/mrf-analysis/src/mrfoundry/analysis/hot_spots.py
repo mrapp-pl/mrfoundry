@@ -219,7 +219,10 @@ spots. The field of a bare grid is used as it is; for a field measured to the su
 estimate computes the other one from the grid; the count and its
 rounding tolerance are those of :func:`mrfoundry.mesh.resolution.wall_resolution_check`.
 So this warning agrees with the thinnest-wall warning of the grid generator when the
-generator estimates the wall (it uses the same estimate). A section that the estimate
+generator estimates the wall (it uses the same estimate), except next to an acute edge: the
+generator leaves out the steps of the voxelized edge by the surface mesh ("Acute edges" in
+:mod:`mrfoundry.mesh.resolution`), which this analysis does not have, so it can warn of a wall
+of about one voxel there that the generator does not report. A section that the estimate
 leaves out gives no warning here, and neither does it in the generator: the estimate takes
 ridges only, so a thin rib that is short and ends in a thicker section is not counted as a
 wall (:mod:`mrfoundry.mesh.resolution`, "Hidden ridges" and "Limitations"). Measured on a
@@ -753,9 +756,10 @@ def _thin_wall_warnings(
 
     The wall is the thinnest-wall estimate of :mod:`mrfoundry.mesh.resolution`, and the count
     and its tolerance are those of :func:`~mrfoundry.mesh.resolution.wall_resolution_check`,
-    so the grid generator and this analysis warn for the same walls. The estimate is defined
-    on the distance to the nearest outside voxel center: a field of that kind is used as it
-    is, and for a field measured to the surface the estimate computes its own.
+    so the grid generator and this analysis warn for the same walls, except next to an acute
+    edge (module docstring). The estimate is defined on the distance to the nearest outside
+    voxel center: a field of that kind is used as it is, and for a field measured to the
+    surface the estimate computes its own.
 
     Args:
         field: The distance field.
