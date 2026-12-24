@@ -14,11 +14,33 @@ outside the solid, so the orientation of a shell says on which side of it the ma
 * A shell with a negative volume that lies inside no body shell cannot bound a void: it is
   an inverted body (its normals point inwards) and is treated as a body.
 
+**Inverted models.** When every normal of a hollow model is reversed (a common export error),
+the outer shell has a negative volume and the void shell a positive one, so the rules above
+would take the void for a body and fill it (issue #1612). Such a model is recognized as a
+whole: the surface is closed and consistently oriented, the sum of the signed shell volumes
+is negative, and every shell of positive volume lies wholly inside shells of negative
+volume. The rules are then applied with the sign of every shell volume reversed, so the
+roles, the material and the overlaps are those of the correctly oriented model. Only the
+roles change: :attr:`Shell.volume_m3` keeps the sign the file gives it, and the import still
+warns that the normals point inwards. Not flipped are:
+
+* a model with a correct body beside an inverted one, even a larger one: the positive shell
+  lies inside no negative one, and flipping would fill the voids of the correct body;
+* a model with a correct body partly sunk into an inverted one (a riser in a casting):
+  flipping would cut the riser out of the casting. An inverted model whose void reaches
+  out of its body has the same triangles and is not flipped either;
+* a surface with open edges, whose shells enclose no volume;
+* a surface that is not consistently oriented, whose shells get no roles at all.
+
+A correct body that lies wholly inside a larger inverted one has the same triangles as an inverted
+model with a void, and is taken for the void.
+
 Whether a shell lies inside a body is decided by its *test points*: one just inside the
 region the shell encloses, next to the centroid of each of its triangles. A negative shell
 is a void when at least half of them lie inside a body. A negative shell with test points
 both inside and outside the bodies crosses a body surface: its role is a guess, and it is
-reported as overlapping (below).
+reported as overlapping (below). To recognize an inverted model the same test points of a
+positive shell must all lie inside the negative shells.
 
 **Material.** A point belongs to the solid when its *material count*, the number of body
 shells that enclose it minus the number of void shells that enclose it, is positive. This
@@ -74,6 +96,7 @@ from numpy.typing import NDArray
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
+    "MaterialBoundary",
     "Shell",
     "ShellRole",
     "ShellStructure",
@@ -104,6 +127,9 @@ _MAX_CELL_ENTRIES: Final = 4_000_000
 # Test points of a shell that the overlap test tries first, before all the others: most
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
+# Candidate triangles per point, beyond one per triangle of the shell, up to which a kept
+# broad phase is used. A software limit, for speed only.
+_KEPT_CANDIDATES_PER_POINT: Final = 64
 
 # First cell, cells per axis and cell count of every box of a broad phase.
 type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
@@ -126,7 +152,8 @@ class Shell:
         face_indices: Indices of the shell's triangles in :attr:`SurfaceMesh.faces`.
         volume_m3: Volume enclosed by the shell, signed by its orientation: negative when
             its triangles face inwards.
-        role: Whether the shell bounds a body or a void.
+        role: Whether the shell bounds a body or a void. The sign of the volume does not
+            tell: in an inverted model (module docstring) a void has a positive volume.
     """
 
     face_indices: NDArray[np.int64]
@@ -224,29 +251,60 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     starts = np.searchsorted(labels[order], np.arange(count + 1))
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
 
-    roles = [ShellRole.BODY] * count
-    # Only a shell of negative volume can be a void: without one, copy no body.
-    if oriented and bool((volumes < 0.0).any()):
-        bodies = [
-            _ShellGeometry(mesh.vertices_m, faces[members[k]], triangles[members[k]])
-            for k in range(count)
-            if volumes[k] > 0.0
-        ]
-        diagonal = mesh.diagonal_m
-        for k in range(count):
-            if volumes[k] >= 0.0 or not bodies:
-                continue
-            points = _test_points(triangles[members[k]], volumes[k], diagonal)
-            inside = np.zeros(len(points), dtype=bool)
-            for body in bodies:
-                inside |= _inside(points, body, diagonal)
-            if 2 * np.count_nonzero(inside) >= len(points):
-                roles[k] = ShellRole.VOID
+    voids: set[int] = set()
+    if oriented:
+        positive = set(np.flatnonzero(volumes > 0.0).tolist())
+        inverted = False
+        if positive and volumes.sum() < 0.0 and _is_closed(faces):
+            # Perhaps a hollow model with every normal reversed (module docstring).
+            voids = _void_shells(mesh, triangles, members, volumes, flipped=True)
+            inverted = voids == positive
+        if not inverted:
+            voids = _void_shells(mesh, triangles, members, volumes, flipped=False)
     shells = tuple(
-        Shell(face_indices=members[k], volume_m3=float(volumes[k]), role=roles[k])
+        Shell(
+            face_indices=members[k],
+            volume_m3=float(volumes[k]),
+            role=ShellRole.VOID if k in voids else ShellRole.BODY,
+        )
         for k in range(count)
     )
     return ShellStructure(shells=shells, face_shell=labels, oriented=oriented)
+
+
+def _void_shells(
+    mesh: SurfaceMesh,
+    triangles: NDArray[np.float64],
+    members: list[NDArray[np.int64]],
+    volumes: NDArray[np.float64],
+    *,
+    flipped: bool,
+) -> set[int]:
+    """Indices of the shells that face inwards and lie inside a shell that faces outwards.
+
+    With ``flipped`` every shell counts as facing the other way than its triangles do, and
+    a shell must lie inside with all its test points, not only with half of them: one that
+    reaches out is rather a correct body sunk into an inverted one.
+    """
+    outwards = volumes < 0.0 if flipped else volumes > 0.0
+    inwards = volumes > 0.0 if flipped else volumes < 0.0
+    # Without a shell of each kind there is no void: copy no body.
+    if not outwards.any() or not inwards.any():
+        return set()
+    bodies = [
+        _ShellGeometry(mesh.vertices_m, mesh.faces[members[k]], triangles[members[k]])
+        for k in np.flatnonzero(outwards)
+    ]
+    diagonal = mesh.diagonal_m
+    voids: set[int] = set()
+    for k in np.flatnonzero(inwards).tolist():
+        points = _test_points(triangles[members[k]], volumes[k], diagonal)
+        inside = np.zeros(len(points), dtype=bool)
+        for body in bodies:
+            inside |= _inside(points, body, diagonal)
+        if inside.all() if flipped else 2 * np.count_nonzero(inside) >= len(points):
+            voids.add(k)
+    return voids
 
 
 def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[int, ...]:
@@ -330,13 +388,8 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     return tuple(sorted(found))
 
 
-def on_material_boundary(
-    mesh: SurfaceMesh,
-    structure: ShellStructure,
-    points_m: NDArray[np.float64],
-    face_index: NDArray[np.int64],
-) -> NDArray[np.bool_]:
-    """Whether points on the surface lie on the boundary of the material.
+class MaterialBoundary:
+    """Tells which points on a surface lie on the boundary of the material.
 
     A point on a triangle lies on the boundary when the material count (module docstring)
     is zero just off the triangle, on the side away from the material of its shell: by the
@@ -346,41 +399,91 @@ def on_material_boundary(
     not consistently oriented: the parity rule then decides, and every triangle separates
     the inside from the outside.
 
+    What the test needs of the whole surface is computed when it is first needed and kept:
+    keep the object when a surface is asked about more than once.
+
     Args:
         mesh: The surface mesh the shells were found in.
         structure: Its shells, from :func:`find_shells`.
-        points_m: Points on the triangles, shape ``(n, 3)``.
-        face_index: Index into :attr:`SurfaceMesh.faces` of the triangle of each point.
-
-    Returns:
-        One flag per point.
-
-    Raises:
-        ValueError: A point is not finite, or the coordinates are so large that the
-            points moved off the triangles overflow.
+        single_use: Do not prepare the shells for further calls: saves that work for one call.
     """
-    points = np.asarray(points_m, dtype=np.float64)
-    _require_finite(points, "points")
-    weights = structure.face_weights
-    if len(structure.shells) < 2 or weights is None or len(points) == 0:
-        return np.ones(len(points), dtype=bool)
-    triangles = mesh.triangles_m
-    diagonal = mesh.diagonal_m
-    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-    lengths = np.linalg.norm(normals, axis=1)
-    lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-    # A ray that crosses a triangle against its normal adds its weight to the material
-    # count, so the material lies behind the normal times the weight.
-    away = (weights[:, None] * normals / lengths[:, None])[face_index]
-    off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
-    count = np.zeros(len(points), dtype=np.int64)
-    for shell in structure.shells:
-        geometry = _ShellGeometry(
-            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
-        )
-        count += shell.role_sign * _inside(off, geometry, diagonal)
-    boundary: NDArray[np.bool_] = count <= 0
-    return boundary
+
+    def __init__(
+        self, mesh: SurfaceMesh, structure: ShellStructure, *, single_use: bool = False
+    ) -> None:
+        self._mesh = mesh
+        self._structure = structure
+        self._single_use = single_use
+
+    @cached_property
+    def _weights(self) -> NDArray[np.int8] | None:
+        return self._structure.face_weights if len(self._structure.shells) > 1 else None
+
+    @cached_property
+    def _shells(self) -> list[tuple[int, _ShellGeometry]]:
+        mesh = self._mesh
+        return [
+            (
+                shell.role_sign,
+                _ShellGeometry(
+                    mesh.vertices_m,
+                    mesh.faces[shell.face_indices],
+                    mesh.vertices_m[mesh.faces[shell.face_indices]],
+                ),
+            )
+            for shell in self._structure.shells
+        ]
+
+    @cached_property
+    def _diagonal_m(self) -> float:
+        return self._mesh.diagonal_m
+
+    def __call__(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """One flag per point.
+
+        Args:
+            points_m: Points on the triangles, shape ``(n, 3)``.
+            face_index: Index into :attr:`SurfaceMesh.faces` of the triangle of each point.
+
+        Raises:
+            ValueError: A point is not finite, or the coordinates are so large that the
+                points moved off the triangles overflow.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        weights = self._weights
+        if weights is None or len(points) == 0:
+            return np.ones(len(points), dtype=bool)
+        diagonal = self._diagonal_m
+        triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
+        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        # A ray that crosses a triangle against its normal adds its weight to the material
+        # count, so the material lies behind the normal times the weight.
+        away = weights[face_index][:, None] * normals / lengths[:, None]
+        off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+        count = np.zeros(len(points), dtype=np.int64)
+        for role_sign, geometry in self._shells:
+            count += role_sign * _inside(off, geometry, diagonal, keep_columns=not self._single_use)
+        boundary: NDArray[np.bool_] = count <= 0
+        return boundary
+
+
+def on_material_boundary(
+    mesh: SurfaceMesh,
+    structure: ShellStructure,
+    points_m: NDArray[np.float64],
+    face_index: NDArray[np.int64],
+) -> NDArray[np.bool_]:
+    """Whether points on the surface lie on the boundary of the material.
+
+    One call of :class:`MaterialBoundary`, which describes the test, the arguments, the
+    result and the errors.
+    """
+    return MaterialBoundary(mesh, structure, single_use=True)(points_m, face_index)
 
 
 def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:
@@ -418,6 +521,14 @@ def _is_consistently_oriented(faces: NDArray[np.int64]) -> bool:
     directed = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
     keys = directed[:, 0] * (int(faces.max()) + 1) + directed[:, 1]
     return len(np.unique(keys)) == len(keys)
+
+
+def _is_closed(faces: NDArray[np.int64]) -> bool:
+    """Whether every edge of a consistently oriented mesh is shared by two triangles.
+
+    Consistent orientation leaves at most two uses of an edge, one in each direction.
+    """
+    return 2 * len(np.unique(_edge_keys(faces))) == 3 * len(faces)
 
 
 def _test_points(
@@ -494,6 +605,54 @@ class _ShellGeometry:
         order = np.argsort(corners, kind="stable")
         return corners[order], order // 3
 
+    @cached_property
+    def columns(self) -> _Columns | None:
+        """Broad phase in the xy plane for many point-in-shell tests of the same shell.
+
+        ``None`` when the triangles take more than ``_MAX_CELL_ENTRIES`` cell entries even
+        with cells four times as large: the test then makes a broad phase of its own at
+        every call.
+        """
+        boxes = self.triangle_boxes.copy()
+        boxes[:, :, 2] = 0.0
+        lo, hi = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
+        cell = _cell_size(boxes[:0], boxes, lo, hi, 0.0)
+        for size in (1.0, 2.0, 4.0):
+            dims = np.floor((hi - lo) / (size * cell)).astype(np.int64) + 1
+            cells = _cell_ranges(boxes, lo, size * cell, dims, 0.0)
+            if int(cells[2].sum()) <= _MAX_CELL_ENTRIES:
+                return _Columns(boxes, lo, size * cell, dims, _sorted_entries(cells, dims))
+        return None
+
+
+@dataclass(frozen=True)
+class _Columns:
+    """The xy boxes of the triangles of a shell, sorted into the cells of a uniform grid."""
+
+    boxes: NDArray[np.float64]
+    lo: NDArray[np.float64]
+    cell: NDArray[np.float64]
+    dims: NDArray[np.int64]
+    sorted_entries: tuple[NDArray[np.int64], NDArray[np.int64]]
+
+    def pairs(
+        self, point_boxes: NDArray[np.float64]
+    ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]] | None:
+        """The pairs of :func:`_box_pairs` for these points and the boxes, without tolerance.
+
+        ``None`` when the cells of the points hold so many triangles that a broad phase made
+        for these points is usually faster, as in a finely divided patch of a coarse shell.
+        """
+        cells = _cell_ranges(point_boxes, self.lo, self.cell, self.dims, 0.0)
+        keys = self.sorted_entries[0]
+        wanted, _ = _cell_entries(*cells, self.dims)
+        candidates = np.searchsorted(keys, wanted, "right") - np.searchsorted(keys, wanted)
+        if candidates.sum() > len(self.boxes) + _KEPT_CANDIDATES_PER_POINT * len(point_boxes):
+            return None
+        return _grid_pairs(
+            point_boxes, self.boxes, cells, self.sorted_entries, self.dims, 0.0, True
+        )
+
 
 def _near_box(
     boxes: NDArray[np.float64],
@@ -518,11 +677,17 @@ def _near_box(
 
 
 def _inside(
-    points: NDArray[np.float64], shell: _ShellGeometry, diagonal_m: float
+    points: NDArray[np.float64],
+    shell: _ShellGeometry,
+    diagonal_m: float,
+    *,
+    keep_columns: bool = False,
 ) -> NDArray[np.bool_]:
     """Whether a closed shell encloses each point (parity of the crossings of +z rays).
 
-    The rays are shifted slightly in x and y so that they miss edges and vertices.
+    The rays are shifted slightly in x and y so that they miss edges and vertices. With
+    ``keep_columns`` the shell keeps its broad phase for the next call, which pays off when
+    it is asked about often; the result is the same.
     """
     # A point that is not finite would fail the bounding-box test below and come out as
     # outside without notice.
@@ -538,7 +703,7 @@ def _inside(
         coordinate = points[near, axis]
         near = near[(coordinate >= lo[axis]) & (coordinate <= hi[axis])]
     if len(near) < len(points):
-        result[near] = _inside(points[near], shell, diagonal_m)
+        result[near] = _inside(points[near], shell, diagonal_m, keep_columns=keep_columns)
         return result
     px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
     py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
@@ -548,19 +713,22 @@ def _inside(
     point_boxes[:, :, 1] = py[:, None]
     # The broad phase rejects rays that are not finite even when no triangle is near them.
     _require_finite(point_boxes, "box coordinates")
-    # Only the triangles whose xy boxes meet the xy box of all the rays can be hit: the
-    # broad phase gets those alone, not the whole shell. The comparisons are those of the
-    # broad phase, so no pair it would find is lost.
-    rays = np.array([[px.min(), py.min(), 0.0], [px.max(), py.max(), 0.0]])
-    column = _near_box(shell.triangle_boxes, rays, 0.0, axes=2)
-    if len(column) == 0:
-        return result
-    triangle_boxes = np.zeros((len(column), 2, 3))
-    triangle_boxes[:, :, :2] = shell.triangle_boxes[column, :, :2]
     crossings = np.zeros(len(points), dtype=np.int64)
+    columns = shell.columns if keep_columns else None
+    pairs = None if columns is None else columns.pairs(point_boxes)
+    if pairs is None:
+        # Only the triangles whose xy boxes meet the xy box of all the rays can be hit: the
+        # broad phase gets those alone, not the whole shell. The comparisons are those of the
+        # broad phase, so no pair it would find is lost.
+        rays = np.array([[px.min(), py.min(), 0.0], [px.max(), py.max(), 0.0]])
+        column = _near_box(shell.triangle_boxes, rays, 0.0, axes=2)
+        if len(column) == 0:
+            return result
+        triangle_boxes = np.zeros((len(column), 2, 3))
+        triangle_boxes[:, :, :2] = shell.triangle_boxes[column, :, :2]
+        pairs = ((i, column[j]) for i, j in _box_pairs(point_boxes, triangle_boxes, 0.0))
     # Without a tolerance a point lies in one cell of the broad phase: no pair comes twice.
-    for point_index, column_index in _box_pairs(point_boxes, triangle_boxes, 0.0):
-        triangle_index = column[column_index]
+    for point_index, triangle_index in pairs:
         qx, qy = px[point_index], py[point_index]
         x, y, z = (triangles[triangle_index, :, k] for k in range(3))
         # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.

@@ -39,7 +39,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid, surface_attribution
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.0025
@@ -487,7 +487,7 @@ def test_zone_moduli_scan_the_labels_once(monkeypatch: pytest.MonkeyPatch) -> No
         for spot in analysis.hot_spots
     )
     calls = 0
-    original = modulus_module._labels
+    original = surface_attribution.checked_labels
 
     def counting_labels(*args: Any) -> Any:
         nonlocal calls
@@ -497,7 +497,7 @@ def test_zone_moduli_scan_the_labels_once(monkeypatch: pytest.MonkeyPatch) -> No
     def no_contact_per_zone(*args: Any) -> float:
         raise AssertionError("the contact area is counted for all zones at once")
 
-    monkeypatch.setattr(modulus_module, "_labels", counting_labels)
+    monkeypatch.setattr(modulus_module, "checked_labels", counting_labels)
     monkeypatch.setattr(modulus_module, "_contact_area_m2", no_contact_per_zone)
     moduli = zone_moduli(analysis, DUMBBELL.triangles_m)
 

@@ -20,7 +20,7 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
-modulus_module: ModuleType = importlib.import_module("mrfoundry.analysis.modulus")
+attribution_module: ModuleType = importlib.import_module("mrfoundry.mesh.surface_attribution")
 
 SPACING_M = 0.001
 
@@ -74,9 +74,9 @@ def _halves(grid: VoxelGrid) -> NDArray[np.int64]:
 def test_peak_memory_is_bounded_per_sample_and_cell(monkeypatch: pytest.MonkeyPatch) -> None:
     solid, grid = _thin_plate(150)
     triangles = solid.mesh.triangles_m
-    samples = len(modulus_module._SurfaceSamples.of(triangles, SPACING_M).weights)
+    samples = len(attribution_module._SurfaceSamples.of(triangles, SPACING_M).weights)
     assert samples > 2 * grid.mask.size  # a thin plate: more samples than cells
-    monkeypatch.setattr(modulus_module, "_CHUNK", SMALL_CHUNK)
+    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
     tracemalloc.start()
     try:
         result = casting_modulus(grid, triangles, reference_volume_m3=solid.volume_m3)
@@ -100,8 +100,8 @@ def test_peak_memory_of_touching_bodies_is_bounded_per_sample_and_cell(
     )
     grid = generate_voxel_grid(mesh, SPACING_M).grid
     triangles = mesh.triangles_m
-    samples = len(modulus_module._SurfaceSamples.of(triangles, SPACING_M).weights)
-    monkeypatch.setattr(modulus_module, "_CHUNK", SMALL_CHUNK)
+    samples = len(attribution_module._SurfaceSamples.of(triangles, SPACING_M).weights)
+    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
     tracemalloc.start()
     try:
         result = casting_modulus(grid, triangles, reference_volume_m3=mesh.volume_m3)
@@ -129,7 +129,7 @@ def test_internal_surface_is_the_same_in_any_blocks(
     grid = generate_voxel_grid(mesh, 5 * mm).grid
     expected = attribute_surface(grid, grid.mask, mesh.triangles_m)
     assert expected.internal_area_m2 > 0.0
-    monkeypatch.setattr(modulus_module, "_CHUNK", chunk)
+    monkeypatch.setattr(attribution_module, "_CHUNK", chunk)
     assert attribute_surface(grid, grid.mask, mesh.triangles_m) == expected
 
 
@@ -141,7 +141,7 @@ def test_attribution_is_the_same_in_any_blocks(monkeypatch: pytest.MonkeyPatch, 
     labels = _halves(grid)
     expected = attribute_surface(grid, labels, solid.mesh.triangles_m)
     assert len(expected.area_by_label_m2) == 2
-    monkeypatch.setattr(modulus_module, "_CHUNK", chunk)
+    monkeypatch.setattr(attribution_module, "_CHUNK", chunk)
     assert attribute_surface(grid, labels, solid.mesh.triangles_m) == expected
 
 
@@ -151,10 +151,10 @@ def test_coarsened_sampling_keeps_the_area_exact(monkeypatch: pytest.MonkeyPatch
     solid = t0.plate(0.02, 0.12, 0.1)
     grid = generate_voxel_grid(solid.mesh, 0.0032).grid
     triangles = solid.mesh.triangles_m
-    full = len(modulus_module._SurfaceSamples.of(triangles, min(grid.spacing_m)).weights)
+    full = len(attribution_module._SurfaceSamples.of(triangles, min(grid.spacing_m)).weights)
     cap = full // 20
-    monkeypatch.setattr(modulus_module, "MAX_SURFACE_SAMPLES", cap)
-    coarse = len(modulus_module._SurfaceSamples.of(triangles, min(grid.spacing_m)).weights)
+    monkeypatch.setattr(attribution_module, "MAX_SURFACE_SAMPLES", cap)
+    coarse = len(attribution_module._SurfaceSamples.of(triangles, min(grid.spacing_m)).weights)
     assert coarse <= cap
     whole = casting_modulus(grid, triangles, reference_volume_m3=solid.volume_m3)
     assert whole.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)

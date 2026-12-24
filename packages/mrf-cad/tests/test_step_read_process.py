@@ -27,10 +27,11 @@ from mrfoundry.cad import (
     read_step,
     read_step_with_unit,
     shape_signature,
-    step_io,
+    step_read_process,
     write_step,
 )
-from mrfoundry.cad.step_io import _read_step_in_process, _StepReader
+from mrfoundry.cad.step_read import _read_step_in_process
+from mrfoundry.cad.step_read_process import _StepReader
 
 # The context of the box's shape representation as write_step writes it, and the same
 # context without a length unit (see test_step_unit_contexts.py).
@@ -242,8 +243,8 @@ def test_a_crashed_reader_process_is_reported_and_names_the_file(tmp_path: Path)
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     assert not read_step(path).IsNull()  # leaves an idle reader
-    with step_io._IDLE_STEP_READERS_LOCK:
-        idle = list(step_io._idle_step_readers)
+    with step_read_process._IDLE_STEP_READERS_LOCK:
+        idle = list(step_read_process._idle_step_readers)
     assert idle
     for reader in idle:
         reader._process.kill()
@@ -310,12 +311,12 @@ def test_each_single_wait_fits_the_platform_limit(
         waits_s.append(timeout)
         return list(wait(object_list, timeout))
 
-    monkeypatch.setattr(step_io, "wait", recording_wait)
+    monkeypatch.setattr(step_read_process, "wait", recording_wait)
     assert not read_step(path, timeout_s=1e300).IsNull()
     assert waits_s
-    assert all(w is not None and 0.0 < w <= step_io._MAX_SINGLE_WAIT_S for w in waits_s)
+    assert all(w is not None and 0.0 < w <= step_read_process._MAX_SINGLE_WAIT_S for w in waits_s)
     # The bound is the largest whole number of seconds whose milliseconds fit a C int.
-    assert step_io._MAX_SINGLE_WAIT_S * 1000 <= 2**31 - 1
+    assert step_read_process._MAX_SINGLE_WAIT_S * 1000 <= 2**31 - 1
 
 
 def test_a_time_limit_is_kept_over_several_waits(
@@ -336,9 +337,11 @@ def test_a_time_limit_is_kept_over_several_waits(
         now_s += timeout
         return []
 
-    monkeypatch.setattr(step_io, "_MAX_SINGLE_WAIT_S", 0.25, raising=False)
-    monkeypatch.setattr(step_io, "wait", never_ready)
-    monkeypatch.setattr(step_io, "time", SimpleNamespace(monotonic=lambda: now_s), raising=False)
+    monkeypatch.setattr(step_read_process, "_MAX_SINGLE_WAIT_S", 0.25, raising=False)
+    monkeypatch.setattr(step_read_process, "wait", never_ready)
+    monkeypatch.setattr(
+        step_read_process, "time", SimpleNamespace(monotonic=lambda: now_s), raising=False
+    )
     with pytest.raises(StepReadTimeoutError, match=r"could not be read within 1 s"):
         read_step(path, timeout_s=1.0)
     assert waits_s == [0.25, 0.25, 0.25, 0.25]

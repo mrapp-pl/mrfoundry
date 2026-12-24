@@ -153,6 +153,7 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     find_hot_spots,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
@@ -503,10 +504,12 @@ def _unmatched(
     if nearest_distance is None or nearest_tolerance is None:
         why = f"the {other} grid has no hot spot"
     elif nearest_distance > nearest_tolerance:
+        distance_text, tolerance_text = outside_limit_texts(
+            nearest_distance, nearest_tolerance, side="above"
+        )
         why = (
             f"the nearest hot spot on the {other} grid ({nearest_zone}) is "
-            f"{nearest_distance:.6g} m away, beyond the match tolerance of "
-            f"{nearest_tolerance:.6g} m"
+            f"{distance_text} m away, beyond the match tolerance of {tolerance_text} m"
         )
     else:
         why = (
@@ -600,6 +603,7 @@ def _position_warning(
 ) -> RuleWarning | None:
     if offset_m <= limit_m:
         return None
+    offset_text, limit_text = outside_limit_texts(offset_m, limit_m, side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -609,8 +613,8 @@ def _position_warning(
             f"hot spot {coarse_spot.zone} on the coarse grid at "
             f"{_position_text(coarse_spot.position_m)} is matched to hot spot "
             f"{fine_spot.zone} on the fine grid at {_position_text(fine_spot.position_m)} "
-            f"({shift_m:.6g} m away), but lies {offset_m:.6g} m from the position region of "
-            f"the fine hot spot, beyond the {limit_m:.6g} m that the two voxel sizes allow; "
+            f"({shift_m:.6g} m away), but lies {offset_text} m from the position region of "
+            f"the fine hot spot, beyond the {limit_text} m that the two voxel sizes allow; "
             "the position of the hot spot depends on the grid"
         ),
     )

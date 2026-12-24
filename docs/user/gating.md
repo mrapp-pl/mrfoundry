@@ -153,7 +153,8 @@ from the casting, for example after a typing error, has no marker in the 3D view
 "Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
 or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
 of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
-add up to 1.
+add up to 1. An ingate at the metal level or above it gets no flow, and the other ingates share the
+whole flow; see [below](#an-ingate-that-the-metal-does-not-reach).
 
 ## Calculate and read the result
 
@@ -192,6 +193,12 @@ out, and a warning names it:
   ingate left out, the first gets 0.4 of the flow and the third 0.6.
 - The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
   that is left out keeps its share of the total ingate area.
+- The ingates that remain can together be narrower than the calculated choke. They are then the smallest
+  element of the gating system, and less metal flows than calculated: the calculated flow, for which
+  the velocities are given, does not pass through them. A warning gives both areas. With areas from
+  the gating ratio it does not say that the pour takes longer, because a casting that fills only in
+  part needs less metal. With entered areas it says so only when the casting fills completely and has
+  no risers.
 - When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
   no ingate velocities.
 
@@ -239,7 +246,8 @@ The panels do not show this list. Keep it in mind when you use a result:
 - An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
   is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
-  are not adjusted: the left-out ingate keeps its share of the total ingate area.
+  are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
+  when the ingates that remain are together narrower than the calculated choke.
 - Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
   when they are together larger than it. An area that is wrong but still fits on the casting is not
   found, and areas from the gating ratio are not compared with the surface.
@@ -251,9 +259,25 @@ and when the mold is a "permanent mold": "The choke formula is stated for gravit
 molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
 not checked, and no warning reminds you of the other limits.
 
-To keep the list with a result, write the calculation to a file with `mrf gating` (see
-[The same example with `mrf gating`](#the-same-example-with-mrf-gating)): the option `--html` writes
-an HTML page and `--pdf` a draft PDF, both with the inputs, the result, the warnings and this list.
+To keep the list with a result, write the calculation to a file; see
+[Export the result](#export-the-result).
+
+### Export the result
+
+The result is not stored in the project. To keep it, choose **Analysis > Export gating
+calculation...** while it is shown, and choose an HTML page or a PDF. The file has the inputs, the
+result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
+when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
+it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
+result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
+replace a project or the file of the inputs.
+
+[`mrf gating`](#the-same-example-with-mrf-gating) writes the same page with `--html` and the same PDF
+with `--pdf`. Two things can differ: the line that says where the gate level comes from, and the
+warnings of reading the casting model. After you create a project, the window has the warnings of the
+import, and the command has those of reading the model stored in the project.
 
 ### What removes a result
 
@@ -288,7 +312,32 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
-- Saving from the panel does not keep comments.
+- Saving from the panel does not keep comments. See the next section.
+
+### When saving asks before it replaces a file
+
+Saving writes the whole file anew. After you chose the file, the dialog "Replace file" therefore opens
+if the save would lose something, even if you already agreed to replace the file:
+
+- "Another program changed \<name> after it was loaded or saved here. Saving replaces those changes
+  with the inputs in the panel." The panel notices this only for the file whose name it shows, the one
+  loaded or saved last.
+- "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
+  line that the panel itself writes at the top does not count.
+- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+
+If several of these apply, they are in one question. If the program added `.toml` to the name you
+typed, the question also says that the file already exists. Its buttons are:
+
+- "Replace" writes the inputs of the panel to the file. The changes or comments named are lost.
+- "Choose another file..." leaves this file as it is and opens the save dialog again, for example to
+  save under another name.
+- Cancel, the preselected button, writes nothing and keeps the inputs in the panel.
+
+After Cancel, the panel shows "Unsaved changes" if another program changed the file, even if you
+changed nothing in the panel. To take over the changes of the other program, choose Cancel, load the
+file again and answer the question about unsaved changes with Discard. The inputs in the panel are then
+replaced by those of the file.
 
 ## Worked example
 

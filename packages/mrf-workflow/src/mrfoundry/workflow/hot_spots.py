@@ -118,6 +118,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     RegionModulus,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
@@ -381,10 +382,11 @@ def _check_mesh_bounds(field: DistanceField, mesh: SurfaceMesh) -> None:
         tolerance = 0.5 * grid.spacing_m[axis]
         outside = float(max(bounds[0, axis] - centers[0], centers[1] - bounds[1, axis]))
         if outside > tolerance:
+            outside_text, tolerance_text = outside_limit_texts(outside, tolerance, side="above")
             raise ValueError(
                 f"the mesh is not the one the distance field was computed from: a voxel "
-                f"inside the solid has its center {outside:.6g} m outside the bounding box "
-                f"of the mesh along {'xyz'[axis]} (at most {tolerance:.6g} m, half a voxel "
+                f"inside the solid has its center {outside_text} m outside the bounding box "
+                f"of the mesh along {'xyz'[axis]} (at most {tolerance_text} m, half a voxel "
                 f"edge, allowed); check the model and its unit"
             )
 

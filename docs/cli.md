@@ -393,11 +393,12 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
   one of them.
 * Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
   the `warnings:` line, and do not change the exit code.
-* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
-  legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
-  with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
-  that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
-  has no surface: the figures are printed, then an `error:` line, with exit code 1.
+* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a legacy
+  ASCII VTK file, with the vertices in millimeters. An existing file is replaced only with `--force`
+  (else exit code 1), and the project file never. A link to a `.mrcast` file is refused too, also
+  with `--force` (exit code 1). An unknown suffix, or a path that cannot be written, is one `error:`
+  line with exit code 2. A grid with no inside voxel has no surface: the figures are printed, then
+  an `error:` line, with exit code 1.
   An STL file stores its coordinates as float32. When the model lies so far from the origin,
   compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
   the surface, no STL file is written and an existing one stays unchanged: the figures are
@@ -407,7 +408,8 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 
 ### `mrf info`
 
-Prints the project: name, schema version, units, dates, the casting model reference and its
+Prints the project: name, schema version (the one stored in the file, also when it is older than
+the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
 every stored analysis (same block as above, indented), and last the state of the eleven workflow
 steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
@@ -464,7 +466,7 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
-`modulus note: computed with an older modulus method (v2, current v3); run the analysis again (mrf analyze)`.
+`modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
 It is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
@@ -1145,9 +1147,12 @@ warning: the volume profile covers the casting alone: the risers fill together w
   scaled to add up to 1 again; the element areas from the gating ratio, the choke and the pour time
   are not adjusted. An entered area of such an ingate is marked `(not used)`. When every ingate is
   left out there are no ingate velocities, and the velocity limit and the flow split are marked too.
-- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
-  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
-  with its area.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio and
+  none of them is left out. When ingates are left out, the others can together be narrower than the
+  choke. They are then the smallest element, and a warning gives both areas. With a filter there is
+  also the warning that the gating system `chokes at the ingate`, even when `choke by the gating ratio`
+  names the sprue bottom. With entered ingate areas (`area_m2`) another element can be the smallest: a
+  warning then says so with its area.
 - The entered areas of all ingates together cannot be larger than the whole surface of the casting.
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
   mm2. The numbers do not change, so the velocity can then be far too low and read `within the
@@ -1172,8 +1177,10 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
-  with `--force`, and the project and the input file never. When the file cannot be written, nothing
-  is printed but the `error:` line (exit code 1).
+  with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
+  case, also with a dot or a space at the end), or a link to such a file, is refused, also with
+  `--force`, so that the result cannot replace another project. When the file cannot be written,
+  nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
   as the terminal, with the project name, the inputs with their sources and validity ranges, and
@@ -1190,11 +1197,11 @@ warning: the volume profile covers the casting alone: the risers fill together w
   it.
 - With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
   files. The content of every file is made before anything is written, and what is refused (an
-  existing file without `--force`, a missing folder, the project or the input file, a PDF on a
-  computer without fonts) stops the command before that. The files are written in the order JSON,
-  HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
-  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
-  not written: a file from before is then unchanged.
+  existing file without `--force`, a missing folder, the project or the input file, a name that ends
+  in `.mrcast`, a PDF on a computer without fonts) stops the command before that. The files are
+  written in the order JSON, HTML, PDF. When one of them fails, the files written before it are
+  complete and stay, and the `error:` line names them (exit code 1, no result printed). The failed
+  file and those after it are not written: a file from before is then unchanged.
 
 ### `mrf report`
 
