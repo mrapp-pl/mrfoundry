@@ -999,11 +999,11 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     ratio: tuple[float, float, float], system_type: str, total_share: float, side: str | None
 ) -> None:
     gating_ratio = GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=("F2000",))
-    choke = _sizing(calculate_gating(BOX, UP_Z, _inputs(gating_ratio=gating_ratio))).choke_area_m2
+    # Without risers: whether the metal level reaches their tops is not known.
+    plain = _inputs(gating_ratio=gating_ratio, riser_volumes_m3=())
+    choke = _sizing(calculate_gating(BOX, UP_Z, plain)).choke_area_m2
     area = total_share * choke / 2.0
-    result = calculate_gating(
-        BOX, UP_Z, _inputs(gating_ratio=gating_ratio, ingates=_entered(area, area))
-    )
+    result = calculate_gating(BOX, UP_Z, dataclasses.replace(plain, ingates=_entered(area, area)))
     if side is None:
         assert ENTERED_INGATE_AREA_QUANTITY not in {w.quantity for w in result.warnings}
         return
@@ -1194,9 +1194,8 @@ def test_a_wider_choke_makes_the_pour_shorter_also_with_a_partial_fill() -> None
     [
         (False, (), True),
         (True, (), True),
-        # As before without a left-out ingate, although the tops of the risers are not checked.
-        (False, (0.0005,), True),
-        # The metal level is not above the casting, so it does not cover a riser on top of it.
+        # Whether the metal level reaches the tops of the risers is not checked.
+        (False, (0.0005,), False),
         (True, (0.0005,), False),
     ],
 )

@@ -510,16 +510,13 @@ class GatingCalculation:
 
     @property
     def whole_poured_mass_can_fill(self) -> bool:
-        """Whether nothing here says that a part of the gross poured mass stays out of the mold.
+        """Whether the whole gross poured mass is known to have its place below the metal level.
 
-        ``False`` when the casting fills only in part. Also ``False`` with risers when an ingate is
-        left out: the metal level is then not above the top of the casting, so it does not cover a
-        riser on that top, and where the risers are is not known. The pour time belongs to the
-        gross poured mass, so only with ``True`` does a choke that is too narrow mean a longer
-        pour. ``True`` does not say that the metal level reaches the riser tops: that is not
-        checked.
+        ``False`` when the casting fills only in part, and with risers: whether the metal level
+        reaches their tops is not checked. The pour time belongs to the gross poured mass, so only
+        with ``True`` does a choke that is too narrow mean a longer pour.
         """
-        return _whole_poured_mass_can_fill(self.fill_head, self.masses, self.ingates)
+        return _whole_poured_mass_can_fill(self.fill_head, self.masses)
 
     @property
     def ingate_flows(self) -> tuple[IngateFlow | None, ...]:
@@ -544,13 +541,9 @@ class GatingCalculation:
         return tuple(None if placement.left_out else next(remaining) for placement in self.ingates)
 
 
-def _whole_poured_mass_can_fill(
-    fill_head: FillProfileHead, masses: MassBalance, placements: Sequence[IngatePlacement]
-) -> bool:
+def _whole_poured_mass_can_fill(fill_head: FillProfileHead, masses: MassBalance) -> bool:
     """See :attr:`GatingCalculation.whole_poured_mass_can_fill`."""
-    if fill_head.filled_volume_fraction < 1.0:
-        return False
-    return not (masses.riser_volumes_m3 and any(placement.left_out for placement in placements))
+    return fill_head.filled_volume_fraction >= 1.0 and not masses.riser_volumes_m3
 
 
 class _Steps:
@@ -728,7 +721,7 @@ def calculate_gating(
             inputs,
             ingates,
             left_out=[placement.left_out for placement in placements],
-            whole_mass_can_fill=_whole_poured_mass_can_fill(fill_head, masses, placements),
+            whole_mass_can_fill=_whole_poured_mass_can_fill(fill_head, masses),
             surface_m2=mesh.area_m2,
             pour_time_s=pour_time,
             poured_mass_kg=masses.gross_poured_mass_kg,
