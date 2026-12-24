@@ -1239,7 +1239,6 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     [warning, _] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
     assert warning.value == pytest.approx(3.0)
     assert "wrong by up to 60 %, too short or too long" in warning.message
-    assert "at most 6 % with at least 8 voxels" in warning.message
     # Metal without a mold has no such layer.
     assert layer_warnings([METAL, METAL], 1.0) == []
 
@@ -1308,6 +1307,14 @@ def test_the_layer_of_the_metal_leaves_out_the_latent_heat(thermal_model: str) -
         )
         last_solid_s = 4.0 / 3.0
     [warning] = layer_warnings([METAL, CHILL], last_solid_s, chill, contact, metal=metal)
+    assert warning.value == pytest.approx(1.0)
+
+
+def test_the_layer_of_the_metal_takes_the_conductivity_at_the_mold_temperature_too() -> None:
+    chill = mold("fictitious_chill", k=1000.0)
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    metal = alloy(k={300.0: 10.0, 1300.0: 60.0})  # the smallest at 300 K: a = 1e-4 m2/s
+    [warning] = layer_warnings([METAL, CHILL], 1.0, chill, contact, metal=metal)
     assert warning.value == pytest.approx(1.0)
 
 

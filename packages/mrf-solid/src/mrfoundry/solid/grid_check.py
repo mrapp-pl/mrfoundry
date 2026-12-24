@@ -43,7 +43,8 @@ chill are checked.
   there (issue #2408).
 * With a layer below 4 voxels in a chill the times were wrong by up to
   :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`, too short or too long, for plates between fictitious
-  chills, and by at most :data:`ERROR_WITH_ENOUGH_WALL_VOXELS` with 8 voxels or more across them.
+  chills. The number of voxels across the wall gives no safe limit here either: with 8 of them the
+  time was still 14 % too long in one case.
 * Cylinders in a chill were less exact than plates and bars: without a warning their times were
   between 7 % too short and 14 % too long, with the larger area of the voxel faces taken out.
 * A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
@@ -61,7 +62,6 @@ from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry
 from mrfoundry.solid.conduction import ConductionProblem
 
 __all__ = [
-    "ERROR_WITH_ENOUGH_WALL_VOXELS",
     "HEATED_LAYER_QUANTITY",
     "HEATED_METAL_LAYER_QUANTITY",
     "LARGEST_ERROR_NEXT_TO_A_CHILL",
@@ -69,7 +69,6 @@ __all__ = [
     "LARGEST_MEASURED_ERRORS",
     "MIN_HEATED_LAYER_VOXELS",
     "MIN_HEATED_METAL_LAYER_VOXELS",
-    "WALL_VOXELS_NEXT_TO_A_CHILL",
     "heated_layer_warnings",
 ]
 
@@ -86,13 +85,6 @@ LARGEST_ERROR_NEXT_TO_A_CHILL: Final = 0.6
 """Largest error of the last solidification time, too short or too long, as a share of it, for a
 plate between chills with a heated layer below the limit. A numerical result for fictitious
 materials (module docstring)."""
-
-WALL_VOXELS_NEXT_TO_A_CHILL: Final = 8
-"""Voxels across the plate between chills with which the time was within
-:data:`ERROR_WITH_ENOUGH_WALL_VOXELS`. A numerical result as well."""
-
-ERROR_WITH_ENOUGH_WALL_VOXELS: Final = 0.06
-"""Largest error of the time with at least that many voxels, as a share of it."""
 
 MIN_HEATED_METAL_LAYER_VOXELS: Final = 2.5
 """The same for the metal next to a chill, with the diffusivity of the metal. A numerical parameter
@@ -162,9 +154,7 @@ def _mold_warnings(
     shown = math.floor(10.0 * voxels) / 10.0  # rounded down: never the 4 it should have
     if thinnest.category is MaterialCategory.CHILL:
         error = (
-            f"wrong by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %, too short or too "
-            f"long, and by at most {100.0 * ERROR_WITH_ENOUGH_WALL_VOXELS:.0f} % with at least "
-            f"{WALL_VOXELS_NEXT_TO_A_CHILL} voxels across the wall"
+            f"wrong by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %, too short or too long"
         )
     else:
         share = next(share for least, share in LARGEST_MEASURED_ERRORS if voxels >= least)
@@ -229,7 +219,9 @@ def _metal_diffusivity_m2_per_s(problem: ConductionProblem, metal: int, pour_k: 
     lowest temperature of the run to the pouring temperature.
 
     The mean keeps a narrow peak of the heat capacity from counting like a wide one. The slope of
-    an enthalpy table holds the latent heat, so the freezing range is left out of its mean.
+    an enthalpy table holds the latent heat, so the freezing range is left out of its mean. A table
+    that is steep beyond the solidus or the liquidus makes the layer too thin here, so the warning
+    can be needless then.
     """
     enthalpy = problem.enthalpy_tables[metal]
     conductivity = problem.conductivity_tables[metal]

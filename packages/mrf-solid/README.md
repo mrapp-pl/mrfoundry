@@ -124,7 +124,7 @@ Limits of the solver:
   needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that the
   heat crosses until the last solidification time is thinner than 2.5 voxels. In a separate set of
   test cases, plates and square bars, the times without this warning were between 4 % too short and
-  7 % too long (issue #2473).
+  7 % too long, as long as the chill gave no warning either (issue #2473).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. On curved or oblique walls the times can be too
   short (issue #2408). A run that ends before all metal is solid is not checked.
