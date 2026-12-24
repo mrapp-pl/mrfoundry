@@ -2,8 +2,10 @@
 
 :func:`simulate_solidification` is the entry point: it takes the casting and mold domain of
 ``mrfoundry.mesh``, the resolved materials of ``mrfoundry.core`` and the conditions of the run,
-and returns the temperatures, the solidification times and the warnings. The package sits beside
-``mrfoundry.analysis`` in the layers.
+and returns the temperatures, the solidification times and the warnings.
+:func:`save_solidification_result` writes that result to a file and
+:func:`load_solidification_result` reads it back. The package sits beside ``mrfoundry.analysis``
+in the layers.
 """
 
 from mrfoundry.solid.conditions import (
@@ -26,6 +28,15 @@ from mrfoundry.solid.result import (
     ThermocoupleRecord,
     TimeStepRecord,
 )
+from mrfoundry.solid.results_file import (
+    CorruptedResultsFileError,
+    NewerResultsVersionError,
+    ResultsFileError,
+    ResultsFileTooLargeError,
+    UnsupportedResultsVersionError,
+    load_solidification_result,
+    save_solidification_result,
+)
 from mrfoundry.solid.solid_fraction import (
     mass_from_volume_solid_fraction,
     volume_from_mass_solid_fraction,
@@ -44,13 +55,17 @@ __all__ = [
     "Adiabatic",
     "ConductionProblem",
     "Convection",
+    "CorruptedResultsFileError",
     "EnthalpyTable",
     "InstantFill",
+    "NewerResultsVersionError",
     "NumpyUpdateStep",
     "OuterCondition",
     "OuterConditions",
     "OutputState",
     "PrescribedTemperature",
+    "ResultsFileError",
+    "ResultsFileTooLargeError",
     "RunSettings",
     "Side",
     "SolidificationResult",
@@ -58,10 +73,13 @@ __all__ = [
     "Thermocouple",
     "ThermocoupleRecord",
     "TimeStepRecord",
+    "UnsupportedResultsVersionError",
     "UpdateStep",
     "UpdateStepFactory",
     "build_enthalpy_table",
+    "load_solidification_result",
     "mass_from_volume_solid_fraction",
+    "save_solidification_result",
     "simulate_solidification",
     "volume_from_mass_solid_fraction",
 ]

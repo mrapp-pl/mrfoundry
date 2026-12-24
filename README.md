@@ -17,7 +17,7 @@ An AI assistant guides the conversation with the casting engineer, but all calcu
 >
 > The assistant is not implemented yet: `mrf-assistant` contains only a docstring. The `mrf-rules` package has cylindrical riser sizing functions: `mrf size-riser` calls them for a zone modulus you enter, and the app does not call them yet. Neither proposes risers for the zones of a project, or a gating system.
 
-Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). To report a security vulnerability, see [SECURITY.md](SECURITY.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The command-line tool is described in [docs/cli.md](docs/cli.md), the desktop app in [docs/desktop-app.md](docs/desktop-app.md). The `.mrcast` project file format is described in [docs/mrcast-format.md](docs/mrcast-format.md). The foundry profile format is described in [docs/foundry-profile.md](docs/foundry-profile.md). The user guide starts at [docs/user/](docs/user/README.md).
+Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). To report a security vulnerability, see [SECURITY.md](SECURITY.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The command-line tool is described in [docs/cli.md](docs/cli.md), the desktop app in [docs/desktop-app.md](docs/desktop-app.md). The `.mrcast` project file format is described in [docs/mrcast-format.md](docs/mrcast-format.md), the solidification results file in [docs/solidification-results-format.md](docs/solidification-results-format.md). The foundry profile format is described in [docs/foundry-profile.md](docs/foundry-profile.md). The user guide starts at [docs/user/](docs/user/README.md).
 
 ## Development
 

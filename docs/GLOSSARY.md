@@ -64,6 +64,7 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
+| TODO(term) | solidification results file | `save_solidification_result`, `load_solidification_result` | HDF5 file with the whole result of one solidification run; see [solidification-results-format.md](solidification-results-format.md). |
 | wirtualna termopara | virtual thermocouple | `Thermocouple` | Point where a solidification run records the temperature of every step. |
 | moduł krzepnięcia | solidification modulus | `modulus_m` | Volume-to-cooling-surface ratio, in meters. |
 | powierzchnia oddawania ciepła | cooling surface | `cooling_area_m2` | The part of the casting surface a region (zone) gives off heat through; the area A in the modulus V/A. |
