@@ -712,7 +712,7 @@ voxels at h and more; fewer voxels took less; the measured shapes have few trian
 many triangles takes longer". For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the
-surface. The convergence check rebuilds the grid at h from
+surface (unless it warns about bodies less than one voxel diagonal apart). The convergence check rebuilds the grid at h from
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.

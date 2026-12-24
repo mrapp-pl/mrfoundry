@@ -655,8 +655,8 @@ status bar and in the project list.
   solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
   grid (the volume or surface check); a gap narrower than a voxel is closed (the gap check; use a
   finer voxel spacing, or merge the bodies in CAD if they form one casting); separate bodies lie
-  less than one voxel diagonal apart, or overlap and meet in a sharp notch, so the distance field is
-  not measured to the surface; too much of the surface lies on sections with too few voxels across
+  less than one voxel diagonal apart, or touch or overlap and meet in a sharp notch, so the distance
+  field is not measured to the surface; too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is

@@ -84,9 +84,9 @@ cylinder, is still measured the old way, and so is any model whose separate bodi
 voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
 between them would look like cuts through the metal. With a voxel spacing close to the width of the
 slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
-CAD to avoid both. Bodies that touch on flat faces are not affected, and neither are overlapping
-bodies unless their surfaces meet in a notch sharper than about 45 degrees. A finer voxel spacing
-does not help against such a notch. The analysis warns when it measured the old way: "Separate
+CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
+surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
+the error smaller but does not bring the distance to the surface back. The analysis warns when it measured the old way: "Separate
 bodies of the model lie less than one voxel diagonal ..."
 ([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 

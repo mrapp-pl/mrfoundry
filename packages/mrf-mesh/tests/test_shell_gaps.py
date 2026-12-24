@@ -117,6 +117,24 @@ def test_a_sharp_notch_between_overlapping_bodies_counts(
     assert shells_face_across_gap(mesh, structure, surface, width_m, step_m) is narrow
 
 
+@pytest.mark.parametrize(("angle_deg", "narrow"), [(30.0, True), (60.0, False)])
+@pytest.mark.parametrize("width_m", [DIAGONAL_M, DIAGONAL_M / 10])
+def test_a_sharp_notch_between_touching_bodies_counts(
+    angle_deg: float, narrow: bool, width_m: float
+) -> None:
+    """A leaning rib whose flat foot stands on a plate."""
+    plate = _box((-0.1, -0.05, -0.02), (0.1, 0.05, 0.0))
+    rib = _box((-0.02, -0.02, 0.0), (0.02, 0.02, 0.03))
+    vertices = np.array(rib.vertices)
+    vertices[:, 0] += vertices[:, 2] / math.tan(math.radians(angle_deg))
+    rib = trimesh.Trimesh(vertices, rib.faces, process=False)
+    mesh = _bodies(plate, rib)
+    structure = find_shells(mesh)
+    surface = material_surface(mesh, structure)
+    step_m = width_m / math.sqrt(3)
+    assert shells_face_across_gap(mesh, structure, surface, width_m, step_m) is narrow
+
+
 def test_the_wall_between_a_void_and_the_outside_is_no_gap() -> None:
     void = _box((0.002, 0.002, 0.002), (0.098, 0.098, 0.098))
     void.invert()
