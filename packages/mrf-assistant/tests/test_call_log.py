@@ -1,0 +1,444 @@
+"""The call log: one immutable record per tool call, kept without losing a digit."""
+
+import json
+import math
+from datetime import UTC, datetime, timedelta, timezone
+from enum import StrEnum
+from typing import Any
+
+import numpy as np
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import ValidationError
+
+from mrfoundry.assistant.call_log import (
+    MAX_NESTING,
+    CallLog,
+    LoggedData,
+    LoggedWarning,
+    NumberSpec,
+    ToolCallRecord,
+    ToolError,
+)
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+
+STARTED_AT = datetime(2026, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
+MODULUS_RANGE = ValidityRange(min=0.0, max=0.5, unit="m")
+
+
+def _inputs() -> LoggedData:
+    return LoggedData(
+        number_specs=(NumberSpec(path="/spacing_m", unit="m"),),
+        data={"project": "part.mrcast", "spacing_m": 0.1 + 0.2},
+    )
+
+
+def _output() -> LoggedData:
+    return LoggedData(
+        number_specs=(
+            NumberSpec(path="/modulus_m", unit="m", valid_range=MODULUS_RANGE),
+            NumberSpec(path="/zones/0/volume_m3", unit="m3"),
+            NumberSpec(path="/zones/1/volume_m3", unit="m3"),
+            NumberSpec(path="/zone_count", unit="1"),
+        ),
+        data={
+            "modulus_m": 1 / 3,
+            "zones": [{"volume_m3": 1e-300}, {"volume_m3": 5e-324}],
+            "zone_count": 2,
+            "is_closed": True,
+            "name": None,
+        },
+    )
+
+
+def _append(log: CallLog, **changes: Any) -> ToolCallRecord:
+    arguments: dict[str, Any] = {
+        "tool_name": "modulus",
+        "tool_version": "1",
+        "inputs": _inputs(),
+        "output": _output(),
+        "started_at": STARTED_AT,
+        "duration_s": 0.25,
+    }
+    return log.append(**(arguments | changes))
+
+
+# --- LoggedData: every number has a unit --------------------------------------------------
+
+
+def test_numbers_carry_value_unit_and_range() -> None:
+    numbers = {number.path: number for number in _output().numbers()}
+    assert numbers["/modulus_m"].value == 1 / 3
+    assert numbers["/modulus_m"].unit == "m"
+    assert numbers["/modulus_m"].valid_range == MODULUS_RANGE
+    assert numbers["/zones/1/volume_m3"].value == 5e-324
+    assert numbers["/zones/1/volume_m3"].valid_range is None
+    assert type(numbers["/zone_count"].value) is int
+
+
+def test_number_without_a_unit_is_refused() -> None:
+    with pytest.raises(ValidationError, match=r"/b/0.*no unit"):
+        LoggedData(number_specs=(NumberSpec(path="/a", unit="m"),), data={"a": 1.0, "b": [2.0]})
+
+
+def test_true_is_not_a_number() -> None:
+    assert LoggedData(data={"ok": True}).numbers() == ()
+    with pytest.raises(ValidationError, match="/ok"):
+        LoggedData(number_specs=(NumberSpec(path="/ok", unit="1"),), data={"ok": True})
+
+
+def test_number_in_a_text_or_a_key_is_not_a_logged_number() -> None:
+    assert LoggedData(data={"4711": "the riser is 80 mm high"}).numbers() == ()
+
+
+@pytest.mark.parametrize("path", ["/missing", "/name", "a", ""])
+def test_spec_that_points_at_no_number_is_refused(path: str) -> None:
+    with pytest.raises(ValidationError):
+        LoggedData(
+            number_specs=(NumberSpec(path="/a", unit="m"), NumberSpec(path=path, unit="m")),
+            data={"a": 1.0, "name": "x"},
+        )
+
+
+def test_two_specs_for_one_number_are_refused() -> None:
+    spec = NumberSpec(path="/a", unit="m")
+    with pytest.raises(ValidationError, match="more than one"):
+        LoggedData(number_specs=(spec, NumberSpec(path="/a", unit="s")), data={"a": 1.0})
+
+
+def test_keys_are_escaped_as_in_a_json_pointer() -> None:
+    logged = LoggedData(number_specs=(NumberSpec(path="/a~1b~0c", unit="m"),), data={"a/b~c": 1.0})
+    assert logged.numbers()[0].value == 1.0
+
+
+@pytest.mark.parametrize("unit", ["mm", "degC", "", "min"])
+def test_only_si_units(unit: str) -> None:
+    with pytest.raises(ValidationError):
+        NumberSpec(path="/a", unit=unit)
+
+
+def test_range_in_another_unit_is_refused() -> None:
+    with pytest.raises(ValidationError, match="unit"):
+        NumberSpec(path="/a", unit="s", valid_range=MODULUS_RANGE)
+
+
+@pytest.mark.parametrize(
+    "value", [np.float32(0.1), np.int64(1), np.array([1.0]), object(), {1: "a"}, {"a"}, b"a", 1j]
+)
+def test_value_that_json_would_change_is_refused(value: object) -> None:
+    with pytest.raises(ValidationError):
+        LoggedData(data={"a": value})
+
+
+def test_subclasses_are_stored_as_the_plain_types() -> None:
+    class Kind(StrEnum):
+        OPEN = "open"
+
+    logged = LoggedData(
+        number_specs=(NumberSpec(path="/x", unit="m"),),
+        data={"kind": Kind.OPEN, "x": np.float64(0.1)},
+    )
+    assert type(logged.data["kind"]) is str
+    assert type(logged.data["x"]) is float
+
+
+def test_text_that_is_not_utf8_is_refused() -> None:
+    with pytest.raises(ValidationError, match="UTF-8"):
+        LoggedData(data={"name": "\ud800"})
+    with pytest.raises(ValidationError, match="UTF-8"):
+        LoggedData(data={"\ud800": "name"})
+
+
+def test_too_deep_nesting_is_refused() -> None:
+    nested: object = "x"
+    for _ in range(MAX_NESTING + 1):
+        nested = [nested]
+    with pytest.raises(ValidationError, match="nested"):
+        LoggedData(data={"a": nested})
+
+
+def test_deepest_nesting_survives_the_round_trip() -> None:
+    nested: object = "x"
+    for _ in range(MAX_NESTING - 1):
+        nested = [nested]
+    log = CallLog()
+    _append(log, output=LoggedData(data={"a": nested}))
+    assert CallLog.from_json(log.to_json()).records == log.records
+
+
+# --- immutability -------------------------------------------------------------------------
+
+
+def test_record_cannot_be_changed() -> None:
+    record = _append(CallLog())
+    assert record.output is not None
+    data: Any = record.output.data
+    with pytest.raises(ValidationError):
+        record.tool_name = "other"
+    with pytest.raises(TypeError):
+        data["modulus_m"] = 0.0
+    with pytest.raises(TypeError):
+        data["zones"][0]["volume_m3"] = 0.0
+    with pytest.raises(AttributeError):
+        data["zones"].append({})
+
+
+def test_record_does_not_follow_the_callers_objects() -> None:
+    zones = [{"volume_m3": 1.0}]
+    source = {"zones": zones}
+    logged = LoggedData(
+        number_specs=(NumberSpec(path="/zones/0/volume_m3", unit="m3"),), data=source
+    )
+    zones[0]["volume_m3"] = 2.0
+    source.clear()
+    assert logged.numbers()[0].value == 1.0
+
+
+def test_log_only_grows() -> None:
+    log = CallLog()
+    first = _append(log)
+    before = log.records
+    second = _append(log)
+    assert before == (first,)
+    assert log.records == (first, second)
+    assert len(log) == 2
+    assert isinstance(log.records, tuple)
+    assert not any(hasattr(log, name) for name in ("pop", "remove", "clear", "__setitem__"))
+
+
+# --- records ------------------------------------------------------------------------------
+
+
+def test_ids_are_unique_and_found() -> None:
+    log = CallLog()
+    first, second = _append(log), _append(log)
+    assert (first.call_id, second.call_id) == ("call-1", "call-2")
+    assert log.get("call-2") is second
+    with pytest.raises(KeyError):
+        log.get("call-3")
+
+
+def test_failed_call_keeps_the_message_and_the_warnings() -> None:
+    warning = LoggedWarning(code="c", message="m")
+    record = _append(
+        CallLog(),
+        output=None,
+        error=ToolError(type="ValueError", message="gate_level_m is NaN"),
+        warnings=(warning,),
+    )
+    assert record.output is None
+    assert record.error == ToolError(type="ValueError", message="gate_level_m is NaN")
+    assert record.warnings == (warning,)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"output": None},
+        {"error": ToolError(type="ValueError", message="x")},
+        {"inputs": None},
+        {"tool_version": None},
+    ],
+)
+def test_record_has_an_output_or_an_error(changes: dict[str, Any]) -> None:
+    log = CallLog()
+    with pytest.raises(ValidationError):
+        _append(log, **changes)
+    assert len(log) == 0
+
+
+def test_refused_call_is_logged_without_inputs() -> None:
+    record = _append(
+        CallLog(),
+        tool_name="no_such_tool",
+        tool_version=None,
+        inputs=None,
+        output=None,
+        error=ToolError(type="UnknownToolError", message="no tool named no_such_tool"),
+    )
+    assert record.inputs is None
+
+
+def test_time_is_stored_in_utc() -> None:
+    local = STARTED_AT.astimezone(timezone(timedelta(hours=1, seconds=1)))
+    record = _append(CallLog(), started_at=local)
+    assert record.started_at == STARTED_AT
+    assert record.started_at.utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize("started_at", [datetime(2026, 1, 2), 0, "0", None])
+def test_time_without_a_zone_is_refused(started_at: object) -> None:
+    with pytest.raises(ValidationError):
+        _append(CallLog(), started_at=started_at)
+
+
+@pytest.mark.parametrize("duration_s", [-1.0, math.nan, math.inf, True, "1"])
+def test_impossible_duration_is_refused(duration_s: object) -> None:
+    with pytest.raises(ValidationError):
+        _append(CallLog(), duration_s=duration_s)
+
+
+def test_rule_warning_is_taken_over_unchanged() -> None:
+    rule_warning = MODULUS_RANGE.check(0.7, quantity="modulus_m")
+    assert rule_warning is not None
+    logged = LoggedWarning.from_rule_warning(rule_warning)
+    assert logged.code == "out_of_range"
+    assert logged.message == rule_warning.message
+    assert logged.quantity == "modulus_m"
+    assert logged.value == 0.7
+    assert logged.unit == "m"
+    assert logged.valid_range == MODULUS_RANGE
+
+
+def test_warning_without_a_range_has_no_unit() -> None:
+    logged = LoggedWarning.from_rule_warning(
+        RuleWarning(code=WarningCode.NON_FINITE, message="m", quantity="q", value=math.nan)
+    )
+    assert logged.unit is None
+    assert logged.value is not None
+    assert math.isnan(logged.value)
+
+
+# --- JSON ---------------------------------------------------------------------------------
+
+
+def test_round_trip_of_a_whole_log() -> None:
+    log = CallLog()
+    _append(log, warnings=(LoggedWarning(code="c", message="ż 模", value=0.1, unit="m"),))
+    _append(log, output=None, error=ToolError(type="E", message=""), source_keys=("key2020",))
+    text = log.to_json()
+    read = CallLog.from_json(text)
+    assert read.records == log.records
+    assert read.to_json() == text
+    assert _append(read).call_id == "call-3"
+
+
+def test_json_is_strict() -> None:
+    log = CallLog()
+    _append(
+        log,
+        output=LoggedData(
+            number_specs=tuple(NumberSpec(path=f"/x/{i}", unit="m") for i in range(3)),
+            data={"x": [math.inf, -math.inf, math.nan], "text": "NaN"},
+        ),
+        warnings=(
+            LoggedWarning(
+                code="c",
+                message="m",
+                value=math.nan,
+                valid_range=ValidityRange(min=0.0, max=math.inf, unit="m"),
+                unit="m",
+            ),
+        ),
+    )
+
+    def refuse(literal: str) -> None:
+        raise AssertionError(literal)
+
+    text = log.to_json()
+    json.loads(text, parse_constant=refuse)
+    (record,) = CallLog.from_json(text).records
+    assert record.output is not None
+    positive, negative, nan = (number.value for number in record.output.numbers())
+    assert (positive, negative) == (math.inf, -math.inf)
+    assert math.isnan(nan)
+    assert record.output.data["text"] == "NaN"
+    (warning,) = record.warnings
+    assert warning.value is not None
+    assert math.isnan(warning.value)
+    assert warning.valid_range == ValidityRange(min=0.0, max=math.inf, unit="m")
+    assert CallLog.from_json(text).to_json() == text
+
+
+@given(
+    st.lists(
+        st.one_of(
+            st.floats(allow_nan=False),
+            st.integers(),
+            st.integers(min_value=-(10**400), max_value=10**400),
+        ),
+        max_size=20,
+    ),
+    st.text(st.characters(exclude_categories=["Cs"])),
+)
+def test_no_digit_is_lost(values: list[float | int], text: str) -> None:
+    log = CallLog()
+    _append(
+        log,
+        output=LoggedData(
+            number_specs=tuple(NumberSpec(path=f"/x/{i}", unit="m") for i in range(len(values))),
+            data={"x": values, "text": text},
+        ),
+        warnings=tuple(
+            LoggedWarning(code="c", message="m", value=v) for v in values if isinstance(v, float)
+        ),
+    )
+    (record,) = CallLog.from_json(log.to_json()).records
+    assert record.output is not None
+    read = [number.value for number in record.output.numbers()]
+    assert [(type(v), repr(v)) for v in read] == [(type(v), repr(v)) for v in values]
+    assert record.output.data["text"] == text
+    assert [repr(w.value) for w in record.warnings] == [
+        repr(v) for v in values if isinstance(v, float)
+    ]
+
+
+def _edited(edit: str) -> str:
+    log = CallLog()
+    _append(log)
+    _append(log)
+    document = json.loads(log.to_json())
+    records = document["records"]
+    match edit:
+        case "record removed":
+            del records[0]
+        case "records swapped":
+            records.reverse()
+        case "id repeated":
+            records[1]["call_id"] = "call-1"
+        case "unknown field":
+            records[0]["note"] = "x"
+        case "unit removed":
+            del records[0]["output"]["number_specs"][0]
+        case "newer schema":
+            document["schema_version"] += 1
+        case "another format":
+            document["format"] = "x"
+        case "text as a number":
+            records[0]["output"]["data"]["modulus_m"] = "0.3"
+        case "time as a number":
+            records[0]["started_at"] = 0
+        case "range as a text":
+            records[0]["output"]["number_specs"][0]["valid_range"]["max"] = "0.5"
+    return json.dumps(document)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "record removed",
+        "records swapped",
+        "id repeated",
+        "unknown field",
+        "unit removed",
+        "newer schema",
+        "another format",
+        "text as a number",
+        "time as a number",
+        "range as a text",
+    ],
+)
+def test_damaged_log_is_refused(edit: str) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011 - the message depends on the damage
+        CallLog.from_json(_edited(edit))
+
+
+def test_edit_helper_changes_nothing_by_itself() -> None:
+    assert len(CallLog.from_json(_edited("nothing"))) == 2
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{", '{"records": NaN}', "[" * 100_000])
+def test_text_that_is_not_a_log_is_refused(text: str) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011 - the message depends on the text
+        CallLog.from_json(text)

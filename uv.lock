@@ -1011,10 +1011,14 @@ version = "0.0.0"
 source = { editable = "packages/mrf-assistant" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mrf-core", editable = "packages/mrf-core" }]
+requires-dist = [
+    { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "pydantic", specifier = ">=2.10" },
+]
 
 [[package]]
 name = "mrf-cad"
