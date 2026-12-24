@@ -38,7 +38,8 @@ import json
 import math
 import os
 import stat
-from collections.abc import Iterator
+import sys
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
@@ -898,6 +899,42 @@ def load_solidification_result(
     """
     _require_h5py()
     _check_limit(max_uncompressed_bytes)
+    return _read_file(path, lambda reader, size: reader.read(size, max_uncompressed_bytes))
+
+
+@dataclass(frozen=True)
+class ResultsLayout:
+    """Where a viewer finds the fields of a results file: the grid, the times and the names."""
+
+    shape: tuple[int, int, int]
+    """Numbers of cells along x, y and z."""
+    origin_m: tuple[float, float, float]
+    spacing_m: tuple[float, float, float]
+    output_time_s: tuple[float, ...]
+    fields: Mapping[str, FieldLayout]
+
+
+@dataclass(frozen=True)
+class FieldLayout:
+    """A dataset over the cells of the grid."""
+
+    unit: str
+    dtype: str
+    per_output: bool
+    """Whether it has a first axis with the output states."""
+
+
+def read_results_layout(path: str | os.PathLike[str]) -> ResultsLayout:
+    """Read what :mod:`mrfoundry.solid.results_xdmf` describes, without reading any field.
+
+    Raises the errors of :func:`load_solidification_result`. Damage inside a field is not found.
+    """
+    return _read_file(path, _Reader.layout)
+
+
+def _read_file[T](path: str | os.PathLike[str], read: Callable[[_Reader, int], T]) -> T:
+    """Open a results file and return ``read(reader, bytes of the file)``."""
+    _require_h5py()
     name = os.fspath(path)
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name)
@@ -912,7 +949,7 @@ def load_solidification_result(
             if stream.read(len(_HDF5_SIGNATURE)) != _HDF5_SIGNATURE:
                 raise CorruptedResultsFileError(f"{name} is not a results file: it is not HDF5")
             with h5py.File(stream, "r") as file:
-                result = _Reader(file, name).read(status.st_size, max_uncompressed_bytes)
+                result = read(_Reader(file, name), status.st_size)
             stream.raise_error()
         except (*_CONTENT_ERRORS, ResultsFileError) as error:
             if stream.error is not None:
@@ -949,6 +986,32 @@ class _Reader:
         self._datasets: dict[str, h5py.Dataset] = {}
 
     def read(self, file_bytes: int, max_uncompressed_bytes: int) -> SolidificationResult:
+        result = self._result(self._open(file_bytes, max_uncompressed_bytes))
+        _check_result(result)
+        return result
+
+    def layout(self, file_bytes: int) -> ResultsLayout:
+        self._open(file_bytes, sys.maxsize)  # no field is read, so its size does not matter
+        nz, ny, nx = self._shape("material_ids")
+        origin, spacing = (_three(self._array(name).tolist()) for name in ("origin_m", "spacing_m"))
+        _require(all(map(math.isfinite, origin)), "origin_m must be finite")
+        _require(all(0 < edge < math.inf for edge in spacing), "spacing_m must be positive")
+        times = self._array("output_time_s")
+        _check_increasing(times, "output_time_s")
+        return ResultsLayout(
+            shape=(nx, ny, nz),
+            origin_m=origin,
+            spacing_m=spacing,
+            output_time_s=tuple(times.tolist()),
+            fields={
+                name: FieldLayout(kind.unit, kind.dtype, kind.axes == _GRID_PER_OUTPUT)
+                for name, kind in _ARRAYS.items()
+                if kind.axes is not None and name in self._datasets
+            },
+        )
+
+    def _open(self, file_bytes: int, max_uncompressed_bytes: int) -> _RunDocument:
+        """Check everything that the file declares, before any field is read."""
         # The version first: a newer file may differ in everything else.
         self._check_version()
         _check_attributes(self._file, "the root group", ("format", "format_version"))
@@ -964,9 +1027,7 @@ class _Reader:
         )
         run = self._validated(_RUN, _RUN_DOCUMENT)
         self._check_shapes(run)
-        result = self._result(run)
-        _check_result(result)
-        return result
+        return run
 
     def _check_version(self) -> None:
         if not h5py.h5a.exists(self._file.id, b"format") or (
