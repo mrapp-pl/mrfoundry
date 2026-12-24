@@ -15,8 +15,9 @@ works and where these errors come from: [How the solidification solver works](..
   too long on a cube** (against the solver itself on finer grids). A sphere, with an independent reference, reaches
   +41 % at four voxels and +61 % at five. With half the sand conductivity the cube reaches +92 %. The 3 to 11 % of
   issue #2409 hold for plates only.
-- **A wall that is not a whole number of voxels is worse.** It gets up to one layer too many or too few. At 3.5 to 4.5
-  voxels per wall the time was from 29 % too short to 62 % too long on a plate, and up to 129 % too long on a cube.
+- **A wall that is not a whole number of voxels can be much worse.** It gets up to one layer too many or too few. At 3.5,
+  3.9, 4.1 and 4.5 voxels per wall the time was from 29 % too short to 62 % too long on a plate, and up to 129 % too long
+  on a cube. These are not the limits: the closer the wall is to a whole number of voxels, the larger the error can be.
 - **Curved and oblique walls with a contact resistance do not converge to the right time.** With h = 300 W/(m2 K) a
   sphere stays 13.6 % too short on the finest grid, a cylinder 8.1 % and a cube turned by 45 degrees 5.8 %. This
   confirms issue #2408.
@@ -235,8 +236,8 @@ Change of the time against a safety factor of 0.05, **at 8 voxels per wall**:
 | | 3000 | -0.009 % | -0.021 % | -0.044 % | -11.2 % |
 | | perfect | -0.010 % | -0.023 % | -0.049 % | -12.3 % |
 
-The same for coarser grids, over the three contacts. The step limit grows with the square of the voxel size, and so does
-the effect of the step:
+The same for coarser grids, over the three contacts. The step limit grows with the square of the voxel size, and
+the effect of the step grows at least as fast:
 
 | Solid | Voxels per wall | Factor 0.25 | Factor 0.5 (default) | Factor 0.999 | Half the voxel instead |
 |---|---:|---:|---:|---:|---:|
