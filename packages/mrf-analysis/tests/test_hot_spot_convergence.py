@@ -24,6 +24,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
     compare_hot_spots,
     hot_spot_convergence,
     position_reach_m,
+    position_regions_m,
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
@@ -509,6 +510,106 @@ def test_the_exact_field_agrees_where_the_bare_grids_do_not(
     assert comparison.agrees
     assert len(comparison.matches) == 1
     _assert_consistent(comparison)
+
+
+@pytest.mark.parametrize("shift_m", [0.0, 0.1, -0.73])
+@pytest.mark.parametrize("h_mm", [1, 2, 3, 4, 5, 6, 7])
+def test_an_offset_equal_to_its_limit_is_within_it(h_mm: int, shift_m: float) -> None:
+    # Issue #2194: a coarse block of 2 voxels, whose position is its lowest voxel, and a fine block
+    # whose nearest voxel lies (3, 3, 3) h/4 from it: exactly half the sum of the diagonals of h
+    # and h/2.
+    h = h_mm * 1e-3
+    coarse_mask = np.zeros((4, 4, 4), dtype=bool)
+    coarse_mask[1:3, 1:3, 1:3] = True
+    fine_mask = np.zeros((8, 8, 8), dtype=bool)
+    fine_mask[4:7, 4:7, 4:7] = True
+    origin = (shift_m, shift_m, shift_m)
+    coarse, fine = (
+        find_hot_spots(distance_field_m(VoxelGrid(mask=m, origin_m=origin, spacing_m=(d, d, d))))
+        for m, d in ((coarse_mask, h), (fine_mask, h / 2.0))
+    )
+    comparison = compare_hot_spots(coarse, fine)
+    (match,) = comparison.matches
+    assert match.offset_m == pytest.approx(0.75 * math.sqrt(3.0) * h)
+    assert match.offset_m == pytest.approx(match.offset_limit_m)
+    assert match.position_converged
+    assert match.warning is None
+
+
+@pytest.mark.parametrize("shift_m", [0.0, 0.1, -0.73])
+@pytest.mark.parametrize("h_mm", [1, 3, 5, 6, 7, 11])
+def test_a_distance_equal_to_the_match_tolerance_is_within_it(h_mm: int, shift_m: float) -> None:
+    # Hot spots of one voxel: their match tolerance is half the sum of the diagonals of h and h/2,
+    # and the first two centers lie (3, 3, 3) h/4 apart.
+    h = h_mm * 1e-3
+    coarse_mask = np.zeros((14, 14, 14), dtype=bool)
+    fine_mask = np.zeros((14, 14, 14), dtype=bool)
+    for i in (2, 5):
+        coarse_mask[i, i, i] = True
+    for i in (6, 10):
+        fine_mask[i, i, i] = True
+    origin = (shift_m, shift_m, shift_m)
+    coarse, fine = (
+        find_hot_spots(distance_field_m(VoxelGrid(mask=m, origin_m=origin, spacing_m=(d, d, d))))
+        for m, d in ((coarse_mask, h), (fine_mask, h / 2.0))
+    )
+    comparison = compare_hot_spots(coarse, fine)
+    assert len(comparison.matches) == 2
+    assert comparison.matches[0].shift_m == pytest.approx(comparison.matches[0].tolerance_m)
+
+
+def _solid_with_equal_distances(size: int) -> np.ndarray:
+    """A few turned boxes and ellipsoids whose voxels tie at many distances."""
+    rng = np.random.default_rng(size)
+    points = np.stack(np.meshgrid(*[np.arange(n) for n in (44, 36, 32)], indexing="ij"), axis=-1)
+    mask = np.zeros(points.shape[:3], dtype=bool)
+    for _ in range(4):
+        center = rng.uniform(0.25, 0.75, 3) * (44, 36, 32)
+        radius = rng.uniform(3.0, 9.0, 3)
+        local = (points - center) @ Rotation.random(random_state=rng).as_matrix()
+        mask |= (np.abs(local) <= radius).all(axis=-1)
+        mask |= ((local / radius[::-1]) ** 2).sum(axis=-1) <= 1.0
+    mask[[0, -1]] = mask[:, [0, -1]] = mask[:, :, [0, -1]] = False
+    return mask
+
+
+@pytest.mark.parametrize("seed", [2, 11, 46, 52, 89, 307])
+def test_core_and_position_region_do_not_depend_on_the_voxel_size(seed: int) -> None:
+    # Distances of a bare grid are square roots of whole numbers of voxels, so they often equal
+    # the lower limit of the core (seed 11) or a saddle (the seeds from 46 on); rounding must not
+    # decide. The reported saddle is a value of the field, without any allowance.
+    mask = _solid_with_equal_distances(seed)
+    counts = set()
+    for h_mm in (1, 2, 3, 5, 6, 7):
+        h = h_mm * 1e-3
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(h, h, h))
+        analysis = find_hot_spots(distance_field_m(grid))
+        cores = tuple(spot.core_voxel_count for spot in analysis.hot_spots)
+        for spot in analysis.hot_spots:
+            assert spot.unresolved_saddle_m in (None, *analysis.field.values_m[mask].tolist())
+        assert tuple(len(region) for region in position_regions_m(analysis)) == cores
+        counts.add(cores)
+    assert len(counts) == 1
+
+
+@pytest.mark.parametrize("threshold_m", [5e-324, 4e-10])
+@pytest.mark.parametrize("steps", [1, 2])
+def test_a_threshold_below_the_rounding_of_the_field_works(threshold_m: float, steps: int) -> None:
+    # Two peaks that lie one or two single-precision steps above the saddle between them.
+    saddle = np.float32(0.0045)
+    peak = saddle
+    for _ in range(steps):
+        peak = np.nextafter(peak, np.float32(1.0))
+    mask = np.zeros((7, 3, 3), dtype=bool)
+    mask[1:-1, 1, 1] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.005, 0.005, 0.005))
+    values = np.zeros(mask.shape)
+    values[1:-1, 1, 1] = np.array([0.004, peak, saddle, peak, 0.004], dtype=np.float32)
+    field = dataclasses.replace(distance_field_m(grid), values_m=values)
+    analysis = find_hot_spots(field, min_prominence_m=threshold_m)
+    assert len(analysis.hot_spots) == 1  # the two peaks cannot be told apart
+    [region] = position_regions_m(analysis)
+    assert analysis.hot_spots[0].position_m in [tuple(center) for center in region.tolist()]
 
 
 def test_the_two_grids_must_be_a_coarse_and_a_fine_grid() -> None:
