@@ -76,6 +76,13 @@ from mrfoundry.workflow.project_merge import (
     check_same_model,
     merge_stored_analyses,
 )
+from mrfoundry.workflow.voxel_size_advice import (
+    MODULUS_VOXELS_FOR_FIVE_PERCENT,
+    MODULUS_VOXELS_FOR_TEN_PERCENT,
+    MODULUS_VOXELS_QUANTITY,
+    VoxelSizeAdvice,
+    advise_voxel_size,
+)
 
 __all__ = [
     "ANALYSIS_STEP_NAME",
@@ -90,6 +97,9 @@ __all__ = [
     "INGATE_LEVEL_QUANTITY",
     "LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY",
     "MODEL_IDENTITY_FIELDS",
+    "MODULUS_VOXELS_FOR_FIVE_PERCENT",
+    "MODULUS_VOXELS_FOR_TEN_PERCENT",
+    "MODULUS_VOXELS_QUANTITY",
     "OPEN_INGATE_AREA_QUANTITY",
     "POURED_MASS_QUANTITY",
     "RISER_VOLUME_QUANTITY",
@@ -130,6 +140,8 @@ __all__ = [
     "StageReporter",
     "TemporaryFolderError",
     "VelocityLimitInput",
+    "VoxelSizeAdvice",
+    "advise_voxel_size",
     "analyze_casting_model",
     "analyze_hot_spots",
     "calculate_gating",
