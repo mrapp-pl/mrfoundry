@@ -1227,11 +1227,10 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     [warning] = layer_warnings([SAND, METAL, CHILL], 1.0, mold(), chill, contact)
     assert warning.value == pytest.approx(1.0)
     assert "fictitious_sand" in warning.message
-    # A thin layer in the chill itself: there the times are too short.
+    # A thin layer in the chill itself: there the times can be too short as well as too long.
     [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
     assert warning.value == pytest.approx(3.0)
-    assert "too short by up to 34 %, and by at most 2 % with 8 voxels" in warning.message
-    assert "too long" not in warning.message
+    assert "wrong by up to 60 %, too short or too long" in warning.message
     # Metal without a mold has no such layer.
     assert layer_warnings([METAL, METAL], 1.0) == []
 
