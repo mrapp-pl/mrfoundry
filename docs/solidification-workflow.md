@@ -28,7 +28,7 @@ run = run_solidification(
 
 No physical value has a default. What is missing is named in one `MissingInputsError`. The profile parameters are `pouring_temperature_target_k` and `initial_mold_temperature_k`; a value of the caller wins. An alloy that differs from that of the project is an error.
 
-Whether an alloy and a mold material touch is known only when the domain is built. If only contact coefficients are missing, the error names exactly the pairs that touch. If something else is missing as well, it lists every pair without a coefficient and adds "if they touch".
+Whether an alloy and a mold material touch is known only when the domain is built. If only contact coefficients are missing, the error names exactly the pairs that touch. If something else is missing as well, but the alloy is known, it lists every pair without a coefficient and adds "if they touch".
 
 The roles are casting, riser, gating, chill, sleeve and core. All metal is of the alloy of the casting. A core is a body of sand with a material of its own.
 
@@ -37,16 +37,16 @@ The roles are casting, riser, gating, chill, sleeve and core. All metal is of th
 | Figure | How it is found |
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
-| Memory | from the number of cells and output times, measured for the NumPy step of the solver |
+| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for the NumPy step of the solver |
 | Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs |
 
 A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory is checked first, before any of it is taken; the steps and the duration are then not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
-`check_cancelled` is called before each of the five stages and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
+`check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
 
 ## Warnings
 
-A result outside a range of validity is never silent (rule 11). This table lists the warnings ADR 0014 asks for. The tests named without a file are in `packages/mrf-workflow/tests/test_solidification_workflow.py` and check that the warning reaches the result of the workflow.
+A result outside a range of validity is never silent (rule 11). This table lists the warnings of ADR 0014 that apply to the results of this function. The tests named without a file are in `packages/mrf-workflow/tests/test_solidification_workflow.py` and check that the warning reaches the result of the workflow.
 
 | Warning | Raised in | Quantity | Test |
 | --- | --- | --- | --- |
@@ -56,12 +56,10 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
-| Open metal surface without a cover | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | cannot occur here: the domain puts sand around all metal. In the solver: `test_an_open_metal_surface_needs_a_condition` in `packages/mrf-solid/tests/test_solidification_solver.py` |
+| Open metal surface without a cover | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | cannot occur here: the domain puts sand around all metal. In the solver: `test_metal_next_to_a_cell_outside_the_domain_is_open` in `packages/mrf-solid/tests/test_solidification_solver.py` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
-| Niyama criterion on cast iron | nobody yet: the run gives no Niyama value | – | – |
-| Dimensionless Niyama criterion outside the range of its curve | nobody yet: the run gives no such value | – | – |
 
-The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, and values without a source or of low confidence.
+The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials from a draft profile.
 
 ## Limits of the model
 

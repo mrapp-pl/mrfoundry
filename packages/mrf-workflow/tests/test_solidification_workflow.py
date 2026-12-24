@@ -12,15 +12,23 @@ import math
 import shutil
 import tracemalloc
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
 
-from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
-from mrfoundry.core.profile import ProfileResolver, load_profile
+from mrfoundry.core.constants import Confidence
+from mrfoundry.core.materials import (
+    Layer,
+    Material,
+    MaterialRegistry,
+    ResolvedEntry,
+    ResolvedMaterial,
+)
+from mrfoundry.core.profile import ProfileResolver, ProjectOverride, load_profile
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -32,7 +40,18 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.project import load_project, save_project
-from mrfoundry.solid import InstantFill, NumpyUpdateStep, RunSettings, simulate_solidification
+from mrfoundry.solid import (
+    ConductionProblem,
+    InstantFill,
+    NumpyUpdateStep,
+    OuterConditions,
+    PrescribedTemperature,
+    RunSettings,
+    Side,
+    ThermalState,
+    Thermocouple,
+    simulate_solidification,
+)
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
     STAGE_MATERIAL_DOMAIN,
@@ -52,9 +71,11 @@ from mrfoundry.workflow import (
     prepare_solidification,
     run_solidification,
 )
+from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.solidification import (
     MOLD_TEMPERATURE_PARAMETER,
     POUR_TEMPERATURE_PARAMETER,
+    PROFILE_MATERIALS_QUANTITY,
     _step_count,
 )
 
@@ -174,6 +195,25 @@ def contact(h: float, mold_id: str = SAND, alloy_id: str = ALLOY) -> ResolvedMat
 
 def by_id(*materials: ResolvedMaterial) -> dict[str, ResolvedMaterial]:
     return {m.id: m for m in materials}
+
+
+def tabulated(without: str | None = None) -> ResolvedMaterial:
+    """The alloy with its heat as h(T): the latent heat is released from 850 down to 750 K."""
+    entries = [
+        entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
+        entry("thermal_conductivity_w_per_m_k", flat(10.0)),
+        entry("enthalpy_j_per_kg", {200.0: 0.0, 750.0: 55e3, 850.0: 115e3, 2500.0: 280e3}),
+        entry("liquidus_temperature_k", 850.0),
+        entry("solidus_temperature_k", 750.0),
+    ]
+    return material(
+        ALLOY,
+        [e for e in entries if e["property"] != without],
+        kind="alloy",
+        family="cast_steel",
+        thermal_model="enthalpy",
+        reference_temperature_k=200.0,
+    )
 
 
 MATERIALS = by_id(alloy(), mold(), contact(1000.0))
@@ -307,7 +347,7 @@ def test_the_run_is_that_of_the_solver_called_directly() -> None:
 
 
 def test_the_regions_tell_a_riser_that_freezes_after_the_casting() -> None:
-    # A riser twice as high as the casting cube, on a plate of half a cube.
+    # A riser three times as high as the casting under it, of the same section.
     casting = box((0.0, 0.0, 0.0), (0.04, 0.04, 0.02))
     riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, 0.0, 0.02), (0.04, 0.04, 0.08)))
     run = run_solidification(
@@ -329,6 +369,92 @@ def test_metal_that_is_not_solid_at_the_end_has_no_last_time() -> None:
     assert region.last_solidification_time_s is None
     assert 0.0 < region.unfinished_volume_m3 <= region.volume_m3
     assert "metal_not_solid_volume_m3" in quantities(run)
+
+
+def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
+    # Automatic spacing from a given wall, gating, conditions on a side and a thermocouple.
+    gate = on_cube("gate", BodyRole.GATING, ALLOY)
+    outer = OuterConditions(sides={Side.X_MIN: PrescribedTemperature(500.0)})
+    points = (Thermocouple("middle", (0.02, 0.02, 0.02)),)
+    settings = RunSettings(end_time_s=2.0)
+    given = inputs(
+        bodies=(gate,),
+        outer=outer,
+        thermocouples=points,
+        settings=settings,
+        spacing_m=None,
+        thinnest_wall_m=0.032,
+        materials=MATERIALS,
+    )
+    run = run_solidification(CUBE.mesh, given)
+
+    grid = generate_voxel_grid(CUBE.mesh, None, thinnest_wall_m=0.032)
+    assert grid.grid.spacing_m != generate_voxel_grid(CUBE.mesh, None).grid.spacing_m
+    domain = generate_material_domain(
+        [
+            DomainBody("casting", MaterialCategory.CASTING, ALLOY, CUBE.mesh),
+            DomainBody("gate", MaterialCategory.GATING, ALLOY, gate.surface_mesh),
+        ],
+        grid.grid,
+        sand_thickness_m=0.02,
+        sand_material=SAND,
+    )
+    direct = simulate_solidification(
+        domain,
+        MATERIALS,
+        initial=InstantFill(1000.0, 300.0),
+        settings=settings,
+        outer=outer,
+        thermocouples=points,
+    )
+    np.testing.assert_array_equal(
+        run.result.outputs[-1].temperature_k, direct.outputs[-1].temperature_k
+    )
+    np.testing.assert_array_equal(
+        run.result.thermocouples[0].temperature_k, direct.thermocouples[0].temperature_k
+    )
+    assert [r.category for r in run.regions] == [MaterialCategory.CASTING, MaterialCategory.GATING]
+    provenance = json.loads(json.dumps(run.provenance))
+    assert provenance["grid"] == json.loads(json.dumps(grid.to_provenance()))
+    record = provenance["inputs"]
+    assert record["spacing_m"] is None
+    assert record["thinnest_wall_m"] == 0.032
+    assert record["thermocouples"] == [{"name": "middle", "position_m": [0.02, 0.02, 0.02]}]
+    assert record["bodies"][1]["role"] == "gating"
+    assert record["bodies"][1]["material"] == ALLOY
+
+
+def test_an_alloy_with_an_enthalpy_table_runs() -> None:
+    materials = {**MATERIALS, ALLOY: tabulated()}
+    settings = RunSettings(end_time_s=200.0, stop_when_solid=True)
+    run = run_solidification(CUBE.mesh, inputs(materials=materials, settings=settings))
+    assert run.regions[0].last_solidification_time_s is not None
+    assert "solid_fraction" in quantities(run)
+
+
+class CountedStep(NumpyUpdateStep):
+    """A step of its own name that counts how often it is made and taken."""
+
+    name = "counted"
+    made = 0
+    taken = 0
+
+    def __init__(self, problem: ConductionProblem) -> None:
+        super().__init__(problem)
+        type(self).made += 1
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        type(self).taken += 1
+        return super().advance(old, new, time_step_s)
+
+
+def test_the_step_of_the_caller_is_used_for_the_trial_and_the_run() -> None:
+    CountedStep.made = CountedStep.taken = 0
+    prepared = prepare_solidification(CUBE.mesh, inputs(), update_step=CountedStep)
+    assert (CountedStep.made, CountedStep.taken) == (1, 3)
+    run = prepared.run()
+    assert (CountedStep.made, CountedStep.taken) == (2, 3 + 12)
+    assert "counted" in json.dumps(run.provenance["simulation"])
 
 
 # --- missing inputs -----------------------------------------------------------------------
@@ -417,6 +543,95 @@ def test_the_solver_refuses_the_same_missing_property(which: str, prop: str) -> 
         )
 
 
+@pytest.mark.parametrize(
+    "prop",
+    [
+        "density_solid_kg_per_m3",
+        "thermal_conductivity_w_per_m_k",
+        "enthalpy_j_per_kg",
+        "liquidus_temperature_k",
+        "solidus_temperature_k",
+    ],
+)
+def test_an_alloy_with_an_enthalpy_table_needs_its_own_properties(prop: str) -> None:
+    materials = {**MATERIALS, ALLOY: tabulated(without=prop)}
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(CUBE.mesh, inputs(materials=materials))
+    assert caught.value.missing == (f"{ALLOY}: {prop}",)
+
+
+def test_an_alloy_needs_a_thermal_model() -> None:
+    # The materials format refuses heat data without a thermal model, so they are missing too.
+    bare = material(
+        ALLOY,
+        [entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0)],
+        kind="alloy",
+        family="cast_steel",
+    )
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(CUBE.mesh, inputs(materials={**MATERIALS, ALLOY: bare}))
+    assert f"{ALLOY}: thermal_model" in caught.value.missing
+
+
+def test_a_solid_fraction_replaces_the_melting_temperature() -> None:
+    curve = {200.0: 1.0, 750.0: 1.0, 850.0: 0.0, 2500.0: 0.0}
+    by_mass = alloy(
+        ALLOY, entry("solid_fraction", curve, basis="mass"), without="melting_temperature_k"
+    )
+    run_solidification(CUBE.mesh, inputs(materials={**MATERIALS, ALLOY: by_mass}))
+    by_volume = alloy(
+        ALLOY, entry("solid_fraction", curve, basis="volume"), without="melting_temperature_k"
+    )
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(CUBE.mesh, inputs(materials={**MATERIALS, ALLOY: by_volume}))
+    assert caught.value.missing == (f"{ALLOY}: density_liquid_kg_per_m3",)
+
+
+@pytest.mark.parametrize("role", [BodyRole.CHILL, BodyRole.SLEEVE, BodyRole.CORE])
+def test_every_body_that_is_not_metal_needs_a_material(role: BodyRole) -> None:
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(CUBE.mesh, inputs(bodies=(on_cube("body", role),)))
+    assert caught.value.missing == (f"material of the {role.value} 'body'",)
+
+
+def test_a_material_of_the_wrong_kind_is_refused() -> None:
+    with pytest.raises(ValueError, match="is of the kind 'alloy'") as caught:
+        run_solidification(CUBE.mesh, inputs(bodies=(on_cube("chill", BodyRole.CHILL, ALLOY),)))
+    assert not isinstance(caught.value, MissingInputsError)
+
+
+def test_bodies_that_cannot_be_used_are_refused_before_the_grid() -> None:
+    stages: list[str] = []
+    riser = on_cube("riser", BodyRole.RISER)
+    for bodies, message in (
+        ((on_cube("casting", BodyRole.RISER),), "'casting' is taken"),
+        ((riser, riser), "'riser' is taken"),
+        ((on_cube("riser", BodyRole.RISER, "another_alloy"),), "all metal of a run is one alloy"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            run_solidification(CUBE.mesh, inputs(bodies=bodies), report_stage=stages.append)
+    assert stages == []
+
+
+def test_a_mold_material_that_only_the_riser_touches_needs_its_coefficient() -> None:
+    riser = on_cube("riser", BodyRole.RISER)
+    low, high = riser.surface_mesh.bounds_m
+    sleeve = MoldAssemblyBody(
+        "sleeve",
+        BodyRole.SLEEVE,
+        box((high[0], low[1], low[2]), (high[0] + 0.01, high[1], high[2])),
+        "fictitious_sleeve",
+    )
+    # A contact of another alloy does not help.
+    other = contact(100.0, "fictitious_sleeve", "another_alloy")
+    materials = by_id(*MATERIALS.values(), mold("fictitious_sleeve"), other)
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(CUBE.mesh, inputs(materials=materials, bodies=(riser, sleeve)))
+    assert caught.value.missing == (
+        f"interface of {ALLOY} and fictitious_sleeve: heat_transfer_coefficient_w_per_m2_k",
+    )
+
+
 def test_only_pairs_that_touch_need_a_contact_coefficient() -> None:
     materials = by_id(*MATERIALS.values(), mold("fictitious_chill"))
     top = float(CUBE.mesh.bounds_m[1][2])
@@ -445,6 +660,18 @@ def test_a_temperature_without_a_source_gives_a_warning() -> None:
     )
     missing = [w.quantity for w in run.warnings if w.code == "missing_source"]
     assert missing == ["pour_temperature_k"]
+    run = run_solidification(
+        CUBE.mesh, inputs(mold_temperature_k=SourcedValue(cast(float, np.float32(300.0)), ()))
+    )
+    missing = [w.quantity for w in run.warnings if w.code == "missing_source"]
+    assert missing == ["mold_temperature_k"]
+    json.dumps(run.provenance)
+
+
+@pytest.mark.parametrize("keys", [("TODO(source)",), ("",), "FakePour2000"])
+def test_source_keys_are_checked(keys: Any) -> None:
+    with pytest.raises((ValueError, TypeError), match="pour_temperature_k"):
+        run_solidification(CUBE.mesh, inputs(pour_temperature_k=SourcedValue(1000.0, keys)))
 
 
 # --- project and profile ------------------------------------------------------------------
@@ -463,10 +690,19 @@ def test_a_project_needs_a_registry(tmp_path: Path) -> None:
         run_solidification(project_of(CUBE, tmp_path), inputs())
 
 
+def test_a_project_without_a_model_is_refused(tmp_path: Path) -> None:
+    loaded = load_project(project_of(CUBE, tmp_path))
+    empty = replace(loaded, project=loaded.project.model_copy(update={"casting_model": None}))
+    with pytest.raises(ValueError, match="has no casting model"):
+        run_solidification(empty, inputs(), registry=STL_ONLY)
+
+
 STEEL = "fictitious_steel_a"
 
 
-def _profile(folder: Path, *, with_mold_temperature: bool) -> ProfileResolver:
+def _profile(
+    folder: Path, *, with_mold_temperature: bool, general: bool = False
+) -> ProfileResolver:
     directory = folder / "profile"
     shutil.copytree(REPO / "tests/fixtures/profiles/fictitious_foundry_a", directory)
     # A changed copy is a draft: a released profile must match its content hash.
@@ -482,6 +718,8 @@ def _profile(folder: Path, *, with_mold_temperature: bool) -> ProfileResolver:
             .replace("1888.0", "311.0")
             .replace("min = 1800.0, max = 1900.0", "min = 300.0, max = 320.0")
         )
+        if general:
+            text = "\n".join(line for line in text.splitlines() if "applies_to" not in line)
         (directory / "process/mold_temperature.toml").write_text(text, "utf-8")
     return ProfileResolver(
         load_profile(directory, public_materials_dir=REPO / "data" / "materials")
@@ -505,10 +743,65 @@ def test_the_temperatures_come_from_the_profile_unless_the_caller_gives_them(
     assert run.provenance["simulation"]["initial"]["pour_temperature_k"] == 1888.0
     assert run.provenance["profile"]["id"] == "fictitious_foundry_a"
 
+    assert "draft" in " ".join(w.message for w in run.warnings if w.code == "low_confidence")
+
     own = SourcedValue(1800.0, ("FakePour2000",))
     run = run_solidification(CUBE.mesh, inputs(**given, pour_temperature_k=own), resolver=resolver)
     pour = run.provenance["inputs"]["pour_temperature"]
     assert (pour["value_k"], pour["origin"]) == (1800.0, "caller")
+
+
+def test_a_general_temperature_of_the_profile_serves_an_alloy_it_does_not_know(
+    tmp_path: Path,
+) -> None:
+    resolver = _profile(tmp_path, with_mold_temperature=True, general=True)
+    run = run_solidification(CUBE.mesh, inputs(mold_temperature_k=None), resolver=resolver)
+    assert run.provenance["inputs"]["mold_temperature"]["value_k"] == 311.0
+    # The pouring temperature of the profile is for its own alloy only.
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(CUBE.mesh, inputs(pour_temperature_k=None), resolver=resolver)
+    assert [line.split(":")[0] for line in caught.value.missing] == ["pour_temperature_k"]
+    # Without an alloy the mold temperature is there all the same.
+    with pytest.raises(MissingInputsError) as caught:
+        run_solidification(
+            CUBE.mesh, inputs(alloy_id=None, mold_temperature_k=None), resolver=resolver
+        )
+    assert [line.split(":")[0] for line in caught.value.missing] == ["alloy_id"]
+
+
+def test_a_value_the_engineer_sets_for_the_project_is_used() -> None:
+    override = ProjectOverride(
+        parameter_id=POUR_TEMPERATURE_PARAMETER,
+        value=1000.0,
+        unit="K",
+        reason="Fictitious.",
+        author="Fixture Author",
+        date="2026-12-24",
+        confidence=Confidence.MEDIUM,
+    )
+    resolver = ProfileResolver(None, overrides=[override])
+    run = run_solidification(CUBE.mesh, inputs(pour_temperature_k=None), resolver=resolver)
+    pour = run.provenance["inputs"]["pour_temperature"]
+    assert pour["value_k"] == 1000.0
+    assert pour["origin"] not in ("caller", "profile")
+    assert "missing_source" in {w.code for w in run.warnings}
+
+
+def test_materials_of_a_draft_profile_give_a_warning(tmp_path: Path) -> None:
+    profile = _profile(tmp_path, with_mold_temperature=False).profile
+    assert profile is not None
+    resolver = ProfileResolver(replace(profile, materials=cast(MaterialRegistry, MATERIALS)))
+    run = run_solidification(CUBE.mesh, inputs(materials=None), resolver=resolver)
+    assert run.provenance["inputs"]["materials_from"] == "profile"
+    assert PROFILE_MATERIALS_QUANTITY in quantities(run)
+
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(materials=None),
+        resolver=ProfileResolver(None, public_materials=cast(MaterialRegistry, MATERIALS)),
+    )
+    assert run.provenance["inputs"]["materials_from"] == "public"
+    assert PROFILE_MATERIALS_QUANTITY not in quantities(run)
 
 
 def test_what_the_profile_does_not_hold_is_missing(tmp_path: Path) -> None:
@@ -627,6 +920,46 @@ def test_the_estimate_gives_the_steps_the_run_takes() -> None:
     assert estimate.limiting_material == run.result.time_step.limiting_material
 
 
+def test_the_duration_is_the_median_step_times_the_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Clock:
+        now_s = 0.0
+
+        def perf_counter(self) -> float:
+            return self.now_s
+
+    clock = Clock()
+
+    class Slow(NumpyUpdateStep):
+        taken = 0
+
+        def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+            self.taken += 1
+            clock.now_s += 100.0 if self.taken == 1 else 2.0
+            return super().advance(old, new, time_step_s)
+
+    monkeypatch.setattr(module, "time", clock)
+    estimate = prepare_solidification(CUBE.mesh, inputs(), update_step=Slow).estimate
+    # The first step takes 100 s and the others 2 s; there are 12 steps.
+    assert estimate.duration_s == 24.0
+
+
+def test_the_curves_count_in_the_memory() -> None:
+    points = tuple(Thermocouple(f"point {i}", (0.02, 0.02, 0.02)) for i in range(400))
+    given = inputs(settings=RunSettings(end_time_s=200.0), thermocouples=points)
+    prepared = prepare_solidification(CUBE.mesh, given)
+    tracemalloc.start()
+    try:
+        prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert prepared.estimate.memory_bytes == pytest.approx(peak, rel=0.1)
+    # The fields alone are far below the limit, the curves are above it.
+    with pytest.raises(RunRefusedError, match="bytes of memory") as caught:
+        prepare_solidification(CUBE.mesh, given, limits=RunLimits(max_memory_bytes=10**7))
+    assert caught.value.estimate.time_steps == 2400
+
+
 def test_a_run_shorter_than_the_trial_is_estimated() -> None:
     prepared = prepare_solidification(CUBE.mesh, inputs(settings=RunSettings(end_time_s=0.01)))
     assert prepared.estimate.time_steps == 1
@@ -634,8 +967,8 @@ def test_a_run_shorter_than_the_trial_is_estimated() -> None:
     assert prepared.run().result.time_step.step_count == 1
 
 
-@pytest.mark.parametrize("end_s", [0.1, 0.3, 0.7, 1.0, 2.1, 12.3, 100.0])
-@pytest.mark.parametrize("step_s", [0.1, 0.07, 1.0 / 3.0, 0.3])
+@pytest.mark.parametrize("end_s", [0.1, 0.3, 0.7, 1.0, 2.1, 12.3, 30.6, 31.8, 100.0])
+@pytest.mark.parametrize("step_s", [0.1, 0.07, 0.15, 0.18, 1.0 / 3.0, 0.3])
 def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> None:
     index = 0
     while index * step_s < end_s:
@@ -643,14 +976,16 @@ def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> No
     assert _step_count(end_s, step_s) == index
 
 
-@pytest.mark.parametrize("outputs", [(), (0.0, 0.1)])
+@pytest.mark.parametrize("model", ["cp_latent", "enthalpy"])
+@pytest.mark.parametrize("outputs", [(), (0.0, 0.05, 0.1)])
 @pytest.mark.parametrize("sand_m", [0.01, 0.15])
 def test_the_memory_of_the_estimate_is_that_of_the_run(
-    outputs: tuple[float, ...], sand_m: float
+    outputs: tuple[float, ...], sand_m: float, model: str
 ) -> None:
     prepared = prepare_solidification(
         t0.cube(0.6).mesh,
         inputs(
+            materials=MATERIALS if model == "cp_latent" else {**MATERIALS, ALLOY: tabulated()},
             sand_thickness_m=sand_m,
             settings=RunSettings(end_time_s=0.25, output_times_s=outputs),
         ),
@@ -668,6 +1003,8 @@ def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
     with pytest.raises(RunRefusedError, match="12 time steps") as caught:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=11))
     assert caught.value.estimate.time_steps == 12
+    with pytest.raises(ValueError, match="too short"):
+        _step_count(1.0, 1e-320)
     assert run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=12))
 
     with pytest.raises(RunRefusedError, match="on this machine"):
@@ -692,7 +1029,10 @@ def test_several_exceeded_limits_are_named_together() -> None:
     assert len(caught.value.exceeded) == 2
 
 
-def test_the_cell_limit_holds_for_the_domain() -> None:
+def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
+    with pytest.raises(CellLimitError) as caught:
+        run_solidification(PLATE.mesh, inputs(), limits=RunLimits(max_cells=150))
+    assert "domain" not in str(caught.value)
     with pytest.raises(CellLimitError, match="domain"):
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
 
@@ -776,7 +1116,15 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert [body["role"] for body in given["bodies"]] == ["casting", "riser"]
     assert len({body["surface_sha256"] for body in given["bodies"]}) == 2
     assert provenance["estimate"]["time_steps"] == run.result.time_step.step_count
-    assert provenance["limits"]["max_time_steps"] == 1000
+    assert provenance["limits"] == {
+        "max_time_steps": 1000,
+        "max_memory_bytes": None,
+        "max_duration_s": None,
+        "max_cells": 100_000_000,
+    }
+    assert given["spacing_m"] == SPACING_M
+    assert given["materials_from"] == "caller"
+    assert provenance["model"]["import"]["parameters"]["reader"] == provenance["model"]["reader"]
     assert {m["id"] for m in provenance["simulation"]["materials"]} == set(MATERIALS)
     assert provenance["tool_versions"]["mrf-solid"]
     assert len(provenance["warnings"]) == len(run.warnings)

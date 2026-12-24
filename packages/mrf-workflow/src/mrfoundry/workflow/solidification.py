@@ -25,11 +25,11 @@ would not be clear which one the result is for.
 
 :class:`MissingInputsError` names everything that is missing at once. Whether an alloy and a mold
 material need a heat transfer coefficient is known only when the domain is built: only pairs that
-touch need one. When something else is missing already, the message also lists the pairs without
-a coefficient and says that they need one if they touch.
+touch need one. When something else is missing already, but the alloy is known, the message also
+lists the pairs without a coefficient and says that they need one if they touch.
 
 A temperature without a source gives a ``missing_source`` warning, and so does a material property
-(rule 11).
+(rule 11). Materials from a draft profile give a warning, as its parameters do.
 
 Estimate
 --------
@@ -88,6 +88,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.mesh.generate import MAX_CELLS
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
+from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 from mrfoundry.solid import (
     ConductionProblem,
     InstantFill,
@@ -121,12 +122,16 @@ __all__ = [
     "MOLD_TEMPERATURE_PARAMETER",
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
+    "PROFILE_MATERIALS_QUANTITY",
     "RUN_BYTES_PER_CELL",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
     "TRIAL_STEPS",
+    "WORKFLOW_NAME",
+    "WORKFLOW_VERSION",
     "BodyRole",
+    "CancelCheck",
     "MissingInputsError",
     "MoldAssemblyBody",
     "PreparedSolidification",
@@ -162,20 +167,21 @@ MOLD_TEMPERATURE_PARAMETER: Final = "initial_mold_temperature_k"
 CASTING_BODY_NAME: Final = "casting"
 """Name of the body of the project or mesh in the domain."""
 
-RUN_BYTES_PER_CELL: Final = 122
+RUN_BYTES_PER_CELL: Final = 121
 """Peak memory of a run per cell of the domain, without outputs. A numerical parameter.
 
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
-them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 16 per cell
-and stored state describe all of them within 1 %. Another implementation of the time step can
+them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 8 per cell
+and stored field describe all of them within 1 %. Another implementation of the time step can
 take less or more."""
 
 METAL_BYTES_PER_CELL: Final = 28
 """Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL`; measured with it."""
 
-OUTPUT_BYTES_PER_CELL: Final = 2 * np.dtype(np.float64).itemsize
-"""Memory of one stored state per cell: temperature and solid fraction."""
+OUTPUT_BYTES_PER_CELL: Final = np.dtype(np.float64).itemsize
+"""Memory of one stored field per cell. A state stores the temperature and, unless the alloy is
+described by an enthalpy table, the solid fraction."""
 
 _CURVE_BYTES_PER_STEP: Final = 40
 """Memory of one value of a thermocouple curve: a Python float in a list (24 + 8 bytes) and its
@@ -185,7 +191,21 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
-_TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-solid", "numpy", "scipy")
+PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
+"""Quantity of the warning that the materials come from a draft profile."""
+
+_TRACKED_DISTRIBUTIONS = (
+    "mrf-core",
+    "mrf-geometry",
+    "mrf-mesh",
+    "mrf-project",
+    "mrf-solid",
+    "mrf-workflow",
+    "edt",
+    "numpy",
+    "scipy",
+    "trimesh",
+)
 
 type CancelCheck = Callable[[], None]
 
@@ -539,6 +559,7 @@ def prepare_solidification(
     if not isinstance(model, SurfaceMesh):
         project = model if isinstance(model, LoadedProject) else load_project(Path(model))
     alloy_id = _alloy_id(inputs, project)
+    _check_bodies(inputs.bodies, alloy_id)
     given = _Given.collect(inputs, alloy_id, resolver)
 
     imported: ImportResult | None = None
@@ -584,7 +605,7 @@ def prepare_solidification(
 
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
-        *(_rule_warning(w) for w in (*given.pour.warnings, *given.mold.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -644,6 +665,22 @@ def _alloy_id(inputs: SolidificationInputs, project: LoadedProject | None) -> st
     return stored if inputs.alloy_id is None else inputs.alloy_id
 
 
+def _check_bodies(bodies: Sequence[MoldAssemblyBody], alloy_id: str | None) -> None:
+    names = {CASTING_BODY_NAME}
+    for body in bodies:
+        if body.name in names:
+            raise ValueError(
+                f"the body name {body.name!r} is taken: every body needs its own name, and "
+                f"{CASTING_BODY_NAME!r} is the name of the casting itself"
+            )
+        names.add(body.name)
+        if body.role.category.is_metal and alloy_id and body.material not in (None, alloy_id):
+            raise ValueError(
+                f"the {body.role.value} {body.name!r} is of {body.material!r}, but the casting is "
+                f"of {alloy_id!r}: all metal of a run is one alloy"
+            )
+
+
 @dataclass(frozen=True, eq=False)
 class _Given:
     """The complete inputs."""
@@ -654,6 +691,8 @@ class _Given:
     pour: _Temperature
     mold: _Temperature
     materials: Mapping[str, ResolvedMaterial]
+    materials_from: str
+    warnings: tuple[RuleWarning, ...]
 
     @classmethod
     def collect(
@@ -667,11 +706,16 @@ class _Given:
         Raises:
             MissingInputsError: some are in neither.
         """
-        from_profile = None if resolver is None else resolver.materials
-        materials = inputs.materials if inputs.materials is not None else from_profile
-        query: ProfileQuery | None = None
-        if resolver is not None and alloy_id is not None and alloy_id in (from_profile or {}):
+        known = None if resolver is None else resolver.materials
+        materials = inputs.materials if inputs.materials is not None else known
+        query = ProfileQuery(mold_type=inputs.mold_type)
+        if alloy_id is not None and alloy_id in (known or {}):
             query = ProfileQuery(alloy_id=alloy_id, mold_type=inputs.mold_type)
+        elif alloy_id is not None and alloy_id in (materials or {}):
+            # The profile does not know the alloy of the caller, but may hold values for its
+            # family, or for any alloy.
+            family = (materials or {})[alloy_id].material.family
+            query = ProfileQuery(alloy_family=family, mold_type=inputs.mold_type)
         pour = _temperature(
             "pour_temperature_k",
             inputs.pour_temperature_k,
@@ -715,8 +759,11 @@ class _Given:
         if materials is None:
             missing.append(f"materials: the data of {', '.join(used) or 'all materials'}")
         else:
-            for name in used:
-                missing += _missing_properties(name, materials)
+            if alloy_id is not None:
+                missing += _missing_properties(alloy_id, materials, is_alloy=True)
+            for mold_id in dict.fromkeys(mold_ids):
+                if mold_id is not None:
+                    missing += _missing_properties(mold_id, materials, is_alloy=False)
         if missing and alloy_id is not None:
             # Whether they touch is not known without the domain.
             missing += [
@@ -733,7 +780,32 @@ class _Given:
         assert pour is not None
         assert mold is not None
         assert materials is not None
-        return cls(alloy_id, inputs.sand_material, inputs.sand_thickness_m, pour, mold, materials)
+        origin = "caller"
+        warnings = (*pour.warnings, *mold.warnings)
+        if inputs.materials is None and resolver is not None:
+            profile = resolver.profile
+            origin = "public" if profile is None else "profile"
+            if profile is not None and profile.is_draft:
+                draft = RuleWarning(
+                    code=WarningCode.LOW_CONFIDENCE,
+                    quantity=PROFILE_MATERIALS_QUANTITY,
+                    message=(
+                        f"the materials come from the foundry profile {profile.id!r} "
+                        f"r{profile.revision}, which is a draft: its values are not reviewed and "
+                        "released"
+                    ),
+                )
+                warnings = (*warnings, draft)
+        return cls(
+            alloy_id=alloy_id,
+            sand_material=inputs.sand_material,
+            sand_thickness_m=inputs.sand_thickness_m,
+            pour=pour,
+            mold=mold,
+            materials=materials,
+            materials_from=origin,
+            warnings=warnings,
+        )
 
 
 def _temperature(
@@ -741,22 +813,15 @@ def _temperature(
     given: SourcedValue | None,
     parameter: str,
     resolver: ProfileResolver | None,
-    query: ProfileQuery | None,
+    query: ProfileQuery,
 ) -> _Temperature | None:
     """The temperature of the caller, or else that of the profile."""
     if given is not None:
-        warnings: tuple[RuleWarning, ...] = ()
-        if not given.source_keys:
-            warnings = (
-                RuleWarning(
-                    code=WarningCode.MISSING_SOURCE,
-                    quantity=name,
-                    value=given.value,
-                    message=f"{name} = {given.value} K has no source (TODO(source))",
-                ),
-            )
-        return _Temperature(given.value, tuple(given.source_keys), "caller", warnings)
-    if resolver is None or query is None:
+        value = check_finite(given.value, name=name)
+        keys = check_source_keys(given.source_keys, parameter=name)
+        warnings = () if keys else (missing_source_warning(quantity=name, value=value),)
+        return _Temperature(value, keys, "caller", warnings)
+    if resolver is None:
         return None
     resolved = resolver.parameter(parameter, query, unit="K")
     if resolved is None:
@@ -766,16 +831,28 @@ def _temperature(
     return _Temperature(result.value, tuple(result.source_keys), origin, tuple(result.warnings))
 
 
-def _missing_properties(name: str, materials: Mapping[str, ResolvedMaterial]) -> list[str]:
-    """What the run needs of one alloy or mold material and does not find."""
+def _missing_properties(
+    name: str, materials: Mapping[str, ResolvedMaterial], *, is_alloy: bool
+) -> list[str]:
+    """What the run needs of one alloy or mold material and does not find.
+
+    Raises:
+        ValueError: the material is of another kind.
+    """
     material = materials.get(name)
     if material is None:
         return [f"material {name}"]
+    kind = MaterialKind.ALLOY if is_alloy else MaterialKind.MOLD
+    if material.material.kind is not kind:
+        raise ValueError(
+            f"the material {name!r} is of the kind {material.material.kind.value!r}, but the run "
+            f"uses it as {kind.value!r}"
+        )
     has = {resolved.entry.prop for resolved in material.entries.values()}
     needed = ["density_solid_kg_per_m3", "thermal_conductivity_w_per_m_k"]
     missing: list[str] = []
     model = material.material.thermal_model
-    if material.material.kind is not MaterialKind.ALLOY:
+    if not is_alloy:
         needed.append("specific_heat_j_per_kg_k")
     elif model is ThermalModel.ENTHALPY:
         needed += ["enthalpy_j_per_kg", "liquidus_temperature_k", "solidus_temperature_k"]
@@ -915,9 +992,10 @@ def _estimate(
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
     # The state at the end is stored after the last step, when the memory of the step is free.
-    states = len(inputs.settings.output_times_s)
+    model = given.materials[given.alloy_id].material.thermal_model
+    fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
     memory = (
-        cells * (RUN_BYTES_PER_CELL + OUTPUT_BYTES_PER_CELL * states)
+        cells * (RUN_BYTES_PER_CELL + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
@@ -949,7 +1027,10 @@ def _estimate(
 
 def _step_count(end_time_s: float, time_step_s: float) -> int:
     """Steps of equal length up to the end time, the last one shorter, as the solver takes them."""
-    steps = math.ceil(end_time_s / time_step_s)
+    quotient = end_time_s / time_step_s
+    if not math.isfinite(quotient):
+        raise ValueError(f"a time step of {time_step_s} s is too short to reach {end_time_s} s")
+    steps = math.ceil(quotient)
     # The quotient is rounded; the solver compares the products.
     while steps * time_step_s < end_time_s:
         steps += 1
@@ -1015,6 +1096,11 @@ def _unique(warnings: Sequence[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
     return tuple(unique)
 
 
+def _plain(value: Any) -> Any:
+    """A NumPy scalar as the Python number, which JSON can hold."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
 def _surface_sha256(mesh: SurfaceMesh) -> str:
     """Hash of the vertices (float64) and triangles (int64) of a surface, little-endian."""
     digest = hashlib.sha256(np.ascontiguousarray(mesh.vertices_m, dtype="<f8").tobytes())
@@ -1045,6 +1131,7 @@ def _provenance(
             "source_unit": imported.source_unit,
             "scale_to_m": imported.scale_to_m,
             "reader": imported.reader,
+            "import": imported.provenance.model_dump(mode="json"),
         }
     profile = None if resolver is None else resolver.profile
     return {
@@ -1061,10 +1148,10 @@ def _provenance(
             "pour_temperature": given.pour.to_provenance(),
             "mold_temperature": given.mold.to_provenance(),
             "sand_thickness_m": np.asarray(given.sand_thickness_m, dtype=np.float64).tolist(),
-            "materials_from": "profile" if inputs.materials is None else "caller",
+            "materials_from": given.materials_from,
             "mold_type": inputs.mold_type,
-            "spacing_m": inputs.spacing_m,
-            "thinnest_wall_m": inputs.thinnest_wall_m,
+            "spacing_m": _plain(inputs.spacing_m),
+            "thinnest_wall_m": _plain(inputs.thinnest_wall_m),
             "bodies": [
                 {
                     "name": body.name,
@@ -1075,11 +1162,11 @@ def _provenance(
                 for body in bodies
             ],
             "thermocouples": [
-                {"name": point.name, "position_m": list(point.position_m)}
+                {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples
             ],
         },
         "grid": grid.to_provenance(),
-        "limits": asdict(limits),
+        "limits": {name: _plain(value) for name, value in asdict(limits).items()},
         "estimate": asdict(estimate),
     }
