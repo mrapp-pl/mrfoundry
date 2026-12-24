@@ -8,6 +8,7 @@ import trimesh
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.geometry import separate_bodies as module
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -112,3 +113,74 @@ def test_a_mesh_without_a_consistent_orientation_follows_the_parity_rule() -> No
 def test_the_contact_tolerance(gap: float, labels: list[int]) -> None:
     # The tolerance is 1e-6 of the diagonal of 0.098 m.
     assert _labels(_mesh(_box(ORIGIN, 0.04), _box((0.04 + gap, 0, 0), 0.04))) == labels
+
+
+CONTACT_M = 1e-7
+
+
+def _random_pairs(rng: np.random.Generator, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """Pairs of triangles of about 10 mm: any position, near-parallel planes at a height around
+    the contact tolerance, exactly that height, and triangles without an area."""
+    first = rng.uniform(0.0, 0.01, (count, 3, 3))
+    second = rng.uniform(0.0, 0.01, (count, 3, 3)) + rng.uniform(-0.008, 0.008, (count, 1, 3))
+    kind = np.arange(count) % 6
+    flat = (kind == 1) | (kind == 2)
+    first[flat, :, 2] = second[flat, :, 2] = 0.0
+    low = kind == 1
+    second[low, :, 2] = CONTACT_M * rng.uniform(0.0, 4.0, (np.count_nonzero(low), 3))
+    second[kind == 2, :, 2] = CONTACT_M
+    first[kind == 3, 2] = first[kind == 3, 1]  # a segment
+    second[kind == 4] = second[kind == 4, :1]  # a point
+    onto = (kind == 4) & (rng.random(count) < 0.5)
+    second[onto] = first[onto].mean(axis=1, keepdims=True)
+    # A sliver: the third corner on the side between the others, up to rounding.
+    sliver = kind == 5
+    along = rng.random((np.count_nonzero(sliver), 1))
+    first[sliver, 2] = first[sliver, 0] + along * (first[sliver, 1] - first[sliver, 0])
+    rotation = Rotation.random(count, rng=rng)
+    for corner in range(3):
+        first[:, corner] = rotation.apply(first[:, corner])
+        second[:, corner] = rotation.apply(second[:, corner])
+    return first, second
+
+
+def test_the_quick_test_drops_no_pair_that_meets(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = _random_pairs(np.random.default_rng(2190), 3000)
+    near = module._not_separated(first, second, CONTACT_M)
+    assert 0.1 < len(near) / len(first) < 0.9  # it does drop pairs
+
+    def answers() -> list[bool]:
+        return [
+            module._any_pair_meets(first[k : k + 1], second[k : k + 1], CONTACT_M)
+            for k in range(len(first))
+        ]
+
+    quick = answers()
+    monkeypatch.setattr(module, "_not_separated", lambda a, b, contact_m: np.arange(len(a)))
+    exact = answers()
+    assert quick == exact
+    for kind in range(6):
+        assert len(set(exact[kind::6])) == 2  # both answers occur
+
+
+@pytest.mark.parametrize(("height", "meets"), [(1.0, True), (1.001, False), (1.9, False)])
+def test_contact_at_the_tolerance(height: float, meets: bool) -> None:
+    lower = np.array([[[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]]])
+    upper = lower + np.array([0.0, 0.0, height * CONTACT_M])
+    assert module._any_pair_meets(lower, upper, CONTACT_M) is meets
+
+
+def test_tilted_long_triangles_get_boxes_along_them() -> None:
+    cylinder = trimesh.creation.cylinder(0.03, 0.2, sections=60)
+    rotation = Rotation.from_euler("xyz", (20.0, 33.0, 41.0), degrees=True)
+    straight = np.asarray(cylinder.triangles)
+    tilted = rotation.apply(straight.reshape(-1, 3)).reshape(-1, 3, 3)
+
+    def footprints(boxes: np.ndarray) -> float:
+        x, y, z = (boxes[:, 1] - boxes[:, 0]).T
+        return float(np.sum(x * y + y * z + z * x))
+
+    along = footprints(module._tight_boxes(straight))
+    assert footprints(module._tight_boxes(tilted)) == pytest.approx(along, rel=0.05)
+    around = footprints(np.stack([tilted.min(axis=1), tilted.max(axis=1)], axis=1))
+    assert along < 0.5 * around

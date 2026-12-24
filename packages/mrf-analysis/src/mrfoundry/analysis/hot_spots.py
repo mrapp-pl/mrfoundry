@@ -68,8 +68,11 @@ surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_me
   of a voxel is that of the surface triangle nearest to its center: a straight way from the
   center into another body leaves the first one through its own surface.
 
-No tolerance on the grid enters. A casting that is one body never falls apart here, neither at a
-tilted corner nor in a thin tilted web, and gives the result of version 3. Measured at 2 mm voxels:
+No tolerance on the grid enters. This rule never splits a casting that is one body: it gives the
+result of version 3, also with voxels that touch only at an edge or a corner at a tilted corner or
+in a thin tilted web. A web whose voxels do not touch at all is still lost, as in version 3: at 0.6
+voxels of thickness that split 3 of the 60 tilted grids of two blocks described below. Measured at
+2 mm voxels:
 
 * A 40 mm and a 30 mm cube 0.5 to 2 voxels apart, 60 random rotations: of the 49 grids that
   separate the cubes by faces, version 3 gave a neck on 24 and this version on none.
@@ -294,10 +297,17 @@ measured to the surface it also runs the distance transform of the grid (13 byte
 and the time of one ``edt`` call more).
 
 The surface mesh is read only when voxels without a face link touch and the mesh has several
-shells. For two tilted boxes of 6.8 million cells and 24 triangles that took 0.4 to 0.5 s on top of
-1.7 s. It grows with the triangles: 1 million triangles in three nested spheres (4.3 million cells)
-took 9 s and 640 MB instead of 115 MB, and 37 s for a field without its nearest triangles (one read
-from a file), which are then looked up again.
+shells. Most of the time goes into finding the triangles of different shells whose bounding boxes
+come close, so it depends on how many boxes overlap, not only on the number of triangles. On top of
+the rest of the analysis:
+
+* two tilted boxes, 24 triangles, 6.8 million cells: 0.3 s (1.7 s without);
+* three nested spheres, 1 million triangles, 4.3 million cells: 10 s and a peak of 640 MB (2 s and
+  115 MB without);
+* a tilted cylinder in a sleeve, whose long thin triangles lie side by side: 0.5 s with 4320
+  triangles. The search for the bodies alone takes 2.4 s with 12000 triangles and 9 s with 24000.
+
+A field without its nearest triangles (one read from a file) takes up to 0.7 s more.
 
 Feeding-zone moduli
 -------------------
@@ -317,6 +327,7 @@ import itertools
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from typing import Any, Final
 
 import numpy as np
@@ -350,6 +361,7 @@ __all__ = [
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
     "UNRESOLVED_PROMINENCE_FRACTION",
+    "BodyRule",
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
@@ -397,6 +409,16 @@ _FLAT: Final = 255
 _BLOCK_CELLS: Final = 1 << 18
 """Cells of one block of the blockwise neighbor loops: a cache size for speed, not a physical
 constant. It does not change the result."""
+
+
+class BodyRule(StrEnum):
+    """What decides whether voxels that touch only at an edge or a corner lie in one body
+    (module docstring, "Bodies")."""
+
+    SURFACE_MESH = "surface_mesh"
+    """The bodies of the surface mesh."""
+    VOXEL_FACES = "voxel_faces"
+    """No usable surface mesh: only voxels connected through voxel faces are one body."""
 
 
 @dataclass(frozen=True)
@@ -534,11 +556,17 @@ class HotSpotAnalysis:
         """Whether the analysis carries at least one warning."""
         return bool(self.warnings)
 
+    @property
+    def body_rule(self) -> BodyRule:
+        """What told the bodies apart (module docstring, "Bodies")."""
+        return _body_rule(self.field)
+
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the method, the parameters and the results."""
         return {
             "method": HOT_SPOT_METHOD,
             "version": HOT_SPOT_METHOD_VERSION,
+            "body_rule": self.body_rule.value,
             "min_prominence_m": self.min_prominence_m,
             "regional_maxima": self.regional_maxima,
             "hot_spots": [spot.to_provenance() for spot in self.hot_spots],
@@ -621,6 +649,14 @@ def _steepest_ascent_codes(
     return codes
 
 
+def _body_rule(field: DistanceField) -> BodyRule:
+    """What tells the bodies of ``field`` apart: its mesh, unless it has none or an open one."""
+    mesh = field.surface_mesh
+    if mesh is None or not mesh.is_watertight:
+        return BodyRule.VOXEL_FACES
+    return BodyRule.SURFACE_MESH
+
+
 def _body_grid(field: DistanceField) -> NDArray[np.int32] | None:
     """Label of the body of every inside voxel, 0 outside (module docstring, "Bodies"), or
     ``None`` when no voxel has a neighbor in another body."""
@@ -678,7 +714,7 @@ def _same_mesh_body(
     """Whether the two voxels of each pair (flat grid indices) lie in the same body of the
     surface mesh; ``False`` when no mesh tells (module docstring, "Bodies")."""
     mesh = field.surface_mesh
-    if mesh is None or not mesh.is_watertight:
+    if mesh is None or _body_rule(field) is BodyRule.VOXEL_FACES:
         return np.zeros(cell_a.size, dtype=bool)
     body_of_face = separate_bodies(mesh)
     if not body_of_face.any():

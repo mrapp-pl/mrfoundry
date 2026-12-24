@@ -251,6 +251,15 @@ def test_the_stored_and_the_fresh_field_tell_the_bodies_apart_alike() -> None:
     _assert_same(find_hot_spots(replace(field, triangle=None)), find_hot_spots(field))
 
 
+def test_the_record_says_what_told_the_bodies_apart() -> None:
+    mesh = t0.cube(0.04).mesh
+    field = distance_field_m(generate_voxel_grid(mesh, 0.004))
+    opened = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[1:], merge_vertices=False)
+    for given, rule in ((mesh, "surface_mesh"), (opened, "voxel_faces"), (None, "voxel_faces")):
+        analysis = find_hot_spots(replace(field, surface_mesh=given))
+        assert analysis.to_provenance()["body_rule"] == rule
+
+
 def test_an_open_mesh_does_not_tell_bodies_apart() -> None:
     mesh = _two_cubes(0.0016, Rotation.from_euler("z", 45, degrees=True))
     field = distance_field_m(generate_voxel_grid(mesh))

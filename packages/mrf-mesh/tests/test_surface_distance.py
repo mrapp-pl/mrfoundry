@@ -17,6 +17,7 @@ import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.mesh import Alignment, GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh import surface_distance as module
 from mrfoundry.mesh.surface_distance import (
@@ -258,14 +259,30 @@ def test_the_generated_grid_carries_its_surface_mesh() -> None:
     assert without.to_provenance() == generated.to_provenance()
 
 
-@pytest.mark.parametrize("second_x_m", [0.05, 0.02], ids=["apart", "overlapping"])
-def test_the_nearest_triangle_of_a_few_points_is_that_of_the_grid(second_x_m: float) -> None:
-    mesh = _bodies(
+def test_the_nearest_triangle_of_a_few_points() -> None:
+    """The one of the grid for bodies apart; for bodies that overlap or touch also an internal
+    face, always one of the body that holds the point."""
+    boxes: list[Box] = [
         ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
-        ((second_x_m, 0.0, 0.0), (second_x_m + 0.04, 0.03, 0.03)),
-    )
-    generated = generate_voxel_grid(mesh, 0.004)
-    whole = surface_distance(generated.grid, mesh)
+        ((0.05, 0.0, 0.0), (0.09, 0.03, 0.03)),
+    ]
+    apart = _bodies(*boxes)
+    generated = generate_voxel_grid(apart, 0.004)
+    whole = surface_distance(generated.grid, apart)
     np.testing.assert_array_equal(
-        nearest_triangle(mesh, _centers(generated.grid)), whole.triangle[generated.grid.mask]
+        nearest_triangle(apart, _centers(generated.grid)), whole.triangle[generated.grid.mask]
     )
+
+    # The first box touches a third one and holds a fourth in its metal.
+    joined = _bodies(
+        *boxes,
+        ((-0.02, 0.01, 0.01), (0.0, 0.03, 0.03)),
+        ((0.015, 0.015, 0.015), (0.025, 0.025, 0.025)),
+    )
+    generated = generate_voxel_grid(joined, 0.004)
+    outer = surface_distance(generated.grid, joined).triangle[generated.grid.mask]
+    raw = nearest_triangle(joined, _centers(generated.grid))
+    assert np.any(raw != outer)
+    body = separate_bodies(joined)
+    assert set(body.tolist()) == {0, 1}
+    np.testing.assert_array_equal(body[raw], body[outer])

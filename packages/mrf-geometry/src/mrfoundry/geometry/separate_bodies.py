@@ -82,6 +82,8 @@ def separate_bodies(
     bounds = np.array([shell.bounds for shell in shells])
 
     # 1. Shells that meet.
+    boxes = _tight_boxes(triangles)
+    members = [shell.face_indices for shell in structure.shells]
     group = np.arange(count)
     for i in range(count):
         near = np.all(
@@ -89,7 +91,13 @@ def separate_bodies(
             axis=1,
         )
         for j in np.flatnonzero(near[:i]).tolist():
-            if group[i] != group[j] and _meet(shells[i], shells[j], contact_m):
+            if group[i] != group[j] and _meet(
+                triangles[members[i]],
+                triangles[members[j]],
+                boxes[members[i]],
+                boxes[members[j]],
+                contact_m,
+            ):
                 group[group == group[i]] = group[j]
 
     # 2. Groups with material around them. Any point of a group will do: its surface is
@@ -121,12 +129,41 @@ def separate_bodies(
     return result
 
 
-def _meet(a: _ShellGeometry, b: _ShellGeometry, contact_m: float) -> bool:
-    """Whether the surfaces of two shells cross or come within ``contact_m``."""
-    for rows_a, rows_b in _box_pairs(a.triangle_boxes, b.triangle_boxes, contact_m):
+def _tight_boxes(triangles: NDArray[np.float64]) -> NDArray[np.float64]:
+    """A box around every triangle, shape ``(n, 2, 3)``, all along the same three axes.
+
+    Long thin triangles that lie across the coordinate axes (a tilted cylinder) have large boxes
+    that overlap many others. Along the principal axes of the sides of all triangles, weighted
+    by length, they are thin. The axes with the smaller boxes are taken; they only decide how
+    many pairs are tested.
+    """
+    sides = np.concatenate([triangles[:, q] - triangles[:, p] for p, q in _SIDES])
+    lengths = np.sqrt(_dot(sides, sides))
+    weights = np.divide(1.0, lengths, out=np.zeros(len(sides)), where=lengths > 0.0)
+    axes = np.linalg.eigh((sides * weights[:, None]).T @ sides)[1]
+    choices = []
+    for corners in (triangles, triangles @ axes):
+        boxes = np.stack([corners.min(axis=1), corners.max(axis=1)], axis=1)
+        x, y, z = (boxes[:, 1] - boxes[:, 0]).T
+        choices.append((float(np.sum(x * y + y * z + z * x)), boxes))
+    result: NDArray[np.float64] = min(choices, key=lambda choice: choice[0])[1]
+    return result
+
+
+def _meet(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    boxes_a: NDArray[np.float64],
+    boxes_b: NDArray[np.float64],
+    contact_m: float,
+) -> bool:
+    """Whether the triangles ``a`` and ``b`` of two shells cross or come within ``contact_m``.
+    ``boxes_a`` and ``boxes_b`` are their :func:`_tight_boxes`."""
+    # Twice the tolerance: the coordinates along other axes are rounded.
+    for rows_a, rows_b in _box_pairs(boxes_a, boxes_b, 2.0 * contact_m):
         for start in range(0, len(rows_a), _PAIR_BLOCK):
             block = slice(start, start + _PAIR_BLOCK)
-            if _any_pair_meets(a.triangles[rows_a[block]], b.triangles[rows_b[block]], contact_m):
+            if _any_pair_meets(a[rows_a[block]], b[rows_b[block]], contact_m):
                 return True
     return False
 
@@ -140,6 +177,10 @@ def _any_pair_meets(
     the other, or a point on a side of each. Triangles that cross have a side of one that
     passes through the other.
     """
+    near = _not_separated(first, second, contact_m)
+    first, second = first[near], second[near]
+    if len(first) == 0:
+        return False
     for one, other in ((first, second), (second, first)):
         for corner in range(3):
             if np.any(_point_triangle_m(one[:, corner], other) <= contact_m):
@@ -153,6 +194,31 @@ def _any_pair_meets(
             if np.any(gap_m <= contact_m):
                 return True
     return False
+
+
+def _not_separated(
+    first: NDArray[np.float64], second: NDArray[np.float64], contact_m: float
+) -> NDArray[np.intp]:
+    """Rows of the pairs that the plane of neither triangle separates by more than twice
+    ``contact_m``: a quick test that leaves few pairs for the exact ones.
+
+    It compares the extents of both triangles along each normal. Triangles are at least as far
+    apart as their extents along any direction, so a normal that is mostly rounding noise (a
+    sliver) drops no pair that meets, and one of length 0 drops none. The factor 2 keeps the
+    rounding of a gap of exactly ``contact_m`` out of the answer.
+    """
+    near: NDArray[np.intp] = np.arange(len(first))
+    for one in (first, second):
+        a, b, plane = first[near], second[near], one[near]
+        origin = plane[:, :1]
+        normal = np.cross(plane[:, 1] - plane[:, 0], plane[:, 2] - plane[:, 0])
+        along_a = np.einsum("nkj,nj->nk", a - origin, normal)
+        along_b = np.einsum("nkj,nj->nk", b - origin, normal)
+        gap = np.maximum(
+            along_b.min(axis=1) - along_a.max(axis=1), along_a.min(axis=1) - along_b.max(axis=1)
+        )
+        near = near[gap <= 2.0 * contact_m * np.sqrt(_dot(normal, normal))]
+    return near
 
 
 def _dot(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:

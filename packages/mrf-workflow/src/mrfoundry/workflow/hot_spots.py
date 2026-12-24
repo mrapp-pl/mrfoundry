@@ -266,6 +266,7 @@ class FeedingZoneAnalysis:
         return {
             "hot_spot_method": HOT_SPOT_METHOD,
             "hot_spot_method_version": HOT_SPOT_METHOD_VERSION,
+            "body_rule": self.hot_spots.body_rule.value,
             "modulus_method": MODULUS_METHOD,
             "modulus_method_version": MODULUS_METHOD_VERSION,
             "spacing_m": list(self.hot_spots.field.grid.spacing_m),
@@ -295,7 +296,10 @@ def analyze_hot_spots(
             (:func:`~mrfoundry.workflow.analyze_casting_model`), or its distance field.
         mesh: The closed surface mesh the distance field was computed from, in meters; its
             triangles are the cooling surface of the zones, and its enclosed volume is the
-            reference of the voxel-volume check (module docstring).
+            reference of the voxel-volume check (module docstring). For a field read from a
+            file it also decides which bodies are separate
+            (:mod:`mrfoundry.analysis.hot_spots`, "Bodies"), so it must be the mesh the field
+            was computed from; the bounding-box check does not catch every other mesh.
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; ``None``
             for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` (one
             voxel diagonal).

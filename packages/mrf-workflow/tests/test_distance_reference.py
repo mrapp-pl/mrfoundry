@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -53,7 +54,9 @@ def test_a_stored_field_knows_what_it_is_measured_to(tmp_path: Path) -> None:
     assert field.reference is DistanceReference.SURFACE
     assert field.triangle is None  # not stored
     np.testing.assert_array_equal(field.values_m, run.analysis.field.values_m)
-    # The hot spots of the stored field are those of the analysis.
+    # The hot spots of the stored field are those of the analysis, given the same mesh.
+    assert field.surface_mesh is None
+    field = replace(field, surface_mesh=run.analysis.field.surface_mesh)
     assert find_hot_spots(field).to_provenance() == (
         find_hot_spots(run.analysis.field).to_provenance()
     )
@@ -84,6 +87,7 @@ def test_the_hot_spots_of_a_stored_field_keep_a_tilted_casting_in_one_piece(
     zones = analyze_hot_spots(stored, imported.mesh)
     assert len(zones.zones) == 1
     fresh = analyze_hot_spots(run.analysis.field, imported.mesh)
+    assert zones.to_provenance()["body_rule"] == "surface_mesh"
     assert zones.hot_spots.to_provenance() == fresh.hot_spots.to_provenance()
     # The field alone cannot tell.
     assert len(find_hot_spots(stored).hot_spots) > 1
