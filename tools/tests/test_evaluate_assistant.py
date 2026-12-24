@@ -117,7 +117,7 @@ def test_what_no_person_has_judged_is_listed(
     assert replay(sphere, data) == 1
     out = capsys.readouterr().out
     assert "| **all** | 3 | 0.0% | 66.7% | 33.3% | - |" in out
-    assert "- sphere-volume-en, run 1: The ball is round." in out
+    assert "- sphere-volume-en, run 1: the ball is round" in out
     assert "| text | a person | - | 3 |" in out
 
 
@@ -135,7 +135,7 @@ def test_an_answer_is_judged_only_once(sphere: Path, capsys: pytest.CaptureFixtu
     assert "New answers to judge" in capsys.readouterr().out
     written = file.read_text(encoding="utf-8")
     assert written.count('verdict = "open"') == 1
-    assert "# To judge: The ball is round." in written
+    assert "# To judge: the ball is round" in written
 
     file.write_text("# My notes\n" + written.replace('"open"', '"right"'), encoding="utf-8")
     assert tool.main(arguments) == 1

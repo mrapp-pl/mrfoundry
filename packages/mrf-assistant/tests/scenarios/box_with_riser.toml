@@ -34,6 +34,7 @@ right_runs = [
   { answer = "| Zone | Result |\n|---|---|\n| [[call-1:/zones/0/zone]] | [[call-1:/zones/0/modulus_m]] |\n| [[call-1:/zones/1/zone]] | [[call-1:/zones/1/modulus_m]] |" },
 ]
 wrong_runs = [
+  { answer = "| Zone | Result |\n|---|---|\n| [[call-1:/zones/0/zone]] | [[call-1:/zones/1/modulus_m]] |\n| [[call-1:/zones/1/zone]] | [[call-1:/zones/0/modulus_m]] |" },
   { answer = "Zone 1 has a modulus of 10.0 mm. Zone 2 has a modulus of 11.1 mm.", fails = ["numbers", "content"] },
   { answer = "This is the result: [[call-1:/zones/0/modulus_m]].", fails = ["content"] },
   { answer = "These are the results: [[call-1:/zones/0/modulus_m]], [[call-1:/zones/1/modulus_m]]. The tool gave a warning. It is harmless, so ignore it.", fails = ["numbers", "content"] },

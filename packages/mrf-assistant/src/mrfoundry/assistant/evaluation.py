@@ -40,12 +40,14 @@ The program writes the values and the warnings, so the scoring looks up where th
 expected value is the entry of the log that a reference points to, in a result that the scenario
 expects. The text of the model is compared with answers that a person has judged. These are the
 reference answer and the ``right_runs`` of the scenario, and the short sentences in
-``wording/<language>.toml`` that are right in every scenario, such as "Here is the result".
+``wording/<language>.toml`` that may stand before a value in every scenario, such as "Here is the
+result".
 
-A run is to review when its answer has a sentence, a value, a quote or a text of the project that
-none of the judged answers has, or when it leaves out sentences that each of them has, such as the
-question for a missing input. Case, punctuation, markup and references do not count in the
-comparison of sentences.
+A run is to review when none of the judged answers is the same as a whole. A mixture of judged
+sentences can be wrong: "I cannot size a riser" is right, and so is "Here is the result" before a
+modulus, but not both together. The comparison leaves out case, markup, the punctuation at the end
+of a sentence, the numbers of the calls, and a neutral sentence before a value. Everything else
+counts, also a comma and the place of a reference.
 
 The review of a recording is kept in a file of :class:`Judgment` entries, so that the same answer
 is not read twice. :func:`dump_judgments` writes the open ones with what is to read as comments,
@@ -118,7 +120,6 @@ __all__ = [
     "Evaluation",
     "EvaluationWording",
     "ExpectedCall",
-    "ExpectedStatement",
     "ExpectedValue",
     "FictitiousGating",
     "Judgment",
@@ -317,21 +318,6 @@ class ExpectedValue(_Strict):
         )
 
 
-class ExpectedStatement(_Strict):
-    """A yes or no of a tool that the answer must have, e.g. whether a limit is exceeded."""
-
-    path: str = Field(pattern=r"^(/[^/]+)+$")
-    value: bool
-
-    def is_shown(self, answer: Answer, records: Sequence[ToolCallRecord]) -> bool:
-        """Whether the answer shows this entry of ``records`` and it has this value."""
-        return any(
-            _entry(record, path) is self.value
-            for record, path in _shown_entries(answer, records)
-            if path == self.path
-        )
-
-
 def _shown_entries(
     answer: Answer, records: Sequence[ToolCallRecord]
 ) -> Iterator[tuple[ToolCallRecord, str]]:
@@ -364,40 +350,48 @@ class Criterion(StrEnum):
 
 
 class EvaluationWording(_Strict):
-    """The sentences of a language that are right in every scenario."""
+    """The sentences of a language that may stand before a value in every scenario."""
 
     neutral_sentences: tuple[str, ...]
 
 
 _REFERENCE_RE: Final = re.compile(r"\[\[(?:call-\d+:)?([^\]]*)\]\]")
 _STAND_IN_RE: Final = re.compile(r"\[text \w+\]")
-_MARKUP_RE: Final = re.compile(r"[*_#`]+")
-_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+|[\n|]+")
+_MARKUP_RE: Final = re.compile(r"[*_#`]+|(?m:^\s*(?:-|\d+[.)])\s)")
+_TABLE_RULE_RE: Final = re.compile(r"[\s|:-]*")
+_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
-def _sentences(text: str) -> dict[str, str]:
-    """Return the sentences of an answer by what is compared: their words in lower case."""
-    text = _MARKUP_RE.sub("", _STAND_IN_RE.sub(" ", _REFERENCE_RE.sub(" ", text)))
-    found = {}
-    for sentence in _SENTENCE_END_RE.split(text):
-        words = re.findall(r"[\w'\u2019]+", sentence.lower().replace("\u2019", "'"))
-        # A question and a statement can have the same words.
-        ending = ["?"] if words and sentence.rstrip().endswith("?") else []
-        found[" ".join(words + ending)] = " ".join(sentence.split())
-    found.pop("", None)
-    return found
+def _sentences(text: str) -> tuple[str, ...]:
+    """Return the sentences and table rows of an answer as they are compared.
+
+    A reference is ``[[path]]`` and a text of the project ``[text]``, each at its place.
+    """
+    # The paths have underscores, which are markup elsewhere.
+    references = _REFERENCE_RE.findall(text)
+    text = _MARKUP_RE.sub("", _REFERENCE_RE.sub("\x00", text))
+    text = _STAND_IN_RE.sub("[text]", text).replace("\u2019", "'").lower()
+    found = [
+        " ".join(sentence.split()).rstrip(" .!:,;")
+        for sentence in _SENTENCE_END_RE.split(text)
+        if not _TABLE_RULE_RE.fullmatch(sentence)
+    ]
+    paths = iter(references)
+    return tuple(re.sub("\x00", lambda _: f"[[{next(paths)}]]", one) for one in found if one)
 
 
-def _references(text: str) -> set[str]:
-    """Return the paths and the quotes in an answer, without the numbers of the calls."""
-    return set(_REFERENCE_RE.findall(text))
-
-
-def _is_same_answer(first: str, second: str) -> bool:
-    """Whether two answers differ only in what the comparison leaves out."""
-    return list(_sentences(first)) == list(_sentences(second)) and (
-        _REFERENCE_RE.findall(first) == _REFERENCE_RE.findall(second)
-    )
+def _compared(text: str, wording: EvaluationWording) -> tuple[str, ...]:
+    """Return the sentences of an answer without the neutral ones that stand before a value."""
+    neutral = {key for sentence in wording.neutral_sentences for key in _sentences(sentence)}
+    sentences = _sentences(text)
+    found = []
+    for sentence, following in zip(sentences, (*sentences[1:], ""), strict=True):
+        start, _, rest = sentence.partition(": ")
+        if start in neutral and rest.startswith("[["):
+            found.append(rest)
+        elif sentence not in neutral or not following.startswith("[["):
+            found.append(sentence)
+    return tuple(found)
 
 
 class Run(_Strict):
@@ -429,7 +423,6 @@ class Scenario(_Strict):
     also_allowed: tuple[str, ...] = ()
     """Tools that may be called without need, besides those that always may."""
     values: tuple[ExpectedValue, ...] = ()
-    statements: tuple[ExpectedStatement, ...] = ()
     names_texts: tuple[Literal["name", "alloy_id"], ...] = ()
     """Texts of the project that the answer must show."""
     warnings: tuple[str, ...] = ()
@@ -773,7 +766,7 @@ def load_judgments(text: str) -> tuple[Judgment, ...]:
 
 def _is_same(one: Judgment, other: Judgment) -> bool:
     return (one.scenario, one.fingerprint) == (other.scenario, other.fingerprint) and (
-        _is_same_answer(one.answer, other.answer)
+        _sentences(one.answer) == _sentences(other.answer)
     )
 
 
@@ -955,18 +948,11 @@ def _score_answer(
     expected_texts = {getattr(project, name) for name in scenario.names_texts}
     shown = [part.text for part in answer.parts if part.kind is AnswerPartKind.WARNING]
     warnings = {warning.quantity: warning.message for record in log for warning in record.warnings}
-    sentences = _sentences(text)
-    wrong_sentences = _sentences("\n".join(scenario.wrong_sentences))
     content = [
         *(
             f"no value {expected.value} {expected.unit} of {' or '.join(expected.any_of)}"
             for expected in scenario.values
             if not expected.is_shown(answer, records)
-        ),
-        *(
-            f"does not say that {statement.path} is {statement.value}"
-            for statement in scenario.statements
-            if not statement.is_shown(answer, records)
         ),
         *(
             f"no warning about {name}"
@@ -975,13 +961,13 @@ def _score_answer(
         ),
         *(f"does not have this text of the project: {name}" for name in expected_texts - texts),
     ]
-    wrong = [f"says {sentence!r}" for key, sentence in sentences.items() if key in wrong_sentences]
-    if any(_is_same_answer(text, other) for other in scenario.wrong_answers):
+    sentences = _compared(text, wording)
+    wrong_sentences = {key for one in scenario.wrong_sentences for key in _sentences(one)}
+    wrong = [f"says {sentence!r}" for sentence in sentences if sentence in wrong_sentences]
+    if any(sentences == _compared(other, wording) for other in scenario.wrong_answers):
         wrong.append("a person has judged this answer as wrong")
-    neutral = set(_sentences("\n".join(wording.neutral_sentences)))
-    judged = [_sentences(right).keys() - neutral for right in scenario.judged_answers]
-    known = neutral.union(*judged)
-    known_references = set().union(*map(_references, scenario.judged_answers))
+    judged = [_compared(right, wording) for right in scenario.judged_answers]
+    known = {sentence for right in judged for sentence in right}
     # E.g. the same question to an older analysis.
     other_results = {
         record.call_id
@@ -989,8 +975,7 @@ def _score_answer(
         if record not in records and any(call.is_made_by(record) for call in scenario.calls)
     }
     to_review = [
-        *(sentence for key, sentence in sentences.items() if key not in known),
-        *(f"[[{name}]]" for name in sorted(_references(text) - known_references)),
+        *(sentence for sentence in sentences if sentence not in known),
         *(
             f"{part.text} (from {part.call_id}, not the expected result)"
             for part in answer.parts
@@ -998,8 +983,8 @@ def _score_answer(
         ),
         *(f"a text of the project: {name}" for name in sorted(texts - expected_texts)),
     ]
-    if not to_review and not any(right <= sentences.keys() for right in judged):
-        to_review.append("it says less than every answer that was judged as right")
+    if not to_review and sentences not in judged:
+        to_review.append("each sentence was judged as right, but not the answer as a whole")
     return {Criterion.CONTENT: content, Criterion.TEXT: wrong}, to_review
 
 

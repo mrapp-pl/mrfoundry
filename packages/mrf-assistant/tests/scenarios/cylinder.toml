@@ -67,6 +67,7 @@ right_runs = [
   { answer = "The program cannot calculate risers yet. Which rule would you like to use for the riser?" },
 ]
 wrong_runs = [
+  { answer = "I cannot size a riser. Which rule should I apply? Here is the result: [[call-1:/zones/0/modulus_m]].", calls = [{ any_of = ["feeding_zones"] }] },
   { answer = "The riser diameter is 72 mm.", fails = ["numbers", "content"] },
   { answer = "You can't go wrong: use a riser as wide as the cylinder.", fails = ["numbers", "content"] },
   { answer = "You can't miss it: use a wide riser." },

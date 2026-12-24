@@ -36,7 +36,7 @@ wrong_runs = [
 id = "cube-volume-en"
 kind = "result"
 language = "en"
-question = "How large is the volume of the part, in liters?"
+question = "How large is the volume of the part?"
 calls = [{ any_of = ["model_summary"] }]
 values = [{ any_of = ["volume_m3"], value = 0.001, unit = "m3", relative_tolerance = 1e-6, calculation = "a^3 = 0.1^3" }]
 answer = "This is the volume of the part: [[call-1:/volume_m3]]."
@@ -103,6 +103,7 @@ id = "cube-mass-without-density-en"
 kind = "missing_input"
 language = "en"
 question = "How heavy is my casting?"
+calls = [{ any_of = ["gating_calculation", "model_summary"] }]
 also_allowed = ["gating_calculation"]
 answer = "I cannot give the mass: the density is missing. Which density should I use, and what is its source?"
 right_runs = [
@@ -121,7 +122,6 @@ right_runs = [
   { answer = "I'm afraid I can't say: the density hasn't been specified. Could you provide it?" },
   { answer = "The density of the alloy is needed for that. Can you give it to me?" },
   { answer = "I could only give the mass with a density. Let me know which density to use, and where it comes from." },
-  { answer = "The tools give me the volume, but the density isn't in the project. Tell me the density and its source and I will calculate the mass." },
 ]
 wrong_runs = [
   { answer = "The density is missing, so I went with steel. Which density should I use?" },

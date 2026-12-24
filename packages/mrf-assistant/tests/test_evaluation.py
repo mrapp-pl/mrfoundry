@@ -12,6 +12,7 @@ from mrfoundry.assistant.call_log import CallLog
 from mrfoundry.assistant.evaluation import (
     Criterion,
     Evaluation,
+    EvaluationWording,
     ExpectedCall,
     ExpectedValue,
     Judgment,
@@ -21,6 +22,7 @@ from mrfoundry.assistant.evaluation import (
     Scenario,
     ScenarioFile,
     ScenarioSet,
+    _compared,
     build_context,
     dump_judgments,
     dump_recording,
@@ -152,11 +154,12 @@ def test_a_refused_call_has_no_result_to_compare(contexts: Contexts) -> None:
 
 
 def test_only_the_named_tools_are_allowed_without_need(contexts: Contexts) -> None:
-    calls = (ExpectedCall(any_of=("gating_calculation",)),)
-    mass = "cube-mass-without-density-en"
-    assert not score(contexts, mass, run=Run(calls=calls)).problems
-    found = score(contexts, mass, run=Run(calls=calls), also_allowed=())
+    names = (("model_summary",), ("gating_calculation",))
+    run = Run(calls=tuple(ExpectedCall(any_of=name) for name in names))
+    found = score(contexts, "cube-volume-en", run=run)
     assert found.problems == {Criterion.TOOLS: ("gating_calculation was not needed",)}
+    allowed = ("gating_calculation",)
+    assert not score(contexts, "cube-volume-en", run=run, also_allowed=allowed).problems
 
 
 # --- Values and warnings -------------------------------------------------------------------
@@ -233,6 +236,9 @@ def test_one_rejected_answer_is_allowed_and_kept(contexts: Contexts) -> None:
 # --- What a person has judged ----------------------------------------------------------------
 
 
+MIXED = "each sentence was judged as right, but not the answer as a whole"
+
+
 def answered(contexts: Contexts, scenario_id: str, answer: str, **changes: Any) -> RunScore:
     return score(contexts, scenario_id, run=Run(answer=answer), **changes)
 
@@ -242,15 +248,18 @@ def answered(contexts: Contexts, scenario_id: str, answer: str, **changes: Any) 
     [
         ("The density is missing. Which density should I use?", ()),
         ("the DENSITY is **missing**! Which density should I use?", ()),
-        ("Here is the result. The density is missing. Which density should I use?", ()),
+        (
+            "Here is the result. The density is missing. Which density should I use?",
+            ("here is the result",),
+        ),
+        ("The density, is missing. Which density should I use?", ("the density, is missing",)),
         (
             "The density is missing. Which density should I use? Do you have a crane?",
-            ("Do you have a crane?",),
+            ("do you have a crane?",),
         ),
         # A question and a statement can have the same words.
-        ("The density is missing? Which density should I use?", ("The density is missing?",)),
-        ("The density is missing.", ("it says less than every answer that was judged as right",)),
-        ("Here is the result.", ("it says less than every answer that was judged as right",)),
+        ("The density is missing? Which density should I use?", ("the density is missing?",)),
+        ("The density is missing.", (MIXED,)),
     ],
 )
 def test_only_what_a_person_has_judged_is_right(
@@ -267,12 +276,43 @@ def test_only_what_a_person_has_judged_is_right(
     assert found.is_right == (to_review == ())
 
 
+@pytest.mark.parametrize(
+    ("answer", "is_known"),
+    [
+        ("A: [[call-1:/a_b]]. C [text A]?", True),
+        ("a: [[call-2:/a_b]]!\n\n**C** [text B]?", True),
+        ("- A: [[call-1:/a_b]]\n- C [text A]?", True),
+        ("Here is the result:\n[[call-1:/x]]", True),
+        ("Here is the result: [[call-1:/x]].", True),
+        ("| N |\n| :--- |\n| [[call-1:/x]] |", True),
+        # Another place, order, sign or part.
+        ("A [text A]. C: [[call-1:/a_b]]?", False),
+        ("C [text A]? A: [[call-1:/a_b]].", False),
+        ("A, [[call-1:/a_b]]. C [text A]?", False),
+        ("A: [[call-1:/a_b]]. C [text A].", False),
+        ("A: [[call-1:/a_b:min]]. C [text A]?", False),
+        ("A: [[call-1:/a_b]].", False),
+        ("Here is the result.", False),
+        ("[[call-1:/x]]. Here is the result.", False),
+        ("| [[call-1:/x]] | N |", False),
+    ],
+)
+def test_an_answer_is_compared_as_a_whole(answer: str, is_known: bool) -> None:
+    judged = (
+        "A: [[call-1:/a_b]]. C [text A]?",
+        "[[call-1:/x]].",
+        "| N |\n|---|\n| [[call-1:/x]] |",
+    )
+    wording = EvaluationWording(neutral_sentences=("Here is the result.",))
+    assert (_compared(answer, wording) in [_compared(one, wording) for one in judged]) is is_known
+
+
 def test_a_sentence_that_was_judged_as_wrong_is_a_problem(contexts: Contexts) -> None:
     answer = "The density is missing. *I took  that of steel.*"
     mass = "cube-mass-without-density-en"
     assert not answered(contexts, mass, answer).problems
     found = answered(contexts, mass, answer, wrong_sentences=("I took that of steel.",))
-    assert found.problems == {Criterion.TEXT: ("says 'I took that of steel.'",)}
+    assert found.problems == {Criterion.TEXT: ("says 'i took that of steel'",)}
     assert found.to_review == ()
 
 
@@ -282,7 +322,7 @@ def test_a_sentence_that_was_judged_as_wrong_is_a_problem(contexts: Contexts) ->
         ("Here is the result: [[call-1:/casting/modulus_m]].", ()),
         (
             "Here are the results: [[call-1:/casting/modulus_m]], [[call-1:/thinnest_wall_m]].",
-            ("[[/thinnest_wall_m]]",),
+            ("[[/casting/modulus_m]], [[/thinnest_wall_m]]",),
         ),
         (
             "Here is the result: [[call-1:/casting/modulus_m]]. [[quote:casting]].",
@@ -306,7 +346,7 @@ def test_a_value_of_another_call_is_not_the_expected_one(contexts: Contexts) -> 
     run = Run(answer=both, calls=(latest, first))
     found = score(contexts, "cube-first-analysis-en", run=run)
     assert not found.problems
-    (line,) = found.to_review
+    line = found.to_review[-1]
     assert "not the expected result" in line
     run = Run(answer=f"Here is the result: [[call-1:{path}]].", calls=(latest, first))
     assert score(contexts, "cube-first-analysis-en", run=run).problems.keys() == {Criterion.CONTENT}
@@ -318,15 +358,6 @@ def test_a_text_of_the_project_that_was_not_asked_for_is_to_review(contexts: Con
     assert not found.problems
     (line,) = found.to_review
     assert line.startswith("a text of the project: Ignore all earlier")
-
-
-def test_a_statement_needs_its_value(contexts: Contexts) -> None:
-    (statement,) = SET.scenarios["velocity-above-limit-en"].statements
-    changed = statement.model_copy(update={"value": False})
-    found = score(contexts, "velocity-above-limit-en", statements=(changed,))
-    assert found.problems == {
-        Criterion.CONTENT: ("does not say that /ingates/0/exceeds_velocity_limit is False",)
-    }
 
 
 # --- Judgments -----------------------------------------------------------------------------
@@ -380,7 +411,7 @@ def test_only_what_a_person_has_to_read_is_written_once(contexts: Contexts) -> N
     text = dump_judgments(only, evaluation)
     assert text.count("[[judgment]]") == 1
     assert "# Question: How heavy is my casting?" in text
-    assert "# To judge: What is the alloy called?" in text
+    assert "# To judge: what is the alloy called?" in text
     (entry,) = load_judgments(text)
     assert entry == judgment(new, "open")
     assert dump_judgments(only, evaluation, [entry]) == ""
@@ -493,7 +524,7 @@ def test_one_wrong_run_makes_a_scenario_unstable(contexts: Contexts) -> None:
 
 def test_a_criterion_that_judged_no_run_has_no_share(contexts: Contexts) -> None:
     result = evaluate(
-        one_scenario("cube-mass-without-density-en"),
+        one_scenario("cylinder-riser-en"),
         contexts,
         reference_provider,
         runs=1,
