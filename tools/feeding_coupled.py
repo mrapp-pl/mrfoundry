@@ -90,7 +90,18 @@ def coupled_run(
     remove: bool = True,
     end_time_s: float = 2e5,
 ) -> CoupledRun:
-    """Freeze ``case`` with the ledger of ``model``; ``remove=False`` keeps the emptied cells."""
+    """Freeze ``case`` with the ledger of ``model``; ``remove=False`` keeps the emptied cells.
+
+    Raises:
+        ValueError: when the answer would mislead: with ``Moving.LIQUID`` the solid that stays
+            behind keeps every cell in the problem, and with a loss at the top but none in the pipe
+            the loss would leave with the first layer.
+        RuntimeError: when metal is still liquid at ``end_time_s``.
+    """
+    if remove and model.moving is _PROTOTYPE.Moving.LIQUID:
+        raise ValueError("with Moving.LIQUID no cell runs empty, so none can be removed")
+    if remove and top is not None and pipe_w_per_m2_k <= 0.0:
+        raise ValueError("a top that loses heat needs a pipe that loses heat")
     setup = set_up_run(
         case.domain,
         _CASES.materials(freezing_range_k),
@@ -140,4 +151,6 @@ def coupled_run(
                 )
                 step = NativeUpdateStep(problem)
                 length = min(length, 0.5 * step_limit(problem).time_step_s)
+    else:
+        raise RuntimeError(f"metal is still liquid after {end_time_s:g} s")
     return CoupledRun(ledger, solid_s, int(np.count_nonzero(void)), steps)

@@ -360,7 +360,8 @@ class RiserPipe:
     Attributes:
         sink_m: from the top of the riser to the lowest riser cell that is at least half empty.
             With several risers, that of the riser with the smallest margin.
-        margin_m: from there to the lowest cell of that riser; the sound metal above the casting.
+        margin_m: from there to the lowest cell of that riser. It is no proof of sound metal:
+            cells less than half empty may lie in it, above all with :attr:`Moving.LIQUID`.
         riser_void_m3, casting_void_m3: void that metal could have filled. With
             :attr:`Donor.BOOKKEEPING` the riser can give more than it holds.
         other_void_m3: the same in metal that is neither, such as the gating.
@@ -466,6 +467,10 @@ class FeedingObserver:
         if self._ledger is None:
             raise RuntimeError("no run was observed")
         return self._ledger
+
+    def __post_init__(self) -> None:
+        if self.every_steps < 1:
+            raise ValueError("every_steps must be at least 1")
 
     def start(self, run: ObservedRun) -> None:
         """See ``StepObserver.start``."""

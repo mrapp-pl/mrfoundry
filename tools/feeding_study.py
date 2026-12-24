@@ -451,6 +451,20 @@ def limit() -> None:
     table(("riser, mm", "limit", *PIPE_HEAD[:-1]), rows)
 
 
+def steps() -> None:
+    """Fewer steps of the ledger than of the run: what does that cost?"""
+    rows = []
+    chosen = {n: VARIANTS[n] for n in ("highest, slurry", "highest, liquid only")}
+    for diameter, height in ((12, 12), (8, 10), (6, 6)):
+        case = on_cube(diameter, height)
+        for every in (1, 4, 8, 32):
+            _, ledgers = freeze(case, chosen, every_steps=every)
+            voids = [prototype.riser_pipe(ledger).casting_void_m3 for ledger in ledgers.values()]
+            size = f"{diameter * 5} x {height * 5}"
+            rows.append([size, every, *(f"{void * CM3:.3f}" for void in voids)])
+    table(("riser, mm", "steps of the run per balance", *(f"{n}, cm3" for n in chosen)), rows)
+
+
 def length() -> None:
     """A bar with a riser at one end: does the model know a feeding distance?"""
     rows = []
@@ -841,6 +855,7 @@ PARTS: dict[str, Callable[[], None]] = {
     "grid-fine": grid_fine,
     "sinking": sinking,
     "feed-heat": feed_heat,
+    "steps": steps,
     "limit": limit,
     "length": length,
 }

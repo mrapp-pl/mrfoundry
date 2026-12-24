@@ -280,3 +280,18 @@ def test_inputs_without_a_physical_meaning_are_refused() -> None:
         Shrinkage(BETA, 0.0, ((0.0, 0.0), (float("nan"), 0.5), (1.0, 1.0)))
     with pytest.raises(ValueError, match="no density at this superheat"):
         Shrinkage(BETA, 0.03).liquid_density(np.zeros(1), np.array([50.0]))
+
+
+def test_a_coupled_run_that_would_mislead_is_refused() -> None:
+    case = cases.mold("block", cases.blocks((R, (0, 0, 0), (3, 3, 3))), 0.01, 2, open_top=True)
+    with pytest.raises(ValueError, match="no cell runs empty"):
+        coupled.coupled_run(case, Model(PLAIN, moving=Moving.LIQUID))
+    with pytest.raises(ValueError, match="needs a pipe that loses heat"):
+        coupled.coupled_run(case, Model(PLAIN), top=cases.hot_top)
+    with pytest.raises(RuntimeError, match="still liquid"):
+        coupled.coupled_run(case, Model(PLAIN), end_time_s=1.0)
+
+
+def test_the_observer_needs_a_step() -> None:
+    with pytest.raises(ValueError, match="every_steps"):
+        prototype.FeedingObserver(Model(PLAIN), every_steps=0)
