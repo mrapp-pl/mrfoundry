@@ -4,6 +4,8 @@ A package that imports a third-party module (or another ``mrfoundry`` package) o
 some other declared dependency happens to pull it in breaks as soon as that dependency stops
 doing so. This test reads the imports of each workspace package with ``ast`` (no package is
 imported) and compares them with the ``[project] dependencies`` of its own ``pyproject.toml``.
+A distribution of an extra (``[project.optional-dependencies]``) may be missing, so it counts as
+declared only for an import that a ``try`` with ``except ImportError`` guards.
 """
 
 import ast
@@ -35,12 +37,15 @@ def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def declared_distributions(pyproject: Path) -> set[str]:
-    """Normalized names of the ``[project] dependencies`` of ``pyproject``."""
+def declared_distributions(pyproject: Path, *, extras: bool = False) -> set[str]:
+    """Normalized names of the ``[project] dependencies`` of ``pyproject``, or of its extras."""
     with pyproject.open("rb") as handle:
         project = tomllib.load(handle)["project"]
+    requirements = project.get("dependencies", [])
+    if extras:
+        requirements = sum(project.get("optional-dependencies", {}).values(), [])
     names = set()
-    for requirement in project.get("dependencies", []):
+    for requirement in requirements:
         match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
         assert match is not None, f"{pyproject}: unreadable requirement {requirement!r}"
         names.add(normalize(match.group(1)))
@@ -72,6 +77,28 @@ def imported_modules(source: str) -> set[str]:
     return modules
 
 
+class _DropGuardedImports(ast.NodeTransformer):
+    """Empties the body of every ``try`` that has an ``except ImportError``."""
+
+    def visit_Try(self, node: ast.Try) -> ast.Try:
+        self.generic_visit(node)
+        caught = {
+            name.id
+            for handler in node.handlers
+            if handler.type is not None
+            for name in ast.walk(handler.type)
+            if isinstance(name, ast.Name)
+        }
+        if caught & {"ImportError", "ModuleNotFoundError"}:
+            node.body = [ast.Pass()]
+        return node
+
+
+def unguarded_modules(source: str) -> set[str]:
+    """The modules of ``imported_modules`` that ``source`` cannot do without."""
+    return imported_modules(ast.unparse(_DropGuardedImports().visit(ast.parse(source))))
+
+
 def distribution_of(module: str) -> str:
     """Normalized distribution name that provides ``module`` (from ``imported_modules``)."""
     if module.startswith(f"{NAMESPACE}."):
@@ -83,12 +110,16 @@ def undeclared_imports(package_dir: Path) -> dict[str, list[str]]:
     """Distribution -> files of ``package_dir/src`` that import it without declaring it."""
     own = normalize(package_dir.name)
     declared = declared_distributions(package_dir / "pyproject.toml")
+    optional = declared_distributions(package_dir / "pyproject.toml", extras=True)
     src = package_dir / "src"
     missing: dict[str, list[str]] = {}
     for path in sorted(src.rglob("*.py")):
-        for module in imported_modules(path.read_text(encoding="utf-8")):
+        source = path.read_text(encoding="utf-8")
+        unguarded = unguarded_modules(source)
+        for module in imported_modules(source):
             distribution = distribution_of(module)
-            if distribution != own and distribution not in declared:
+            allowed = declared if module in unguarded else declared | optional
+            if distribution != own and distribution not in allowed:
                 missing.setdefault(distribution, []).append(path.relative_to(src).as_posix())
     return missing
 
@@ -203,6 +234,28 @@ def test_undeclared_import_is_reported(tmp_path: Path) -> None:
         "pydantic": ["mrfoundry/demo/a.py"],
         "mrf-project": ["mrfoundry/demo/a.py"],
     }
+
+
+@pytest.mark.parametrize(
+    ("source", "missing"),
+    [
+        ("try:\n    import h5py\nexcept ImportError:\n    h5py = None\n", False),
+        ("import h5py\n", True),
+        ("try:\n    import h5py\nexcept ValueError:\n    h5py = None\n", True),
+        ("try:\n    import h5py\nexcept ImportError:\n    pass\nimport h5py\n", True),
+        ("try:\n    import yaml\nexcept ImportError:\n    yaml = None\n", True),
+    ],
+    ids=["guarded", "not guarded", "other error", "guarded once", "in no extra"],
+)
+def test_an_extra_declares_only_guarded_imports(tmp_path: Path, source: str, missing: bool) -> None:
+    package_dir = tmp_path / "mrf-demo"
+    (package_dir / "src").mkdir(parents=True)
+    (package_dir / "pyproject.toml").write_text(
+        '[project]\nname = "mrf-demo"\n[project.optional-dependencies]\nresults = ["h5py>=3"]\n',
+        encoding="utf-8",
+    )
+    (package_dir / "src" / "a.py").write_text(source, encoding="utf-8")
+    assert bool(undeclared_imports(package_dir)) is missing
 
 
 def test_failure_message_points_to_the_import_name_map() -> None:
