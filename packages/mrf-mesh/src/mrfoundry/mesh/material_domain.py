@@ -1164,7 +1164,7 @@ def _body_warnings(
         reason = "no voxel center lies inside it; the spacing is too coarse"
     elif cells.outside_count == cells.voxel_count:
         reason = (
-            "it lies outside the box of the metal and the sand thickness"
+            "it lies outside the box of the mold"
             if cut_off
             else "it lies behind the plane where the model is cut"
         )
@@ -1185,7 +1185,7 @@ def _body_warnings(
         text = (
             f"the domain cuts off {_cells_text(cut_off)} of the {cells.voxel_count} "
             f"cells of {name}, a {body.category.value}; give a larger sand thickness on that "
-            "side"
+            "side, or a larger mold_above_open_top_m if that sets the height there"
         )
         warnings.append(
             RuleWarning(
@@ -1313,7 +1313,8 @@ def generate_material_domain(
     if direction in cut_sides:
         raise ValueError(
             f"the open top points to {_side_name(*direction)}, where the sand thickness is 0: a "
-            "liquid surface is no plane of symmetry"
+            "liquid surface is no plane of symmetry; if the mold ends level with the open top, "
+            "keep the sand and set mold_above_open_top_m to 0"
         )
     mold_height = _checked_mold_height(mold_above_open_top_m, direction)
     table = MaterialTable.of(
@@ -1341,7 +1342,12 @@ def generate_material_domain(
     if mold_height is not None and direction is not None:
         axis, upwards = direction
         sand[axis][int(upwards)] = _sand_above_metal(
-            {given[index].name: (fill, index in opened) for index, fill in metal.items()},
+            [
+                (given[index].name, metal[index], index in opened)
+                for index in sorted(
+                    metal, key=lambda index: CATEGORY_PRIORITY[given[index].category]
+                )
+            ],
             direction,
             _cells_to_cover(mold_height, grid.spacing_m[axis], 0.0) if mold_height else 0,
         )
@@ -1389,6 +1395,9 @@ def generate_material_domain(
             tags[region][free] = tag_of[index]
         cut_off = _cut_by_the_box(fill, cells[index], np.array(low), shape, cut_sides)
         warnings[index] = _body_warnings(body, fill, cells[index], cut_off)
+        if mold_height is not None and not body.category.is_metal:
+            for top in tops.values():
+                top.check_not_under(fill)
         if index in opened:
             assert direction is not None
             tops[index] = _Top.of(body, fill, free, direction, grid, _OPEN_TOP)
@@ -1736,36 +1745,47 @@ def _checked_mold_height(value: float | None, up: tuple[int, bool] | None) -> fl
 
 
 def _sand_above_metal(
-    metal: Mapping[str, tuple[_Fill, bool]], up: tuple[int, bool], above: int
+    metal: Sequence[tuple[str, _Fill, bool]], up: tuple[int, bool], above: int
 ) -> int:
     """Cells of sand above all metal when the mold ends ``above`` cells over the highest open top.
 
-    ``metal`` gives the cells of each metal body and whether its top is open. Metal without an open
-    top needs a cell of mold above it.
+    ``metal`` gives the name and the cells of each metal body and whether its top is open, the body
+    that keeps a shared cell first. Metal without an open top needs a cell of mold above it, unless
+    the cells there belong to another body.
     """
     axis, upwards = up
-    heights = {
-        name: int(fill.high[axis]) if upwards else -int(fill.low[axis])
-        for name, (fill, _) in metal.items()
-        if fill.mask.size
-    }
-    levels = [heights[name] for name, (_, is_open) in metal.items() if is_open and name in heights]
+    filled = [entry for entry in metal if entry[1].mask.size]
+    heights = [int(fill.high[axis]) if upwards else -int(fill.low[axis]) for _, fill, _ in filled]
+    levels = [height for height, (_, _, is_open) in zip(heights, filled, strict=True) if is_open]
     if not levels:
         return above  # an open body without a cell: an error with its own text follows
     end = max(levels) + above
-    bare = [
-        name
-        for name, (_, is_open) in metal.items()
-        if not is_open and heights.get(name, end - 1) >= end
-    ]
+    bare: list[str] = []
+    for index, (name, fill, is_open) in enumerate(filled):
+        if is_open or heights[index] < end:
+            continue
+        top = np.argwhere(fill.mask) + fill.low
+        # The cells of the last layer of the mold and those above it.
+        top = top[top[:, axis] >= end - 1 if upwards else top[:, axis] <= -end]
+        for _, other, _ in filled[:index]:
+            top = top[~_holds(other, top)]
+        if len(top):
+            bare.append(repr(name))
     if bare:
-        names = ", ".join(repr(name) for name in bare)
         raise ValueError(
-            f"the mold ends {above} cells above the highest open top, but {names} "
-            "reaches that height without an open top; give a larger mold_above_open_top_m, or open "
-            "the top of that body as well"
+            f"the mold ends {_cells_text(above)} above the highest open top, but the metal of "
+            f"{', '.join(bare)} reaches that height without an open top; it needs mold above it, "
+            "so give a larger mold_above_open_top_m, or open the top of that body as well"
         )
-    return end - max(heights.values())
+    return end - max(heights)
+
+
+def _holds(fill: _Fill, cells: NDArray[np.int64]) -> NDArray[np.bool_]:
+    """Which of the lattice cells (n, 3) the body has."""
+    at = cells - fill.low
+    held = np.all((at >= 0) & (at < fill.mask.shape), axis=1)
+    held[held] = fill.mask[tuple(at[held].T)]
+    return held
 
 
 @dataclass(frozen=True)
@@ -1859,9 +1879,27 @@ class _Top:
     def check_uncovered(self, ids: NDArray[np.uint8], low: NDArray[np.int64]) -> None:
         """No body may lie above the top; ``ids`` does not hold the filling sand yet."""
         if any(np.any(cells[self.columns] != OUTSIDE_DOMAIN_ID) for cells in self.layers(ids, low)):
-            raise ValueError(
-                f"another body lies above the open top of {self.name!r}; a covered top is not open"
-            )
+            raise _covered(self.name)
+
+    def check_not_under(self, fill: _Fill) -> None:
+        """The same for one body, also where the mold ends below it."""
+        if not fill.mask.size:
+            return
+        first = self.layer + 1 - int(fill.low[self.axis])
+        beyond = slice(max(first, 0), None) if self.upwards else slice(None, max(first - 1, 0))
+        above = np.moveaxis(fill.mask, self.axis, 0)[beyond].any(axis=0)
+        columns = np.moveaxis(self.columns, self.axis, 0)[0]
+        ours, theirs = np.delete(self.low, self.axis), np.delete(fill.low, self.axis)
+        start = np.maximum(ours, theirs)
+        stop = np.minimum(ours + columns.shape, theirs + above.shape)
+        if np.any(start >= stop):
+            return
+        a, b = (
+            cells[tuple(slice(int(i), int(j)) for i, j in zip(start - at, stop - at, strict=True))]
+            for cells, at in ((columns, ours), (above, theirs))
+        )
+        if np.any(a & b):
+            raise _covered(self.name)
 
     def open(self, ids: NDArray[np.uint8], low: NDArray[np.int64]) -> None:
         """Take the cells above the top out of the domain."""
@@ -1891,6 +1929,12 @@ class _Top:
             voxel_area_m2=self._voxel_area_m2(spacing_m),
             surface_area_m2=self.surface_area_m2,
         )
+
+
+def _covered(name: str) -> ValueError:
+    return ValueError(
+        f"another body lies above the open top of {name!r}; a covered top is not open"
+    )
 
 
 def _top_area_m2(

@@ -55,6 +55,7 @@ from mrfoundry.solid.conditions import (
     InstantFill,
     OuterConditions,
     RunSettings,
+    Side,
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
@@ -167,7 +168,7 @@ def simulate_solidification(
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
-    setup = set_up_run(grid, materials, initial, outer)
+    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer))
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -533,6 +534,17 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
     )
 
 
+def _mold_end(
+    domain: GeneratedMaterialDomain | MaterialDomain, outer: OuterConditions
+) -> Side | None:
+    """The upper side, when the height of the mold and a condition for its surface are given."""
+    if not isinstance(domain, GeneratedMaterialDomain) or domain.mold_above_open_top_m is None:
+        return None
+    top = domain.open_tops[0]
+    side = Side(f"{'xyz'[top.axis]}_{'max' if top.upwards else 'min'}")
+    return side if side in outer.sides else None
+
+
 def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
     difference_k = abs(initial.pour_temperature_k - initial.mold_temperature_k)
     accepted = ValidityRange(min=0.0, max=BOX_HEATING_TOLERANCE * difference_k, unit="K")
@@ -548,8 +560,9 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
                 f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
                 f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
                 "too small, so its outer sides change the result; if the box ends at a plane "
-                "of symmetry, give that side as a SymmetryPlane; if the mold really ends there, "
-                "give that side a condition for the heat it loses"
+                "of symmetry, give that side as a SymmetryPlane; if the mold really ends at the "
+                "level of an open top, give the domain mold_above_open_top_m and that side a "
+                "condition"
             ),
         )
     ]

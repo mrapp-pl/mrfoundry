@@ -684,6 +684,7 @@ def prepare_solidification(
         mold_above_open_top_m=inputs.mold_above_open_top_m,
         max_cells=limits.max_cells,
     )
+    _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
 
     stages.start(STAGE_RUN_ESTIMATE)
@@ -957,7 +958,9 @@ class _Given:
         assert mold is not None
         assert materials is not None
         origin = "caller"
-        cut = _cut_sides(inputs.sand_thickness_m, inputs.outer)
+        cut = _cut_sides(
+            inputs.sand_thickness_m, inputs.outer, has_open_top=bool(_open_tops(inputs))
+        )
         warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer, cut))
         if inputs.materials is None and resolver is not None:
             profile = resolver.profile
@@ -1280,7 +1283,9 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
     return tuple(regions)
 
 
-def _cut_sides(sand_thickness_m: ArrayLike, outer: OuterConditions | None) -> frozenset[Side]:
+def _cut_sides(
+    sand_thickness_m: ArrayLike, outer: OuterConditions | None, *, has_open_top: bool
+) -> frozenset[Side]:
     """The sides without sand, where the casting is cut; each must be a plane of symmetry."""
     thickness = np.asarray(sand_thickness_m, dtype=object)
     if thickness.shape != (len(_SIDES), 2):
@@ -1298,8 +1303,28 @@ def _cut_sides(sand_thickness_m: ArrayLike, outer: OuterConditions | None) -> fr
                 f"the sand thickness on {side.value} is 0, so the casting is cut there and the "
                 "side must be a plane of symmetry: give outer.sides a SymmetryPlane for it, or "
                 "give that side sand"
+                + (
+                    "; for a mold that ends level with an open top, give sand and set "
+                    "mold_above_open_top_m to 0"
+                    if has_open_top
+                    else ""
+                )
             )
     return frozenset(cut)
+
+
+def _require_free_open_tops(domain: GeneratedMaterialDomain, outer: OuterConditions | None) -> None:
+    """Where the mold ends at an open top, a symmetry plane would replace the open surface."""
+    if domain.mold_above_open_top_m is None or outer is None:
+        return
+    top = domain.open_tops[0]
+    side = _SIDES[top.axis][top.upwards]
+    if isinstance(outer.sides.get(side), SymmetryPlane):
+        raise ValueError(
+            f"mold_above_open_top_m says that the mold ends on {side.value}, but outer.sides "
+            "gives that side a SymmetryPlane, which would close the open top; give the side a "
+            "condition of the upper surface of the mold"
+        )
 
 
 def _symmetry_warnings(

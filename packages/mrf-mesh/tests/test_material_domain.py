@@ -2120,3 +2120,44 @@ def test_a_height_of_the_mold_that_is_no_height_is_refused(
         )
     with pytest.raises(ValueError, match="needs a body with an open top"):
         generate_material_domain([casting], _lattice(), **given, mold_above_open_top_m=0.0)
+
+
+@pytest.mark.parametrize("up", [(0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0)])
+@pytest.mark.parametrize("height", [None, 0.0, H, 3 * H])
+def test_a_covered_top_is_an_error_for_every_height_of_the_mold(
+    up: tuple[float, float, float], height: float | None
+) -> None:
+    axis = int(np.argmax(np.abs(up)))
+    sign = int(up[axis])
+
+    def turned(low: tuple[int, int, int], high: tuple[int, int, int]) -> SurfaceMesh:
+        """A box given with z up, turned to the direction up."""
+        ends = [[low[0], high[0]], [low[1], high[1]]]
+        ends.insert(axis, sorted((sign * low[2], sign * high[2])))
+        a, b, c = ends
+        return _box((a[0], b[0], c[0]), (a[1], b[1], c[1]))
+
+    casting = _body("casting", CASTING, turned((0, 0, 0), (4, 4, 4)))
+
+    def generate(*others: DomainBody) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, *others],
+            _lattice(),
+            sand_thickness_m=4 * H,
+            sand_material=FILLING_SAND,
+            open_tops=["casting"],
+            up=up,
+            mold_above_open_top_m=height,
+        )
+
+    for name, category, material in (
+        ("core", SAND, OTHER_SAND),
+        ("lid", CHILL, CHILL_METAL),
+    ):
+        with pytest.raises(ValueError, match="another body lies above the open top"):
+            generate(_body(name, category, turned((3, 1, 4), (6, 3, 7)), material))
+        # Beside the top, and as high.
+        generate(_body(name, category, turned((4, 1, 0), (6, 3, 7)), material))
+    # A gate inside the casting, up to its top: all its cells belong to the casting.
+    gate = generate(_body("gate", GATING, turned((1, 1, 1), (3, 3, 4))))
+    np.testing.assert_array_equal(gate.domain.material_ids > 0, generate().domain.material_ids > 0)

@@ -120,8 +120,11 @@ def set_up_run(
     materials: Mapping[str, ResolvedMaterial],
     initial: InstantFill,
     outer: OuterConditions,
+    mold_end: Side | None = None,
 ) -> RunSetup:
     """Check the inputs of a run and build its conduction problem.
+
+    ``mold_end`` is a side where the real mold ends, so that its cells may get warm.
 
     Raises:
         ValueError: for any input the run cannot use (module docstring).
@@ -153,7 +156,7 @@ def set_up_run(
             contact[metal.material_id, mold.material_id] = resistance
             contact[mold.material_id, metal.material_id] = resistance
 
-    faces, outer_mold_cells, open_metal_m2 = _outer_faces(domain, outer, notes)
+    faces, outer_mold_cells, open_metal_m2 = _outer_faces(domain, outer, notes, mold_end)
     start_k = {
         entry.material_id: (
             initial.pour_temperature_k if entry.category.is_metal else initial.mold_temperature_k
@@ -365,7 +368,7 @@ def _shafts(domain: MaterialDomain, metal: NDArray[np.bool_]) -> NDArray[np.bool
 
 
 def _outer_faces(
-    domain: MaterialDomain, outer: OuterConditions, notes: _Notes
+    domain: MaterialDomain, outer: OuterConditions, notes: _Notes, mold_end: Side | None
 ) -> tuple[tuple[OuterFaces, ...], IndexArray, float]:
     """The outer faces that let heat pass, the outer mold cells and the open metal area."""
     metal = domain.mask_of(*(category for category in MaterialCategory if category.is_metal))
@@ -390,7 +393,8 @@ def _outer_faces(
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
             elif side is not Side.OUTSIDE:
-                outer_mold |= mask
+                if side is not mold_end:
+                    outer_mold |= mask
             else:
                 low, high = lower_cells(axis), upper_cells(axis)
                 for own, other in ((low, high), (high, low)):

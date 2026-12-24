@@ -1676,3 +1676,42 @@ def test_a_whole_casting_beside_a_cut_riser_gives_a_warning() -> None:
     half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
     run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
     assert "whole_body_at_cut_side" not in quantities(run)
+
+
+def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
+    warming = "outer_mold_temperature_rise_k"
+
+    def run(sand_m: float, sides: dict[Side, Any]) -> SolidificationRun:
+        return run_solidification(
+            CUBE.mesh,
+            inputs(
+                open_casting_top=True,
+                up=(0.0, 0.0, 1.0),
+                outer=OuterConditions(sides, open_metal=Adiabatic()),
+                settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+                spacing_m=0.01,
+                sand_thickness_m=sand_m,
+                mold_above_open_top_m=0.0,
+            ),
+        )
+
+    air = {Side.Z_MAX: Convection(20.0, 300.0, "fictitious")}
+    # The sand beside the top gets hot. That is an error of the box only without a condition.
+    assert warming in quantities(run(0.1, {}))
+    assert warming not in quantities(run(0.1, air))
+    # The other sides still count.
+    assert warming in quantities(run(0.01, air))
+
+    with pytest.raises(ValueError, match="would close the open top"):
+        run(0.1, {Side.Z_MAX: SymmetryPlane()})
+
+
+def test_a_level_mold_is_no_side_without_sand() -> None:
+    given = inputs(
+        open_casting_top=True,
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Adiabatic()),
+        sand_thickness_m=[(0.03, 0.03), (0.03, 0.03), (0.03, 0.0)],
+    )
+    with pytest.raises(ValueError, match="set mold_above_open_top_m to 0"):
+        run_solidification(CUBE.mesh, given)
