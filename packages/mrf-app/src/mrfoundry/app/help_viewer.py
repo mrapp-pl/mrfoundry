@@ -255,7 +255,12 @@ def add_heading_anchors(document: QTextDocument) -> None:
     ``troubleshooting.md#analysis`` would otherwise open the page at its top. A repeated
     heading gets ``-1``, ``-2`` ... as on GitHub. ``QTextBrowser`` reuses one document for
     every page, so this runs on every page change.
+
+    The whole page is laid out first. Qt lays out a long page in steps, and a format change
+    that comes before the last step leaves paragraphs below it with a height of 0: they are
+    not drawn until the window is resized.
     """
+    document.documentLayout().documentSize()  # asking for the size finishes the layout
     seen: dict[str, int] = {}
     block = document.begin()
     while block.isValid():

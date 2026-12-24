@@ -616,6 +616,28 @@ def test_no_warnings() -> None:
     assert '<p class="ok">No warnings.</p>' in _render(_inputs(riser_volumes_m3=()))
 
 
+def test_no_warnings_says_which_when_the_document_has_others() -> None:
+    inputs = _inputs(riser_volumes_m3=())
+    out = render_gating_section(inputs, _calculate(inputs), has_other_warnings=True)
+    assert '<p class="ok">No warnings of the calculation.</p>' in out
+    assert "No warnings." not in out
+
+
+def test_the_warnings_of_the_result_do_not_depend_on_others() -> None:
+    inputs = _inputs()
+    warning = RuleWarning(
+        code=WarningCode.NON_FINITE,
+        quantity="fictitious_m",
+        value=float("nan"),
+        valid_range=ValidityRange(min=0.5, max=1.0, unit="m"),
+        message="fictitious",
+    )
+    result = _calculate(inputs).with_warnings(warning)
+    out = render_gating_section(inputs, result, has_other_warnings=True)
+    assert out == render_gating_section(inputs, result)
+    assert "No warnings" not in out
+
+
 _DOCSTRING_LIMITS = (
     "``mu`` and the metal level in the pouring basin are constant during the pour;",
     "freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and "
@@ -687,7 +709,10 @@ def test_the_chart_mass_quantity_is_that_of_the_rules() -> None:
 
 # --- escaping, determinism, matching inputs -----------------------------------------------
 
-HOSTILE_KEY = f"<img/src=x/onerror=alert`1`>&\"'{RLO}2000"
+HOSTILE_KEY = "<img/src=x/onerror=alert`1`>&\"'2000"
+# The rules refuse a key with a format character, but the section also shows keys that no
+# rule has checked.
+HOSTILE_UNCHECKED_KEY = f"{HOSTILE_KEY}{RLO}"
 HOSTILE_NAME = f"</td><script>alert('x')</script>{RLO}"
 
 
@@ -699,9 +724,9 @@ def _assert_harmless(out: str, plain: str) -> None:
     assert out.count(RLO) == out.count(PDF)
 
 
-def test_hostile_source_keys_are_escaped() -> None:
-    key = (HOSTILE_KEY,)
-    inputs = _inputs(
+def _inputs_with_key(source_key: str) -> GatingInputs:
+    key = (source_key,)
+    return _inputs(
         density_liquid_kg_per_m3=SourcedValue(7000.0, key),
         density_solid_kg_per_m3=SourcedValue(8000.0, key),
         loss_coefficient=LossCoefficientInput(value=0.5, source_keys=key),
@@ -722,21 +747,32 @@ def test_hostile_source_keys_are_escaped() -> None:
             filter_to_choke_ratio=SourcedValue(4.0, key),
         ),
     )
-    result = _calculate(inputs)
+
+
+def test_hostile_source_keys_are_escaped() -> None:
+    result = _calculate(_inputs_with_key(HOSTILE_KEY))
     assert any(HOSTILE_KEY in warning.message for warning in result.warnings)
-    out = render_gating_section(inputs, result)
+    out = render_gating_section(_inputs_with_key(HOSTILE_KEY), result)
+    assert not re.search(r"<(script|img)", out)
+    assert f"<code>{html.escape(HOSTILE_KEY)}</code>" in out
+    # A result that was not checked by today's rules may hold a format character in a key.
+    unchecked = result.model_copy(update={"source_keys": (HOSTILE_UNCHECKED_KEY,)})
+    out = render_gating_section(_inputs_with_key(HOSTILE_UNCHECKED_KEY), unchecked)
     _assert_harmless(out, _render(_inputs()))
-    assert f"<code>{html.escape(HOSTILE_KEY)}{PDF}</code>" in out
+    assert f"<code>{html.escape(HOSTILE_UNCHECKED_KEY)}{PDF}</code>" in out
 
 
 def test_hostile_names_are_escaped() -> None:
-    # Without a pour time the names are not checked, so any text reaches the section.
+    # Without a pour time the names and the key of the gating ratio are not checked, so any
+    # text reaches the section.
     chart = dataclasses.replace(_chart(30.0, 40.0), source_keys=(HOSTILE_KEY,))
     inputs = _inputs(
         pour_time=chart,
         mold_class=HOSTILE_NAME,
         gating_ratio=GatingRatioInput(
-            ratio=(1.0, 2.0, 2.0), system_type=HOSTILE_NAME, source_keys=(HOSTILE_KEY,)
+            ratio=(1.0, 2.0, 2.0),
+            system_type=HOSTILE_NAME,
+            source_keys=(HOSTILE_UNCHECKED_KEY,),
         ),
     )
     out = _render(inputs)

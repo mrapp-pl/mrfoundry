@@ -16,6 +16,9 @@ and :mod:`mrfoundry.app.main_window_mold`:
   (``window._start_job(...)``). The background job handling, which every job uses, is in
   :mod:`mrfoundry.app.main_window_jobs`; ``MainWindow`` keeps a method for each of its names,
   ``_start_job`` among them.
+- Each of the three functions that start a job first commits a parting height that is typed but
+  not confirmed yet, also when no job starts then. A shortcut or a button's mnemonic calls them
+  without taking the focus from the field, and a height committed once the job runs is refused.
 - Translated texts keep the ``MainWindow`` translation context: every text is a literal
   ``QCoreApplication.translate("MainWindow", "...")`` call, which ``pyside6-lupdate`` reads, so
   the ``.ts`` files do not change.
@@ -78,6 +81,7 @@ def find_hot_spots(window: "MainWindow") -> bool:
     (:func:`~mrfoundry.app.hot_spot_cost.hot_spot_step_cost`). Nothing is stored.
     Returns ``False`` when there is nothing to do, a job runs or the user declines.
     """
+    window.parting_plane_panel.commit_pending_input()
     shown, mesh = window._shown, window._surface_mesh
     if window.is_busy or shown is None or mesh is None:
         return False
@@ -108,7 +112,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failed = False
-    window.feeding_zone_panel.set_analysis(result)
+    window.feeding_zone_panel.set_analysis(result, shown.warnings)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()
@@ -140,6 +144,7 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
     itself from the count at h). Nothing is stored. Returns ``False`` when there are no
     zones, a job runs or the user declines.
     """
+    window.parting_plane_panel.commit_pending_input()
     shown, mesh = window._shown, window._surface_mesh
     analysis = window.feeding_zone_panel.analysis
     if window.is_busy or shown is None or mesh is None or analysis is None:
@@ -218,6 +223,7 @@ def find_feeding_routes(window: "MainWindow") -> bool:
     There is no default riser zone. Nothing is stored. Returns ``False`` when no zone is
     selected or a job runs.
     """
+    window.parting_plane_panel.commit_pending_input()
     shown = window._shown
     analysis = window.feeding_zone_panel.analysis
     risers = window.feeding_zone_panel.selected_zones
