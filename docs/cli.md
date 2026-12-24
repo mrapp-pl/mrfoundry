@@ -1130,7 +1130,10 @@ warning: the volume profile covers the casting alone: the risers fill together w
   With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
   with its area.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
-  them, with those of reading the casting model.
+  them, with those of reading the casting model. When several warnings have the same text, each of
+  these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
+  example, the warning about the choke formula is printed as `warning: out_of_range: ...` and as
+  `warning: low_confidence: ...`.
 - When the pour time chart does not cover the mass, the result is incomplete: a chart is never
   extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
   the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
