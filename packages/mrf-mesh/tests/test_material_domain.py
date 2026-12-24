@@ -9,6 +9,8 @@ import dataclasses
 import json
 import math
 import tracemalloc
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -1277,6 +1279,180 @@ def test_the_staircase_of_a_round_open_top_is_reported() -> None:
     assert interface.surface_area_m2 == pytest.approx(side_and_bottom_m2, rel=1e-6)
 
 
+def _joined(*meshes: SurfaceMesh) -> SurfaceMesh:
+    """One body of several shells."""
+    first = np.cumsum([0, *(len(mesh.vertices_m) for mesh in meshes)])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([mesh.vertices_m for mesh in meshes]),
+        np.concatenate([mesh.faces + n for mesh, n in zip(meshes, first, strict=False)]),
+        merge_vertices=False,
+    )
+
+
+def _shaped_top(height_m: Callable[[NDArray[np.float64]], NDArray[np.float64]]) -> SurfaceMesh:
+    """A box of 8 x 8 x 8 cells with small triangles, whose top is raised by ``height_m``."""
+    box = trimesh.creation.box(bounds=[[0.0] * 3, [8 * H] * 3]).subdivide().subdivide().subdivide()
+    vertices = np.array(box.vertices)
+    top = vertices[:, 2] > 8 * H - 1e-9
+    vertices[top, 2] += height_m(vertices[top])
+    return SurfaceMesh.from_arrays(vertices, box.faces)
+
+
+@pytest.mark.parametrize(
+    ("name", "height_m"),
+    [
+        ("tilted by 1e-5", lambda v: 1e-5 * v[:, 0]),
+        ("tilted by 1 %", lambda v: 1e-2 * v[:, 0]),
+        ("dome of 10 m", lambda v: -((v[:, 0] - 0.02) ** 2 + (v[:, 1] - 0.02) ** 2) / 20.0),
+    ],
+)
+@pytest.mark.parametrize("fine", [True, False])
+def test_a_top_that_is_level_for_the_grid_is_open(name: str, height_m: Any, fine: bool) -> None:
+    mesh = _shaped_top(height_m)
+    if not fine:
+        box = _box((0, 0, 0), (8, 8, 8))
+        vertices = box.vertices_m.copy()
+        top = vertices[:, 2] > 0.02
+        vertices[top, 2] += height_m(vertices[top])
+        mesh = SurfaceMesh.from_arrays(vertices, box.faces)
+    result = _open(_body("riser", RISER, mesh), names=("riser",))
+    [top_of] = result.open_tops
+    assert top_of.voxel_area_m2 == pytest.approx(64 * H * H), name
+    assert top_of.surface_area_m2 == pytest.approx(64 * H * H, rel=1e-6), name
+    assert material_domain.OPEN_TOP_AREA_RATIO_QUANTITY not in _quantities(result)
+
+
+@pytest.mark.parametrize(
+    ("height_m", "message"),
+    [
+        (lambda v: 0.05 * v[:, 0], "not flat"),
+        (lambda v: v[:, 0], "not flat"),
+        # Level over a strip one cell wide, then down.
+        (lambda v: -0.05 * np.maximum(v[:, 0] - H, 0.0), "not flat"),
+        # A point that no cell center meets.
+        (lambda v: np.where(np.hypot(v[:, 0] - 0.02, v[:, 1] - 0.02) < 1e-9, 3 * H, 0.0), None),
+    ],
+)
+def test_a_top_that_is_not_level_is_refused(height_m: Any, message: str | None) -> None:
+    body = _body("riser", RISER, _shaped_top(height_m))
+    with pytest.raises(ValueError, match=message or r"not flat|too thin for the grid"):
+        _open(body, names=("riser",))
+
+
+def test_a_step_that_the_grid_cannot_show_belongs_to_the_top() -> None:
+    # A raised part 0.4 cells high: all 64 cells of the highest layer are open, and both levels
+    # together have the area of 64 cells.
+    lower, upper = _box((0, 0, 0), (8, 8, 4)), _box((0, 0, 0), (4, 8, 4.4))
+    fused = _joined(_box((4, 0, 0), (8, 8, 4)), upper)
+    result = _open(_body("riser", RISER, fused), names=("riser",))
+    assert result.open_tops[0].voxel_area_m2 == pytest.approx(64 * H * H)
+    assert result.open_tops[0].surface_area_m2 == pytest.approx(64 * H * H)
+    # 0.6 cells higher is a step of the grid: the lower half stays under mold.
+    higher = _joined(_box((4, 0, 0), (8, 8, 4)), _box((0, 0, 0), (4, 8, 4.6)))
+    [top] = _open(_body("riser", RISER, higher), names=("riser",)).open_tops
+    assert top.voxel_area_m2 == pytest.approx(32 * H * H)
+    assert top.surface_area_m2 == pytest.approx(32 * H * H)
+    # A rib that has no cell of its own stands 5 cells higher.
+    rib = _joined(lower, _box((2.6, 0, 2), (3.4, 8, 9)))
+    with pytest.raises(ValueError, match="too thin for the grid"):
+        _open(_body("riser", RISER, rib), names=("riser",))
+
+
+def test_shells_that_overlap_at_the_top_are_refused_and_touching_ones_are_not() -> None:
+    cross = _joined(_box((0, 2, 0), (8, 6, 8)), _box((2, 0, 0), (6, 8, 8)))
+    with pytest.raises(ValueError, match="overlap at its open top"):
+        _open(_body("riser", RISER, cross), names=("riser",))
+    # Shells that overlap below the top are fine, and so are two that touch.
+    below = _joined(_box((0, 0, 0), (8, 8, 4)), _box((2, 2, 2), (6, 6, 8)))
+    assert _open(_body("riser", RISER, below), names=("riser",)).open_tops
+    # They touch in a plane through cell centers.
+    halves = _joined(_box((0, 0, 0), (3.5, 8, 8)), _box((3.5, 0, 0), (8, 8, 8)))
+    [top] = _open(_body("riser", RISER, halves), names=("riser",)).open_tops
+    assert top.surface_area_m2 == pytest.approx(64 * H * H)
+
+
+def test_the_open_area_leaves_the_region_of_its_body() -> None:
+    # A riser of 4 x 4 x 8 cells on a casting of 8 x 8 x 4 cells, in the plane z = 4.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    riser = _body("riser", RISER, _box((2, 2, 4), (6, 6, 12)))
+    result = _open(casting, riser, names=("riser",))
+    areas = {i.category: [i.voxel_area_m2, i.surface_area_m2] for i in result.interfaces}
+    # The casting: 2 * 64 + 4 * 32 - 16 faces. The riser: 4 * 32, without bottom and top.
+    assert areas[CASTING] == pytest.approx([240 * H * H] * 2)
+    assert areas[RISER] == pytest.approx([128 * H * H] * 2)
+
+
+@pytest.mark.parametrize(("axis", "faces"), [(0, 5 * 6), (1, 4 * 6), (2, 4 * 5)])
+def test_the_open_area_with_unequal_cell_edges(axis: int, faces: int) -> None:
+    spacing_m = np.array([0.002, 0.005, 0.003])
+    box = trimesh.creation.box(bounds=[np.zeros(3), np.array([4, 5, 6]) * spacing_m])
+    body = _body("riser", RISER, SurfaceMesh.from_arrays(box.vertices, box.faces))
+    result = _open(body, names=("riser",), up=np.eye(3)[axis], lattice=_lattice(spacing_m))
+    [top] = result.open_tops
+    face_m2 = float(np.prod(np.delete(spacing_m, axis)))
+    assert top.voxel_area_m2 == pytest.approx(faces * face_m2)
+    assert top.surface_area_m2 == pytest.approx(faces * face_m2)
+    record = result.to_provenance()["generation"]["open_tops"][0]
+    assert record["voxel_area_m2"] == top.voxel_area_m2
+    assert record["surface_area_m2"] == top.surface_area_m2
+
+
+@pytest.mark.parametrize(("radius_cells", "word"), [(1.5, "much"), (1.2, "little")])
+def test_the_warning_says_which_way_the_area_is_off(radius_cells: float, word: str) -> None:
+    # Around a cell corner, 4 cell centers lie within 0.71 cells and the next 8 at 1.58. Around
+    # a cell center, 1 + 4 + 4 lie within 1.42 cells.
+    center = 0.5 if word == "much" else 0.0
+    mesh = t0.cylinder(radius_cells * H, 8 * H).mesh
+    moved = mesh.vertices_m - mesh.bounds_m[0] - [radius_cells * H, radius_cells * H, 0.0]
+    moved += np.array([center * H, center * H, 0.0])
+    body = _body("riser", RISER, SurfaceMesh.from_arrays(moved, mesh.faces))
+    result = _open(body, names=("riser",))
+    cells = 9 if word == "much" else 4
+    assert result.open_tops[0].voxel_area_m2 == pytest.approx(cells * H * H)
+    [warning] = [
+        w for w in result.warnings if w.quantity == material_domain.OPEN_TOP_AREA_RATIO_QUANTITY
+    ]
+    assert f"too {word} heat" in warning.message
+
+
+def test_an_open_top_needs_little_memory() -> None:
+    # 40 x 40 x 4 cells of metal under 1000 cells of sand: 48 * 48 * 1008 cells.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (40, 40, 4)))
+    thickness_m = np.array([[4, 4], [4, 4], [4, 1000]]) * H
+
+    def peak(names: tuple[str, ...]) -> int:
+        tracemalloc.start()
+        try:
+            generate_material_domain(
+                [casting],
+                _lattice(),
+                sand_thickness_m=thickness_m,
+                sand_material=FILLING_SAND,
+                open_tops=names,
+                up=(0, 0, 1),
+            )
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    peak(())  # what the first run leaves behind
+    assert peak(("casting",)) < peak(()) + 0.1 * 48 * 48 * 1008
+
+
+def test_the_names_can_come_from_a_generator() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    names: Any = (name for name in ["casting"])
+    assert _open(casting, names=names).domain.cells_of(0) == 16 * 4
+
+
+def test_a_body_beside_the_shaft_is_no_cover() -> None:
+    # The core stands higher than the riser, inside its box but beside its L-shaped top.
+    shape = _joined(_box((0, 0, 0), (8, 4, 8)), _box((0, 4, 0), (4, 8, 8)))
+    core = _body("core", SAND, _box((4, 4, 0), (8, 8, 12)), OTHER_SAND)
+    result = _open(_body("riser", RISER, shape), core, names=("riser",))
+    assert result.domain.cells_of(0) == 48 * 4
+
+
 def test_a_sleeve_around_an_open_riser_is_no_cover() -> None:
     riser = _body("riser", RISER, _box((2, 2, 0), (6, 6, 8)))
     sleeve = _body("sleeve", SLEEVE, _box((0, 0, 0), (8, 8, 8)), SLEEVE_STUFF)
@@ -1298,14 +1474,14 @@ def test_a_top_that_cannot_be_open_is_refused() -> None:
         _open(casting, names=("lid",))
     with pytest.raises(TypeError, match="collection of body names"):
         _open(casting, names="casting")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="not flat"):
+    with pytest.raises(ValueError, match=r"not flat|too thin"):
         _open(_body("ball", RISER, t0.sphere(0.03).mesh), names=("ball",))
     tiny = _body("tiny", RISER, _box((2.1, 2.1, 4), (2.3, 2.3, 4.2)))
     with pytest.raises(ValueError, match="has no cell"):
         _open(casting, tiny, names=("tiny",))
     # The casting takes the cells where the two overlap, the top of the riser among them.
     sunk = _body("riser", RISER, _box((2, 2, 0), (10, 6, 4)))
-    with pytest.raises(ValueError, match="another metal body holds part"):
+    with pytest.raises(ValueError, match="join the two into one body"):
         _open(casting, sunk, names=("riser",))
     beside = _body("riser", RISER, _box((8, 0, 0), (12, 8, 2)))
     with pytest.raises(ValueError, match="metal lies beside the air"):
