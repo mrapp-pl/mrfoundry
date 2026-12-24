@@ -619,9 +619,13 @@ def _resolution_warning(
             f"{format_significant(metal_head_m)} m above the gate"
         )
     if refined.metal_head_error > _HEAD_ERROR_LIMIT:
-        error, where = refined.metal_head_error, f"at {metal}"
+        # At one metal level the head can also be too low, by less than the bound.
+        error = refined.metal_head_error
+        effect = "wrong by up to {percent} % in either direction, and the choke with it"
+        where = f"at {metal}"
     else:
         error = refined.head_error
+        effect = "too high by up to {percent} %, and the choke too small"
         where = (
             f"with the metal level {format_significant(refined.at_head_m)} m above the gate, the "
             "worst of those checked"
@@ -629,7 +633,7 @@ def _resolution_warning(
         if metal:
             at_metal = format_significant(100.0 * refined.metal_head_error, 2)
             where += f"; at {metal}, it is at most {at_metal} %"
-    percent = format_significant(100.0 * error, 2)
+    effect = effect.format(percent=format_significant(100.0 * error, 2))
     advice = (
         f"; fewer equal layers than {layer_count} would leave more levels for these parts"
         if layer_count > 1
@@ -643,8 +647,7 @@ def _resolution_warning(
         message=(
             "flat or nearly flat parts of the casting change its cross-section faster than the "
             f"{len(refined.sections.levels_m)} levels of the fill volume profile resolve: an "
-            f"effective head from it can be too high by up to {percent} %, and the choke too "
-            f"small, {where}{advice}"
+            f"effective head from it can be {effect}, {where}{advice}"
         ),
     )
 

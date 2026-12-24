@@ -1023,6 +1023,7 @@ def test_a_bound_above_the_limit_gives_one_warning_that_names_the_metal_level() 
     assert "at the given metal level, 0.050202 m along up and 0.016902 m above the gate" in (
         warning.message
     )
+    assert "in either direction" in warning.message
     assert "fewer equal layers than 998" in warning.message
     assert "worst of those checked" not in warning.message
     assert warning.valid_range is not None
