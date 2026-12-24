@@ -528,23 +528,19 @@ class _ShellGeometry:
     def columns(self) -> _Columns | None:
         """Broad phase in the xy plane for many point-in-shell tests of the same shell.
 
-        ``None`` when a uniform grid does not suit the triangles, by the measure of
-        :func:`_box_pairs`: the test then makes a broad phase of its own at every call.
+        ``None`` when the triangles take up too many cells, also of larger ones: the test
+        then makes a broad phase of its own at every call.
         """
         boxes = self.triangle_boxes.copy()
         boxes[:, :, 2] = 0.0
         lo, hi = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
         cell = _cell_size(boxes[:0], boxes, lo, hi, 0.0)
-        while True:
-            dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
-            cells = _cell_ranges(boxes, lo, cell, dims, 0.0)
-            entries = int(cells[2].sum())
-            if entries <= _MAX_CELL_ENTRIES:
-                return _Columns(boxes, lo, cell, dims, _sorted_entries(cells, dims))
-            cell = 2.0 * cell
-            wider = np.floor((hi - lo) / cell).astype(np.int64) + 1
-            if 2 * int(_cell_ranges(boxes, lo, cell, wider, 0.0)[2].sum()) > entries:
-                return None
+        for size in (1.0, 2.0, 4.0):
+            dims = np.floor((hi - lo) / (size * cell)).astype(np.int64) + 1
+            cells = _cell_ranges(boxes, lo, size * cell, dims, 0.0)
+            if int(cells[2].sum()) <= _MAX_CELL_ENTRIES:
+                return _Columns(boxes, lo, size * cell, dims, _sorted_entries(cells, dims))
+        return None
 
 
 @dataclass(frozen=True)
