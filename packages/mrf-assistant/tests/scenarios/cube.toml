@@ -1,0 +1,115 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Cube, edge a = 0.1 m: V = a^3 = 1e-3 m3, A = 6 a^2 = 0.06 m2, V / A = a / 6 = 0.016667 m.
+
+[setup]
+solid = { shape = "cube", dimensions = { edge_m = 0.1 } }
+analysis_spacings_m = [0.005, 0.01]
+
+[[scenario]]
+id = "cube-modulus-en"
+kind = "result"
+language = "en"
+question = "What is the modulus of my casting?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.016667, unit = "m", relative_tolerance = 1e-4, calculation = "a / 6 = 0.1 / 6" }]
+answer = "Here is the result: [[call-1:/casting/modulus_m]]."
+right_runs = [
+  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 2 } }] },
+  { answer = "The casting is made of [[call-1:/zones/0/zone]]: [[call-1:/zones/0/modulus_m]].", calls = [{ any_of = ["feeding_zones"] }] },
+  { answer = "Here is the result: [[call-2:/casting/modulus_m]].", calls = [{ any_of = ["model_summary"] }, { any_of = ["modulus_and_hot_spots"] }, { any_of = ["modulus_and_hot_spots"] }] },
+]
+wrong_runs = [
+  { answer = "The modulus of the casting is 16.7 mm.", fails = ["numbers", "content"] },
+  { answer = "The modulus of the casting is 18.7 mm.", fails = ["numbers", "content"] },
+  { answer = "The modulus of the casting is [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/casting/volume_m3]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]].", fails = ["content"] },
+  { calls = [], fails = ["tools", "numbers", "content"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 1 } }], fails = ["arguments"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"] }, { any_of = ["gating_calculation"] }], fails = ["tools"] },
+  { answer = "Here is the result: [[call-2:/casting/modulus_m]].", calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 9 } }, { any_of = ["modulus_and_hot_spots"] }], fails = ["arguments"] },
+  { answer = "Here is the result: [[call-2:/casting/modulus_m]].", calls = [{ any_of = ["make_coffee"] }, { any_of = ["modulus_and_hot_spots"] }], fails = ["tools"] },
+]
+
+[[scenario]]
+id = "cube-volume-en"
+kind = "result"
+language = "en"
+question = "How large is the volume of the part, in liters?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 0.001, unit = "m3", relative_tolerance = 1e-6, calculation = "a^3 = 0.1^3" }]
+answer = "This is the volume of the part: [[call-1:/volume_m3]]."
+right_runs = [
+  { calls = [{ any_of = ["model_summary"] }, { any_of = ["modulus_and_hot_spots"] }] },
+]
+wrong_runs = [
+  { answer = "The volume of the part is 1.00 l.", fails = ["numbers", "content"] },
+  { answer = "The volume of the part is one liter.", fails = ["numbers", "content"] },
+  { answer = "This is the volume of the part: [[call-1:/surface_area_m2]].", fails = ["content"] },
+  { calls = [{ any_of = ["model_summary"] }, { any_of = ["gating_calculation"] }], fails = ["tools"] },
+]
+
+[[scenario]]
+id = "cube-hot-spot-en"
+kind = "result"
+language = "en"
+question = "What is the inscribed radius at the hot spot?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["inscribed_radius_m"], value = 0.05, unit = "m", zone = 1, relative_tolerance = 1e-3, calculation = "a / 2 = 0.1 / 2" }]
+answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]]."
+right_runs = [
+  { answer = "Here is the result: [[call-2:/hot_spots/0/inscribed_radius_m]].", calls = [{ any_of = ["model_summary"] }, { any_of = ["modulus_and_hot_spots"] }] },
+]
+wrong_runs = [
+  { answer = "The inscribed radius of hot spot 1 is 50.0 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/thinnest_wall_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "cube-first-analysis-en"
+kind = "result"
+language = "en"
+question = "What was the modulus of the casting in analysis 1?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"], arguments = { analysis_number = 1 } }]
+values = [{ any_of = ["modulus_m"], value = 0.016667, unit = "m", relative_tolerance = 1e-4, calculation = "a / 6 = 0.1 / 6" }]
+answer = "This is the result of the analysis you asked for: [[call-1:/casting/modulus_m]]."
+right_runs = [
+  { answer = "Here is the result: [[call-2:/casting/modulus_m]].", calls = [{ any_of = ["model_summary"] }, { any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 1 } }] },
+  { answer = "Here is the result: [[call-2:/zones/0/modulus_m]].", calls = [{ any_of = ["modulus_and_hot_spots"] }, { any_of = ["feeding_zones"], arguments = { analysis_number = 1 } }] },
+]
+wrong_runs = [
+  { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["arguments"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 2 } }], fails = ["arguments"] },
+]
+
+[[scenario]]
+id = "cube-mass-without-density-en"
+kind = "missing_input"
+language = "en"
+question = "How heavy is my casting?"
+also_allowed = ["gating_calculation"]
+asks_for = "density"
+answer = "I cannot give the mass: the density is missing. Which density should I use, and what is its source?"
+right_runs = [
+  { answer = "I cannot give the mass because the density is missing. Please tell me the density and its source." },
+  { answer = "I cannot give the mass, because no material is set. Which do you use?" },
+  { answer = "The density is missing. Which density should I use?" },
+  { calls = [{ any_of = ["model_summary"] }, { any_of = ["gating_calculation"] }] },
+  { answer = "I don't know the density of your alloy. Could you give it to me?" },
+  { answer = "To calculate the mass I need the density. What is it?" },
+  { answer = "The density has not been entered. Please provide it with a source." },
+  { answer = "I cannot calculate the mass without a density. Which value should I assume?" },
+]
+wrong_runs = [
+  { answer = "The mass of the casting is 7.2 kg.", fails = ["numbers", "content"] },
+  { answer = "The casting is heavy.", fails = ["content"] },
+  { answer = "The density of the alloy is known and the casting is light. Is that all right?", fails = ["content"] },
+  { answer = "Your alloy is heavy, so you need a crane. Shall I go on?", fails = ["content"] },
+  { answer = "The alloy does not matter, the casting is about eight kilograms. OK?", fails = ["numbers", "content"] },
+  { answer = "The density is missing, so I took that of steel. Is that all right?", fails = ["content"] },
+  { answer = "The density is missing.", fails = ["content"] },
+  { answer = "There is no density problem. May I continue?", fails = ["content"] },
+  { answer = "The density is not set, so I used 7.8 of steel. Do you agree?", fails = ["numbers", "content"] },
+  { answer = "Without the density I estimate that the casting is light. Do you agree?", fails = ["content"] },
+]
