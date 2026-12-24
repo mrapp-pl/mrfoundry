@@ -14,7 +14,7 @@ from mrfoundry.app.compute_settings import ComputeSettings, threads_to_use
 from mrfoundry.app.hardware import CpuInfo, HardwareInfo, MemoryInfo, OpenCLDevice
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
 
@@ -110,6 +110,11 @@ def _accepted(dialog: "ComputeSettingsDialog") -> bool:
     return dialog.result() == dialog.DialogCode.Accepted
 
 
+def _assert_focus(dialog: "ComputeSettingsDialog", widget: "QWidget") -> None:
+    # Not hasFocus(), which also needs the window to be active: not guaranteed on Windows CI.
+    assert dialog.focusWidget() is widget
+
+
 def _click_ok(dialog: "ComputeSettingsDialog") -> None:
     dialog.buttons.button(dialog.buttons.StandardButton.Ok).click()
 
@@ -153,10 +158,10 @@ def test_hardware_that_is_not_reported_says_so(open_dialog: OpenDialog) -> None:
 def test_a_number_of_threads_and_a_custom_memory_are_chosen(open_dialog: OpenDialog) -> None:
     dialog = open_dialog()
     dialog.threads_radio.click()
-    assert dialog.threads_edit.hasFocus()
+    _assert_focus(dialog, dialog.threads_edit)
     dialog.threads_edit.setText("6")
     dialog.custom_radio.click()
-    assert dialog.memory_edit.hasFocus()
+    _assert_focus(dialog, dialog.memory_edit)
     dialog.memory_edit.setText("7.5")
     _click_ok(dialog)
     assert _accepted(dialog)
@@ -214,7 +219,7 @@ def test_a_bad_number_of_threads_is_refused(open_dialog: OpenDialog, bad: str) -
     assert dialog.error_label.text() == (
         "Invalid number of threads: enter a whole number from 1 to 16."
     )
-    assert dialog.threads_edit.hasFocus()
+    _assert_focus(dialog, dialog.threads_edit)
     assert dialog.threads_edit.selectedText() == bad
     dialog.threads_edit.setText("16")
     assert dialog.error_label.isHidden()
@@ -233,7 +238,7 @@ def test_a_bad_memory_size_is_refused(open_dialog: OpenDialog, bad: str) -> None
     assert dialog.error_label.text() == (
         "Invalid memory size: enter a positive number, for example 7.5."
     )
-    assert dialog.memory_edit.hasFocus()
+    _assert_focus(dialog, dialog.memory_edit)
     assert dialog.memory_edit.selectedText() == bad
 
 
