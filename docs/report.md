@@ -136,7 +136,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
-| Grid | The voxel grid size, for example `21 x 15 x 9 voxels`. |
+| Grid | The voxel grid size, for example `20 x 14 x 8 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
 | Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
@@ -296,8 +296,12 @@ HTML report; the look is plainer. Known limitations:
   honors, so labels do not touch their values.
 - The text and the tables start 15 mm from every edge of the page. The page number is in the
   bottom margin, at the right.
-- `max-width`, `word-break` and the report font are ignored; the default system font is used.
+- `max-width` and `word-break` are ignored. The font is the one that the system gives for the
+  font families of the report (`system-ui`, `sans-serif`), or else the default system font.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
+- The contextual alternates of the font (OpenType feature `calt`) are off. With them, a font such
+  as Inter puts private-use characters into the text of the PDF, so that "SHA-256" or "(0.04 m)"
+  cannot be searched or copied.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
   the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
@@ -308,9 +312,10 @@ HTML report; the look is plainer. Known limitations:
   of the HTML is not drawn: Qt paints a background of a table or cell that is cut by a page
   break down to the foot of the page, over the margin and the page number, so the PDF has the
   frame only (a test renders the block across a page break and checks this).
-- Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
-  `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
-  writing a PDF that shows boxes.
+- Needs a Qt platform with fonts: on Windows and macOS the normal one, on Linux the `offscreen`
+  platform with fontconfig fonts. On Linux `mrf report` and `mrf gating --pdf` use no display,
+  whatever `DISPLAY` and `WAYLAND_DISPLAY` say; a `QT_QPA_PLATFORM` that you set is used instead.
+  With no fonts, `mrf report` fails instead of writing a PDF that shows boxes.
 
 ## Not yet
 

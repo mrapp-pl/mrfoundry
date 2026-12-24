@@ -1980,6 +1980,21 @@ def _type_pending_offset(window: "MainWindow", tmp_path: Path) -> None:
     assert not window.is_modified
 
 
+def test_typed_parting_plane_value_is_kept_by_a_language_switch(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    _type_pending_offset(window, tmp_path)
+    try:
+        window.language_actions["pl"].trigger()
+
+        assert window.parting_plane is not None
+        assert window.parting_plane.offset_m == pytest.approx(0.020)
+        assert window.parting_plane_panel.offset_spin.cleanText() == "20,00"
+        assert window.is_modified
+    finally:
+        window.set_language("en")
+
+
 def test_typed_parting_plane_value_makes_maybe_save_changes_ask(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

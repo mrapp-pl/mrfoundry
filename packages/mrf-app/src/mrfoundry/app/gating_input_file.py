@@ -3,8 +3,9 @@
 :func:`read_gating_input_file` reads and checks one file. The :class:`GatingInputFile` it returns
 gives the :class:`~mrfoundry.workflow.gating.GatingInputs` of
 :func:`~mrfoundry.workflow.gating.calculate_gating`. :func:`write_gating_input_file` writes such a
-content to a file that reads back to the same values. The casting mesh and the mold-top direction
-are not in the file, and nothing is stored in the project.
+content to a file that reads back to the same values. The casting mesh is not in the file, and
+nothing is stored in the project. The file can name the mold top that its levels were entered for,
+but the calculation always uses that of the project.
 
 Format
 ------
@@ -17,6 +18,7 @@ number: this module holds no example value, so that none is copied into a calcul
     # Keys without a table come first, as TOML requires.
     gate_level_m = ...                  # optional, see below
     metal_level_m = ...
+    mold_top = [..., ..., ...]          # optional: the mold top of the two levels, see below
     gating_mass_kg = ...                # may be 0
     mold_class = "sand"                 # or "permanent"
     riser_volumes_m3 = [..., ...]       # optional: leave out without risers
@@ -78,14 +80,20 @@ left out because ``GatingInputs`` itself does not require them. ``effective_head
 the effective heads behind ``mu`` were obtained; without it, or with another method than
 ``fill_profile``, the calculation gives a warning.
 
+The two levels are heights along the mold top. ``mold_top`` is the direction they were entered for:
+a unit vector in model coordinates that points to the mold top, such as ``[0.0, 0.0, 1.0]`` for +Z.
+It is no input of the calculation and changes no level. The caller compares it with the mold top of
+the project (:func:`same_mold_top`) and does not use the levels for another one without a word.
+Without the key nothing is known about the levels, and nothing can be compared.
+
 What is checked where
 ---------------------
 
 This module checks the form of the file: unknown and missing keys, types, words that are not one
 of the choices, NaN and infinity, more than one pour time method, areas for only some ingates, the
-points of the chart and the order of the validity range. It stops at the first problem and raises
-:class:`GatingInputFileError`, which names the file and the key; entries of a list are counted from
-1, as in ``ingates[2].point_m``.
+points of the chart, the order of the validity range and that ``mold_top`` is a unit vector. It
+stops at the first problem and raises :class:`GatingInputFileError`, which names the file and the
+key; entries of a list are counted from 1, as in ``ingates[2].point_m``.
 
 The calculation checks what the numbers mean, for example that a density is positive, that the
 ratio agrees with its system type or that the flow split has one fraction per ingate. This module
@@ -124,7 +132,9 @@ from mrfoundry.core.profile import (
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
+from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import ValidityRange
+from mrfoundry.project import UNIT_LENGTH_TOLERANCE, MoldOrientation
 from mrfoundry.workflow import (
     ChartPourTime,
     FilterInput,
@@ -144,6 +154,7 @@ __all__ = [
     "GatingInputFile",
     "GatingInputFileError",
     "read_gating_input_file",
+    "same_mold_top",
     "write_gating_input_file",
 ]
 
@@ -183,6 +194,9 @@ class GatingInputFile:
     Attributes:
         path: The file it was read from, or is to be written to.
         gate_level_m: The reference gate level, or ``None`` when the file does not give it.
+        mold_top: The mold top that the levels were entered for, or ``None`` when the file does not
+            name it. :meth:`to_inputs` does not look at it: the caller compares it with the mold
+            top it calculates for.
 
     The other attributes are the fields of the same name of
     :class:`~mrfoundry.workflow.gating.GatingInputs`.
@@ -204,6 +218,7 @@ class GatingInputFile:
     riser_volumes_m3: tuple[float, ...]
     flow_split: tuple[float, ...] | None
     filters: FilterInput | None
+    mold_top: MoldOrientation | None = None
 
     def to_inputs(self, *, gate_level_if_absent_m: float | None = None) -> GatingInputs:
         """Return the inputs of the calculation.
@@ -237,6 +252,14 @@ class GatingInputFile:
         )
 
 
+def same_mold_top(first: MoldOrientation, second: MoldOrientation) -> bool:
+    """Whether two mold tops are the same direction, or differ only by rounding.
+
+    The tolerance is the one within which the project takes the length of a direction as 1.
+    """
+    return math.dist(first.up, second.up) <= UNIT_LENGTH_TOLERANCE
+
+
 def read_gating_input_file(path: Path) -> GatingInputFile:
     """Read and check the gating input file at ``path``; the module docstring has the format.
 
@@ -253,6 +276,7 @@ def _content(path: Path, values: Mapping[str, object]) -> GatingInputFile:
     root.only_keys(
         "gate_level_m",
         "metal_level_m",
+        "mold_top",
         "density_liquid_kg_per_m3",
         "density_solid_kg_per_m3",
         "gating_mass_kg",
@@ -284,6 +308,7 @@ def _content(path: Path, values: Mapping[str, object]) -> GatingInputFile:
         riser_volumes_m3=(root.numbers("riser_volumes_m3") if root.has("riser_volumes_m3") else ()),
         flow_split=root.numbers("flow_split") if root.has("flow_split") else None,
         filters=_filters(root.table("filters")) if root.has("filters") else None,
+        mold_top=_mold_top(root) if root.has("mold_top") else None,
     )
 
 
@@ -326,8 +351,10 @@ def _text(content: GatingInputFile) -> str:
     lines = [_HEADER, ""]
     if content.gate_level_m is not None:
         lines.append(f"gate_level_m = {_number(content.gate_level_m)}")
+    lines.append(f"metal_level_m = {_number(content.metal_level_m)}")
+    if content.mold_top is not None:
+        lines.append(f"mold_top = {_numbers(content.mold_top.up)}")
     lines += [
-        f"metal_level_m = {_number(content.metal_level_m)}",
         f"gating_mass_kg = {_number(content.gating_mass_kg)}",
         f"mold_class = {_string(content.mold_class)}",
     ]
@@ -429,6 +456,15 @@ def _sourced(value: SourcedValue) -> str:
 # ---------------------------------------------------------------------------
 # Parts of the file
 # ---------------------------------------------------------------------------
+
+
+def _mold_top(root: _Table) -> MoldOrientation:
+    up = root.three_numbers("mold_top")
+    length = math.hypot(*up)
+    if abs(length - 1.0) > UNIT_LENGTH_TOLERANCE:  # as MoldOrientation checks it
+        shown = format_significant(length, 12)
+        raise root.error("mold_top", f"must be a unit vector, not one of length {shown}")
+    return MoldOrientation(up=up)
 
 
 def _loss_coefficient(table: _Table) -> LossCoefficientInput:
