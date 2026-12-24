@@ -62,6 +62,7 @@ __all__ = [
     "HEATED_LAYER_QUANTITY",
     "HEATED_METAL_LAYER_QUANTITY",
     "LARGEST_ERROR_NEXT_TO_A_CHILL",
+    "LARGEST_ERROR_WITH_A_THIN_METAL_LAYER",
     "LARGEST_MEASURED_ERRORS",
     "MIN_HEATED_LAYER_VOXELS",
     "MIN_HEATED_METAL_LAYER_VOXELS",
@@ -78,29 +79,26 @@ LARGEST_MEASURED_ERRORS: Final = ((3.0, 0.12), (2.0, 0.22), (1.5, 0.32), (1.0, 0
 voxels, and less than the row before: pairs of voxels and share of the time. Numerical results
 for fictitious materials (module docstring). The thinnest layer measured had 0.59 voxels."""
 
-LARGEST_ERROR_NEXT_TO_A_CHILL: Final = 0.34
-"""By how much the last solidification time was too short at most, as a share of it, for a plate
-between chills with a heated layer below the limit. A numerical result for fictitious materials
-(module docstring)."""
+LARGEST_ERROR_NEXT_TO_A_CHILL: Final = 0.6
+"""Largest error of the last solidification time, too short or too long, as a share of it, for a
+plate between chills with a heated layer below the limit. A numerical result for fictitious
+materials (module docstring)."""
 
 WALL_VOXELS_NEXT_TO_A_CHILL: Final = 8
 """Voxels across the plate between chills with which the time was within
 :data:`ERROR_WITH_ENOUGH_WALL_VOXELS`. A numerical result as well."""
 
-ERROR_WITH_ENOUGH_WALL_VOXELS: Final = 0.02
-"""By how much the time was too short at most with that many voxels, as a share of it."""
+ERROR_WITH_ENOUGH_WALL_VOXELS: Final = 0.06
+"""Largest error of the time with at least that many voxels, as a share of it."""
 
 MIN_HEATED_METAL_LAYER_VOXELS: Final = 2.0
-"""The same for the metal next to a chill, with the least diffusivity of the metal. A numerical
-parameter as well (module docstring)."""
+"""The same for the metal next to a chill, with the diffusivity of the metal. A numerical parameter
+as well (module docstring)."""
 
-LARGEST_SHORT_ERROR_OF_THE_METAL: Final = 0.14
-"""By how much the last solidification time was too short at most, as a share of it, with a thinner
-layer in the metal and at least :data:`MIN_HEATED_LAYER_VOXELS` in the chill. A numerical result for
-fictitious materials."""
-
-LARGEST_LONG_ERROR_OF_THE_METAL: Final = 0.18
-"""By how much it was too long at most in the same cases."""
+LARGEST_ERROR_WITH_A_THIN_METAL_LAYER: Final = 0.2
+"""Largest error of the last solidification time, too short or too long, as a share of it, with a
+thinner layer in the metal and at least :data:`MIN_HEATED_LAYER_VOXELS` in the chill. A numerical
+result for fictitious materials, rounded up."""
 
 HEATED_LAYER_QUANTITY: Final = "heated_mold_layer_voxels"
 """Quantity of the warning that the grid is too coarse for the heated layer of the mold."""
@@ -115,7 +113,7 @@ def heated_layer_warnings(
     """The warnings about the grid, at most one for the mold and one for the metal.
 
     The first is for the mold material next to the metal with the thinnest heated layer. The second
-    is for the metal, where it touches a chill and the first one is not already about a chill.
+    is for the metal, where it touches a chill.
 
     Args:
         domain: the casting and its mold.
@@ -123,7 +121,11 @@ def heated_layer_warnings(
         pour_k: the pouring temperature.
         last_solid_s: the time at which the last metal cell became solid.
     """
-    metal = [entry for entry in domain.table.entries if entry.category.is_metal]
+    metal = [
+        entry
+        for entry in domain.table.entries
+        if entry.category.is_metal and entry.material_id in problem.enthalpy_tables  # has cells
+    ]
     diffusivity: dict[MaterialEntry, float] = {}
     for entry in domain.table.entries:
         number = entry.material_id
@@ -138,9 +140,7 @@ def heated_layer_warnings(
         return []
     thinnest = min(diffusivity, key=lambda entry: diffusivity[entry])
     warnings = _mold_warnings(domain, thinnest, diffusivity[thinnest], last_solid_s)
-    if any(entry.category is MaterialCategory.CHILL for entry in diffusivity) and not (
-        warnings and thinnest.category is MaterialCategory.CHILL
-    ):
+    if any(entry.category is MaterialCategory.CHILL for entry in diffusivity):
         warnings += _metal_warnings(domain, problem, metal[0], pour_k, last_solid_s)
     return warnings
 
@@ -159,8 +159,8 @@ def _mold_warnings(
     shown = math.floor(10.0 * voxels) / 10.0  # rounded down: never the 4 it should have
     if thinnest.category is MaterialCategory.CHILL:
         error = (
-            f"too short by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %, and by at "
-            f"most {100.0 * ERROR_WITH_ENOUGH_WALL_VOXELS:.0f} % with "
+            f"wrong by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %, too short or too "
+            f"long, and by at most {100.0 * ERROR_WITH_ENOUGH_WALL_VOXELS:.0f} % with at least "
             f"{WALL_VOXELS_NEXT_TO_A_CHILL} voxels across the wall"
         )
     else:
@@ -195,7 +195,7 @@ def _metal_warnings(
     pour_k: float,
     last_solid_s: float,
 ) -> list[RuleWarning]:
-    diffusivity = _least_diffusivity_m2_per_s(problem, metal.material_id, pour_k)
+    diffusivity = _metal_diffusivity_m2_per_s(problem, metal.material_id, pour_k)
     layer_m = math.sqrt(diffusivity * last_solid_s)
     voxels = layer_m / max(domain.spacing_m)
     if voxels >= MIN_HEATED_METAL_LAYER_VOXELS:
@@ -211,9 +211,9 @@ def _metal_warnings(
                 f"the grid is coarse for {metal.material} next to a chill: the layer of metal that "
                 f"heat crosses in the time to the last solidification was about {shown:g} voxels "
                 f"thick, and at least {MIN_HEATED_METAL_LAYER_VOXELS:g} are needed. In test cases "
-                "with fictitious materials the last solidification time was then too short by up "
-                f"to {100.0 * LARGEST_SHORT_ERROR_OF_THE_METAL:.0f} % or too long by up to "
-                f"{100.0 * LARGEST_LONG_ERROR_OF_THE_METAL:.0f} %. Try voxels of about "
+                "with fictitious materials the last solidification time was then wrong by up to "
+                f"{100.0 * LARGEST_ERROR_WITH_A_THIN_METAL_LAYER:.0f} %, too short or too long. "
+                "Try voxels of about "
                 f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g} m or smaller, and see whether this "
                 "warning is gone"
             ),
@@ -221,25 +221,34 @@ def _metal_warnings(
     ]
 
 
-def _least_diffusivity_m2_per_s(problem: ConductionProblem, metal: int, pour_k: float) -> float:
-    """The least thermal diffusivity of the metal, without its latent heat, from the lowest
-    temperature of the run to the pouring temperature.
+def _metal_diffusivity_m2_per_s(problem: ConductionProblem, metal: int, pour_k: float) -> float:
+    """The least conductivity of the metal over its mean heat capacity without latent heat, from the
+    lowest temperature of the run to the pouring temperature.
 
-    Conductivity and heat capacity are linear between the points of their tables, so the least
-    quotient is at a point. A table of the enthalpy holds the latent heat in its slope, so the
-    points inside the freezing range are left out there.
+    The mean keeps a narrow peak of the heat capacity from counting like a wide one. The slope of
+    an enthalpy table holds the latent heat, so the freezing range is left out of its mean.
     """
     enthalpy = problem.enthalpy_tables[metal]
     conductivity = problem.conductivity_tables[metal]
     low_k = min(problem.temperature_range_k[0], pour_k)
-    points = np.concatenate(
-        [[low_k, pour_k], enthalpy.node_temperature_k, conductivity.temperature_k]
-    )
-    points = np.unique(points[(points >= low_k) & (points <= pour_k)])
+    inside = (conductivity.temperature_k > low_k) & (conductivity.temperature_k < pour_k)
+    ends = conductivity.at(np.array([low_k, pour_k]))
+    least = float(min(*ends, *conductivity.conductivity_w_per_m_k[inside]))
+    nodes = enthalpy.node_temperature_k
+    heat, width_k = 0.0, 0.0
+    ranges_k = [(low_k, pour_k)]
     solid = enthalpy.fully_solid_enthalpy_j_per_m3
     liquid = enthalpy.fully_liquid_enthalpy_j_per_m3
     if enthalpy.node_solid_fraction is None and solid is not None and liquid is not None:
-        solidus_k, liquidus_k = enthalpy.temperature_k([solid, liquid])
-        points = points[(points <= solidus_k) | (points >= liquidus_k)]
-    capacity = [enthalpy.minimum_heat_capacity_j_per_m3_k(at, at) for at in points.tolist()]
-    return float(np.min(conductivity.at(points) / np.asarray(capacity)))
+        solidus_k, liquidus_k = enthalpy.temperature_k([solid, liquid]).tolist()
+        ranges_k = [(low_k, min(solidus_k, pour_k)), (max(liquidus_k, low_k), pour_k)]
+    for start_k, end_k, (left, right) in zip(
+        nodes[:-1], nodes[1:], enthalpy.segment_heat_capacity_j_per_m3_k, strict=True
+    ):
+        for from_k, to_k in ranges_k:
+            a, b = max(start_k, from_k), min(end_k, to_k)
+            if a < b:  # linear in between, so the value in the middle is the mean
+                middle = (0.5 * (a + b) - start_k) / (end_k - start_k)
+                heat += (b - a) * (left + middle * (right - left))
+                width_k += b - a
+    return least * width_k / heat

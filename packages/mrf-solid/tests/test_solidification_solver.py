@@ -1235,11 +1235,11 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     [warning] = layer_warnings([SAND, METAL, CHILL], 4.41, mold(), chill, contact)
     assert warning.value == pytest.approx(2.1)
     assert "fictitious_sand" in warning.message
-    # A thin layer in the chill itself: there the times are too short.
-    [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    # A thin layer in the chill itself: there the times can be too short as well as too long.
+    [warning, _] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
     assert warning.value == pytest.approx(3.0)
-    assert "too short by up to 34 %, and by at most 2 % with 8 voxels" in warning.message
-    assert "too long" not in warning.message
+    assert "wrong by up to 60 %, too short or too long" in warning.message
+    assert "at most 6 % with at least 8 voxels" in warning.message
     # Metal without a mold has no such layer.
     assert layer_warnings([METAL, METAL], 1.0) == []
 
@@ -1254,7 +1254,7 @@ def test_the_layer_of_the_metal_counts_next_to_a_chill() -> None:
     assert warning.valid_range is not None
     assert warning.valid_range.min == MIN_HEATED_METAL_LAYER_VOXELS == 2.0
     assert "about 1.5 voxels thick" in warning.message
-    assert "too short by up to 14 %" in warning.message
+    assert "wrong by up to 20 %, too short or too long" in warning.message
     assert "about 0.0075 m or smaller" in warning.message  # the layer of 0.015 m over 2
     [warning] = layer_warnings([METAL, CHILL], 3.99, chill, contact)
     assert "about 1.9 voxels" in warning.message
@@ -1262,26 +1262,52 @@ def test_the_layer_of_the_metal_counts_next_to_a_chill() -> None:
     # Sand on the other side has a thin layer of its own: two warnings with two reasons.
     both = layer_warnings([SAND, METAL, CHILL], 2.25, mold(), chill, contact)
     assert [w.quantity for w in both] == ["heated_mold_layer_voxels", "heated_metal_layer_voxels"]
-    # The chill does not count where it does not touch the metal, and a warning about its own thin
-    # layer already says that the times are too short.
+    # The chill does not count where it does not touch the metal.
     [warning] = layer_warnings([METAL, SAND, CHILL], 2.25, mold(), chill, contact)
     assert warning.quantity == "heated_mold_layer_voxels"
-    [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
-    assert warning.quantity == "heated_mold_layer_voxels"
+    # A thin layer in the chill does not hide the metal, which may need the smaller voxels.
+    both = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    assert [w.quantity for w in both] == ["heated_mold_layer_voxels", "heated_metal_layer_voxels"]
+    # The largest edge of a cell counts, and so does metal that is not the casting.
+    [warning] = layer_warnings([METAL, CHILL], 2.25, chill, contact, dx=0.005)
+    assert warning.value == pytest.approx(1.5)
+    [warning] = layer_warnings([RISER, CHILL], 2.25, chill, contact)
+    assert warning.value == pytest.approx(1.5)
 
 
-def test_the_layer_of_the_metal_takes_its_least_diffusivity_without_latent_heat() -> None:
+@pytest.mark.parametrize("thermal_model", ["cp_latent", "enthalpy"])
+def test_the_layer_of_the_metal_leaves_out_the_latent_heat(thermal_model: str) -> None:
     chill = mold("fictitious_chill", k=1000.0)
     contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
-    # 10 / 2e5 = 5e-5 m2/s at 600 K is the least; the latent heat between 700 and 800 K, which
-    # makes dH/dT larger, does not count.
-    metal = alloy(
-        k={200.0: 40.0, 600.0: 10.0, 1300.0: 40.0},
-        c_p={200.0: 100.0, 600.0: 200.0, 1300.0: 100.0},
-        freezing={700.0: 1.0, 800.0: 0.0},
-        latent=1e6,
-    )
-    [warning] = layer_warnings([METAL, CHILL], 2.0, chill, contact, metal=metal)
+    # Only the values from the mold at 300 K to the pouring temperature of 1000 K count: the
+    # smallest k is 10, at 600 K.
+    k = {200.0: 1.0, 300.0: 40.0, 600.0: 10.0, 1000.0: 40.0, 1300.0: 1.0}
+    if thermal_model == "cp_latent":
+        # The mean c_p is 150, so a = 10 / 1.5e5 m2/s, and the layer has 1 voxel after 1.5 s.
+        c_p = {200.0: 900.0, 300.0: 100.0, 600.0: 200.0, 1000.0: 100.0, 1300.0: 900.0}
+        metal = alloy(k=k, c_p=c_p, freezing={700.0: 1.0, 800.0: 0.0}, latent=1e6)
+        last_solid_s = 1.5
+    else:
+        # Slopes of 100 J/(kg*K), but 300 from 500 to 600 K; 700 to 800 K is the freezing range.
+        # The mean without it is 80000 / 600, so the layer has 1 voxel after 4/3 s.
+        enthalpy = {200.0: 0.0, 300.0: 9e4, 500.0: 1.1e5, 600.0: 1.4e5, 700.0: 1.5e5}
+        enthalpy |= {800.0: 1.16e6, 1000.0: 1.18e6, 1300.0: 1.45e6}
+        metal = material(
+            "fictitious_alloy",
+            [
+                density(),
+                entry("solidus_temperature_k", 700.0),
+                entry("liquidus_temperature_k", 800.0),
+                entry("enthalpy_j_per_kg", enthalpy),
+                entry("thermal_conductivity_w_per_m_k", k),
+            ],
+            kind="alloy",
+            family="cast_steel",
+            thermal_model="enthalpy",
+            reference_temperature_k=200.0,
+        )
+        last_solid_s = 4.0 / 3.0
+    [warning] = layer_warnings([METAL, CHILL], last_solid_s, chill, contact, metal=metal)
     assert warning.value == pytest.approx(1.0)
 
 
