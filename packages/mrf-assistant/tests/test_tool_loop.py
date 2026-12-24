@@ -591,7 +591,11 @@ def test_answer_notice_shows_the_form_of_a_real_reference() -> None:
     content = json.loads(reply_content(record, StandIns()))
     reference = content["output"]["zones"]["items"][0]["modulus_m"]["ref"]
     assert f" {reference}. " in ANSWER_NOTICE
-    assert " [[quote:12 mm]]. " in ANSWER_NOTICE
+    assert " [[quote:12 mm]]; " in ANSWER_NOTICE
+    quote = resolve_answer(
+        "[[quote:12 mm]].", log=log, wording=ENGLISH, user_texts=["Is it 12 mm?"]
+    )
+    assert "Is it 12 mm?" in quote.text
     # The examples are what the check accepts and rejects.
     good, bad, no_comparison = re.findall(r"'([A-Z][^']*)'", ANSWER_NOTICE)
     assert resolve_answer(no_comparison, log=log, wording=ENGLISH).is_accepted
