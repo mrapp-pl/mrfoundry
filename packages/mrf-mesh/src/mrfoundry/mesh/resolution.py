@@ -51,7 +51,8 @@ ridge of a wall of four voxels or fewer across lies at most about two voxels dee
 step on the oblique end face of such a wall passes the test, and ``D + D_1`` of the step
 (at most ``2 D``, about one or two voxels) is taken for the wall. The T junction with a
 20 mm wall rotated by 15 degrees about the x axis, on a grid of exactly 4 voxels across the
-wall, is estimated as 4.9 mm in this way, 3 voxels too small. Conversely, an estimate of at
+wall, is estimated as 4.9 mm in this way, 3 voxels too small, without its surface mesh (the
+grid generator leaves such a step out, see "Acute edges" below). Conversely, an estimate of at
 least four voxels comes only from ridge points at least two voxels deep, since
 ``D + D_1 <= 2 D`` at a local maximum: these lie above every step. An estimate without a
 stated uncertainty also falls below the 4 voxels required across the thinnest wall
@@ -59,15 +60,15 @@ stated uncertainty also falls below the 4 voxels required across the thinnest wa
 and the estimate unreliable (:func:`wall_resolution_check`), unless the caller lowered that
 requirement.
 
-Measured accuracy. On explicit grids of 3 to 12 voxels across a T0 wall (the plate and the
-L, T and X junctions axis-aligned and rotated by 15, 30 and 45 degrees about x, about y,
-about x then y and about the diagonal of x and y, and in three oblique orientations; the
-cylinder and the sphere), every estimate of at least four voxels lies within 1.2 voxels of
-the wall on the plates and junctions, 1.3 voxels on the cylinder and 1.7 voxels on the
-sphere; the estimates below four voxels reach 3 voxels too small. The tests of
-``mrf-mesh`` check, on a subset of those solids and orientations, that every estimate of at
-least four voxels lies within 1.65 voxels of the wall and that every smaller one has no
-stated uncertainty and comes with the warning.
+Measured accuracy, by the ridge test on the grid alone. On explicit grids of 3 to 12 voxels
+across a T0 wall (the plate and the L, T and X junctions axis-aligned and rotated by 15, 30
+and 45 degrees about x, about y, about x then y and about the diagonal of x and y, and in
+three oblique orientations; the cylinder and the sphere), every estimate of at least four
+voxels lies within 1.2 voxels of the wall on the plates and junctions, 1.3 voxels on the
+cylinder and 1.7 voxels on the sphere; the estimates below four voxels reach 3 voxels too
+small. The tests of ``mrf-mesh`` check, on a subset of those solids and orientations, that
+every estimate of at least four voxels lies within 1.65 voxels of the wall and that every
+smaller one has no stated uncertainty and comes with the warning.
 
 Ridge points. A plain local maximum in the 3 x 3 x 3 neighborhood is not enough: where a
 surface is oblique to the grid axes, or at a sharp edge, the voxelized surface is a
@@ -95,6 +96,45 @@ ridge*, whose thickness is estimated as ``D + D_1`` too. The grid generator refi
 while a hidden ridge is resolved by too few voxels (see :mod:`mrfoundry.mesh.generate`,
 which also gives the measured accuracy of the estimate on the grids it returns).
 
+Acute edges. Toward an edge between two faces the depth falls to zero at a constant rate,
+so no point there is a ridge, however fine the grid. On the grid the ridge test can still
+fail, in two ways, when the edge is oblique to the grid axes: a step of the voxelized edge
+passes it (depth about one voxel), or a sampling maximum on the flank of the edge, two to
+three voxels deep, is rejected and taken for a hidden ridge. An edge looks the same at every
+scale, so both keep their size in voxels on any grid, and an automatic spacing built on them
+refines to the cell limit (issue #2034: a 50 mm wedge of 45 degrees, turned, on millions of
+cells instead of a few thousand). With the surface mesh at hand the grid generator therefore
+leaves out every local maximum at which the exact depth grows along the medial surface at a
+rate ``s`` (:mod:`mrfoundry.mesh.medial_growth`) above ``e / m``
+(:data:`EDGE_GROWTH_RATE`, 1/3). This is the ridge test itself, on the exact depth and at its
+most permissive: such a point rises by more than ``e h`` within ``m h`` at any depth. Since
+``s = sin(angle / 2)`` along an edge, away from its ends, it concerns edges whose faces open
+by more than 38.9 degrees there, right-angled and obtuse edges included. At a corner a third
+face can lower ``s`` to 1/3 or less, whatever the angles of the edges (see below).
+
+This reads "hidden ridge" as follows: a hidden ridge is the ridge of a section of its own
+that the window reaches out of. A point whose exact depth rises faster than the ridge
+tolerance allows at any depth is not a ridge, so it is not a hidden one either, and no
+warning names it.
+
+What this does not cover. Where ``s`` is 1/3 or less, the ridge test on the grid alone
+decides, so a step or a false hidden ridge is kept and the automatic spacing can still run to
+the cell limit, with warnings. There are two such places:
+
+* Corners of three or more faces, even when all edges open by well over 45 degrees. ``s`` is
+  0.25 at the three sharp corners of a right corner tetrahedron (three equal legs at right
+  angles, smallest edge angle 54.7 degrees); with legs of 50 mm, each of 24 random
+  orientations ends at a limit of 1 million cells. ``s`` is 0.29 where the 45 degree edge of
+  the 50 mm wedge ends in a face that rises by 0.5 mm per mm toward that edge; there 13 of 24
+  do. At a corner of a regular tetrahedron ``s`` is 1/3 but for rounding, so the result can
+  depend on the last digits of the coordinates.
+* Edges whose faces open by 38.9 degrees or less.
+
+An edge below 45 degrees is a thin section for the thin-section measure of
+:mod:`mrfoundry.mesh.fill_check`, so the automatic spacing still refines it to the cell
+limit, whatever the estimate. An estimate on a bare grid has no surface and keeps both
+artifacts.
+
 Limitations: only ridges count as walls, so the thin tip of a tapered fin or a fillet is
 not reported, nor is a wall shorter than about ``D + m h`` that ends in a thicker section
 (it is reported as a hidden ridge instead); walls thinner than about one voxel may not be
@@ -104,7 +144,7 @@ seen at all.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -124,6 +164,7 @@ from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "DISTANCE_FIELD_RTOL",
+    "EDGE_GROWTH_RATE",
     "EDT_MAX_SQUARED_EXTENT_M2",
     "EDT_MIN_SQUARED_SPACING_M2",
     "EDT_THREADS",
@@ -226,6 +267,14 @@ ridge (see the module docstring). Staircase points lie about one voxel deep; non
 rotated T0 plates and junctions has a rejected local maximum this deep below its ridge
 value. A numerical parameter, not a physical constant."""
 
+EDGE_GROWTH_RATE = RIDGE_TOLERANCE_VOXELS / RIDGE_WINDOW_MARGIN_VOXELS
+"""Growth rate of the exact depth along the medial surface above which a point is the flank
+of an acute edge and no ridge point ("Acute edges" in the module docstring): the rate that
+uses up the tolerance of the ridge test within the margin of its window. It follows from
+those two parameters and is not a parameter of its own."""
+
+type EdgeTest = Callable[[tuple[int, int, int]], bool]
+"""Tells whether the voxel at an index is the flank of an acute edge (module docstring)."""
 
 WALL_ESTIMATE_UNCERTAINTY_VOXELS = 2.0
 """Stated uncertainty of a thinnest-wall estimate, in voxels of the grid it is taken on
@@ -704,7 +753,20 @@ def _window_groups(
     yield start, len(values), current
 
 
-def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
+def _true_indices(flags: NDArray[np.bool_]) -> Iterator[int]:
+    """Indices of the true flags in increasing order, found one by one."""
+    start = 0
+    while start < len(flags):
+        step = int(np.argmax(flags[start:]))
+        if not flags[start + step]:
+            return
+        yield start + step
+        start += step + 1
+
+
+def _ridges(
+    field: NDArray[np.float64], grid: VoxelGrid, is_edge: EdgeTest | None = None
+) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
     Candidates are the local maxima in the 3 x 3 x 3 neighborhood. A candidate with value
@@ -720,6 +782,14 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
     On a plate the whole mid-plane is a candidate, so this is what bounds the memory per
     grid cell of a plate-like grid (issue #239, finding 4).
 
+    Args:
+        field: The distance field.
+        grid: Its voxel grid.
+        is_edge: Tells whether a voxel is the flank of an acute edge ("Acute edges" in the
+            module docstring); such a voxel is neither a ridge point nor a hidden ridge. It
+            is asked only for the voxels that would decide the result, in the order in which
+            they would, and never for the global maximum, which always counts.
+
     Returns:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
         estimate of the shallowest hidden ridge (``None`` when there is none).
@@ -733,6 +803,17 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
     tolerance = RIDGE_TOLERANCE_VOXELS * h
     hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h
     hidden: int | None = None
+    known: dict[int, bool] = {}
+
+    def counts(position: int) -> bool:
+        """Whether the candidate at a position of the sorted arrays is not an edge."""
+        if is_edge is None or values[position] >= values[-1]:
+            return True
+        if position not in known:
+            i, j, k = np.unravel_index(int(flat[position]), shape)
+            known[position] = not is_edge((int(i), int(j), int(k)))
+        return known[position]
+
     ridge: float | None = None
     thickness = math.inf
     for start, stop, k in _window_groups(values, grid.spacing_m, RIDGE_WINDOW_MARGIN_VOXELS * h):
@@ -761,13 +842,13 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
         del window_max
         group_values = values[start:stop]
         if ridge is None:
-            rejected = np.flatnonzero(~on_ridge & (group_values >= hidden_floor))
-            if hidden is None and rejected.size:
-                # Values are sorted, so the first rejected one is the smallest.
-                hidden = int(start + rejected[0])
-            if on_ridge.any():
-                # Values are sorted, so the first ridge point has the smallest value.
-                ridge = float(group_values[int(np.argmax(on_ridge))])
+            # Values are sorted, so the first one that counts is the smallest.
+            if hidden is None:
+                rejected = np.flatnonzero(~on_ridge & (group_values >= hidden_floor))
+                hidden = next((start + int(i) for i in rejected if counts(start + int(i))), None)
+            first_ridge = next((i for i in _true_indices(on_ridge) if counts(start + i)), None)
+            if first_ridge is not None:
+                ridge = float(group_values[first_ridge])
         if ridge is not None:
             limit = ridge + _ESTIMATE_BAND_VOXELS * h
             for first in range(start, stop, _CANDIDATE_BATCH):
@@ -775,10 +856,17 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
                 taken = on_ridge[first - start : last - start] & (values[first:last] <= limit)
                 if not taken.any():
                     continue
-                points = flat[first:last][taken]
+                positions = first + np.flatnonzero(taken)
+                points = flat[positions]
                 at_points = field.reshape(-1)[points]
                 estimates = at_points + _across_ridge_values(field, points, grid.spacing_m)
-                thickness = min(thickness, float(estimates.min()))
+                smallest = int(np.argmin(estimates))
+                while estimates[smallest] < thickness:
+                    if counts(int(positions[smallest])):
+                        thickness = float(estimates[smallest])
+                    else:
+                        estimates[smallest] = math.inf
+                        smallest = int(np.argmin(estimates))
     # The global maximum of the field always passes, so a ridge point exists.
     assert ridge is not None
     hidden_m: float | None = None
@@ -817,7 +905,11 @@ def _check_given_field(field: NDArray[np.float64], grid: VoxelGrid) -> None:
 
 
 def estimate_thinnest_wall(
-    grid: VoxelGrid, *, distance_m: NDArray[np.float64] | None = None, parallel: int = 1
+    grid: VoxelGrid,
+    *,
+    distance_m: NDArray[np.float64] | None = None,
+    parallel: int = 1,
+    is_edge: EdgeTest | None = None,
 ) -> WallEstimate | None:
     """Estimate the thinnest wall of the solid in a voxel grid.
 
@@ -830,6 +922,10 @@ def estimate_thinnest_wall(
         parallel: Number of threads; only its type is checked, for a given ``distance_m``
             too. The distance transform computed here does not use it: it runs on
             :data:`EDT_THREADS`.
+        is_edge: Tells whether the voxel at an index is the flank of an acute edge, which is
+            not a ridge point ("Acute edges" in the module docstring). The grid generator
+            passes it, since the test needs the surface mesh; ``None`` leaves every
+            candidate to the ridge test on the grid.
 
     Returns:
         The estimate, or ``None`` when the grid has no voxel inside the solid.
@@ -856,7 +952,7 @@ def estimate_thinnest_wall(
     if not grid.mask.any():
         return None
     field = _distance_field(grid) if given is None else given
-    ridges = _ridges(field, grid)
+    ridges = _ridges(field, grid, is_edge)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
         spacing_m=grid.max_spacing_m,
