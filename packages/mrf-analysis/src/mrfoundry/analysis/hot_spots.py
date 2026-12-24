@@ -509,8 +509,8 @@ class HotSpot:
         unresolved_saddle_m: Highest saddle of an unresolved maximum of the zone (module
             docstring, "Warnings"): the core keeps only the voxels above it and those
             as high as the peak (module docstring, "Core and position"). That changes the core
-            only when it lies within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
-            unresolved maximum.
+            only when it lies within ``min_prominence_m`` of the peak. ``None`` when the
+            zone holds no unresolved maximum.
         warnings: Warnings (rule 11).
     """
 
