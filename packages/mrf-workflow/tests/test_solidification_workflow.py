@@ -1605,3 +1605,15 @@ def test_any_number_zero_cuts_the_casting(zero: float) -> None:
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
     with pytest.raises(ValueError, match="x_min is 0"):
         run_solidification(CUBE.mesh, inputs(**{**given, "outer": None}))
+
+
+def test_the_warning_names_the_uncut_side_and_the_body_there() -> None:
+    # A quarter: the riser crosses the plane at y = 0.02 only, the runner is cut at x = 0.02.
+    quarter = box((-0.02, -0.02, -0.02), (0.02, 0.02, 0.02))
+    riser = MoldAssemblyBody("tall", BodyRole.RISER, box((-0.02, 0.0, 0.02), (0.0, 0.04, 0.04)))
+    runner = MoldAssemblyBody("bar", BodyRole.GATING, box((0.0, -0.02, 0.02), (0.02, -0.01, 0.03)))
+    run = run_solidification(
+        quarter, inputs(bodies=(riser, runner), **_cut(Side.X_MAX, Side.Y_MAX))
+    )
+    [warning] = [w for w in run.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert "(y_max: tall)" in warning.message

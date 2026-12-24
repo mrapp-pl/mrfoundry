@@ -1808,3 +1808,11 @@ def test_a_chill_past_the_plane_is_cut_without_a_warning() -> None:
     other = _body("chill", CHILL, _box((1, 0, 4), (11, 6, 10)), CHILL_METAL)
     [warning] = _cut(casting, other, sides=((0, True),)).warnings
     assert warning.value == 5 * 6 * 2
+    # A chill that begins inside the box, away from the cut side.
+    inside = _body("chill", CHILL, _box((1, 0, 4), (3, 6, 10)), CHILL_METAL)
+    cut_off = [
+        w.value
+        for w in _cut(casting, inside).warnings
+        if w.quantity == material_domain.CUT_BODY_QUANTITY
+    ]
+    assert cut_off == [2 * 6 * 2]

@@ -53,8 +53,8 @@ inputs = SolidificationInputs(
 - The times are those of the whole casting on the same grid with the same time step. The grid is the same when the plane lies on a cell face of the whole, so not when the whole has an odd number of cells across it. The automatic time step of the part can be longer, because a cell at the plane has fewer neighbors; give `time_step_s` to compare exactly.
 - Volumes, areas and heat are those of the given part.
 - The plane lies across an axis of the model. Two or three planes are possible, for a quarter or an eighth.
-- Cut the risers and the gating as well. Every metal body that reaches the plane must end there with a flat face, otherwise the run stops with an error. An uncut body with a flat end, such as a straight runner, moves the side of the box, and the cut casting then has sand beside its cut face. The run warns when the casting does not reach the side (`casting_not_at_symmetry_plane`). `domain.cut_faces` of the result lists the bodies that are cut.
-- A chill, a sleeve or a core that reaches past the plane is cut there without a warning.
+- Cut the risers and the gating as well. Every metal body that reaches the plane must end there with a flat face, otherwise the run stops with an error. An uncut body with a flat end, such as a straight runner, moves the side of the box, and the cut casting then has sand beside its cut face. The run warns when the casting does not reach the side (`casting_not_at_symmetry_plane`). A body that ends more than half a voxel before the plane gets sand there without a warning, because it could really stand beside the plane. `domain.cut_faces` of the result lists the bodies that are cut.
+- A chill, a sleeve or a core that crosses the plane is cut there without a warning.
 - An open top cannot point to a cut side.
 - The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and warnings can say that the grid is too coarse. `spacing_m` or `thinnest_wall_m` avoids the finer spacing, but not all of the warnings.
 

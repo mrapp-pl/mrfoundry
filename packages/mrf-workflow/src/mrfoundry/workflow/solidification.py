@@ -1333,7 +1333,7 @@ def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarnin
             quantity=UNCUT_CASTING_QUANTITY,
             message=(
                 "the casting does not reach a side with a sand thickness of 0, only other metal "
-                f"does ({found}), so there is mold between the casting and the plane of symmetry. "
+                f"does ({found}), so the casting is not cut at that plane of symmetry. "
                 "If the casting is cut in half at that plane, cut these bodies there too: the cut "
                 "face of the casting now gives off heat to the mold, and the calculated times can "
                 "be much too short. The run is right only if the plane passes beside the casting "
