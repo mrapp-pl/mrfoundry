@@ -823,6 +823,30 @@
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
+        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so much too little heat flows between them. If they are meant to touch, make them touch in the model.</source>
+        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi o wiele za mało ciepła. Jeśli mają się stykać, popraw to w modelu.</translation>
+    </message>
+    <message>
+        <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid.</source>
+        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki.</translation>
+    </message>
+    <message>
+        <source>A chill, a sleeve, a riser or gating touches no other metal on the grid. Check its position and the length unit.</source>
+        <translation>Ochładzalnik, otulina, nadlew albo układ wlewowy nie styka się na siatce z innym metalem. Sprawdź jego położenie i jednostkę długości.</translation>
+    </message>
+    <message>
+        <source>A chill, a sleeve or a core overlaps metal, and the metal keeps the shared voxels. This is right for a sleeve drawn as a full cylinder around its riser. A core needs its hole in the casting, and a chill must not reach into the metal.</source>
+        <translation>Ochładzalnik, otulina albo rdzeń nachodzi na metal, a wspólne woksele zostają przy metalu. To poprawne dla otuliny narysowanej jako pełny walec wokół nadlewu. Rdzeń wymaga otworu w odlewie, a ochładzalnik nie może wchodzić w metal.</translation>
+    </message>
+    <message>
+        <source>Only the highest top of a body is open. This body has a lower one with mold above it. Give two risers as two bodies.</source>
+        <translation>Otwarta jest tylko najwyższa górna powierzchnia bryły. Ta bryła ma też niższą, nad którą jest masa formierska. Podaj dwa nadlewy jako dwie bryły.</translation>
+    </message>
+    <message>
+        <source>Metal that is connected to an open top stands above its level, where the liquid would run out. Check the model and the direction up.</source>
+        <translation>Metal połączony z otwartą górną powierzchnią stoi powyżej jej poziomu, więc ciekły metal by się wylał. Sprawdź model i kierunek do góry.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>

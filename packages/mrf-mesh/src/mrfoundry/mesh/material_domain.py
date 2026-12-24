@@ -142,6 +142,13 @@ Warnings (rule 11)
 * The domain cuts off part of a chill or a sleeve, other than at a cut side. Sand is cut
   without a warning, because the sand thickness states where the mold ends.
 * Bodies of the same priority with different materials overlap.
+* A mold body loses more than :data:`MAX_LOST_CELLS_SHARE` of its cells to metal. Bodies that only
+  touch lose some, where their facets differ. In 1109 random pairs of a round riser and its sleeve,
+  99 % of those with facets less than 0.1 voxels deep lost at most 5 %.
+* The grid opened or closed a narrow gap between two bodies, or a body touches no metal
+  (:mod:`mrfoundry.mesh.body_contacts`).
+* A body with an open top has a second, lower top, or metal that is connected to it stands above its
+  level (:mod:`mrfoundry.mesh.body_contacts`).
 * The triangles of a body are not consistently oriented, so the parity rule fills it. For a
   metal body the surface areas and ratios are then not known (see above).
 * The voxel interface of a metal region differs from its surface by more than the uncertainty
@@ -169,7 +176,7 @@ Memory
 
 The domain keeps one byte per cell. Voxelizing a body takes the memory of a voxel grid of its
 own bounding box (:mod:`mrfoundry.mesh.generate`, "Memory"), not of the domain, and is released
-before the next body, except for one byte per cell of the boxes of the metal bodies. With
+before the next body, except for one byte per cell of the boxes of all bodies but sand. With
 several metal bodies the box around all metal also takes one byte per cell for the body of
 each cell (two bytes with more than 255 metal bodies) while the domain is built. Counts
 and faces are taken from about ``_SLAB_CELLS`` cells at a time. So the memory that grows with
@@ -1557,18 +1564,6 @@ def _cells_in(
     return int(np.count_nonzero(np.isin(region[mask], wanted)))
 
 
-def _together_warning(
-    quantity: str, message: str, value: float, valid_range: ValidityRange
-) -> RuleWarning:
-    return RuleWarning(
-        code=WarningCode.OUT_OF_RANGE,
-        quantity=quantity,
-        value=value,
-        valid_range=valid_range,
-        message=message,
-    )
-
-
 def _lost_cells_warnings(lost: Mapping[str, tuple[int, BodyCells]]) -> list[RuleWarning]:
     """One warning for all mold bodies that lose more than a few cells to metal."""
     shares = {
@@ -1583,58 +1578,66 @@ def _lost_cells_warnings(lost: Mapping[str, tuple[int, BodyCells]]) -> list[Rule
         for name, (count, share) in shares.items()
     )
     return [
-        _together_warning(
-            LOST_CELLS_QUANTITY,
-            f"metal keeps the cells where these mold bodies overlap it: {found}. This is right for "
-            "a sleeve drawn as a full cylinder around its riser. A core needs its hole in the "
-            "casting, and a chill must not reach into the metal",
-            max(share for _, share in shares.values()),
-            _numbers(0.0, MAX_LOST_CELLS_SHARE),
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=LOST_CELLS_QUANTITY,
+            value=max(share for _, share in shares.values()),
+            valid_range=_numbers(0.0, MAX_LOST_CELLS_SHARE),
+            message=f"metal keeps the cells where these mold bodies overlap it: {found}. This is "
+            "right for a sleeve drawn as a full cylinder around its riser. A core needs its hole "
+            "in the casting, and a chill must not reach into the metal",
         )
     ]
 
 
 def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[RuleWarning]:
     """One warning per kind: gaps opened, gaps closed, bodies without contact with metal."""
-    warnings: list[RuleWarning] = []
-    for opened, quantity, start, end in (
-        (
-            True,
-            BODY_GAP_OPENED_QUANTITY,
-            "on the grid there is mold between bodies that touch or almost touch in the model",
-            "The heat flow between them is then much too low. If they are meant to touch, make "
-            "them touch in the model, at best on a face of the grid",
-        ),
-        (
-            False,
-            BODY_GAP_CLOSED_QUANTITY,
-            "bodies touch on the grid although the model has a gap narrower than a voxel between "
-            "them",
-            "Heat flows between them as if there were no gap. If the gap is meant, use a finer "
-            "grid",
-        ),
-    ):
+
+    def listed(opened: bool) -> tuple[int, str]:
         pairs = [gap for gap in gaps if gap.opened == opened]
-        if pairs:
-            found = ", ".join(
-                f"{gap.names[0]!r} and {gap.names[1]!r} (gap {1000.0 * gap.gap_m:.3g} mm, contact "
-                f"{1e4 * gap.shared_area_m2:.3g} of {1e4 * gap.area_m2:.3g} cm2)"
-                for gap in pairs
-            )
-            warnings.append(
-                _together_warning(
-                    quantity, f"{start}: {found}. {end}", float(len(pairs)), _numbers(0.0, 0.0)
-                )
-            )
-    if alone:
-        names = ", ".join(repr(name) for name in alone)
+        return len(pairs), ", ".join(
+            f"{gap.names[0]!r} and {gap.names[1]!r} (gap {1000.0 * gap.gap_m:.3g} mm, contact "
+            f"{1e4 * gap.shared_area_m2:.3g} of {1e4 * gap.area_m2:.3g} cm2)"
+            for gap in pairs
+        )
+
+    warnings: list[RuleWarning] = []
+    count, pairs = listed(True)
+    if count:
         warnings.append(
-            _together_warning(
-                BODY_WITHOUT_METAL_QUANTITY,
-                f"on the grid these bodies touch no other metal: {names}. Check their position and "
-                "the length unit",
-                float(len(alone)),
-                _numbers(0.0, 0.0),
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=BODY_GAP_OPENED_QUANTITY,
+                value=float(count),
+                valid_range=_numbers(0.0, 0.0),
+                message="on the grid there is mold between bodies that touch or almost touch in "
+                f"the model: {pairs}. The heat flow between them is then much too low. If they are "
+                "meant to touch, make them touch in the model, at best on a face of the grid",
+            )
+        )
+    count, pairs = listed(False)
+    if count:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=BODY_GAP_CLOSED_QUANTITY,
+                value=float(count),
+                valid_range=_numbers(0.0, 0.0),
+                message="bodies touch on the grid although the model has a gap narrower than a "
+                f"voxel between them: {pairs}. Heat flows between them as if there were no gap. If "
+                "the gap is meant, use a finer grid",
+            )
+        )
+    if alone:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=BODY_WITHOUT_METAL_QUANTITY,
+                value=float(len(alone)),
+                valid_range=_numbers(0.0, 0.0),
+                message="on the grid these bodies touch no other metal: "
+                f"{', '.join(repr(name) for name in alone)}. Check their position and the length "
+                "unit",
             )
         )
     return warnings
@@ -1691,22 +1694,24 @@ def _level_warnings(
     warnings: list[RuleWarning] = []
     if lower:
         warnings.append(
-            _together_warning(
-                SECOND_TOP_QUANTITY,
-                "only the highest top of a body is open; these bodies have lower ones with mold "
-                f"above them: {', '.join(lower)}. Give two risers as two bodies",
-                float(lower_cells),
-                _numbers(0.0, 0.0),
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SECOND_TOP_QUANTITY,
+                value=float(lower_cells),
+                valid_range=_numbers(0.0, 0.0),
+                message="only the highest top of a body is open; these bodies have lower ones with "
+                f"mold above them: {', '.join(lower)}. Give two risers as two bodies",
             )
         )
     if higher:
         warnings.append(
-            _together_warning(
-                METAL_ABOVE_TOP_QUANTITY,
-                "metal that is connected to an open top stands above its level, where the liquid "
-                f"would run out: {', '.join(higher)}. Check the model and the direction up",
-                float(most_layers),
-                _numbers(0.0, 0.0),
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=METAL_ABOVE_TOP_QUANTITY,
+                value=float(most_layers),
+                valid_range=_numbers(0.0, 0.0),
+                message="metal that is connected to an open top stands above its level, where the "
+                f"liquid would run out: {', '.join(higher)}. Check the model and the direction up",
             )
         )
     return warnings
