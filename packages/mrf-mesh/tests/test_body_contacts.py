@@ -1,0 +1,278 @@
+"""Tests of the warnings about how the bodies of a domain meet (issues #2500, #2501, #2502, #2504
+and #2505).
+
+The expected numbers are counted by hand on boxes. All materials are fictitious names.
+"""
+
+from typing import Any
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.core.validity import RuleWarning
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import (
+    Alignment,
+    DomainBody,
+    GeneratedMaterialDomain,
+    GridLayout,
+    MaterialCategory,
+    generate_material_domain,
+)
+from mrfoundry.mesh import material_domain as md
+
+CASTING, RISER, GATING = MaterialCategory.CASTING, MaterialCategory.RISER, MaterialCategory.GATING
+CHILL, SLEEVE, SAND = MaterialCategory.CHILL, MaterialCategory.SLEEVE, MaterialCategory.SAND
+H = 0.005
+"""Cell edge in meters. All boxes are given in cells of this edge."""
+
+Triple = tuple[float, float, float]
+Box = tuple[Triple, Triple]
+TOGETHER = {
+    md.BODY_GAP_OPENED_QUANTITY,
+    md.BODY_GAP_CLOSED_QUANTITY,
+    md.BODY_WITHOUT_METAL_QUANTITY,
+    md.LOST_CELLS_QUANTITY,
+    md.SECOND_TOP_QUANTITY,
+    md.METAL_ABOVE_TOP_QUANTITY,
+}
+
+
+def _boxes(*boxes: Box) -> SurfaceMesh:
+    """One closed surface around the union of boxes."""
+    scaled = [((H * a, H * b, H * c), (H * d, H * e, H * f)) for (a, b, c), (d, e, f) in boxes]
+    mesh = t0.boxes_union_mesh(scaled)
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def _body(name: str, category: MaterialCategory, *boxes: Box) -> DomainBody:
+    material = "fictitious_alloy" if category.is_metal else f"fictitious_{category.value}_stuff"
+    return DomainBody(name, category, material, _boxes(*boxes))
+
+
+def _domain(*bodies: DomainBody, sand_cells: float = 8, **changes: Any) -> GeneratedMaterialDomain:
+    lattice = GridLayout((0.0, 0.0, 0.0), (H, H, H), (1, 1, 1), Alignment(), 0)
+    return generate_material_domain(
+        bodies,
+        lattice,
+        sand_thickness_m=sand_cells * H,
+        sand_material="fictitious_sand",
+        **changes,
+    )
+
+
+def _found(result: GeneratedMaterialDomain) -> dict[str, RuleWarning]:
+    """The warnings of these checks by quantity: at most one of each kind."""
+    warnings = [w for w in result.warnings if w.quantity in TOGETHER]
+    found = {str(w.quantity): w for w in warnings}
+    assert len(found) == len(warnings)
+    return found
+
+
+BLOCK: Box = ((0, 0, 0), (12, 12, 8))
+
+
+def _chill_below(gap: float, thickness: float = 6) -> DomainBody:
+    return _body("chill", CHILL, ((0, 0, -gap - thickness), (12, 12, -gap)))
+
+
+# Gaps between two bodies (#2500) --------------------------------------------------------
+
+
+@pytest.mark.parametrize("category", [CHILL, SLEEVE, RISER, GATING])
+@pytest.mark.parametrize(
+    ("gap", "expected"),
+    [
+        (0.0, None),
+        (0.05, None),  # as deep as a slit between facets
+        (0.2, md.BODY_GAP_CLOSED_QUANTITY),
+        (0.4, md.BODY_GAP_CLOSED_QUANTITY),
+        (0.6, md.BODY_GAP_OPENED_QUANTITY),
+        (0.9, md.BODY_GAP_OPENED_QUANTITY),
+        (1.0, md.BODY_WITHOUT_METAL_QUANTITY),  # the grid shows this gap as it is
+        (3.0, md.BODY_WITHOUT_METAL_QUANTITY),
+    ],
+)
+def test_a_narrow_gap_between_two_bodies_gives_a_warning(
+    category: MaterialCategory, gap: float, expected: str | None
+) -> None:
+    other = _body("other", category, ((0, 0, -gap - 6), (12, 12, -gap)))
+    found = _found(_domain(_body("casting", CASTING, BLOCK), other))
+    assert list(found) == ([] if expected is None else [expected])
+    if expected is not None:
+        assert "'other'" in found[expected].message
+    if gap in (0.2, 0.6):
+        assert expected is not None
+        assert f"gap {gap * H * 1000:.3g} mm" in found[expected].message
+        # The bodies face each other on 12 x 12 cells of 25 mm2.
+        assert f"contact {36 if gap == 0.2 else 0} of 3" in found[expected].message
+
+
+def test_a_contact_that_is_lost_in_part_gives_a_warning() -> None:
+    # A plate 0.6 cells above the chill beside a foot that touches it: 3 x 12 of 12 x 12 cells.
+    casting = _body("casting", CASTING, ((0, 0, 0.6), (12, 12, 8)), ((0, 0, 0), (3, 12, 0.6)))
+    found = _found(_domain(casting, _chill_below(0)))
+    assert list(found) == [md.BODY_GAP_OPENED_QUANTITY]
+    assert "contact 9 of 3" in found[md.BODY_GAP_OPENED_QUANTITY].message
+
+
+def test_one_warning_lists_all_pairs() -> None:
+    chills = [
+        _body(name, CHILL, ((x, 0, -6.3), (x + 4, 12, -0.3)))
+        for name, x in (("left", 0), ("right", 8))
+    ]
+    found = _found(_domain(_body("casting", CASTING, BLOCK), *chills))
+    assert list(found) == [md.BODY_GAP_CLOSED_QUANTITY]
+    warning = found[md.BODY_GAP_CLOSED_QUANTITY]
+    assert warning.value == 2
+    assert "'left'" in warning.message
+    assert "'right'" in warning.message
+
+
+def test_a_body_can_reach_the_metal_through_another_one() -> None:
+    casting = _body("casting", CASTING, BLOCK)
+    second = _body("second", CHILL, ((0, 0, -9), (12, 12, -6)))
+    assert not _found(_domain(casting, _chill_below(0), second, sand_cells=12))
+    found = _found(_domain(casting, second, sand_cells=12))
+    assert list(found) == [md.BODY_WITHOUT_METAL_QUANTITY]
+
+
+def test_a_riser_that_is_the_only_metal_needs_no_contact() -> None:
+    assert not _found(_domain(_body("riser", RISER, BLOCK)))
+
+
+def test_a_core_with_a_gap_gives_no_warning() -> None:
+    # The gap is filled with sand, as on the grid.
+    core = _body("core", SAND, ((0, 0, -6.6), (12, 12, -0.6)))
+    assert not _found(_domain(_body("casting", CASTING, BLOCK), core))
+
+
+@pytest.mark.parametrize("facets", [(24, 24), (24, 30), (64, 40)])
+def test_a_round_riser_in_its_sleeve_gives_no_warning(facets: tuple[int, int]) -> None:
+    # Different facets on the two sides of the contact leave slits, and overlaps, of 0.05 cells.
+    def ring(outer: float, inner: float | None, sections: int) -> SurfaceMesh:
+        height = 10 * H
+        mesh = (
+            trimesh.creation.cylinder(outer * H, height, sections=sections)
+            if inner is None
+            else trimesh.creation.annulus(inner * H, outer * H, height, sections=sections)
+        )
+        mesh.apply_translation((0.0, 0.0, 0.5 * height))
+        return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+
+    riser = DomainBody("riser", RISER, "fictitious_alloy", ring(6.03, None, facets[0]))
+    sleeve = DomainBody("sleeve", SLEEVE, "fictitious_sleeve", ring(10.07, 6.03, facets[1]))
+    casting = _body("casting", CASTING, ((-12, -12, -8), (12, 12, 0)))
+    assert not _found(_domain(casting, riser, sleeve))
+
+
+# Cells lost to metal (#2501) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("inside", [0, 2, 3, 20])
+def test_a_mold_body_that_overlaps_metal_gives_a_warning(inside: int) -> None:
+    # A core of 41 layers, some of them in the casting: 2 layers are 4.9 % and 3 are 7.3 %.
+    casting = _body("casting", CASTING, ((0, 0, 0), (12, 12, 24)))
+    core = _body("core", SAND, ((4, 4, inside - 41), (8, 8, inside)))
+    found = _found(_domain(casting, core, sand_cells=42))
+    share = inside / 41
+    assert (md.LOST_CELLS_QUANTITY in found) == (inside >= 3)
+    if md.LOST_CELLS_QUANTITY in found:
+        warning = found[md.LOST_CELLS_QUANTITY]
+        assert warning.value == pytest.approx(share)
+        assert f"'core' ({16 * inside} of {16 * 41} cells" in warning.message
+
+
+def test_cells_lost_to_another_mold_body_or_the_box_do_not_count() -> None:
+    casting = _body("casting", CASTING, BLOCK)
+    core = _body("core", SAND, ((0, 0, -30), (12, 12, 0)))
+    found = _found(_domain(casting, _chill_below(0), core))
+    assert md.LOST_CELLS_QUANTITY not in found
+
+
+# One coordinate band for all bodies (#2502) -----------------------------------------------
+
+
+@pytest.mark.parametrize("step_mm", [42.5, 42.5002, 42.5005, 42.502, 42.503, 42.504, 42.51])
+def test_bodies_that_touch_near_a_plane_of_voxel_centers_keep_their_contact(step_mm: float) -> None:
+    # A casting 770 mm long and a chill of 100 mm: their own bands differ by a factor of 7.
+    z = step_mm / 5.0
+    casting = _body("casting", CASTING, ((0, 0, 0), (154, 12, z)), ((140, 0, z), (154, 12, 16)))
+    chill = _body("chill", CHILL, ((0, 0, z), (20, 12, z + 6)))
+    result = _domain(casting, chill, sand_cells=4)
+    domain = result.domain
+    ids = [domain.table.material_id(b.category, b.material) for b in (casting, chill)]
+    assert domain.face_area_m2(ids[0], ids[1]) == pytest.approx(20 * 12 * H * H)
+    assert not _found(result)
+
+
+# Tops below the open one (#2504), and metal above it (#2505) -------------------------------
+
+BASE: Box = ((0, 0, -6), (24, 8, 0))
+
+
+def _open(*bodies: DomainBody, up: Triple = (0, 0, 1)) -> dict[str, RuleWarning]:
+    return _found(_domain(*bodies, open_tops=["riser"], up=up))
+
+
+@pytest.mark.parametrize("lower", [0, 0.4, 2, 5])
+def test_a_second_top_of_an_open_body_gives_a_warning(lower: float) -> None:
+    riser = _body("riser", RISER, ((0, 0, 0), (8, 8, 12)), ((16, 0, 0), (24, 8, 12 - lower)))
+    found = _open(_body("casting", CASTING, BASE), riser)
+    if lower < 0.5:
+        assert not found
+        return
+    assert list(found) == [md.SECOND_TOP_QUANTITY]
+    warning = found[md.SECOND_TOP_QUANTITY]
+    assert warning.value == 64
+    assert f"'riser' (16 cm2 about {5 * lower} mm lower)" in warning.message
+
+
+def test_a_shoulder_or_a_part_under_other_metal_is_no_second_top() -> None:
+    casting = _body("casting", CASTING, BASE)
+    shoulder = _body("riser", RISER, ((0, 0, 0), (16, 8, 6)), ((0, 0, 6), (8, 8, 12)))
+    assert not _open(casting, shoulder)
+    # A foot of the riser that carries the runner.
+    foot = _body("riser", RISER, ((0, 0, 0), (8, 8, 12)), ((8, 0, 0), (24, 8, 2)))
+    assert not _open(casting, foot, _body("runner", GATING, ((16, 0, 2), (24, 8, 8))))
+
+
+@pytest.mark.parametrize(("height", "above"), [(12, 0), (13, 1), (20, 8)])
+def test_connected_metal_above_an_open_top_gives_a_warning(height: int, above: int) -> None:
+    casting = _body("casting", CASTING, BASE, ((16, 0, 0), (24, 8, height)))
+    found = _open(casting, _body("riser", RISER, ((0, 0, 0), (8, 8, 12))))
+    assert list(found) == ([md.METAL_ABOVE_TOP_QUANTITY] if above else [])
+    if above:
+        warning = found[md.METAL_ABOVE_TOP_QUANTITY]
+        assert warning.value == above
+        assert f"'riser' (up to about {5 * above} mm higher)" in warning.message
+
+
+def test_separate_metal_can_stand_above_an_open_top() -> None:
+    casting = _body("casting", CASTING, BASE)
+    tower = _body("tower", CASTING, ((32, 0, -6), (40, 8, 20)))
+    assert not _open(casting, _body("riser", RISER, ((0, 0, 0), (8, 8, 12))), tower)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+def test_the_levels_are_found_in_every_direction(axis: int, upwards: bool) -> None:
+    sign = 1 if upwards else -1
+
+    def turned(low: Triple, high: Triple) -> Box:
+        corners = np.roll(np.array([low, high], dtype=float), axis - 2, axis=1)
+        corners[:, axis] *= sign
+        a, b = corners.min(axis=0).tolist(), corners.max(axis=0).tolist()
+        return (a[0], a[1], a[2]), (b[0], b[1], b[2])
+
+    casting = _body(
+        "casting", CASTING, turned((0, 0, -6), (32, 8, 0)), turned((28, 0, 0), (32, 8, 15))
+    )
+    riser = _body("riser", RISER, turned((0, 0, 0), (8, 8, 12)), turned((16, 0, 0), (24, 8, 10)))
+    up = [0.0, 0.0, 0.0]
+    up[axis] = sign
+    found = _open(casting, riser, up=(up[0], up[1], up[2]))
+    assert set(found) == {md.SECOND_TOP_QUANTITY, md.METAL_ABOVE_TOP_QUANTITY}
+    assert found[md.SECOND_TOP_QUANTITY].value == 64
+    assert found[md.METAL_ABOVE_TOP_QUANTITY].value == 3
