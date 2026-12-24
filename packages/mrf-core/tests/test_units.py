@@ -261,6 +261,36 @@ def test_non_si_units_rejected(unit: str) -> None:
     assert not units.is_si_unit(unit)
 
 
+@pytest.mark.parametrize(
+    ("unit", "exponents"),
+    [
+        ("1", {}),
+        ("m", {"m": 1}),
+        ("m-1", {"m": -1}),
+        ("1/m", {"m": -1}),
+        ("kg*m2", {"kg": 1, "m": 2}),
+        ("N·m", {"N": 1, "m": 1}),
+        ("W/(m*K)", {"W": 1, "m": -1, "K": -1}),
+        ("1/s^-1.5", {"s": Fraction(3, 2)}),
+        ("m*m", {"m": 2}),
+        ("m/m", {}),
+        ("s/kg^0.5", {"s": 1, "kg": Fraction(-1, 2)}),
+        ("s*kg^-0.5", {"s": 1, "kg": Fraction(-1, 2)}),
+        ("s2/(s*kg^0.5)", {"s": 1, "kg": Fraction(-1, 2)}),
+        # A named derived symbol stays as written: Pa is not taken apart into kg, m and s.
+        ("Pa*s", {"Pa": 1, "s": 1}),
+    ],
+)
+def test_si_unit_exponents(unit: str, exponents: dict[str, Fraction | int]) -> None:
+    assert units.si_unit_exponents(unit) == exponents
+
+
+@pytest.mark.parametrize("unit", ["", "mm", "kg^0.25", "W/m/K"])
+def test_si_unit_exponents_refuses_a_non_si_unit(unit: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(f"unit {unit!r} is not an SI unit")):
+        units.si_unit_exponents(unit)
+
+
 # ---------------------------------------------------------------------------
 # Identifier suffixes of SI unit strings (finding 4 of #247, issue #638)
 # ---------------------------------------------------------------------------

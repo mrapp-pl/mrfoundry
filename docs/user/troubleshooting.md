@@ -251,17 +251,23 @@ column):
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
-  panel shows this one text for three cases. The tooltip of the warnings and the command line
+  panel shows this one text for four cases. The tooltip of the warnings and the command line
   (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
   - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
     panel.
-  - `<file> declares a length unit for some parts only; ...`: the numbers of the parts without a
-    unit were read as meters, so those parts may be 1000 times too large if the author meant
-    millimeters. Check their size in CAD.
+  - `<file> declares a length unit for some parts only; the parts without one were not converted
+    ...`: the numbers of the parts without a unit, or their positions, were read as meters, so
+    those parts may be 1000 times too large or too far away if the author meant millimeters.
+    Check their size in CAD.
+  - `<file> declares a length unit for some parts only; any numbers of the model without one, such
+    as the positions of parts, were read in the unit of other parts ...`: for example, an assembly
+    gives no unit for the positions of its parts. Check the size of the model and the distances
+    between its parts in the 3D view.
   - `<file> declares different length units in different parts; ...`: each part was converted
     with its own unit.
 
-  One file can give both of the last two cases; the panel then shows the text twice.
+  One file can give the last case together with one of the two before it; the panel then shows
+  the text twice.
 
 ## Opening and saving a project
 
@@ -660,10 +666,13 @@ available only when the project holds a STEP solid.
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |
+| `error: cannot read the casting model 'input/...', so the solid 'cad/...' made from it may be incomplete: <reason>; nothing was written; export the model again from CAD and make a new project from it` | `mrf export-step` reads the STEP model of the project first, and the model is refused. An older version may have read it without a part of it, so the solid stored in the project can lack that part. `<reason>` is one of the messages under [Opening a model](#opening-a-model). Do what is said there, export the model again from CAD and make a new project from it. | `step_export.py` (`_require_readable_model`) |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `error: the STEP file written cannot be read back: ...` or a message that center of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
+| `error: unknown STEP file suffix (use .step or .stp): <path>` or `the STEP file is a link to a project file: <path>` | `mrf export-step` writes only to a name that ends in `.step` or `.stp`, also with `--force`. Give the full name; the suffix is not added. A symbolic link to a `.mrcast` file is refused too, because the file it points to would be replaced. | `step_export.py` (`check_step_arguments`) |
+| `error: a report file cannot end in .mrcast, the suffix of a project (nor be a link to such a file): <path>` | `mrf report` does not write over a project, also with `--force`. Choose another name, for example with `.html` or `.pdf`. | `report_export.py` (`check_report_arguments`) |
 
 ## Hot spots in the desktop app
 
