@@ -250,7 +250,8 @@ def cylinder_modulus_m(
     or on a pad narrower than the riser, the ring of the base around the contact cools too.
     The modulus then lies between the values for ``bottom_cools=True`` and ``False``: with
     ``False`` it is too high (for ``H = D`` with a cooling top, by 15 % at a contact of half
-    the riser diameter), so ``True`` is the choice on the safe side.
+    the riser diameter), so ``True`` is the choice on the safe side for the riser modulus.
+    This is ``V/A`` only: the side of the neck is left out.
 
     Derivation, with ``n`` the number of cooling end faces (0, 1 or 2)::
 
@@ -318,7 +319,7 @@ def required_riser_modulus_m(
         zone_modulus_m: Modulus ``M_C`` of the fed zone (hot spot or feeding zone). It is
             used as given. The contact with the riser takes cooling surface from the zone,
             so with the riser on it the zone has a higher modulus than the casting alone;
-            this function does not correct for that.
+            this function does not correct for that, so the result is then too low.
         margin: Safety margin, dimensionless; 1 means no margin.
         basis: ``"modulus"`` or ``"time"``, see above.
         source_keys: BibTeX keys of the source of ``margin``; ``()`` when it has none.
