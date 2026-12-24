@@ -664,9 +664,10 @@ def test_warnings_that_look_the_same_are_shown_once(fine: ToolContext) -> None:
     ]
 
 
-def test_long_stored_warning_is_cut(fine: ToolContext) -> None:
+@pytest.mark.parametrize("answer", [DONE.text, "The result: [[call-1:/zones/0/modulus_m]]."])
+def test_long_stored_warnings_are_cut_and_block_no_answer(fine: ToolContext, answer: str) -> None:
     context = _with_stored(fine, [AnalysisWarning(code="x", message="x" * 200_000)])
-    assert _warning_texts(_ask(context, _call("feeding_zones"), DONE)) == [
+    assert _warning_texts(_ask(context, _call("feeding_zones"), AssistantMessage(answer))) == [
         f"Warning stored in the project: \u201c{'x' * MAX_FILE_TEXT_LENGTH}\u2026\u201d"
     ]
 

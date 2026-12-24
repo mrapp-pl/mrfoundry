@@ -217,7 +217,9 @@ def answer_question(
         )
         if not resolved.is_accepted:
             return resolved.explanation()
-        if sum(len(segment.text) for segment in resolved.segments) > MAX_SHOWN_LENGTH:
+        # Without the warnings, which the model cannot make shorter; they have their own limits.
+        written = (segment.text for segment in resolved.segments if segment.warning is None)
+        if sum(map(len, written)) > MAX_SHOWN_LENGTH:
             return "the answer is too long with its values and quotes; write a shorter one"
         current = {record.call_id for record in log.records[first_call:]}
         old = {part.call_id for part in resolved.segments} - current - {None}
