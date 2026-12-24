@@ -198,8 +198,9 @@ of the label shows the whole text and the chosen directory. The profile is read 
 starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
 moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
 network share delays the window for that time.
-Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
-[Alloy](#alloy)). The analyses and the report do not use the profile yet.
+**Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
+inputs" offers its values (see
+[Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -639,7 +640,8 @@ status bar and in the project list.
   the length unit); the surface is not watertight; neighboring triangles have opposite
   orientation; the surface, or one of its separate bodies, is closed but its normals point
   inwards; separate bodies overlap; the file declares its own unit and the chosen one was
-  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  ignored; the file declares no unit or inconsistent units, so an assumption was made; the
+  file has bodies that are hidden in CAD, which were read as part of the casting. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
   are checked for watertightness one by one and give no warning; the faces where they touch are
   not cooling surface in the modulus. An inverted body that shares edges with another body, and

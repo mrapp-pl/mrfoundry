@@ -38,6 +38,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -648,6 +649,13 @@ class FieldPanel(QDockWidget):
                 "The moduli of the feeding zones cannot be checked: the surface mesh is open or "
                 "inverted, so it gives no reference volume for the voxel volume of the zones. "
                 "Repair the model."
+            )
+        if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The solidification modulus cannot be checked: it is not known how much the "
+                "bodies of the model overlap, or the voxel grid counts more overlap than the "
+                "bodies have volume, so the voxel volume has no reference volume. Repair the "
+                "model or give a finer voxel spacing."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(

@@ -1177,8 +1177,10 @@ def zone_moduli(
         analysis: Result of :func:`find_hot_spots`.
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
-        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
-            ``None`` skips it. The ``reference_volume_m3`` of every returned modulus stays
+        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check
+            (where bodies overlap, that of
+            :func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); ``None`` skips
+            it. The ``reference_volume_m3`` of every returned modulus stays
             ``None``: it would compare one zone with the whole casting.
 
     Returns:

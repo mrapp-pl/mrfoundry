@@ -20,6 +20,7 @@ from OCP.TopoDS import TopoDS_Shape
 from mrfoundry.cad.step_damage import _reject_damaged_files
 from mrfoundry.cad.step_dropped_solids import _dropped_solids, _transfer_losses, _transfer_results
 from mrfoundry.cad.step_errors import StepError
+from mrfoundry.cad.step_hidden_bodies import hidden_body_count
 from mrfoundry.cad.step_missing_bodies import external_components, lost_solids
 from mrfoundry.cad.step_occt import _occt_messages_silenced, _read_by_name_or_stream
 from mrfoundry.cad.step_shape_graph import _ShapeGraph
@@ -100,12 +101,13 @@ def _permission_error(error: PermissionError, file_path: Path) -> PermissionErro
 
 def _read_step_in_process(
     path: str | Path, assumed_unit: str | None
-) -> tuple[TopoDS_Shape, StepLengthUnit]:
+) -> tuple[TopoDS_Shape, StepLengthUnit, int]:
     """Read a STEP file with OCCT in this process, without a time limit.
 
     The body of :func:`~mrfoundry.cad.step_io.read_step_with_unit`, run in its reader process
-    (:func:`~mrfoundry.cad.step_read_process._serve_step_reads`); the arguments, return value and
-    errors are the same.
+    (:func:`~mrfoundry.cad.step_read_process._serve_step_reads`); the arguments and errors are the
+    same. The return value has the number of hidden bodies in the shape as a third part
+    (:func:`~mrfoundry.cad.step_hidden_bodies.hidden_body_count`).
     """
     file_path = _existing_step_file(path)
     reader = STEPControl_Reader()
@@ -173,4 +175,4 @@ def _read_step_in_process(
         # OCCT scales only declared units, so the coordinates come back unchanged: they are
         # in the assumed unit and must be converted to meters here.
         shape = _scaled(shape, unit.scale_to_m)
-    return shape, unit
+    return shape, unit, hidden_body_count(graph)

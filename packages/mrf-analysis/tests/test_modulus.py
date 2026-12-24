@@ -22,6 +22,7 @@ from mrfoundry.analysis import modulus
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     CASTING_REGION,
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -30,8 +31,10 @@ from mrfoundry.analysis.modulus import (
     SHAPE_FACTORS,
     attribute_surface,
     casting_modulus,
+    reference_volume_warning,
     region_modulus,
     shape_factor_modulus_m,
+    union_reference_volume_m3,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
@@ -613,3 +616,42 @@ def test_shape_factor_rejects_invalid_input() -> None:
         shape_factor_modulus_m(-1.0, "plate")
     with pytest.raises(ValueError, match="unknown shape"):
         shape_factor_modulus_m(1.0, "cube")  # type: ignore[arg-type]
+
+
+def _grid_of(inside: int) -> VoxelGrid:
+    mask = np.zeros((4, 4, 4), dtype=bool)
+    mask.reshape(-1)[:inside] = True
+    return VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.003, 0.005, 0.007))
+
+
+def test_the_reference_volume_takes_off_the_overlap_the_grid_counts() -> None:
+    # 20 voxels inside, 5 of them in two bodies: stacked 25 (issue #1941).
+    grid = _grid_of(20)
+    cell_m3 = grid.voxel_volume_m3
+    stacked_m3 = 25 * cell_m3
+    exact = union_reference_volume_m3(25 * cell_m3, stacked_m3, grid)
+    assert exact == pytest.approx(grid.volume_m3)
+    # Bodies of 23 cells filled with 25: the 2 cells are the error of the 18 of the union.
+    reference = union_reference_volume_m3(23 * cell_m3, stacked_m3, grid)
+    assert grid.volume_m3 / reference - 1.0 == pytest.approx(2 / 18)
+
+
+def test_the_reference_volume_without_an_overlap_is_the_enclosed_volume_itself() -> None:
+    grid = _grid_of(20)
+    enclosed_m3 = 1.23456789e-6
+    # One rounding step off the voxel volume is no overlap.
+    for stacked_m3 in (grid.volume_m3, math.nextafter(grid.volume_m3, 1.0)):
+        assert union_reference_volume_m3(enclosed_m3, stacked_m3, grid) == enclosed_m3
+
+
+def test_more_overlap_on_the_grid_than_body_volume_gives_no_positive_reference() -> None:
+    grid = _grid_of(20)
+    cell_m3 = grid.voxel_volume_m3
+    volume_m3 = union_reference_volume_m3(15 * cell_m3, 40 * cell_m3, grid)
+    assert volume_m3 == pytest.approx(-5 * cell_m3)
+    warning = reference_volume_warning(subject="the modulus", reason="why", value_m3=volume_m3)
+    assert warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY
+    assert warning.value == volume_m3
+    assert warning.valid_range is not None
+    assert not warning.valid_range.contains(volume_m3)
+    assert warning.message.startswith("the modulus cannot be checked: why, so the voxel volume")

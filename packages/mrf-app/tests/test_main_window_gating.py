@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.alloy_choice import require_alloy
 from mrfoundry.app.cli import main
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -70,6 +71,8 @@ _USABLE_VIEW_PX = 400
 _LOW_PANEL_HEIGHT_PX = 300
 _DEFAULT_WINDOW_WIDTH_PX = 1280
 _Z_UP = (0.0, 0.0, 1.0)
+_PROFILE_A = Path(__file__).resolve().parents[3] / "tests/fixtures/profiles/fictitious_foundry_a"
+"""A FICTITIOUS foundry."""
 
 _INPUTS = GatingInputs(
     gate_level_m=0.0,
@@ -1979,3 +1982,60 @@ def test_the_language_changes_while_both_panels_show_data(session: _Session) -> 
     session.settle()
     assert results.result is before
     assert (results.note_label.text(), results.warnings_label.full_text()) == english
+
+
+# -- foundry profile -------------------------------------------------------------------
+
+
+def test_the_values_of_the_foundry_profile_are_offered_and_calculated(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    session.load()
+    assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+
+    # The profile alone, then the alloy of the project: both reach the panel at once.
+    window.set_profile_dir(_PROFILE_A)
+    assert "Alloy: not chosen" in panel.profile_label.full_text()
+    assert not panel.loss_offer.offer.candidates
+    check = window._profile_check
+    assert check is not None
+    assert check.profile is not None
+    assert window.set_alloy(require_alloy(check.profile.materials, "fictitious_steel_a"))
+    # The box has 0.002 m3: 16 kg of the solid metal, and 5 kg are in the gating system.
+    assert "Casting mass: 16 kg\nGross poured mass: 21 kg" in panel.profile_label.full_text()
+    assert panel.inputs() == _INPUTS
+
+    session.calculate()
+    assert _shown(session) is not None
+    (loss,) = panel.loss_offer.offer.candidates
+    panel.loss_offer.choose(loss.id)
+    assert _shown(session) is not None
+    panel.loss_offer.button.click()
+    assert _shown(session) is None  # the result of the other loss coefficient is gone
+    inputs = panel.inputs()
+    assert isinstance(loss.value, LossCoefficientInput)
+    assert inputs == dataclasses.replace(_INPUTS, loss_coefficient=loss.value)
+    session.calculate()
+    assert inputs is not None
+    _assert_same(_shown(session), _expected(session, inputs))
+
+    window.forget_profile_dir()
+    assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+    assert panel.inputs() == inputs
+    assert _shown(session) is not None
+
+
+def test_the_mass_of_an_unreliable_volume_is_not_known(session: _Session) -> None:
+    overlapping = trimesh.util.concatenate(
+        trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]]),
+        trimesh.creation.box(bounds=[[50.0, 20.0, 20.0], [250.0, 80.0, 80.0]]),
+    )
+    assert isinstance(overlapping, trimesh.Trimesh)
+    overlapping.export(session.model, file_type="stl")
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_profile_dir(_PROFILE_A)
+    text = window.gating_input_panel.profile_label.full_text()
+    assert "Casting mass: not known yet" in text
