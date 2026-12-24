@@ -1,0 +1,210 @@
+"""Radius of the largest sphere with a proven bound (issue #1068, ADR 0015)."""
+
+from __future__ import annotations
+
+import itertools
+import math
+from typing import Any
+
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import NDArray
+
+from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
+from mrfoundry.analysis.inscribed_radius import (
+    INSCRIBED_RADIUS_ERROR_QUANTITY,
+    INSCRIBED_RADIUS_TOLERANCE_VOXELS,
+    InscribedRadius,
+    _Solid,
+    closest_points,
+    inscribed_radius,
+)
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+
+
+def _mesh(*parts: Any) -> SurfaceMesh:
+    joined: Any = trimesh.util.concatenate(list(parts))
+    return SurfaceMesh.from_arrays(joined.vertices, joined.faces, merge_vertices=False)
+
+
+def _box(low: tuple[float, ...], high: tuple[float, ...]) -> Any:
+    return trimesh.creation.box(bounds=[low, high])
+
+
+def _run(mesh: SurfaceMesh, spacing_m: float, **options: Any) -> InscribedRadius:
+    return inscribed_radius(distance_field_m(generate_voxel_grid(mesh, spacing_m)), mesh, **options)
+
+
+def _rotation(rng: np.random.Generator) -> NDArray[np.float64]:
+    q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    result: NDArray[np.float64] = q * np.linalg.det(q)
+    return result
+
+
+def _hollow_sphere() -> SurfaceMesh:
+    outer = trimesh.creation.icosphere(3, 0.05)
+    inner = trimesh.creation.icosphere(3, 0.04)
+    inner.invert()
+    return _mesh(outer, inner)
+
+
+def test_closest_points_are_on_the_triangle_and_closest() -> None:
+    rng = np.random.default_rng(1)
+    triangles = rng.uniform(-1.0, 1.0, (400, 3, 3))
+    points = rng.uniform(-2.0, 2.0, (400, 3))
+    found = closest_points(points, triangles)
+    distance = np.linalg.norm(points - found, axis=1)
+    # No point of a dense set on the triangle is closer, and the closest of them is near.
+    n = 60
+    grid = np.array([(i, j, n - i - j) for i in range(n + 1) for j in range(n + 1 - i)]) / n
+    samples = np.einsum("pk,tkx->tpx", grid, triangles)
+    sampled = np.linalg.norm(samples - points[:, None], axis=2).min(axis=1)
+    longest = np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=2).max(axis=1)
+    assert np.all(distance <= sampled + 1e-14)
+    assert np.all(distance >= sampled - longest / n)
+
+
+@pytest.mark.parametrize("height", [1e-9, 1e-17, 0.0])
+def test_closest_points_of_a_thin_triangle_are_never_too_close(height: float) -> None:
+    rng = np.random.default_rng(2)
+    along = rng.uniform(0.0, 1.0, 500)
+    triangles = np.zeros((500, 3, 3))
+    triangles[:, 1, 0] = 1.0
+    triangles[:, 2] = np.column_stack([along, np.full(500, height), np.zeros(500)])
+    turn = _rotation(rng)
+    points = rng.uniform(-1.0, 2.0, (500, 3))
+    clipped = np.clip(points, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+    exact = np.linalg.norm(points - clipped, axis=1)
+    distance = np.linalg.norm(
+        points @ turn - closest_points(points @ turn, triangles @ turn), axis=1
+    )
+    assert distance == pytest.approx(exact, abs=height + 1e-14)
+    assert np.all(distance >= exact - height - 1e-14)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_weighted_bound_holds_everywhere_in_the_cube(seed: int) -> None:
+    """Against the distance at the points of a lattice in each cube, corners included."""
+    rng = np.random.default_rng(seed)
+    scale = 10.0 ** rng.uniform(-3.0, 0.0)
+    corners = rng.uniform(-1.0, 1.0, (60, 1, 3)) + rng.normal(scale=0.4, size=(60, 3, 3))
+    solid = _Solid(scale * corners)
+    count = 80
+    center = scale * rng.uniform(-1.0, 1.0, (count, 3))
+    half = scale * 10.0 ** rng.uniform(-2.0, -0.5, (count, 1)) * rng.uniform(0.5, 1.0, (count, 3))
+    # The target 0 is never met, so every cube gets the weights of a linear program as well.
+    bound, programs = solid.weighted_bound(center, half, 0.0)
+    simple, none = solid.weighted_bound(center, half, math.inf)
+    assert (programs, none) == (count, 0)
+    offsets = np.array(list(itertools.product(np.linspace(-1.0, 1.0, 9), repeat=3)))
+    inside = (center[:, None] + offsets * half[:, None]).reshape(-1, 3)
+    distance = np.asarray(solid.tree.nearest(inside)[0]).reshape(count, -1).max(axis=1)
+    assert np.all(bound >= distance - 1e-14 * scale)
+    assert np.all(simple >= bound - 1e-14 * scale)
+    # The programs help, and the bound is not far off for a small cube.
+    assert np.any(simple > bound + 1e-6 * scale)
+    assert np.all(bound <= distance + 2.0 * np.linalg.norm(half, axis=1))
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("name", ["cube", "plate", "l_junction", "x_junction"])
+def test_turned_and_shifted_solids(name: str, seed: int) -> None:
+    solid = {
+        "cube": lambda: t0.cube(0.05),
+        "plate": lambda: t0.plate(0.02, 0.09, 0.07),
+        "l_junction": lambda: t0.l_junction(0.02, 0.08, 0.06),
+        "x_junction": lambda: t0.x_junction(0.02, 0.08, 0.06),
+    }[name]()
+    assert solid.inscribed_radius_m is not None
+    rng = np.random.default_rng([1068, seed])
+    vertices = solid.mesh.vertices_m @ _rotation(rng) + rng.uniform(-1.0, 1.0, 3)
+    mesh = SurfaceMesh.from_arrays(vertices, solid.mesh.faces, merge_vertices=False)
+    spacing_m = 0.02 / rng.uniform(4.0, 7.0)
+    result = _run(mesh, spacing_m)
+    assert result.upper_bound_m is not None
+    assert result.max_error_m is not None
+    assert result.warnings == ()
+    tolerance_m = INSCRIBED_RADIUS_TOLERANCE_VOXELS * spacing_m
+    assert result.max_error_m <= tolerance_m * (1.0 + 1e-9)
+    assert solid.inscribed_radius_m - tolerance_m <= result.radius_m
+    assert result.radius_m <= solid.inscribed_radius_m + 1e-14
+    assert result.upper_bound_m >= solid.inscribed_radius_m
+
+
+def test_overlapping_bodies_count_as_one() -> None:
+    # Two plates that cross: the sphere in the crossing, sqrt(2) times half the thickness.
+    mesh = _mesh(
+        _box((0.0, 0.04, 0.0), (0.1, 0.06, 0.05)), _box((0.04, 0.0, 0.0), (0.06, 0.1, 0.05))
+    )
+    result = _run(mesh, 0.0033)
+    assert result.radius_m == pytest.approx(0.01 * math.sqrt(2.0), abs=3.3e-6)
+    assert result.center_m == pytest.approx((0.05, 0.05, result.center_m[2]), abs=1e-4)  # type: ignore[index]
+    assert result.warnings == ()
+
+
+def test_a_wall_thinner_than_the_voxels_gets_an_honest_bound() -> None:
+    # The sphere center can lie in a voxel whose center is outside.
+    warned = []
+    for wall_m in (0.0052, 0.007, 0.0085):
+        mesh = _mesh(_box((0.0, 0.0, 0.0), (0.05, 0.04, wall_m)))
+        field = distance_field_m(generate_voxel_grid(mesh, 0.005, thinnest_wall_m=wall_m))
+        half_diagonal_m = 0.5 * math.hypot(*field.grid.spacing_m)
+        result = inscribed_radius(field, mesh)
+        assert result.upper_bound_m is not None
+        assert result.radius_m <= 0.5 * wall_m + 1e-15
+        assert result.upper_bound_m >= max(0.5 * wall_m, half_diagonal_m)
+        warned.append(bool(result.warnings))
+        assert warned[-1] == (half_diagonal_m > 0.5 * wall_m)
+    assert warned == [True, True, False]
+
+
+def test_bodies_that_nearly_touch_have_no_proven_bound() -> None:
+    # A gap of 0.1 mm is closed by the grid, and the field is that of the voxel centers.
+    mesh = _mesh(
+        _box((0.0, 0.0, 0.0), (0.03, 0.03, 0.02)), _box((0.0, 0.0, 0.0201), (0.03, 0.03, 0.04))
+    )
+    field = distance_field_m(generate_voxel_grid(mesh, 0.0025))
+    assert field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
+    result = inscribed_radius(field, mesh)
+    assert result.radius_m == field.max_m
+    assert (result.upper_bound_m, result.max_error_m, result.examined_cubes) == (None, None, 0)
+
+
+def test_the_work_limit_ends_the_search_with_a_warning() -> None:
+    mesh = _hollow_sphere()
+    field = distance_field_m(generate_voxel_grid(mesh, 0.0035))
+    results = [inscribed_radius(field, mesh, max_program_cubes=n) for n in (0, 300, 3000)]
+    lower = max(result.radius_m for result in results)
+    errors = []
+    for result in results:
+        assert result.upper_bound_m is not None
+        assert result.max_error_m is not None
+        assert result.radius_m >= field.max_m * (1.0 - 1e-7)
+        # Every bound holds for the largest sphere found by any of them.
+        assert result.upper_bound_m >= lower
+        (warning,) = result.warnings
+        assert warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY
+        assert warning.value == pytest.approx(result.max_error_m / field.grid.max_spacing_m)
+        assert f"{result.max_error_m * 1e3:.3g} mm" in warning.message
+        errors.append(result.max_error_m)
+    assert errors[0] > errors[1] > errors[2]
+    # The same input gives the same result.
+    again = inscribed_radius(field, mesh, max_program_cubes=300)
+    assert again == results[1]
+
+
+def test_an_empty_grid_and_wrong_arguments() -> None:
+    solid = t0.cube(0.02)
+    generated = generate_voxel_grid(solid.mesh, 0.004)
+    grid = generated.grid
+    empty = VoxelGrid(np.zeros(grid.shape, dtype=bool), grid.origin_m, grid.spacing_m)
+    result = inscribed_radius(distance_field_m(empty), solid.mesh)
+    assert (result.radius_m, result.center_m) == (0.0, None)
+    field = distance_field_m(generated)
+    for tolerance in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError, match="tolerance_voxels"):
+            inscribed_radius(field, solid.mesh, tolerance_voxels=tolerance)
+    with pytest.raises(ValueError, match="max_program_cubes"):
+        inscribed_radius(field, solid.mesh, max_program_cubes=-1)
