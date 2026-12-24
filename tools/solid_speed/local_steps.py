@@ -29,11 +29,12 @@ What is conserved
 -----------------
 
 The heat of a face in one of its steps is one number, added to one cell and subtracted from the
-other. When all cells are synchronous, every ``2**top`` ticks, the inner faces cancel in the sum over
-all cells, for any levels. Between two such times the balance also closes if the heat that is
-still on its way is counted: a cell in the middle of its step holds ``H_P(0)`` plus what it collected
-plus the elapsed share of its own faces. That state is what ``view="live"`` writes and
-``ls_complete`` gives. Both cells of a face count the same share, so the inner faces cancel there too.
+other. When all cells are synchronous, every ``2**top`` ticks, the inner faces cancel in the sum
+over all cells, for any levels. Between two such times the balance also closes if the heat that is
+still on its way is counted: a cell in the middle of its step holds ``H_P(0)`` plus what it
+collected plus the elapsed share of its own faces. That state is what ``view="live"`` writes and
+``ls_complete`` gives. Both cells of a face count the same share, so the inner faces cancel there
+too.
 
 What bounds it: the maximum principle
 -------------------------------------
@@ -51,17 +52,18 @@ takes at most ``dt_j * K_j * (M - T_P,j) / V <= s_j * G_j`` from ``G``, with
 ``T_P,j``. Each face covers ``dt_P`` once, so the ``s_j`` of the step add up to at most
 ``dt_P * S_P / (V * C_P) <= 1``.
 
-Take the time at which ``G`` is largest during the step, start included, and call that value ``G_max``.
-Every ``T_P,j`` is the temperature of a state the cell was in during this step, so ``G_j <= G_max``.
-What is taken after that time is at most ``G_max`` times a sum of ``s_j`` that is at most 1. So ``G``
-never falls below zero, at no time inside the step either, and the cell does not pass ``M``. The
-lower bound is the same with the signs reversed. The faces are computed in the order of time from
-temperatures that already exist, so by induction no temperature ever leaves the range of the
-initial and outer temperatures. QED.
+Take the time at which ``G`` is largest during the step, start included, and call that value
+``G_max``. Every ``T_P,j`` is the temperature of a state the cell was in during this step, so ``G_j
+<= G_max``. What is taken after that time is at most ``G_max`` times a sum of ``s_j`` that is at
+most 1. So ``G`` never falls below zero, at no time inside the step either, and the cell does not
+pass ``M``. The lower bound is the same with the signs reversed. The faces are computed in the order
+of time from temperatures that already exist, so by induction no temperature ever leaves the range
+of the initial and outer temperatures. QED.
 
 The one property used is that ``T_P,j`` is a temperature the cell **had** during this step. A
 predicted temperature is not: a cell that is at ``M`` but shows less still takes heat, and passes
-``M``. Limiting the prediction to the range of the run would not help, since the claim is about ``M``.
+``M``. Limiting the prediction to the range of the run would not help, since the claim is about
+``M``.
 
 The finer cell needs nothing new: what the coarser neighbor shows, however old, is only one of the
 ``T_N,j``. It costs accuracy, not stability.
@@ -75,13 +77,13 @@ cell sees a temperature that is on average half a coarse step old. ``live`` remo
 Levels
 ------
 
-:func:`make_levels` takes the rounded down power of two of (own limit / smallest limit). It depends on
-the problem only: not on the state, the threads or the blocks. All metal gets the level of the
-metal cell with the smallest limit, and the caller steps with that level (``LocalStep.limit_s``), so
+:func:`make_levels` takes the rounded down power of two of (own limit / smallest limit). It depends
+on the problem only: not on the state, the threads or the blocks. All metal gets the level of the
+metal cell with the smallest limit, and the caller steps with that level (``caller_limit``), so
 every metal cell takes exactly one step per call. The times at which metal passes the liquidus and
 the solidus, the Niyama value and the liquid regions then see what they see today. Chill cells may
-take several steps inside a call. Sand is written when its step ends (``view="held"``), except for the
-``watched`` cells, for thermocouples, which are written as of now in every call.
+take several steps inside a call. Sand is written when its step ends (``view="held"``), except for
+the ``watched`` cells, for thermocouples, which are written as of now in every call.
 
 Usage::
 
@@ -127,7 +129,7 @@ from cases import (  # type: ignore[import-not-found]
 from outcome import Outcome, compare, run_case  # type: ignore[import-not-found]
 
 from mrfoundry.solid import ConductionProblem, NativeUpdateStep, ThermalState, solver
-from mrfoundry.solid.conduction import AXES, StepLimit, lower_cells, step_limit, upper_cells
+from mrfoundry.solid.conduction import AXES, StepLimit, lower_cells, upper_cells
 from mrfoundry.solid.probes import locate_probe
 from mrfoundry.solid.run_setup import set_up_run
 
@@ -262,7 +264,8 @@ def build_library() -> ctypes.CDLL:
     digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]
     target = folder / f"local_steps_{digest}.so"
     if not target.exists():
-        flags = "-O3 -std=c++20 -ffp-contract=off -Wall -Wextra -pthread -shared -fPIC".split()
+        flags = ["-O3", "-std=c++20", "-ffp-contract=off", "-Wall", "-Wextra", "-pthread"]
+        flags += ["-shared", "-fPIC"]
         partial = target.with_suffix(f".{os.getpid()}")
         subprocess.run(["g++", *flags, str(SOURCE), "-o", str(partial)], check=True)
         partial.replace(target)
@@ -296,9 +299,9 @@ def _i64(values: Any) -> Any:
 class LocalStep:
     """An ``UpdateStep`` with a level for each cell. It keeps the state itself.
 
-    ``old`` is read in the first call only. The caller must hand the ``new`` of a call to the next one
-    as ``old`` and use two states in turn, as the solver does. A call with another length of step
-    is allowed: all cells are first brought to the present time.
+    ``old`` is read in the first call only. The caller must hand the ``new`` of a call to the next
+    one as ``old`` and use two states in turn, as the solver does. A call with another length of
+    step is allowed: all cells are first brought to the present time.
 
     Args:
         problem: the conduction problem, with cubic cells.
@@ -409,16 +412,17 @@ def caller_limit(limit_s: float) -> Iterator[None]:
 
     The real code needs a place for this in the contract: the limit has to come from the step.
     """
-    original = solver.step_limit
+    module: Any = solver  # step_limit is not one of the names it exports
+    original = module.step_limit
 
     def longer(problem: ConductionProblem) -> StepLimit:
         return StepLimit(limit_s, original(problem).material_id)
 
-    solver.step_limit = longer
+    module.step_limit = longer
     try:
         yield
     finally:
-        solver.step_limit = original
+        module.step_limit = original
 
 
 def problem_of(case: Case) -> ConductionProblem:
@@ -875,8 +879,8 @@ def dynamic(case: Case) -> None:
     print(
         f"\n{case.name}: work per tick over the present; range from the cells within 1 or 3 rings\n"
     )
-    print("| t, s | solid | static | solid metal, 1 | metal, 1 | all, 1 | solid metal, 3 | metal, 3 |"
-          " all, 3 |")  # fmt: skip
+    print("| t, s | solid | static | solid metal, 1 | metal, 1 | all, 1 ", end="")
+    print("| solid metal, 3 | metal, 3 | all, 3 |")
     print("|" + "---:|" * 9)
     for row in seen.rows:
         print(f"| {row[0]:.0f} | " + " | ".join(f"{value:.3f}" for value in row[1:]) + " |")

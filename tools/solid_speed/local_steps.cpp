@@ -309,7 +309,10 @@ private:
             if (z > 0 && !runs_.empty()) {
                 Run& last = runs_.back();
                 bool same = last.cell + last.count == c && last.material == here.material &&
-                            last.level == here.level;
+                            last.level == here.level &&
+                            // A finer cell at an end concerns one cell only, not the whole run.
+                            last.finer[4] < 0 && last.finer[5] < 0 && here.finer[4] < 0 &&
+                            here.finer[5] < 0;
                 for (int d = 0; d < 4; ++d) {
                     same = same && last.finer[d] == here.finer[d] &&
                            last.own_r[d] == here.own_r[d] && last.finer_r[d] == here.finer_r[d];
