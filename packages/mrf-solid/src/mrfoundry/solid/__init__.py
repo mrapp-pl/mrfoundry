@@ -1,19 +1,67 @@
 """Solidification simulation on the voxel grid with the enthalpy method (ADR 0014).
 
-The package depends on ``mrfoundry.core`` (units, results, materials) and ``mrfoundry.mesh``
-(the grid) and sits beside ``mrfoundry.analysis`` in the layers. Today it holds the enthalpy
-tables that the solver will use to go from temperature to enthalpy and back.
+:func:`simulate_solidification` is the entry point: it takes the casting and mold domain of
+``mrfoundry.mesh``, the resolved materials of ``mrfoundry.core`` and the conditions of the run,
+and returns the temperatures, the solidification times and the warnings. The package sits beside
+``mrfoundry.analysis`` in the layers.
 """
 
+from mrfoundry.solid.conditions import (
+    DEFAULT_SAFETY_FACTOR,
+    Adiabatic,
+    Convection,
+    InstantFill,
+    OuterCondition,
+    OuterConditions,
+    PrescribedTemperature,
+    RunSettings,
+    Side,
+    Thermocouple,
+)
+from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
+from mrfoundry.solid.result import (
+    OutputState,
+    SolidificationResult,
+    ThermocoupleRecord,
+    TimeStepRecord,
+)
 from mrfoundry.solid.solid_fraction import (
     mass_from_volume_solid_fraction,
     volume_from_mass_solid_fraction,
 )
+from mrfoundry.solid.solver import BOX_HEATING_TOLERANCE, simulate_solidification
+from mrfoundry.solid.update_step import (
+    NumpyUpdateStep,
+    ThermalState,
+    UpdateStep,
+    UpdateStepFactory,
+)
 
 __all__ = [
+    "BOX_HEATING_TOLERANCE",
+    "DEFAULT_SAFETY_FACTOR",
+    "Adiabatic",
+    "ConductionProblem",
+    "Convection",
     "EnthalpyTable",
+    "InstantFill",
+    "NumpyUpdateStep",
+    "OuterCondition",
+    "OuterConditions",
+    "OutputState",
+    "PrescribedTemperature",
+    "RunSettings",
+    "Side",
+    "SolidificationResult",
+    "ThermalState",
+    "Thermocouple",
+    "ThermocoupleRecord",
+    "TimeStepRecord",
+    "UpdateStep",
+    "UpdateStepFactory",
     "build_enthalpy_table",
     "mass_from_volume_solid_fraction",
+    "simulate_solidification",
     "volume_from_mass_solid_fraction",
 ]
