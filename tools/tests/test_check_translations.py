@@ -308,13 +308,14 @@ _PLURAL_CALL = 'self.tr("Open", "", n)'
         pytest.param(
             _PLURAL_CALL,
             _open("Otwarte"),
-            "'Open' is a plural in the code but not in the file",
+            "'Open' is not a plural in the file, but pyside6-lupdate reads a plural in the code",
             id="plural only in the code",
         ),
         pytest.param(
             _PLAIN_CALL,
             _open(_numerus("a", "b", "c"), _PLURAL),
-            "'Open' is a plural in the file but not in the code",
+            "'Open' is a plural in the file, "
+            "but pyside6-lupdate does not read a plural in the code",
             id="plural only in the file",
         ),
         pytest.param(
@@ -326,8 +327,21 @@ _PLURAL_CALL = 'self.tr("Open", "", n)'
         pytest.param(
             _PLURAL_CALL,
             _open(_numerus("a", "b", "c"), _PLURAL) + _open("Otwarte"),
-            "'Open' is a plural in the code but not in the file",
+            "'Open' is not a plural in the file, but pyside6-lupdate reads a plural in the code",
             id="second message with the same text",
+        ),
+        pytest.param(
+            f"{_PLAIN_CALL}, {_PLURAL_CALL}",
+            _open(_numerus("a", "b", "c"), _PLURAL),
+            "'Open' is a plural in the file, "
+            "but pyside6-lupdate does not read a plural in the code",
+            id="one text with and without a number",
+        ),
+        pytest.param(
+            _VERB_CALL,
+            _open("a") + _open("b") + _open("c", comment="verb"),
+            "'Open' is no longer in the code",
+            id="two gone messages with the same text",
         ),
     ],
 )
@@ -344,6 +358,13 @@ def test_the_same_text_with_and_without_a_disambiguation_passes(tmp_path: Path) 
     tool = _load_tool()
     messages = _open("Otwarte") + _open("Otwórz", comment="verb")
     i18n = _app_with(tmp_path, f"{_PLAIN_CALL}, {_VERB_CALL}", messages)
+    assert tool.check_directory(i18n) == []
+
+
+def test_a_plural_with_a_disambiguation_passes(tmp_path: Path) -> None:
+    tool = _load_tool()
+    messages = _open("Otwarte") + _open(_numerus("a", "b", "c"), _PLURAL, comment="verb")
+    i18n = _app_with(tmp_path, f'{_PLAIN_CALL}, self.tr("Open", "verb", n)', messages)
     assert tool.check_directory(i18n) == []
 
 

@@ -5,14 +5,19 @@ Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from 
 
 * misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it); the same text
   with another disambiguation (``<comment>``) is another message,
-* has a plural message (``numerus="yes"``) for a text that is not a plural in the code, or the
-  other way round,
+* has a plural message (``numerus="yes"``) for a text that ``pyside6-lupdate`` does not write as
+  a plural, or the other way round,
 * has a plural message with fewer forms than ``pyside6-lupdate`` writes for the language of the
   file,
 * still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
 * has a message that is not translated (``unfinished``, or a translation that is empty or
   holds only whitespace),
 * is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
+
+The code is compared as ``pyside6-lupdate`` reads it. When the code uses one text both with and
+without a number, it writes one message, a plural only if the first call it reads has a number;
+give one of the calls a disambiguation. It does not update a file without a known ``language``,
+so such a file is not compared with the code.
 
 It also fails when the code has a ``tr()`` call inside an f-string: ``pyside6-lupdate`` misses
 most of these calls, so the text could stay untranslated without any other problem reported.
@@ -304,15 +309,23 @@ def _compare_with_code(
         if needed.key not in known:
             problems.append(f"{source}: {needed} is in the code but not in the file")
             continue
-        for message in known[needed.key]:
-            if message.is_gone:
-                continue  # reported by the caller
-            if needed.is_gone:
-                problems.append(f"{source}: {message} is no longer in the code")
-            elif needed.is_plural and not message.is_plural:
-                problems.append(f"{source}: {message} is a plural in the code but not in the file")
+        # The caller reports the messages that are marked as gone in the file.
+        present = [message for message in known[needed.key] if not message.is_gone]
+        if needed.is_gone:
+            if present:
+                problems.append(f"{source}: {needed} is no longer in the code")
+            continue
+        for message in present:
+            if needed.is_plural and not message.is_plural:
+                problems.append(
+                    f"{source}: {message} is not a plural in the file, "
+                    "but pyside6-lupdate reads a plural in the code"
+                )
             elif message.is_plural and not needed.is_plural:
-                problems.append(f"{source}: {message} is a plural in the file but not in the code")
+                problems.append(
+                    f"{source}: {message} is a plural in the file, "
+                    "but pyside6-lupdate does not read a plural in the code"
+                )
             elif message.form_count < needed.form_count:
                 problems.append(
                     f"{source}: {message} has {message.form_count} plural form(s), "
