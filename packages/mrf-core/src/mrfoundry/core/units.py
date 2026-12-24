@@ -66,6 +66,8 @@ __all__ = [
     "mm2_to_m2",
     "mm3_to_m3",
     "mm_to_m",
+    "niyama_per_m_to_per_mm",
+    "niyama_per_mm_to_per_m",
     "s_to_h",
     "s_to_min",
     "si_unit_exponents",
@@ -255,6 +257,24 @@ def h_to_s(time_h: float) -> float:
 def s_to_h(time_s: float) -> float:
     """Convert a time from seconds to hours."""
     return time_s / _S_PER_H
+
+
+# ---------------------------------------------------------------------------
+# Niyama value (thermal gradient over the square root of the cooling rate)
+# ---------------------------------------------------------------------------
+
+
+def niyama_per_m_to_per_mm(niyama_sqrt_k_sqrt_s_per_m: float) -> float:
+    """Convert a Niyama value from K^0.5*s^0.5/m to (degC*s)^0.5/mm, used in the literature.
+
+    A temperature difference has the same size in degC and in K, so only the length changes.
+    """
+    return niyama_sqrt_k_sqrt_s_per_m / _MM_PER_M
+
+
+def niyama_per_mm_to_per_m(niyama_sqrt_degc_sqrt_s_per_mm: float) -> float:
+    """Convert a Niyama value from (degC*s)^0.5/mm to K^0.5*s^0.5/m."""
+    return niyama_sqrt_degc_sqrt_s_per_mm * _MM_PER_M
 
 
 # ---------------------------------------------------------------------------
