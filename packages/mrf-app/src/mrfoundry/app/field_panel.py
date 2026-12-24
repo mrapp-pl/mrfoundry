@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
+from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
@@ -96,7 +98,10 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
-from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
@@ -621,9 +626,27 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them is too large. Give a finer voxel "
+                "closed and the distance field next to them can be too large. Give a finer voxel "
                 "spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
+            return self.tr(
+                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
+                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
+                "the whole casting is measured to voxel centers "
+                "outside it and not to its surface: distances can be too large by up to about "
+                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
+                "if they form one casting."
+            ).format(diagonal=self.mm(warning.valid_min))
+        if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
+            return self.tr(
+                "The distance fields at h and h/2 are not measured the same way: separate bodies "
+                "lie less than one voxel diagonal apart on one of the two grids only, so part of "
+                "the difference between the grids comes from that and not from the voxel size. "
+                "Use a voxel spacing at which neither grid warns about such a gap."
+            )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(
                 "{share} % of the surface lies on sections with fewer voxels across them than "
@@ -678,6 +701,13 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The materials come from a foundry profile that is a draft: its values are not "
                 "reviewed and released."
+            )
+        if warning.quantity == SURFACE_BODIES_QUANTITY:
+            return self.tr(
+                "The bodies of the surface mesh cannot be told apart. Where they touch or "
+                "overlap, faces inside the casting count as casting surface, so the cooling "
+                "area can be too large and the solidification modulus too small. Join the "
+                "bodies into one in the CAD program, or repair the orientation of the triangles."
             )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
