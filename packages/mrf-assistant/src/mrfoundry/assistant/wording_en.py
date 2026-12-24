@@ -47,6 +47,7 @@ ENGLISH: Final = Wording(
         "level_reached_above_gate": "level reached above the gate",
         "literature_choke_area": "area of the choke by the literature",
         "literature_effective_head": "effective head by the literature",
+        "max_radius_shortfall": "largest error of an inscribed radius",
         "min_prominence": "hot spot threshold",
         "min_voxels_across_wall": "voxels needed across a wall",
         "neck_radius": "radius",

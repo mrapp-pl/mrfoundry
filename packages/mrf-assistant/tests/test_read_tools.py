@@ -13,8 +13,10 @@ from typing import Any
 
 import pytest
 
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
+from mrfoundry.assistant import read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
-from mrfoundry.assistant.answering import Answer, AnswerPartKind, answer_question
+from mrfoundry.assistant.answering import Answer, AnswerPart, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
 from mrfoundry.assistant.provider import (
     AssistantMessage,
@@ -907,3 +909,81 @@ def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: Tool
     )
     (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
     assert "11.97 mm" in remark.text
+
+
+def _answer_about_radii(context: ToolContext, answer: str) -> Answer:
+    calls = tuple(
+        ToolRequest(name, name, {}) for name in ("modulus_and_hot_spots", "feeding_zones")
+    )
+    result = answer_question(
+        ScriptedProvider([AssistantMessage("", calls), AssistantMessage(answer)]),
+        read_only_registry(),
+        CallLog(),
+        context,
+        [UserMessage("How large is the inscribed radius?")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=2,
+        max_tool_calls=2,
+    )
+    assert result.answer is not None
+    return result.answer
+
+
+def _remarks(answer: Answer) -> list[AnswerPart]:
+    return [part for part in answer.parts if part.kind is AnswerPartKind.REMARK]
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [("modulus_and_hot_spots", "/hot_spots/{}"), ("feeding_zones", "/zones/{}")],
+)
+def test_radii_carry_half_a_voxel_diagonal_as_their_error(
+    dumbbell: ToolContext, name: str, path: str
+) -> None:
+    data = _output(_run(dumbbell, name))
+    shortfall_m = data["max_radius_shortfall_m"]
+    assert shortfall_m == pytest.approx(math.sqrt(sum(h * h for h in data["spacing_m"])) / 2)
+    items = data[path.split("/")[1]]
+    for item, true_radius_m in zip(items, (0.05, 0.03), strict=True):
+        assert 0 <= true_radius_m - item["inscribed_radius_m"] <= shortfall_m
+    call = {"modulus_and_hot_spots": "call-1", "feeding_zones": "call-2"}[name]
+    lines = (f"Result: [[{call}:{path.format(i)}/inscribed_radius_m]]." for i in range(2))
+    (remark,) = _remarks(_answer_about_radii(dumbbell, "\n".join(lines)))  # once for both
+    assert (remark.call_id, remark.path) == (call, "/max_radius_shortfall_m")
+    assert remark.text.startswith(
+        "Inscribed radius: measured from a voxel center, so the true one can be larger, but not "
+        "smaller; largest error of an inscribed radius: 4.33 mm"
+    )
+
+
+@pytest.mark.parametrize("path", ["/casting/modulus_m", "/hot_spots/0/prominence_m"])
+def test_an_answer_without_a_radius_has_no_remark_about_one(
+    dumbbell: ToolContext, path: str
+) -> None:
+    if path.endswith("prominence_m"):
+        path = path.replace("0", "1")  # the highest hot spot has none
+    assert not _remarks(_answer_about_radii(dumbbell, f"The result: [[call-1:{path}]]."))
+
+
+@pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
+def test_a_field_measured_to_voxels_has_no_bound_for_the_radius(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    def old_field(*args: Any) -> DistanceField:
+        return dataclasses.replace(
+            load_distance_field(*args),
+            reference=DistanceReference.OUTSIDE_VOXEL_CENTER,
+            triangle=None,
+        )
+
+    monkeypatch.setattr(read_tools, "load_distance_field", old_field)
+    assert _output(_run(dumbbell, name))["max_radius_shortfall_m"] is None
+    call, items = {
+        "modulus_and_hot_spots": ("call-1", "hot_spots"),
+        "feeding_zones": ("call-2", "zones"),
+    }[name]
+    text = f"The result: [[{call}:/{items}/0/inscribed_radius_m]]."
+    (remark,) = _remarks(_answer_about_radii(dumbbell, text))
+    assert "too large or too small, and the program knows no bound" in remark.text
