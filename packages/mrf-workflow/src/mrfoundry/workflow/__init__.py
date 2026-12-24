@@ -54,6 +54,7 @@ from mrfoundry.workflow.hot_spot_check import (
     Sensitivity,
     UnmatchedHotSpot,
     UnmatchedRegion,
+    Verdict,
     ZoneSurroundings,
     check_hot_spots,
 )
@@ -174,6 +175,7 @@ __all__ = [
     "UnmatchedHotSpot",
     "UnmatchedRegion",
     "VelocityLimitInput",
+    "Verdict",
     "ZoneSurroundings",
     "analyze_casting_model",
     "analyze_hot_spots",

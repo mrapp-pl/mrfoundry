@@ -35,9 +35,11 @@ from mrfoundry.solid import (
     Adiabatic,
     InstantFill,
     LiquidRegions,
+    LiquidRegionsResult,
     OuterConditions,
     RunSettings,
     Side,
+    SolidificationResult,
     simulate_solidification,
 )
 from mrfoundry.workflow.hot_spot_check import HotSpotCheckResult, check_hot_spots
@@ -70,6 +72,9 @@ TURN_DEG = (33.0, -12.0, 7.0)
 SHAPES: dict[str, Shape] = {
     "cube": Shape((CUBE,)),
     "plate": Shape((PLATE,)),
+    "plate, chilled edge": Shape(
+        (PLATE,), (((-20, 0, 0), (0, 120, 20)),), chill_contact_w_per_m2_k=STRONG_CONTACT_W_PER_M2_K
+    ),
     "plate, tilted": Shape((PLATE,), turn_deg=TURN_DEG),
     "bar": Shape((BAR,)),
     "bar, tilted": Shape((BAR,), turn_deg=TURN_DEG),
@@ -226,22 +231,35 @@ def domain_of(shape: Shape, cell_mm: float) -> MaterialDomain:
     return MaterialDomain(ids, (x, y, z), (cell_mm / 1000.0,) * 3, MaterialTable(tuple(entries)))
 
 
-def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
-    """Compare both methods on one case."""
+def simulate(
+    shape: str, sand: str, cell_mm: float
+) -> tuple[SolidificationResult, tuple[LiquidRegionsResult, LiquidRegionsResult]]:
+    """The run of one case and its liquid regions with connectivity 6 and 26."""
     given = SHAPES[shape]
-    domain = domain_of(given, cell_mm)
     faces = LiquidRegions()
     corners = LiquidRegions(connectivity=26, name="liquid_regions_26")
     run = simulate_solidification(
-        domain,
+        domain_of(given, cell_mm),
         _materials(SANDS[sand], given.chill_contact_w_per_m2_k),
         initial=InstantFill(POUR_K, MOLD_K),
         settings=RunSettings(end_time_s=END_S, stop_when_solid=True),
         outer=OuterConditions({side: Adiabatic() for side in Side}),
         observers=[faces, corners],
     )
-    hot_spots = find_hot_spots(distance_field_m(domain.voxel_grid(MaterialCategory.CASTING)))
-    return check_hot_spots(hot_spots, run, [faces.result, corners.result])
+    return run, (faces.result, corners.result)
+
+
+def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
+    """Compare both methods on one case."""
+    return compare(*simulate(shape, sand, cell_mm))
+
+
+def compare(
+    run: SolidificationResult, regions: tuple[LiquidRegionsResult, LiquidRegionsResult]
+) -> HotSpotCheckResult:
+    """The comparison for a finished run."""
+    casting = run.domain.voxel_grid(MaterialCategory.CASTING)
+    return check_hot_spots(find_hot_spots(distance_field_m(casting)), run, regions)
 
 
 def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
@@ -256,14 +274,18 @@ def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
         else f"{left.nearest_distance_m / left.inscribed_radius_m:.2f}"
         for left in check.unmatched_hot_spots
     ]
-    seen = {c.value for left in check.unmatched_hot_spots for c in left.circumstances}
+    covered = [f"{pair.covered_share:.2f}" + " (extended)" * pair.extended for pair in check.pairs]
+    seen = {c.value for pair in check.pairs for c in pair.circumstances}
+    seen |= {c.value for left in check.unmatched_hot_spots for c in left.circumstances}
     seen |= {c.value for left in check.unmatched_regions for c in left.circumstances}
     order = (check.order_agreements, len(check.order_conflicts), check.order_undecided)
     cells = [
         shape,
         sand,
+        check.verdict.value,
         f"{len(check.pairs)} of {len(check.pairs) + len(check.unmatched_hot_spots)}",
         ", ".join(shares) or "-",
+        ", ".join(covered) or "-",
         ", ".join(missed) or "-",
         str(len(check.unmatched_regions)),
         " / ".join(str(other.pairs) for other in check.sensitivity),
@@ -281,10 +303,11 @@ def table(cell_mm: float, sands: Sequence[str] = tuple(SANDS)) -> list[str]:
         jobs = [pool.submit(measure, shape, sand, cell_mm) for shape, sand in cases]
         found = [job.result() for job in jobs]
     return [
-        "| case | sand | hot spots with a region | distance / R of these | of the others "
+        "| case | sand | verdict | hot spots with a region | distance / R of these "
+        "| metal that would have been a pair | distance / R of the others "
         "| regions left | pairs at 0.5 / 1 / 2 x tolerance | order right / wrong / undecided "
-        "| 6 and 26 differ | circumstances of what is left |",
-        "|" + "---|" * 10,
+        "| 6 and 26 differ | circumstances |",
+        "|" + "---|" * 12,
         *(_row(*case, result) for case, result in zip(cases, found, strict=True)),
         "",
         "`*`: the size of the cells decides that it is a pair.",

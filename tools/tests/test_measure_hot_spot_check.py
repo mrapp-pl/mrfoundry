@@ -9,7 +9,7 @@ from types import ModuleType
 
 import pytest
 
-from mrfoundry.workflow import Circumstance
+from mrfoundry.workflow import Circumstance, Verdict
 
 TOOL = Path(__file__).resolve().parents[1] / "measure_hot_spot_check.py"
 
@@ -27,7 +27,7 @@ def tool() -> ModuleType:
 
 def test_a_cube_in_even_sand_freezes_last_in_its_middle(tool: ModuleType) -> None:
     found = tool.measure("cube", "conductive", 5.0)
-    assert all(check.agrees for check in found.checks)
+    assert all(check.verdict is Verdict.AGREES for check in found.checks)
     assert found.connectivity_matters is False
 
 
@@ -67,16 +67,17 @@ def test_a_mirrored_chill_gives_a_mirrored_result(tool: ModuleType) -> None:
 
 
 def test_a_tilted_bar_freezes_last_on_its_axis(tool: ModuleType) -> None:
-    # The geometry prefers no place on the axis, so any place on it agrees.
+    # The geometry prefers no place on the axis, so a place on it is no proof.
     check = tool.measure("bar, tilted", "conductive", 5.0).checks[0]
     (pair,) = check.pairs
     assert pair.extended
+    assert check.verdict is Verdict.UNDECIDED
     assert all(Circumstance.PARTNER_TAKEN in left.circumstances for left in check.unmatched_regions)
 
 
 def test_a_dumbbell_freezes_last_in_both_ends_and_the_large_one_later(tool: ModuleType) -> None:
     check = tool.measure("dumbbell", "conductive", 5.0).checks[0]
-    assert check.agrees
+    assert check.verdict is Verdict.AGREES
     large, small = check.pairs
     assert large.inscribed_radius_m > small.inscribed_radius_m
     assert large.seen_s > small.solid_by_s
@@ -84,7 +85,20 @@ def test_a_dumbbell_freezes_last_in_both_ends_and_the_large_one_later(tool: Modu
 
 
 def test_a_t_junction_freezes_last_where_the_walls_meet(tool: ModuleType) -> None:
-    assert tool.measure("T junction", "conductive", 5.0).checks[0].agrees
+    check = tool.measure("T junction", "conductive", 5.0).checks[0]
+    assert len(check.pairs) == 1
+    assert check.verdict is Verdict.UNDECIDED  # the geometry gives the whole line of the junction
+
+
+def test_a_plate_with_a_chilled_edge_is_no_agreement(tool: ModuleType) -> None:
+    # The last metal moves away from the chill at x < 0, but stays in the middle plane.
+    run, regions = tool.simulate("plate, chilled edge", "medium", 5.0)
+    check = tool.compare(run, regions).checks[0]
+    (pair,) = check.pairs
+    last = regions[0].regions[pair.region].last_to_freeze
+    assert last.centroid_m[0] > 0.07  # the middle is at 60 mm
+    assert Circumstance.CHILL in pair.circumstances
+    assert check.verdict is Verdict.UNDECIDED
 
 
 def test_thick_metal_beside_a_thin_section_draws_the_last_metal_to_the_step(
