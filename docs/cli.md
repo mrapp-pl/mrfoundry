@@ -822,8 +822,9 @@ options:
                         height of the riser divided by its diameter
   --cooling-faces {none,top,bottom,both}
                         end faces of the riser that give off heat (the side
-                        always does); the bottom of a riser standing on the
-                        casting does not
+                        always does); the bottom of a riser with its whole
+                        base on the casting does not, the ring around a neck
+                        does
   --fed-volume-cm3 V    volume of the fed zone, in cm3 (feed volume check)
   --feed-efficiency E   largest fraction of the riser volume the shrinkage
                         cavity may take up, the riser's own shrinkage
@@ -865,6 +866,17 @@ has low confidence. A source key for a value that is not given is a usage error.
   `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
 - `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
   `bottom` or `both`. The side always counts.
+  `none` and `top` are exact only when the whole base of the riser is on metal. On a neck, or on a
+  pad narrower than the riser, the ring of the base around the contact cools too, and the printed
+  riser modulus is too high: by 15 % for a riser as high as its diameter, with a cooling top, on a
+  contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
+  modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
+  figures are volume over cooling area only, without the side of the neck.
+- `--zone-modulus-mm`: used as given. The contact with the riser takes cooling surface from the
+  zone, so with the riser on it the zone has a higher modulus than the `M` of the casting alone that
+  `mrf hot-spots` lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm
+  diameter on one face. The command does not correct for this, so the real margin is smaller than the
+  one entered, and counting the bottom does not always make up for it.
 
 Which values are checked against a range:
 
