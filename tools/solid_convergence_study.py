@@ -1336,7 +1336,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=_contact,
         default=list(CONTACTS),
         metavar="H",
-        help="grid parts, staircase and voxels-curved: heat transfer coefficients in W/(m2 K), or 'perfect'",
+        help="heat transfer coefficients in W/(m2 K), or 'perfect' (some parts only)",
     )
     parser.add_argument(
         "--voxels",
