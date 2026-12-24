@@ -1801,9 +1801,9 @@ def test_placing_goes_on_in_an_undocked_panel(session: _Session) -> None:
     assert picker.is_active
 
 
-def _start_placing(session: _Session) -> MainWindow:
+def _start_placing(session: _Session, language: str = "en") -> MainWindow:
     """Start placing with the keyboard in a project with two ingates."""
-    window = session.start(view_3d=True)
+    window = session.start(language=language, view_3d=True)
     session.new_project()
     session.load(ingates=_ingates([(0.0, 0.05, 0.05), (0.2, 0.05, 0.05)]))
     window.gating_inputs_action.trigger()
@@ -1823,10 +1823,11 @@ def _press_escape(session: _Session) -> None:
 
 
 @needs_3d
+@pytest.mark.parametrize("language", ["en", "pl"])
 def test_esc_gives_the_focus_back_to_the_button_that_started_the_placing(
-    session: _Session,
+    session: _Session, language: str
 ) -> None:
-    window = _start_placing(session)
+    window = _start_placing(session, language)
     panel = window.gating_input_panel
     _press_escape(session)
     assert _focused(window) is panel.place_button
@@ -1901,6 +1902,40 @@ def test_esc_in_the_3d_view_goes_back_to_a_floating_panel(session: _Session) -> 
     _press_escape(session)
     assert _focused(panel) is panel.place_button
     assert panel.isActiveWindow()
+
+
+@needs_3d
+def test_esc_in_another_floating_panel_does_not_activate_the_inputs(session: _Session) -> None:
+    window = _start_placing(session)
+    panel, other = window.gating_input_panel, window.model_panel
+    panel.setFloating(True)
+    other.setFloating(True)
+    session.settle()
+    other.activateWindow()
+    session.settle()
+    if not other.isActiveWindow():
+        pytest.skip("the platform did not activate the floating panel")
+    QTest.keyClick(other, Qt.Key.Key_Escape)
+    session.settle()
+    assert not panel.place_button.isChecked()
+    assert other.isActiveWindow()
+    assert _focused(window) is window.plotter
+
+
+@needs_3d
+def test_another_model_does_not_activate_a_floating_input_panel(session: _Session) -> None:
+    window = _start_placing(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    window.activateWindow()
+    session.settle()
+    if not window.isActiveWindow():
+        pytest.skip("the platform did not activate the main window")
+    session.new_project("second")
+    assert not panel.place_button.isChecked()
+    assert window.isActiveWindow()
+    assert _focused(window) is window.plotter
 
 
 @needs_3d

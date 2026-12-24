@@ -502,7 +502,7 @@ def update_gating(window: MainWindow) -> None:
     loading = _is_loading(window)
     panel.set_editable(not loading)
     if loading and state.picker is not None:
-        state.picker.stop()
+        _stop_placing(window, state.picker)
     window.gating_inputs_action.setEnabled(window._import_result is not None)
     window.calculate_gating_action.setEnabled(can_calculate)
     window.calculate_gating_action.setStatusTip(
@@ -894,9 +894,10 @@ def _return_to_place_button(window: MainWindow) -> None:
     panel = window.gating_input_panel
     if window.focusWidget() is not window.plotter or panel.visibleRegion().isEmpty():
         return
-    if panel.isFloating():  # a window with a focus of its own
-        if panel.isActiveWindow():
-            return
+    # Esc also ends the placing from a floating panel, a window with a focus of its own.
+    if QApplication.activeWindow() not in (None, window):
+        return
+    if panel.isFloating():
         panel.activateWindow()
     panel.place_button.setFocus()
     panel.scroll_area.ensureWidgetVisible(panel.place_button)
