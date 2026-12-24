@@ -1639,8 +1639,12 @@ def test_the_last_report_of_a_run_has_the_solid_share_of_its_end(
         CUBE.mesh, inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True))
     )
     times_s = whole.result.solidification_time_s[~np.isnan(whole.result.solidification_time_s)]
-    middle = RunSettings(end_time_s=float(np.median(times_s)))
-    run = run_solidification(CUBE.mesh, inputs(settings=middle), report_progress=seen.append)
+    # The first cells freeze in the last step, so the state before it has another share.
+    short = RunSettings(end_time_s=1.001 * float(times_s.min()))
+    run = run_solidification(CUBE.mesh, inputs(settings=short), report_progress=seen.append)
     solid = np.count_nonzero(~np.isnan(run.result.solidification_time_s))
     assert 0 < solid < times_s.size
+    time_step = run.result.time_step
+    before_s = (time_step.step_count - 1) * time_step.time_step_s
+    assert np.nanmax(run.result.solidification_time_s) > before_s
     assert [progress.solid_share for progress in seen] == [0.0, solid / times_s.size]
