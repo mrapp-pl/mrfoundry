@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from mrfoundry.assistant import answering
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import Answer, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
@@ -896,6 +897,16 @@ def test_moved_point_is_shown_once_for_each_ingate(
 ) -> None:
     kinds = [part.kind for part in _answer_about_ingates(dumbbell, text).parts]
     assert kinds.count(AnswerPartKind.REMARK) == count
+
+
+def test_moved_point_is_in_the_words_of_the_language(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(ENGLISH, moved_point="M {}")
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    answer = _answer_about_ingates(dumbbell, "The result: [[call-1:/ingates/1/velocity_m_per_s]].")
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert remark.text.startswith("M snap distance of ingate 2")
 
 
 def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: ToolContext) -> None:

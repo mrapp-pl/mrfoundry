@@ -260,6 +260,7 @@ def answer_question(
             stored,
             _moved_points(accepted, log, wording, user_texts),
             {definition["name"] for definition in registry.definitions()},
+            wording,
         ),
     )
 
@@ -355,7 +356,10 @@ class _Warnings:
     warning with it that is not stored in the same way.
     """
 
-    def __init__(self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning]) -> None:
+    def __init__(
+        self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning], wording: Wording
+    ) -> None:
+        self._wording = wording
         self._times: Counter[str] = Counter()
         self._own: set[str] = set()
         for record in calls:  # two calls often have the same warning, which is not a second one
@@ -384,15 +388,16 @@ class _Warnings:
         if text not in self._listed:
             self.left_out += times
             return None
-        source = "from the program"
+        line = self._wording.program_warning
         if text not in self._own:
-            source = "stored in the project"
+            line = self._wording.stored_warning
             text = _file_text(warning.message)
-        count = f", {times} times" if times > 1 else ""
+        count = self._wording.times.format(times) if times > 1 else ""
         # In quotes and without its quantity: a stored warning comes from the project, and both
         # can hold any sentence.
-        quoted = f"\u201c{text}\u201d" if text else "it has no text"
-        return AnswerPart(AnswerPartKind.WARNING, f"Warning {source}{count}: {quoted}", call_id)
+        message = self._wording.message.format(text) if text else self._wording.no_message
+        shown = line.format(times=count, message=message)
+        return AnswerPart(AnswerPartKind.WARNING, shown, call_id)
 
 
 def _shown(
@@ -402,11 +407,12 @@ def _shown(
     stored: Container[LoggedWarning],
     moved_points: Sequence[AnswerPart],
     tool_names: Container[str],
+    wording: Wording,
 ) -> Answer:
     """Return the parts of an answer; ``stored`` has the warnings of the project."""
     *segments, note = resolved.segments
     parts: list[AnswerPart | None] = []
-    warnings = _Warnings(calls, stored)
+    warnings = _Warnings(calls, stored, wording)
     for segment in segments:
         if segment.warning is not None:
             parts.append(warnings.part(segment.warning, segment.call_id))
@@ -426,15 +432,16 @@ def _shown(
         warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
     )
     if warnings.left_out:
-        text = f"Warnings stored in the project that are not listed here: {warnings.left_out}"
+        text = wording.not_listed.format(warnings.left_out)
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
     failed = {record.tool_name: record.call_id for record in calls if record.output is None}
     for tool_name, call_id in failed.items():
         if tool_name not in worked:
             # The model can ask for a tool with any name, also with a number in it.
-            name = tool_name if tool_name in tool_names else "a tool that does not exist"
-            text = f"Warning from the program: {name} gave no result"
+            name = tool_name if tool_name in tool_names else wording.unknown_tool
+            message = wording.no_result.format(name)
+            text = wording.program_warning.format(times="", message=message)
             parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
     parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
     return Answer(tuple(part for part in parts if part is not None))
@@ -464,7 +471,7 @@ def _moved_points(
         parts += [
             AnswerPart(
                 AnswerPartKind.REMARK,
-                f"Entered point moved to the casting: {segment.text}",
+                wording.moved_point.format(segment.text),
                 call_id,
                 path,
             )
