@@ -1280,9 +1280,18 @@ def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> No
 
 
 @pytest.mark.parametrize("model", ["cp_latent", "enthalpy"])
-@pytest.mark.parametrize("outputs", [(), (0.0, 0.05, 0.1)])
+@pytest.mark.parametrize(
+    ("step", "outputs"),
+    [
+        (NumpyUpdateStep, ()),
+        (NumpyUpdateStep, (0.0, 0.05, 0.1)),
+        (NativeUpdateStep, ()),
+        (NativeUpdateStep, (0.0, 0.05, 0.1)),
+        # All inside the last time step. The peak of the NumPy step comes before they are stored.
+        (NativeUpdateStep, (0.21, 0.22, 0.23)),
+    ],
+)
 @pytest.mark.parametrize("sand_m", [0.01, 0.15])
-@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
 def test_the_memory_of_the_estimate_is_that_of_the_run(
     outputs: tuple[float, ...], sand_m: float, model: str, step: UpdateStepFactory
 ) -> None:

@@ -432,11 +432,7 @@ class _Run:
             if at_s == span.end_s:
                 self._store(at_s, new, self._outer_heat_j + heat_j)
                 continue
-            enthalpy = old.enthalpy_j_per_m3 + share * (
-                new.enthalpy_j_per_m3 - old.enthalpy_j_per_m3
-            )
-            state = ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
-            self._store(at_s, state, self._outer_heat_j + share * heat_j)
+            self._store(at_s, self._state_between(share), self._outer_heat_j + share * heat_j)
 
         outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
         if outer.size and not was_solid:
@@ -456,6 +452,12 @@ class _Run:
                 observer.observe(seen)
         self._old, self._new = new, old
         self._old_view, self._new_view = self._new_view, self._old_view
+
+    def _state_between(self, share: float) -> ThermalState:
+        # In a function, so that two of these states are never held at the same time.
+        old, new = self._old.enthalpy_j_per_m3, self._new.enthalpy_j_per_m3
+        enthalpy = old + share * (new - old)
+        return ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
