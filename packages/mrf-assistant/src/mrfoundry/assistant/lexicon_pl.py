@@ -283,7 +283,7 @@ LEXICON: Final = Lexicon(
     quantities=tuple(QuantityWord(words(text), kind) for kind, text in _QUANTITIES.items()),
     objects=tuple(ObjectWord(words(text), name) for name, text in _OBJECTS.items()),
     marks={
-        "gravity": r"ziemski\w*|grawitac\w+",
+        "gravity": r"przyspieszeni\w+ (?:ziemski\w*|grawitac\w+)|grawitac\w+",
         "hidden": r"ukryt\w+",
         "shape": r"kształtu",
         "required": (

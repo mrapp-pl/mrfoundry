@@ -208,7 +208,7 @@ LEXICON: Final = Lexicon(
     quantities=tuple(QuantityWord(words(text), kind) for kind, text in _QUANTITIES.items()),
     objects=tuple(ObjectWord(words(text), name) for name, text in _OBJECTS.items()),
     marks={
-        "gravity": r"gravity|gravitational",
+        "gravity": r"acceleration (?:of|due to) gravity|gravity|gravitational(?: acceleration)?",
         "hidden": r"hidden",
         "shape": r"shape",
         "required": (
