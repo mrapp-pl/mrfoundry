@@ -510,8 +510,21 @@ def test_a_riser_cell_that_melts_again_ends_the_isolation_but_does_not_erase_it(
     assert region.isolated
     twice = track("CCR", "###", "##.", "###", "##.", "###", "...").regions[0]
     assert [event.fed_again_s for event in twice.isolations] == [2.0, 4.0]
+    fed_at_last = track("CCR", "###", "##.", "###", "...")
+    assert fed_at_last.isolated_regions == fed_at_last.regions
+    assert [event.fed_again_s for event in fed_at_last.regions[0].isolations] == [2.0]
     grown = track("CCR", "##.", "###", "...").regions[0]
     assert isolations(grown) == [(NO_RISER, None, 0.0, 2, 1.0)]
+
+
+def test_a_merged_region_was_cut_off_only_by_a_split_of_a_parent_with_a_riser() -> None:
+    # Cells 1-3 never had a riser cell. They split, and one part reaches a riser cell that
+    # melted, but that split took no riser away from the other part. This one merges with cells
+    # 5-6, whose riser cell froze in the same step.
+    regions = track("RCCCCCR", ".###.##", "##.###.", ".......").regions
+    assert isolations(regions[0]) == [(NO_RISER, None, 0.0, 3, None)]
+    assert regions[3].parents == (0, 1)
+    assert isolations(regions[3]) == [(RISER_FROZE, 0.0, 1.0, 3, None)]
 
 
 def test_labeling_every_second_step_finds_a_frozen_riser_later_and_with_less_left() -> None:
@@ -640,7 +653,7 @@ def test_an_alloy_without_a_fully_solid_enthalpy_is_refused() -> None:
 
 def test_there_is_a_result_only_after_the_run_and_each_run_begins_anew() -> None:
     observer = LiquidRegions()
-    with pytest.raises(RuntimeError, match="no finished run"):
+    with pytest.raises(RuntimeError, match="no complete run"):
         _ = observer.result
     ids = np.array([CASTING] * 3).reshape(1, 3, 1)
     masks = [cells(state) == "#" for state in ("###", "#.#", "...")]
@@ -648,7 +661,7 @@ def test_there_is_a_result_only_after_the_run_and_each_run_begins_anew() -> None
     second, _ = drive(ids, masks, observer)
     assert [life(region) for region in first.regions] == [life(r) for r in second.regions]
     observer.start(observed_run(ids))
-    with pytest.raises(RuntimeError, match="no finished run"):
+    with pytest.raises(RuntimeError, match="no complete run"):
         _ = observer.result
 
 

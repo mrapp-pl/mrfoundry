@@ -70,7 +70,8 @@ event.cell_count  # 244, with volume_m3 and centroid_m
 ```
 
 `isolated_regions` lists a region and also the parts it split into later. They hold the same
-metal at different times, so do not add up their volumes.
+metal at different times, so do not add up their volumes. It also keeps a region that was fed
+again later.
 
 The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
 

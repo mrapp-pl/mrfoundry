@@ -108,10 +108,10 @@ metal, one more if there is a riser, and four per cell of the box around the liq
 labels. Regions are labeled only when the set of cells that are not solid changed.
 
 Measured on a cube of 128 x 128 x 128 metal cells, with a riser, as the most memory held at one
-time per metal cell: 20 bytes at the first labeling, 19 at a split and 9 at a step without a
-change. A region that becomes solid takes about 80 bytes for each of its last cells for a
-moment. That is little when a few cells are left, and 83 bytes per metal cell when the whole
-cube becomes solid between two labelings.
+time per metal cell: 10 to 20 bytes at the first labeling and 20 to 25 at a split, more the more
+of the metal is riser, and 9 at a step without a change. A region that becomes solid takes about
+80 bytes more for each of its last cells for a moment. That is little when a few cells are left,
+and about 90 bytes per metal cell in all when the whole cube becomes solid between two labelings.
 
 The result keeps :attr:`LastToFreeze.cells`, eight bytes for each last cell of every region.
 """
@@ -437,9 +437,15 @@ class LiquidRegions:
 
     @property
     def result(self) -> LiquidRegionsResult:
-        """The regions of the last run; a RuntimeError before a run has finished."""
+        """The regions of the last run that called ``finish``; use them only if it returned.
+
+        A run that is refused before ``start`` leaves the regions of the one before.
+
+        Raises:
+            RuntimeError: before a run has finished, or when a started one ended with an error.
+        """
         if self._result is None:
-            raise RuntimeError("the liquid regions of no finished run are known")
+            raise RuntimeError("there is no complete run to report on")
         return self._result
 
     def start(self, run: ObservedRun) -> None:
