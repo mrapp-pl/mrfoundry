@@ -26,7 +26,9 @@ after the zones and store nothing either:
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
   (``HotSpotComparison.agrees``; the shift alone does not decide). From the size where the
-  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
+  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run. When the
+  grid at h/2 would exceed the cell limit, everything found at h is printed first and the
+  command then ends with an error (exit code 1).
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
   other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
@@ -63,6 +65,7 @@ if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
+    from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 
@@ -168,6 +171,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
     from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import (
         analyze_hot_spots,
         import_casting_model_from_project,
@@ -201,18 +205,22 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
         routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
+    cell_limit_error: CellLimitError | None = None
     if args.convergence:
         from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
         from mrfoundry.app.field_analysis import ShownAnalysis
 
         shown = ShownAnalysis.from_record(record, field)
         _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
-        convergence = run_hot_spot_convergence(
-            shown,
-            mesh,
-            result.requested_min_prominence_m,
-            _no_stage,
-        )
+        try:
+            convergence = run_hot_spot_convergence(
+                shown,
+                mesh,
+                result.requested_min_prominence_m,
+                _no_stage,
+            )
+        except CellLimitError as exc:
+            cell_limit_error = exc  # raised after the results at h, which are complete, are printed
 
     messages = _distinct_messages(
         without_repeated_wall(record.warnings, result.warnings),
@@ -239,7 +247,24 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_routes(routes, out)
     for message in messages:
         print(f"warning: {message}", file=err)
+    if cell_limit_error is not None:
+        raise ValueError(_convergence_cell_limit_text(cell_limit_error)) from cell_limit_error
     return EXIT_OK
+
+
+def _convergence_cell_limit_text(error: CellLimitError) -> str:
+    """The cell-limit error of the convergence check with a hint for this command.
+
+    The analysis at h is stored, so the error comes from the check's own grid at h/2. The grid
+    generator's text ends in a hint about its ``max_cells`` argument, which the command does not
+    have; only the part before it is kept.
+    """
+    reason = str(error).split(";", 1)[0]
+    return (
+        f"the convergence check needs a finer grid (h/2), which would exceed the cell limit: "
+        f"{reason}; the results at h are printed on stdout; for the check, run a coarser "
+        f"analysis first (mrf analyze --spacing-mm), or run without --convergence"
+    )
 
 
 def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:

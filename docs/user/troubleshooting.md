@@ -444,6 +444,10 @@ cell-limit messages: they keep the text before the first `;` and replace the hin
 `; try giving the voxel spacing with --spacing-mm` when it was not
 (`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
 `error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
+`mrf hot-spots --convergence` has a text of its own for the finer grid of the check (h/2): it
+prints the results at h, then an `error:` line that asks for a coarser analysis or a run without
+`--convergence` (`cli_hot_spots.py`, `_convergence_cell_limit_text`; see
+[cli.md](../cli.md#mrf-hot-spots)).
 When the field was computed but the project could not be written, the dialog is "Analysis could not
 be stored" instead; see
 [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
