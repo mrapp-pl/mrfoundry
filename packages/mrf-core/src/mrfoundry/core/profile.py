@@ -2204,6 +2204,10 @@ class ProfileResolver:
                 itself or names an unknown alloy, mold type or pour time definition, the
                 profile is ambiguous for it, or the chosen entry states another
                 ``mass_basis`` or ``pour_time_definition`` than the query.
+
+        A public value used although profile entries need a ``mass_kg`` the query lacks, and a
+        profile entry used although more specific ones need it, carry an ``out_of_range``
+        warning that names those entries (rule 11).
         """
         expanded = self.expand(query)
         candidates: list[tuple[ResolutionLayer, Parameter | Constant | ProjectOverride]] = []
@@ -2237,6 +2241,10 @@ class ProfileResolver:
         if layer is ResolutionLayer.PUBLIC:
             result = result.with_warnings(
                 *self._missing_input_warnings(parameter_id, of_id, expanded)
+            )
+        elif isinstance(entry, Parameter):
+            result = result.with_warnings(
+                *self._less_specific_warnings(parameter_id, entry, of_id, expanded)
             )
         result = result.with_warnings(*self._draft_warnings(parameter_id))
         return Resolved(
@@ -2490,6 +2498,38 @@ class ProfileResolver:
                 return ()
         return ("mass_kg",)
 
+    def _less_specific_warnings[E: (Parameter, ProfileTable)](
+        self, quantity: str, chosen: E, entries: Sequence[E], query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` for a profile entry used because more specific ``entries`` of its id
+        need the ``mass_kg`` the query does not give (for ``mass_range_kg``).
+
+        An entry counts when only the mass keeps it from matching: every other key of it must
+        match the query, so one that needs a second key the query lacks does not count.
+        """
+        if "mass_kg" in query.inputs:
+            return ()
+        left_out = [
+            entry.entry_key
+            for entry in entries
+            if entry.applies_to.mass_range_kg is not None
+            and _more_specific(entry.applies_to, chosen.applies_to)
+            and self._matches(entry.applies_to.model_copy(update={"mass_range_kg": None}), query)
+        ]
+        if not left_out:
+            return ()
+        return (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=quantity,
+                message=(
+                    f"{quantity}: {self._where()} has more specific entries for it "
+                    f"({', '.join(left_out)}) that need mass_kg, which was not given; the less "
+                    f"specific entry {chosen.entry_key} is used"
+                ),
+            ),
+        )
+
     def _chart_basis_warnings(
         self, table_id: str, chosen: ProfileTable, query: ProfileQuery
     ) -> tuple[RuleWarning, ...]:
@@ -2683,7 +2723,8 @@ class ProfileResolver:
         mass-time chart is checked against the pour time method records that name it, like
         the coefficient s: the query's ``pour_time_definition`` must be one of them and its
         ``mass_basis`` that of the record (ADR 0016, ADR 0017 section 6); one not given is an
-        ``out_of_range`` warning.
+        ``out_of_range`` warning. So are more specific tables of the id left out only because
+        the query gives no ``mass_kg``; the warning names them.
 
         Raises:
             ProfileResolutionError: if a matching table is not in ``unit`` (its ``y_unit``),
@@ -2693,11 +2734,8 @@ class ProfileResolver:
         if self._profile is None:
             return None
         expanded = self.expand(query)
-        matched = [
-            table
-            for table in self._profile.tables
-            if table.id == table_id and self._matches(table.applies_to, expanded)
-        ]
+        of_id = [table for table in self._profile.tables if table.id == table_id]
+        matched = [table for table in of_id if self._matches(table.applies_to, expanded)]
         if not matched:
             return None
         for table in matched:
@@ -2728,6 +2766,7 @@ class ProfileResolver:
         result = result.with_warnings(
             *self._chart_basis_warnings(table_id, chosen, expanded),
             *self._entry_basis_warnings(table_id, chosen, expanded),
+            *self._less_specific_warnings(table_id, chosen, of_id, expanded),
             *chosen.provenance_warnings(table_id),
             *self._draft_warnings(table_id),
         ).with_source_keys(self._profile.source_key(chosen.entry_key), *chosen.source_keys)
