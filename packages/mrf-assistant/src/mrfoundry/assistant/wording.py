@@ -53,8 +53,8 @@ class Wording:
     at_least: str
     at_most: str
     between: str
-    from_question: str
-    """The mark of a quote."""
+    quote: str
+    """The user's own words, with ``{}`` for them."""
     run: str
     """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
     note: str
