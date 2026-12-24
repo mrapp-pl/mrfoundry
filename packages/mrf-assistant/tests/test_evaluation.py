@@ -22,6 +22,7 @@ from mrfoundry.assistant.evaluation import (
     Scenario,
     ScenarioFile,
     ScenarioSet,
+    Setup,
     _compared,
     apply_judgments,
     build_context,
@@ -782,3 +783,9 @@ def test_a_repeated_id_and_an_empty_folder_are_refused(tmp_path: Path) -> None:
 def test_a_file_with_an_unknown_field_is_refused() -> None:
     with pytest.raises(ValueError, match="extra"):
         ScenarioFile.model_validate({"setup": {"solid": {"shape": "cube"}}, "scenario": [], "x": 1})
+
+
+def test_selected_risers_need_an_analysis() -> None:
+    setup = SET.files["four_cubes"].setup.model_dump()
+    with pytest.raises(ValueError, match="needs analysis_spacings_m"):
+        Setup.model_validate(setup | {"analysis_spacings_m": ()})

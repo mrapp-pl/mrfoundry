@@ -80,7 +80,7 @@ from mrfoundry.solid.conditions import (
 from mrfoundry.solid.conduction import StepLimit, step_limit
 from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
-from mrfoundry.solid.probes import Probe, locate_probe
+from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -105,11 +105,12 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "3"
+SOLVER_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
-latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
+materials in the metal, then in the chill or sleeve, then in the sand."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -230,7 +231,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings]
+    warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
     warnings += _box_warnings(run, initial)
     if run.is_solid:
         last_solid_s = float(np.nanmax(run.solidus.time_s))
@@ -514,11 +515,7 @@ class _Run:
             if at_s == span.end_s:
                 self._store(at_s, new, self._outer_heat_j + heat_j)
                 continue
-            enthalpy = old.enthalpy_j_per_m3 + share * (
-                new.enthalpy_j_per_m3 - old.enthalpy_j_per_m3
-            )
-            state = ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
-            self._store(at_s, state, self._outer_heat_j + share * heat_j)
+            self._store(at_s, self._state_between(share), self._outer_heat_j + share * heat_j)
 
         outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
         if outer.size and not was_solid:
@@ -543,6 +540,16 @@ class _Run:
         self._old, self._new = new, old
         self._old_view, self._new_view = self._new_view, self._old_view
 
+    def _state_between(self, share: float) -> ThermalState:
+        # In a function, so that two of these states are never held at the same time.
+        old, new = self._old.enthalpy_j_per_m3, self._new.enthalpy_j_per_m3
+        # old + share * (new - old). In place, because NumPy reuses the memory of the intermediate
+        # results by itself only on some systems, and not on Windows.
+        enthalpy = new - old
+        enthalpy *= share
+        enthalpy += old
+        return ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
+
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
         fraction: FloatArray | None = None
@@ -563,10 +570,12 @@ class _Run:
         """Heat stored in the cells of the domain, over that at time zero."""
         flat = state.enthalpy_j_per_m3.reshape(-1)
         initial = self._setup.initial_enthalpy_j_per_m3
-        changes = [
-            float(np.sum(flat[cells] - initial[number]))
-            for number, cells in self._problem.cells_of.items()
-        ]
+        changes: list[float] = []
+        for number, cells in self._problem.cells_of.items():
+            change = flat[cells]
+            change -= initial[number]  # in place: this is the peak of the memory of a run
+            changes.append(float(np.sum(change)))
+            del change  # before the next material takes its own
         return math.fsum(changes) * self._problem.cell_volume_m3
 
     def on_grid(self, metal_values: FloatArray) -> FloatArray:

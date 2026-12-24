@@ -44,7 +44,7 @@ from mrfoundry.assistant.call_log import (
 )
 from mrfoundry.assistant.tool_data import ToolInput, ToolOutput, logged_data
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.project import LoadedProject, MoldOrientation
+from mrfoundry.project import AnalysisRecord, LoadedProject, MoldOrientation
 from mrfoundry.workflow import GatingInputs, ImportResult, import_casting_model_from_project
 
 __all__ = [
@@ -100,6 +100,22 @@ class EnteredGating:
     mold_top: MoldOrientation
 
 
+@dataclass(frozen=True)
+class SelectedRisers:
+    """The feeding zones that carry a riser, as the engineer selected them. There is no default.
+
+    Attributes:
+        zones: The labels of the zones.
+        analysis: The analysis of the project that the zones were found on. In another one the
+            same numbers can mean other zones.
+        min_prominence_m: The hot spot threshold that they were found with, for the same reason.
+    """
+
+    zones: tuple[int, ...]
+    analysis: AnalysisRecord
+    min_prominence_m: float
+
+
 @dataclass(frozen=True, eq=False)
 class ToolContext:
     """What the application gives to the tools. The language model cannot choose any of it.
@@ -110,11 +126,13 @@ class ToolContext:
         loaded: The open project.
         readers: Readers for the casting model of the project.
         gating: What the engineer entered for the gating calculation, or ``None``.
+        risers: Which feeding zones carry a riser, or ``None``. The project does not store it.
     """
 
     loaded: LoadedProject
     readers: ReaderRegistry
     gating: EnteredGating | None = None
+    risers: SelectedRisers | None = None
 
     @cached_property
     def imported(self) -> ImportResult:

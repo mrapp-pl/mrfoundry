@@ -63,6 +63,8 @@ class NativeUpdateStep:
     name = "mrfoundry.solid.native_step.NativeUpdateStep 1"
 
     def __init__(self, problem: ConductionProblem, *, threads: int = 1) -> None:
+        if not isinstance(threads, int):
+            raise TypeError(f"threads must be an integer, got {threads!r}")
         self._threads = threads
         self._core = ConductionStep(
             np.ascontiguousarray(problem.material_ids),

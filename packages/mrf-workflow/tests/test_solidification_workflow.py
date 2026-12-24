@@ -16,6 +16,7 @@ import tracemalloc
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -54,6 +55,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    NativeUpdateStep,
     NumpyUpdateStep,
     OuterConditions,
     PrescribedTemperature,
@@ -62,6 +64,7 @@ from mrfoundry.solid import (
     SymmetryPlane,
     ThermalState,
     Thermocouple,
+    UpdateStepFactory,
     simulate_solidification,
 )
 from mrfoundry.workflow import (
@@ -1333,10 +1336,20 @@ def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> No
 
 
 @pytest.mark.parametrize("model", ["cp_latent", "enthalpy"])
-@pytest.mark.parametrize("outputs", [(), (0.0, 0.05, 0.1)])
+@pytest.mark.parametrize(
+    ("step", "outputs"),
+    [
+        (NumpyUpdateStep, ()),
+        (NumpyUpdateStep, (0.0, 0.05, 0.1)),
+        (NativeUpdateStep, ()),
+        (NativeUpdateStep, (0.0, 0.05, 0.1)),
+        # All inside the last time step. The peak of the NumPy step comes before they are stored.
+        (NativeUpdateStep, (0.21, 0.22, 0.23)),
+    ],
+)
 @pytest.mark.parametrize("sand_m", [0.01, 0.15])
 def test_the_memory_of_the_estimate_is_that_of_the_run(
-    outputs: tuple[float, ...], sand_m: float, model: str
+    outputs: tuple[float, ...], sand_m: float, model: str, step: UpdateStepFactory
 ) -> None:
     prepared = prepare_solidification(
         t0.cube(0.6).mesh,
@@ -1345,6 +1358,7 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
             sand_thickness_m=sand_m,
             settings=RunSettings(end_time_s=0.25, output_times_s=outputs),
         ),
+        update_step=step,
     )
     tracemalloc.start()
     try:
@@ -1353,8 +1367,10 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
     finally:
         tracemalloc.stop()
     # Measured: 1.8 % low to 0.8 % high on these domains, which are smaller than those the constant
-    # comes from. The rest is room for another version of NumPy.
-    assert prepared.estimate.memory_bytes == pytest.approx(peak, rel=0.04)
+    # comes from. The rest is room for another version of NumPy. With the native step the solid
+    # fraction, which an enthalpy table does not need, is counted all the same.
+    unused = 8 * prepared.estimate.cells if step is NativeUpdateStep and model == "enthalpy" else 0
+    assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak + unused
 
 
 def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
@@ -1557,6 +1573,70 @@ def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
     run = run_solidification(CUBE.mesh, inputs(outer=adiabatic))
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+
+
+def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, output_times_s=(1.0,), stop_when_solid=True)
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((0.0, 0.0, 0.04), (0.04, 0.04, 0.08)), open_top=True
+    )
+    given = inputs(
+        settings=settings,
+        bodies=(riser,),
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Convection(50.0, 300.0, "fictitious")),
+        spacing_m=0.005,
+    )
+    default = run_solidification(CUBE.mesh, given)
+    assert default.estimate.cells >= 2 * 4096  # the core gives each thread at least 4096 cells
+    reference = run_solidification(CUBE.mesh, given, update_step=NumpyUpdateStep)
+    threads = run_solidification(CUBE.mesh, given, update_step=partial(NativeUpdateStep, threads=2))
+    assert default.provenance["simulation"]["solver"]["update_step"] == NativeUpdateStep.name
+    assert reference.provenance["simulation"]["solver"]["update_step"] == NumpyUpdateStep.name
+    for run in (reference, threads):
+        assert run.regions == default.regions
+        np.testing.assert_array_equal(
+            run.result.solidification_time_s, default.result.solidification_time_s
+        )
+        np.testing.assert_array_equal(
+            run.result.outputs[0].temperature_k, default.result.outputs[0].temperature_k
+        )
+    assert threads.estimate.memory_bytes == default.estimate.memory_bytes
+    # 74 bytes per cell in place of 121.
+    saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
+    assert saved == 47 * default.estimate.cells
+    assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (
+        default.estimate.memory_bytes
+    )
+
+    class OwnStep(NativeUpdateStep):
+        """A step of the caller: nothing is known about its memory."""
+
+    own = prepare_solidification(CUBE.mesh, given, update_step=OwnStep)
+    assert own.estimate.memory_bytes == reference.estimate.memory_bytes
+
+
+def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
+    limits = RunLimits(max_time_steps=11, max_duration_s=1e-9)
+    open_end = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(CUBE.mesh, inputs(settings=open_end), limits=limits)
+    message = str(caught.value)
+    assert "needs at most 12000 time steps" in message
+    assert "take at most about" in message
+    assert "up to the end time of 1000 s" in message
+    # The memory does not depend on the end time.
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(
+            CUBE.mesh, inputs(settings=open_end), limits=RunLimits(max_memory_bytes=1000)
+        )
+    assert "end time" not in str(caught.value)
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(CUBE.mesh, inputs(), limits=limits)
+    message = str(caught.value)
+    assert "needs 12 time steps" in message
+    assert "take about" in message
+    assert "at most" not in message
 
 
 def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
