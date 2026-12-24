@@ -338,7 +338,7 @@ measured to the surface it also runs the distance transform of the grid (13 byte
 and the time of one ``edt`` call more). Drawing the borders
 again took 1.6 s of 11 s on 25 blocks joined by 40 bars (30 million cells, 1.5 million of them
 inside) and 4 s of 10 s on a plate of 700 x 700 x 8 mm with nine bosses at 1 mm (4 million inside).
-It did not raise the peak memory of either.
+On a bar with two blocks, 9.2 million voxels inside, it raised the peak memory from 565 to 675 MB.
 
 The surface mesh is read only when voxels without a face link touch and the mesh has several
 shells. Most of the time goes into finding the triangles of different shells whose bounding boxes
@@ -1517,24 +1517,32 @@ def find_hot_spots(
 
     if ascent is not None:
         # Each body alone, as if the others were mold.
-        part = _components(inside, padded_shape) if body is None else body
+        part = body
+        if part is None:
+            part = ndimage.label(grid.mask, structure=_STRUCTURE_26, output=np.int32)[0][grid.mask]
         hot_roots = roots[hot_basins]
-        lookup_own = np.full_like(lookup, -1)
-        for label in np.flatnonzero(np.bincount(part[hot_roots]) > 1).tolist():
-            own = np.flatnonzero(part == label).astype(index_dtype)
-            lookup_own[inside[own]] = np.arange(own.size, dtype=index_dtype)
-            zone[own] = _split_at_narrowest_stretch(
-                zone[own],
-                values[own],
-                np.searchsorted(own, ascent[own]).astype(index_dtype),
-                inside[own],
-                lookup_own,
-                padded_shape,
-                spacing,
-                np.searchsorted(own, hot_roots[part[hot_roots] == label]),
+        if part.min() == part.max():
+            zone = _split_at_narrowest_stretch(
+                zone, values, ascent, inside, lookup, padded_shape, spacing, hot_roots
             )
-            lookup_own[inside[own]] = -1
-        del part, lookup_own
+        else:
+            lookup_own = np.full_like(lookup, -1)
+            for label in np.flatnonzero(np.bincount(part[hot_roots]) > 1).tolist():
+                own = np.flatnonzero(part == label).astype(index_dtype)
+                lookup_own[inside[own]] = np.arange(own.size, dtype=index_dtype)
+                zone[own] = _split_at_narrowest_stretch(
+                    zone[own],
+                    values[own],
+                    np.searchsorted(own, ascent[own]).astype(index_dtype),
+                    inside[own],
+                    lookup_own,
+                    padded_shape,
+                    spacing,
+                    np.searchsorted(own, hot_roots[part[hot_roots] == label]),
+                )
+                lookup_own[inside[own]] = -1
+            del lookup_own
+        del part
         del ascent
 
     # Cores: voxels of the zone, connected to the peak within the zone, within the

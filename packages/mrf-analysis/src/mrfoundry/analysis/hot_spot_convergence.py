@@ -75,7 +75,8 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    zone, containing the peak, whose distance is at least ``D_peak - g``
    (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal) and, like the core
    (:mod:`.hot_spots`, "Core and position"), above the highest saddle of an unresolved
-   maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`).
+   maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`; the
+   peak itself stays in either way).
    Beyond that saddle lies the other maximum, which may be a separate hot spot that the
    grid does not resolve (:mod:`.hot_spots`, "Warnings"); without the cut the region would
    reach over the neck into it. For a field measured to the surface this depth is twice the
