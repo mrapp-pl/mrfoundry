@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from typing import Literal
@@ -43,12 +43,20 @@ from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepGProp import BRepGProp
+from OCP.collections import HArray1_StepBasic_NamedUnit
 from OCP.gp import gp_Pnt, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Message import Message, Message_Printer
-from OCP.StepBasic import StepBasic_ProductDefinition
+from OCP.StepBasic import (
+    StepBasic_ProductDefinition,
+    StepBasic_SiPrefix,
+    StepBasic_SiUnitAndLengthUnit,
+    StepBasic_SiUnitAndPlaneAngleUnit,
+    StepBasic_SiUnitAndSolidAngleUnit,
+    StepBasic_SiUnitName,
+)
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
@@ -62,6 +70,7 @@ from OCP.StepGeom import (
     StepGeom_GeometricRepresentationContextAndParametricRepresentationContext,
     StepGeom_GeometricRepresentationItem,
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
+    StepGeom_Placement,
 )
 from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
@@ -71,6 +80,7 @@ from OCP.StepRepr import (
     StepRepr_Representation,
     StepRepr_RepresentationContext,
     StepRepr_RepresentationMap,
+    StepRepr_RepresentationRelationship,
     StepRepr_RepresentationRelationshipWithTransformation,
     StepRepr_ShapeRepresentationRelationship,
     StepRepr_ShapeRepresentationRelationshipWithTransformation,
@@ -531,10 +541,13 @@ class StepLengthUnit:
             OCCT converts each representation with its own unit; ``name`` and
             ``scale_to_m`` describe the first one.
         partly_declared: ``True`` when some shape representations reference a context
-            with a usable length unit and others reference one without. OCCT then scales
-            only the former; the latter are not converted, so their numbers are taken as
-            meters (a part drawn in millimeters comes out 1000 times too large).
-            ``name`` and ``scale_to_m`` describe the declared unit.
+            with a usable length unit and others reference one without. ``name`` and
+            ``scale_to_m`` describe the declared unit. :func:`_assign_missing_units` says in
+            which unit the others are read.
+        partly_in_meters: ``True`` when the numbers of a shape without a length unit were
+            taken as meters, so a part drawn in millimeters comes out 1000 times too large.
+            Only for a partly declared file. ``False`` when the representations without a
+            unit only place other shapes, or are placed by one with a unit.
     """
 
     name: str
@@ -542,6 +555,7 @@ class StepLengthUnit:
     declared: bool = True
     consistent: bool = True
     partly_declared: bool = False
+    partly_in_meters: bool = False
 
 
 def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> TopoDS_Shape:
@@ -769,6 +783,9 @@ def _read_step_in_process(
             f"the length unit of STEP file {file_path} has an invalid conversion factor "
             f"({error.factor_mm!r} mm per file unit); it must be positive and finite"
         ) from None
+    in_meters: list[StepShape_ShapeRepresentation] = []
+    if unit.partly_declared or not unit.declared:
+        in_meters = _assign_missing_units(reader)
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
     with _occt_messages_silenced():
@@ -785,6 +802,8 @@ def _read_step_in_process(
             f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
         )
     entities, built = _transfer_results(reader)
+    if unit.partly_declared and any(id(representation) in built for representation in in_meters):
+        unit = replace(unit, partly_in_meters=True)
     dropped = _dropped_solids(entities, built, file_path)
     if dropped:
         raise StepError(
@@ -2286,6 +2305,17 @@ class _InvalidLengthFactorError(Exception):
         self.factor_mm = factor_mm
 
 
+def _length_factor_mm(context: StepRepr_RepresentationContext | None) -> float | None:
+    """The length unit of a context in millimeters as OCCT computes it; None without a unit."""
+    if not isinstance(context, _UNIT_CONTEXT_TYPES):
+        return None
+    units = STEPConstruct_UnitContext()
+    # The status is ignored on purpose: it is not 0 when the context also assigns a unit
+    # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
+    units.ComputeFactors(context.GlobalUnitAssignedContext())
+    return units.LengthFactor() if units.LengthDone() else None
+
+
 def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
 
@@ -2300,18 +2330,11 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     """
     factors_mm: list[float] = []
     undeclared = 0
-    for entity in _shape_contexts(reader):
-        if not isinstance(entity, _UNIT_CONTEXT_TYPES):
+    for context in _shape_contexts(reader):
+        factor_mm = _length_factor_mm(context)
+        if factor_mm is None:
             undeclared += 1
             continue
-        context = STEPConstruct_UnitContext()
-        # The status is ignored on purpose: it is not 0 when the context also assigns a unit
-        # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
-        context.ComputeFactors(entity.GlobalUnitAssignedContext())
-        if not context.LengthDone():
-            undeclared += 1
-            continue
-        factor_mm = context.LengthFactor()
         # OCCT applies a computed factor in the transfer whatever its value, so a zero,
         # negative or non-finite one is not an undeclared unit: scaling the shape again with
         # the assumed unit would give it the wrong size (#1198).
@@ -2330,6 +2353,146 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         consistent=consistent,
         partly_declared=undeclared > 0,
     )
+
+
+def _assign_missing_units(reader: STEPControl_Reader) -> list[StepShape_ShapeRepresentation]:
+    """Give the shape representations without a length unit one, before the transfer (#2295).
+
+    Left alone, OCCT handles a context without units in two ways, both without a message. One it
+    does not resolve (``ContextOfItems`` is ``None``, for example the complex entity
+    ``( GEOMETRIC_REPRESENTATION_CONTEXT(3) REPRESENTATION_CONTEXT(...) )``) makes it drop the
+    component of an assembly, and read the positions in an assembly as meters. With one it does
+    resolve, it goes on with the unit it used last. So the unit is set here:
+
+    - A representation that only places other shapes gets the unit of the nearest shape it is
+      tied to (by a relationship or a ``MAPPED_ITEM``) that declares one: its numbers are
+      positions of parts. Without such a shape it gets the first unit the file declares.
+    - One with geometry of its own that others place with a ``MAPPED_ITEM`` gets the unit of
+      those, if they agree.
+    - Any other one is read as meters. So is everything in a file that declares no unit at all;
+      the caller then scales the whole shape.
+
+    A context with units but without a length keeps its angle units; OCCT reads it as meters.
+
+    Returns:
+        The representations with geometry of their own whose numbers are read as meters.
+    """
+    model = reader.StepModel()
+    representations = [
+        entity
+        for index in range(1, model.NbEntities() + 1)
+        if isinstance(entity := model.Value(index), StepShape_ShapeRepresentation)
+    ]
+    # By the ``id`` of the representation or context; the lists and the model keep them alive.
+    contexts = {id(shape): shape.ContextOfItems() for shape in representations}
+    factors_mm = {id(context): _length_factor_mm(context) for context in contexts.values()}
+    declared = [context for context in contexts.values() if factors_mm[id(context)] is not None]
+    placed_by: dict[int, list[int]] = {}
+    tied: dict[int, list[int]] = {}
+    ties = [
+        (entity.Rep1(), entity.Rep2())
+        for index in range(1, model.NbEntities() + 1)
+        if isinstance(entity := model.Value(index), StepRepr_RepresentationRelationship)
+    ]
+    for shape in representations:
+        for _item, mapped in _mapped_items(shape):
+            placed_by.setdefault(id(mapped), []).append(id(shape))
+            ties.append((shape, mapped))
+    for first, second in ties:
+        if id(first) in contexts and id(second) in contexts:
+            tied.setdefault(id(first), []).append(id(second))
+            tied.setdefault(id(second), []).append(id(first))
+
+    meters = _meter_context()
+    factors_mm[id(meters)] = _length_factor_mm(meters)
+    # The context each representation is read with, for those where it is known.
+    settled = {
+        key: context for key, context in contexts.items() if factors_mm[id(context)] is not None
+    }
+    in_meters: list[StepShape_ShapeRepresentation] = []
+    pending: list[StepShape_ShapeRepresentation] = []
+    for shape in representations:
+        if id(shape) in settled:
+            continue
+        if declared and not _has_own_geometry(shape):
+            nearest = next(
+                (
+                    contexts[near]
+                    for near in _by_distance(id(shape), tied)
+                    if factors_mm[id(contexts[near])] is not None
+                ),
+                declared[0],
+            )
+            settled[id(shape)] = nearest
+            shape.SetContextOfItems(nearest)
+        elif isinstance(contexts[id(shape)], _UNIT_CONTEXT_TYPES):
+            settled[id(shape)] = contexts[id(shape)]
+            in_meters.append(shape)
+        else:
+            pending.append(shape)
+    while pending:
+        # Those whose placing representations are all settled. A reference cycle was rejected
+        # before, so there is one; the rest is read as meters if there is none.
+        ready = [
+            shape
+            for shape in pending
+            if all(placing in settled for placing in placed_by.get(id(shape), ()))
+        ] or pending
+        for shape in ready:
+            placing_contexts = [
+                settled.get(placing, meters) for placing in placed_by.get(id(shape), ())
+            ]
+            # ``None`` is the factor of a context with units but without a length.
+            agreed = len({factors_mm[id(context)] for context in placing_contexts}) == 1
+            context = placing_contexts[0] if agreed else meters
+            shape.SetContextOfItems(context)
+            settled[id(shape)] = context
+            if context is meters or factors_mm[id(context)] is None:
+                in_meters.append(shape)
+        pending = [shape for shape in pending if id(shape) not in settled]
+    return in_meters
+
+
+def _by_distance(start: int, tied: dict[int, list[int]]) -> Iterator[int]:
+    """Everything ``tied`` connects to ``start``, the nearest first, without ``start``."""
+    found = {start}
+    order = [start]
+    for key in order:  # grows while it runs
+        for near in tied.get(key, ()):
+            if near not in found:
+                found.add(near)
+                order.append(near)
+                yield near
+
+
+def _has_own_geometry(representation: StepRepr_Representation) -> bool:
+    """Whether a representation holds more than placements and mapped items."""
+    return any(
+        not isinstance(representation.ItemsValue(number), (StepGeom_Placement, StepRepr_MappedItem))
+        for number in range(1, representation.NbItems() + 1)
+    )
+
+
+def _meter_context() -> StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext:
+    """A 3D geometric context in meters, radians and steradians.
+
+    The angle units matter: OCCT reads the angle of a cone in degrees when a context declares
+    units but no angle, and in radians when it declares no units at all.
+    """
+    # The prefix is not used: ``Init`` takes one, but its first argument says there is none.
+    no_prefix = (False, StepBasic_SiPrefix.StepBasic_spMilli)
+    meter = StepBasic_SiUnitAndLengthUnit()
+    meter.Init(*no_prefix, StepBasic_SiUnitName.StepBasic_sunMetre)
+    radian = StepBasic_SiUnitAndPlaneAngleUnit()
+    radian.Init(*no_prefix, StepBasic_SiUnitName.StepBasic_sunRadian)
+    steradian = StepBasic_SiUnitAndSolidAngleUnit()
+    steradian.Init(*no_prefix, StepBasic_SiUnitName.StepBasic_sunSteradian)
+    units = HArray1_StepBasic_NamedUnit(1, 3)
+    for number, named_unit in enumerate((meter, radian, steradian), start=1):
+        units.SetValue(number, named_unit)
+    context = StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext()
+    context.Init(TCollection_HAsciiString(""), TCollection_HAsciiString(""), 3, units)
+    return context
 
 
 def _unit_name(scale_to_m: float, reader: STEPControl_Reader) -> str:
