@@ -35,7 +35,7 @@ from cases import (  # type: ignore[import-not-found]
 )
 from outcome import compare, run_case  # type: ignore[import-not-found]
 from profile_run import own_limits_s  # type: ignore[import-not-found]
-from scipy.ndimage import distance_transform_edt  # type: ignore[import-untyped]
+from scipy.ndimage import distance_transform_edt
 from skip_step import BLOCK, Rule, SkipStep, Write  # type: ignore[import-not-found]
 
 from mrfoundry.solid import (
@@ -317,9 +317,9 @@ def count(args: argparse.Namespace) -> None:
     out = run_case(case, factory, observe=False)
     step, total = made[0], out.extra["cells"]
     print(
-        f"\n{case.name}, {args.voxel_mm:g} mm, sand {args.sand_mm:g} mm: {total} cells, {out.steps} "
-        f"steps, solid at {np.nanmax(out.solidification_time_s):.1f} s; exact rule in every step: "
-        f"{np.mean(step.computed) / total:.1%}; {out.step_wall_s:.0f} s in the steps\n"
+        f"\n{case.name}, {args.voxel_mm:g} mm, sand {args.sand_mm:g} mm: {total} cells, "
+        f"{out.steps} steps, solid at {np.nanmax(out.solidification_time_s):.1f} s; "
+        f"exact rule in every step: {np.mean(step.computed) / total:.1%}; {out.step_wall_s:.0f} s\n"
     )
     print("| Rule | " + " | ".join(weights) + " | by fifths of the run | end | box at the end |")
     print("|---|" + "---:|" * (len(weights) + 3))
@@ -358,7 +358,11 @@ def tolerance(args: argparse.Namespace) -> None:
             found = compare(ours, base)
             share = float(np.mean(made[0].computed)) / base.extra["cells"]
             pairs = list(
-                zip(ours.extra["output_temperature_k"], base.extra["output_temperature_k"])
+                zip(
+                    ours.extra["output_temperature_k"],
+                    base.extra["output_temperature_k"],
+                    strict=True,
+                )
             )
             field_k = max(float(np.max(np.abs(a - b))) for a, b in pairs)
             low = min(float(a.min()) for a, _ in pairs) - 300.0
@@ -368,8 +372,9 @@ def tolerance(args: argparse.Namespace) -> None:
             metal = max(v for k, v in curves.items() if not k.startswith("sand"))
             print(
                 f"| {args.case} | {rule.name} | {tolerance_k:g} | {share:.1%} "
-                f"| {found['last_solid_error']:+.1e} | {solid['mean']:+.1e} / {solid['p99_abs']:.1e}"
-                f" / {solid['max_abs']:.1e} | {field_k:.2g} | {metal:.1e} | {sand:.1e} "
+                f"| {found['last_solid_error']:+.1e} | {solid['mean']:+.1e} "
+                f"/ {solid['p99_abs']:.1e} / {solid['max_abs']:.1e} | {field_k:.2g} "
+                f"| {metal:.1e} | {sand:.1e} "
                 f"| {gradient['p99_abs']:.1e} | {niyama['p99_abs']:.1e} "
                 f"| {len(ours.isolated)}/{len(base.isolated)} "
                 f"| {ours.heat_error:.0e} / {base.heat_error:.0e} | {low:+.0e} |",
@@ -378,10 +383,19 @@ def tolerance(args: argparse.Namespace) -> None:
 
 
 def speed(args: argparse.Namespace) -> None:
-    """Time of a step in ns for each cell of the grid, near the start of a run."""
+    """Time of a step in ns for each cell of the grid, after ``--before`` steps.
+
+    With one thread the CPU time, which other programs disturb less than the wall time.
+    """
     case = with_sand(args.case, args.voxel_mm / 1000.0, args.sand_mm)
     problem, start, step_s = problem_of(case)
     cells = float(np.prod(problem.shape))
+    clock = time.process_time if args.threads == 1 else time.perf_counter
+    native = NativeUpdateStep(problem, threads=args.threads)
+    other = ThermalState.empty(problem.shape)
+    for _ in range(args.before):
+        native.advance(start, other, step_s)
+        start, other = other, start
     kinds: list[tuple[str, Any]] = [
         ("native", partial(NativeUpdateStep, threads=args.threads)),
         *(
@@ -400,9 +414,9 @@ def speed(args: argparse.Namespace) -> None:
         states = [copy_of(start), ThermalState.empty(problem.shape)]
         walls = []
         for _ in range(args.steps):
-            begin = time.perf_counter()
+            begin = clock()
             step.advance(states[0], states[1], step_s)
-            walls.append(time.perf_counter() - begin)
+            walls.append(clock() - begin)
             states.reverse()
         share = np.mean(step.computed[3:]) / cells if isinstance(step, SkipStep) else 1.0
         print(f"| {name} | {np.median(walls[3:]) / cells * 1e9:.1f} | {share:.1%} |", flush=True)
@@ -419,6 +433,7 @@ def main() -> int:
     parser.add_argument("--samples", type=int, default=60)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--steps", type=int, default=20)
+    parser.add_argument("--before", type=int, default=0)
     parser.add_argument("--end-s", type=float, default=200.01)
     args = parser.parse_args()
     tasks[args.task](args)

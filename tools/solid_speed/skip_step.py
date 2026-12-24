@@ -1,8 +1,8 @@
 """Leaving out blocks of cells in which nothing happens: prototype (c) of the speed study.
 
 ``skip_step.cpp`` is the conduction step with the operations of the native step, in blocks of 8
-cells an edge. A block that need not be computed is left out. There are two exact rules and two that are
-not exact.
+cells an edge. A block that need not be computed is left out. There are two exact rules and two
+that are not exact.
 
 What the exact rule rests on
 ----------------------------
@@ -45,7 +45,8 @@ A layer has to be watched for T only: H of a neighbor does not enter (a freezing
 **Rule "uniform".** T has the same bits in the block and its layer, and an outer face there has
 this temperature too. Then each ``q`` is a sum of ``K * 0``, so ``H' = H`` and ``T' = T(H)``. This
 looks at ``old`` alone. It remembers nothing, so no caller can break it, and it holds in the first
-step and for any ``dt``. It finds the sand that no bit of the warmth has reached, not a steady state.
+step and for any ``dt``. It finds the sand that no bit of the warmth has reached, not a steady
+state.
 
 What a step has to assume about its arrays
 ------------------------------------------
@@ -54,8 +55,8 @@ What a step has to assume about its arrays
 ``new``. The rule "unchanged" needs more:
 
 * to leave out the *computation*: ``old`` holds what the last call wrote into its ``new``. The
-  solver does that. Here the address is compared, which shows another array, but not altered values. That
-  a caller altered them cannot be seen without reading and comparing them.
+  solver does that. Here the address is compared, which shows another array, but not altered
+  values. That a caller altered them cannot be seen without reading and comparing them.
 * to leave out the *writing* too (``Write.NOTHING``): besides, ``new`` still holds the ``old`` of
   the last call. True after the swap of the solver, but the contract says that ``new`` may hold
   anything.
