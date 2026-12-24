@@ -80,6 +80,9 @@ class Method:
         scheme: ``"euler"``, ``"bdf2"``, ``"trapezoid"`` or ``"lines"``.
         share: length of a step over the time since pouring.
         first_step_s: the shortest step.
+        ending: longest step over the time that the latent heat left would last at the present
+            rate. It shortens the steps when the last liquid vanishes.
+        shortest_share: ``ending`` does not go below this share of the time since pouring.
         conductivity: ``"start"``, ``"extrapolated"`` or ``"end"`` of the step.
         tolerance_k: the sweeps stop when the residual, over the sensible capacity, is below it.
         levels: number of coarse grids; zero means sweeps alone.
@@ -89,7 +92,8 @@ class Method:
     scheme: str = "bdf2"
     share: float = 0.02
     first_step_s: float = 0.05
-    longest_step_s: float = 1e9
+    ending: float = 0.05
+    shortest_share: float = 0.003
     conductivity: str = "extrapolated"
     tolerance_k: float = 0.1
     levels: int = 3
@@ -246,6 +250,12 @@ class ImplicitStep:
         return heat_j
 
 
+def _heat_to_give(run: Any, solid_j_per_m3: float) -> float:
+    """Heat over the fully solid state, summed over the metal cells that are not solid yet."""
+    enthalpy = run._old.enthalpy_j_per_m3.reshape(-1)[run.metal_cells]
+    return float(np.sum(np.maximum(enthalpy - solid_j_per_m3, 0.0)))
+
+
 @contextmanager
 def growing_steps(method: Method) -> Iterator[None]:
     """Lets ``simulate_solidification`` take the steps of ``method``, above the explicit limit.
@@ -257,9 +267,15 @@ def growing_steps(method: Method) -> Iterator[None]:
 
     def spans(run: Any) -> Iterator[Any]:
         end_s, at_s = run._settings.end_time_s, 0.0
+        solid = run._setup.metal_table.fully_solid_enthalpy_j_per_m3
+        left, step_s = _heat_to_give(run, solid), method.first_step_s
         while at_s < end_s:
-            step_s = max(method.first_step_s, method.share * at_s)
-            step_s = min(step_s, method.longest_step_s, end_s - at_s)
+            if at_s > 0.0:
+                before, left = left, _heat_to_give(run, solid)
+                lasts_s = step_s * left / max(before - left, 1e-9 * before)
+                step_s = max(method.ending * lasts_s, method.shortest_share * at_s)
+                step_s = max(min(step_s, method.share * at_s), method.first_step_s)
+            step_s = min(step_s, end_s - at_s)
             yield solver._Span(at_s, step_s, at_s + step_s)
             at_s += step_s
 

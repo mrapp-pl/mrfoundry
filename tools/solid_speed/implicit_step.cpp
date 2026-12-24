@@ -428,8 +428,17 @@ public:
                     const float* delta = &g.delta[((x / 2) * g.ny + y / 2) * g.nz];
                     double* row = t + x * plane + y * nz;
                     // Only the black cells: the next half sweep replaces the red ones.
-                    for (size_t z = (x + y + 1) & 1U; z < nz; z += 2)
-                        row[z] = std::clamp(row[z] + static_cast<double>(delta[z / 2]), low_k, high_k);
+                    // And no further than the ends of the segment of the curve that holds the
+                    // cell: beyond them the slope that the correction was found with is wrong.
+                    const std::uint8_t* id = &ids[x * plane + y * nz];
+                    for (size_t z = (x + y + 1) & 1U; z < nz; z += 2) {
+                        if (!id[z]) continue;
+                        const auto& nodes = curves[id[z]].temperature;
+                        size_t i = 0;
+                        while (i + 2 < nodes.size() && row[z] > nodes[i + 1]) ++i;
+                        row[z] = std::clamp(row[z] + static_cast<double>(delta[z / 2]),
+                                            std::max(nodes[i], low_k), std::min(nodes[i + 1], high_k));
+                    }
                 }
         });
     }
@@ -540,6 +549,7 @@ public:
         const size_t count = static_cast<size_t>(set.levels);
         if (count) build_coarse(count);
         lap(kSetup);
+        double before = std::numeric_limits<double>::infinity();
         for (;;) {
             sweep(0, h_new, t_new);
             const double left = sweep(1, h_new, t_new);
@@ -552,7 +562,11 @@ public:
                 if (count) build_coarse(count);
                 lap(kSetup);
             }
-            if (!count) continue;
+            // Where cells pass corners of their curves, the linear correction can undo what the
+            // sweeps gain. The sweeps alone always converge, so a cycle without it follows.
+            const bool stalled = left > 0.5 * before;
+            before = stalled ? std::numeric_limits<double>::infinity() : left;
+            if (!count || stalled) continue;
             restrict_residual(h_new, t_new);
             lap(kResidual);
             coarse_cycle(0, static_cast<int>(set.coarse_sweeps));
