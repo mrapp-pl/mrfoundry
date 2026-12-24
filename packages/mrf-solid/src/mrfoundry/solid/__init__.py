@@ -34,6 +34,7 @@ from mrfoundry.solid.liquid_regions import (
     RegionOrigin,
     RegionSplit,
 )
+from mrfoundry.solid.native_step import NativeUpdateStep
 from mrfoundry.solid.niyama import (
     EvaluationSolidFraction,
     EvaluationTemperature,
@@ -96,6 +97,7 @@ __all__ = [
     "LiquidRegion",
     "LiquidRegions",
     "LiquidRegionsResult",
+    "NativeUpdateStep",
     "NewerResultsVersionError",
     "Niyama",
     "NiyamaResult",

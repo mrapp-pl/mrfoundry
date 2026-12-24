@@ -807,6 +807,14 @@
         <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
     </message>
     <message>
+        <source>The materials come from a foundry profile that is a draft: its values are not reviewed and released.</source>
+        <translation>Materiały pochodzą z profilu odlewni, który jest wersją roboczą: jego wartości nie zostały sprawdzone i wydane.</translation>
+    </message>
+    <message>
+        <source>The symmetry plane of the solidification simulation lies in the mold, not in the metal. If the model is a casting cut in half there, the calculated times can be much too short. Model the whole casting. The plane is right only where the mold holds the mirror image of the casting on the other side of it.</source>
+        <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie. Zamodeluj cały odlew. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
+    </message>
+    <message>
         <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or repair the orientation of the triangles.</source>
         <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo napraw orientację trójkątów.</translation>
     </message>
