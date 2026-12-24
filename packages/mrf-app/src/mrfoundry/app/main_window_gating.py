@@ -18,9 +18,14 @@ never stands next to new inputs, whichever way they changed; a note says why it 
 Room for the 3D view
 --------------------
 
-The panels are tabs of the Casting model panel, so they only widen the right side. The Workflow
-steps panel is so wide that in a window of the default size little would be left between the two
-sides, so it is closed then, and the status bar says so (:func:`show_gating_inputs`).
+The panels are tabs of the Casting model panel, so they only widen the right side: to the width of
+the wider panel, or to that of the three tabs with their full titles, which is more in Polish
+(:class:`_TabTitleKeeper`). Left to itself, Qt gives the tabs no width of their own and shortens
+the titles.
+
+The Workflow steps panel is so wide that in a window of the default size little would be left
+between the two sides, so it is closed then, and the status bar says so
+(:func:`show_gating_inputs`).
 
 The keyboard focus
 ------------------
@@ -72,7 +77,15 @@ from typing import TYPE_CHECKING, Final, cast
 
 from PySide6.QtCore import QByteArray, QCoreApplication, QObject, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QComboBox, QDockWidget, QLineEdit, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDockWidget,
+    QLineEdit,
+    QStyle,
+    QTabBar,
+    QWidget,
+)
 
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.gating_input_panel import GatingInputPanel
@@ -161,7 +174,7 @@ class GatingState:
 def add_gating_panels(window: MainWindow) -> None:
     """Create the two panels, hidden, as tabs of the Casting model panel.
 
-    As tabs they take no room from the 3D view but the width of the wider panel.
+    As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
     window.gating_input_panel = GatingInputPanel(window)
     window.gating_result_panel = GatingResultPanel(window)
@@ -172,6 +185,7 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
     _stack_panels(window)
+    _TabTitleKeeper(window)
     _FocusKeeper(window)
     window.gating_result_panel.warning_text = window.field_panel.warning_message
     window.gating_inputs_action = QAction(window)
@@ -183,6 +197,31 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_result_panel.toggleViewAction().triggered.connect(
         window._on_gating_result_toggled
     )
+
+
+class _TabTitleKeeper(QObject):
+    """Calls :func:`_keep_tab_titles_whole` whenever a panel was shown, hidden or covered.
+
+    Create it once the window has all its panels.
+    """
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__(window)
+        self._window = window
+        # Qt reports the panels one by one while it changes the tabs: wait for all of them.
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self._on_panels_changed)
+        for panel in window.findChildren(QDockWidget):
+            panel.visibilityChanged.connect(self._on_visibility_changed)
+
+    def _on_visibility_changed(self, _visible: bool) -> None:
+        self._timer.start()
+
+    def _on_panels_changed(self) -> None:
+        if not self._window._closed:
+            _keep_tab_titles_whole(self._window)
 
 
 class _FocusKeeper(QObject):
@@ -256,6 +295,27 @@ def _stack_panels(window: MainWindow) -> None:
     for panel in (window.gating_input_panel, window.gating_result_panel):
         window.tabifyDockWidget(before, panel)
         before = panel
+
+
+def _keep_tab_titles_whole(window: MainWindow) -> None:
+    """Make the dock area of the gating panels at least as wide as its tabs with full titles.
+
+    A tab bar that neither shortens its titles nor scrolls asks the dock layout for the width of
+    all its tabs. That holds only for tabs of the gating panels and the Casting model panel. With
+    another panel among them, the tabs could take too much of the 3D view, so they are shortened
+    as usual. Qt keeps an unused tab bar for the next tabs, so that one is set back as well.
+    """
+    stacked = (window.model_panel, window.gating_input_panel, window.gating_result_panel)
+    others = {
+        panel.windowTitle() for panel in window.findChildren(QDockWidget) if panel not in stacked
+    }
+    # The tab bars of the dock areas are children of the window itself.
+    for bar in window.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):
+        titles = {bar.tabText(index) for index in range(bar.count())}
+        whole = bool(titles) and titles.isdisjoint(others)
+        no_arrows = bar.style().styleHint(QStyle.StyleHint.SH_TabBar_PreferNoArrows, None, bar)
+        bar.setElideMode(Qt.TextElideMode.ElideNone if whole else Qt.TextElideMode.ElideRight)
+        bar.setUsesScrollButtons(not whole and not no_arrows)
 
 
 def place_panels_after_restore(window: MainWindow, settings: QSettings) -> None:
@@ -341,6 +401,7 @@ def _make_room_for_the_view(window: MainWindow) -> str:
     layout, view, steps = window.layout(), window.centralWidget(), window.workflow_steps_panel
     if layout is None or view is None or not window.isVisible():
         return ""
+    _keep_tab_titles_whole(window)
     layout.activate()  # the widths are those from before the show until then
     if view.width() >= _MIN_VIEW_WIDTH_PX or steps.isHidden() or steps.isFloating():
         return ""
