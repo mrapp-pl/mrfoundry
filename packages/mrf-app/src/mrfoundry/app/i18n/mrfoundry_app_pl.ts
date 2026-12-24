@@ -1695,6 +1695,14 @@
         <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
     </message>
     <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
+    </message>
+    <message>
         <source>density of the liquid metal, {value} kg/m³</source>
         <translation>gęstość ciekłego metalu, {value} kg/m³</translation>
     </message>
