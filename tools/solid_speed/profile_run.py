@@ -21,7 +21,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cases import FILL, Case, make_domain, make_materials, make_outer, summary, variants
+from cases import (  # type: ignore[import-not-found]
+    FILL,
+    Case,
+    make_domain,
+    make_materials,
+    make_outer,
+    summary,
+    variants,
+)
 
 from mrfoundry.solid import (
     ConductionProblem,
@@ -72,9 +80,9 @@ class Activity:
     def start(self, run: ObservedRun) -> None:
         self._run = run
         ids = run.problem.material_ids
-        self._metal = np.zeros(ids.size, dtype=bool)
-        self._metal[run.metal_cells] = True
-        self._metal = self._metal.reshape(ids.shape)
+        metal = np.zeros(ids.size, dtype=np.bool_)
+        metal[run.metal_cells] = True
+        self._metal = metal.reshape(ids.shape)
         self._table = run.metal_table
 
     def observe(self, step: ObservedStep) -> None:

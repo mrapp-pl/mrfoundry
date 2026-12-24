@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from cases import FILL, Case, make_domain, make_materials, make_outer, make_thermocouples
+from cases import (  # type: ignore[import-not-found]
+    FILL,
+    Case,
+    make_domain,
+    make_materials,
+    make_outer,
+    make_thermocouples,
+)
 from numpy.typing import NDArray
 
 from mrfoundry.solid import (
@@ -39,9 +46,9 @@ NIYAMA_POINT = EvaluationSolidFraction(0.7, "TODO(source): a numerical study, no
 class Outcome:
     """What a run gives. Fields have the shape of the uniform grid; NaN where there is no value.
 
-    ``isolated`` lists the liquid regions cut off from a riser: start time, end of the region, volume
-    at the start and the centroid. ``heat_error`` is the stored minus the entered heat over the heat the
-    metal gave off.
+    ``isolated`` lists the liquid regions cut off from a riser: start time, end of the region,
+    volume at the start and the centroid. ``heat_error`` is the stored minus the entered heat over
+    the heat the metal gave off.
     """
 
     name: str
@@ -92,12 +99,13 @@ def isolated_regions(regions: Any) -> list[tuple[float, float, float, tuple[floa
     found = []
     for region in regions.isolated_regions:
         for event in region.isolations:
+            x, y, z = (float(value) for value in event.centroid_m)
             found.append(
                 (
                     float(event.time_s),
                     float(region.end_s) if region.end_s is not None else float("nan"),
                     float(event.volume_m3),
-                    tuple(float(value) for value in event.centroid_m),
+                    (x, y, z),
                 )
             )
     return sorted(found)
@@ -171,7 +179,7 @@ def heat_error(domain: Any, stored_j: float, outer_j: float) -> float:
         *(entry.category for entry in domain.table.entries if entry.category.is_metal)
     )
     latent_j_per_m3 = 7000.0 * 250e3  # of the fictitious alloy
-    return (stored_j - outer_j) / (metal_m3 * latent_j_per_m3)
+    return float((stored_j - outer_j) / (metal_m3 * latent_j_per_m3))
 
 
 def _relative(ours: FloatArray, theirs: FloatArray) -> dict[str, float]:
