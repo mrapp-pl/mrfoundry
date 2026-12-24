@@ -460,6 +460,12 @@ def test_a_metal_level_not_above_the_highest_riser_top_gives_a_warning(riser_top
     assert warning == warning_on(result, RISER_TOP_QUANTITY)
     assert warning.value == riser_top_m
     assert "too low to fill the risers" in warning.message
+    # The largest riser top in range is one float step below H = 0.3 m, which is left out.
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == 0.0
+    assert warning.valid_range.max is not None
+    assert warning.valid_range.max < 0.3
+    assert math.nextafter(warning.valid_range.max, 1.0) == 0.3
 
 
 def test_a_metal_level_below_the_casting_and_the_riser_gives_both_warnings() -> None:
@@ -704,8 +710,13 @@ def test_chart_does_not_extrapolate() -> None:
 
 def test_chart_rejects_wrong_units_and_times() -> None:
     by_volume = PiecewiseLinearTable.from_points((1.0, 2.0), (5.0, 6.0), x_unit="m3", y_unit="s")
+    to_volume = PiecewiseLinearTable.from_points((1.0, 2.0), (5.0, 6.0), x_unit="kg", y_unit="m3")
     zero_time = PiecewiseLinearTable.from_points((1.0, 2.0), (0.0, 6.0), x_unit="kg", y_unit="s")
-    for chart, match in ((by_volume, "maps kg to s"), (zero_time, "positive times")):
+    for chart, match in (
+        (by_volume, "maps kg to s"),
+        (to_volume, "maps kg to s, got 'kg' to 'm3'"),
+        (zero_time, "positive times"),
+    ):
         with pytest.raises(ValueError, match=match):
             pour_time_chart_s(
                 1.5,
@@ -1652,6 +1663,7 @@ def test_given_flow_split_and_exceeded_limit_name_the_ingate() -> None:
     assert warning.code is WarningCode.INGATE_VELOCITY_EXCEEDED
     assert warning.quantity == INGATE_VELOCITY_QUANTITY
     assert warning.value == second.velocity_m_per_s
+    assert warning.valid_range == ValidityRange(min=0.0, max=0.5, unit="m/s")
     assert "ingate 2 of 2" in warning.message
     assert "Fixture2000" in warning.message
 
@@ -1751,6 +1763,8 @@ def test_an_unverified_limit_without_source_warns() -> None:
         (WarningCode.UNVERIFIED_THRESHOLD, VELOCITY_LIMIT_QUANTITY),
         (WarningCode.MISSING_SOURCE, VELOCITY_LIMIT_QUANTITY),
     }
+    # Both name the limit itself, not the velocity.
+    assert [warning.value for warning in result.warnings] == [1.0, 1.0]
 
 
 def test_a_verified_limit_needs_a_source() -> None:
@@ -1798,6 +1812,17 @@ def test_velocity_reducer_check(system: SystemType, position: FilterPosition, vo
     assert codes(result) == expected
 
 
+@pytest.mark.parametrize("flag", ["no", 1, None])
+def test_velocity_reducer_check_rejects_a_flag_that_is_not_a_bool(flag: object) -> None:
+    # A truthy text such as "no" would drop the warning of this layout.
+    with pytest.raises(TypeError, match="must be a bool"):
+        check_velocity_reducer(
+            system_type=SystemType.NATURALLY_PRESSURIZED,
+            filter_position=FilterPosition.NONE,
+            has_vortex_element_or_trap=flag,  # type: ignore[arg-type]
+        )
+
+
 @pytest.mark.parametrize("gating", list(GatingType))
 @pytest.mark.parametrize("position", list(FilterPosition))
 def test_filter_free_fall_check(gating: GatingType, position: FilterPosition) -> None:
@@ -1834,6 +1859,7 @@ def test_series_runner_split_check(runner: RunnerType, count: int) -> None:
         (warning,) = result.warnings
         assert warning.code is WarningCode.SERIES_RUNNER_SPLIT
         assert warning.quantity == RUNNER_TYPE_QUANTITY
+        assert warning.value == count
         assert "low confidence" in warning.message
     else:
         assert result.warnings == ()
@@ -1893,6 +1919,15 @@ def test_filter_area_by_the_choke_when_it_is_larger() -> None:
     )
     assert result.value.governing is FilterCriterion.CHOKE
     assert result.value.required_m2 == pytest.approx(3e-3, rel=1e-15)
+
+
+def test_filter_area_names_the_choke_on_a_tie() -> None:
+    # 2 kg / (1 * 4 kg/m2) = 0.5 m2 and 2 * 0.25 m2 / 1 = 0.5 m2, both exact.
+    areas = filter_areas(
+        2.0, filter_count=1, choke_area_m2=0.25, capacity_kg_per_m2=4.0, filter_to_choke_ratio=2.0
+    ).value
+    assert areas.from_capacity_m2 == areas.from_choke_m2 == areas.required_m2 == 0.5
+    assert areas.governing is FilterCriterion.CHOKE
 
 
 def test_filter_area_by_one_criterion_without_source() -> None:

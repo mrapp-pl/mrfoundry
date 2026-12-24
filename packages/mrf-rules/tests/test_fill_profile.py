@@ -359,9 +359,9 @@ def test_the_result_scales_with_the_length_and_not_with_the_volume(
 @pytest.mark.parametrize(
     ("levels", "volumes", "message"),
     [
-        ([0.0, 0.2, 0.1], [0.0, 1.0, 2.0], "must increase"),
+        ([0.0, 0.2, 0.1], [0.0, 1.0, 2.0], r"must increase, but levels_above_gate_m\[2\]"),
         ([0.0, 0.1, 0.1], [0.0, 1.0, 2.0], "must increase"),
-        ([0.0, 0.1, 0.2], [0.0, 2.0, 1.0], "must not decrease"),
+        ([0.0, 0.1, 0.2], [0.0, 2.0, 1.0], r"but cumulative_volumes_m3\[2\] = 1.0"),
         ([0.0, 0.1, 0.2], [0.0, -1.0, 1.0], "must not be negative"),
         ([0.0, 0.1], [0.5, 1.0], "must be 0"),
         ([0.0, 0.1], [0.0, 0.0], "has no volume"),
@@ -374,6 +374,8 @@ def test_the_result_scales_with_the_length_and_not_with_the_volume(
         ([0.0, 0.1], [0.0, math.inf], "not a finite number"),
         ([0.0, 5e-324], [0.0, 1.0], "subnormal"),
         ([0.0, 0.1], [0.0, 5e-324], "subnormal"),
+        # Two normal levels, 1e-309 m apart; the error names the upper one.
+        ([3e-308, 3.1e-308], [0.0, 1.0], r"the layer below levels_above_gate_m\[1\]"),
         ([-sys.float_info.max, sys.float_info.max], [0.0, 1.0], "floating-point range"),
     ],
 )
