@@ -614,7 +614,9 @@ def _unfinished_warnings(run: _Run) -> list[RuleWarning]:
             value=volume_m3,
             message=(
                 f"{volume_m3:.6g} m3 of the metal was not fully solid when the run ended at "
-                f"{run.time_s:.6g} s; the solidification time is not known there"
+                f"{run.time_s:.6g} s; the solidification time is not known there. Metal that was "
+                "solid by then can melt again beside metal that was not, so its time may not be "
+                "the last one"
             ),
         )
     ]

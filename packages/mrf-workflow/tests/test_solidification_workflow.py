@@ -1624,3 +1624,23 @@ def test_a_wrong_callback_is_an_error_before_the_preparation(name: str) -> None:
     with pytest.raises(TypeError, match=f"{name} must be a function"):
         run_solidification(CUBE.mesh, inputs(), report_stage=stages.append, **wrong)
     assert stages == []
+    prepared = prepare_solidification(CUBE.mesh, inputs())
+    with pytest.raises(TypeError, match=f"{name} must be a function"):
+        prepared.run(report_stage=stages.append, **wrong)
+    assert stages == []
+
+
+def test_the_last_report_of_a_run_has_the_solid_share_of_its_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 3600.0)
+    seen: list[RunProgress] = []
+    whole = run_solidification(
+        CUBE.mesh, inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True))
+    )
+    times_s = whole.result.solidification_time_s[~np.isnan(whole.result.solidification_time_s)]
+    middle = RunSettings(end_time_s=float(np.median(times_s)))
+    run = run_solidification(CUBE.mesh, inputs(settings=middle), report_progress=seen.append)
+    solid = np.count_nonzero(~np.isnan(run.result.solidification_time_s))
+    assert 0 < solid < times_s.size
+    assert [progress.solid_share for progress in seen] == [0.0, solid / times_s.size]

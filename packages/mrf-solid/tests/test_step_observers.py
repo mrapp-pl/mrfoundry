@@ -18,11 +18,14 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
 from mrfoundry.solid import (
     InstantFill,
+    NativeUpdateStep,
+    NumpyUpdateStep,
     ObservedRun,
     ObservedStep,
     ObserverReport,
     RunSettings,
     SolidificationResult,
+    UpdateStepFactory,
     simulate_solidification,
 )
 
@@ -101,6 +104,7 @@ def run(
     *observers: Any,
     end_time_s: float = 5.0,
     stop_requested: Callable[[], bool] | None = None,
+    update_step: UpdateStepFactory = NumpyUpdateStep,
     **settings: Any,
 ) -> SolidificationResult:
     ids = np.full((7, 6, 5), SAND, dtype=np.uint8)
@@ -112,6 +116,7 @@ def run(
         settings=RunSettings(end_time_s=end_time_s, **settings),
         observers=observers,
         stop_requested=stop_requested,
+        update_step=update_step,
     )
 
 
@@ -364,3 +369,35 @@ def test_a_run_that_ends_by_itself_was_not_stopped() -> None:
     assert same.end_time_s == solid.end_time_s
     assert not same.stopped_by_caller
     assert not solid.stopped_by_caller
+
+
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+@pytest.mark.parametrize("steps", [3, 100])
+def test_the_last_state_stays_until_the_observer_finishes(
+    step: UpdateStepFactory, steps: int
+) -> None:
+    class Keeper(Recorder):
+        def observe(self, step: ObservedStep) -> None:
+            super().observe(step)
+            self.state = step.new
+            self.copies = (step.new.enthalpy_j_per_m3.copy(), step.new.temperature_k.copy())
+
+        def finish(self) -> ObserverReport:
+            np.testing.assert_array_equal(self.state.enthalpy_j_per_m3, self.copies[0])
+            np.testing.assert_array_equal(self.state.temperature_k, self.copies[1])
+            return super().finish()
+
+    run(
+        Keeper(),
+        stop_requested=_after(steps),
+        update_step=step,
+        end_time_s=1.0,
+        time_step_s=0.1,
+        output_times_s=(0.25, 0.3, 0.95, 1.0),
+    )
+
+
+def test_an_unfinished_run_says_that_its_times_may_not_be_the_last() -> None:
+    result = run(end_time_s=0.3, time_step_s=0.1)
+    [warning] = [w for w in result.warnings if w.quantity == "metal_not_solid_volume_m3"]
+    assert "can melt again" in warning.message

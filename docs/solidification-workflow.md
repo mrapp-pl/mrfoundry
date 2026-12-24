@@ -24,7 +24,7 @@ run = run_solidification(
 )
 ```
 
-`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two.
+`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
 
 ## Inputs
 
@@ -55,11 +55,11 @@ Radiation and covers are not modeled. Hot open metal loses much of its heat by r
 
 A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
-`check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
+`check_cancelled` is called before each stage and before every time step, also those of the estimate. It must raise to stop, and that exception reaches the caller; what it returns is ignored, so `event.is_set` cancels nothing. A cancel that comes during the step in which the run ends has no effect. `report_stage` is called with the name of each stage and is the only sign of life before the first step.
 
-`report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and about how long the rest of the steps would take. With `stop_when_solid` the run usually ends much earlier, so show the solid share. These functions are called in the thread of the run, which waits for them; an error they raise ends the run without a result.
+`report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and about how long the rest of the steps would take. With `stop_when_solid` the run usually ends much earlier, so show the solid share. The run is over when the function returns: in a run that ended early, the last report still names a remaining time. These functions are called in the thread of the run, which waits for them; an error they raise ends the run without a result.
 
-`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time, and solid metal could still have melted again later. If a cancel and a stop are requested in the same step, the stop wins.
+`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time, and solid metal could still have melted again later. If a cancel and a stop are requested in the same step, the stop wins. Before the first step there is nothing to keep: a stop asked for then takes effect after that step.
 
 ## Warnings
 
