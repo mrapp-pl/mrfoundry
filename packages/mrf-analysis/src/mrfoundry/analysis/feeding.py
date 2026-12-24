@@ -66,8 +66,9 @@ Method
    neighboring voxels (26-connected), one on the side of each zone, whose smaller distance
    value is the neck radius (:attr:`.ZoneConnection.voxel_a`). On a field measured to the
    surface the border of the zones lies in the middle of the narrowest stretch, so both voxels
-   can lie in the same zone. Among several such pairs, the one with the lowest voxel index in the
-   zone with the smaller label is taken, then the lowest index in the other zone. The
+   can lie in the same zone, or in a third one where several zones meet.
+   Among several such pairs, the one with the lowest voxel index in the zone with the smaller
+   label is taken, then the lowest index in the other zone. The
    position is the midpoint of the two voxel centers.
 
 Every zone without a riser is an isolated hot spot

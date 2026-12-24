@@ -22,7 +22,8 @@ from every voxel inside the casting to the nearest surface, on a voxel grid; see
 2. **Splits the casting into feeding zones.** A feeding zone is the part of the casting that
    drains toward one hot spot along the steepest rise of the distance field. Every voxel inside
    the casting belongs to exactly one zone, there is one zone per hot spot, and every zone is
-   connected. Zones are numbered 1, 2, ... in the order of decreasing inscribed radius.
+   connected. Zones are numbered 1, 2, ... in the order of decreasing inscribed radius. A bar of
+   constant section between two thick places is divided in the middle.
 3. **Measures the necks.** Two zones that touch are joined by a neck. Its radius is the radius
    of the largest sphere that can move from one zone to the other.
 4. **Computes the modulus of every zone.** The modulus is `M = V / A`, the volume of the zone

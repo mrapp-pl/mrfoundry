@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import tracemalloc
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from typing import Any
@@ -15,9 +15,10 @@ import pytest
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis import hot_spots as hot_spots_module
 from mrfoundry.analysis import modulus as modulus_module
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
@@ -1249,3 +1250,83 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
     assert thin_walls == [("cylinder", 1), ("cylinder", 36)]
     assert worst < UNRESOLVED_PROMINENCE_FRACTION * DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
     assert worst == pytest.approx(0.78, abs=0.01)
+
+
+def _blocks_on_arms(directions: Sequence[tuple[int, int, int]]) -> SurfaceMesh:
+    """A 40 mm cube at the end of a 70 mm long, 20 mm square bar in every direction."""
+    boxes = []
+    for direction in directions:
+        d = np.array(direction, dtype=float)
+        for center, size in (
+            (d * 0.035, np.abs(d) * 0.07 + (1 - np.abs(d)) * 0.02),
+            (d * 0.07, np.full(3, 0.04)),
+        ):
+            low, high = np.round(center - size / 2, 6), np.round(center + size / 2, 6)
+            boxes.append(
+                (
+                    (float(low[0]), float(low[1]), float(low[2])),
+                    (float(high[0]), float(high[1]), float(high[2])),
+                )
+            )
+    return _boxes(*boxes)
+
+
+def _turned(mesh: SurfaceMesh, rng: np.random.Generator) -> SurfaceMesh:
+    turn = Rotation.random(random_state=rng).as_matrix()
+    return SurfaceMesh.from_arrays(
+        np.asarray(mesh.vertices_m) @ turn.T, np.asarray(mesh.faces), merge_vertices=False
+    )
+
+
+@pytest.mark.parametrize("arms", [2, 3, 4])
+def test_equal_arms_get_equal_zones(arms: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Equal blocks on a straight bar, a T and a cross, freely turned: every zone is connected,
+    holds its own hot spot and has nearly the same volume (issue #2209)."""
+    directions = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)][:arms]
+    mesh = _blocks_on_arms(directions)
+    rng = np.random.default_rng(2209)
+    spread_of_steepest_ascent = 0.0
+    for _ in range(5):
+        field = distance_field_m(generate_voxel_grid(_turned(mesh, rng), 4e-3))
+        assert field.reference is DistanceReference.SURFACE
+        analysis = find_hot_spots(field)
+        assert len(analysis.hot_spots) == arms
+        assert np.array_equal(analysis.zones > 0, field.grid.mask)
+        for spot in analysis.hot_spots:
+            assert analysis.zones[spot.peak_index] == spot.zone
+            assert ndimage.label(analysis.zones == spot.zone, np.ones((3, 3, 3)))[1] == 1
+        volumes = [spot.zone_volume_m3 for spot in analysis.hot_spots]
+        # One layer of voxels across a 20 mm bar is 1.6 cm3, about 2 % of a zone, and each
+        # border can be off by about one layer on either side.
+        assert max(volumes) / min(volumes) < 1.12
+        with monkeypatch.context() as patch:
+            patch.setattr(hot_spots_module, "_split_at_narrowest_stretch", lambda zone, *_: zone)
+            old = [spot.zone_volume_m3 for spot in find_hot_spots(field).hot_spots]
+        spread_of_steepest_ascent = max(spread_of_steepest_ascent, max(old) / min(old))
+    # The same fields without the second borders: this is what they are for.
+    assert spread_of_steepest_ascent > 1.2
+
+
+def test_an_unresolved_maximum_is_named_for_the_zone_that_holds_it() -> None:
+    """A swelling of the bar without a hot spot of its own can change its zone with the border."""
+    mesh = _boxes(
+        ((-0.02, -0.02, -0.02), (0.02, 0.02, 0.02)),
+        ((0.22, -0.02, -0.02), (0.26, 0.02, 0.02)),
+        ((0.01, -0.01, -0.01), (0.23, 0.01, 0.01)),
+        ((0.065, -0.013, -0.013), (0.095, 0.013, 0.013)),
+    )
+    rng = np.random.default_rng(4)
+    named = 0
+    for _ in range(12):
+        analysis = find_hot_spots(distance_field_m(generate_voxel_grid(_turned(mesh, rng), 3e-3)))
+        for spot in analysis.hot_spots:
+            quantities = [warning.quantity for warning in spot.warnings]
+            has_one = HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY in quantities
+            assert (spot.unresolved_saddle_m is not None) == has_one
+            for warning in spot.warnings:
+                if warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY:
+                    text = warning.message.split("at voxel (")[1].split(")")[0]
+                    i, j, k = (int(part) for part in text.split(","))
+                    assert analysis.zones[i, j, k] == spot.zone
+                    named += 1
+    assert named >= 12
