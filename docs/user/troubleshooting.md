@@ -262,14 +262,17 @@ column):
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice, and the modulus is too small there. A part can also
-  be turned inside out, for example a sweep that twists over; its volume is then subtracted. Join
+  the place where the parts cross counts twice, and the modulus can be wrong there. A part can also
+  be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
+  the analysis leaves that part out. A finer voxel spacing does not bring it back. Join
   the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted
   part, and import the model again. The command line says how much volume counts wrongly. A crossing
   is not reported when it is smaller than 0.1 % of the volume of the body and also thinner than
   0.5 % of its bounding-box diagonal, or so narrow that the test misses it: it looks along parallel
-  lines, about 1 mm apart for a casting of 300 x 300 mm and farther apart for a larger one or for a
-  model of many bodies.
+  lines, about 1 mm apart for a casting of 300 x 300 mm and farther apart for a larger one, for a
+  model of many bodies or for one with very many walls behind each other. Near these limits the
+  volume in the message is rough. In a STEP file a crossing thinner than 0.1 % of the bounding-box
+  diagonal of the whole model is not reported either: the triangles can be off by as much.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The

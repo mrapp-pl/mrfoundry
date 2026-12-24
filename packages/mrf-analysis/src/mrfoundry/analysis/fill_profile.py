@@ -408,7 +408,8 @@ def _leveled(volumes: NDArray[np.float64]) -> NDArray[np.float64]:
     if np.max(leveled - volumes) > _ROUNDING_FRACTION * volumes[-1]:
         raise ValueError(
             "the volume below a level falls as the level rises, so the surface mesh does not "
-            "bound a casting: a void reaches out of its body; repair the model in CAD"
+            "bound a casting: a void reaches out of its body, or a part is turned "
+            "inside out; repair the model in CAD"
         )
     return leveled
 

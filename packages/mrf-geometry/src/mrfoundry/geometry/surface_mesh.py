@@ -263,7 +263,9 @@ def _signed_volume_m3(tri: trimesh.Trimesh) -> float:
         return float(tri.volume)
 
 
-def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:
+def check_surface_mesh(
+    mesh: SurfaceMesh, *, source_unit: str, deflection_m: float | None = None
+) -> list[ImportWarning]:
     """Run the plausibility and integrity checks on an imported surface mesh.
 
     Bodies that overlap or run through themselves are looked for only in a watertight,
@@ -275,6 +277,8 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
     Args:
         mesh: The imported surface, in meters.
         source_unit: The length unit the file was read in, used in the messages.
+        deflection_m: Largest distance between the triangles and the surface they stand for. By
+            default the one in the import step of the mesh; a mesh without one (STL) has none.
 
     Returns:
         One warning per problem found, empty when the mesh looks fine.
@@ -324,7 +328,9 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
         if inverted is not None:
             found.append(inverted)
         overlapping = overlapping_shells(mesh, structure)
-        crossing = _self_crossing_warning(mesh, structure, overlapping)
+        if deflection_m is None:
+            deflection_m = _recorded_deflection_m(mesh)
+        crossing = _self_crossing_warning(mesh, structure, overlapping, deflection_m)
         if crossing is not None:
             found.append(crossing)
         if overlapping:
@@ -386,8 +392,16 @@ def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
     )
 
 
+def _recorded_deflection_m(mesh: SurfaceMesh) -> float:
+    """The deflection a STEP file was tessellated with, from the import step; 0 without one."""
+    if mesh.provenance is None:
+        return 0.0
+    value = mesh.provenance.parameters.get("reader_linear_deflection_m")
+    return value if isinstance(value, float) else 0.0
+
+
 def _self_crossing_warning(
-    mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...]
+    mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...], deflection_m: float
 ) -> ImportWarning | None:
     """Warning that a closed shell runs through itself, for a watertight, consistently oriented
     mesh.
@@ -398,9 +412,9 @@ def _self_crossing_warning(
     """
     # Imported here: these modules build on SurfaceMesh.
     from mrfoundry.geometry.self_crossing import find_self_crossings
-    from mrfoundry.geometry.shells import self_crossing_shells
+    from mrfoundry.geometry.shells import ShellRole, self_crossing_shells
 
-    crossings = find_self_crossings(mesh, structure)
+    crossings = find_self_crossings(mesh, structure, deflection_m=deflection_m)
     if crossings and overlapping:
         paired_wrongly = self_crossing_shells(mesh, structure)
         crossings = tuple(
@@ -416,13 +430,25 @@ def _self_crossing_warning(
         if count == 1
         else f"{len(crossings)} of the {count} closed shells of the surface run through themselves"
     )
-    repeated_m3 = sum(crossing.repeated_volume_m3 for crossing in crossings)
+    repeated_m3, void_m3 = (
+        sum(
+            crossing.repeated_volume_m3
+            for crossing in crossings
+            if (structure.shells[crossing.shell].role is ShellRole.VOID) is void
+        )
+        for void in (False, True)
+    )
     inside_out_m3 = sum(crossing.inside_out_volume_m3 for crossing in crossings)
     counted = []
     if repeated_m3 > 0.0:
         counted.append(f"counts about {repeated_m3:.3g} m3 more than once")
+    if void_m3 > 0.0:
+        counted.append(f"subtracts about {void_m3:.3g} m3 of a void more than once")
     if inside_out_m3 > 0.0:
-        counted.append(f"subtracts about {inside_out_m3:.3g} m3 where it is turned inside out")
+        counted.append(
+            f"subtracts about {inside_out_m3:.3g} m3 where it is turned inside out, which the "
+            "analysis leaves out"
+        )
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
         f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "

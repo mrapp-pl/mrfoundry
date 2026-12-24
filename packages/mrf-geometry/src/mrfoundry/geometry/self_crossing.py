@@ -14,23 +14,29 @@ lengths where the count is two or more, or negative, times the area of a ray, ar
 surface counts wrongly. This takes less time than finding the shells of a fine mesh; a test of every
 edge against the triangles near it takes many times as long.
 
-**What is reported.** Facets of a coarsely tessellated thin wall can cut through each other by a
-fraction of the wall in a sound CAD model. That is not worth a warning, so a crossing is reported
-only when the volume counted wrongly is more than :data:`MIN_VOLUME_SHARE` of the volume of the
-shell, or when the crossing is on average thicker than :data:`MIN_THICKNESS_FRACTION` of the
-bounding-box diagonal of the shell along each of three directions at right angles.
+**What is reported.** Facets of a coarsely tessellated thin wall can cut through each other in a
+sound CAD model, most of all in a small thin body beside a large one, because the tessellation
+follows the size of the whole model. Such a crossing is not thicker than the distance between the
+facets and the surface, the deflection. So a crossing is reported only when it is on average thicker
+than the deflection, where that is known (STEP), and when it matters for its shell: the volume
+counted wrongly is more than :data:`MIN_VOLUME_SHARE` of the volume of the shell, or the crossing is
+on average thicker than :data:`MIN_THICKNESS_FRACTION` of the bounding-box diagonal of the shell.
+The mean thickness is the smallest one along three directions at right angles, without those whose
+rays do not meet the crossing.
 
-**What it misses.** A crossing below both limits, and one so narrow across the rays that none of
+**What it misses.** A crossing below these limits, and one so narrow across the rays that none of
 them meets it. The rays of a single shell are ``sqrt(A / RAYS)`` apart, where ``A`` is the area of
 its bounding box seen along the rays: 1.2 mm for 300 x 300 mm. In a mesh of several shells they are
 as far apart in each shell as in the largest one. A shell that would get fewer than
-:data:`MIN_RAYS_PER_SHELL` gets that many, and with more than :data:`MAX_RAYS` in all the shells get
+:data:`MIN_RAYS_PER_SHELL` gets that many. With more than :data:`MAX_RAYS` rays in all, or about
+:data:`MAX_HITS` hits on triangles (many shells, or many walls behind each other), the shells get
 fewer in proportion. Shells that only touch themselves are not reported. The surface must be
 watertight and consistently oriented; a ray whose crossings do not add up to zero is left out.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from typing import Final
@@ -42,6 +48,7 @@ from mrfoundry.geometry.shells import _INSIDE_OFFSET_FRACTION, ShellStructure
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
+    "MAX_HITS",
     "MAX_RAYS",
     "MIN_RAYS_PER_SHELL",
     "MIN_THICKNESS_FRACTION",
@@ -61,17 +68,21 @@ MAX_RAYS: Final = 2**20
 """Most rays sent through a mesh, apart from those of :data:`MIN_RAYS_PER_SHELL`. A software limit
 on the time."""
 
+MAX_HITS: Final = 2**23
+"""About the most hits of rays on triangles along one direction, apart from the rays of
+:data:`MIN_RAYS_PER_SHELL`. A software limit on the time."""
+
 MIN_VOLUME_SHARE: Final = 1e-3
 """Share of the volume of a shell, counted wrongly, from which a crossing is reported. A software
 limit: the volume is then right to 0.1 % without a warning."""
 
 MIN_THICKNESS_FRACTION: Final = 5e-3
 """Mean thickness of a crossing, as a fraction of the bounding-box diagonal of its shell, from
-which it is reported whatever its volume. A software limit: for a STEP model of one body, five times
-the largest distance between the triangles and the surface at the default tessellation."""
+which it is reported whatever its volume. A software limit."""
 
-# Upper bound on the (row of rays, triangle) pairs held at once. A software limit on memory.
-_ROW_CHUNK: Final = 1_000_000
+# About the most hits, and pairs of a row of rays and a triangle, held at once. A software limit on
+# memory.
+_BLOCK_HITS: Final = 2**20
 # Margin of the span of a triangle on a row, in distances between rays: far above the rounding
 # error; the rays in it are tested exactly afterwards.
 _SPAN_MARGIN: Final = 1e-6
@@ -120,7 +131,9 @@ class SelfCrossing:
         return self.repeated_volume_m3 + self.inside_out_volume_m3
 
 
-def find_self_crossings(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[SelfCrossing, ...]:
+def find_self_crossings(
+    mesh: SurfaceMesh, structure: ShellStructure, *, deflection_m: float = 0.0
+) -> tuple[SelfCrossing, ...]:
     """The shells of a mesh that run through themselves (module docstring).
 
     Two overlapping bodies that share a closed loop of edges can be separated the wrong way round
@@ -129,6 +142,8 @@ def find_self_crossings(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[S
     Args:
         mesh: A watertight, consistently oriented surface mesh.
         structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`.
+        deflection_m: Largest distance between the triangles and the surface they stand for, 0
+            when it is not known.
     """
     count = len(structure.shells)
     volume = np.array([abs(shell.volume_m3) for shell in structure.shells])
@@ -144,11 +159,14 @@ def find_self_crossings(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[S
     if not np.any(first.wrong > 0.0):
         return ()
     results = [first, *(_count_along(triangles, structure, axis, noise_m) for axis in (0, 1))]
-    thickness = np.min([result.thickness_m for result in results], axis=0)
+    seen = np.array([result.thickness_m for result in results])
+    thickness = np.min(np.where(seen > 0.0, seen, np.inf), axis=0)
+    thickness[np.isinf(thickness)] = 0.0
     # The direction that saw the most: a flat crossing hides from the rays along it.
     best = np.argmax([result.wrong for result in results], axis=0)
     wrong = np.array([results[best[k]].wrong[k] for k in range(count)])
-    reported = (wrong > MIN_VOLUME_SHARE * volume) | (thickness > MIN_THICKNESS_FRACTION * diagonal)
+    matters = (wrong > MIN_VOLUME_SHARE * volume) | (thickness > MIN_THICKNESS_FRACTION * diagonal)
+    reported = matters & (thickness > deflection_m)
     return tuple(
         SelfCrossing(
             shell=k,
@@ -244,7 +262,16 @@ def _count_along(
     extent = high[:, :2] - low[:, :2]
     footprint = extent[:, 0] * extent[:, 1]
     share = footprint / max(float(footprint.max()), np.finfo(np.float64).tiny)
-    share *= min(1.0, MAX_RAYS / (RAYS * float(np.maximum(share.sum(), 1.0))))
+    # Walls behind each other: the area of the triangles seen along the rays over the footprint.
+    a, b = triangles[:, 1, :2] - triangles[:, 0, :2], triangles[:, 2, :2] - triangles[:, 0, :2]
+    seen = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+    walls = np.bincount(shell_of_face, seen, minlength=count)
+    walls = np.divide(walls, footprint, out=np.zeros(count), where=footprint > 0.0)
+    share *= min(
+        1.0,
+        MAX_RAYS / (RAYS * max(float(share.sum()), 1.0)),
+        MAX_HITS / (RAYS * max(float((share * walls).sum()), 1.0)),
+    )
     rays = np.maximum(np.ceil(RAYS * share), MIN_RAYS_PER_SHELL)
     # A shell without a footprint has no volume.
     distance = np.sqrt(np.where(footprint > 0.0, footprint, 1.0) / rays)
@@ -262,19 +289,27 @@ def _count_along(
     rows = np.where((footprint[shell_of_face] > 0.0) & (width[:, 0] > 0), width[:, 1], 0)
     orientation = np.array([1 if shell.volume_m3 > 0.0 else -1 for shell in structure.shells])
 
-    ray_parts: list[NDArray[np.int64]] = []
-    height_parts: list[NDArray[np.float64]] = []
-    change_parts: list[NDArray[np.int64]] = []
+    # The rays are taken in blocks of whole rows, numbered through all the shells.
     active = np.flatnonzero(rows)
-    cumulative = np.cumsum(rows[active])
-    begin = 0
-    while begin < len(active):
-        done = int(cumulative[begin - 1]) if begin else 0
-        end = max(int(np.searchsorted(cumulative, done + _ROW_CHUNK, side="right")), begin + 1)
-        faces = active[begin:end]
-        begin = end
-        face, local = _repeated(faces, rows[faces])
-        row = start[face, 1] + local
+    if not len(active):
+        return _Counted(np.zeros(count), np.zeros(count), np.zeros(count))
+    first_row = np.concatenate([[0], np.cumsum(dims[:, 1])])
+    top = first_row[shell_of_face[active]] + start[active, 1]
+    end = top + rows[active]
+    shell = shell_of_face[active]
+    hits = seen[active] / (step[shell, 0] * step[shell, 1]) / rows[active] + 1.0
+    total = int(first_row[-1])
+    load = np.bincount(top, hits, minlength=total + 1) - np.bincount(end, hits, total + 1)
+    block_of_row = (np.cumsum(np.cumsum(load[:total])) / _BLOCK_HITS).astype(np.int64)
+    cuts = np.flatnonzero(np.r_[True, block_of_row[1:] != block_of_row[:-1], True])
+    found = np.zeros((3, count))
+    for block_start, block_stop in itertools.pairwise(cuts.tolist()):
+        inside = (top < block_stop) & (end > block_start)
+        faces = active[inside]
+        lowest = np.maximum(top[inside], block_start)
+        times = np.minimum(end[inside], block_stop) - lowest
+        face, local = _repeated(faces, times)
+        row = np.repeat(lowest - first_row[shell_of_face[faces]], times) + local
         first_i, last_i = _span(across[face], row, start[face, 0], stop[face, 0])
         which, local = _repeated(np.arange(len(face)), np.maximum(last_i - first_i + 1, 0))
         i, j, face = first_i[which] + local, row[which], face[which]
@@ -285,22 +320,29 @@ def _count_along(
         wc = (x[:, 1] - x[:, 0]) * (j - y[:, 0]) - (y[:, 1] - y[:, 0]) * (i - x[:, 0])
         hit = ((wa > 0) & (wb > 0) & (wc > 0)) | ((wa < 0) & (wb < 0) & (wc < 0))
         face, i, j, wa, wb, wc = face[hit], i[hit], j[hit], wa[hit], wb[hit], wc[hit]
+        if not len(face):
+            continue
         shell = shell_of_face[face]
         z = heights[face]
-        ray_parts.append(first_ray[shell] + i * dims[shell, 1] + j)
-        height_parts.append((wa * z[:, 0] + wb * z[:, 1] + wc * z[:, 2]) / (wa + wb + wc))
+        ray = first_ray[shell] + j * dims[shell, 0] + i
+        height = (wa * z[:, 0] + wb * z[:, 1] + wc * z[:, 2]) / (wa + wb + wc)
         # Upwards, a ray leaves the shell through a triangle seen counterclockwise from above.
-        change_parts.append(np.where(wa > 0, -1, 1) * orientation[shell])
-    if not ray_parts:
-        return _Counted(np.zeros(count), np.zeros(count), np.zeros(count))
-    ray = np.concatenate(ray_parts)
-    height = np.concatenate(height_parts)
-    change = np.concatenate(change_parts)
-    if not len(ray):
-        return _Counted(np.zeros(count), np.zeros(count), np.zeros(count))
+        change = np.where(wa > 0, -1, 1) * orientation[shell]
+        found += _measure(ray, height, change, first_ray, noise_m, step[:, 0] * step[:, 1])
+    return _Counted(found[0], found[1], found[2])
+
+
+def _measure(
+    ray: NDArray[np.int64],
+    height: NDArray[np.float64],
+    change: NDArray[np.int64],
+    first_ray: NDArray[np.int64],
+    noise_m: NDArray[np.float64],
+    ray_area_m2: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """The three values of :class:`_Counted`, one column per shell, from all hits of some rays."""
     order = np.lexsort((height, ray))
     ray, height, change = ray[order], height[order], change[order]
-
     # The count above every crossing, and the length up to the next one on the same ray.
     running = np.cumsum(change)
     heads = np.flatnonzero(np.r_[True, ray[1:] != ray[:-1]])
@@ -316,12 +358,14 @@ def _count_along(
     length[~usable] = 0.0
     shell_of_ray = np.searchsorted(first_ray, ray[heads], side="right") - 1
     length[length <= np.repeat(noise_m[shell_of_ray], sizes)] = 0.0
-    area = (step[:, 0] * step[:, 1])[shell_of_ray]
+    area = ray_area_m2[shell_of_ray]
     repeated = np.add.reduceat(np.maximum(enclosed - 1, 0) * length, heads)
     inside_out = np.add.reduceat(np.maximum(-enclosed, 0) * length, heads)
     met = repeated + inside_out > 0.0
-    return _Counted(
-        np.bincount(shell_of_ray, repeated * area, minlength=count),
-        np.bincount(shell_of_ray, inside_out * area, minlength=count),
-        np.bincount(shell_of_ray, met * area, minlength=count),
+    count = len(noise_m)
+    return np.array(
+        [
+            np.bincount(shell_of_ray, value * area, minlength=count)
+            for value in (repeated, inside_out, met)
+        ]
     )

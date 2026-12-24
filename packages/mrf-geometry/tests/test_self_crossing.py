@@ -4,7 +4,10 @@ The overlaps are worked out by hand: arms of a bar with a square section that cr
 angle share a cube with the edge length of the section.
 """
 
+import itertools
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
 
 import numpy as np
 import pytest
@@ -21,6 +24,7 @@ from mrfoundry.geometry import (
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.self_crossing import SelfCrossing, find_self_crossings
 from mrfoundry.geometry.shells import find_shells
+from mrfoundry.project import ProvenanceStep
 
 BAR_M = 0.02
 CUBE_M3 = BAR_M**3
@@ -150,6 +154,7 @@ def test_an_end_that_is_turned_inside_out_is_reported() -> None:
     (warning,) = check_surface_mesh(mesh, source_unit="mm")
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert "subtracts about" in warning.message
+    assert "which the analysis leaves out" in warning.message
     assert "more than once" not in warning.message
 
 
@@ -206,9 +211,10 @@ def test_a_self_crossing_body_that_overlaps_another_gives_both_warnings() -> Non
 def test_the_result_does_not_depend_on_the_size_of_the_chunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    whole = _crossings(CROSSED)
-    monkeypatch.setattr(self_crossing, "_ROW_CHUNK", 500)
-    assert _crossings(CROSSED) == whole
+    (whole,) = _crossings(CROSSED)
+    monkeypatch.setattr(self_crossing, "_BLOCK_HITS", 500)
+    (blocks,) = _crossings(CROSSED)
+    assert blocks.repeated_volume_m3 == pytest.approx(whole.repeated_volume_m3, rel=1e-12)
 
 
 def _tube(outer_m: float, wall_m: float, sides: tuple[int, int]) -> SurfaceMesh:
@@ -257,6 +263,78 @@ def test_facets_that_barely_cut_through_a_thin_wall_give_no_warning() -> None:
     ]
     assert found[0].wrong[0] == 0.0
     assert 0.0 < found[1].wrong[0] < 1e-3 * cut.volume_m3
+
+
+def test_a_crossing_thinner_than_the_deflection_is_not_reported() -> None:
+    # Sunk into the first arm by 1 mm: a real crossing, or facets off by as much.
+    mesh = _bar(((0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (-0.1, 0.1), (-0.1, 0.019), (0.15, 0.019)))
+    structure = find_shells(mesh)
+    assert len(find_self_crossings(mesh, structure)) == 1
+    assert len(find_self_crossings(mesh, structure, deflection_m=0.0009)) == 1
+    assert find_self_crossings(mesh, structure, deflection_m=0.003) == ()
+    assert check_surface_mesh(mesh, source_unit="mm", deflection_m=0.003) == []
+
+
+def test_the_deflection_of_the_import_is_used_later() -> None:
+    mesh = _bar(((0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (-0.1, 0.1), (-0.1, 0.019), (0.15, 0.019)))
+    cases: list[tuple[dict[str, str | int | float | bool | None], list[ImportWarningCode]]] = [
+        ({"reader_linear_deflection_m": 0.003}, []),
+        ({}, [ImportWarningCode.SELF_CROSSING]),
+    ]
+    for parameters, codes in cases:
+        step = ProvenanceStep(
+            name="import", timestamp=datetime(2026, 1, 1, tzinfo=UTC), parameters=parameters
+        )
+        assert _codes(mesh.with_import("mm", step)) == codes
+
+
+def test_many_walls_behind_each_other_stay_within_the_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A comb of 200 plates: every ray goes through many of them.
+    teeth = [(0.0, -0.01), (0.3, -0.01), (0.3, 0.0)]
+    for k in range(199, -1, -1):
+        x = 0.0015 * k
+        teeth += [(x + 0.0007, 0.0), (x + 0.0007, 0.3), (x, 0.3), (x, 0.0)]
+    comb = trimesh.creation.extrude_triangulation(*_comb_section(np.array(teeth)), height=0.3)
+    mesh = SurfaceMesh.from_arrays(comb.vertices, comb.faces)
+    blocks: list[int] = []
+    real = self_crossing._measure
+
+    def counting(ray: NDArray[np.int64], *rest: Any) -> NDArray[np.float64]:
+        blocks.append(len(ray))
+        return real(ray, *rest)
+
+    monkeypatch.setattr(self_crossing, "_measure", counting)
+    monkeypatch.setattr(self_crossing, "MAX_HITS", 2**21)
+    assert _crossings(mesh) == ()
+    assert len(blocks) > 1
+    assert max(blocks) < 1.2 * self_crossing._BLOCK_HITS
+    assert 0.5 * 2**21 < sum(blocks) < 1.2 * 2**21
+
+
+def _comb_section(outline: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The corners and triangles of the section of a comb: its base, then the teeth."""
+    count = len(outline)
+    faces = []
+    base = [2]
+    for k in range(3, count, 4):
+        faces += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
+        base += [k, k + 3]
+    faces += [(1, p, q) for p, q in itertools.pairwise(base)]
+    # The last tooth ends in the corner above the first corner of the base.
+    faces.append((0, 1, base[-1]))
+    return outline, np.array(faces)
+
+
+def test_a_void_that_runs_through_itself_is_subtracted_twice() -> None:
+    block = trimesh.creation.box(bounds=[[-0.2, -0.3, -0.05], [0.4, 0.3, 0.05]])
+    void = SurfaceMesh.from_arrays(CROSSED.vertices_m, CROSSED.faces[:, ::-1])
+    mesh = _joined(SurfaceMesh.from_arrays(block.vertices, block.faces), void)
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert warning.code is ImportWarningCode.SELF_CROSSING
+    assert "of a void more than once" in warning.message
+    assert "counts about" not in warning.message
 
 
 @pytest.mark.parametrize("count", [2, 5])
