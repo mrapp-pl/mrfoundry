@@ -312,6 +312,8 @@ class Lexicon:
     """Words before the two ends of a range."""
     warning: str
     """Words that announce a warning."""
+    flaws: str
+    """Words for what is wrong. They are known only in a sentence that warns."""
     outside: str
     """Phrases that say that a value is outside a range or has no source. They warn as well."""
     inside: str

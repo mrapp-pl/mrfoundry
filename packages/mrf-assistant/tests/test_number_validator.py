@@ -811,6 +811,10 @@ def test_a_word_that_only_the_log_has_names_a_value(
         ("The tool warns that the margin is outside its range.", True),
         ("Warning: see [text A].", False),  # "see" is in no list
         ("Warning: [text A].", True),
+        ("Warning: the voxel grid is too coarse for the thinnest wall.", True),
+        ("Warning: the neck is thinner than the estimated wall.", True),
+        ("The voxel grid is too coarse.", False),  # says nothing of a warning
+        ("The warning is too old.", False),
         ("Any warnings? No.", False),
         ("Is the margin outside the range?", False),
         ("The warning is harmless.", False),
