@@ -34,15 +34,15 @@ The roles are casting, riser, gating, chill, sleeve and core. All metal is of th
 
 ### How the bodies meet
 
-- **Overlaps:** a cell that several bodies cover goes to the metal first (casting, riser, gating), then to a chill or a sleeve, then to a core, then to the filling sand. So a sleeve may be drawn as a full cylinder around its riser, but a core needs its hole in the casting. The run warns when a chill, a sleeve or a core loses more than 5 % of its cells to metal.
-- **Gaps:** a gap narrower than a voxel cannot be shown. The grid either closes it or puts a whole layer of mold into it, and for a chill the two results differ by a factor. The run warns in both cases (not for the gap beside a core, which is sand anyway) and names the two bodies, the gap and the contact area. A closed gap is reported from a tenth of a voxel, because two round bodies that touch have small slits between their facets.
-- **No contact:** the run warns when a chill or a sleeve touches no metal, or a riser or gating touches no other metal.
+- **Overlaps:** a cell that several bodies cover goes to the metal first (casting, riser, gating), then to a chill or a sleeve, then to a core, then to the filling sand. The run warns when a chill, a sleeve or a core loses more than 5 % of its cells to metal. For a sleeve drawn as a full cylinder around its riser that is right, and the warning can be ignored; a core needs its hole in the casting.
+- **Gaps:** a gap narrower than a voxel cannot be shown. The grid either closes it or puts a whole layer of mold into it, and for a chill the two results differ by a factor. The run warns in both cases (not for the gap beside a core, which is sand anyway) and names the two bodies, the gap and its area. It does not report a gap on less than a quarter of the contact, or a closed one narrower than a tenth of a voxel: two round bodies that touch have such slits between their facets.
+- **No contact:** the run warns when a chill or a sleeve touches no metal, or when a riser or gating is not connected to the casting.
 
 ## Open tops
 
 The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
 
-One body has one open level, that of its highest top. A lower top of the same body stays under mold, and the run warns about it; give two risers as two bodies. A shoulder beside a neck stays under mold without a warning. The run also warns when metal that is connected to an open top stands above its level, because the liquid would run out there.
+One body has one open level, that of its highest top. A lower top of the same body stays under mold, and the run warns about it; if the tops belong to two risers, give each as a body of its own. A shoulder beside a neck stays under mold without a warning. The run also warns when metal that is connected to an open top stands above its level, because the liquid would run out there.
 
 The mold always stands above an open top, by the sand thickness on that side and at least by one cell. This has two effects:
 
@@ -106,7 +106,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | A chill, a sleeve or a core loses cells to metal | `mrfoundry.mesh.material_domain` | `domain_body_lost_cells_share` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
 | The grid has mold between bodies that touch or almost touch | `mrfoundry.mesh.material_domain` | `domain_body_gap_opened` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
 | The grid closes a narrow gap between two bodies | `mrfoundry.mesh.material_domain` | `domain_body_gap_closed` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
-| A body touches no other metal | `mrfoundry.mesh.material_domain` | `domain_body_without_metal_contact` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
+| A body has no contact with the casting | `mrfoundry.mesh.material_domain` | `domain_body_without_metal_contact` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
 | A body with an open top has a second, lower top | `mrfoundry.mesh.material_domain` | `domain_second_top_cells` | `test_a_second_top_and_metal_above_an_open_top_give_warnings` |
 | Metal above the level of an open top it is connected to | `mrfoundry.mesh.material_domain` | `domain_metal_layers_above_open_top` | `test_a_second_top_and_metal_above_an_open_top_give_warnings` |
 

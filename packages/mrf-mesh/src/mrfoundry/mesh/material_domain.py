@@ -145,8 +145,8 @@ Warnings (rule 11)
 * A mold body loses more than :data:`MAX_LOST_CELLS_SHARE` of its cells to metal. Bodies that only
   touch lose some, where their facets differ. In 1109 random pairs of a round riser and its sleeve,
   99 % of those with facets less than 0.1 voxels deep lost at most 5 %.
-* The grid opened or closed a narrow gap between two bodies, or a body touches no metal
-  (:mod:`mrfoundry.mesh.body_contacts`).
+* The grid opened or closed a narrow gap between two bodies, or a body has no contact with the
+  casting (:mod:`mrfoundry.mesh.body_contacts`).
 * A body with an open top has a second, lower top, or metal that is connected to it stands above its
   level (:mod:`mrfoundry.mesh.body_contacts`).
 * The triangles of a body are not consistently oriented, so the parity rule fills it. For a
@@ -1430,7 +1430,7 @@ def generate_material_domain(
             parts[index] = BodyPart(
                 name=body.name,
                 is_metal=body.category.is_metal,
-                needs_metal=body.category is not MaterialCategory.CASTING,
+                is_casting=body.category is MaterialCategory.CASTING,
                 triangles_m=(body.surface_mesh.vertices_m[fill.faces] if fill.oriented else None),
                 low=first_cell,
                 cells=free,
@@ -1458,7 +1458,7 @@ def generate_material_domain(
         top.check_uncovered(ids, corner)
     together = _lost_cells_warnings({given[i].name: (n, cells[i]) for i, n in lost.items()})
     together += _contact_warnings(
-        *check_contacts([parts[index] for index in sorted(parts)], grid.spacing_m)
+        *check_contacts([parts[index] for index in sorted(parts)], grid.origin_m, grid.spacing_m)
     )
     together += _level_warnings(
         [(top, parts[index]) for index, top in sorted(tops.items())],
@@ -1584,8 +1584,8 @@ def _lost_cells_warnings(lost: Mapping[str, tuple[int, BodyCells]]) -> list[Rule
             value=max(share for _, share in shares.values()),
             valid_range=_numbers(0.0, MAX_LOST_CELLS_SHARE),
             message=f"metal keeps the cells where these mold bodies overlap it: {found}. This is "
-            "right for a sleeve drawn as a full cylinder around its riser. A core needs its hole "
-            "in the casting, and a chill must not reach into the metal",
+            "right for a body drawn around the metal, such as a sleeve given as a full cylinder. "
+            "But a core needs its hole in the casting, and a chill must not reach into the metal",
         )
     ]
 
@@ -1596,8 +1596,8 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
     def listed(opened: bool) -> tuple[int, str]:
         pairs = [gap for gap in gaps if gap.opened == opened]
         return len(pairs), ", ".join(
-            f"{gap.names[0]!r} and {gap.names[1]!r} (gap {1000.0 * gap.gap_m:.3g} mm, contact "
-            f"{1e4 * gap.shared_area_m2:.3g} of {1e4 * gap.area_m2:.3g} cm2)"
+            f"{gap.names[0]!r} and {gap.names[1]!r} (gap {1000.0 * gap.gap_m:.3g} mm on "
+            f"{1e4 * gap.area_m2:.3g} of {1e4 * gap.facing_area_m2:.3g} cm2)"
             for gap in pairs
         )
 
@@ -1635,7 +1635,7 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
                 quantity=BODY_WITHOUT_METAL_QUANTITY,
                 value=float(len(alone)),
                 valid_range=_numbers(0.0, 0.0),
-                message="on the grid these bodies touch no other metal: "
+                message="on the grid these bodies have no contact with the casting: "
                 f"{', '.join(repr(name) for name in alone)}. Check their position and the length "
                 "unit",
             )
@@ -1700,7 +1700,8 @@ def _level_warnings(
                 value=float(lower_cells),
                 valid_range=_numbers(0.0, 0.0),
                 message="only the highest top of a body is open; these bodies have lower ones with "
-                f"mold above them: {', '.join(lower)}. Give two risers as two bodies",
+                f"mold above them: {', '.join(lower)}. If they belong to two "
+                "risers, give each as a body of its own",
             )
         )
     if higher:

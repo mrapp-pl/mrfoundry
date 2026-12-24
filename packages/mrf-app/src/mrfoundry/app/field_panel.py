@@ -848,20 +848,20 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == BODY_WITHOUT_METAL_QUANTITY:
             return self.tr(
-                "A chill, a sleeve, a riser or gating touches no other metal on the grid. "
-                "Check its position and the length unit."
+                "On the grid a chill, a sleeve, a riser or gating has no contact with the "
+                "casting. Check its position and the length unit."
             )
         if warning.quantity == LOST_CELLS_QUANTITY:
             return self.tr(
                 "A chill, a sleeve or a core overlaps metal, and the metal keeps the shared "
-                "voxels. This is right for a sleeve drawn as a full cylinder around its "
-                "riser. A core needs its hole in the casting, and a chill must not reach into"
-                " the metal."
+                "voxels. This is right for a body drawn around the metal, such as a sleeve "
+                "given as a full cylinder. But a core needs its hole in the casting, and a "
+                "chill must not reach into the metal."
             )
         if warning.quantity == SECOND_TOP_QUANTITY:
             return self.tr(
                 "Only the highest top of a body is open. This body has a lower one with mold "
-                "above it. Give two risers as two bodies."
+                "above it. If they belong to two risers, give each as a body of its own."
             )
         if warning.quantity == METAL_ABOVE_TOP_QUANTITY:
             return self.tr(

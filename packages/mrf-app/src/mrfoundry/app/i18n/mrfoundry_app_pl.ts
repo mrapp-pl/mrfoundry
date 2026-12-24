@@ -831,16 +831,16 @@
         <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki.</translation>
     </message>
     <message>
-        <source>A chill, a sleeve, a riser or gating touches no other metal on the grid. Check its position and the length unit.</source>
-        <translation>Ochładzalnik, otulina, nadlew albo układ wlewowy nie styka się na siatce z innym metalem. Sprawdź jego położenie i jednostkę długości.</translation>
+        <source>On the grid a chill, a sleeve, a riser or gating has no contact with the casting. Check its position and the length unit.</source>
+        <translation>Ochładzalnik, otulina, nadlew albo układ wlewowy nie ma na siatce styku z odlewem. Sprawdź jego położenie i jednostkę długości.</translation>
     </message>
     <message>
-        <source>A chill, a sleeve or a core overlaps metal, and the metal keeps the shared voxels. This is right for a sleeve drawn as a full cylinder around its riser. A core needs its hole in the casting, and a chill must not reach into the metal.</source>
-        <translation>Ochładzalnik, otulina albo rdzeń nachodzi na metal, a wspólne woksele zostają przy metalu. To poprawne dla otuliny narysowanej jako pełny walec wokół nadlewu. Rdzeń wymaga otworu w odlewie, a ochładzalnik nie może wchodzić w metal.</translation>
+        <source>A chill, a sleeve or a core overlaps metal, and the metal keeps the shared voxels. This is right for a body drawn around the metal, such as a sleeve given as a full cylinder. But a core needs its hole in the casting, and a chill must not reach into the metal.</source>
+        <translation>Ochładzalnik, otulina albo rdzeń nachodzi na metal, a wspólne woksele zostają przy metalu. To poprawne dla bryły narysowanej wokół metalu, na przykład otuliny podanej jako pełny walec. Rdzeń wymaga jednak otworu w odlewie, a ochładzalnik nie może wchodzić w metal.</translation>
     </message>
     <message>
-        <source>Only the highest top of a body is open. This body has a lower one with mold above it. Give two risers as two bodies.</source>
-        <translation>Otwarta jest tylko najwyższa górna powierzchnia bryły. Ta bryła ma też niższą, nad którą jest masa formierska. Podaj dwa nadlewy jako dwie bryły.</translation>
+        <source>Only the highest top of a body is open. This body has a lower one with mold above it. If they belong to two risers, give each as a body of its own.</source>
+        <translation>Otwarta jest tylko najwyższa górna powierzchnia bryły. Ta bryła ma też niższą, nad którą jest masa formierska. Jeśli należą do dwóch nadlewów, podaj każdy jako osobną bryłę.</translation>
     </message>
     <message>
         <source>Metal that is connected to an open top stands above its level, where the liquid would run out. Check the model and the direction up.</source>
