@@ -70,6 +70,11 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | enthalpy plateau | `plateau_temperature_k` | Part of the enthalpy curve of an alloy that freezes at one temperature: the enthalpy changes and the temperature does not. |
 | TODO(term) | contact resistance | `contact_resistance_m2_k_per_w` | One over the heat transfer coefficient between metal and mold. |
 | bilans cieplny | heat balance | `stored_heat_change_j`, `outer_heat_j` | Change of the heat stored in the domain against the heat through its outer faces; equal up to rounding. |
+| TODO(term) | liquid region | `LiquidRegion` | Connected metal cells that are not fully solid at one time of a solidification run (`mrfoundry.solid.liquid_regions`). |
+| TODO(term) | split (of a liquid region) | `RegionSplit` | A liquid region falls apart into two or more parts while it freezes. |
+| TODO(term) | isolated liquid region | `Isolation`, `isolated_regions` | A liquid region without a riser cell that is not fully solid: a split cut it off, its riser froze first, it never had one, its metal melted again, or it came from an isolated region (`IsolationCause`). A thermal result, not a verdict on porosity. Not the isolated hot spot below, which comes from the geometry alone. |
+| TODO(term) | last-to-freeze region | `LastToFreeze` | The cells of a liquid region that were not fully solid the last time the region was seen. |
+| TODO(term) | connectivity | `connectivity` | Which neighbors count as connected: 6 (shared face) or 26 (shared edge or corner as well). |
 | gradient temperatury | thermal gradient | `gradient_k_per_m` | In the metal, when a cell passes the evaluation point of the Niyama value. |
 | TODO(term) | cooling rate | `cooling_rate_k_per_s` | How fast a cell cools at that moment, above zero. |
 | kryterium Niyamy | Niyama value (criterion) | `niyama_sqrt_k_sqrt_s_per_m` | Thermal gradient over the square root of the cooling rate, in K^0.5*s^0.5/m. The literature uses (degC*s)^0.5/mm, which is 1000 times larger as a unit. A value, not a porosity verdict (`mrfoundry.solid.niyama`). |
