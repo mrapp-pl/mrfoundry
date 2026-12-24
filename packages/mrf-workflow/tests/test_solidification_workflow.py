@@ -88,6 +88,7 @@ from mrfoundry.workflow.solidification import (
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
+    UNCUT_CASTING_QUANTITY,
     _step_count,
 )
 
@@ -1154,6 +1155,11 @@ def test_a_coarse_grid_reaches_the_result() -> None:
     assert "voxels_across_thinnest_wall" in _warned(PLATE.mesh)
 
 
+def test_a_thin_heated_layer_reaches_the_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    assert "heated_mold_layer_voxels" in _warned(settings=settings, spacing_m=0.01)
+
+
 def test_a_small_mold_box_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=60.0, stop_when_solid=True)
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
@@ -1471,7 +1477,7 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert set(run.source_keys) == {"FakePour2000", "FakeMold2000", "Fixture2000"}
 
 
-def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
+def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MAX: Adiabatic()})
     both = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: SymmetryPlane()})
@@ -1490,7 +1496,7 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     [warning] = [w for w in half.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
     assert "x_min" in warning.message
     assert "y_max" not in warning.message
-    assert "model the whole casting" in warning.message
+    assert "sand thickness of 0" in warning.message
     recorded = [w["quantity"] for w in half.provenance["warnings"]]
     assert recorded.count(SYMMETRY_PLANE_QUANTITY) == 1
     run = run_solidification(CUBE.mesh, inputs(outer=both))
@@ -1501,3 +1507,137 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
     run = run_solidification(CUBE.mesh, inputs(outer=adiabatic))
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+
+
+def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
+    """Inputs for a casting that is cut on these sides."""
+    order = [Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX]
+    thickness = [0.0 if side in sides else sand_m for side in order]
+    return {
+        "sand_thickness_m": np.reshape(thickness, (3, 2)).tolist(),
+        "outer": OuterConditions({side: SymmetryPlane() for side in sides}),
+    }
+
+
+@pytest.mark.parametrize(
+    ("low", "sides"),
+    [
+        ((0.0, -0.03, -0.02), [Side.X_MIN]),
+        ((0.0, 0.0, -0.02), [Side.X_MIN, Side.Y_MIN]),
+        ((0.0, 0.0, 0.0), [Side.X_MIN, Side.Y_MIN, Side.Z_MIN]),
+    ],
+    ids=["half", "quarter", "eighth"],
+)
+def test_a_cut_casting_freezes_like_the_whole(
+    low: tuple[float, float, float], sides: list[Side]
+) -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    high = (0.04, 0.03, 0.02)
+    whole = run_solidification(box((-0.04, -0.03, -0.02), high), inputs(settings=settings))
+    part = run_solidification(box(low, high), inputs(settings=settings, **_cut(*sides)))
+    [whole_s] = [region.last_solidification_time_s for region in whole.regions]
+    [part_s] = [region.last_solidification_time_s for region in part.regions]
+    assert whole_s is not None
+    assert part_s == pytest.approx(whole_s, rel=1e-9)
+    # Every cell of the part has the time of the same cell of the whole.
+    shapes = zip(whole.domain.domain.shape, part.domain.domain.shape, strict=True)
+    corner = tuple(slice(n - m, None) for n, m in shapes)
+    np.testing.assert_allclose(
+        part.result.solidification_time_s,
+        whole.result.solidification_time_s[corner],
+        rtol=1e-9,
+    )
+    # The checks of the grid see only half of a wall that is cut along its middle.
+    extra = {
+        "thin_section_fraction",
+        "voxels_across_smallest_extent",
+        "voxels_across_thinnest_wall",
+    }
+    assert quantities(part) - extra == quantities(whole) - extra
+    assert [face.name for face in part.domain.cut_faces] == ["casting"] * len(sides)
+
+
+def test_a_cut_side_must_be_a_plane_of_symmetry() -> None:
+    given = _cut(Side.X_MIN, Side.Z_MAX)
+    for outer in (None, OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: Adiabatic()})):
+        with pytest.raises(ValueError, match=r"(z_max|x_min) is 0") as error:
+            run_solidification(CUBE.mesh, inputs(**{**given, "outer": outer}))
+        assert "SymmetryPlane" in str(error.value)
+    # A plane on another side still lies in the mold.
+    outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MIN: SymmetryPlane()})
+    run = run_solidification(CUBE.mesh, inputs(**{**_cut(Side.X_MIN), "outer": outer}))
+    [warning] = [w for w in run.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
+    assert "y_min" in warning.message
+    assert "x_min" not in warning.message
+
+
+def test_an_uncut_runner_through_the_plane_gives_a_warning() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+
+    def run_with(low_x_m: float) -> tuple[float, SolidificationRun]:
+        runner = box((low_x_m, -0.01, 0.02), (0.1, 0.01, 0.04))
+        run = run_solidification(
+            half,
+            inputs(
+                settings=settings,
+                bodies=(MoldAssemblyBody("runner", BodyRole.GATING, runner),),
+                **_cut(Side.X_MIN),
+            ),
+        )
+        [time_s] = [
+            region.last_solidification_time_s
+            for region in run.regions
+            if region.category is MaterialCategory.CASTING
+        ]
+        assert time_s is not None
+        return time_s, run
+
+    cut_s, cut = run_with(0.0)
+    uncut_s, uncut = run_with(-0.1)
+    assert uncut_s < 0.9 * cut_s
+    assert UNCUT_CASTING_QUANTITY not in quantities(cut)
+    [warning] = [w for w in uncut.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert "x_min: runner" in warning.message
+
+
+@pytest.mark.parametrize("zero", [0, 0.0, -0.0, np.int64(0), np.float32(0.0)])
+def test_any_number_zero_cuts_the_casting(zero: float) -> None:
+    given = _cut(Side.X_MIN)
+    given["sand_thickness_m"][0][0] = zero
+    run = run_solidification(CUBE.mesh, inputs(**given))
+    assert [face.name for face in run.domain.cut_faces] == ["casting"]
+    assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+    with pytest.raises(ValueError, match="x_min is 0"):
+        run_solidification(CUBE.mesh, inputs(**{**given, "outer": None}))
+
+
+def test_the_warning_names_the_uncut_side_and_the_body_there() -> None:
+    # A quarter: the riser crosses the plane at y = 0.02 only, the runner is cut at x = 0.02.
+    quarter = box((-0.02, -0.02, -0.02), (0.02, 0.02, 0.02))
+    riser = MoldAssemblyBody("tall", BodyRole.RISER, box((-0.02, 0.0, 0.02), (0.0, 0.04, 0.04)))
+    runner = MoldAssemblyBody("bar", BodyRole.GATING, box((0.0, -0.02, 0.02), (0.02, -0.01, 0.03)))
+    run = run_solidification(
+        quarter, inputs(bodies=(riser, runner), **_cut(Side.X_MAX, Side.Y_MAX))
+    )
+    [warning] = [w for w in run.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert "(y_max: tall)" in warning.message
+
+
+def test_a_riser_that_just_misses_the_plane_gives_a_warning() -> None:
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.006, -0.02, 0.02), (0.04, 0.02, 0.06)))
+    run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert [face.name for face in run.domain.cut_faces] == ["casting"]
+    assert "cut_face_gap" in quantities(run)
+    assert UNCUT_CASTING_QUANTITY not in quantities(run)
+
+
+def test_a_whole_casting_beside_a_cut_riser_gives_a_warning() -> None:
+    whole = box((-0.04, -0.02, -0.02), (0.04, 0.02, 0.02))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, -0.02, 0.02), (0.02, 0.02, 0.06)))
+    run = run_solidification(whole, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert "whole_body_at_cut_side" in quantities(run)
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert "whole_body_at_cut_side" not in quantities(run)

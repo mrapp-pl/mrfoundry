@@ -29,6 +29,7 @@ from mrfoundry.mesh.generate import (
     locate_grid_quality,
 )
 from mrfoundry.mesh.material_domain import (
+    CutFace,
     DomainBody,
     GeneratedMaterialDomain,
     MaterialCategory,
@@ -46,6 +47,12 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall,
 )
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_surface
+from mrfoundry.mesh.volume_attribution import (
+    VolumeAttribution,
+    VolumeFallback,
+    VolumeMethod,
+    attribute_volume,
+)
 from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fractions
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
@@ -64,6 +71,7 @@ __all__ = [
     "Alignment",
     "CellLimitError",
     "CutCellFractions",
+    "CutFace",
     "DomainBody",
     "EstimatePass",
     "FaceDirection",
@@ -81,10 +89,14 @@ __all__ = [
     "PlanePlacement",
     "ReferencePlane",
     "SurfaceAttribution",
+    "VolumeAttribution",
+    "VolumeFallback",
+    "VolumeMethod",
     "VoxelBoundarySurface",
     "VoxelGrid",
     "WallEstimate",
     "attribute_surface",
+    "attribute_volume",
     "checked_total_volume_m3",
     "cut_cell_fractions",
     "estimate_thinnest_wall",
