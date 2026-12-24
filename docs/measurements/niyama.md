@@ -124,8 +124,9 @@ What follows from it:
   another kind.
 - **Alloys that release much of their heat within a few kelvin** are worse than these tables show. The tool has them
   with a cold face only, where every cell gets a warning. In a slab in sand, against a separate one-dimensional solver
-  on a finer grid, single cells without a warning were up to about 50 % off, in both directions. That check is not
-  part of the tool, its reference is itself uncertain by up to about 35 %, and it was made with a look back of 0.3.
+  on a finer grid, single cells below the four surface layers and without a warning were up to about 60 % too low and up
+  to about 45 % too high. They belong to points a few kelvin above, or some 10 K below, the steep part of the curve.
+  That check is not part of the tool, and its reference is itself uncertain by up to about 35 % in some cells.
 - **The width must come from the steepest part of the curve.** With the whole freezing range instead, alloys that
   release 40 to 50 % of the latent heat in 2 K were up to about 280 % too high without a warning.
 - **At a corner of the curve** the cooling rate mixes two parts of the curve and the value scatters from cell to cell,

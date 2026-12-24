@@ -78,9 +78,9 @@ method, not of the data.
   much of its heat in a small part of its range, such as a eutectic remainder. The measured
   errors were -24 to +19 % up to a ratio of 1, in cells without a mixed cooling rate and below
   the outermost layer; with much superheat and a straight line they were -7 to +14 %. For alloys
-  that release much of their heat within a few kelvin a check in a sand mold found up to about
-  50 % either way in single cells without a warning. The errors reached +125 % up to a ratio of 4
-  and about +380 % beyond 10. Cells above
+  that release much of their heat within a few kelvin a check in a sand mold found single cells
+  without a warning up to about 60 % too low and 45 % too high. The errors reached +125 % up to a
+  ratio of 4 and about +380 % beyond 10. Cells above
   :data:`MAX_CELL_STEP_OVER_FREEZING_WIDTH` are marked in :attr:`NiyamaResult.unusable`, and the
   run warns. They keep their value, because the error grows evenly with the ratio and has no
   second limit from which on it would be of another kind.
@@ -564,8 +564,9 @@ class Niyama:
                     "the temperature differs from cell to cell by up to "
                     f"{float(np.max(ratio[unusable])):.3g} times the freezing width of {alloy.id} "
                     f"({width_k:.4g} K), and the grid resolves the freezing zone only up to "
-                    f"{MAX_CELL_STEP_OVER_FREEZING_WIDTH:g} times. Measured errors: up to 25 % at "
-                    "1 times, 125 % at 4, 200 % at 10 and 380 % at 40. Use smaller cells"
+                    f"{MAX_CELL_STEP_OVER_FREEZING_WIDTH:g} times. Measured errors: about 25 % at "
+                    "1 times for smooth curves, 125 % at 4, 200 % at 10 and 380 % at 40. Use "
+                    "smaller cells"
                 )
             else:
                 text += (
