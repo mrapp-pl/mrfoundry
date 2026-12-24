@@ -100,8 +100,8 @@ later one, when the cell begins to give off latent heat.
 
 An inner cell begins only when a neighbor is solid. Its local freezing time is therefore a matter of
 the grid and tends to zero on finer grids; it is not the time that a thermocouple there stays at
-the melting temperature. An alloy with a freezing range of 0.003 K or less has the same jump, and
-the share does not apply to it."""
+the melting temperature. An alloy with a freezing range of a few thousandths of a kelvin or less can
+have the same jump, and the share does not apply to it."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
