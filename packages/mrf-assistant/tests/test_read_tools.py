@@ -159,7 +159,7 @@ def test_warnings_of_every_step_reach_the_record(warned: ToolContext, name: str)
     calculated = [logged_warning(warning) for warning in _expected(warned).warnings]
     assert imported
     assert calculated
-    assert list(record.warnings) == [logged_warning(own), *imported, *calculated]
+    assert list(record.warnings) == [*imported, *calculated, logged_warning(own)]
 
 
 def test_zone_names_its_warnings(warned: ToolContext) -> None:
@@ -347,7 +347,7 @@ def test_modulus_and_hot_spots(dumbbell: ToolContext) -> None:
     for shown, zone in zip(data["hot_spots"], expected.zones, strict=True):
         assert {key: getattr(zone, key) for key in shown} == shown
     assert record.warnings == _warnings(
-        analysis.warnings, dumbbell.imported.warnings, expected.warnings
+        dumbbell.imported.warnings, expected.warnings, analysis.warnings
     )
 
 
@@ -415,21 +415,19 @@ def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None
     assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
 
 
-def test_changed_modulus_has_a_warning(dumbbell: ToolContext) -> None:
-    project = dumbbell.loaded.project
-    modulus = project.analyses[-1].modulus
-    assert modulus is not None
-    changed = project.analyses[-1].model_copy(
-        update={"modulus": modulus.model_copy(update={"modulus_m": 0.042})}
-    )
-    loaded = dataclasses.replace(
-        dumbbell.loaded, project=project.model_copy(update={"analyses": [changed]})
-    )
-    codes = [
-        {warning.code for warning in _run(context, "modulus_and_hot_spots").warnings}
-        for context in (dumbbell, dataclasses.replace(dumbbell, loaded=loaded))
-    ]
-    assert [INCONSISTENT_MODULUS_CODE in found for found in codes] == [False, True]
+@pytest.mark.parametrize(
+    ("factor", "has_warning"), [(1.0, False), (1.0 + 2.0**-52, False), (1.01, True), (3.0, True)]
+)
+def test_changed_modulus_has_a_warning(
+    dumbbell: ToolContext, factor: float, has_warning: bool
+) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    assert analysis.modulus is not None
+    assert analysis.modulus.modulus_m is not None
+    modulus = analysis.modulus.model_copy(update={"modulus_m": analysis.modulus.modulus_m * factor})
+    context = _with_analyses(dumbbell, analysis.model_copy(update={"modulus": modulus}))
+    codes = {warning.code for warning in _run(context, "modulus_and_hot_spots").warnings}
+    assert (INCONSISTENT_MODULUS_CODE in codes) is has_warning
     assert INCONSISTENT_MODULUS_CODE in PROGRAM_WARNING_CODES
 
 

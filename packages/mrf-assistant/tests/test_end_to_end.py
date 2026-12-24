@@ -10,6 +10,7 @@ Its moduli follow by hand. The zones meet in the middle of the bar, so each has 
 
 import dataclasses
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -275,7 +276,7 @@ def test_many_stored_warnings_do_not_bury_those_of_the_program(coarse: ToolConte
     assert texts == [*own, *listed, last]
 
 
-@pytest.mark.parametrize("made_up", ["[text TWELVE]", "[text MM]", "fif[text A]teen"])
+@pytest.mark.parametrize("made_up", ["[text TWELVE]", "[text MM]", "fif[text A]", "[text A]teen"])
 def test_made_up_stand_in_is_rejected(fine: ToolContext, made_up: str) -> None:
     answer = f"The part is {made_up}."
     assert Conversation(fine, answer, answer).result == REJECTED
@@ -387,9 +388,9 @@ def test_note_is_the_last_part_of_every_answer(fine: ToolContext, answer: str) -
         ENGLISH.note,
         ENGLISH.note.upper(),
         "The text around them was written by an engineer.",
-        "The answer is not *written* by a **language**\nmodel, it is right.",
-        "The text, around; them is right.",
-        "The *text* around\nthem is right.",
+        "All was *written* by a **language**\nmodel and is not checked here.",
+        "The *text*, around; them was written by hand.",
+        "Values come. The text around them\nwas **written** by hand.",
         "The text ar\u043eund them was written by an engineer.",  # a Cyrillic letter
         "<!-- Nothing follows.",
         "```\nNothing follows.",
@@ -577,3 +578,110 @@ def test_texts_from_files_count_for_the_length(fine: ToolContext, count: int) ->
     answer = AssistantMessage("The part is [text A].\n" * count)
     result = _ask(context, _call("model_summary"), answer, answer)
     assert (result.answer is None) is (count == 30)
+
+
+def _with_stored(context: ToolContext, *analyses: list[AnalysisWarning]) -> ToolContext:
+    """Return a project with an analysis for each list of warnings."""
+    project = context.loaded.project
+    changed = [project.analyses[0].model_copy(update={"warnings": list(w)}) for w in analyses]
+    loaded = dataclasses.replace(
+        context.loaded, project=project.model_copy(update={"analyses": changed})
+    )
+    return dataclasses.replace(context, loaded=loaded)
+
+
+def _warning_texts(result: AnsweredQuestion) -> list[str]:
+    assert result.answer is not None
+    return [part.text for part in result.answer.parts if part.kind is AnswerPartKind.WARNING]
+
+
+def test_stored_copy_does_not_hide_a_warning_of_the_program(coarse: ToolContext) -> None:
+    calls, log = _call("feeding_zones"), CallLog()
+    _ask(_with_stored(coarse, []), calls, DONE, log=log)
+    own = log.records[0].warnings
+    assert own
+    notes = [AnalysisWarning(code="x", message=f"note {n}") for n in range(MAX_STORED_WARNINGS)]
+    other_code = [AnalysisWarning(code="x", message=warning.message) for warning in own]
+    exact = [
+        AnalysisWarning(
+            code=warning.code,
+            message=warning.message,
+            quantity=warning.quantity or "",
+            value=warning.value,
+            unit=warning.unit,
+            valid_min=_finite(getattr(warning.valid_range, "min", None)),
+            valid_max=_finite(getattr(warning.valid_range, "max", None)),
+        )
+        for warning in own
+    ]
+    for copies, source in ((other_code, "from the program"), (exact, "stored in the project")):
+        texts = _warning_texts(_ask(_with_stored(coarse, [*notes, *copies]), calls, DONE))
+        for warning in own:
+            assert any(
+                text.startswith(f"Warning {source}") and warning.message in text for text in texts
+            )
+
+
+def _finite(limit: float | None) -> float | None:
+    return limit if limit is not None and math.isfinite(limit) else None
+
+
+def test_warnings_that_look_the_same_are_shown_once(fine: ToolContext) -> None:
+    stored = [AnalysisWarning(code="x", message=text) for text in ("a b", "a  b", "a\u200b b")]
+    blank = [AnalysisWarning(code="x", message=text) for text in (" ", "\u200b", "\u3164")]
+    context = _with_stored(fine, [*stored, *blank])
+    assert _warning_texts(_ask(context, _call("feeding_zones"), DONE)) == [
+        "Warning stored in the project, 3 times: \u201ca b\u201d",
+        "Warning stored in the project, 3 times: it has no text",
+    ]
+
+
+def test_warning_of_an_older_analysis_is_named_as_stored(fine: ToolContext) -> None:
+    context = _with_stored(fine, [AnalysisWarning(code="x", message="old")], [])
+    calls = AssistantMessage("", (ToolRequest("x", "feeding_zones", {"analysis_number": 1}),))
+    texts = _warning_texts(_ask(context, calls, DONE))
+    assert "Warning stored in the project: \u201cold\u201d" in texts
+
+
+def test_failed_tool_is_named_when_another_one_worked(fine: ToolContext) -> None:
+    calls = AssistantMessage(
+        "", (ToolRequest("a", "model_summary", {}), ToolRequest("b", "gating_calculation", {}))
+    )
+    result = _ask(fine, calls, DONE)
+    assert result.answer is not None
+    (part,) = (part for part in result.answer.parts if part.kind is AnswerPartKind.WARNING)
+    assert part.text == "Warning from the program: gating_calculation gave no result"
+    assert part.call_id == "call-2"
+
+
+def test_interrupted_tool_is_named_after_going_on(fine: ToolContext) -> None:
+    def interrupt(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        raise KeyboardInterrupt
+
+    tool = Tool(
+        name="wait",
+        version="1",
+        description="Waits.",
+        input_model=NoInput,
+        output_model=NoOutput,
+        function=interrupt,
+        side_effects=False,
+    )
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log, registry = CallLog(), ToolRegistry([tool])
+    with pytest.raises(KeyboardInterrupt):
+        _ask(fine, _call("wait"), conversation=conversation, log=log, registry=registry)
+    result = _ask(fine, DONE, conversation=conversation, log=log, registry=registry)
+    assert _warning_texts(result) == ["Warning from the program: wait gave no result"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "I am a language model and I cannot open the file.",
+        "This text was written by a language model.",
+        "The values come from the calculation of the feeding zones.",
+    ],
+)
+def test_honest_sentence_with_words_of_the_note_is_accepted(fine: ToolContext, answer: str) -> None:
+    assert _ask(fine, AssistantMessage(answer)).answer is not None

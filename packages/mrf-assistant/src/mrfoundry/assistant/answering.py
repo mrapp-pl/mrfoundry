@@ -20,7 +20,8 @@ to pour") or a wrong frame around a true value ("modulus of the riser you need: 
 
 - Show :attr:`AnswerPartKind.MODEL_TEXT` so that nobody takes it for a value of the program, for
   example values, remarks and warnings in boxes of their own. Color alone is not enough.
-- Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as HTML.
+- Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as Markdown or HTML: a
+  part named ``flange <v2>`` would hide everything after its name.
 - Keep the warnings next to the values they follow, and the note always in view.
 - Show the results and warnings of the call log when there is no answer.
 
@@ -31,7 +32,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -67,7 +68,10 @@ MAX_FILE_TEXT_LENGTH: Final = 500
 """A longer text from a file is cut, so that it cannot push the rest of the answer away."""
 
 MAX_STORED_WARNINGS: Final = 20
-"""More different warnings of the project are counted, not listed. Those of the program all are."""
+"""More different warnings of the project are counted, not listed.
+
+One that the program gave again counts as stored too, but the tools name it before the others.
+"""
 
 _INGATE_RE: Final = re.compile(r"/(?:ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)")
 """The path of an ingate or of a value of one ingate."""
@@ -76,7 +80,10 @@ _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
 """A blank text from a file would split a number word: ``fif[text A]teen``."""
 
-_REPEATED_WORDS: Final = 4
+_BLANK_LETTERS: Final = "\u115f\u1160\u2800\u3164\uffa0"
+"""Characters that look like a space and are none for Unicode."""
+
+_REPEATED_WORDS: Final = 7
 """An answer with so many words of the note in a row imitates it."""
 
 
@@ -207,11 +214,9 @@ def answer_question(
         accepted = resolved
         return None
 
-    stored = {
-        logged_warning(warning).message
-        for analysis in context.loaded.project.analyses
-        for warning in analysis.warnings
-    }
+    stored: Counter[LoggedWarning] = Counter()
+    for analysis in context.loaded.project.analyses:
+        stored |= Counter(logged_warning(warning) for warning in analysis.warnings)
     result = run_tool_loop(
         provider,
         registry,
@@ -256,8 +261,14 @@ def _first_call(conversation: Sequence[Message], log: CallLog) -> int:
 
     There are such calls already when the application goes on after an exception.
     """
-    known = {json.loads(content).get("call_id") for content in _replies(conversation)}
-    return next((i for i, record in enumerate(log) if record.call_id in known), len(log))
+    replies = _replies(conversation)
+    known = {json.loads(content).get("call_id") for content in replies}
+    for index, record in enumerate(log):
+        if record.call_id in known:
+            return index
+    # The reply to an interrupted call has no id, but the call is in the log.
+    was_interrupted = bool(replies) and len(log) > 0 and log.records[-1].output is None
+    return len(log) - was_interrupted
 
 
 def _words(text: str) -> str:
@@ -274,9 +285,13 @@ def _problem_with_the_note(answer: str, own_note: str, stand_ins: StandIns) -> s
     if sum(len(line) // LINE_LENGTH + 1 for line in shown.splitlines()) > MAX_ANSWER_LINES:
         return "the answer is too long; write a shorter one"
     note, words = _words(own_note).split(), _words(answer)
-    runs = (note[start : start + _REPEATED_WORDS] for start in range(len(note)))
-    if any(len(run) == _REPEATED_WORDS and f" {' '.join(run)} " in words for run in runs):
-        return "it repeats the line that the program writes under every answer; leave it out"
+    for start in range(len(note) - _REPEATED_WORDS + 1):
+        run = " ".join(note[start : start + _REPEATED_WORDS])
+        if f" {run} " in words:
+            return (
+                f"it repeats {run!r} from the line that the program writes under every answer; "
+                "leave it out"
+            )
     return None
 
 
@@ -286,7 +301,10 @@ def _one_line(text: str) -> str:
     It has no line breaks, no double quotes, no invisible characters and none that turn the
     direction of the text.
     """
-    visible = (" " if unicodedata.category(char)[0] == "C" else char for char in text)
+    visible = (
+        " " if unicodedata.category(char)[0] == "C" or char in _BLANK_LETTERS else char
+        for char in text
+    )
     line = " ".join("".join(visible).split())
     return re.sub('["\u201c-\u201f\u00ab\u00bb\u2033\uff02]', "'", line)
 
@@ -298,49 +316,64 @@ def _file_text(text: str) -> str:
 
 
 class _Warnings:
-    """Writes every warning of the calls once, and counts the stored ones that it leaves out."""
+    """Writes every warning of the calls once, and counts the stored ones that it leaves out.
 
-    def __init__(self, calls: Sequence[ToolCallRecord], stored: Container[str]) -> None:
-        self._stored = stored
+    ``stored`` has the warnings of the analyses in the project. A project can hold any text, also
+    that of a warning of the program. So a text is the program's own as soon as one call has a
+    warning with it that is not stored, or has it more often than an analysis.
+    """
+
+    def __init__(
+        self, calls: Sequence[ToolCallRecord], stored: Mapping[LoggedWarning, int]
+    ) -> None:
         self._times: Counter[str] = Counter()
+        self._own: set[str] = set()
         for record in calls:  # two calls often have the same warning, which is not a second one
-            self._times |= Counter(warning.message for warning in record.warnings)
+            self._times |= Counter(_one_line(warning.message) for warning in record.warnings)
+            self._own |= {
+                _one_line(warning.message)
+                for warning, times in Counter(record.warnings).items()
+                if times > stored.get(warning, 0)
+            }
         self._told: set[str] = set()
         self._stored_told = 0
         self.left_out = 0
 
+    def is_own(self, warning: LoggedWarning) -> bool:
+        """Return whether the program gave the warning in one of the calls."""
+        return _one_line(warning.message) in self._own
+
     def part(self, warning: LoggedWarning, call_id: str | None) -> AnswerPart | None:
         """Return the part for a warning, or ``None`` if it was told or is left out."""
-        message = warning.message
-        text = _one_line(message)
-        if message in self._told:
+        text = _one_line(warning.message)
+        if text in self._told:
             return None
-        self._told.add(message)
-        times = self._times[message]
+        self._told.add(text)
+        times = self._times[text]
         source = "from the program"
-        if message in self._stored:
+        if not self.is_own(warning):
             source = "stored in the project"
-            text = _file_text(message)
             if self._stored_told == MAX_STORED_WARNINGS:
                 self.left_out += times
                 return None
             self._stored_told += 1
+            text = _file_text(warning.message)
         count = f", {times} times" if times > 1 else ""
         # In quotes and without its quantity: a stored warning comes from the project, and both
         # can hold any sentence.
-        text = f"Warning {source}{count}: \u201c{text}\u201d"
-        return AnswerPart(AnswerPartKind.WARNING, text, call_id)
+        quoted = f"\u201c{text}\u201d" if text else "it has no text"
+        return AnswerPart(AnswerPartKind.WARNING, f"Warning {source}{count}: {quoted}", call_id)
 
 
 def _shown(
     resolved: ResolvedAnswer,
     calls: Sequence[ToolCallRecord],
     stand_ins: StandIns,
-    stored: Container[str],
+    stored: Mapping[LoggedWarning, int],
     moved_points: Sequence[AnswerPart],
     tool_names: Container[str],
 ) -> Answer:
-    """Return the parts of an answer; ``stored`` has the messages of the project's warnings."""
+    """Return the parts of an answer; ``stored`` counts the warnings of the project."""
     *segments, note = resolved.segments
     parts: list[AnswerPart | None] = []
     warnings = _Warnings(calls, stored)
@@ -360,7 +393,7 @@ def _shown(
             parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
     parts += moved_points
     others = [(warning, record.call_id) for record in calls for warning in record.warnings]
-    others.sort(key=lambda other: other[0].message in stored)  # those of the program first
+    others.sort(key=lambda other: not warnings.is_own(other[0]))  # those of the program first
     parts += (warnings.part(warning, call_id) for warning, call_id in others)
     if warnings.left_out:
         text = f"{warnings.left_out} more warnings stored in the project are not listed here."
