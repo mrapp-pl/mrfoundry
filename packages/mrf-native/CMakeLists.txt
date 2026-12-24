@@ -25,7 +25,7 @@ endif()
 # sources given to it for size (-Os, /Os), which made the distance query about 2.5 times slower
 # with GCC 13. This library keeps CMake's Release options.
 find_package(Threads REQUIRED)
-add_library(mrf_native_bvh STATIC src/triangle_bvh.cpp)
+add_library(mrf_native_bvh STATIC src/conduction_step.cpp src/triangle_bvh.cpp)
 set_target_properties(mrf_native_bvh PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   CXX_VISIBILITY_PRESET hidden
