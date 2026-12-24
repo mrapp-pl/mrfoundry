@@ -43,18 +43,17 @@ How the numbers are taken
 * **In metal one cell thick** between two surfaces, or between a surface and a mirror, the
   gradient is not known. It is NaN, with a warning, as leaving that axis out would make it too
   small.
-* **Cooling rate.** The fall of the cell's temperature over the step, divided by its length. How
-  fast a cell cools depends on dH/dT, the heat it gives off per kelvin, which can change in a
-  corner of the curve: at the start and at the end of freezing, and inside the range, for example
-  where a eutectic part ends. A step that contains such a corner mixes slow and fast cooling, and
-  how much of each depends on where the step happens to begin. A cell also needs several steps
-  to settle to its new speed. Where dH/dT falls in the corner, the usual case, the value is too
-  **low**; where it rises, the value can be too **high**. It is off by up to the square root of
-  the change of dH/dT and scatters from cell to cell, also on a fine grid. Shorter steps do not
-  help. :attr:`NiyamaResult.mixed_rate` marks the cells for which dH/dT changes by more than
-  :data:`MAX_SLOPE_CHANGE` between :data:`LOOK_BACK_CELL_STEPS` above the point, or the start of
-  the step if that is higher, and the end of the step. The run warns about them. With a point at
-  the very end of freezing that is all of them.
+* **Cooling rate.** The fall of the cell's temperature from the start of the step to the moment of
+  passage, over that time. What happens later in the step does not count. How fast a cell cools
+  depends on dH/dT, the heat it gives off per kelvin, which can change in a corner of the curve,
+  for example where freezing begins or where a eutectic part ends. A cell needs several steps to
+  settle to its new speed. Just below a corner in which dH/dT falls, the usual case, the value is
+  therefore too **low**; where it rises, the value can be too **high**. It is off by up to the
+  square root of the change of dH/dT and scatters from cell to cell, also on a fine grid. Shorter
+  steps do not help. :attr:`NiyamaResult.mixed_rate` marks the cells for which dH/dT changes by
+  more than :data:`MAX_SLOPE_CHANGE` between :data:`LOOK_BACK_CELL_STEPS` above the point, or the
+  start of the step if that is higher, and the point. The run warns about them. A point exactly
+  on a corner, such as the end of freezing, is not affected.
 
 A cell that warms up through the evaluation point again loses its values, and gets new ones when
 it cools through it again, so they describe the last passage.
@@ -157,6 +156,9 @@ LOOK_BACK_CELL_STEPS: Final = 0.5
 
 In temperature differences from cell to cell. A numerical parameter of the method, from
 docs/measurements/niyama.md."""
+
+_SMALLEST_SHARE: Final = 1e-6
+"""Smallest part of a step over which a cooling rate is taken; far above the rounding of float64."""
 
 NIYAMA_COARSE_GRID_QUANTITY: Final = "niyama_coarse_grid_volume_m3"
 """Quantity of the warning that the freezing zone is thinner than a cell."""
@@ -339,16 +341,20 @@ class Niyama:
         if passed.size:
             at = cells[passed]
             self._gradient[passed], self._one_sided[passed] = self._gradient_at(step, at)
-            old_k = step.old.temperature_k.reshape(-1)[at]
-            new_k = step.new.temperature_k.reshape(-1)[at]
-            self._rate[passed] = (old_k - new_k) / step.length_s
+            table = self._run.metal_table
+            old = step.old.enthalpy_j_per_m3.reshape(-1)[at]
+            new = step.new.enthalpy_j_per_m3.reshape(-1)[at]
+            # From the start of the step to the passage. A cell that starts almost at the point is
+            # followed over a small part of the step, so that the difference is not rounding.
+            fall = np.maximum(old - self._enthalpy, _SMALLEST_SHARE * (old - new))
+            above_k = table.temperature_k(self._enthalpy + fall)
+            self._rate[passed] = (
+                (above_k - self._temperature_k) / fall * (old - new) / step.length_s
+            )
             self._slope_change[passed] = _slope_change(
-                self._run.metal_table,
-                step.new.enthalpy_j_per_m3.reshape(-1)[at],
-                np.maximum(
-                    step.old.enthalpy_j_per_m3.reshape(-1)[at],
-                    self._enthalpy_above(self._look_back_k(passed)),
-                ),
+                table,
+                np.full(passed.size, self._enthalpy),
+                np.maximum(old, self._enthalpy_above(self._look_back_k(passed))),
             )
 
     def _look_back_k(self, passed: IndexArray) -> FloatArray:
@@ -588,7 +594,7 @@ class Niyama:
                 NIYAMA_MIXED_RATE_QUANTITY,
                 mixed,
                 "of the metal passed the evaluation point where the heat released per kelvin "
-                "changes, for example at the end of freezing or at a corner of the solid fraction "
+                "changes just above it, for example below a corner of the solid fraction "
                 "curve, so its cooling rate mixes slow and fast cooling and its Niyama value "
                 f"scatters from cell to cell, {size}. Shorter time steps do not help; an "
                 "evaluation point further away from such a place does",

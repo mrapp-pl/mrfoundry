@@ -484,7 +484,7 @@ def test_an_open_outer_face_is_a_surface() -> None:
     [
         (750.0, 705.0, False),
         (750.0, 700.0, False),  # solid just at the end of the step
-        (750.0, 695.0, True),
+        (750.0, 695.0, False),  # solid only after it passed the point
         (800.0, 705.0, False),  # still liquid at its start
         (805.0, 705.0, True),
     ],
@@ -508,8 +508,8 @@ def test_a_step_that_also_holds_an_end_of_freezing(old_k: float, new_k: float, m
         (690.0, 695.0, 685.0, False),
         (690.0, 705.0, 685.0, True),  # the corner before the point
         (705.0, 710.0, 700.0, False),
-        (705.0, 710.0, 695.0, True),  # and after it
-        (700.0, 705.0, 695.0, True),
+        (705.0, 710.0, 695.0, False),  # after the passage it does not matter
+        (700.0, 705.0, 695.0, False),
     ],
 )
 def test_a_step_that_also_holds_a_corner(
@@ -538,7 +538,7 @@ def test_looking_back_exactly_to_the_melting_temperature(monkeypatch: pytest.Mon
 )
 def test_a_small_corner_gives_no_warning(fraction: float, mixed: bool) -> None:
     metal = alloy({600.0: 1.0, 700.0: fraction, 800.0: 0.0})
-    stage = Stage(np.full((2, 2, 2), METAL), metal, EvaluationTemperature(700.0, SOURCE))
+    stage = Stage(np.full((2, 2, 2), METAL), metal, EvaluationTemperature(699.0, SOURCE))
     stage.step(705.0, 695.0, 1.0)
     assert np.all(stage.close().mixed_rate == mixed)
 
@@ -672,22 +672,36 @@ def test_a_freezing_zone_thinner_than_a_cell_gives_a_warning() -> None:
     assert warning.value == pytest.approx(np.count_nonzero(ratio > 1.0) * 4 * 0.005**3)
 
 
-def test_a_point_at_the_end_of_freezing_gives_values_that_are_too_low() -> None:
+def test_the_rate_at_the_end_of_freezing_is_the_one_before_it() -> None:
+    # In the step in which a cell becomes solid it first cools slowly and then fast. A rate over
+    # the whole step made these values 4 to 46 % too low. Up to the passage they are right.
     error, _, run = cooled_from_one_face(200.0, solid_fraction=1.0)
-    assert np.min(error[1:]) == pytest.approx(-0.46, abs=0.03)
-    assert np.max(error[1:]) < 0.0
-    (warning,) = [w for w in run.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
-    assert "too low" in warning.message
-    assert warning.value == pytest.approx(error.size * 4 * 0.005**3)
+    assert np.max(np.abs(error[1:])) < 0.04
+    assert "niyama_mixed_rate_volume_m3" not in quantities(run.warnings)
 
 
-@pytest.mark.parametrize("solid_fraction", [0.95, 0.951])
-def test_a_corner_inside_the_freezing_range_gives_a_warning(solid_fraction: float) -> None:
+def test_the_rate_at_the_end_of_freezing_by_hand() -> None:
+    # 2 K above the end of freezing at 700 K, with C = 1e5 and 5e7 / 100 J/(m3 K) of latent heat:
+    # 1.2e6 J/m3 to give off. The step takes 3e6 J/m3 in 1 s, so it reaches 700 K after 0.4 s:
+    # 2 / 0.4 = 5 K/s. The other 1.8e6 J/m3 cool the solid by 18 K, 20 K/s over the whole step.
+    point = EvaluationTemperature(700.0, SOURCE)
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(MUSHY), point)
+    stage.step(702.0, 682.0, 1.0)
+    np.testing.assert_allclose(stage.close().cooling_rate_k_per_s, 5.0, rtol=1e-9)
+
+
+def test_the_rate_of_a_cell_that_starts_just_above_the_point() -> None:
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(HOT_FREEZING), AT_800)
+    stage.step(math.nextafter(800.0, 900.0), 780.0, 1.0)
+    np.testing.assert_allclose(stage.close().cooling_rate_k_per_s, 20.0, rtol=1e-6)
+
+
+def test_a_point_just_below_a_corner_gives_a_warning() -> None:
     # Below 700 K the metal gives off 1e5 + 0.05 * 5e7 / 100 = 1.25e5 J/(m3 K), above it
     # 1e5 + 0.95 * 5e7 / 100 = 5.75e5. The rate changes by 4.6, so Ny by up to
     # 1 - 1 / sqrt(4.6) = 53 %. The cells are up to 51 % too low, also where the grid is fine.
     corner = {600.0: 1.0, 700.0: 0.95, 800.0: 0.0}
-    point = EvaluationSolidFraction(solid_fraction, SOURCE)
+    point = EvaluationSolidFraction(0.951, SOURCE)
     result = half_infinite(40, 0.005, 60.0, point, alloy(corner))
     known = np.isfinite(result.niyama_sqrt_k_sqrt_s_per_m)
     assert np.count_nonzero(known[:, 0, 0]) > 6

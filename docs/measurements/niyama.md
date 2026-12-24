@@ -82,7 +82,7 @@ Little superheat, or a face just below the end of freezing:
 
 | solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | outermost cell |
 |---|---|---|---|---|---|---|---|
-| 750 K: 1, 800 K: 0 | 0.1 | 400 | 805 | 50 | +2% to +19% | +26% to +207% | -89% |
+| 750 K: 1, 800 K: 0 | 0.1 | 400 | 805 | 50 | +2% to +19% | +26% to +207% | -90% |
 | 750 K: 1, 800 K: 0 | 0.1 | 740 | 1000 | 50 | -5% | -3% to +16% | +18% |
 | 700 K: 1, 800 K: 0 | 0.1 | 400 | 805 | 100 | +0% to +15% | +25% to +111% | -87% |
 | 700 K: 1, 800 K: 0 | 0.1 | 690 | 1000 | 100 | -7% to +5% | -1% to +14% | +4% |
@@ -99,22 +99,22 @@ At the end of freezing, and at or just below a corner of the curve:
 
 | solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | outermost cell |
 |---|---|---|---|---|---|---|---|
-| 600 K: 1, 800 K: 0 | 1 | 400 | 1000 | 200 | none | -46% to -4% | -67% |
-| 700 K: 1, 800 K: 0 | 1 | 400 | 1000 | 100 | none | -57% to -13% | -76% |
-| 750 K: 1, 800 K: 0 | 1 | 400 | 1000 | 50 | none | -66% to -7% | -81% |
-| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.95 | 400 | 1000 | 122 | none | -51% to -18% | -61% |
-| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.951 | 400 | 1000 | 122 | none | -51% to -15% | -61% |
+| 600 K: 1, 800 K: 0 | 1 | 400 | 1000 | 200 | +1% to +3% | none | -43% |
+| 700 K: 1, 800 K: 0 | 1 | 400 | 1000 | 100 | +5% to +8% | none | -47% |
+| 750 K: 1, 800 K: 0 | 1 | 400 | 1000 | 50 | +7% to +11% | +26% | -40% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.95 | 400 | 1000 | 122 | +4% to +8% | none | -47% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.951 | 400 | 1000 | 122 | none | -51% to -15% | -52% |
 | 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.955 | 400 | 1000 | 122 | none | -53% to +0% | -74% |
 | 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.96 | 400 | 1000 | 122 | +1% to +6% | -47% to +1% | -73% |
 | 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.97 | 400 | 1000 | 122 | -18% to +9% | -31% to -3% | -72% |
-| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.8 | 400 | 1000 | 140 | none | -36% to +4% | -60% |
-| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.82 | 400 | 1000 | 140 | none | -35% to +0% | -60% |
+| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.8 | 400 | 1000 | 140 | +2% to +5% | none | -46% |
+| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.82 | 400 | 1000 | 140 | none | -35% to +0% | -59% |
 | 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.85 | 400 | 1000 | 140 | -8% to +5% | -27% to -0% | -64% |
-| 600 K: 1, 700 K: 0.6, 800 K: 0 | 0.6 | 400 | 1000 | 175 | -18% to -2% | none | -48% |
-| 600 K: 1, 700 K: 0.4, 800 K: 0 | 0.4 | 400 | 1000 | 175 | -2% to +11% | none | -42% |
-| 600 K: 1, 700 K: 0.3, 800 K: 0 | 0.3 | 400 | 1000 | 156 | none | -7% to +29% | -42% |
-| 600 K: 1, 620 K: 0.8, 800 K: 0 | 0.8 | 400 | 1000 | 117 | none | +2% to +36% | -28% |
-| 700 K: 1, 710 K: 0.6, 800 K: 0 | 0.6 | 400 | 1000 | 28.6 | none | -6% to +110% | -11% |
+| 600 K: 1, 700 K: 0.6, 800 K: 0 | 0.6 | 400 | 1000 | 175 | -6% to +2% | none | -45% |
+| 600 K: 1, 700 K: 0.4, 800 K: 0 | 0.4 | 400 | 1000 | 175 | -7% to -0% | none | -44% |
+| 600 K: 1, 700 K: 0.3, 800 K: 0 | 0.3 | 400 | 1000 | 156 | -9% to +0% | none | -44% |
+| 600 K: 1, 620 K: 0.8, 800 K: 0 | 0.8 | 400 | 1000 | 117 | -8% to +0% | none | -45% |
+| 700 K: 1, 710 K: 0.6, 800 K: 0 | 0.6 | 400 | 1000 | 28.6 | -11% to -8% | none | -44% |
 
 What follows from it:
 
@@ -129,10 +129,10 @@ What follows from it:
   That check is not part of the tool, and its reference is itself uncertain by up to about 35 % in some cells.
 - **The width must come from the steepest part of the curve.** With the whole freezing range instead, alloys that
   release 40 to 50 % of the latent heat in 2 K were up to about 280 % too high without a warning.
-- **At a corner of the curve** the cooling rate mixes two parts of the curve and the value scatters from cell to cell,
-  also on a fine grid. The end of freezing is such a corner. With the change c of dH/dT in the corner, the values were at
-  most about 1 - 1/sqrt(c) too low where dH/dT falls, and about sqrt(c) - 1 too high where it rises: 53 % for
-  c = 4.6 (measured 51 to 53 %), 37 % for c = 2.5 (measured 36 %), 38 % for c = 1.9 upwards (measured 36 %).
+- **Exactly at a corner of the curve**, such as the end of freezing, the cooling rate is taken up to the passage and the
+  corner does no harm. Taken over the whole step, the values were 4 to 66 % too low and scattered from cell to cell.
+  Alloys that release much of their heat in the last few kelvin keep the error of the unresolved freezing zone, which
+  is upwards: up to +285 % for 40 % of the heat in 2 K, where the rate over the whole step gave -77 to -32 %.
 - **Just below a corner** the error is still there, because a cell needs several steps to settle to its new speed. For
   most of the corners measured here it fades within 0.3 to 0.5 temperature differences from cell to cell; the -24 % and
   -18 % above are the exceptions. A sharper change reaches further. This gives `LOOK_BACK_CELL_STEPS`. A change of
