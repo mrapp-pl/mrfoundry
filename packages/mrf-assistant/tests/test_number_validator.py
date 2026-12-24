@@ -534,3 +534,33 @@ def test_hostile_numbers_are_rejected(text: str) -> None:
 def test_repeated_words_take_no_long_time(word: str) -> None:
     # Without a bound on the backtracking this runs for years, so the test needs no clock.
     check(("The modulus " + word * 2000)[:4000] + "x 12.5 mm.")
+
+
+def test_the_poured_mass_is_a_total_without_the_word() -> None:
+    log = make_log(("gating", {}, {"gross_poured_mass_kg": 10.0, "casting_mass_kg": 8.0}))
+    assert check("The poured mass is 10.0 kg.", log=log).is_accepted
+    assert not check("The poured mass is 8.00 kg.", log=log).is_accepted
+    assert not check("The mass is 10.0 kg.", log=log).is_accepted
+
+
+def test_the_zero_end_of_a_range_is_no_second_limit() -> None:
+    warning = LoggedWarning(
+        code="too_fast",
+        message="too fast",
+        quantity="ingate_velocity_m_per_s",
+        value=0.25,
+        unit="m/s",
+        valid_range=ValidityRange(min=0.0, max=0.2, unit="m/s"),
+    )
+    log = make_log(
+        ("gating", {}, {"ingates": [{"ingate": 1, "velocity_m_per_s": 0.25}]}), warnings=[warning]
+    )
+    answer = "The velocity at ingate 1 is 0.25 m/s, above the limit of {} m/s. This is a warning."
+    result = check(answer.format("0.20"), log=log)
+    assert result.is_accepted, result.explanation()
+    assert not check(answer.format("0.25"), log=log).is_accepted
+
+
+def test_the_zones_of_a_neck_are_no_results() -> None:
+    log = make_log(("zones", {}, {"necks": [{"zone_a": 1, "zone_b": 2, "neck_radius_m": 0.01}]}))
+    assert not check("There are 2 zones.", log=log).is_accepted

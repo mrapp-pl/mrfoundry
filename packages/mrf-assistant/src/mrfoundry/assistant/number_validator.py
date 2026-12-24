@@ -468,7 +468,9 @@ class _Checker:
             return Reason.WRONG_QUANTITY
         if any(not self._is_extreme(source, word) for word in extra):
             return Reason.WRONG_QUANTITY
-        if source.marks - said.marks - OPTIONAL_MARKS:
+        # The poured mass is a total; the word may be left out.
+        implied = IMPLIED_MARKS["pour"] if "pour" in said.marks else frozenset()
+        if source.marks - said.marks - OPTIONAL_MARKS - implied:
             return Reason.UNNAMED
         is_unrelated = said.is_part_carried and not any(
             (part, kind) in self._part_kinds for part in said.objects for kind in source.kinds
@@ -498,6 +500,7 @@ class _Checker:
             if other.exponents == source.exponents
             and other.value != source.value
             and other.is_count == source.is_count
+            and not (other.is_bound and other.value == 0)  # the natural end of a range
         )
 
     def _comparison_fails(
