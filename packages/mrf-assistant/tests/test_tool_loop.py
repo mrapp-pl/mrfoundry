@@ -426,7 +426,7 @@ def test_the_engineer_can_stop_before_every_turn_and_call(
         assert run().answer == "done"
 
 
-def test_a_running_tool_can_be_stopped() -> None:
+def _slow_tool() -> Tool[PartInput, PartOutput]:
     def slow(_inputs: PartInput, context: ToolContext) -> ToolResult[PartOutput]:
         try:
             context.raise_if_cancelled()
@@ -434,7 +434,7 @@ def test_a_running_tool_can_be_stopped() -> None:
             pytest.fail("the tool caught the stop")
         raise AssertionError("not reached")
 
-    tool = Tool(
+    return Tool(
         name="slow",
         version="1",
         description="slow",
@@ -443,7 +443,10 @@ def test_a_running_tool_can_be_stopped() -> None:
         function=slow,
         side_effects=False,
     )
-    run = Run(_ask("slow", "slow"), registry=ToolRegistry([tool]))
+
+
+def test_a_running_tool_can_be_stopped() -> None:
+    run = Run(_ask("slow", "slow"), registry=ToolRegistry([_slow_tool()]))
     run.context = dataclasses.replace(run.context, check_cancelled=Stop(2))
     with pytest.raises(StopWanted):
         run()
@@ -469,10 +472,11 @@ def test_every_call_of_a_known_tool_is_reported_before_it_runs() -> None:
 def test_an_earlier_stop_is_not_given_to_a_call_without_a_record(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = Run(_ask("slow"), _ask("part"))
+    run = Run(_ask("slow"), _ask("slow"), registry=ToolRegistry([_slow_tool()]))
     run.context = dataclasses.replace(run.context, check_cancelled=Stop(2))
     with pytest.raises(StopWanted):
         run()
+    assert run.error_types == [STOPPED]
 
     def fail(*_args: Any, **_fields: Any) -> None:
         raise MemoryError
