@@ -70,9 +70,10 @@ voxels across) and of the voxel volume:
   most half a voxel diagonal below it, where the peak voxel center misses the center of the
   inscribed sphere. With the default bounding-box placement that is the case for a wall or a
   sphere, or the axis of a cylinder, with an even number of voxels across; with an odd number
-  ``r`` is exact. So ``k`` is biased **low**, or not at all, by this error. A field stored by an
-  analysis of version 1 to 4 holds the distance to the nearest outside voxel center instead: it
-  overestimates the distance to the surface by up to one voxel diagonal
+  ``r`` is exact. So ``k`` is biased **low**, or not at all, by this error. The field of
+  a casting whose separate bodies nearly touch (:mod:`mrfoundry.mesh.shell_gaps`), and one stored
+  by an analysis of version 1 to 4, holds the distance to the nearest outside voxel center
+  instead: it overestimates the distance to the surface by up to one voxel diagonal
   (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"), so its ``r`` can be too high as well.
 * The zone modulus carries the voxel-volume error of its zone (see the volume check
   above).

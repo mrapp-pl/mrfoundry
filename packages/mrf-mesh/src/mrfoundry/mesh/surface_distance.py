@@ -8,7 +8,8 @@ not depend on where the grid lies: they carry rounding errors only.
 * **Which surface.** The surface of the *union* of the bodies
   (:func:`mrfoundry.geometry.material_surface.material_surface`): where bodies touch or
   overlap, the faces with metal on both sides are left out, whole or in part. The voxel fill
-  counts the inside of such bodies as one solid, so the distance does too.
+  counts the inside of such bodies as one solid, so the distance does too. Bodies that nearly
+  touch are a case apart: see :mod:`mrfoundry.mesh.shell_gaps`.
 * **Rounding.** The distance is computed in float64 and rounded once, to float32, when it is
   stored. The rounding keeps the order of two distances, but two that differ by less than one
   float32 step become equal.
@@ -27,7 +28,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.material_surface import material_surface
+from mrfoundry.geometry.material_surface import MaterialSurface, material_surface
 from mrfoundry.mesh.resolution import check_edt_float32_range
 from mrfoundry.native import TriangleBvh
 
@@ -68,7 +69,11 @@ class SurfaceDistance:
 
 
 def surface_distance(
-    grid: VoxelGrid, surface_mesh: SurfaceMesh, *, parallel: int = 1
+    grid: VoxelGrid,
+    surface_mesh: SurfaceMesh,
+    *,
+    parallel: int = 1,
+    surface: MaterialSurface | None = None,
 ) -> SurfaceDistance:
     """Exact distance from each inside voxel center to the surface of the solid.
 
@@ -78,6 +83,9 @@ def surface_distance(
             ``grid.mask``; they are not checked against the mesh.
         parallel: Number of threads, at least 1; more than 1024 count as 1024. It does not
             change the result.
+        surface: The boundary of the material of ``surface_mesh``, from
+            :func:`~mrfoundry.geometry.material_surface.material_surface`, when the caller has
+            it already.
 
     Returns:
         The distance and the nearest triangle of every voxel.
@@ -89,7 +97,8 @@ def surface_distance(
     """
     check_edt_float32_range(grid)
     require_mesh_in_grid(surface_mesh, grid)
-    surface = material_surface(surface_mesh)
+    if surface is None:
+        surface = material_surface(surface_mesh)
     if surface.cut_faces == 0 and surface.internal_faces == 0:
         bvh = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
         rows = None

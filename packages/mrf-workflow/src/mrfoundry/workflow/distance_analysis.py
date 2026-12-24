@@ -32,9 +32,10 @@ keys), so a caller can show progress. :func:`load_distance_field` reads a stored
 field back for display, without recomputing it.
 
 Everything is stored in SI units. The results file is a standard NumPy ``.npz`` archive
-with the arrays ``distance_m`` (float32, the precision the distance transform computes
-in), ``origin_m`` and ``spacing_m``; its entries carry a fixed timestamp, so the same
-input gives the same bytes.
+with the arrays ``distance_m`` (float32, the precision of the distance field), ``origin_m``
+and ``spacing_m``, and ``distance_reference``, the name of what the distance is measured to
+(:class:`~mrfoundry.analysis.edt_field.DistanceReference`); its entries carry a fixed
+timestamp, so the same input gives the same bytes.
 """
 
 from __future__ import annotations
@@ -96,6 +97,7 @@ from mrfoundry.workflow.model_import import (
 __all__ = [
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
+    "DISTANCE_REFERENCE_ARRAY",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
     "STAGE_MODEL_IMPORT",
@@ -129,7 +131,12 @@ StageReporter = Callable[[str], None]
 """Called with a stage key (``STAGE_*``) before the stage starts."""
 
 DISTANCE_FIELD_ARRAYS = ("distance_m", "origin_m", "spacing_m")
-"""Arrays stored in a distance-field results file."""
+"""Arrays every distance-field results file holds."""
+
+DISTANCE_REFERENCE_ARRAY = "distance_reference"
+"""Array of a results file with one string, the
+:class:`~mrfoundry.analysis.edt_field.DistanceReference` of the field. Files of analyses up to
+version 4 do not have it."""
 
 _RESULTS_FILE_STEM = "distance_field"
 _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
@@ -137,8 +144,8 @@ _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 _TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "mrf-native", "edt", "numpy", "scipy")
 
 _VOXEL_CENTER_VERSIONS = frozenset({"1", "2", "3", "4"})
-"""Versions of the analysis (``ANALYSIS_VERSION``) whose field holds the distance to the
-nearest outside voxel center; later ones hold the distance to the surface."""
+"""Versions of the analysis (``ANALYSIS_VERSION``) whose field always holds the distance to the
+nearest outside voxel center; later ones store what it is measured to."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -447,6 +454,7 @@ def run_distance_analysis(
             "requested_spacing_m": spacing_m,
             "given_thinnest_wall_m": thinnest_wall_m,
             "store_field": store_field,
+            "distance_reference": analysis.field.reference.value,
         },
         outputs=[results_file] if results_file is not None else [],
     )
@@ -512,18 +520,20 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     The mask is rebuilt from the distance: the field is exactly 0 outside the solid and
     positive inside it (see :mod:`mrfoundry.analysis.edt_field`), so the voxels with a
     positive distance are the voxels inside the solid. The distance is returned as float64,
-    converted from the stored float32 without loss. The version of the analysis in ``record``
-    tells what it is measured to: the nearest outside voxel center up to version 4
-    (:data:`_VOXEL_CENTER_VERSIONS`), the surface of the casting from version 5 on. The
+    converted from the stored float32 without loss. The file names what it is measured to
+    (:data:`DISTANCE_REFERENCE_ARRAY`); in an analysis up to version 4
+    (:data:`_VOXEL_CENTER_VERSIONS`) that is always the nearest outside voxel center. The
     nearest triangles are not stored.
 
     Raises:
         ValueError: ``record`` has no results file, or the stored arrays are incomplete or
-            do not match the grid shape recorded in ``record``.
+            do not match the grid shape recorded in ``record``, or name an unknown reference.
         KeyError: The results file is not in the project.
     """
     arrays = read_distance_field(loaded, record)
-    missing = [name for name in DISTANCE_FIELD_ARRAYS if name not in arrays]
+    from_voxel_centers = record.version in _VOXEL_CENTER_VERSIONS
+    needed = DISTANCE_FIELD_ARRAYS + (() if from_voxel_centers else (DISTANCE_REFERENCE_ARRAY,))
+    missing = [name for name in needed if name not in arrays]
     if missing:
         raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
     stored = np.asarray(arrays["distance_m"])
@@ -545,8 +555,8 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
         computed_dtype=stored.dtype,
         reference=(
             DistanceReference.OUTSIDE_VOXEL_CENTER
-            if record.version in _VOXEL_CENTER_VERSIONS
-            else DistanceReference.SURFACE
+            if from_voxel_centers
+            else DistanceReference(arrays[DISTANCE_REFERENCE_ARRAY].item())
         ),
     )
 
@@ -572,6 +582,7 @@ def _distance_field_npz(analysis: DistanceAnalysis) -> bytes:
         "distance_m": analysis.field.values_m.astype(np.float32),
         "origin_m": np.asarray(grid.origin_m, dtype=np.float64),
         "spacing_m": np.asarray(grid.spacing_m, dtype=np.float64),
+        DISTANCE_REFERENCE_ARRAY: np.array([analysis.field.reference.value]),
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

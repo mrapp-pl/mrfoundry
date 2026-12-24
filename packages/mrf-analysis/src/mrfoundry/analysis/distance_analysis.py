@@ -6,8 +6,8 @@
 :class:`DistanceAnalysis` with:
 
 * the distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`): for a generated
-  grid the exact distance to the surface of the casting, for a bare grid the distance to the
-  nearest outside voxel center;
+  grid the exact distance to the surface of the casting, for a bare grid (and for bodies that
+  nearly touch) the distance to the nearest outside voxel center;
 * the thinnest wall, in meters and in voxels. For a grid from
   :func:`mrfoundry.mesh.generate_voxel_grid` this is the generator's value
   (:attr:`~mrfoundry.mesh.GeneratedVoxelGrid.thinnest_wall_m`: the given thickness, or the

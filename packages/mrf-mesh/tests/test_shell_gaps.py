@@ -1,0 +1,126 @@
+"""Bodies that face each other across a gap a grid cannot show (fictitious solids only)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.material_surface import material_surface
+from mrfoundry.geometry.shells import find_shells
+from mrfoundry.mesh.shell_gaps import shells_face_across_gap
+
+type Point = tuple[float, float, float]
+
+H = 0.004
+DIAGONAL_M = math.sqrt(3.0) * H
+
+
+def _box(lo: Point, hi: Point) -> trimesh.Trimesh:
+    return t0.boxes_union_mesh([(lo, hi)])
+
+
+CUBE = _box((0.0, 0.0, 0.0), (0.1, 0.1, 0.1))
+
+
+def _bodies(*solids: trimesh.Trimesh, seed: int | None = None) -> SurfaceMesh:
+    offsets = np.cumsum([0, *(len(s.vertices) for s in solids[:-1])])
+    vertices = np.concatenate([s.vertices for s in solids])
+    if seed is not None:
+        rng = np.random.default_rng(seed)
+        q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+        vertices = vertices @ (q * np.sign(np.linalg.det(q))).T + rng.uniform(-0.1, 0.1, 3)
+    faces = np.concatenate([s.faces + o for s, o in zip(solids, offsets, strict=True)])
+    return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+
+
+def _bore_and_pin(sections: int, pin_sections: int, turn_rad: float) -> list[trimesh.Trimesh]:
+    """A thick tube whose bore is filled by a pin of the same radius."""
+    pin = trimesh.creation.cylinder(0.02, 0.1, sections=pin_sections)
+    pin.apply_transform(trimesh.transformations.rotation_matrix(turn_rad, [0, 0, 1]))  # type: ignore[no-untyped-call]
+    return [trimesh.creation.annulus(0.02, 0.05, 0.1, sections=sections), pin]
+
+
+def _gap(mesh: SurfaceMesh, width_m: float = DIAGONAL_M, threads: int = 1) -> bool:
+    structure = find_shells(mesh)
+    surface = material_surface(mesh, structure)
+    return shells_face_across_gap(mesh, structure, surface, width_m, H, threads=threads)
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2])
+@pytest.mark.parametrize(
+    ("sections", "pin_sections", "half_turns"), [(64, 64, 1), (200, 200, 1), (64, 48, 0)]
+)
+def test_facets_that_do_not_match_leave_a_gap(
+    sections: int, pin_sections: int, half_turns: int, seed: int | None
+) -> None:
+    solids = _bore_and_pin(sections, pin_sections, half_turns * math.pi / sections)
+    mesh = _bodies(*solids, seed=seed)
+    assert _gap(mesh)
+    assert _gap(mesh, threads=5000)  # more than the query takes
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2])
+def test_facets_that_match_leave_none(seed: int | None) -> None:
+    assert not _gap(_bodies(*_bore_and_pin(64, 64, 0.0), seed=seed))
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2])
+@pytest.mark.parametrize(
+    "other",
+    [
+        _box((0.02, 0.03, 0.1), (0.08, 0.07, 0.17)),  # stands on the cube
+        _box((0.05, 0.03, 0.1), (0.15, 0.07, 0.17)),  # stands on it and reaches over its side
+        _box((0.05, 0.05, 0.05), (0.15, 0.13, 0.17)),  # overlaps it
+        _box((0.1, 0.1, 0.0), (0.2, 0.2, 0.1)),  # shares an edge with it
+        _box((0.0, 0.0, 0.12), (0.1, 0.1, 0.15)),  # 20 mm away
+        _box((0.3, 0.0, 0.0), (0.4, 0.1, 0.1)),  # far away
+        _box((0.04, 0.04, 0.04), (0.06, 0.06, 0.06)),  # inside it
+    ],
+)
+def test_bodies_without_a_narrow_gap(other: trimesh.Trimesh, seed: int | None) -> None:
+    assert not _gap(_bodies(CUBE, other, seed=seed))
+
+
+@pytest.mark.parametrize(("gap_m", "narrow"), [(1e-5, True), (0.0065, True), (0.0075, False)])
+@pytest.mark.parametrize("seed", [None, 3])
+def test_a_gap_counts_below_the_width(gap_m: float, narrow: bool, seed: int | None) -> None:
+    lid = _box((0.02, 0.02, 0.1 + gap_m), (0.08, 0.08, 0.15))
+    assert _gap(_bodies(CUBE, lid, seed=seed)) is narrow
+
+
+def test_the_wall_between_a_void_and_the_outside_is_no_gap() -> None:
+    void = _box((0.002, 0.002, 0.002), (0.098, 0.098, 0.098))
+    void.invert()
+    assert not _gap(_bodies(CUBE, void))
+
+
+def test_a_body_that_nearly_fills_a_void() -> None:
+    void = _box((0.03, 0.03, 0.03), (0.07, 0.07, 0.07))
+    void.invert()
+    core = _box((0.031, 0.031, 0.031), (0.069, 0.069, 0.069))
+    assert _gap(_bodies(CUBE, void, core))
+
+
+def test_a_slot_in_one_body_is_no_gap_between_bodies() -> None:
+    c_section = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.1, 0.1, 0.04)),
+            ((0.0, 0.0, 0.042), (0.1, 0.1, 0.08)),
+            ((0.0, 0.0, 0.0), (0.03, 0.1, 0.08)),
+        ]
+    )
+    assert not _gap(_bodies(c_section))
+
+
+def test_contact_counts_where_the_triangles_are_not_oriented_alike() -> None:
+    """The contact faces of such a mesh are not taken out of its surface."""
+    mesh = _bodies(CUBE, _box((0.02, 0.03, 0.1), (0.08, 0.07, 0.17)))
+    faces = np.array(mesh.faces)
+    faces[0] = faces[0, ::-1]
+    mixed = SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
+    assert find_shells(mixed).face_weights is None
+    assert _gap(mixed)

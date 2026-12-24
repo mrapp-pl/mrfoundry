@@ -8,8 +8,15 @@ depends on the input (:attr:`DistanceField.reference`):
 * **A generated grid** (:class:`~mrfoundry.mesh.GeneratedVoxelGrid`) knows the surface mesh it
   was made from, and the field is the exact distance to that surface, computed with
   :func:`mrfoundry.mesh.surface_distance.surface_distance` (ADR 0015). Where bodies touch or
-  overlap, the surface is that of their union. This is the field every analysis of a casting
-  uses.
+  overlap, the surface is that of their union. This is the field of almost every casting.
+* **A generated grid of bodies that face each other across a gap narrower than one voxel
+  diagonal** (:func:`mrfoundry.mesh.shell_gaps.shells_face_across_gap`) gets the field of a bare
+  grid, next. Such gaps are mostly not in the casting but between the facets of two bodies that
+  touch on a curved face, and measured to the surface mesh they would cut the metal apart (a
+  riser saddled on a cylinder would seem to hang on by a neck of radius 0). The grid
+  joins the bodies there, and so does this field. A real gap this narrow is joined as well; the
+  fill check of the grid generator warns when gaps are closed on more than its tolerance of the
+  surface.
 * **A bare voxel grid** has no surface. Its field is the distance to the center of the nearest
   voxel outside the solid, everything beyond the grid border counting as outside, from the
   Euclidean distance transform (EDT) of the ``edt`` package. It depends on where the grid lies:
@@ -31,6 +38,7 @@ this field; the shape-factor values r/k there use its maximum for comparison onl
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -40,6 +48,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.analysis._checks import thread_count
+from mrfoundry.geometry.material_surface import material_surface
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid
 from mrfoundry.mesh.resolution import (
     EDT_MAX_SQUARED_EXTENT_M2,
@@ -47,7 +57,8 @@ from mrfoundry.mesh.resolution import (
     EDT_THREADS,
     check_edt_float32_range,
 )
-from mrfoundry.mesh.surface_distance import surface_distance
+from mrfoundry.mesh.shell_gaps import shells_face_across_gap
+from mrfoundry.mesh.surface_distance import require_mesh_in_grid, surface_distance
 
 __all__ = [
     "EDT_MAX_SQUARED_EXTENT_M2",
@@ -185,14 +196,15 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
     Args:
         grid: A grid from :func:`mrfoundry.mesh.generate_voxel_grid`, for the exact distance to
             its surface mesh; or a bare voxel grid (or a generated grid without its surface
-            mesh), for the distance to the nearest outside voxel center. Anisotropic spacing
-            is supported.
+            mesh), for the distance to the nearest outside voxel center. A generated grid also
+            gets the latter when bodies of its mesh face each other across less than a voxel
+            diagonal (module docstring). Anisotropic spacing is supported.
         parallel: Number of threads of the exact distance, at least 1. It does not change the
             values. The transform of the ``edt`` package does not use it: it runs on
             :data:`~mrfoundry.mesh.resolution.EDT_THREADS`.
 
     Returns:
-        The distance field with its grid.
+        The distance field with its grid. :attr:`DistanceField.reference` tells which it is.
 
     Raises:
         TypeError: If ``grid`` is not a :class:`~mrfoundry.mesh.VoxelGrid` or
@@ -214,18 +226,29 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
             f"distance_field_m takes a VoxelGrid or GeneratedVoxelGrid, got {type(grid).__name__}"
         )
     threads = thread_count(parallel)
-    if surface_mesh is not None:
-        exact = surface_distance(grid, surface_mesh, parallel=threads)
-        values = exact.distance_m.astype(np.float64)
-        values.flags.writeable = False
-        return DistanceField(
-            grid=grid,
-            values_m=values,
-            computed_dtype=np.dtype(np.float32),
-            reference=DistanceReference.SURFACE,
-            triangle=exact.triangle,
-        )
     check_edt_float32_range(grid)
+    if surface_mesh is not None:
+        require_mesh_in_grid(surface_mesh, grid)
+        structure = find_shells(surface_mesh)
+        surface = material_surface(surface_mesh, structure)
+        if not shells_face_across_gap(
+            surface_mesh,
+            structure,
+            surface,
+            width_m=math.hypot(*grid.spacing_m),
+            sample_step_m=min(grid.spacing_m),
+            threads=threads,
+        ):
+            exact = surface_distance(grid, surface_mesh, parallel=threads, surface=surface)
+            values = exact.distance_m.astype(np.float64)
+            values.flags.writeable = False
+            return DistanceField(
+                grid=grid,
+                values_m=values,
+                computed_dtype=np.dtype(np.float32),
+                reference=DistanceReference.SURFACE,
+                triangle=exact.triangle,
+            )
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
     field = edt.edt(

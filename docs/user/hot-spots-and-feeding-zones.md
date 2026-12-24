@@ -78,6 +78,13 @@ thick gave `k = 1.14` against 1.2; with 19 voxels across, the plate gave `k` exa
 to the nearest voxel center outside the casting instead, so its `r` can also be too high, by up
 to one voxel diagonal; run **Analyze** again to replace it.
 
+A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
+cylinder, is still measured the old way, and so is any model whose separate bodies are less than
+one voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
+between them would look like cuts through the metal. With a voxel spacing close to the width of the
+slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
+CAD to avoid both. Bodies that overlap or that touch on flat faces are not affected.
+
 ## Settings
 
 There is one setting, the **prominence threshold**: how prominent a maximum must be to count as
