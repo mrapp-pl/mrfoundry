@@ -24,6 +24,7 @@ from mrfoundry.app import cli
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
+from mrfoundry.report import gating_section
 
 pytestmark = pytest.mark.gui
 
@@ -234,6 +235,12 @@ def test_the_example_shows_what_the_program_calculates(
     captured = capsys.readouterr()
     _check_excerpt(shown, captured.out + captured.err)
 
+    (command,) = re.findall(r"`mrf (gating block\.mrcast [^`]*--html [^`]*)`", page)
+    assert cli.main(shlex.split(command)) == cli.EXIT_OK
+    written = (folder / "gating.html").read_text(encoding="utf-8")
+    assert "<h3>Limits of the model</h3>" in written
+    assert (folder / "gating.pdf").read_bytes().startswith(b"%PDF-")
+
 
 def _check_excerpt(shown: str, printed: str) -> None:
     """Check that ``shown`` is ``printed`` with some lines left out, each time at a ``...``."""
@@ -285,6 +292,34 @@ def test_the_page_says_what_the_calculation_is_not() -> None:
     # A key with this prefix names no source, as in the tests of the calculation.
     keys = {row[3] for table in _tables() if table[0] == _INPUT_HEADER for row in table[1:]}
     assert all(key.startswith("Fake") for key in keys - {""})
+
+
+def test_the_page_lists_the_limits_of_the_model() -> None:
+    """The list is that of the HTML page and the PDF, in the words of the window.
+
+    A test of ``mrf-report`` compares that list with the module docstring of
+    ``mrfoundry.workflow.gating``. When this test fails, update the page.
+    """
+    (section,) = re.findall(r"^### Limits of the model\n(.*?)^### ", _page(), re.M | re.S)
+    bullets = [
+        " ".join(bullet.split())
+        for bullet in re.findall(r"^- (.*?)(?=^- |^$)", section, re.M | re.S)
+    ]
+    words = {
+        "loss coefficient mu ": "loss coefficient μ ",
+        "the ratio of the peak flow to the mean flow": 'the "Peak-to-mean flow ratio"',
+    }
+    limits = "\n".join(gating_section._LIMITS)
+    for report, window in words.items():
+        assert limits.count(report) == 1
+        limits = limits.replace(report, window)
+    assert bullets == limits.split("\n")
+
+    text = " ".join(section.split())
+    assert "the option `--html` writes an HTML page and `--pdf` a draft PDF" in text
+    assert "the mold is a permanent mold" in text
+    start = _page().split("\n## ")[0]
+    assert "[Limits of the model](#limits-of-the-model)" in start
 
 
 def test_a_changed_mold_top_makes_the_calculation_wait(session: _Session) -> None:
