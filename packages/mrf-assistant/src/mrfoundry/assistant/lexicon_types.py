@@ -181,7 +181,18 @@ IMPLIED_MARKS: Final[Mapping[str, frozenset[str]]] = {
 """Marks an answer may use for a value with another one: the poured mass is a total."""
 
 OPTIONAL_MARKS: Final = frozenset(
-    {"voxel", "reference", "mean", "manual", "surface", "estimated", "given", "snapped", "metal"}
+    {
+        "voxel",
+        "reference",
+        "mean",
+        "manual",
+        "surface",
+        "estimated",
+        "given",
+        "snapped",
+        "metal",
+        "loss",
+    }
 )
 """Marks an answer may leave out as long as no other value of the same result fits as well."""
 
