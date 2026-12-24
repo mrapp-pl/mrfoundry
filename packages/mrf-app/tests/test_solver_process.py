@@ -419,7 +419,7 @@ def _has_ended(pid: int) -> bool:
     """Whether process ``pid`` is gone or a zombie (an orphan nobody reaps)."""
     try:
         status = Path(f"/proc/{pid}/status").read_text(encoding="ascii")
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second: it ended after the open
         return True
     return "\nState:\tZ" in status
 
