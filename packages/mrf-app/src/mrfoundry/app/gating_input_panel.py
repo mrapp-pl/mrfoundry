@@ -1635,7 +1635,7 @@ class GatingInputPanel(QDockWidget):
             self,
             self.tr("Load gating inputs"),
             start,
-            f"{self._file_filter()};;{self.tr('All files')} (*)",
+            ";;".join((self._file_filter(), self.tr("All files (*)"))),
         )
         return bool(chosen) and self.load_file(Path(chosen))
 
@@ -1860,7 +1860,7 @@ class GatingInputPanel(QDockWidget):
             answer = QMessageBox.question(
                 self,
                 self.tr("Unsaved changes"),
-                f"{self._left_out_text()} {self.tr('Discard them?')}",
+                " ".join((self._left_out_text(), self.tr("Discard them?"))),
                 buttons.Discard | buttons.Cancel,
                 buttons.Cancel,
             )
@@ -2146,9 +2146,9 @@ class GatingInputPanel(QDockWidget):
             name = self.tr("File: {name}").format(name=self._path.name)
         if not self.is_modified:
             return name
-        if self._only_left_out_is_unsaved:
-            return f"{name}\n{self._left_out_text()}"
-        return f"{name}\n{self.tr('Unsaved changes')}"
+        left_out = self._only_left_out_is_unsaved
+        unsaved = self._left_out_text() if left_out else self.tr("Unsaved changes")
+        return f"{name}\n{unsaved}"
 
     def _left_out_text(self) -> str:
         return self.tr(
