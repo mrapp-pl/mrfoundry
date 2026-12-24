@@ -34,6 +34,7 @@ from mrfoundry.project import (
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
+    DISTANCE_REFERENCE_ARRAY,
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
@@ -167,7 +168,8 @@ def test_results_file_holds_the_distance_field_in_meters(tmp_path: Path) -> None
     loaded = load_project(project_path)
     arrays = read_distance_field(loaded, loaded.project.analyses[0])
 
-    assert tuple(sorted(arrays)) == tuple(sorted(DISTANCE_FIELD_ARRAYS))
+    assert sorted(arrays) == sorted([*DISTANCE_FIELD_ARRAYS, DISTANCE_REFERENCE_ARRAY])
+    assert arrays[DISTANCE_REFERENCE_ARRAY].item() == "surface"
     assert arrays["distance_m"].shape == run.analysis.grid.shape
     np.testing.assert_array_equal(arrays["distance_m"], run.analysis.field.values_m)
     np.testing.assert_array_equal(arrays["spacing_m"], run.analysis.grid.spacing_m)

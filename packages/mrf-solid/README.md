@@ -17,6 +17,9 @@ What is here today:
   replace it (`update_step=`); the rest of the run stays the same.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
+- `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
+  is not fully solid. It records every split with the volume of the parts, when and why a region
+  was without a riser (isolated regions), and the cells of each region that froze last.
 - `mrfoundry.solid.niyama`: the thermal gradient, the cooling rate and the Niyama value
   G / sqrt(cooling rate) of every metal cell, as an observer. The evaluation point is a required
   input with a source; there is no threshold and no verdict.
@@ -26,6 +29,23 @@ What is here today:
   one temperature (`melting_temperature_k`).
 - `mrfoundry.solid.solid_fraction`: conversion of a solid fraction between the volume and the
   mass basis.
+- `mrfoundry.solid.native_step`: the time step in C++20 (`mrf-native`), chosen with
+  `update_step=NativeUpdateStep` or, for four threads,
+  `update_step=functools.partial(NativeUpdateStep, threads=4)`. The enthalpies and temperatures
+  have the same bits as those of the NumPy step, for every number of threads. The module says why,
+  and derives the bound for the outer heat. The NumPy step is the reference and the default
+  of `simulate_solidification`; `mrfoundry.workflow` uses this one.
+- `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
+  HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The results of
+  observers are not part of it. The reader
+  checks everything a file declares before it reads the data, and refuses a file above a byte
+  limit. Both need `h5py`, the extra `results` of this package; without it everything else works
+  and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
+  with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
+  has been checked (#2435).
+- `mrfoundry.solid.save_xdmf_description`: a small XDMF file next to a results file, so that
+  ParaView can open it. It also needs `h5py`. Only results files with plain names can have one
+  (the same page says which).
 
 ```python
 result = simulate_solidification(
@@ -36,7 +56,44 @@ result = simulate_solidification(
 )
 result.solidification_time_s  # one value per cell; NaN outside the metal
 result.warnings  # must be shown with the result (rule 11)
+save_solidification_result(result, "results.h5")
 ```
+
+The regions come from an observer passed to the same call:
+
+```python
+regions = LiquidRegions()  # connectivity=6, every_steps=1
+simulate_solidification(..., observers=[regions])
+for region in regions.result.isolated_regions:
+    for event in region.isolations:
+        event.cause, event.seen_s, event.time_s, event.volume_m3
+    region.last_to_freeze
+```
+
+A region is isolated while it holds no riser cell that is not fully solid: because a split cut it
+off, because its riser froze first, or because it never had one (`IsolationCause`). If a riser
+cell melts again, the record stays and says when (`fed_again_s`). An isolated region is a result
+of the thermal calculation, not a verdict on porosity. Regions of a few cells can be an effect of
+the voxel grid; they are reported with their cell count and not filtered. An event is known to the
+time between two labelings, not better: `seen_s` is the last time the old state was seen.
+
+A riser that is too small shows up without any split. In a test with fictitious materials the
+riser of a block is solid after 3.17 s, while 244 of the 544 metal cells are not:
+
+```python
+(region,) = regions.result.regions
+(event,) = region.isolations
+event.cause  # IsolationCause.RISER_FROZE
+event.cell_count  # 244, with volume_m3 and centroid_m
+```
+
+`isolated_regions` lists a region and also the parts it split into later. They hold the same
+metal at different times, so do not add up their volumes. It also keeps a region that was fed
+again later.
+
+One riser cell that is not fully solid is enough for a region not to count as isolated, however
+little liquid is left in it. An empty list therefore does not show that the casting is fed, and is
+no sign of a sound casting.
 
 The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
 
@@ -62,16 +119,40 @@ kelvin up to about 60 % too low or 45 % too high in single cells.
 
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
+How the method works, why the step has a limit and how large the errors are:
+[docs/theory/solidification-solver.md](../../docs/theory/solidification-solver.md). The measured
+accuracy of the solidification times, with a table of voxels per wall:
+[docs/measurements/solid-convergence.md](../../docs/measurements/solid-convergence.md).
+
 Limits of the solver:
 
 - The mold is full at time zero; filling and flow are ignored. `result.assumptions` lists what
   the model leaves out, one sentence each, for the report.
 - The solidification time of a cell is the time at which the whole cell is solid, so on a flat
   front it belongs to the far side of the cell and not to its center.
+- **Coarse grids make the times too long.** The heated layer of the sand is at first thinner than a
+  voxel, so the first sand voxels take up heat too slowly. The run warns
+  (`heated_mold_layer_voxels`) when that layer is thinner than 4 voxels at the last solidification
+  time, with the largest error that was measured for such a layer and a voxel size to try. The
+  number of voxels across the wall does not show this error. Four voxels across the wall, the
+  minimum of the project, gave 3 to 11 % too long on plates and 29 to 66 % on a cube; eight gave 1
+  to 3 % and 9 to 22 %, with fictitious materials and walls of a whole number of voxels. With other
+  walls the error can be larger, in both directions
+  ([measurements](../../docs/measurements/solid-convergence.md)).
+- **No such warning is no proof of exact times.** It speaks for the last solidification time;
+  regions that are solid earlier are less exact. A wall that is not a whole number of voxels becomes
+  too thick or too thin on the grid, which the check does not see: a plate of 5.5 voxels came out 18
+  % too long without a warning. On curved or oblique walls the times can be too short (issue #2408).
+  When the mold conducts several times better near the pouring temperature than below it, the check
+  can miss the error or name too small a one: in tests with fictitious materials the times were up
+  to 34 % too long without a warning (issue #2492). Next to a chill they can be too short or too
+  long, because the metal itself needs more voxels (issue #2473). A run that ends before all metal
+  is solid is not checked.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
   and 8 more for the solid fraction. Ask for few output times on a large grid.
+  The results file is as large: float64 without compression, until ADR 0014 settles both.
 - The solution is not yet compared with an analytic solution of freezing: that needs a page of
   a handbook (`TODO(source)`). The tests use hand calculations and conservation laws.
 
@@ -80,5 +161,28 @@ that is outside by no more than the rounding of one time step counts as the end 
 The package holds no property values: they come from the material files (format:
 `data/materials/README.md`), and its tests use fictitious materials only.
 
-The solver is written in Python with NumPy for readability, not speed. It stays the reference
-for the tests of a later C++20 core.
+The NumPy step is written for readability, not speed. Every test of the solver also runs with the
+native step and compares each single step with the NumPy one.
+
+`tools/bench_solidification_step.py` measures the time and the resident memory of both steps, alone
+and in a whole run. The liquidus and solidification times are taken between the steps, in NumPy
+for both. The benchmark shows that time as well.
+
+**Threads.** Measured with that tool on an idle machine with 4 CPUs, on 9.94 million cells: the
+median step of the NumPy version took 127 ns per cell. The native one took 32 ns with one thread,
+24 ns with two and 12 ns with four (median of three runs; with two they ranged from 17 to 25 ns).
+
+**Memory.** On the same grid, where a fifth of the cells is metal, a whole run with the native step
+and one output state needed 84 bytes per cell. The target of ADR 0014 is about 61. The arrays:
+
+| Array | Bytes per cell |
+|---|---|
+| Enthalpy and temperature, before and after the step (float64) | 32 |
+| Temperature and solid fraction of one output state | 16 |
+| Liquidus time and solidification time on the whole grid, for the result | 16 |
+| Indices of the cells of each material and of the outer faces | 8.4 |
+| Indices, crossing times and flags of the metal cells (28 bytes per metal cell) | 5.6 |
+| Material IDs, in the domain and in the native step | 2 |
+
+That is about 80. The work memory of the native step is part of the rest. The step alone, material
+IDs included, needs about 2 bytes per cell, the NumPy step 85.

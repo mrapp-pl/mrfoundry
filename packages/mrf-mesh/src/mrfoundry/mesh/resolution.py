@@ -83,6 +83,16 @@ about ``m`` voxels times the cosine of the surface slope; a true ridge point has
 values nearby except where the wall meets a thicker section, within about ``D + m h`` of
 the junction. Both parameters were chosen from randomly rotated T0 plates and junctions.
 
+Rounding. On a grid of cubic voxels ``D / h`` is the square root of a whole number, so the
+values of ``D`` often meet a limit of the ridge test exactly: two neighbors are equally deep,
+a window ends on a voxel center, a peak lies exactly ``e h`` higher, or ``D`` falls equally
+fast on two axes. On other grids the depth of a hidden ridge (below) can also meet its lower
+limit exactly. ``D`` is computed in single precision, so these comparisons allow
+:data:`DISTANCE_FIELD_RTOL`; with less, rounding decides, and with it the absolute size of the
+model (issue #2233). Two equally deep points still take the order that rounding gives them,
+so where several hidden ridges (below) are equally deep, the thickness stated for them can be
+that of any of them.
+
 Hidden ridges. The ridge test also rejects the ridge of a short section that ends in a
 thicker one when the window reaches into the thicker section: for a cylindrical boss of
 radius ``R`` and height ``2 R`` on a thicker block, the end of its axis lies ``R`` from the
@@ -212,12 +222,6 @@ RIDGE_WINDOW_MARGIN_VOXELS = 3.0
 """Window reach beyond ``D``, in voxels, of the ridge test (see the module docstring). A
 numerical parameter, not a physical constant."""
 
-_HALF_WIDTH_RTOL = 1e-9
-"""Relative tolerance when converting a window reach to whole voxels."""
-
-_SLOPE_RTOL = 1e-9
-"""Relative tolerance below which two axes count as equally steep (the first one wins)."""
-
 _ESTIMATE_BAND_VOXELS = 0.5
 """Ridge points up to this many voxels above the smallest ridge value are searched for the
 smallest estimate ``D + D_1``. Not a tuning parameter: since ``D_1 >= D - h``, a deeper
@@ -253,9 +257,10 @@ their limits and the exceptions (solid blocks on grids of 256³ and 512³ voxels
 ``docs/measurements/edt-threads.md``."""
 
 DISTANCE_FIELD_RTOL = 1e-6
-"""Relative precision of the distance field, which the ``edt`` package computes in single
-precision (about 6e-8). An estimated voxel count this close below the required one passes,
-so that a wall of exactly ``N`` voxels is not reported as too thin by rounding."""
+"""Relative precision of the distance transform of the wall estimate, which the ``edt`` package
+computes in single precision (about 6e-8). An estimated voxel count this close below the required
+one passes, so that a wall of exactly ``N`` voxels is not reported as too thin by rounding. The
+ridge test allows it too ("Rounding" in the module docstring)."""
 
 RIDGE_TOLERANCE_VOXELS = 1.0
 """Sampling tolerance, in voxels, of the ridge test (see the module docstring). A
@@ -659,8 +664,8 @@ def _window_half_widths(
     """Half-widths in voxels, per axis, of a window that reaches ``value + margin``."""
     reach = values_m[:, np.newaxis] + margin_m
     voxels: NDArray[np.float64] = reach / np.asarray(spacing_m)[np.newaxis, :]
-    # A reach of k voxels up to floating-point noise needs k voxels, not k + 1.
-    half: NDArray[np.int64] = np.ceil(voxels - _HALF_WIDTH_RTOL * voxels).astype(np.int64)
+    # A reach of k voxels up to the rounding of the field needs k voxels, not k + 1.
+    half: NDArray[np.int64] = np.ceil(voxels - DISTANCE_FIELD_RTOL * voxels).astype(np.int64)
     return half
 
 
@@ -672,6 +677,7 @@ def _across_ridge_values(
     Along each grid axis the point has two face neighbors. The axis across the ridge is the
     one on which the distance field falls fastest, measured by the drop to the lower of the
     two neighbors per voxel edge; ``D_1`` is the higher of the two neighbors on that axis.
+    The first axis wins when two are equally steep up to the rounding of the field.
     A neighbor outside the grid counts as zero (the grid border is outside the solid).
 
     Args:
@@ -694,7 +700,7 @@ def _across_ridge_values(
             has_down, flat_field[np.where(has_down, points - strides[axis], points)], 0.0
         )
         slope = (values - np.minimum(up, down)) / spacing_m[axis]
-        steeper = slope > best_slope * (1.0 + _SLOPE_RTOL)
+        steeper = slope > best_slope + DISTANCE_FIELD_RTOL * values / spacing_m[axis]
         best_slope = np.where(steeper, slope, best_slope)
         across = np.where(steeper, np.maximum(up, down), across)
     result: NDArray[np.float64] = across
@@ -717,7 +723,10 @@ def _sorted_candidates(
     """Flat indices and values of the inside local maxima, in increasing order of value."""
     from scipy import ndimage  # heavy: keep it off the import path of the CLI
 
-    is_candidate = np.less_equal(ndimage.maximum_filter(field, size=3, mode="constant"), field)
+    highest = ndimage.maximum_filter(field, size=3, mode="constant")
+    highest *= 1.0 - DISTANCE_FIELD_RTOL  # equally deep neighbors differ by rounding
+    is_candidate = np.less_equal(highest, field)
+    del highest
     is_candidate &= mask
     flat = np.flatnonzero(is_candidate)
     del is_candidate
@@ -801,7 +810,9 @@ def _ridges(
     flat, values = _sorted_candidates(field, grid.mask)
     h = grid.max_spacing_m
     tolerance = RIDGE_TOLERANCE_VOXELS * h
-    hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h
+    # Factor on a limit: the rounding of the field ("Rounding" in the module docstring).
+    rounded_down = 1.0 - DISTANCE_FIELD_RTOL
+    hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h * rounded_down
     hidden: int | None = None
     known: dict[int, bool] = {}
 
@@ -838,7 +849,9 @@ def _ridges(
             last = min(first + _CANDIDATE_BATCH, stop)
             i, j, m = np.unravel_index(flat[first:last], shape)
             peak = window_max[i - low[0], j - low[1], m - low[2]]
-            on_ridge[first - start : last - start] = values[first:last] + tolerance >= peak
+            on_ridge[first - start : last - start] = (
+                values[first:last] + tolerance >= peak * rounded_down
+            )
         del window_max
         group_values = values[start:stop]
         if ridge is None:
@@ -872,7 +885,7 @@ def _ridges(
     hidden_m: float | None = None
     hidden_thickness: float | None = None
     # Only a rejected maximum clearly below the ridge hides a thinner section.
-    if hidden is not None and values[hidden] + tolerance < ridge:
+    if hidden is not None and values[hidden] + tolerance < ridge * rounded_down:
         hidden_m = float(values[hidden])
         point = flat[hidden : hidden + 1]
         hidden_thickness = hidden_m + float(_across_ridge_values(field, point, grid.spacing_m)[0])

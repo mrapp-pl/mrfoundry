@@ -72,6 +72,8 @@ Warnings (rule 11)
   it, so cooling surface may be missing from the regions.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
+* The bodies of the surface cannot be told apart, so faces inside the casting may count as
+  cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 * The region has no voxel, or touches no casting surface: the modulus is undefined
   (``modulus_m`` is ``None``). The value of the warning (0 voxels, 0 m2) lies below the
   range it gives (at least one voxel, a positive cooling area).
@@ -166,6 +168,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.limit_text import percent_above_limit_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, checked_total_volume_m3
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.surface_attribution import (
@@ -175,8 +178,8 @@ from mrfoundry.mesh.surface_attribution import (
     attribute_labels,
     attribute_surface,
     checked_labels,
-    checked_triangles,
     coarse_samples_warning,
+    unknown_bodies_warning,
 )
 
 __all__ = [
@@ -207,13 +210,14 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "5"
+MODULUS_METHOD_VERSION: Final = "7"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
 outer faces of overlapping bodies once; version 4 counts the surface of a void as cooling
 surface when all normals of the model are inverted; version 5 samples long, thin triangles
-of the surface by their area."""
+of the surface by their area; version 6 keeps bodies that share a complete edge apart; version 7
+gives the right area for more bodies that were joined and separated the wrong way round."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -368,7 +372,7 @@ def region_modulus(
     grid: VoxelGrid,
     labels: ArrayLike,
     region: int,
-    triangles_m: ArrayLike,
+    surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
     attribution: SurfaceAttribution | None = None,
@@ -381,8 +385,9 @@ def region_modulus(
             region of the voxel (for M0, ``grid.mask`` itself: the whole casting is region
             1). Labeled voxels must lie inside the solid.
         region: The label of the region; a positive integer.
-        triangles_m: Triangles of the closed surface mesh of the casting, shape
-            ``(n, 3, 3)``, in meters.
+        surface: The closed surface mesh of the casting, or its triangles, shape
+            ``(n, 3, 3)``, in meters. A mesh keeps its bodies apart
+            (:func:`~mrfoundry.mesh.surface_attribution.attribute_surface`).
         reference_volume_m3: Volume the voxel volume of the region should match (for the
             whole casting, the volume enclosed by the surface mesh, where bodies overlap
             that of :func:`union_reference_volume_m3`); a deviation beyond
@@ -401,7 +406,7 @@ def region_modulus(
     _check_reference_volume(reference_volume_m3)
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, checked_triangles(triangles_m))
+        attribution = attribute_labels(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
     contact = _contact_area_m2(grid, label_array, region)
     return _region_result(grid, region, count, contact, attribution, reference_volume_m3)
@@ -421,7 +426,7 @@ def _region_moduli(
     grid: VoxelGrid,
     labels: ArrayLike,
     regions: Iterable[int],
-    triangles_m: ArrayLike,
+    surface: SurfaceMesh | ArrayLike,
 ) -> tuple[RegionModulus, ...]:
     """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
 
@@ -439,7 +444,7 @@ def _region_moduli(
     """
     numbers = [_region_number(region) for region in regions]
     label_array = checked_labels(grid, labels)
-    attribution = attribute_labels(grid, label_array, checked_triangles(triangles_m))
+    attribution = attribute_labels(grid, label_array, surface)
     if not numbers:
         return ()
     counts, faces = _region_counts(label_array, max(numbers))
@@ -552,9 +557,9 @@ def _region_result(
         )
         if deviation_warning is not None:
             warnings.append(deviation_warning)
-    coarse = coarse_samples_warning(attribution)
-    if coarse is not None:
-        warnings.append(coarse)
+    for warning in (coarse_samples_warning(attribution), unknown_bodies_warning(attribution)):
+        if warning is not None:
+            warnings.append(warning)
     share = attribution.unattributed_fraction
     if share > UNRESOLVED_SURFACE_TOLERANCE:
         share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
@@ -693,7 +698,7 @@ def volume_deviation_warning(
 
 def casting_modulus(
     grid: VoxelGrid,
-    triangles_m: ArrayLike,
+    surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
 ) -> RegionModulus:
@@ -702,7 +707,7 @@ def casting_modulus(
 
     Args:
         grid: The voxel grid of the casting.
-        triangles_m: Triangles of its closed surface mesh, shape ``(n, 3, 3)``, in meters.
+        surface: Its closed surface mesh, or the triangles, as for :func:`region_modulus`.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
             where bodies overlap, that of :func:`union_reference_volume_m3`.
 
@@ -712,5 +717,5 @@ def casting_modulus(
     # The mask is the label array itself, without a copy: True is label 1, CASTING_REGION.
     labels = grid.mask
     return region_modulus(
-        grid, labels, CASTING_REGION, triangles_m, reference_volume_m3=reference_volume_m3
+        grid, labels, CASTING_REGION, surface, reference_volume_m3=reference_volume_m3
     )

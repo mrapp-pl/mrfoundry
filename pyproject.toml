@@ -29,6 +29,7 @@ dev = [
     "import-linter>=2.1",
     "jsonschema>=4.23",
     "pyopencl>=2026.1",
+    "mrf-solid[results]",
 ]
 # Windows installer build (see installer/README.md); not installed by a plain `uv sync`.
 installer = [
@@ -52,6 +53,7 @@ mrf-geometry = { workspace = true }
 mrf-mesh = { workspace = true }
 mrf-analysis = { workspace = true }
 mrf-solid = { workspace = true }
+mrf-native = { workspace = true }
 mrf-rules = { workspace = true }
 mrf-cad = { workspace = true }
 mrf-workflow = { workspace = true }
@@ -130,7 +132,7 @@ disallow_incomplete_defs = true
 
 # Third-party packages without type information.
 [[tool.mypy.overrides]]
-module = ["edt", "jsonschema", "scipy", "scipy.*"]
+module = ["edt", "h5py", "jsonschema", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 # --strict level for the core types and the rules engine.

@@ -22,9 +22,16 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
+from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
+)
+from mrfoundry.analysis.feeding_convergence import (
+    FEEDING_DEFICIT_CHANGE_QUANTITY,
+    FEEDING_FED_ON_ONE_GRID_QUANTITY,
+    FEEDING_ROUTES_UNCHECKED_QUANTITY,
 )
 from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
@@ -32,8 +39,12 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
     HOT_SPOT_UNMATCHED_QUANTITY,
+    NECK_RADIUS_CHANGE_QUANTITY,
+    NECK_RADIUS_UNCHECKED_QUANTITY,
+    NECK_UNMATCHED_QUANTITY,
 )
 from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
@@ -86,9 +97,13 @@ from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     CUT_BODY_QUANTITY,
+    CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
+    OPEN_TOP_AREA_RATIO_QUANTITY,
+    THIN_CUT_END_QUANTITY,
+    WHOLE_BODY_QUANTITY,
 )
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -96,7 +111,10 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
-from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
@@ -108,7 +126,22 @@ from mrfoundry.workflow.gating import (
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
+from mrfoundry.workflow.hot_spot_check import (
+    CONNECTIVITY_QUANTITY,
+    MELTED_AGAIN_QUANTITY,
+    NOT_SOLID_QUANTITY,
+    ORDER_QUANTITY,
+    UNMATCHED_HOT_SPOTS_QUANTITY,
+    UNMATCHED_REGIONS_QUANTITY,
+    UNTESTED_QUANTITY,
+)
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
+from mrfoundry.workflow.solidification import (
+    MOLD_HEIGHT_QUANTITY,
+    PROFILE_MATERIALS_QUANTITY,
+    SYMMETRY_PLANE_QUANTITY,
+    UNCUT_CASTING_QUANTITY,
+)
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -620,9 +653,27 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them is too large. Give a finer voxel "
+                "closed and the distance field next to them can be too large. Give a finer voxel "
                 "spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
+            return self.tr(
+                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
+                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
+                "the whole casting is measured to voxel centers "
+                "outside it and not to its surface: distances can be too large by up to about "
+                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
+                "if they form one casting."
+            ).format(diagonal=self.mm(warning.valid_min))
+        if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
+            return self.tr(
+                "The distance fields at h and h/2 are not measured the same way: separate bodies "
+                "lie less than one voxel diagonal apart on one of the two grids only, so part of "
+                "the difference between the grids comes from that and not from the voxel size. "
+                "Use a voxel spacing at which neither grid warns about such a gap."
+            )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(
                 "{share} % of the surface lies on sections with fewer voxels across them than "
@@ -673,6 +724,38 @@ class FieldPanel(QDockWidget):
                 "of 1, so the cooling area and the modulus of a small feeding zone can be wrong. "
                 "A finer voxel spacing does not help."
             ).format(width=self.number(width))
+        if warning.quantity == PROFILE_MATERIALS_QUANTITY:
+            return self.tr(
+                "The materials come from a foundry profile that is a draft: its values are not "
+                "reviewed and released."
+            )
+        if warning.quantity == SYMMETRY_PLANE_QUANTITY:
+            return self.tr(
+                "The symmetry plane of the solidification simulation lies in the mold, not in the "
+                "metal. If the model is a casting cut in half there, the calculated times can be "
+                "much too short: give that side a sand thickness of 0. The plane is right only "
+                "where the mold holds the mirror image of the casting on the other side of it."
+            )
+        if warning.quantity == MOLD_HEIGHT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The height of the mold above the open top was not given, so the sand thickness "
+                "sets it: {height} mm above the highest open top. If the open top is level with "
+                "the mold, the metal freezes sooner in the calculation than in reality. Give the "
+                "real height of the mold above the open top."
+            ).format(height=self.mm(warning.value))
+        if warning.quantity == UNCUT_CASTING_QUANTITY:
+            return self.tr(
+                "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "
+                "not the casting. If the casting is cut in half there, cut the risers and the "
+                "gating at the same plane; otherwise the calculated times can be much too short."
+            )
+        if warning.quantity == SURFACE_BODIES_QUANTITY:
+            return self.tr(
+                "The bodies of the surface mesh cannot be told apart. Where they touch or "
+                "overlap, faces inside the casting count as casting surface, so the cooling "
+                "area can be too large and the solidification modulus too small. Join the "
+                "bodies into one in the CAD program, or repair the orientation of the triangles."
+            )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."
@@ -698,6 +781,13 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
+            return self.tr(
+                "{share} % of the volume of a feeding zone could as well belong to another zone: "
+                "the grid cannot tell to which one it is joined best. Equal parts of the casting "
+                "can get different zones, so do not rely on the volume and the modulus of these "
+                "zones. A finer voxel spacing may not change that."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
@@ -711,6 +801,23 @@ class FieldPanel(QDockWidget):
                 "the riser (Heuvers criterion). Give the zone its own riser, pad the necks by "
                 "that much, or put a chill on it."
             ).format(deficit=self.mm(warning.value))
+        if warning.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, the largest deficit on the feeding route of a "
+                "zone changes by {change} mm, more than the grid error allows. This can happen "
+                "when two ways to a riser are nearly equally wide. Plan for at least the larger "
+                "deficit, or check on a finer grid."
+            ).format(change=self.mm(warning.value))
+        if warning.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY:
+            return self.tr(
+                "A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone "
+                "a riser of its own."
+            )
+        if warning.quantity == FEEDING_ROUTES_UNCHECKED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The change of the feeding between the two voxel spacings was not checked "
+                "(zones: {count})."
+            ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
             return self.tr(
                 "The number of hot spots changes when the voxel spacing is halved; the "
@@ -727,6 +834,23 @@ class FieldPanel(QDockWidget):
                 "finer grid places it, more than the two voxel sizes allow; its position "
                 "depends on the grid. Use the finer voxel spacing."
             ).format(offset=self.mm(warning.value))
+        if warning.quantity == NECK_RADIUS_CHANGE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, the radius of a neck changes by {change} mm, "
+                "more than the two voxel sizes allow; it depends on the grid. Use the finer voxel "
+                "spacing."
+            ).format(change=self.mm(warning.value))
+        if warning.quantity == NECK_UNMATCHED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A neck with a radius of {radius} mm found at one voxel spacing does not exist at "
+                "the other; the necks depend on the grid. Use the finer voxel spacing."
+            ).format(radius=self.mm(warning.value))
+        if warning.quantity == NECK_RADIUS_UNCHECKED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The change of the neck radius between the two voxel spacings was not checked "
+                "(necks: {count}): the distances were not measured to the surface of the casting, "
+                "so the uncertainty of the radius is not known."
+            ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
@@ -752,8 +876,26 @@ class FieldPanel(QDockWidget):
         if warning.quantity == CUT_BODY_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel grid of the casting and the mold cuts off part of a chill or a sleeve "
-                "(voxels: {count}). Give a larger sand thickness on that side."
+                "(voxels: {count}). Give a larger sand thickness on that side, or a higher mold "
+                "above the open top."
             ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CUT_GAP_QUANTITY:
+            return self.tr(
+                "A body, or a part of it, ends just before the plane where metal is cut, with mold "
+                "between them. If it is cut at the same plane, make the faces of the cut lie in "
+                "one plane."
+            )
+        if warning.quantity == THIN_CUT_END_QUANTITY:
+            return self.tr(
+                "A body is too thin for the grid at the plane where metal is cut, so it has no "
+                "voxels there. Use a finer grid."
+            )
+        if warning.quantity == WHOLE_BODY_QUANTITY:
+            return self.tr(
+                "On a side with a sand thickness of 0 one metal body ends with a flat face at the "
+                "middle of another. If that face is the plane of symmetry, the calculated times "
+                "are wrong: cut all metal bodies there. If it is not, ignore this warning."
+            )
         if warning.quantity == DISPUTED_CELLS_QUANTITY and warning.value is not None:
             return self.tr(
                 "Bodies of different mold materials overlap, and no rule says which one comes "
@@ -772,6 +914,12 @@ class FieldPanel(QDockWidget):
                 "metal surface, so a solidification simulation takes the heat transfer coefficient "
                 "there wrong by this factor. A finer voxel spacing does not change the factor for "
                 "an oblique or curved surface."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        if warning.quantity == OPEN_TOP_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces of an open riser or casting top have {ratio} times its area, so "
+                "a solidification simulation takes the heat lost through it wrong by about this "
+                "factor. A finer voxel spacing makes the difference smaller."
             ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
         if warning.quantity == INTERFACE_RATIO_UNCERTAINTY_QUANTITY and warning.value is not None:
             return self.tr(
@@ -863,5 +1011,41 @@ class FieldPanel(QDockWidget):
                 "the casting. Ingates of this size cannot exist: check the unit in which the "
                 "areas were entered. An ingate velocity calculated from a wrong area, and its "
                 "velocity check, have no meaning until the areas are corrected."
+            )
+        if warning.quantity == UNMATCHED_HOT_SPOTS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Hot spots of the geometry near which no metal froze last in the simulation: "
+                "{count}. The two disagree there."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == UNMATCHED_REGIONS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Regions that froze last in the simulation, away from every hot spot of the "
+                "geometry: {count}. The two disagree there."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == ORDER_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Pairs of hot spots in which the larger one froze earlier than the smaller one "
+                "in the simulation: {count}."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == UNTESTED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Hot spots whose match with the simulation proves nothing: {count}. The "
+                "geometry gives a plane or an axis there, most of the metal is within the "
+                "tolerance, the size of the cells decides the match, or the metal melted again."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == MELTED_AGAIN_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Regions of the simulation that melted again as a whole: {count}. They do not "
+                "show where metal froze last."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == NOT_SOLID_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Regions that were not solid when the simulation ended: {count}. Where they "
+                "freeze last is not known."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CONNECTIVITY_QUANTITY:
+            return self.tr(
+                "The comparison of the hot spots with the simulation depends on whether liquid "
+                "cells that touch only at an edge or a corner count as connected."
             )
         return warning.message

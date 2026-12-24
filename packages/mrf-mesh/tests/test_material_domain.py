@@ -9,6 +9,8 @@ import dataclasses
 import json
 import math
 import tracemalloc
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -30,6 +32,7 @@ from mrfoundry.mesh import (
     MaterialEntry,
     MaterialTable,
     OpenSurfaceError,
+    OpenTop,
     PlanePlacement,
     ReferencePlane,
     VoxelGrid,
@@ -1054,9 +1057,12 @@ def test_sand_thickness_is_required_and_checked() -> None:
             sand_material=FILLING_SAND,
         )
 
-    for value in (0.0, -0.01, math.nan, math.inf, [(1.0, 1.0), (1.0, 0.0), (1.0, 1.0)]):
-        with pytest.raises(ValueError, match="positive and finite"):
+    for value in (-0.01, math.nan, math.inf, [(1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]):
+        with pytest.raises(ValueError, match="finite and not negative"):
             build(value)
+    for zeros in (0.0, np.zeros((3, 2))):
+        with pytest.raises(ValueError, match="0 on every side"):
+            build(zeros)
     for wrong_shape in ([0.01, 0.01, 0.01], [0.01, 0.01], [[0.01] * 3] * 2):
         with pytest.raises(ValueError, match="a pair"):
             build(wrong_shape)
@@ -1177,3 +1183,1046 @@ def test_mold_cells_cost_one_byte_each(monkeypatch: pytest.MonkeyPatch) -> None:
     assert small == 44**3
     # The checks of the body set the peak of the small domain.
     assert large_peak <= large + max(small_peak, fixed)
+
+
+# Open tops -----------------------------------------------------------------------------
+
+
+def _open(
+    *bodies: DomainBody,
+    names: tuple[str, ...],
+    up: ArrayLike | None = (0.0, 0.0, 1.0),
+    sand_cells: float = 4,
+    lattice: GridLayout | None = None,
+) -> GeneratedMaterialDomain:
+    return generate_material_domain(
+        bodies,
+        _lattice() if lattice is None else lattice,
+        sand_thickness_m=sand_cells * H,
+        sand_material=FILLING_SAND,
+        open_tops=names,
+        up=up,
+    )
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+def test_there_is_no_mold_above_an_open_top(axis: int, upwards: bool) -> None:
+    # A box of 4 x 5 x 6 cells in 4 cells of sand on each side.
+    size = (4, 5, 6)
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4.0, 5.0, 6.0)))
+    up = np.zeros(3)
+    up[axis] = 3.0 if upwards else -3.0
+    result = _open(casting, names=("casting",), up=up)
+    ids = result.domain.material_ids
+    assert ids.shape == (12, 13, 14)
+    shaft = [slice(4, 4 + n) for n in size]
+    shaft[axis] = slice(4 + size[axis], None) if upwards else slice(0, 4)
+    expected = np.zeros(ids.shape, dtype=bool)
+    expected[tuple(shaft)] = True
+    np.testing.assert_array_equal(ids == 0, expected)
+
+    top_cells = 4 * 5 * 6 // size[axis]
+    metal = result.domain.table.material_id(CASTING, ALLOY)
+    assert result.domain.face_area_m2(metal, 0) == pytest.approx(top_cells * H * H)
+    [top] = result.open_tops
+    assert (top.axis, top.upwards, top.name, top.material_id) == (axis, upwards, "casting", metal)
+    assert top.voxel_area_m2 == pytest.approx(top_cells * H * H)
+    assert top.surface_area_m2 == pytest.approx(top_cells * H * H)
+    # The rest of the surface, 2 * (4*5 + 4*6 + 5*6) = 148 faces with the top, meets the mold.
+    [interface] = result.interfaces
+    assert interface.voxel_area_m2 == pytest.approx((148 - top_cells) * H * H)
+    assert interface.surface_area_m2 == pytest.approx((148 - top_cells) * H * H)
+    assert result.warnings == ()
+    sign = "+" if upwards else "-"
+    assert result.to_provenance()["generation"]["open_tops"][0]["up"] == f"{sign}{'xyz'[axis]}"
+
+
+def test_only_the_named_body_is_open() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 4)))
+    low = _body("low", RISER, _box((0, 0, 4), (4, 4, 8)))
+    high = _body("high", RISER, _box((6, 6, 4), (10, 10, 12)))
+    closed = _domain(casting, low, high)
+    assert closed.open_tops == ()
+    assert closed.domain.cells_of(0) == 0
+    one = _open(casting, low, high, names=("high",))
+    # 4 x 4 columns through the 4 cells of sand above the highest metal.
+    assert one.domain.cells_of(0) == 16 * 4
+    both = _open(casting, low, high, names=("high", "low"))
+    assert both.domain.cells_of(0) == 16 * 4 + 16 * 8
+    # In the order of the bodies.
+    assert [top.name for top in both.open_tops] == ["low", "high"]
+    ids = both.domain.material_ids
+    np.testing.assert_array_equal(ids[ids != 0], closed.domain.material_ids[ids != 0])
+
+
+def test_a_shoulder_below_the_open_level_stays_under_mold() -> None:
+    lower, upper = _box((0, 0, 0), (8, 8, 4)), _box((2, 2, 2), (6, 6, 8))
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([lower.vertices_m, upper.vertices_m]),
+        np.concatenate([lower.faces, upper.faces + len(lower.vertices_m)]),
+    )
+    result = _open(_body("riser", RISER, mesh), names=("riser",))
+    assert result.domain.cells_of(0) == 16 * 4
+    assert result.open_tops[0].surface_area_m2 == pytest.approx(16 * H * H)
+
+
+def test_the_staircase_of_a_round_open_top_is_reported() -> None:
+    solid = t0.cylinder(0.05, 0.06)
+    grid = generate_voxel_grid(solid.mesh, H).grid
+    result = generate_material_domain(
+        [_body("riser", RISER, solid.mesh)],
+        grid,
+        sand_thickness_m=4 * H,
+        sand_material=FILLING_SAND,
+        open_tops=["riser"],
+        up=[0, 0, 1],
+    )
+    [top] = result.open_tops
+    # The polygon of 256 sides has n/2 * r^2 * sin(2 pi / n) of area.
+    area_m2 = 128 * 0.05**2 * np.sin(2 * np.pi / 256)
+    assert top.surface_area_m2 == pytest.approx(area_m2, rel=1e-6)
+    columns = np.count_nonzero(grid.mask.any(axis=2))
+    assert top.voxel_area_m2 == pytest.approx(columns * H * H)
+    [warning] = [
+        w for w in result.warnings if w.quantity == material_domain.OPEN_TOP_AREA_RATIO_QUANTITY
+    ]
+    assert warning.value == pytest.approx(columns * H * H / area_m2, rel=1e-6)
+    [interface] = result.interfaces
+    side_and_bottom_m2 = solid.mesh.area_m2 - area_m2
+    assert interface.surface_area_m2 == pytest.approx(side_and_bottom_m2, rel=1e-6)
+
+
+def _joined(*meshes: SurfaceMesh) -> SurfaceMesh:
+    """One body of several shells."""
+    first = np.cumsum([0, *(len(mesh.vertices_m) for mesh in meshes)])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([mesh.vertices_m for mesh in meshes]),
+        np.concatenate([mesh.faces + n for mesh, n in zip(meshes, first, strict=False)]),
+        merge_vertices=False,
+    )
+
+
+def _shaped_top(height_m: Callable[[NDArray[np.float64]], NDArray[np.float64]]) -> SurfaceMesh:
+    """A box of 8 x 8 x 8 cells with small triangles, whose top is raised by ``height_m``."""
+    box = trimesh.creation.box(bounds=[[0.0] * 3, [8 * H] * 3]).subdivide().subdivide().subdivide()
+    vertices = np.array(box.vertices)
+    top = vertices[:, 2] > 8 * H - 1e-9
+    vertices[top, 2] += height_m(vertices[top])
+    return SurfaceMesh.from_arrays(vertices, box.faces)
+
+
+@pytest.mark.parametrize(
+    ("name", "height_m"),
+    [
+        ("tilted by 1e-5", lambda v: 1e-5 * v[:, 0]),
+        ("tilted by 1.9 %", lambda v: 0.019 * v[:, 0]),
+        ("dome of 10 m", lambda v: -((v[:, 0] - 0.02) ** 2 + (v[:, 1] - 0.02) ** 2) / 20.0),
+    ],
+)
+@pytest.mark.parametrize("fine", [True, False])
+def test_a_top_that_is_level_for_the_grid_is_open(name: str, height_m: Any, fine: bool) -> None:
+    mesh = _shaped_top(height_m)
+    if not fine:
+        box = _box((0, 0, 0), (8, 8, 8))
+        vertices = box.vertices_m.copy()
+        top = vertices[:, 2] > 0.02
+        vertices[top, 2] += height_m(vertices[top])
+        mesh = SurfaceMesh.from_arrays(vertices, box.faces)
+    result = _open(_body("riser", RISER, mesh), names=("riser",))
+    [top_of] = result.open_tops
+    assert top_of.voxel_area_m2 == pytest.approx(64 * H * H), name
+    assert top_of.surface_area_m2 == pytest.approx(64 * H * H, rel=1e-6), name
+    assert material_domain.OPEN_TOP_AREA_RATIO_QUANTITY not in _quantities(result)
+
+
+@pytest.mark.parametrize(
+    ("height_m", "message"),
+    [
+        (lambda v: 0.021 * v[:, 0], "not flat"),
+        (lambda v: 0.05 * v[:, 0], "not flat"),
+        (lambda v: v[:, 0], "not flat"),
+        # Level over a strip one cell wide, then down.
+        (lambda v: -0.05 * np.maximum(v[:, 0] - H, 0.0), "not flat"),
+        # A point that no cell center meets.
+        (lambda v: np.where(np.hypot(v[:, 0] - 0.02, v[:, 1] - 0.02) < 1e-9, 3 * H, 0.0), None),
+    ],
+)
+def test_a_top_that_is_not_level_is_refused(height_m: Any, message: str | None) -> None:
+    body = _body("riser", RISER, _shaped_top(height_m))
+    with pytest.raises(ValueError, match=message or r"not flat|too thin for the grid"):
+        _open(body, names=("riser",))
+
+
+def _two_levels(left: float, right: float) -> SurfaceMesh:
+    """A box of 8 x 8 cells whose halves, which touch, end at two heights in cells."""
+    return _joined(_box((0, 0, 0), (4, 8, left)), _box((4, 0, 0), (8, 8, right)))
+
+
+def test_a_step_that_the_grid_cannot_show_belongs_to_the_top() -> None:
+    # A step of 0.4 cells in one layer: 64 cells are open, and both levels have their area.
+    result = _open(_body("riser", RISER, _two_levels(4.0, 4.4)), names=("riser",))
+    assert result.open_tops[0].voxel_area_m2 == pytest.approx(64 * H * H)
+    assert result.open_tops[0].surface_area_m2 == pytest.approx(64 * H * H)
+    # 0.6 cells higher is a shoulder: the lower half stays under mold.
+    [top] = _open(_body("riser", RISER, _two_levels(4.0, 4.6)), names=("riser",)).open_tops
+    assert top.voxel_area_m2 == pytest.approx(32 * H * H)
+    assert top.surface_area_m2 == pytest.approx(32 * H * H)
+    # A rib that has no cell of its own stands 5 cells higher.
+    rib = _joined(_box((0, 0, 0), (8, 8, 4)), _box((2.6, 0, 2), (3.4, 8, 9)))
+    with pytest.raises(ValueError, match="too thin for the grid"):
+        _open(_body("riser", RISER, rib), names=("riser",))
+
+
+def test_the_top_reaches_half_a_cell_down() -> None:
+    # Both levels are in the layer of cells with their centers at 3.5.
+    [top] = _open(_body("riser", RISER, _two_levels(3.95, 4.4)), names=("riser",)).open_tops
+    assert top.surface_area_m2 == pytest.approx(64 * H * H)
+    with pytest.raises(ValueError, match="not flat"):
+        _open(_body("riser", RISER, _two_levels(3.85, 4.4)), names=("riser",))
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_a_top_on_a_plane_of_cell_centers_is_refused(sign: float) -> None:
+    # The halves are 0.2 cells apart, but only one reaches the centers at 4.5.
+    mesh = _two_levels(4.4, 4.6)
+    if sign < 0.0:
+        mesh = SurfaceMesh.from_arrays(
+            mesh.vertices_m * [1.0, 1.0, -1.0], mesh.faces[:, ::-1], merge_vertices=False
+        )
+    with pytest.raises(ValueError, match="plane of cell centers"):
+        _open(_body("riser", RISER, mesh), names=("riser",), up=(0, 0, sign))
+    # So does a top at 8.5 cells that rises by 40 um over its width.
+    tilted = _shaped_top(lambda v: 0.5 * H - 2e-5 + 1e-3 * v[:, 0])
+    if sign < 0.0:
+        tilted = SurfaceMesh.from_arrays(
+            tilted.vertices_m * [1.0, 1.0, -1.0], tilted.faces[:, ::-1]
+        )
+    with pytest.raises(ValueError, match="plane of cell centers"):
+        _open(_body("riser", RISER, tilted), names=("riser",), up=(0, 0, sign))
+
+
+def _frustum(rings: list[tuple[float, float]]) -> SurfaceMesh:
+    """A solid of revolution about z with 128 sides, from (radius, height) in cells."""
+    angle = np.linspace(0.0, 2.0 * math.pi, 128, endpoint=False)
+    circle = np.stack([np.cos(angle), np.sin(angle)], axis=1)
+    points = np.concatenate([np.insert(circle * r, 2, z, axis=1) for r, z in rings])
+    points = np.concatenate([points, [[0, 0, rings[0][1]], [0, 0, rings[-1][1]]]])
+    a = np.arange(128)
+    b = (a + 1) % 128
+    faces = [np.stack([b, a, np.full(128, len(points) - 2)], axis=1)]
+    for level in range(len(rings) - 1):
+        low, high = 128 * level, 128 * (level + 1)
+        faces.append(np.stack([a + low, b + low, b + high], axis=1))
+        faces.append(np.stack([a + low, b + high, a + high], axis=1))
+    last = 128 * (len(rings) - 1)
+    faces.append(np.stack([a + last, b + last, np.full(128, len(points) - 1)], axis=1))
+    return SurfaceMesh.from_arrays(points * H, np.concatenate(faces))
+
+
+_DRAFT = 20.0 * math.tan(math.radians(3.0))
+
+
+@pytest.mark.parametrize(
+    "rings",
+    [
+        [(10.0 + _DRAFT, 0.0), (10.0, 20.0)],  # draft of 3 degrees, wider at the base
+        [(10.0 - _DRAFT, 0.0), (10.0, 20.0)],  # wider at the top
+        [(10.0, 0.0), (10.0, 19.9), (9.9, 20.0)],  # a chamfer of 0.1 cells
+        [(10.0, 0.0), (10.0, 19.6), (9.6, 20.0)],
+    ],
+)
+def test_a_riser_with_draft_or_a_chamfer_has_an_open_top(rings: list[tuple[float, float]]) -> None:
+    # Wherever the riser stands on the grid of the casting.
+    mesh = _frustum(rings)
+    radius = rings[-1][0]
+    rng = np.random.default_rng(0)
+    for shift in rng.random((12, 3)):
+        shift[2] = 0.7 * shift[2] - 0.2  # its top is not on a plane of cell centers
+        moved = SurfaceMesh.from_arrays(mesh.vertices_m + shift * H, mesh.faces)
+        [top] = _open(_body("riser", RISER, moved), names=("riser",)).open_tops
+        polygon = 64.0 * radius**2 * math.sin(2.0 * math.pi / 128)
+        assert top.surface_area_m2 == pytest.approx(polygon * H * H, rel=1e-9)
+        assert top.area_ratio == pytest.approx(1.0, abs=0.12)
+
+
+def test_a_dome_is_refused_wherever_it_stands() -> None:
+    mesh = t0.sphere(6 * H).mesh
+    for shift in np.random.default_rng(1).random((8, 3)):
+        moved = SurfaceMesh.from_arrays(mesh.vertices_m + shift * H, mesh.faces)
+        with pytest.raises(ValueError, match=r"not flat|too thin|plane of cell centers"):
+            _open(_body("ball", RISER, moved), names=("ball",))
+
+
+@pytest.mark.parametrize("flipped", ["all", "some"])
+def test_the_orientation_of_the_triangles_does_not_matter(flipped: str) -> None:
+    box = _box((0, 0, 0), (8, 8, 8))
+    faces = box.faces.copy()
+    chosen = slice(None) if flipped == "all" else slice(None, None, 3)
+    faces[chosen] = faces[chosen, ::-1]
+    body = _body("riser", RISER, SurfaceMesh.from_arrays(box.vertices_m, faces))
+    [top] = _open(body, names=("riser",)).open_tops
+    assert top.surface_area_m2 == pytest.approx(64 * H * H)
+
+
+@pytest.mark.parametrize("block", [1, 7, 1_000_000])
+def test_the_triangles_over_the_columns(monkeypatch: pytest.MonkeyPatch, block: int) -> None:
+    monkeypatch.setattr(material_domain, "_ROWS_PER_BLOCK", block)
+    # A square from 0 to 3 of two triangles, one of them turned around, on 5 x 6 columns.
+    square = np.array([[[0, 0], [3, 0], [3, 3]], [[0, 0], [0, 3], [3, 3]]], dtype=np.float64)
+    under, inside = material_domain._triangles_over(square, (5, 6))
+    expected = np.zeros((5, 6), dtype=int)
+    expected[:4, :4] = 1
+    expected[range(4), range(4)] = 2  # the diagonal belongs to both
+    assert under.tolist() == expected.tolist()
+    # Strictly inside: x > y > 0 and x < 3, and the mirror image.
+    expected[:] = 0
+    expected[2, 1] = expected[1, 2] = 1
+    assert inside.tolist() == expected.tolist()
+    # Random triangles against the distance from their edges.
+    rng = np.random.default_rng(2)
+    triangles = rng.uniform(-3.0, 12.0, (40, 3, 2))
+    i, j = np.meshgrid(np.arange(9), np.arange(7), indexing="ij")
+    distance = np.empty((40, 3, 9, 7))
+    for row, corners in enumerate(triangles):
+        for side in range(3):
+            p, q, other = np.roll(corners, -side, axis=0)
+            normal = np.array([p[1] - q[1], q[0] - p[0]]) / math.dist(p, q)
+            normal *= np.sign(normal @ (other - p))
+            distance[row, side] = normal[0] * (i - p[0]) + normal[1] * (j - p[1])
+    within = distance.min(axis=1)
+    # Nor beyond the extent of a triangle, where a sharp corner ends.
+    low, high = triangles.min(axis=1)[:, :, None, None], triangles.max(axis=1)[:, :, None, None]
+    beyond = np.maximum(low - np.stack([i, j]), np.stack([i, j]) - high).max(axis=1)
+    within = np.where(beyond > material_domain._COLUMN_EDGE_VOXELS, -np.inf, within)
+    near = material_domain._COLUMN_EDGE_VOXELS
+    under, inside = material_domain._triangles_over(triangles, (9, 7))
+    assert under.tolist() == np.sum(within >= -near, axis=0).tolist()
+    assert inside.tolist() == np.sum(within >= near, axis=0).tolist()
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_a_sliver_does_not_reach_past_its_tip(axis: int) -> None:
+    # 0.02 degrees wide, from 3.5 to 0.5; the center at 0 lies in line with it.
+    sliver = np.array([[[2.0, 0.5], [2.0, 3.5], [2.001, 3.5]]])
+    if axis == 0:
+        sliver = sliver[:, :, ::-1]
+    under, inside = material_domain._triangles_over(sliver, (5, 5))
+    expected = np.zeros((5, 5), dtype=int)
+    expected[2, 1:4] = 1
+    assert under.tolist() == (expected if axis == 1 else expected.T).tolist()
+    assert not inside.any()
+
+
+def test_shells_that_overlap_at_the_top_are_refused_and_touching_ones_are_not() -> None:
+    cross = _joined(_box((0, 2, 0), (8, 6, 8)), _box((2, 0, 0), (6, 8, 8)))
+    with pytest.raises(ValueError, match="overlap at its open top"):
+        _open(_body("riser", RISER, cross), names=("riser",))
+    # Shells that overlap below the top are fine, and so are two that touch.
+    below = _joined(_box((0, 0, 0), (8, 8, 4)), _box((2, 2, 2), (6, 6, 8)))
+    assert _open(_body("riser", RISER, below), names=("riser",)).open_tops
+    # They touch in a plane through cell centers.
+    halves = _joined(_box((0, 0, 0), (3.5, 8, 8)), _box((3.5, 0, 0), (8, 8, 8)))
+    [top] = _open(_body("riser", RISER, halves), names=("riser",)).open_tops
+    assert top.surface_area_m2 == pytest.approx(64 * H * H)
+
+
+def test_the_open_area_leaves_the_region_of_its_body() -> None:
+    # A riser of 4 x 4 x 8 cells on a casting of 8 x 8 x 4 cells, in the plane z = 4.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    riser = _body("riser", RISER, _box((2, 2, 4), (6, 6, 12)))
+    result = _open(casting, riser, names=("riser",))
+    areas = {i.category: [i.voxel_area_m2, i.surface_area_m2] for i in result.interfaces}
+    # The casting: 2 * 64 + 4 * 32 - 16 faces. The riser: 4 * 32, without bottom and top.
+    assert areas[CASTING] == pytest.approx([240 * H * H] * 2)
+    assert areas[RISER] == pytest.approx([128 * H * H] * 2)
+
+
+@pytest.mark.parametrize(("axis", "faces"), [(0, 5 * 6), (1, 4 * 6), (2, 4 * 5)])
+def test_the_open_area_with_unequal_cell_edges(axis: int, faces: int) -> None:
+    spacing_m = np.array([0.002, 0.005, 0.003])
+    box = trimesh.creation.box(bounds=[np.zeros(3), np.array([4, 5, 6]) * spacing_m])
+    body = _body("riser", RISER, SurfaceMesh.from_arrays(box.vertices, box.faces))
+    result = _open(body, names=("riser",), up=np.eye(3)[axis], lattice=_lattice(spacing_m))
+    [top] = result.open_tops
+    face_m2 = float(np.prod(np.delete(spacing_m, axis)))
+    assert top.voxel_area_m2 == pytest.approx(faces * face_m2)
+    assert top.surface_area_m2 == pytest.approx(faces * face_m2)
+    record = result.to_provenance()["generation"]["open_tops"][0]
+    assert record["voxel_area_m2"] == top.voxel_area_m2
+    assert record["surface_area_m2"] == top.surface_area_m2
+
+
+@pytest.mark.parametrize(("radius_cells", "word"), [(1.5, "much"), (1.2, "little")])
+def test_the_warning_says_which_way_the_area_is_off(radius_cells: float, word: str) -> None:
+    # Around a cell corner, 4 cell centers lie within 0.71 cells and the next 8 at 1.58. Around
+    # a cell center, 1 + 4 + 4 lie within 1.42 cells.
+    center = 0.5 if word == "much" else 0.0
+    mesh = t0.cylinder(radius_cells * H, 8 * H).mesh
+    moved = mesh.vertices_m - mesh.bounds_m[0] - [radius_cells * H, radius_cells * H, 0.0]
+    moved += np.array([center * H, center * H, 0.0])
+    body = _body("riser", RISER, SurfaceMesh.from_arrays(moved, mesh.faces))
+    result = _open(body, names=("riser",))
+    cells = 9 if word == "much" else 4
+    assert result.open_tops[0].voxel_area_m2 == pytest.approx(cells * H * H)
+    [warning] = [
+        w for w in result.warnings if w.quantity == material_domain.OPEN_TOP_AREA_RATIO_QUANTITY
+    ]
+    assert f"too {word} heat" in warning.message
+
+
+def test_an_open_top_needs_little_memory() -> None:
+    # 40 x 40 x 4 cells of metal under 1000 cells of sand: 48 * 48 * 1008 cells.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (40, 40, 4)))
+    thickness_m = np.array([[4, 4], [4, 4], [4, 1000]]) * H
+
+    def peak(names: tuple[str, ...]) -> int:
+        tracemalloc.start()
+        try:
+            generate_material_domain(
+                [casting],
+                _lattice(),
+                sand_thickness_m=thickness_m,
+                sand_material=FILLING_SAND,
+                open_tops=names,
+                up=(0, 0, 1),
+            )
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    peak(())  # what the first run leaves behind
+    assert peak(("casting",)) < peak(()) + 0.1 * 48 * 48 * 1008
+
+
+def test_the_names_can_come_from_a_generator() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    names: Any = (name for name in ["casting"])
+    assert _open(casting, names=names).domain.cells_of(0) == 16 * 4
+
+
+def test_a_body_beside_the_shaft_is_no_cover() -> None:
+    # The core stands higher than the riser, inside its box but beside its L-shaped top.
+    shape = _joined(_box((0, 0, 0), (8, 4, 8)), _box((0, 4, 0), (4, 8, 8)))
+    core = _body("core", SAND, _box((4, 4, 0), (8, 8, 12)), OTHER_SAND)
+    result = _open(_body("riser", RISER, shape), core, names=("riser",))
+    assert result.domain.cells_of(0) == 48 * 4
+
+
+def test_a_sleeve_around_an_open_riser_is_no_cover() -> None:
+    riser = _body("riser", RISER, _box((2, 2, 0), (6, 6, 8)))
+    sleeve = _body("sleeve", SLEEVE, _box((0, 0, 0), (8, 8, 8)), SLEEVE_STUFF)
+    assert _open(riser, sleeve, names=("riser",)).domain.cells_of(0) == 16 * 4
+    lid = _body("sleeve", SLEEVE, _box((0, 0, 0), (8, 8, 9)), SLEEVE_STUFF)
+    with pytest.raises(ValueError, match="another body lies above the open top of 'riser'"):
+        _open(riser, lid, names=("riser",))
+
+
+def test_a_top_that_cannot_be_open_is_refused() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    riser = _body("riser", RISER, _box((2, 2, 4), (6, 6, 8)))
+    chill = _body("chill", CHILL, _box((0, 0, -2), (8, 8, 0)), CHILL_METAL)
+    with pytest.raises(ValueError, match="another body lies above the open top of 'casting'"):
+        _open(casting, riser, names=("casting",))
+    with pytest.raises(ValueError, match="only metal has an open top"):
+        _open(casting, chill, names=("chill",))
+    with pytest.raises(ValueError, match="'lid', which is not a body"):
+        _open(casting, names=("lid",))
+    with pytest.raises(TypeError, match="collection of body names"):
+        _open(casting, names="casting")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"not flat|too thin"):
+        _open(_body("ball", RISER, t0.sphere(0.03).mesh), names=("ball",))
+    tiny = _body("tiny", RISER, _box((2.1, 2.1, 4), (2.3, 2.3, 4.2)))
+    with pytest.raises(ValueError, match="has no cell"):
+        _open(casting, tiny, names=("tiny",))
+    # The casting takes the cells where the two overlap, the top of the riser among them.
+    sunk = _body("riser", RISER, _box((2, 2, 0), (10, 6, 4)))
+    with pytest.raises(ValueError, match="join the two into one body"):
+        _open(casting, sunk, names=("riser",))
+    beside = _body("riser", RISER, _box((8, 0, 0), (12, 8, 2)))
+    with pytest.raises(ValueError, match="metal lies beside the air"):
+        _open(casting, beside, names=("riser",))
+
+
+@pytest.mark.parametrize(
+    ("up", "message"),
+    [
+        (None, "there is no default"),
+        ((0.0, 0.0, 0.0), "other than zero"),
+        ((0.0, 0.0, np.inf), "finite"),
+        ((0.0, np.nan, 1.0), "finite"),
+        ((0.0, 1.0), "must be a vector"),
+        ((0.0, 0.01, 1.0), "along an axis"),
+    ],
+)
+def test_up_is_checked(up: ArrayLike | None, message: str) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    with pytest.raises(ValueError, match=message):
+        _open(casting, names=("casting",), up=up)
+    # Without an open top it is not used.
+    assert _open(casting, names=(), up=up).open_tops == ()
+
+
+def test_an_open_top_holds_its_areas() -> None:
+    top = OpenTop("riser", 1, 2, True, 3.0, 2.0)
+    assert top.area_ratio == 1.5
+
+
+def test_up_may_be_a_rounding_error_off_the_axis_and_of_any_length() -> None:
+    body = _body("riser", RISER, _box((0, 0, 0), (4, 4, 4)))
+    for up in [(1e-7, 0.0, 1.0), (0.0, 0.0, 1e-9), (0.0, 100.0 * 1e-7, 100.0)]:
+        assert _open(body, names=("riser",), up=up).open_tops[0].axis == 2
+    for up in [(1e-3, 0.0, 1.0), (0.0, 0.1, 100.0)]:
+        with pytest.raises(ValueError, match="axis of the grid"):
+            _open(body, names=("riser",), up=up)
+
+
+def test_the_open_tops_are_in_the_order_of_the_bodies() -> None:
+    bodies = [_body(n, RISER, _box((8 * k, 0, 0), (8 * k + 4, 4, 4))) for k, n in enumerate("ab")]
+    for names in [("a", "b"), ("b", "a")]:
+        assert [top.name for top in _open(*bodies, names=names).open_tops] == ["a", "b"]
+
+
+# Cut faces -----------------------------------------------------------------------------
+
+
+def _cut(
+    *bodies: DomainBody,
+    sides: tuple[tuple[int, bool], ...] = ((0, False),),
+    lattice: VoxelGrid | GridLayout | None = None,
+    **more: Any,
+) -> GeneratedMaterialDomain:
+    """Four cells of sand, but none on the given sides (axis, whether the maximum side)."""
+    sand = np.full((3, 2), 4 * H)
+    for axis, at_maximum in sides:
+        sand[axis, int(at_maximum)] = 0.0
+    return generate_material_domain(
+        bodies,
+        _lattice() if lattice is None else lattice,
+        sand_thickness_m=sand,
+        sand_material=FILLING_SAND,
+        **more,
+    )
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("at_maximum", [True, False])
+def test_the_box_ends_at_a_cut_face(axis: int, at_maximum: bool) -> None:
+    # A box of 4 x 5 x 6 cells; 148 faces in all, those of the cut do not meet the mold.
+    size = (4, 5, 6)
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4.0, 5.0, 6.0)))
+    result = _cut(casting, sides=((axis, at_maximum),))
+    shape = [n + 8 for n in size]
+    shape[axis] -= 4
+    assert result.domain.shape == tuple(shape)
+    layer = np.take(result.domain.mask_of(CASTING), -1 if at_maximum else 0, axis=axis)
+    cut_cells = 4 * 5 * 6 // size[axis]
+    assert np.count_nonzero(layer) == cut_cells
+    assert result.sand_cells[axis] == ((4, 0) if at_maximum else (0, 4))
+    [face] = result.cut_faces
+    assert (face.name, face.axis, face.at_maximum) == ("casting", axis, at_maximum)
+    assert face.voxel_area_m2 == pytest.approx(cut_cells * H * H)
+    assert face.surface_area_m2 == pytest.approx(cut_cells * H * H)
+    [interface] = result.interfaces
+    assert interface.voxel_area_m2 == pytest.approx((148 - cut_cells) * H * H)
+    assert interface.surface_area_m2 == pytest.approx((148 - cut_cells) * H * H)
+    assert result.warnings == ()
+    record = result.to_provenance()["generation"]["cut_faces"][0]
+    assert record["side"] == f"{'xyz'[axis]}_{'max' if at_maximum else 'min'}"
+
+
+def test_half_a_domain_is_half_of_the_whole() -> None:
+    def parts(x: float) -> list[DomainBody]:
+        return [
+            _body("casting", CASTING, _box((x, -4, 0), (6, 4, 4))),
+            _body("riser", RISER, _box((max(x, -2.0), -2, 4), (2, 2, 9))),
+            _body("chill", CHILL, _box((max(x, -3.0), -3, -2), (3, 3, 0)), CHILL_METAL),
+        ]
+
+    whole, half = _domain(*parts(-6.0)), _cut(*parts(0.0))
+    np.testing.assert_array_equal(half.domain.material_ids, whole.domain.material_ids[10:])
+    assert [face.name for face in half.cut_faces] == ["casting", "riser"]
+    for one, two in zip(half.interfaces, whole.interfaces, strict=True):
+        assert one.voxel_area_m2 == pytest.approx(two.voxel_area_m2 / 2)
+        # The split of the surface between the regions is known to this tolerance only.
+        assert one.surface_area_m2 is not None
+        assert two.surface_area_m2 is not None
+        tolerance_m2 = one.surface_tolerance_m2 + two.surface_tolerance_m2 / 2
+        assert one.surface_area_m2 == pytest.approx(two.surface_area_m2 / 2, abs=tolerance_m2)
+    assert half.cut_faces[1].surface_area_m2 == pytest.approx(4 * 5 * H * H)
+    # The riser and its half are 4 and 2 cells wide, so the half counts as a thin section.
+    assert set(_quantities(half)) == set(_quantities(whole)) == {"thin_section_fraction"}
+
+
+def test_a_metal_body_that_ends_before_the_plane_has_mold_beside_it() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    riser = _body("riser", RISER, _box((2, 2, 4), (5, 5, 8)))
+    result = _cut(casting, riser)
+    assert [face.name for face in result.cut_faces] == ["casting"]
+    assert np.all(result.domain.material_ids[0, 4:10, 8:] != 0)
+    assert not result.domain.mask_of(RISER)[0].any()
+
+
+def test_a_body_that_is_not_cut_flat_is_an_error() -> None:
+    solid = t0.cylinder(0.05, 0.06)  # its axis is z
+    grid = generate_voxel_grid(solid.mesh, H).grid
+    with pytest.raises(ValueError, match="cut face on x_min of body 'riser' is not flat across x"):
+        _cut(_body("riser", RISER, solid.mesh), lattice=grid)
+    assert _cut(_body("riser", RISER, solid.mesh), sides=((2, False),), lattice=grid).cut_faces
+
+
+def test_two_metal_bodies_may_not_share_a_cut_face() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    riser = _body("riser", RISER, _box((0, 1, 2), (4, 5, 8)))
+    with pytest.raises(ValueError, match="holds part of the cut face on x_min of 'riser'"):
+        _cut(casting, riser)
+
+
+def test_an_open_top_cannot_point_to_a_cut_side() -> None:
+    riser = _body("riser", RISER, _box((0, 0, 0), (4, 4, 6)))
+    opened: dict[str, Any] = {"open_tops": ["riser"], "up": (0, 0, 1)}
+    with pytest.raises(ValueError, match="points to z_max"):
+        _cut(riser, sides=((2, True),), **opened)
+    # Beside the shaft a cut side is fine: 16 columns of 4 cells above the metal are open.
+    result = _cut(riser, **opened)
+    assert result.domain.cells_of(0) == 16 * 4
+    [interface] = result.interfaces
+    # 2 * (16 + 24 + 24) = 128 faces without the top (16) and the cut (24).
+    assert interface.surface_area_m2 == pytest.approx(88 * H * H)
+    assert result.warnings == ()
+
+
+def test_a_chill_past_the_plane_is_cut_without_a_warning() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    chill = _body("chill", CHILL, _box((-5, 0, 4), (5, 6, 8)), CHILL_METAL)
+    result = _cut(casting, chill)
+    assert result.warnings == ()
+    assert result.bodies[1].outside_count == 5 * 6 * 4
+    assert _cells(result, CHILL, CHILL_METAL) == 5 * 6 * 4
+    # The box ends 4 cells above the casting: 2 of the 6 layers of a higher chill are cut there.
+    high = _body("chill", CHILL, _box((-5, 0, 4), (5, 6, 10)), CHILL_METAL)
+    [warning] = _cut(casting, high).warnings
+    assert warning.quantity == material_domain.CUT_BODY_QUANTITY
+    assert warning.value == 5 * 6 * 2
+    # The same at a cut on the maximum side.
+    other = _body("chill", CHILL, _box((1, 0, 4), (11, 6, 10)), CHILL_METAL)
+    [warning] = _cut(casting, other, sides=((0, True),)).warnings
+    assert warning.value == 5 * 6 * 2
+    # A chill that begins inside the box, away from the cut side.
+    inside = _body("chill", CHILL, _box((1, 0, 4), (3, 6, 10)), CHILL_METAL)
+    cut_off = [
+        w.value
+        for w in _cut(casting, inside).warnings
+        if w.quantity == material_domain.CUT_BODY_QUANTITY
+    ]
+    assert cut_off == [2 * 6 * 2]
+
+
+@pytest.mark.parametrize("at_maximum", [False, True])
+def test_a_body_that_ends_just_before_the_plane_gives_a_warning(at_maximum: bool) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+
+    def with_riser(gap: float) -> GeneratedMaterialDomain:
+        low, high = (4.0, 8.0 - gap) if at_maximum else (gap, 4.0)
+        riser = _body("riser", RISER, _box((low, 0, 4), (high, 8, 8)))
+        return _cut(casting, riser, sides=((0, at_maximum),))
+
+    def layers(result: GeneratedMaterialDomain) -> list[float | None]:
+        return [w.value for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+
+    # A gap of up to half a cell still has the cells of the last layer.
+    for gap in (0.0, 0.25):
+        both = with_riser(gap)
+        assert {face.name for face in both.cut_faces} == {"casting", "riser"}
+        assert layers(both) == []
+    # One layer of mold, then two, then three.
+    for gap, expected in ((0.75, [1]), (1.0, [1]), (1.25, [1]), (1.6, [2]), (2.0, [2]), (3.0, [])):
+        short = with_riser(gap)
+        assert [face.name for face in short.cut_faces] == ["casting"]
+        assert layers(short) == expected
+    # A sleeve that ends short, and one that crosses the plane.
+    for low, expected in ((1.0, [1]), (-2.0, [])):
+        ends = (4.0, 8.0 - low) if at_maximum else (low, 4.0)
+        sleeve = _body(
+            "sleeve", MaterialCategory.SLEEVE, _box((ends[0], 0, 4), (ends[1], 8, 8)), CHILL_METAL
+        )
+        assert layers(_cut(casting, sleeve, sides=((0, at_maximum),))) == expected
+
+
+def test_one_of_two_feet_that_ends_short_gives_a_warning() -> None:
+    def casting(short_by: float) -> GeneratedMaterialDomain:
+        # A bridge from x = 4 to 8 with two feet to x = 0; the second one ends at short_by.
+        mesh = t0.boxes_union_mesh(
+            [
+                ((4 * H, 0, 0), (8 * H, 12 * H, 4 * H)),
+                ((0, 0, 0), (4 * H, 4 * H, 4 * H)),
+                ((short_by * H, 8 * H, 0), (4 * H, 12 * H, 4 * H)),
+            ]
+        )
+        surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+        return _cut(_body("casting", CASTING, surface))
+
+    for short_by, expected in ((0, False), (1, True), (2, True), (3, False)):
+        result = casting(short_by)
+        assert [face.name for face in result.cut_faces] == ["casting"]
+        found = [w for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+        assert bool(found) is expected
+
+
+def test_only_sand_between_a_body_and_the_plane_is_a_gap() -> None:
+    gap = material_domain.CUT_GAP_QUANTITY
+
+    def quantities(*bodies: DomainBody) -> list[str]:
+        return [w.quantity for w in _cut(*bodies).warnings]
+
+    # A wall of 4 cells cut at its middle, with a chill and a gate on its face.
+    wall = _body("wall", CASTING, _box((0, 0, 0), (2, 16, 16)))
+    chill = _body("chill", CHILL, _box((2, 4, 4), (6, 12, 12)), CHILL_METAL)
+    gate = _body("gate", GATING, _box((2, 4, 4), (6, 8, 8)))
+    assert gap not in quantities(wall, chill)
+    assert gap not in quantities(wall, gate)
+    # The same chill half beside the wall: its lower half has only sand before the plane.
+    low = _body("wall", CASTING, _box((0, 0, 8), (2, 16, 16)))
+    assert gap in quantities(low, chill)
+    # A core in place of the filling sand is mold as well.
+    core = _body("core", MaterialCategory.SAND, _box((0, 4, 4), (2, 12, 8)), OTHER_SAND)
+    assert gap in quantities(low, chill, core)
+    # A core that ends before the plane has mold on both sides of its end.
+    short_core = _body(
+        "core", MaterialCategory.SAND, _box((1, 4, 0), (4, 12, 8)), "fictitious_core"
+    )
+    assert gap not in quantities(low, short_core)
+
+
+def test_a_gap_of_two_layers_holds_sand_in_both() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    riser = _body("riser", RISER, _box((2, 0, 4), (6, 4, 8)))
+
+    def layers(*others: DomainBody) -> list[float | None]:
+        warnings = _cut(casting, riser, *others).warnings
+        return [w.value for w in warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+
+    assert layers() == [2]
+    # A chill in the layer at the plane, then in the layer at the riser; sand is in the other one.
+    assert layers(_body("chill", CHILL, _box((0, 0, 4), (1, 4, 8)), CHILL_METAL)) == []
+    assert layers(_body("chill", CHILL, _box((1, 0, 4), (2, 4, 8)), CHILL_METAL)) == [1]
+
+
+def test_a_chill_of_the_other_half_gives_no_warning() -> None:
+    # The plane lies where the rounding of the coordinates differs between the bodies.
+    for at in range(-30, 31):
+        casting = _body("casting", CASTING, _box((at, 0, 0), (at + 8, 8, 4)))
+        chill = _body("chill", CHILL, _box((at - 4, 0, 4), (at + 1e-9, 4, 8)), CHILL_METAL)
+        found = {w.quantity for w in _cut(casting, chill).warnings}
+        assert material_domain.THIN_CUT_END_QUANTITY not in found
+
+
+def test_a_thin_leaning_foot_is_not_a_gap() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    # A foot 2 cells thick that leans by 2 cells for each cell away from the plane.
+    foot = SurfaceMesh.from_arrays(
+        [(x * H, (y + 2 * x) * H, z * H) for x in (0, 4) for y in (10, 12) for z in (0, 4)],
+        [
+            *((0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1)),
+            *((2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)),
+        ],
+    )
+    result = _cut(casting, _body("foot", RISER, foot))
+    assert [face.name for face in result.cut_faces] == ["casting", "foot"]
+    assert material_domain.CUT_GAP_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+def test_an_end_that_is_too_thin_for_the_grid_gives_a_warning() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    # A body with a fin of 0.2 cells, between two planes of centers, that reaches the plane.
+    mesh = t0.boxes_union_mesh(
+        [((4 * H, 0, 4 * H), (8 * H, 4 * H, 8 * H)), ((0, 0, 4 * H), (4 * H, 0.2 * H, 8 * H))]
+    )
+    fin = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    for body in (_body("fin", RISER, fin), _body("fin", CHILL, fin, CHILL_METAL)):
+        result = _cut(casting, body)
+        [warning] = [
+            w for w in result.warnings if w.quantity == material_domain.THIN_CUT_END_QUANTITY
+        ]
+        assert "'fin' is too thin for the grid at the cut" in warning.message
+        assert material_domain.CUT_GAP_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("at_maximum", [False, True])
+def test_a_whole_body_beside_a_cut_one_gives_a_warning(at_maximum: bool) -> None:
+    casting = _body("casting", CASTING, _box((-8, 0, 0), (8, 8, 4)))
+
+    def messages(riser: SurfaceMesh) -> list[str]:
+        result = _cut(casting, _body("riser", RISER, riser), sides=((0, at_maximum),))
+        assert [face.name for face in result.cut_faces] == ["casting"]
+        return [
+            w.message for w in result.warnings if w.quantity == material_domain.WHOLE_BODY_QUANTITY
+        ]
+
+    # The plane of symmetry is x = 0; only the riser is cut there.
+    [message] = messages(_box((-4, 0, 4), (0, 4, 8)) if at_maximum else _box((0, 0, 4), (4, 4, 8)))
+    assert "'casting' ends, but body 'riser' ends with a flat face at the middle" in message
+    # Rounding in a CAD file, here 0.005 cells.
+    e = 0.005
+    near = _box((-4, 0, 4), (e, 4, 8)) if at_maximum else _box((-e, 0, 4), (4, 4, 8))
+    assert len(messages(near)) == 1
+    # A whole riser, one that stands beside the middle, and one that ends there with an edge.
+    assert messages(_box((-4, 0, 4), (4, 4, 8))) == []
+    assert messages(_box((1, 0, 4), (4, 4, 8))) == []
+    if at_maximum:
+        ridge = SurfaceMesh.from_arrays(
+            [(x * H, y * H, z * H) for y in (0, 4) for x, z in ((-4, 4), (0, 6), (-4, 8))],
+            [
+                (0, 1, 2),
+                (3, 5, 4),
+                (0, 4, 1),
+                (0, 3, 4),
+                (1, 5, 2),
+                (1, 4, 5),
+                (2, 3, 0),
+                (2, 5, 3),
+            ],
+        )
+        assert messages(ridge) == []
+
+
+def test_a_half_casting_that_cannot_be_a_whole_one_gives_no_warning() -> None:
+    def warned(*bodies: DomainBody) -> bool:
+        found = {w.quantity for w in _cut(*bodies).warnings}
+        return material_domain.WHOLE_BODY_QUANTITY in found
+
+    # A whole riser stands on the half casting, one face at half its length.
+    riser = _body("riser", RISER, _box((8, 0, 4), (12, 8, 12)))
+    assert warned(_body("casting", CASTING, _box((0, 0, 0), (16, 8, 4))), riser)
+    # An L is not its own mirror image, although its middle is there.
+    mesh = t0.boxes_union_mesh(
+        [((0, 0, 0), (16 * H, 8 * H, 4 * H)), ((0, 0, -4 * H), (4 * H, 8 * H, 0))]
+    )
+    bracket = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    assert not warned(_body("casting", CASTING, bracket), riser)
+    # A chill at the side does not change that the casting is the only metal there.
+    chill = _body("chill", CHILL, _box((-4, 0, 4), (4, 4, 8)), CHILL_METAL)
+    assert warned(_body("casting", CASTING, _box((0, 0, 0), (16, 8, 4))), riser, chill)
+    # Another metal body is cut at the side as well.
+    gate = _body("gate", GATING, _box((0, 0, 4), (4, 4, 8)))
+    assert not warned(_body("casting", CASTING, _box((0, 0, 0), (16, 8, 4))), riser, gate)
+
+
+def test_the_second_cut_side_has_the_warnings_too() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    chill = _body("chill", CHILL, _box((4, 1, 4), (8, 4, 8)), CHILL_METAL)
+    riser = _body("riser", RISER, _box((4, 4, 4), (8, 8, 8)))
+    found = [w.quantity for w in _cut(casting, chill, sides=((0, False), (1, False))).warnings]
+    assert found.count(material_domain.CUT_GAP_QUANTITY) == 1
+    found = [w.quantity for w in _cut(casting, riser, sides=((2, False), (1, False))).warnings]
+    assert found.count(material_domain.WHOLE_BODY_QUANTITY) == 1
+
+
+def test_two_cut_sides_are_both_checked() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    # Cut at the maximum of x, but its end towards the maximum of y is a ridge.
+    ridge = SurfaceMesh.from_arrays(
+        [(x * H, y * H, z * H) for x in (4, 8) for y, z in ((6, 4), (8, 8), (6, 12))],
+        [(0, 2, 1), (3, 4, 5), (0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (2, 0, 3), (2, 3, 5)],
+    )
+    sides = ((0, True), (1, True))
+    result = _cut(casting, sides=sides)
+    assert [(face.axis, face.at_maximum) for face in result.cut_faces] == list(sides)
+    with pytest.raises(ValueError, match="cut face on y_max of body 'riser' is not flat") as error:
+        _cut(casting, _body("riser", RISER, ridge), sides=sides)
+    assert "cut all metal bodies at the plane of symmetry" in str(error.value)
+
+
+def test_a_chill_behind_the_plane_says_so() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    chill = _body("chill", CHILL, _box((-5, 0, 4), (-1, 6, 8)), CHILL_METAL)
+    messages = [
+        w.message
+        for w in _cut(casting, chill).warnings
+        if w.quantity == material_domain.BODY_CELLS_QUANTITY
+    ]
+    assert len(messages) == 1
+    assert "behind the plane where the model is cut" in messages[0]
+
+
+def test_the_record_of_a_cut_face_has_both_areas() -> None:
+    # The face is 8.25 cells high, its voxel faces 8.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 8.25)))
+    [face] = _cut(casting).cut_faces
+    assert face.voxel_area_m2 == pytest.approx(64 * H * H)
+    assert face.surface_area_m2 == pytest.approx(66 * H * H)
+    record = face.to_provenance()
+    assert record["voxel_area_m2"] == face.voxel_area_m2
+    assert record["surface_area_m2"] == face.surface_area_m2
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize(("height", "layers"), [(0.0, 0), (0.4, 1), (2.0, 2), (6.0, 6)])
+def test_the_mold_ends_above_the_highest_open_top(
+    axis: int, sign: int, height: float, layers: int
+) -> None:
+    # Two open risers of 6 and 9 cells on a covered casting of 3 cells.
+    def along(low: float, high: float, x: tuple[float, float]) -> SurfaceMesh:
+        ends = sorted((sign * low, sign * high))
+        across = [(x[0], x[1]), (0.0, 4.0)]
+        across.insert(axis, (ends[0], ends[1]))
+        a, b, c = across
+        return _box((a[0], b[0], c[0]), (a[1], b[1], c[1]))
+
+    up = np.zeros(3)
+    up[axis] = sign
+    result = generate_material_domain(
+        [
+            _body("casting", CASTING, along(0, 3, (0, 12))),
+            _body("low", RISER, along(3, 6, (0, 4))),
+            _body("high", RISER, along(3, 9, (8, 12))),
+        ],
+        _lattice(),
+        sand_thickness_m=4 * H,
+        sand_material=FILLING_SAND,
+        open_tops=["low", "high"],
+        up=up,
+        mold_above_open_top_m=height * H,
+    )
+    at_maximum = sign > 0
+    assert result.sand_cells[axis] == ((4, layers) if at_maximum else (layers, 4))
+    assert result.domain.shape[axis] == 4 + 9 + layers
+    assert result.mold_above_open_top_m == height * H
+    assert result.to_provenance()["generation"]["mold_above_open_top_m"] == height * H
+    # Air above the tops of 4 x 4 cells: 3 more layers above the low one.
+    ids = result.domain.material_ids
+    assert np.count_nonzero(ids == 0) == 16 * (3 + layers) + 16 * layers
+    assert [top.voxel_area_m2 for top in result.open_tops] == pytest.approx([16 * H * H] * 2)
+    [riser] = [i for i in result.interfaces if i.category is RISER]
+    # Walls of 3 and 6 layers with 16 faces each; the tops do not meet the mold.
+    assert riser.voxel_area_m2 == pytest.approx(16 * (3 + 6) * H * H)
+
+
+def test_covered_metal_needs_mold_above_it() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 6)))
+    riser = _body("riser", RISER, _box((6, 0, 0), (10, 4, 5)))
+
+    def with_mold(cells: float) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, riser],
+            _lattice(),
+            sand_thickness_m=4 * H,
+            sand_material=FILLING_SAND,
+            open_tops=["riser"],
+            up=(0, 0, 1),
+            mold_above_open_top_m=cells * H,
+        )
+
+    for cells in (0, 1):
+        with pytest.raises(ValueError, match="'casting' reaches that height without an open top"):
+            with_mold(cells)
+    assert with_mold(2).sand_cells[2] == (4, 1)
+
+
+@pytest.mark.parametrize(
+    ("height", "error", "match"),
+    [
+        (-0.001, ValueError, "finite and not negative"),
+        (math.nan, ValueError, "finite and not negative"),
+        (math.inf, ValueError, "finite and not negative"),
+        (True, TypeError, "mold_above_open_top_m"),
+        ("1", TypeError, "mold_above_open_top_m"),
+    ],
+)
+def test_a_height_of_the_mold_that_is_no_height_is_refused(
+    height: Any, error: type[Exception], match: str
+) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    given: dict[str, Any] = {"sand_thickness_m": 4 * H, "sand_material": FILLING_SAND}
+    with pytest.raises(error, match=match):
+        generate_material_domain(
+            [casting],
+            _lattice(),
+            **given,
+            open_tops=["casting"],
+            up=(0, 0, 1),
+            mold_above_open_top_m=height,
+        )
+    with pytest.raises(ValueError, match="needs a body with an open top"):
+        generate_material_domain([casting], _lattice(), **given, mold_above_open_top_m=0.0)
+
+
+@pytest.mark.parametrize("up", [(0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0)])
+@pytest.mark.parametrize("height", [None, 0.0, H, 3 * H])
+def test_a_covered_top_is_an_error_for_every_height_of_the_mold(
+    up: tuple[float, float, float], height: float | None
+) -> None:
+    axis = int(np.argmax(np.abs(up)))
+    sign = int(up[axis])
+
+    def turned(low: tuple[int, int, int], high: tuple[int, int, int]) -> SurfaceMesh:
+        """A box given with z up, turned to the direction up."""
+        ends = [[low[0], high[0]], [low[1], high[1]]]
+        ends.insert(axis, sorted((sign * low[2], sign * high[2])))
+        a, b, c = ends
+        return _box((a[0], b[0], c[0]), (a[1], b[1], c[1]))
+
+    casting = _body("casting", CASTING, turned((0, 0, 0), (4, 4, 4)))
+
+    def generate(*others: DomainBody) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, *others],
+            _lattice(),
+            sand_thickness_m=4 * H,
+            sand_material=FILLING_SAND,
+            open_tops=["casting"],
+            up=up,
+            mold_above_open_top_m=height,
+        )
+
+    for name, category, material in (
+        ("core", SAND, OTHER_SAND),
+        ("lid", CHILL, CHILL_METAL),
+    ):
+        with pytest.raises(ValueError, match="another body lies above the open top"):
+            generate(_body(name, category, turned((3, 1, 4), (6, 3, 7)), material))
+        # Beside the top, and as high.
+        generate(_body(name, category, turned((4, 1, 0), (6, 3, 7)), material))
+    # A gate inside the casting, up to its top: all its cells belong to the casting.
+    gate = generate(_body("gate", GATING, turned((1, 1, 1), (3, 3, 4))))
+    np.testing.assert_array_equal(gate.domain.material_ids > 0, generate().domain.material_ids > 0)
+
+
+def test_the_height_of_the_mold_is_counted_along_the_up_axis() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    result = generate_material_domain(
+        [casting],
+        GridLayout((0.0, 0.0, 0.0), (H, H, H / 2), (1, 1, 1), Alignment(), 0),
+        sand_thickness_m=2 * H,
+        sand_material=FILLING_SAND,
+        open_tops=["casting"],
+        up=(0.0, 0.0, 1.0),
+        mold_above_open_top_m=1.2 * H,  # 2.4 cells of half the size
+    )
+    assert result.sand_cells == ((2, 2), (2, 2), (4, 3))
+
+
+def test_the_error_about_covered_metal_names_every_body() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    gates = [
+        _body(name, GATING, _box((x, 0, 0), (x + 4, 4, 4))) for name, x in (("a", 4), ("b", -4))
+    ]
+    tiny = _body("tiny", GATING, _box((8.6, 0.6, 0.6), (8.9, 0.9, 0.9)))
+
+    def generate(*bodies: DomainBody) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, *bodies],
+            _lattice(),
+            sand_thickness_m=2 * H,
+            sand_material=FILLING_SAND,
+            open_tops=["casting"],
+            up=(0.0, 0.0, 1.0),
+            mold_above_open_top_m=0.0,
+        )
+
+    with pytest.raises(ValueError, match="the metal of 'a', 'b' reaches that height"):
+        generate(*gates)
+    # A body without a cell needs no mold; it has a warning of its own.
+    found = {w.quantity for w in generate(tiny).warnings}
+    assert material_domain.BODY_CELLS_QUANTITY in found

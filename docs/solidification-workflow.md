@@ -1,0 +1,125 @@
+# Solidification of a casting in its mold
+
+`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. There is no command and no window for it yet, and the results have not been compared with measured castings.
+
+```python
+run = run_solidification(
+    "casting.mrcast",  # or a SurfaceMesh in meters
+    SolidificationInputs(
+        settings=RunSettings(end_time_s=..., stop_when_solid=True),
+        alloy_id="...",  # may come from the project
+        sand_material="...",
+        pour_temperature_k=SourcedValue(..., ("bibtex_key",)),  # may come from the profile
+        mold_temperature_k=SourcedValue(..., ("bibtex_key",)),  # may come from the profile
+        sand_thickness_m=...,
+        bodies=[MoldAssemblyBody("riser 1", BodyRole.RISER, riser_mesh)],
+        materials=...,  # resolved materials by id; may come from the profile
+    ),
+    registry=readers,
+    resolver=profile_resolver,
+    limits=RunLimits(max_memory_bytes=..., max_duration_s=...),
+    check_cancelled=...,
+)
+```
+
+`prepare_solidification` takes the same arguments, stops before the run and gives the estimate; its `run()` starts the run.
+
+## Inputs
+
+No physical value has a default. What is missing is named in one `MissingInputsError`. The profile parameters are `pouring_temperature_target_k` and `initial_mold_temperature_k`; a value of the caller wins. An alloy that differs from that of the project is an error.
+
+Whether an alloy and a mold material touch is known only when the domain is built. If only contact coefficients are missing, the error names exactly the pairs that touch. If something else is missing as well, but the alloy is known, it lists every pair without a coefficient and adds "if they touch".
+
+The roles are casting, riser, gating, chill, sleeve and core. All metal is of the alloy of the casting. A core is a body of sand with a material of its own.
+
+## Open tops
+
+The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
+
+`mold_above_open_top_m` says how far the mold stands above the highest open top. 0 means that they are level, the usual case for an open riser. It replaces the sand thickness on that side, which must still be above 0. It is counted from the highest voxels of that top and rounded up to whole voxels. All other metal needs at least one voxel of mold above it, and no core, chill or sleeve may lie above the open top, otherwise the run stops with an error.
+
+If it is left out, the sand thickness on that side sets the height, and the run warns (`mold_height_above_open_top_m`). A top that is really level with the mold then freezes too soon, because the mold above it takes up heat: by about 10 % for a block of 80 mm with 80 mm of sand (fictitious materials, issue #2503). A finer grid does not help. A time that is too short is on the safe side for a riser, but not for an open casting.
+
+Two faces of the mold give off no heat unless `outer.sides` has a condition for them: the wall of the shaft above an open top (`Side.OUTSIDE`) and the upper side of the mold. Without them the metal freezes too late: by less than 2 % when the mold stands 40 mm or more above the top, but by up to 16 % when it is level with the top (blocks of 80 mm with an adiabatic top, heat transfer coefficients of the mold from 10 to 100 W/(m² K)). With three sets of fictitious materials the error at 100 W/(m² K) was 3 %, 8 % and 16 %, so it depends strongly on the materials. A time that is too long is on the unsafe side for a riser, so give the upper side a condition when the mold ends at or near the top, for example `OuterConditions({Side.Z_MAX: Convection(...)}, open_metal=...)`. The run warns when the sand at the end of the box gets warm (`outer_mold_temperature_rise_k`). It leaves out the upper side when both `mold_above_open_top_m` and a `Convection` for that side are given, because the mold really ends there; otherwise it always warns beside a level top. That side cannot be a `SymmetryPlane` then.
+
+Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
+
+## Half a casting
+
+A casting with a plane of symmetry can be cut there, which halves the cells of the run. Give the part on one side of the plane as the model, set the sand thickness of the cut side to 0 and its condition to `SymmetryPlane`:
+
+```python
+inputs = SolidificationInputs(
+    # ... as above ...
+    sand_thickness_m=[(0.0, 0.06), (0.06, 0.06), (0.06, 0.06)],
+    outer=OuterConditions({Side.X_MIN: SymmetryPlane()}),
+)
+```
+
+- The times are those of the whole casting on the same grid with the same time step. The grid is the same when the plane lies on a cell face of the whole, so not when the whole has an odd number of cells across it. The automatic time step of the part can be longer, because a cell at the plane has fewer neighbors; give `time_step_s` to compare exactly.
+- Volumes, areas and heat are those of the given part.
+- The plane lies across an axis of the model. Two or three planes are possible, for a quarter or an eighth.
+- Cut the risers and the gating as well. Every metal body that reaches the plane must end there with a flat face, otherwise the run stops with an error. An uncut body with a flat end, such as a straight runner, moves the side of the box, and the cut casting then has sand beside its cut face. The run warns when the casting does not reach the side (`casting_not_at_symmetry_plane`). A body that ends before the plane has sand there. The run warns when a body, a chill, a sleeve or a separate part such as one of two feet ends with one or two layers of sand voxels before the plane (`cut_face_gap`); it does not find a step in one face. It also warns when a body is too thin for a voxel there (`thin_end_at_cut_side`), but not when only one of its parts is. A whole casting beside a riser that is cut counts as cut at its own end. The run warns when the casting is the only metal that ends there and the flat end of another metal body lies at its middle (`whole_body_at_cut_side`). It cannot find every such mistake, and a correct half casting can look the same by chance, so compare `domain.cut_faces` with what you cut. Bodies that overlap at the plane are an error: join them into one solid, or cut away the overlap. So is a body that widens from the plane by more than about one voxel per voxel, because the program cannot tell it from a round body that is not cut. `domain.cut_faces` of the result lists the bodies that are cut.
+- A chill, a sleeve or a core that crosses the plane is cut there without a warning.
+- An open top cannot point to a cut side.
+- The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and warnings can say that the grid is too coarse. `spacing_m` or `thinnest_wall_m` avoids the finer spacing, but not all of the warnings.
+
+## Estimate and limits
+
+| Figure | How it is found |
+| --- | --- |
+| Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
+| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
+| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
+
+A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
+
+`check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
+
+### Speed
+
+The steps are calculated in C++ with one thread. More threads give exactly the same result. They are faster on an idle machine, but can be slower when other programs use the processors, so they are a choice of the caller:
+
+```python
+from functools import partial
+
+from mrfoundry.solid import NativeUpdateStep
+
+run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
+```
+
+`NumpyUpdateStep`, the reference in plain NumPy, gives the same temperatures and times bit for bit and takes about three times as long.
+
+## Warnings
+
+A result outside a range of validity is never silent (rule 11). This table lists the warnings of ADR 0014 that apply to the results of this function. The tests named without a file are in `packages/mrf-workflow/tests/test_solidification_workflow.py` and check that the warning reaches the result of the workflow.
+
+| Warning | Raised in | Quantity | Test |
+| --- | --- | --- | --- |
+| Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
+| Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
+| Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
+| Outer sides of the mold box warm up or cool before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
+| Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
+| Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
+| Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
+| Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
+| Open metal surface: covers and radiation are left out | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | `test_a_plate_cools_through_its_open_top_as_calculated_by_hand` |
+| Height of the mold above an open top not given | `mrfoundry.workflow.solidification` | `mold_height_above_open_top_m` | `test_the_mold_can_end_level_with_an_open_top` |
+| Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
+| Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
+| Only other metal reaches a side without sand, not the casting | `mrfoundry.workflow.solidification` | `casting_not_at_symmetry_plane` | `test_an_uncut_runner_through_the_plane_gives_a_warning` |
+| A body, a chill, a sleeve or a separate part ends one or two layers of sand voxels before a cut side | `mrfoundry.mesh.material_domain` | `cut_face_gap` | `test_a_riser_that_just_misses_the_plane_gives_a_warning` |
+| A body is too thin for a voxel at a cut side | `mrfoundry.mesh.material_domain` | `thin_end_at_cut_side` | `test_an_end_that_is_too_thin_for_the_grid_gives_a_warning` in `packages/mrf-mesh/tests/test_material_domain.py` |
+| One metal body is cut where another one has its middle | `mrfoundry.mesh.material_domain` | `whole_body_at_cut_side` | `test_a_whole_casting_beside_a_cut_riser_gives_a_warning` |
+
+The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
+
+## Limits of the model
+
+- Half a casting in a box with sand on all sides gives a time that is too short, because the cut face gives off heat to that sand: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. The program cannot tell that a model is a half, so it warns only when `outer.sides` has a `SymmetryPlane` for a side with sand. Give half a casting as described in "Half a casting".
+- A `SymmetryPlane` on a side with sand is right only when the mold holds the mirror image of the casting at the same distance on the other side of the plane.
+- Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
+- The staircase area ratio is reported but not corrected.
+- The results stay in memory; nothing is stored in the project.

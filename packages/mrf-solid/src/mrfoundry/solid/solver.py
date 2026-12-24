@@ -17,19 +17,39 @@ use this, and neither changes the steps of the run:
 * **Output times.** The enthalpy is interpolated and the temperature recovered from it.
 * **Liquidus and solidification time.** A cell is fully liquid down to the enthalpy ``H_l`` at
   its liquidus, and fully solid from the enthalpy ``H_s`` downwards. The time at which its
-  enthalpy falls to one of them is interpolated linearly in the step.
+  enthalpy falls to one of them is interpolated linearly in the step. For an alloy that freezes at
+  one temperature the liquidus time is that at which :data:`FREEZING_BEGUN_SHARE` of the latent
+  heat is gone.
 
 A solid cell can melt again when hotter metal lies next to it. Its time is then taken back, and
 set again when it freezes again, so the times describe the last freezing. The result counts
 these cells.
 
+Size of the voxels
+------------------
+
+After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
+layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
+times.
+
 Size of the mold box
 --------------------
 
 The outer sides of the mold are adiabatic unless the caller says otherwise. That is no
-disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
-than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
-all metal is solid, the box is too small for the result, and the run warns.
+disturbance as long as the heat has not reached them. The run warns when the temperature of an
+outer mold cell has changed by more than :data:`BOX_HEATING_TOLERANCE` of the difference between
+pouring and mold temperature before all metal is solid:
+
+* **The box is too small** when the change goes beyond every temperature given for an outer face.
+  Only the metal can do that. It does no harm where the side is a real surface of the mold.
+* **The given temperatures act on the mold** when the change stays between the mold temperature and
+  those given. It can come from them, but an effect of the metal can hide in it.
+
+The mold beside the empty shaft above an open metal surface does not count: it is warm because the
+metal is near. A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the
+sand there may get hot. So is the upper side when the height of the mold above an open top and a
+:class:`~mrfoundry.solid.conditions.Convection` for that side are given: the mold ends there. The
+other sides are still judged as above, and the temperature of that condition is one of those given.
 """
 
 from __future__ import annotations
@@ -49,12 +69,16 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
 from mrfoundry.solid.conditions import (
     DEFAULT_SAFETY_FACTOR,
+    Convection,
     InstantFill,
     OuterConditions,
     RunSettings,
+    Side,
+    SymmetryPlane,
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, locate_probe
 from mrfoundry.solid.result import (
@@ -63,7 +87,7 @@ from mrfoundry.solid.result import (
     ThermocoupleRecord,
     TimeStepRecord,
 )
-from mrfoundry.solid.run_setup import RunSetup, set_up_run
+from mrfoundry.solid.run_setup import OPEN_METAL_QUANTITY, RunSetup, set_up_run
 from mrfoundry.solid.update_step import (
     NumpyUpdateStep,
     ThermalState,
@@ -81,12 +105,29 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "1"
-"""Version of the method. Bump it whenever the same input would give other results."""
+SOLVER_VERSION: Final = "3"
+"""Version of the method. Bump it whenever the same input would give other results. Since version 2
+every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
+liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
+latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+
+FREEZING_BEGUN_SHARE: Final = 1e-6
+"""Share of the latent heat that a cell must have given off to count as freezing, for an alloy
+that freezes at one temperature. A numerical parameter.
+
+A cell between neighbors at the melting temperature loses its superheat ever more slowly and never
+quite passes the liquid end. Whether rounding puts it on that end or just above it was chance, and
+the liquidus time jumped with it. The share lies far above rounding, so the time is always the
+later one, when the cell begins to give off latent heat.
+
+An inner cell begins only when a neighbor is solid. Its local freezing time is therefore a matter of
+the grid and tends to zero on finer grids; it is not the time that a thermocouple there stays at
+the melting temperature. An alloy with a freezing range of a few thousandths of a kelvin or less can
+have the same jump, and the share does not apply to it."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
-"""Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
-the difference between pouring and mold temperature. A numerical parameter.
+"""Change of the temperature of an outer mold cell that is still accepted before all metal is
+solid, as a share of the difference between pouring and mold temperature. A numerical parameter.
 
 An adiabatic side acts like a mirror: the heat that would pass it stays inside. While little heat
 has arrived, an outer cell is therefore about twice as much warmer as it would be in an endless
@@ -94,10 +135,15 @@ mold, so the error of the temperature there is about half its warming, and less 
 The solidification times are far less sensitive. Measured on blocks of 4 x 4 x 4, 2 x 8 x 8 and
 3 x 3 x 10 cells with 2 to 16 cells of sand and five sets of fictitious properties, against the
 largest box: up to a warming of 1 % the last solidification time changed by less than 0.001 %,
-up to 5 % by less than 0.02 %, and at 9 to 10 % by up to 0.1 %."""
+up to 5 % by less than 0.02 %, and at 9 to 10 % by up to 0.1 %.
+
+That was measured with adiabatic sides. Where a side is held at a temperature, heat flows through
+it while the cell next to it hardly changes, so a change below the limit does not show that such a
+side is far enough away."""
 
 BOX_HEATING_QUANTITY: Final = "outer_mold_temperature_rise_k"
-"""Quantity of the warning that the mold box is too small."""
+"""Quantity of the warnings about the sides of the mold box: the largest change of the temperature
+of an outer mold cell, negative where it cooled."""
 
 UNFINISHED_QUANTITY: Final = "metal_not_solid_volume_m3"
 """Quantity of the warning that the run ended before all metal was solid."""
@@ -119,6 +165,7 @@ ASSUMPTIONS: Final = (
 """What the model leaves out, one sentence each. Every report of a run states them."""
 
 type FloatArray = NDArray[np.float64]
+type IndexArray = NDArray[np.intp]
 
 
 def simulate_solidification(
@@ -163,7 +210,7 @@ def simulate_solidification(
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
-    setup = set_up_run(grid, materials, initial, outer)
+    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer))
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -185,6 +232,10 @@ def simulate_solidification(
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)
+    if run.is_solid:
+        last_solid_s = float(np.nanmax(run.solidus.time_s))
+        pour_k = initial.pour_temperature_k
+        warnings += heated_layer_warnings(grid, setup.problem, pour_k, last_solid_s)
     warnings += _unfinished_warnings(run)
     for report in reports.values():
         warnings += report.warnings
@@ -228,6 +279,7 @@ def simulate_solidification(
                 "output_times_s": list(settings.output_times_s),
                 "stop_when_solid": settings.stop_when_solid,
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
+                "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,
@@ -291,15 +343,28 @@ class _Crossing:
         """Cells that were at or below it before and rose above it again."""
         self.time_s = np.full(cells, np.nan)
 
-    def record(self, start_s: float, step_s: float, old: FloatArray, new: FloatArray) -> None:
-        """Take in one step from ``old`` to ``new``."""
-        now = new <= self._threshold
-        falling = now & ~self.reached
-        above = old[falling] - self._threshold
-        self.time_s[falling] = start_s + step_s * (above / (old[falling] - new[falling]))
-        rising = self.reached & ~now
+    def record(
+        self, start_s: float, step_s: float, old: FloatArray, cells: IndexArray, after: FloatArray
+    ) -> None:
+        """Take in one step.
+
+        ``old`` holds the enthalpy of all cells of the grid before the step, ``after`` that of the
+        metal ``cells`` alone after it. Only few cells cross the threshold in a step, and only
+        those are looked up in ``old``: collecting the values of all metal cells is what costs
+        the time here.
+        """
+        now = after <= self._threshold
+        changed = np.flatnonzero(now != self.reached)
+        falling, rising = changed[now[changed]], changed[~now[changed]]
+        before = old[cells[falling]]
+        above = before - self._threshold
+        # A cell poured so little above the threshold that rounding puts it there is at it from the
+        # start, also when its enthalpy did not change in the step.
+        fallen = before - after[falling]
+        share = np.divide(above, fallen, out=np.zeros_like(above), where=above > 0.0)
+        self.time_s[falling] = start_s + step_s * share
         self.time_s[rising] = np.nan
-        self.undone |= rising
+        self.undone[rising] = True
         self.reached = now
 
 
@@ -331,6 +396,7 @@ class _Run:
         self._probes = probes
         self._settings = settings
         self._mold_start_k = initial.mold_temperature_k
+        self._pour_k = initial.pour_temperature_k
         self._step_s = step_s
         self._observers = observers
         self._old = ThermalState(
@@ -357,17 +423,46 @@ class _Run:
             )
         )
         self.metal_cells.setflags(write=False)
-        self.liquidus = _Crossing(table.fully_liquid_enthalpy_j_per_m3, self.metal_cells.size)
-        self.solidus = _Crossing(table.fully_solid_enthalpy_j_per_m3, self.metal_cells.size)
+        liquid, solid = table.fully_liquid_enthalpy_j_per_m3, table.fully_solid_enthalpy_j_per_m3
+        if table.plateau_temperature_k is not None:
+            liquid -= FREEZING_BEGUN_SHARE * (liquid - solid)
+        self.liquidus = _Crossing(liquid, self.metal_cells.size)
+        self.solidus = _Crossing(solid, self.metal_cells.size)
         self.time_s = 0.0
         self.step_count = 0
         self.outputs: list[OutputState] = []
         self.outer_warming_k = 0.0
         """Largest warming of an outer mold cell while some metal was not solid."""
+        self.outer_cooling_k = 0.0
+        """Largest cooling of an outer mold cell in that time, as a change: not above zero."""
         self._outer_heat_j = 0.0
         self._pending = list(settings.output_times_s)
         self._probe_times = [0.0]
         self._probe_values = [[probe.temperature_k(self._old.temperature_k)] for probe in probes]
+
+    @property
+    def setup_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings of the inputs."""
+        return self._setup.warnings
+
+    @property
+    def given_outer_temperatures_k(self) -> tuple[float, ...]:
+        """The temperatures given for outer faces that can change the mold, in rising order.
+
+        A temperature given for open metal counts only outside the range from the mold to the
+        pouring temperature: within it, it only takes the metal closer to the mold.
+        """
+        low_k, high_k = sorted((self._mold_start_k, self._pour_k))
+        return tuple(
+            sorted(
+                {
+                    faces.temperature_k
+                    for faces in self._problem.outer_faces
+                    if not low_k <= faces.temperature_k <= high_k
+                    or not np.isin(faces.cells[0], self.metal_cells)
+                }
+            )
+        )
 
     @property
     def is_solid(self) -> bool:
@@ -408,10 +503,10 @@ class _Run:
         was_solid = self.is_solid
         heat_j = self._step.advance(old, new, span.length_s)
 
-        before = old.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
+        before = old.enthalpy_j_per_m3.reshape(-1)
         after = new.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
-        self.liquidus.record(span.start_s, span.length_s, before, after)
-        self.solidus.record(span.start_s, span.length_s, before, after)
+        self.liquidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
+        self.solidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
 
         while self._pending and self._pending[0] <= span.end_s:
             at_s = self._pending.pop(0)
@@ -419,16 +514,16 @@ class _Run:
             if at_s == span.end_s:
                 self._store(at_s, new, self._outer_heat_j + heat_j)
                 continue
-            enthalpy = old.enthalpy_j_per_m3 + share * (
-                new.enthalpy_j_per_m3 - old.enthalpy_j_per_m3
-            )
-            state = ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
-            self._store(at_s, state, self._outer_heat_j + share * heat_j)
+            self._store(at_s, self._state_between(share), self._outer_heat_j + share * heat_j)
 
         outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
         if outer.size and not was_solid:
-            warming_k = float(np.max(outer)) - self._mold_start_k
-            self.outer_warming_k = max(self.outer_warming_k, warming_k)
+            self.outer_warming_k = max(
+                self.outer_warming_k, float(np.max(outer)) - self._mold_start_k
+            )
+            self.outer_cooling_k = min(
+                self.outer_cooling_k, float(np.min(outer)) - self._mold_start_k
+            )
         self._probe_times.append(span.end_s)
         for probe, values in zip(self._probes, self._probe_values, strict=True):
             values.append(probe.temperature_k(new.temperature_k))
@@ -443,6 +538,16 @@ class _Run:
                 observer.observe(seen)
         self._old, self._new = new, old
         self._old_view, self._new_view = self._new_view, self._old_view
+
+    def _state_between(self, share: float) -> ThermalState:
+        # In a function, so that two of these states are never held at the same time.
+        old, new = self._old.enthalpy_j_per_m3, self._new.enthalpy_j_per_m3
+        # old + share * (new - old). In place, because NumPy reuses the memory of the intermediate
+        # results by itself only on some systems, and not on Windows.
+        enthalpy = new - old
+        enthalpy *= share
+        enthalpy += old
+        return ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
@@ -464,10 +569,12 @@ class _Run:
         """Heat stored in the cells of the domain, over that at time zero."""
         flat = state.enthalpy_j_per_m3.reshape(-1)
         initial = self._setup.initial_enthalpy_j_per_m3
-        changes = [
-            float(np.sum(flat[cells] - initial[number]))
-            for number, cells in self._problem.cells_of.items()
-        ]
+        changes: list[float] = []
+        for number, cells in self._problem.cells_of.items():
+            change = flat[cells]
+            change -= initial[number]  # in place: this is the peak of the memory of a run
+            changes.append(float(np.sum(change)))
+            del change  # before the next material takes its own
         return math.fsum(changes) * self._problem.cell_volume_m3
 
     def on_grid(self, metal_values: FloatArray) -> FloatArray:
@@ -520,23 +627,83 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
     )
 
 
+def _mold_end(
+    domain: GeneratedMaterialDomain | MaterialDomain, outer: OuterConditions
+) -> Side | None:
+    """The upper side, when the height of the mold and a ``Convection`` for it are given.
+
+    ``Adiabatic`` does not count: a surface that takes no heat away gets as warm as the end of a
+    box that is too small, so the warning stays. ``PrescribedTemperature`` does not count either:
+    it is for verification cases, not for the surface of a mold.
+
+    Raises:
+        ValueError: if a symmetry plane lies there: the mold ends there, and the plane would close
+            a top at that level.
+    """
+    if not isinstance(domain, GeneratedMaterialDomain) or domain.mold_above_open_top_m is None:
+        return None
+    top = domain.open_tops[0]
+    side = Side(f"{'xyz'[top.axis]}_{'max' if top.upwards else 'min'}")
+    condition = outer.sides.get(side)
+    if isinstance(condition, SymmetryPlane):
+        raise ValueError(
+            f"the mold ends at the upper side {side.value}, so it cannot be a SymmetryPlane, "
+            "which would close an open top at that level; give the side a condition of the upper "
+            "surface of the mold"
+        )
+    return side if isinstance(condition, Convection) else None
+
+
 def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
-    difference_k = abs(initial.pour_temperature_k - initial.mold_temperature_k)
-    accepted = ValidityRange(min=0.0, max=BOX_HEATING_TOLERANCE * difference_k, unit="K")
-    if accepted.contains(run.outer_warming_k):
-        return []
+    """Warnings about the sides of the mold box (module docstring, "Size of the mold box")."""
+    mold_k = initial.mold_temperature_k
+    limit_k = BOX_HEATING_TOLERANCE * abs(initial.pour_temperature_k - mold_k)
+    accepted = ValidityRange(min=-limit_k, max=limit_k, unit="K")
+    given_k = [at_k for at_k in run.given_outer_temperatures_k if at_k != mold_k]
+    low_k = min([0.0, *(at_k - mold_k for at_k in given_k)])
+    high_k = max([0.0, *(at_k - mold_k for at_k in given_k)])
+    by_metal: list[float] = []
+    by_given: list[float] = []
+    for change_k in (run.outer_warming_k, run.outer_cooling_k):
+        if not accepted.contains(change_k):
+            beyond = not low_k - limit_k <= change_k <= high_k + limit_k
+            (by_metal if beyond else by_given).append(change_k)
+    found = []
+    if by_metal:
+        open_metal = any(w.quantity == OPEN_METAL_QUANTITY for w in run.setup_warnings)
+        text = (
+            f"the mold box {'may be' if open_metal else 'is'} too small, so that its outer sides "
+            "change the result, unless they are real surfaces of the mold; if the box ends at a "
+            "plane of symmetry, give that side as a SymmetryPlane; if the mold really ends at the "
+            "level of an open top, give the domain mold_above_open_top_m and that side a Convection"
+        )
+        if open_metal:
+            text += (
+                "; where a side of the box passes next to an open metal surface, the sand there "
+                "changes in a box of any size"
+            )
+        found.append((max(by_metal, key=abs), text))
+    if by_given:
+        given = ", ".join(f"{at_k:.6g} K" for at_k in given_k)
+        text = (
+            f"the conditions of the outer faces ({given}; the mold starts at {mold_k:.6g} K) can "
+            "cause this and are then part of the input, but an effect of the metal can hide in it; "
+            "compare the solidification times with those of a larger box"
+        )
+        found.append((max(by_given, key=abs), text))
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=BOX_HEATING_QUANTITY,
-            value=run.outer_warming_k,
+            value=change_k,
             valid_range=accepted,
             message=(
-                f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
-                f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
-                "too small, so its outer sides change the result"
+                f"the outer mold cells {'warmed' if change_k > 0.0 else 'cooled'} by up to "
+                f"{abs(change_k):.6g} K before all metal was solid, more than the accepted "
+                f"{limit_k:.6g} K; {text}"
             ),
         )
+        for change_k, text in found
     ]
 
 

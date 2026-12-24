@@ -7,6 +7,7 @@ call ``main`` and the helpers in this process, with the child process replaced b
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import sys
@@ -36,7 +37,7 @@ def tool() -> ModuleType:
 
 def test_estimated_bytes_per_voxel_is_the_largest_phase(tool: ModuleType) -> None:
     # voxelization chunk phase 2 * int64 = 16, parity phase int64 + bool = 9,
-    # EDT bool + float32 + float64 = 13, wall estimate 2 * float64 + 2 * bool = 18
+    # distance bool + float32 + int32 + float64 = 17, wall estimate 2 * float64 + 2 * bool = 18
     assert tool.estimated_bytes_per_voxel() == 18
 
 
@@ -91,6 +92,32 @@ def test_run_case_fixed_path_on_small_t0(tool: ModuleType) -> None:
     assert result["max_distance_m"] > 0.0
     assert result["spacing_m"] == pytest.approx(0.02)
     assert "estimate_passes" not in result  # only the auto path reports the refinement
+
+
+def test_run_case_measures_the_field_of_the_analysis_by_default(tool: ModuleType) -> None:
+    # A 0.1 m cube of 5 voxels: the middle center is 0.05 m from the surface and 3 voxels of
+    # 0.02 m from the nearest outside voxel center.
+    spec = tool.CaseSpec(label="cube", voxel_m=0.02, t0_solid="cube", t0_size_m=0.1)
+    assert spec.distance == "surface"
+    assert tool.run_case(spec)["max_distance_m"] == pytest.approx(0.05)
+    edt = dataclasses.replace(spec, distance="edt")
+    assert tool.run_case(edt)["max_distance_m"] == pytest.approx(0.06)
+    with pytest.raises(ValueError, match="unknown distance field 'weird'"):
+        tool.run_case(dataclasses.replace(spec, distance="weird"))
+    args = tool.build_parser().parse_args(["--t0", "--distance", "edt", "--voxel-mm", "2"])
+    assert {s.distance for s in tool.build_specs(args)} == {"edt"}
+
+
+def test_run_case_on_separate_bodies(tool: ModuleType) -> None:
+    """The pins stand flat on the plate: the exact field, measured to the union of the bodies."""
+    spec = tool.CaseSpec(label="pins", voxel_m=0.004, t0_solid="pins", t0_size_m=0.3)
+    result = tool.run_case(spec)
+    assert result["distance_reference"] == "surface"
+    assert 0.0 < result["surface_s"] <= result["edt_s"]
+    # Half the plate, and up to half a voxel diagonal less; more under the pins.
+    assert 0.0115 < result["max_distance_m"] < 0.02
+    edt = tool.run_case(dataclasses.replace(spec, distance="edt"))
+    assert edt["distance_reference"] == "outside_voxel_center"
 
 
 def test_run_isolated_reports_child_failures(

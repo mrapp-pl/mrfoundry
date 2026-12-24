@@ -14,6 +14,7 @@ from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
@@ -39,6 +40,9 @@ from mrfoundry.workflow import (
     analyze_hot_spots,
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
+
+FLOAT32_RTOL = 2.0**-24
+"""Relative rounding of a distance stored in float32."""
 
 H = 0.0025
 """Grid spacing of the dumbbell tests, in meters."""
@@ -130,12 +134,14 @@ def test_dumbbell_has_two_zones_joined_by_the_bar_section() -> None:
     assert small.prominence_m is not None
     assert 0.0 <= big.position_m[0] <= 0.1
     assert 0.2 <= small.position_m[0] <= 0.26
-    assert abs(big.inscribed_radius_m - 0.05) <= H / 2
-    assert abs(small.inscribed_radius_m - 0.03) <= H / 2
+    # The exact distance at a voxel center: at most half a voxel diagonal below the radius.
+    reach_m = _half_diagonal_m(result)
+    assert 0.05 - reach_m <= big.inscribed_radius_m <= 0.05 * (1.0 + FLOAT32_RTOL)
+    assert 0.03 - reach_m <= small.inscribed_radius_m <= 0.03 * (1.0 + FLOAT32_RTOL)
 
     (neck,) = result.necks
     assert (neck.zone_a, neck.zone_b) == (1, 2)
-    assert abs(neck.neck_radius_m - 0.01) <= H / 2
+    assert 0.01 - reach_m <= neck.neck_radius_m <= 0.01 * (1.0 + FLOAT32_RTOL)
     # The bar's 20 mm x 20 mm section, counted from voxel faces, is the contact of both.
     assert big.contact_area_m2 == pytest.approx(NECK_SECTION_M2)
     assert small.contact_area_m2 == pytest.approx(NECK_SECTION_M2)
@@ -182,7 +188,17 @@ def test_provenance_is_json_with_the_methods_and_versions() -> None:
     assert first["shape_factor"] == result.zones[0].shape_factor
     assert first["contact_area_m2"] == result.zones[0].contact_area_m2
     assert first["prominence_m"] is None
-    assert record["necks"] == [{"zones": [1, 2], "neck_radius_m": result.necks[0].neck_radius_m}]
+    (neck,) = result.necks
+    assert neck.neck_radius_uncertainty_m is not None
+    assert record["necks"] == [
+        {
+            "zones": [1, 2],
+            "neck_radius_m": neck.neck_radius_m,
+            "neck_radius_uncertainty_m": neck.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": neck.neck_radius_uncertainty_above_m,
+            "connection_shown": True,
+        }
+    ]
     assert record["warnings"] == []
     assert set(record["timings_s"]) == {STAGE_HOT_SPOTS, STAGE_ZONE_MODULI}
 
@@ -291,9 +307,11 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
 
 
 def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
-    # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small.
+    # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small. The small block has a
+    # prominence of 19.5 mm, just below the default threshold of one voxel diagonal (19.7 mm),
+    # so by default it is only named in a warning (next test).
     casting = analyze_casting_model(DUMBBELL, 0.012)
-    result = analyze_hot_spots(casting, DUMBBELL)
+    result = analyze_hot_spots(casting, DUMBBELL, min_prominence_m=0.015)
 
     deviation = result.volume_deviation
     assert deviation is not None
@@ -305,6 +323,17 @@ def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
     assert len(result.zones) == 2
     for zone in result.zones:
         assert volume_warnings[0] in zone.warnings
+
+
+def test_a_hot_spot_just_below_the_threshold_is_named_in_a_warning() -> None:
+    result = analyze_hot_spots(analyze_casting_model(DUMBBELL, 0.012), DUMBBELL)
+    assert len(result.zones) == 1
+    (warning,) = (
+        w for w in result.warnings if w.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+    )
+    assert warning.value is not None
+    assert warning.value == pytest.approx(0.0195, abs=1e-4)
+    assert warning.value < result.hot_spots.min_prominence_m
 
 
 def test_a_mesh_inside_the_solid_voxels_is_rejected() -> None:
@@ -391,11 +420,19 @@ def test_inscribed_radius_between_voxel_centers_is_biased_low(shape: Shape) -> N
     solid = SHAPE_SOLIDS[shape]
     r = solid.inscribed_radius_m
     assert r is not None
+    # The radius inside the triangles, a little below that of the round solid (both solids are
+    # convex and centered at the origin).
+    corners = solid.mesh.triangles_m
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    r_mesh = float(np.abs(np.einsum("ij,ij->i", normals, corners[:, 0])).min())
+    assert 0.998 * r < r_mesh < r
     result = analyze_hot_spots(
         analyze_casting_model(solid.mesh, r / VOXELS_PER_INSCRIBED_RADIUS), solid.mesh
     )
     (zone,) = result.zones
-    assert r - _half_diagonal_m(result) <= zone.inscribed_radius_m < r
+    assert r_mesh * (1.0 - FLOAT32_RTOL) - _half_diagonal_m(result) <= zone.inscribed_radius_m
+    assert zone.inscribed_radius_m < r_mesh
     assert zone.shape_factor is not None
     assert zone.shape_factor < r / solid.modulus_m
     assert not result.warnings
@@ -666,3 +703,21 @@ def _checked_the_unavailable(
         assert MODULUS_REFERENCE_VOLUME_QUANTITY in {w.quantity for w in zone.warnings}
     json.dumps(result.to_provenance(), allow_nan=False)
     return result
+
+
+def test_overlapping_bodies_that_share_an_edge_are_kept_apart() -> None:
+    # An L of two boxes, 60 mm legs with 20 mm walls, 40 mm high (issue #2192).
+    parts = [
+        _boxes(((0.0, 0.0, 0.0), (0.06, 0.02, 0.04))),
+        _boxes(((0.0, 0.0, 0.0), (0.02, 0.06, 0.04))),
+    ]
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([part.vertices_m for part in parts]),
+        np.concatenate([parts[0].faces, parts[1].faces + len(parts[0].vertices_m)]),
+        merge_vertices=False,
+    )
+    exact_m2 = 0.24 * 0.04 + 2 * 0.002
+    casting = analyze_casting_model(mesh, thinnest_wall_m=0.02)
+    assert casting.modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=0.02)
+    zones = analyze_hot_spots(casting, mesh).zones
+    assert sum(zone.cooling_area_m2 for zone in zones) == pytest.approx(exact_m2, rel=0.02)

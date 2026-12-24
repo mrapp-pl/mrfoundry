@@ -7,11 +7,13 @@ license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2.2",
+    "scipy>=1.14",
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-solid",
     "mrf-rules",
 ]
 

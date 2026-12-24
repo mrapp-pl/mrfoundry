@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import tracemalloc
@@ -15,6 +16,7 @@ import pytest
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis import hot_spots as hot_spots_module
 from mrfoundry.analysis import modulus as modulus_module
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
@@ -23,6 +25,7 @@ from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
     UNRESOLVED_PROMINENCE_FRACTION,
@@ -36,7 +39,7 @@ from mrfoundry.analysis.modulus import (
     casting_modulus,
     region_modulus,
 )
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid, surface_attribution
@@ -341,11 +344,11 @@ TILTED_TO_MIDDLE_M = {
 }
 # ... and the shift of the position between h = 4 mm and h/2.
 TILTED_SHIFT_M = {
-    "cylinder": 0.0670,
-    "plate": 0.0479,
-    "l_junction": 0.0581,
-    "t_junction": 0.0524,
-    "x_junction": 0.0309,
+    "cylinder": 0.0590,
+    "plate": 0.1284,
+    "l_junction": 0.0451,
+    "t_junction": 0.0338,
+    "x_junction": 0.0288,
 }
 
 
@@ -405,8 +408,9 @@ def test_position_on_tilted_solids() -> None:
 def test_the_plate_tilted_by_1_and_2_degrees_warns_at_an_even_number_of_voxels_across(
     spacing_m: float | None, voxels_across: int
 ) -> None:
-    # The false alarm of the module docstring ("Warnings"): the mid-plane holds n or n + 1
-    # voxels across, so its field steps by one voxel edge for an even n and not for an odd n.
+    # The false alarm of the module docstring ("Warnings"), on the field of a bare grid:
+    # the mid-plane holds n or n + 1 voxels across, so this field steps by one voxel edge for an
+    # even n and not for an odd n.
     solid = T0_SOLIDS["plate"]
     angles_deg = (1, 2, 0)
     mesh, _ = _tilted(solid, angles_deg)
@@ -430,18 +434,14 @@ def test_convergence_on_tilted_solids() -> None:
     # and position"): the position moves along the flat maximum, but the coarse position
     # still lies in the fine core, so the check does not warn.
     shifts: dict[str, float] = {}
-    warned = []
     for name in TILTED_SOLIDS:
         for angles_deg in TILT_ANGLES_DEG:
             mesh, _ = _tilted(T0_SOLIDS[name], angles_deg)
             convergence = hot_spot_convergence(mesh, 0.004)
             (match,) = convergence.comparison.matches
-            if convergence.warnings:
-                warned.append((name, angles_deg))
-                continue
+            assert not convergence.warnings
             assert match.position_converged
             shifts[name] = max(shifts.get(name, 0.0), match.shift_m)
-    assert warned == [("plate", (1, 2, 0))]
     assert shifts == pytest.approx(TILTED_SHIFT_M, abs=1e-4)
 
 
@@ -680,6 +680,45 @@ def test_no_warning_below_half_the_threshold() -> None:
     # Prominence 2.5 mm: at or below half of a 5 mm threshold, so no warning.
     assert not find_hot_spots(field, min_prominence_m=0.005).has_warnings
     assert find_hot_spots(field, min_prominence_m=0.0049).has_warnings
+
+
+@pytest.mark.parametrize("exact", [True, False], ids=["surface", "voxel_centers"])
+@pytest.mark.parametrize("spacing_m", [0.005, 0.0025, 0.00125])
+def test_a_prominence_equal_to_a_limit_does_not_exceed_it(spacing_m: float, exact: bool) -> None:
+    # Issue #2193: cubes of 60 and 50 mm and a bar of 40 mm, all faces on voxel faces, so the
+    # prominence of the second cube is 25 - 20 = 5 mm on every grid, give or take its rounding.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.01, 0.01), (0.12, 0.05, 0.05)),
+        ((0.12, 0.005, 0.005), (0.17, 0.055, 0.055)),
+    )
+    generated = generate_voxel_grid(mesh, spacing_m)
+    field = distance_field_m(generated if exact else generated.grid)
+    at_the_threshold = find_hot_spots(field, min_prominence_m=0.005)
+    assert len(at_the_threshold.hot_spots) == 1
+    quantities = [w.quantity for w in at_the_threshold.hot_spots[0].warnings]
+    assert quantities == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    at_its_half = find_hot_spots(field, min_prominence_m=0.01)
+    assert len(at_its_half.hot_spots) == 1
+    assert at_its_half.hot_spots[0].warnings == ()
+    assert len(find_hot_spots(field, min_prominence_m=0.0049).hot_spots) == 2
+
+
+@pytest.mark.parametrize("shape", ["frame", "block"])
+def test_the_position_does_not_change_when_the_grid_moves(shape: str) -> None:
+    # Issue #2195: several voxels are equally near to the centroid; the lowest index counts.
+    if shape == "frame":
+        mask = np.ones((26, 26, 7), dtype=bool)
+        mask[7:19, 7:19] = False
+    else:
+        mask = np.ones((8, 10, 12), dtype=bool)
+    rng = np.random.default_rng(2195)
+    positions = set()
+    for origin in [np.zeros(3), *rng.uniform(-0.5, 0.5, (30, 3))]:
+        grid = VoxelGrid(mask=mask, origin_m=tuple(origin.tolist()), spacing_m=(H, H, H))
+        spot = find_hot_spots(distance_field_m(grid)).hot_spots[0]
+        positions.add(spot.index)
+    assert positions == {(4, 4, 3) if shape == "frame" else (3, 4, 5)}
 
 
 def test_peak_memory_per_inside_voxel() -> None:
@@ -1148,7 +1187,13 @@ def test_provenance_is_json() -> None:
     assert len(record["hot_spots"]) == 2
     assert record["hot_spots"][0]["prominence_m"] is None
     assert record["connections"] == [
-        {"zones": [1, 2], "neck_radius_m": analysis.connections[0].neck_radius_m}
+        {
+            "zones": [1, 2],
+            "neck_radius_m": analysis.connections[0].neck_radius_m,
+            "neck_radius_uncertainty_m": None,  # the field of a bare grid
+            "neck_radius_uncertainty_above_m": None,
+            "connection_shown": None,
+        }
     ]
 
 
@@ -1246,3 +1291,194 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
     assert thin_walls == [("cylinder", 1), ("cylinder", 36)]
     assert worst < UNRESOLVED_PROMINENCE_FRACTION * DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
     assert worst == pytest.approx(0.78, abs=0.01)
+
+
+def _tray(*, walls: bool) -> SurfaceMesh:
+    """A floor of 160 x 160 x 6 mm with four equal bosses, with or without walls around it."""
+    x_mm, z_mm = (-80, -74, -60, -40, 40, 60, 74, 80), (0, 6, 36, 50)
+
+    def solid(i: int, j: int, k: int) -> bool:
+        if not (0 <= i < 7 and 0 <= j < 7 and 0 <= k < 3):
+            return False
+        boss = i in (2, 4) and j in (2, 4) and k < 2
+        return k == 0 or boss or (walls and (i in (0, 6) or j in (0, 6)))
+
+    triangles = []
+    for cell in itertools.product(range(7), range(7), range(3)):
+        if not solid(*cell):
+            continue
+        edges = [(c[n], c[n + 1]) for c, n in zip((x_mm, x_mm, z_mm), cell, strict=True)]
+        for axis, side in itertools.product(range(3), range(2)):
+            other = list(cell)
+            other[axis] += 2 * side - 1
+            if solid(*other):
+                continue
+            u, v = (axis + 1) % 3, (axis + 2) % 3
+            corners = []
+            for e, f in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                corner = [0.0, 0.0, 0.0]
+                corner[axis], corner[u], corner[v] = edges[axis][side], edges[u][e], edges[v][f]
+                corners.append(corner)
+            a, b, c, d = corners if side else corners[::-1]
+            triangles += [(a, b, c), (a, c, d)]
+    points = np.array(triangles, dtype=np.float64).reshape(-1, 3) / 1e3
+    faces = np.arange(len(points)).reshape(-1, 3)
+    return SurfaceMesh.from_arrays(points, faces, merge_vertices=True)
+
+
+def _undecided(analysis: HotSpotAnalysis) -> list[RuleWarning]:
+    return [w for w in analysis.warnings if w.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY]
+
+
+def test_a_wall_that_joins_equal_bosses_and_goes_to_one_of_them_warns() -> None:
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(_tray(walls=True), 1.5e-3)))
+    assert len(analysis.hot_spots) == 4
+    volumes = sorted(spot.zone_volume_m3 for spot in analysis.hot_spots)
+    assert volumes[-1] > 3 * volumes[0]  # the bosses are equal, their zones are not
+    (warning,) = _undecided(analysis)
+    owner = max(analysis.hot_spots, key=lambda spot: spot.zone_volume_m3)
+    assert owner.warnings[-1] == warning
+    assert warning.value is not None
+    assert 0.5 < warning.value < 1.0
+    others = [str(spot.zone) for spot in analysis.hot_spots if spot.zone != owner.zone]
+    assert f"of the volume of zone {owner.zone} (" in warning.message
+    assert f"belong to zones {', '.join(others)}:" in warning.message
+
+
+def test_zones_that_share_a_floor_evenly_do_not_warn() -> None:
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(_tray(walls=False), 2e-3)))
+    volumes = [spot.zone_volume_m3 for spot in analysis.hot_spots]
+    assert len(volumes) == 4
+    assert max(volumes) == pytest.approx(min(volumes), rel=1e-6)
+    assert not _undecided(analysis)
+
+
+def _undecided_basins(
+    passes: list[tuple[int, int, float]], hot: dict[int, int], basin_zone: list[int]
+) -> dict[int, set[int]]:
+    a, b, width = zip(*passes, strict=True)
+    edges = (np.array(a, dtype=np.int64), np.array(b, dtype=np.int64), np.array(width))
+    zones = np.array(basin_zone, dtype=np.int64)
+    found = hot_spots_module._undecided_zones(edges, hot, zones, 1.0)
+    return {basin: set(hot_spots_module._zone_numbers(bits)) for basin, bits in found.items()}
+
+
+def test_undecided_basins_follow_the_widest_ways() -> None:
+    # Hot 0 and 1, plain 2 to 4 in a row between them: 0 -9- 2 -5- 3 -6- 4 -8- 1.
+    passes = [(0, 2, 9.0), (2, 3, 5.0), (3, 4, 6.0), (4, 1, 8.0)]
+    hot = {0: 0, 1: 1}
+    # Basin 3 reaches zone 0 over 5 and zone 1 over 6: within the tolerance of 1. Basin 2 reaches
+    # them over 9 and 5, basin 4 over 5 and 8.
+    assert _undecided_basins(passes, hot, [0, 1, 0, 1, 1]) == {3: {0}}
+    # A way does not lead through another hot spot: basin 3 behind hot spot 1 reaches only that.
+    assert _undecided_basins([(0, 1, 9.0), (1, 2, 9.0)], hot, [0, 1, 1]) == {}
+    # Just outside the tolerance.
+    assert _undecided_basins([(0, 2, 5.0), (1, 2, 6.001)], hot, [0, 1, 1]) == {}
+    assert _undecided_basins([(0, 2, 5.0), (1, 2, 6.0)], hot, [0, 1, 1]) == {2: {0}}
+    # A narrow pass on the way counts, however wide the one after it: basin 3 reaches zone 1 over 5
+    # only, although its own neighbor 2 is joined to hot spot 1 over 9.
+    assert _undecided_basins([(0, 3, 8.0), (3, 2, 5.0), (2, 1, 9.0)], hot, [0, 1, 1, 0]) == {}
+    assert _undecided_basins([(0, 2, 5.0), (2, 3, 9.0), (3, 1, 4.5)], hot, [0, 1, 0, 0]) == {
+        2: {1},
+        3: {1},
+    }
+    # A taper: every step is within the tolerance, but only its thin end is undecided.
+    widths = [(0, 2, 10.0), (2, 3, 9.2), (3, 4, 8.4), (4, 5, 7.6), (5, 6, 6.8), (6, 7, 6.0)]
+    taper = [0, 1, 0, 0, 0, 0, 0, 0]
+    assert _undecided_basins([*widths, (7, 1, 5.2)], hot, taper) == {7: {1}}
+    # Basin 3 hangs by a narrow root on basin 2, which clearly belongs to zone 0.
+    assert _undecided_basins([(0, 2, 9.0), (1, 2, 5.0), (2, 3, 3.0)], hot, [0, 1, 0, 0]) == {}
+
+
+def _undecided_by_definition(
+    passes: list[tuple[int, int, float]], hot: dict[int, int], basin_zone: list[int]
+) -> dict[int, set[int]]:
+    """:func:`_undecided_basins` from the two conditions as written, one zone at a time."""
+    both = [*passes, *((b, a, width) for a, b, width in passes)]
+    plain = [b for b in range(len(basin_zone)) if b not in hot]
+
+    def widest(starts: set[int]) -> dict[int, float]:
+        way = {b: math.inf if b in starts else -math.inf for b in range(len(basin_zone))}
+        for _ in basin_zone:
+            for a, b, width in both:
+                if b not in hot and (a not in hot or a in starts):
+                    way[b] = max(way[b], min(way[a], width))
+        return way
+
+    any_hot = widest(set(hot))
+    found: dict[int, set[int]] = {}
+    for start, zone in hot.items():
+        own = widest({start})
+        reaches = {start}
+        for _ in basin_zone:
+            reaches |= {
+                a for a, b, width in both if b in reaches and a in plain and width >= any_hot[a] - 1
+            }
+        for b in plain:
+            if b in reaches and zone != basin_zone[b] and own[b] >= any_hot[b] - 1:
+                found.setdefault(b, set()).add(zone)
+    return found
+
+
+def test_undecided_basins_match_the_definition_on_random_passes() -> None:
+    rng = np.random.default_rng(2518)
+    seen = 0
+    for _ in range(300):
+        n, zones = int(rng.integers(4, 11)), int(rng.integers(2, 5))
+        pairs = {(int(rng.integers(i)), i) for i in range(1, n)}
+        pairs |= {tuple(sorted(rng.choice(n, 2, replace=False).tolist())) for _ in range(5)}
+        # Whole numbers give ties and passes exactly at the tolerance.
+        passes = [(a, b, float(rng.integers(1, 7))) for a, b in sorted(pairs)]
+        hot = {int(b): z for z, b in enumerate(rng.choice(n, min(zones, n - 1), replace=False))}
+        basin_zone = rng.integers(0, len(hot), n).tolist()
+        found = _undecided_basins(passes, hot, basin_zone)
+        assert found == _undecided_by_definition(passes, hot, basin_zone)
+        seen += len(found)
+    assert seen > 200
+
+
+def test_many_tied_basins_and_zones_keep_every_zone() -> None:
+    """40,000 basins in a square lattice with equal passes and 400 zones: one search per zone took
+    more than a minute and 2.6 GB."""
+    side, zones = 200, 400
+    basin = np.arange(side * side).reshape(side, side)
+    a = np.concatenate([basin[:-1].ravel(), basin[:, :-1].ravel()])
+    b = np.concatenate([basin[1:].ravel(), basin[:, 1:].ravel()])
+    # Every tenth basin of every tenth row: no basin is cut off by hot spots around it.
+    hot = {int(b): z for z, b in enumerate(basin[::10, ::10].ravel())}
+    found = hot_spots_module._undecided_zones(
+        (a, b, np.full(a.size, 5.0)), hot, np.zeros(basin.size, dtype=np.int64), 1.0
+    )
+    assert len(found) == basin.size - zones
+    assert set(found.values()) == {(1 << zones) - 2}  # every zone but zone 0, its own
+
+
+def test_many_undecided_zones_are_counted() -> None:
+    hot = {b: b for b in range(12)}
+    found = _undecided_basins([(b, 12, 5.0) for b in range(12)], hot, [*range(12), 0])
+    assert found == {12: set(range(1, 12))}
+    warning = hot_spots_module._undecided_warning(1, 0.5, sorted(found[12]))
+    assert "belong to zones 2, 3, 4, 5, 6, 7, 8, 9 and 3 more:" in warning.message
+
+
+def _lump_between_blocks(second_bar_mm: int) -> HotSpotAnalysis:
+    """Block 60, bar 20, lump 24, a second bar and block 60 (mm), in a row."""
+    parts = [(0, 60, 60), (60, 100, 20), (100, 124, 24), (124, 164, second_bar_mm), (164, 224, 60)]
+    boxes = [((x0 / 1e3, -w / 2e3, -w / 2e3), (x1 / 1e3, w / 2e3, w / 2e3)) for x0, x1, w in parts]
+    mesh = t0.boxes_union_mesh(boxes)
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    return find_hot_spots(distance_field_m(generate_voxel_grid(surface, 2e-3)))
+
+
+def test_the_tolerance_is_half_a_voxel_diagonal() -> None:
+    # Radii of 10 and 9 mm differ by less than half a diagonal (1.73 mm), 10 and 8 mm by more.
+    (warning,) = _undecided(_lump_between_blocks(18))
+    assert warning.value is not None
+    assert hot_spots_module.UNDECIDED_VOLUME_FRACTION < warning.value < 0.13
+    assert not _undecided(_lump_between_blocks(16))
+
+
+def test_a_small_undecided_share_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert hot_spots_module.UNDECIDED_VOLUME_FRACTION == 0.1
+    monkeypatch.setattr(hot_spots_module, "UNDECIDED_VOLUME_FRACTION", 0.13)
+    assert not _undecided(_lump_between_blocks(18))

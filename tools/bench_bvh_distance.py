@@ -11,8 +11,8 @@ order, as an analysis of a voxel grid would. The shapes (all made here, none is 
 
 * ``torus``: walls of one thickness, the whole surface curved;
 * ``plate``: a thin wavy plate, where the surface is always near;
-* ``sphere``: the worst case for a tree. Near the center all triangles are almost equally far, so
-  very few of them can be skipped.
+* ``sphere``: hard for a tree of boxes alone, because all triangles are almost equally far from a
+  point near the center. Only the points next to the center still need most of the triangles.
 
 Each case runs in a process of its own (``spawn``), so its peak memory is its own. The peak is
 that of the whole process (``native_peak_memory`` in ``tools/bench_edt.py``); the table also gives
