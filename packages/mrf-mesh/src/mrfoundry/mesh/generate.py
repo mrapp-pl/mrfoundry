@@ -136,8 +136,12 @@ tests).
 
 A 50 mm wedge of 45 degrees (right isosceles) settles without a warning and below 10,000
 cells in each of 24 random orientations; without the edge test 10 of them end at a limit of
-1 million cells. Edges below 45 degrees still refine to the limit: the thin-section measure counts
-them as sections with too few voxels at any spacing.
+1 million cells. Two kinds of solids can still refine to the limit, with warnings. Edges
+below 45 degrees do because the thin-section measure counts them as sections with too few
+voxels at any spacing. Corners of three or more faces can, even when every edge opens by more
+than 45 degrees, because the edge test does not reach all of them: a tetrahedron with three
+50 mm legs at right angles does in each of 24 random orientations (what "Acute edges" does
+not cover, in :mod:`mrfoundry.mesh.resolution`).
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant. Automatic spacing is coarsened to respect it, with a warning; an explicit

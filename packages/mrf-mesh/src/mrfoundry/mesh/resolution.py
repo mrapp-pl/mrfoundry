@@ -108,16 +108,29 @@ leaves out every local maximum at which the exact depth grows along the medial s
 rate ``s`` (:mod:`mrfoundry.mesh.medial_growth`) above ``e / m``
 (:data:`EDGE_GROWTH_RATE`, 1/3). This is the ridge test itself, on the exact depth and at its
 most permissive: such a point rises by more than ``e h`` within ``m h`` at any depth. Since
-``s = sin(angle / 2)`` at an edge, it concerns faces that open by more than 38.9 degrees,
-right-angled and obtuse edges included.
+``s = sin(angle / 2)`` along an edge, away from its ends, it concerns edges whose faces open
+by more than 38.9 degrees there, right-angled and obtuse edges included. At a corner a third
+face can lower ``s`` to 1/3 or less, whatever the angles of the edges (see below).
 
 This reads "hidden ridge" as follows: a hidden ridge is the ridge of a section of its own
 that the window reaches out of. A point whose exact depth rises faster than the ridge
 tolerance allows at any depth is not a ridge, so it is not a hidden one either, and no
 warning names it.
 
-What this does not cover: faces that open by 38.9 degrees or less keep the ridge test on the
-grid alone. An edge below 45 degrees is a thin section for the thin-section measure of
+What this does not cover. Where ``s`` is 1/3 or less, the ridge test on the grid alone
+decides, so a step or a false hidden ridge is kept and the automatic spacing can still run to
+the cell limit, with warnings. There are two such places:
+
+* Corners of three or more faces, even when all edges open by well over 45 degrees. ``s`` is
+  0.25 at the three sharp corners of a right corner tetrahedron (three equal legs at right
+  angles, smallest edge angle 54.7 degrees); with legs of 50 mm, each of 24 random
+  orientations ends at a limit of 1 million cells. ``s`` is 0.29 where the 45 degree edge of
+  the 50 mm wedge ends in a face that rises by 0.5 mm per mm toward that edge; there 13 of 24
+  do. At a corner of a regular tetrahedron ``s`` is 1/3 but for rounding, so the result can
+  depend on the last digits of the coordinates.
+* Edges whose faces open by 38.9 degrees or less.
+
+An edge below 45 degrees is a thin section for the thin-section measure of
 :mod:`mrfoundry.mesh.fill_check`, so the automatic spacing still refines it to the cell
 limit, whatever the estimate. An estimate on a bare grid has no surface and keeps both
 artifacts.

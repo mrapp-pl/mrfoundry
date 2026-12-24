@@ -13,8 +13,10 @@ rate over all unit vectors ``v`` is the distance ``s`` from the origin to the co
 the ``u_i``. It is 0 between parallel faces, where the depth is constant along the
 mid-plane, and ``sin(angle / 2)`` between two faces that meet at an edge of that angle,
 where it is the same at any depth. At the end of an edge the end face is a further contact
-and lowers ``s``: a 45 degree edge has ``s`` = 0.383, and 0.357 where it meets an end face
-at right angles.
+and can lower ``s``: a 45 degree edge has ``s`` = 0.383, and 0.357 where it meets an end face
+at right angles. An oblique end face can lower it further, to 0.286 where that face rises by
+half a unit per unit toward the edge. Wider edges do not rule this out: at a sharp corner of
+a right corner tetrahedron, where edges of 54.7, 54.7 and 90 degrees meet, ``s`` is 0.251.
 
 **Contacts of a voxel center.** A voxel center lies up to ``sqrt(3) / 2`` voxel edges off
 the medial surface, and there the distances to the faces that touch the ball differ by up to

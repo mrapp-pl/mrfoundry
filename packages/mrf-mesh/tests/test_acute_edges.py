@@ -16,9 +16,7 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import GeneratedVoxelGrid, estimate_thinnest_wall, generate_voxel_grid
 from mrfoundry.mesh.generate import _FillSource
 from mrfoundry.mesh.medial_growth import SurfaceContacts, growth_rate
-from mrfoundry.mesh.resolution import (
-    EDGE_GROWTH_RATE,
-)
+from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE
 
 MAX_CELLS = 1_000_000
 """Cell limit of the runs: a grid that runs away ends just below it."""
@@ -62,6 +60,25 @@ def _wedge(angle_deg: float) -> SurfaceMesh:
     """Isosceles wedge, 80 mm deep and 100 mm long."""
     half = 0.08 * math.tan(math.radians(angle_deg) / 2.0)
     return _extruded([(0.0, 0.0), (half, 0.08), (-half, 0.08)], [[0, 1, 2]], 0.1)
+
+
+def _wedge_with_oblique_end() -> SurfaceMesh:
+    """The wedge of the issue with one end face that rises by 0.5 toward the 45 degree edge."""
+    wedge = _right_wedge()
+    vertices = np.array(wedge.vertices_m)
+    top = vertices[:, 2] > 0.0
+    vertices[top, 2] += 0.5 * vertices[top, 0]
+    return SurfaceMesh.from_arrays(vertices, np.asarray(wedge.faces), merge_vertices=False)
+
+
+def _right_corner_tetrahedron() -> SurfaceMesh:
+    """Three legs of 50 mm at right angles; the smallest edge angle is 54.7 degrees."""
+    vertices = np.vstack([np.zeros(3), 0.05 * np.eye(3)])
+    faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    assert mesh.is_watertight
+    assert mesh.volume_m3 == pytest.approx(0.05**3 / 6.0)
+    return mesh
 
 
 def _toe_with_rib() -> SurfaceMesh:
@@ -145,6 +162,27 @@ def test_a_turned_wedge_settles_on_a_small_grid(mesh: SurfaceMesh, index: int) -
     assert generated.estimate_stable is True
     assert generated.warnings == ()
     assert generated.grid.mask.size < 10_000
+
+
+# A documented limit, not a wanted result ("Acute edges" in mrfoundry.mesh.resolution): when a
+# change makes these solids settle, change this test and the docs together.
+@pytest.mark.parametrize(
+    ("mesh", "index"), [(_right_corner_tetrahedron(), 0), (_wedge_with_oblique_end(), 12)]
+)
+def test_a_corner_the_edge_test_does_not_cover_ends_at_the_limit_with_warnings(
+    mesh: SurfaceMesh, index: int
+) -> None:
+    generated = generate_voxel_grid(_turned(mesh, index), max_cells=MAX_CELLS)
+    assert generated.grid.mask.size > 0.9 * MAX_CELLS
+    assert generated.estimate_stable is False
+    # No thin section among them: the thinnest-wall estimate alone asks for the refinement.
+    assert {warning.quantity for warning in generated.warnings} == {
+        "spacing_m",
+        "thinnest_wall_estimate_change_voxels",
+        "voxels_across_thinnest_wall",
+    }
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_m < 0.001  # false: both solids are over 20 mm thick
 
 
 @pytest.mark.parametrize("index", range(6))
@@ -284,6 +322,42 @@ def test_growth_rate_next_to_the_faces_of_a_solid() -> None:
     corners = plate.triangles_m.reshape(-1, 3)
     center = 0.5 * (corners.min(axis=0) + corners.max(axis=0))
     assert plate.growth_rate(center + 0.5 * voxel, voxel) == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("mesh", "corner_m", "normals", "expected"),
+    [
+        (
+            _right_corner_tetrahedron(),
+            (0.05, 0.0, 0.0),
+            [(0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, -1.0, -1.0)],
+            0.25056,
+        ),
+        (
+            _wedge_with_oblique_end(),
+            (0.05, 0.0, 0.075),
+            [(0.0, 1.0, 0.0), (-1.0, -1.0, 0.0), (0.5, 0.0, -1.0)],
+            0.28589,
+        ),
+    ],
+)
+def test_growth_rate_at_a_corner_can_be_below_the_limit_of_the_edge_test(
+    mesh: SurfaceMesh,
+    corner_m: tuple[float, float, float],
+    normals: list[tuple[float, float, float]],
+    expected: float,
+) -> None:
+    # The points as deep from all three faces lie on the ray along v with n_i . v = 1; the
+    # depth grows by 1 per |v| along it.
+    inward = np.array(normals)
+    inward /= np.linalg.norm(inward, axis=1)[:, None]
+    ray = np.linalg.solve(inward, np.ones(3))
+    voxel = 0.001
+    rate = _contacts(mesh).growth_rate(np.array(corner_m) + 3.0 * voxel * ray, voxel)
+    assert rate == pytest.approx(1.0 / np.linalg.norm(ray), abs=1e-9)
+    assert rate == pytest.approx(expected, abs=1e-5)
+    assert rate is not None
+    assert rate < EDGE_GROWTH_RATE
 
 
 def test_growth_rate_does_not_depend_on_how_the_faces_are_divided() -> None:
