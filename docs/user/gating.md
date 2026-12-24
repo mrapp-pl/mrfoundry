@@ -219,11 +219,11 @@ out, and a warning names it:
 - The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
   that is left out keeps its share of the total ingate area.
 - The ingates that remain can together be narrower than the calculated choke. They are then the smallest
-  element of the gating system, and less metal flows than calculated: the calculated flow, for which
-  the velocities are given, does not pass through them. A warning gives both areas. With areas from
-  the gating ratio it does not say that the pour takes longer, because a casting that fills only in
-  part needs less metal. With entered areas it says so only when the casting fills completely and has
-  no risers.
+  element of the gating system, and at the calculated effective head less metal flows than calculated:
+  the calculated flow, for which the velocities are given, does not pass through them. A warning gives
+  both areas. It does not say that the pour takes longer: a casting that fills only in part needs less
+  metal, the effective head leaves the risers out, and an ingate at another level than the reference
+  gate level can have another head.
 - When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
   no ingate velocities.
 
@@ -264,8 +264,8 @@ The panels do not show this list. Keep it in mind when you use a result:
   mass is in the poured mass; the volume profile, and so the effective head, covers the casting alone.
   Whether the metal level reaches the riser tops is not checked.
 - With a metal level below the top of the casting the effective head is that of the part that fills,
-  but the poured mass is still that of the whole casting. The choke, the flow and the velocities are
-  then larger than those that fill that part in the pour time.
+  but the poured mass is still that of the whole casting. At the calculated effective head the
+  choke, the flow and the velocities are then larger than those that fill that part in the pour time.
 - The effective head and the choke use the reference gate level alone, also when the ingates lie at
   another level or at several levels. A warning says so.
 - An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
@@ -284,9 +284,25 @@ and when the mold is a "permanent mold": "The choke formula is stated for gravit
 molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
 not checked, and no warning reminds you of the other limits.
 
-To keep the list with a result, write the calculation to a file with `mrf gating` (see
-[The same example with `mrf gating`](#the-same-example-with-mrf-gating)): the option `--html` writes
-an HTML page and `--pdf` a draft PDF, both with the inputs, the result, the warnings and this list.
+To keep the list with a result, write the calculation to a file; see
+[Export the result](#export-the-result).
+
+### Export the result
+
+The result is not stored in the project. To keep it, choose **Analysis > Export gating
+calculation...** while it is shown, and choose an HTML page or a PDF. The file has the inputs, the
+result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
+when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
+it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
+result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
+replace a project or the file of the inputs.
+
+[`mrf gating`](#the-same-example-with-mrf-gating) writes the same page with `--html` and the same PDF
+with `--pdf`. Two things can differ: the line that says where the gate level comes from, and the
+warnings of reading the casting model. After you create a project, the window has the warnings of the
+import, and the command has those of reading the model stored in the project.
 
 ### What removes a result
 

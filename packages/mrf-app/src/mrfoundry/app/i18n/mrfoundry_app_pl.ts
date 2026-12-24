@@ -1803,28 +1803,12 @@
         <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
     </message>
     <message>
-        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
-        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
-    </message>
-    <message>
-        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
-    </message>
-    <message>
-        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
-    </message>
-    <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
-    </message>
-    <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
         <source>density of the liquid metal, {value} kg/m³</source>
@@ -2905,6 +2889,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>&amp;Oblicz układ wlewowy</translation>
     </message>
     <message>
+        <source>&amp;Export gating calculation...</source>
+        <translation>&amp;Eksportuj obliczenie układu wlewowego...</translation>
+    </message>
+    <message>
+        <source>Write the shown gating calculation to an HTML or PDF file (available when the panel Gating calculation has a result)</source>
+        <translation>Zapisuje pokazane obliczenie układu wlewowego do pliku HTML lub PDF (dostępne, gdy w panelu Obliczenie układu wlewowego jest wynik)</translation>
+    </message>
+    <message>
         <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
         <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
     </message>
@@ -3013,6 +3005,32 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>
         <translation>Jedna z danych jest o wiele za duża albo za mała, aby z niej obliczać. Sprawdź liczby i ich jednostki.</translation>
+    </message>
+    <message>
+        <source>Export gating calculation</source>
+        <translation>Eksport obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Gating calculation written: {file}</source>
+        <translation>Zapisano obliczenie układu wlewowego: {file}</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the file of the gating inputs.</source>
+        <translation>Plik wynikowy musi być inny niż plik z danymi układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The gating calculation {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać obliczenia układu wlewowego {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Cannot export gating calculation</source>
+        <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
 </context>
 <context>
