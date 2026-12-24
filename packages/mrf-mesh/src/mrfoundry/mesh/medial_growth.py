@@ -33,7 +33,7 @@ out.
 that boundary test would take most of the time. The generator only asks whether the rate is
 above a limit, and fewer vectors never have a hull nearer to the origin. So the rate of some
 contacts that are on the boundary is an upper bound, and the rate of all contacts, buried
-ones included, a lower bound. Every contact is tested only when neither bound decides.
+ones included, a lower bound. Every contact is tested when neither bound decides.
 """
 
 from __future__ import annotations
@@ -70,11 +70,13 @@ _FIRST_TESTED = 64
 looked for; every next batch is 16 times as large. For speed only."""
 
 _SAMPLE = 4096
-"""Largest number of contacts of the upper bound of the growth rate. For speed only."""
+"""Contacts tested for the upper bound of the growth rate; when there are no more than that, all
+are tested. For speed only."""
 
-_BOUND_MARGIN = 1e-9
-"""Distance from the limit at which a bound of the growth rate decides: far above the rounding
-error of a rate (~1e-16). A numerical tolerance, not a physical constant."""
+_BOUND_MARGIN = 10.0 * 10.0**-_DIRECTION_DECIMALS
+"""Distance from the limit at which a bound of the growth rate decides: above the error from
+taking one vector for all that agree to :data:`_DIRECTION_DECIMALS`. A numerical tolerance, not
+a physical constant."""
 
 
 def growth_rate(directions: NDArray[np.float64]) -> float:
@@ -221,7 +223,7 @@ class SurfaceContacts:
             )
             nearest, buried = self._nearest(batch, nearest)
             keep = distance <= nearest + reach
-            keep[buried] = False
+            keep[buried] = False  # known already: saves testing them again
             if keep.any():
                 found.append(batch.of(keep))
         if not math.isfinite(nearest):

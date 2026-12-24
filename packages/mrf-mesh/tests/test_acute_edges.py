@@ -405,22 +405,31 @@ def test_growth_rate_equals_the_rate_with_every_contact_tested(
     monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh
 ) -> None:
     monkeypatch.setattr(medial_growth, "_SAMPLE", 5)
+    monkeypatch.setattr(medial_growth, "_FIRST_BATCH", 2)
     source = _FillSource.of(mesh)
     assert source.on_boundary is not None
     assert source.inward_normals is not None
     contacts = source.contacts
     assert contacts is not None
     voxel = 0.004
+    reach = medial_growth.CONTACT_REACH_VOXELS * voxel
     low, high = mesh.vertices_m.min(axis=0), mesh.vertices_m.max(axis=0)
     points = np.random.default_rng(SEED).uniform(low, high, (60, 3))
     different = 0
     for point in points:
-        closest, _ = _closest_points(point, source.triangles_m, source.inward_normals)
+        # The contacts by their definition: the closest point of every triangle, all tested.
+        normals = source.inward_normals
+        closest, height = _closest_points(point, source.triangles_m, normals)
+        away = point - closest
+        distance = np.linalg.norm(away, axis=1)
         flags = source.on_boundary(closest, np.arange(len(closest)))
+        # Behind the plane of a triangle the push is along the line from its closest point.
+        beside = height < -1e-9 * reach
+        pushes = np.where(beside[:, None], away / distance[:, None], normals)
         rates = []
         for kept in (flags, np.ones_like(flags)):
-            subset = SurfaceContacts(source.triangles_m[kept], source.inward_normals[kept])
-            rates.append(subset.growth_rate(point, voxel))
+            near = kept & (distance <= distance[kept].min() + reach)
+            rates.append(growth_rate(pushes[near]))
         rate = contacts.growth_rate(point, voxel)
         assert rate is not None
         assert rate == pytest.approx(rates[0], abs=1e-9)
