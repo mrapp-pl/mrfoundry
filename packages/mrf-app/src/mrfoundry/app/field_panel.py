@@ -120,6 +120,15 @@ from mrfoundry.workflow.gating import (
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
+from mrfoundry.workflow.hot_spot_check import (
+    CONNECTIVITY_QUANTITY,
+    MELTED_AGAIN_QUANTITY,
+    NOT_SOLID_QUANTITY,
+    ORDER_QUANTITY,
+    UNMATCHED_HOT_SPOTS_QUANTITY,
+    UNMATCHED_REGIONS_QUANTITY,
+    UNTESTED_QUANTITY,
+)
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
     PROFILE_MATERIALS_QUANTITY,
@@ -963,5 +972,41 @@ class FieldPanel(QDockWidget):
                 "the casting. Ingates of this size cannot exist: check the unit in which the "
                 "areas were entered. An ingate velocity calculated from a wrong area, and its "
                 "velocity check, have no meaning until the areas are corrected."
+            )
+        if warning.quantity == UNMATCHED_HOT_SPOTS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Hot spots of the geometry near which no metal froze last in the simulation: "
+                "{count}. The two disagree there."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == UNMATCHED_REGIONS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Regions that froze last in the simulation, away from every hot spot of the "
+                "geometry: {count}. The two disagree there."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == ORDER_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Pairs of hot spots in which the larger one froze earlier than the smaller one "
+                "in the simulation: {count}."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == UNTESTED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Hot spots whose match with the simulation proves nothing: {count}. The "
+                "geometry gives a plane or an axis there, most of the metal is within the "
+                "tolerance, the size of the cells decides the match, or the metal melted again."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == MELTED_AGAIN_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Regions of the simulation that melted again as a whole: {count}. They do not "
+                "show where metal froze last."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == NOT_SOLID_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Regions that were not solid when the simulation ended: {count}. Where they "
+                "freeze last is not known."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CONNECTIVITY_QUANTITY:
+            return self.tr(
+                "The comparison of the hot spots with the simulation depends on whether liquid "
+                "cells that touch only at an edge or a corner count as connected."
             )
         return warning.message

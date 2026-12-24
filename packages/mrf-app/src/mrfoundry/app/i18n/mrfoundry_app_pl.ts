@@ -947,6 +947,34 @@
         <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, mają łącznie przekrój mniejszy niż obliczona zwężka. Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
     </message>
     <message>
+        <source>Hot spots of the geometry near which no metal froze last in the simulation: {count}. The two disagree there.</source>
+        <translation>Gorące węzły z geometrii, przy których w symulacji żaden metal nie zakrzepł jako ostatni: {count}. Geometria i symulacja są tam niezgodne.</translation>
+    </message>
+    <message>
+        <source>Regions that froze last in the simulation, away from every hot spot of the geometry: {count}. The two disagree there.</source>
+        <translation>Obszary, które w symulacji zakrzepły jako ostatnie z dala od gorących węzłów z geometrii: {count}. Geometria i symulacja są tam niezgodne.</translation>
+    </message>
+    <message>
+        <source>Pairs of hot spots in which the larger one froze earlier than the smaller one in the simulation: {count}.</source>
+        <translation>Pary gorących węzłów, w których większy zakrzepł w symulacji wcześniej niż mniejszy: {count}.</translation>
+    </message>
+    <message>
+        <source>Hot spots whose match with the simulation proves nothing: {count}. The geometry gives a plane or an axis there, most of the metal is within the tolerance, the size of the cells decides the match, or the metal melted again.</source>
+        <translation>Gorące węzły, których zgodność z symulacją niczego nie dowodzi: {count}. Geometria daje tam płaszczyznę lub oś, większość metalu leży w granicach tolerancji, o zgodności decyduje rozmiar komórek albo metal stopił się ponownie.</translation>
+    </message>
+    <message>
+        <source>Regions of the simulation that melted again as a whole: {count}. They do not show where metal froze last.</source>
+        <translation>Obszary, które w symulacji w całości stopiły się ponownie: {count}. Nie pokazują, gdzie metal zakrzepł jako ostatni.</translation>
+    </message>
+    <message>
+        <source>Regions that were not solid when the simulation ended: {count}. Where they freeze last is not known.</source>
+        <translation>Obszary, które nie zakrzepły do końca symulacji: {count}. Nie wiadomo, gdzie zakrzepną jako ostatnie.</translation>
+    </message>
+    <message>
+        <source>The comparison of the hot spots with the simulation depends on whether liquid cells that touch only at an edge or a corner count as connected.</source>
+        <translation>Porównanie gorących węzłów z symulacją zależy od tego, czy ciekłe komórki stykające się tylko krawędzią lub narożem uznaje się za połączone.</translation>
+    </message>
+    <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
     </message>
