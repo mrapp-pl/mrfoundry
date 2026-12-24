@@ -30,6 +30,8 @@ _PART_KEYS: Final[Mapping[str, str]] = {
 """Keys with the number of a part, and the key of that part in the wording."""
 _ZONE_KEY: Final = "zone"
 """The only one of them that says where an item belongs: a neck joins two zones."""
+_ZONE_NUMBER_RE: Final = re.compile(r"(?:^|_)zones?$")
+"""Fields with the number of a zone, or a list of them, such as ``riser_zone``."""
 _NUMBERED_BY_ZONE: Final = ("zones", "hot_spots", "routes")
 """Lists whose items have the number of their zone: each zone has one hot spot, and one route to
 a riser at most."""
@@ -495,7 +497,10 @@ def has_clear_parts(entry: Entry) -> bool:
 
 def is_part_number(entry: Entry) -> bool:
     """Return whether the entry is the number of a part and no value."""
-    return entry.key in _PART_KEYS or names_its_item(entry)
+    key = next((level.key for level in reversed(entry.levels) if not level.is_index), "")
+    return (
+        entry.key in _PART_KEYS or _ZONE_NUMBER_RE.search(key) is not None or names_its_item(entry)
+    )
 
 
 def names_its_item(entry: Entry) -> bool:

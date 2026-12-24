@@ -263,6 +263,12 @@ class Setup(_Strict):
     has_mold_top: bool = True
     fictitious_gating: FictitiousGating | None = None
 
+    @model_validator(mode="after")
+    def _risers_belong_to_an_analysis(self) -> Self:
+        if self.selected_riser_zones and not self.analysis_spacings_m:
+            raise ValueError("selected_riser_zones needs analysis_spacings_m")
+        return self
+
 
 class ExpectedCall(_Strict):
     """A call the model must make."""

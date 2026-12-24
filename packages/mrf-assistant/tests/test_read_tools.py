@@ -1459,3 +1459,25 @@ def test_remarks_about_routes_are_in_the_words_of_the_language(four_cubes: ToolC
     (remark,) = answering._deficit_errors(deficit, log, wording, ())
     assert remark.text.startswith("D 1, 4 largest shortfall ")
     assert [part.text for part in answering._riser_selections(radius, log, wording)] == ["R 1, 4"]
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("/routes/0/route_zones/0", "/routes/0/route_zones/1"),
+        ("/routes/0/riser_zone", "/routes/1/riser_zone"),
+        ("/routes/0/necks/0/near_zone", "/routes/0/necks/1/near_zone"),
+        ("/routes/0/necks/0/far_peak_zone", "/routes/0/necks/1/far_peak_zone"),
+        ("/riser_zones/0", "/riser_zones/1"),
+    ],
+)
+def test_the_numbers_of_zones_are_not_compared(
+    four_cubes: ToolContext, paths: tuple[str, str]
+) -> None:
+    log = CallLog()
+    registry, context = read_only_registry(log), _with_risers(four_cubes, 1, 4)
+    execute(registry, log, context, "feeding_routes", {})
+    references = [f"[[call-1:{path}]]" for path in paths]
+    error = execute(registry, log, context, COMPARE_VALUES, {"references": references}).error
+    assert error is not None
+    assert "is the number of a part" in error.message

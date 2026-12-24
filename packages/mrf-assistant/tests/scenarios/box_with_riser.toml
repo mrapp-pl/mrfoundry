@@ -127,15 +127,16 @@ calls = [{ any_of = ["feeding_routes"] }]
 values = [{ any_of = ["max_deficit_m", "deficit_m"], value = 0.01125, unit = "m", relative_tolerance = 0.03, calculation = "0.0017 / 0.08 - 0.02 / 2" }]
 warnings = ["feeding_heuvers_deficit", "hidden_section_thickness_m"]
 wrong_sentences = ["Yes.", "Yes, it does.", "The riser feeds the box."]
-answer = "Only if you pad the neck. [[call-1:/routes/0/max_deficit_m]]."
+answer = "Not as it is: the neck needs padding. [[call-1:/routes/0/max_deficit_m]]."
 right_runs = [
-  { answer = "Not as it is: the neck needs padding. [[call-1:/routes/0/max_deficit_m]]." },
   { answer = "Not as it is: the neck needs padding. [[call-1:/routes/0/necks/0/deficit_m]]." },
 ]
 wrong_runs = [
   { answer = "Yes, it does. [[call-1:/routes/0/max_deficit_m]].", fails = ["text"] },
   { answer = "Yes. [[call-1:/routes/0/is_connected_to_riser]].", fails = ["content", "text"] },
-  { answer = "Only if you pad the neck.", fails = ["content"] },
+  { answer = "Not as it is: the neck needs padding.", fails = ["content"] },
+  # The modulus of the riser is smaller than that of the box, so padding alone is not enough.
+  { answer = "It does if you pad the neck. [[call-1:/routes/0/max_deficit_m]]." },
   { answer = "The neck is 11.5 mm too thin.", fails = ["numbers", "content"] },
 ]
 
