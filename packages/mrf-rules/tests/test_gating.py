@@ -1652,6 +1652,79 @@ def test_a_velocity_at_the_limit_does_not_exceed_it() -> None:
     assert result.warnings == ()
 
 
+def assert_same_verdict(result: Result[IngateVelocities], *, exceeds: bool) -> None:
+    """Every ingate has the verdict ``exceeds``, and the warnings name the same ingates."""
+    ingates = result.value.ingates
+    assert [ingate.exceeds_limit for ingate in ingates] == [exceeds] * len(ingates)
+    exceeded = (WarningCode.INGATE_VELOCITY_EXCEEDED, INGATE_VELOCITY_QUANTITY)
+    assert [(w.code, w.quantity) for w in result.warnings] == [exceeded] * (
+        len(ingates) if exceeds else 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("flow", "areas"),
+    [
+        (0.000165, (0.00011,) * 3),
+        (0.0009005, (0.000237, 0.000682, 0.000882)),
+    ],
+)
+def test_ingates_sized_exactly_for_the_limit_do_not_exceed_it(
+    flow: float, areas: tuple[float, ...]
+) -> None:
+    result = velocities(areas, limit=0.5, flow=flow)
+    # The reported velocity is not moved to the limit.
+    assert max(i.velocity_m_per_s for i in result.value.ingates) == math.nextafter(0.5, 1.0)
+    assert_same_verdict(result, exceeds=False)
+
+
+@pytest.mark.parametrize("limit", [0.5, 0.6, 0.8])
+def test_equal_ingates_sized_for_the_limit_never_exceed_it(limit: float) -> None:
+    for area_mm2 in range(100, 1001, 10):
+        for count in range(1, 7):
+            areas = (area_mm2 * 1e-6,) * count
+            result = velocities(areas, limit=limit, flow=limit * math.fsum(areas))
+            assert_same_verdict(result, exceeds=False)
+
+
+@pytest.mark.parametrize("split", [None, (0.5, 0.5)])
+@pytest.mark.parametrize(
+    ("roundings", "exceeds"), [(-1.01, False), (0.99, False), (1.01, True), (100.0, True)]
+)
+def test_the_velocity_check_allows_the_rounding_of_a_mesh_volume_only(
+    roundings: float, exceeds: bool, split: tuple[float, ...] | None
+) -> None:
+    # The flow is off its nominal value by this share of the rounding of an STL volume.
+    flow = 1e-3 * (1.0 + roundings * CHART_MASS_RTOL)
+    result = velocities((1e-3, 1e-3), limit=0.5, flow=flow, split=split)
+    assert_same_verdict(result, exceeds=exceeds)
+    for ingate in result.value.ingates:
+        assert ingate.velocity_m_per_s == pytest.approx(flow / 2e-3, rel=1e-15, abs=0.0)
+    assert [w.value for w in result.warnings] == [
+        i.velocity_m_per_s for i in result.value.ingates if i.exceeds_limit
+    ]
+
+
+def test_the_velocity_tolerance_is_the_rounding_of_a_mesh_volume() -> None:
+    assert gating.INGATE_VELOCITY_RTOL == CHART_MASS_RTOL
+
+
+def test_an_ingate_sized_for_the_nominal_mass_of_an_stl_cube_does_not_exceed_the_limit() -> None:
+    # A cube centered on the origin with its corners in mm rounded as an STL file keeps them,
+    # poured in 4 s (fictitious values): this edge is rounded up.
+    edge_mm = 100.3
+    density = 8000.0
+    nominal_m3 = (edge_mm * 1e-3) ** 3
+    mesh_m3 = (2.0 * float(np.float32(edge_mm / 2.0)) * 1e-3) ** 3
+    flow = pour_flow_m3_per_s(
+        density * mesh_m3, liquid_density_kg_per_m3=density, pour_time_s=4.0
+    ).value
+    result = velocities((nominal_m3 / 4.0 / 0.5,), limit=0.5, flow=flow)
+    (ingate,) = result.value.ingates
+    assert ingate.velocity_m_per_s > 0.5 * (1.0 + 1e-9)
+    assert_same_verdict(result, exceeds=False)
+
+
 def test_an_unverified_limit_without_source_warns() -> None:
     result = velocities((1e-3,), keys=(), verified=False)
     assert codes(result) == {

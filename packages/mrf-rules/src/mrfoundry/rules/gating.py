@@ -88,6 +88,7 @@ __all__ = [
     "HEAD_QUANTITY",
     "HEAD_RATIO_QUANTITY",
     "INGATE_VELOCITY_QUANTITY",
+    "INGATE_VELOCITY_RTOL",
     "LOSS_COEFFICIENT_LIMITS",
     "LOSS_COEFFICIENT_QUANTITY",
     "MAX_COUNT",
@@ -298,6 +299,21 @@ VELOCITY_LIMIT_QUANTITY: Final = "ingate_velocity_limit_m_per_s"
 
 INGATE_VELOCITY_QUANTITY: Final = "ingate_velocity_m_per_s"
 """Quantity of the ``ingate_velocity_exceeded`` warnings (``G6``)."""
+
+INGATE_VELOCITY_RTOL: Final = POUR_TIME_CHART_MASS_RTOL
+"""Relative distance (about 1.8e-7) above the velocity limit at which an ingate velocity is
+still taken as at the limit (``G6``, :func:`ingate_velocities`).
+
+A numerical tolerance, not a physical, measured or literature value, and not a margin on the
+limit. It is the rounding of a mesh volume, derived at :data:`POUR_TIME_CHART_MASS_RTOL`: the
+velocity ``v = m / (rho_l tau A)`` is proportional to the mass, so at a given pour time and
+ingate area it has the relative rounding of the mass. A pour time ``tau = s sqrt(m)`` halves
+it. The double-precision rounding of the split and of the divisions is much smaller and is not
+added.
+
+The limits of that derivation hold here too. In addition, a pour time from a chart that falls
+with the mass, or rises faster than its square, enlarges the rounding. In these cases a
+velocity that is nominally at the limit can still be reported as above it."""
 
 FILTER_CAPACITY_QUANTITY: Final = "filter_capacity_kg_per_m2"
 """Quantity of the ``missing_source`` warning about ``f_c`` (``G7``)."""
@@ -1206,7 +1222,8 @@ class IngateFlow(BaseModel):
         area_m2: Ingate area ``A_i``.
         flow_m3_per_s: Volume flow ``Q_i`` through it.
         velocity_m_per_s: ``v_i = Q_i / A_i``.
-        exceeds_limit: Whether ``v_i`` is above the velocity limit.
+        exceeds_limit: Whether ``v_i`` is above the velocity limit by more than rounding
+            (:data:`INGATE_VELOCITY_RTOL`, relative).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -1253,6 +1270,10 @@ def ingate_velocities(
     0.5 m/s; for cast steel and cast irons no verified value exists, so the caller states
     whether the limit it passes is verified.
 
+    A velocity above the limit by no more than the rounding of a mesh volume
+    (:data:`INGATE_VELOCITY_RTOL`, relative) counts as at the limit: ``exceeds_limit`` is
+    false and there is no warning. The velocity itself is returned as calculated.
+
     Args:
         flow_m3_per_s: Total flow ``Q``, from :func:`pour_flow_m3_per_s`.
         ingate_areas_m2: Area of each ingate, from 1 to :data:`MAX_COUNT` of them.
@@ -1268,7 +1289,8 @@ def ingate_velocities(
         warnings:
 
         * ``ingate_velocity_exceeded`` on :data:`INGATE_VELOCITY_QUANTITY` for each ingate
-          above the limit, naming the ingate (1-based) and the limit's sources;
+          above the limit by more than that rounding (``exceeds_limit``), naming the
+          ingate (1-based) and the limit's sources;
         * ``unverified_threshold`` on :data:`VELOCITY_LIMIT_QUANTITY` when the limit is
           not verified;
         * ``missing_source`` on :data:`VELOCITY_LIMIT_QUANTITY` without source keys.
@@ -1326,7 +1348,9 @@ def ingate_velocities(
     for index, (area, fraction) in enumerate(zip(areas, fractions, strict=True)):
         ingate_flow = _computed(flow * fraction, name=f"flow of ingate {index + 1}")
         velocity = _computed(ingate_flow / area, name=f"velocity of ingate {index + 1}")
-        exceeds = velocity > limit
+        exceeds = velocity > limit and not math.isclose(
+            velocity, limit, rel_tol=INGATE_VELOCITY_RTOL
+        )
         ingates.append(
             IngateFlow(
                 area_m2=area,

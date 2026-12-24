@@ -58,6 +58,43 @@ The loss coefficient belongs to the way the effective head was determined. This 
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
 determined with" is "from the real shape".
 
+### The pour time
+
+- **"from the square root of the mass"** multiplies the "Pour time coefficient (s/√kg)" by the square
+  root of a mass in kg. "Mass the coefficient is stated for" says which mass: the "casting mass" alone,
+  or the "gross poured mass", which adds the risers and the gating system.
+- **"from the chart of the foundry"** reads the pour time from points that you enter, each with a mass
+  and a time. A chart needs at least two points, and the mass must rise from each point to the next.
+  "Mass the chart is stated for" is the same choice between the two masses.
+- **"entered by the engineer"** takes the time you type into "Pour time (s)".
+
+Take the mass from the source of the coefficient or of the chart. The other one gives another pour
+time, and so other areas, and no warning says that the choice is wrong.
+
+### The gating ratio and the system type
+
+The three numbers of the ratio must agree with the "System type":
+
+- "pressurized": the ingates in total have the smallest area. It must be smaller than that of the
+  sprue bottom, but may be equal to that of the runner.
+- "unpressurized": the sprue bottom has the smallest area, and the runner and the ingates in total are
+  both larger than it.
+- "naturally pressurized": the sprue bottom has the smallest area, but the others may be equal to it.
+
+This is checked only when you calculate: a ratio that does not agree opens the dialog "Gating
+calculation failed".
+
+### Filters
+
+Tick "The gating system has a filter" to show the fields. Besides the "Number of filters" the
+calculation needs one of two criteria: "Filter capacity (kg/m², one criterion is enough)" or "Ratio of
+the filter area to the choke area (one criterion is enough)". With both, the larger filter area counts.
+
+With a filter the sprue bottom must be the choke, that is, the smallest area of the gating system. A
+"pressurized" system with a filter is therefore calculated with a warning, unless you enter areas for
+the ingates: then the warning depends on whether the entered areas make the ingates the smallest
+element.
+
 ### The gate level
 
 "Reference gate level (mm)" is the height from which the metal head is measured. There are two ways
@@ -110,6 +147,13 @@ You can still turn the view while you place ingates: drag anywhere but on a mark
 moves every point to the nearest point of the casting surface, however far away that is. The result
 says how far each one was moved: check that distance, because no warning judges it. A point far away
 from the casting, for example after a typing error, has no marker in the 3D view.
+
+### Areas and fractions of the ingates
+
+"Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
+or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
+of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
+add up to 1.
 
 ## Calculate and read the result
 
@@ -245,7 +289,13 @@ shows the name of the file and whether there are unsaved changes.
   saved.
 - The parting plane and the casting model are in the project, not in this file. The calculation uses
   the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
-- You can also write the file by hand. Saving from the panel does not keep comments.
+- You can also write or change the file by hand. The easiest way is to save a file from the panel and
+  change that one: it has the right keys for the methods you chose. Its words are not those of the
+  panel: "from the real shape", for example, is `fill_profile` in the file. All keys and words are
+  listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
+  read it in a web browser at
+  `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- Saving from the panel does not keep comments.
 
 ## Worked example
 
