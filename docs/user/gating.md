@@ -153,7 +153,8 @@ from the casting, for example after a typing error, has no marker in the 3D view
 "Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
 or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
 of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
-add up to 1.
+add up to 1. An ingate at the metal level or above it gets no flow, and the other ingates share the
+whole flow; see [below](#an-ingate-that-the-metal-does-not-reach).
 
 ## Calculate and read the result
 

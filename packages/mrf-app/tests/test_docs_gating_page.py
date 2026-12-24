@@ -490,6 +490,26 @@ def test_the_page_says_where_the_keys_of_the_file_are() -> None:
     assert 'effective_head_method = "fill_profile"' in gating_input_file.__doc__
 
 
+def test_an_ingate_that_the_metal_does_not_reach_gets_no_flow(session: _Session) -> None:
+    """The section about the areas and fractions of the ingates."""
+    guide = _section(PAGE, "### Areas and fractions of the ingates")
+    assert (
+        "An ingate at the metal level or above it gets no flow, and the other ingates share the "
+        "whole flow; see [below](#an-ingate-that-the-metal-does-not-reach)." in guide
+    )
+    _enter_example(session)
+    session.enter("Ingate 2: Z (mm)", "35")
+    ingates = session.window.gating_result_panel.ingate_table
+    flow, check = _INGATE_COLUMNS["Flow"], _INGATE_COLUMNS["Velocity check"]
+    session.calculate()
+    assert float(_text(ingates, 0, flow)) == float(_text(ingates, 1, flow))
+    session.enter("Metal level in the pouring basin (mm)", "35")
+    session.calculate()
+    values = _shown_values(session)
+    assert _text(ingates, 1, check) == "left out"
+    assert _text(ingates, 0, flow) == values["Mean volume flow"][0]
+
+
 def _section(page: Path, heading: str) -> str:
     """The text below ``heading`` up to the next heading, on one line."""
     text = page.read_text(encoding="utf-8")
