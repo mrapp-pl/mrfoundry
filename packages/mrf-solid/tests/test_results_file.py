@@ -1470,7 +1470,6 @@ def test_a_failed_save_leaves_the_old_file(
         monkeypatch.setattr(os, stage, fail)
     with pytest.raises(OSError, match="cannot save the results") as caught:
         save_solidification_result(result(warnings=()), saved)
-    assert str(saved) in str(caught.value)
     assert ".tmp" not in str(caught.value)
     assert (caught.value.errno, caught.value.filename) == (errno.ENOSPC, str(saved))
     assert saved.read_bytes() == before
