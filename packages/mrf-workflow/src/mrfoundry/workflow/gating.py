@@ -115,12 +115,14 @@ from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningC
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.rules.fill_profile import FillProfileHead, effective_head_from_fill_profile
 from mrfoundry.rules.gating import (
+    INGATE_VELOCITY_QUANTITY,
     MAX_COUNT,
     FilterAreas,
     FilterPosition,
     GatingAreas,
     GatingElement,
     GatingRatio,
+    IngateFlow,
     IngateVelocities,
     MassBasis,
     MoldClass,
@@ -486,6 +488,28 @@ class GatingCalculation:
     ingates: tuple[IngatePlacement, ...]
     pour_time_method: PourTimeMethod
     sizing: GatingSizing | None
+
+    @property
+    def ingate_flows(self) -> tuple[IngateFlow | None, ...]:
+        """Flow and velocity of every ingate, in the order of :attr:`ingates`.
+
+        ``None`` for an ingate that is left out, and for all of them without a :attr:`sizing`.
+
+        Raises:
+            ValueError: The velocities are not one for each ingate that is not left out.
+        """
+        if self.sizing is None:
+            return (None,) * len(self.ingates)
+        velocities = self.sizing.velocities
+        flows = () if velocities is None else velocities.ingates
+        open_count = sum(not placement.left_out for placement in self.ingates)
+        if len(flows) != open_count:
+            raise ValueError(
+                f"the calculation has {len(flows)} ingate velocities for {open_count} ingates "
+                "that are not left out"
+            )
+        remaining = iter(flows)
+        return tuple(None if placement.left_out else next(remaining) for placement in self.ingates)
 
 
 class _Steps:
@@ -885,7 +909,9 @@ def _velocities(
             flow_split=split,
         )
 
-    # With all ingates first: this checks the input of the left-out ones too.
+    # With all ingates first: this checks the area and the fraction of a left-out one too. When
+    # one is left out, only the fractions that the rule accepted are taken from this result; its
+    # warnings are not.
     result = velocities(areas_m2, flow_split)
     if not any(left_out):
         return result
@@ -894,21 +920,29 @@ def _velocities(
         return None
     split = None
     if flow_split is not None:
+        # The rule accepts positive fractions only, so the total is above 0.
         flows = [result.value.ingates[index].flow_m3_per_s for index in kept]
         total = math.fsum(flows)
         split = [flow / total for flow in flows]
     result = velocities([areas_m2[index] for index in kept], split)
 
-    # The rule numbers the ingates it was given; the warnings must name those of the input.
-    names = {
-        f"ingate {position} of {len(kept)}": f"ingate {index + 1} of {len(areas_m2)}"
-        for position, index in enumerate(kept, start=1)
-    }
+    # The rule gives one warning per ingate above the limit, in their order, and numbers the
+    # ingates it was given. The number in the message is replaced by that of the input.
+    above_limit = iter(
+        [
+            (position, index)
+            for position, index in enumerate(kept, start=1)
+            if result.value.ingates[position - 1].exceeds_limit
+        ]
+    )
     warnings = []
     for warning in result.warnings:
-        if warning.code is WarningCode.INGATE_VELOCITY_EXCEEDED:
-            name, text = warning.message.split(":", 1)
-            warning = warning.model_copy(update={"message": f"{names[name]}:{text}"})
+        if warning.quantity == INGATE_VELOCITY_QUANTITY:
+            position, index = next(above_limit)
+            text = warning.message.removeprefix(f"ingate {position} of {len(kept)}: ")
+            warning = warning.model_copy(
+                update={"message": f"ingate {index + 1} of {len(areas_m2)}: {text}"}
+            )
         warnings.append(warning)
     return Result[IngateVelocities](
         value=result.value,

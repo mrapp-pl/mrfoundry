@@ -464,11 +464,13 @@ class GatingResultPanel(QDockWidget):
             label = self.tr("{quantity} (for comparison only)").format(quantity=label)
         return label
 
-    def limit_check_text(self, exceeds_limit: bool | None) -> str:
-        """Return whether a velocity is above its limit, in words."""
-        if exceeds_limit is None:
+    def limit_check_text(self, ingate: IngateRow) -> str:
+        """Return whether the velocity is above its limit, or that the ingate is left out."""
+        if ingate.left_out:
+            return self.tr("left out")
+        if ingate.exceeds_limit is None:
             return MISSING
-        return self.tr("above the limit") if exceeds_limit else self.tr("within the limit")
+        return self.tr("above the limit") if ingate.exceeds_limit else self.tr("within the limit")
 
     def ingates_text(self) -> str:
         """Return the heading of the ingate table."""
@@ -542,7 +544,7 @@ class GatingResultPanel(QDockWidget):
             table.setItem(line, 0, _item(str(ingate.number), number=True))
             for column, cell in enumerate(cells, start=1):
                 table.setItem(line, column, _item(cell.text, number=True))
-            check = _item(self.limit_check_text(ingate.exceeds_limit))
+            check = _item(self.limit_check_text(ingate))
             if ingate.exceeds_limit:
                 font = check.font()
                 font.setBold(True)

@@ -394,6 +394,7 @@ def test_a_left_out_ingate_has_a_level_but_no_flow_and_no_velocity() -> None:
     for cell in (left_out.area, left_out.flow, left_out.velocity, left_out.velocity_limit):
         assert (cell.value_si, cell.text) == (None, MISSING)
     assert left_out.exceeds_limit is None
+    assert (left_out.left_out, open_ingate.left_out) == (True, False)
     # All of 4.4642857e-4 m3/s through 8 cm2.
     assert (open_ingate.number, open_ingate.area.text) == (2, "8")
     assert (open_ingate.flow.text, open_ingate.velocity.text) == ("446.4", "0.558")

@@ -438,6 +438,9 @@ def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> No
     assert row[0] == "1"
     assert "No ingate lies below the metal level, so there is no velocity to check" in out
     assert "Velocity limit: " not in out
+    assert _row(out, "Ingate velocity limit (not used)")[0] == "0.5 m/s"
+    assert "count only for an ingate below the metal level, and there is none" in out
+    assert _row(out, "Gravity g")[0] == "10.0 m/s2"
 
 
 def test_entered_areas_of_other_ingates_are_refused_also_next_to_a_left_out_one() -> None:

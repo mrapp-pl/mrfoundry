@@ -155,7 +155,11 @@ def render_gating_section(
             none_text="No warnings of the calculation." if has_other_warnings else "No warnings.",
         ),
         "<h3>Inputs</h3>",
-        _inputs_table(inputs, used=sizing is not None),
+        _inputs_table(
+            inputs,
+            used=sizing is not None,
+            velocities_used=sizing is not None and sizing.velocities is not None,
+        ),
         "<h3>Method</h3>",
         _method(inputs, calculation),
         "<h3>Heights and effective head</h3>",
@@ -355,7 +359,12 @@ def _no_sizing(warnings: Iterable[RuleWarning]) -> str:
 # --- inputs -----------------------------------------------------------------------------
 
 
-def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
+def _inputs_table(inputs: GatingInputs, *, used: bool, velocities_used: bool) -> str:
+    """The inputs with their sources.
+
+    Without ``used`` the steps after the pour time did not run. Without ``velocities_used`` there
+    are no ingate velocities, so what only they need had no effect.
+    """
     always: list[_InputRow] = [
         _given("Reference gate level", _length(inputs.gate_level_m)),
         _given("Metal level in the pouring basin", _length(inputs.metal_level_m)),
@@ -398,6 +407,8 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
             _NO_RANGE,
         ),
         ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
+    ]
+    for_velocities: list[_InputRow] = [
         _optional(
             "Ingate areas",
             _listed(
@@ -418,27 +429,39 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
             "Velocity limit verified for the alloy family",
             "yes" if limit.verified else "<strong>no</strong>",
         ),
-        *_filter_rows(inputs),
     ]
-    if not used:
-        for_sizing = [
-            (f"{label} (not used)", value, source, valid)
-            for label, value, source, valid in for_sizing
-        ]
+    for_sizing = [
+        *_marked(for_sizing, used=used),
+        *_marked(for_velocities, used=velocities_used),
+        *_marked(_filter_rows(inputs), used=used),
+    ]
     body = "".join(
         f"<tr><td>{_e(label)}</td><td>{value}</td><td>{source}</td><td>{valid}</td></tr>"
         for label, value, source, valid in always + for_sizing
     )
-    note = (
-        ""
-        if used
-        else '<p class="note">The inputs marked "not used" need a pour time. Their values were '
-        "not used or checked, and a missing source of one of them gave no warning.</p>"
-    )
+    if not used:
+        note = (
+            '<p class="note">The inputs marked "not used" need a pour time. Their values were '
+            "not used or checked, and a missing source of one of them gave no warning.</p>"
+        )
+    elif not velocities_used:
+        note = (
+            '<p class="note">The inputs marked "not used" count only for an ingate below the '
+            "metal level, and there is none. A missing source of the velocity limit gave no "
+            "warning.</p>"
+        )
+    else:
+        note = ""
     return (
         f"{_table_open()}{_header_row(('Input', 'Value', 'Source', 'Validity range'))}"
         f"{body}</table>{note}"
     )
+
+
+def _marked(rows: Iterable[_InputRow], *, used: bool) -> list[_InputRow]:
+    """The rows, with a mark in the label of an input that was not used."""
+    mark = "" if used else " (not used)"
+    return [(f"{label}{mark}", value, source, valid) for label, value, source, valid in rows]
 
 
 def _given(label: str, value: str) -> _InputRow:
@@ -638,20 +661,16 @@ def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
 def _velocities_table(
     inputs: GatingInputs, calculation: GatingCalculation, sizing: GatingSizing
 ) -> str:
-    flows = [
-        (
+    cells = [
+        _LEFT_OUT_CELLS
+        if ingate is None
+        else (
             _area(ingate.area_m2),
             _flow(ingate.flow_m3_per_s),
             _rounded(ingate.velocity_m_per_s, "m/s"),
             "<strong>yes</strong>" if ingate.exceeds_limit else "no",
         )
-        for ingate in (() if sizing.velocities is None else sizing.velocities.ingates)
-    ]
-    # Only the ingates that are not left out have a flow, in input order.
-    remaining = iter(flows)
-    cells = [
-        _LEFT_OUT_CELLS if placement.left_out else next(remaining)
-        for placement in calculation.ingates
+        for ingate in calculation.ingate_flows
     ]
     used = "entered" if _areas_entered(inputs) else "from the gating ratio"
     table = _columns(

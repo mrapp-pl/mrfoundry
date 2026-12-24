@@ -1577,6 +1577,10 @@
         <translation>{quantity} (tylko do porównania)</translation>
     </message>
     <message>
+        <source>left out</source>
+        <translation>pominięty</translation>
+    </message>
+    <message>
         <source>above the limit</source>
         <translation>powyżej limitu</translation>
     </message>
