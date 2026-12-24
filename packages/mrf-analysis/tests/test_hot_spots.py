@@ -1332,6 +1332,14 @@ def test_undecided_basins_follow_the_widest_ways() -> None:
     # A narrow pass on the way counts, however wide the one after it: basin 3 reaches zone 1 over 5
     # only, although its own neighbor 2 is joined to hot spot 1 over 9.
     assert _undecided_basins([(0, 3, 8.0), (3, 2, 5.0), (2, 1, 9.0)], hot, [0, 1, 1, 0]) == {}
+    assert _undecided_basins([(0, 2, 5.0), (2, 3, 9.0), (3, 1, 4.5)], hot, [0, 1, 0, 0]) == {
+        2: {1},
+        3: {1},
+    }
+    # A taper: every step is within the tolerance, but only its thin end is undecided.
+    widths = [(0, 2, 10.0), (2, 3, 9.2), (3, 4, 8.4), (4, 5, 7.6), (5, 6, 6.8), (6, 7, 6.0)]
+    taper = [0, 1, 0, 0, 0, 0, 0, 0]
+    assert _undecided_basins([*widths, (7, 1, 5.2)], hot, taper) == {7: {1}}
     # Basin 3 hangs by a narrow root on basin 2, which clearly belongs to zone 0.
     assert _undecided_basins([(0, 2, 9.0), (1, 2, 5.0), (2, 3, 3.0)], hot, [0, 1, 0, 0]) == {}
 
@@ -1362,5 +1370,6 @@ def test_the_tolerance_is_half_a_voxel_diagonal() -> None:
 
 
 def test_a_small_undecided_share_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert hot_spots_module.UNDECIDED_VOLUME_FRACTION == 0.1
     monkeypatch.setattr(hot_spots_module, "UNDECIDED_VOLUME_FRACTION", 0.13)
     assert not _undecided(_lump_between_blocks(18))

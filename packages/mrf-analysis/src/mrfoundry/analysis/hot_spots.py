@@ -312,7 +312,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
@@ -396,7 +396,8 @@ UNDECIDED_VOLUME_FRACTION: Final = 0.1
 """Largest share of the volume of a zone that may be undecided without a warning (module
 docstring, "Warnings"). Our own choice, not a physical constant: the volume to feed is then
 uncertain by up to a tenth. The modulus can change by more, since the undecided metal is mostly
-thin: with a share of 15 % two equal blocks had 9.1 and 10.3 mm."""
+thin: with a share of 15 % two equal blocks had 9.1 and 10.3 mm on the
+field of a bare grid."""
 
 HOT_SPOT_UNDECIDED_VOLUME_QUANTITY: Final = "hot_spot_undecided_volume"
 """Quantity name of the warning about metal that several zones reach equally well; its value is
@@ -699,6 +700,37 @@ type _Neighbors = Callable[
 """Compact index of the neighbor at an offset of some voxels (all if None), -1 outside."""
 
 
+def _widest_ways(
+    links: dict[int, list[tuple[int, float]]],
+    starts: Iterable[int],
+    hot: Collection[int],
+    needed: dict[int, float] | None = None,
+) -> dict[int, float]:
+    """Width of the widest way from any of ``starts`` to every basin without a hot spot.
+
+    With ``needed`` (basins and the least width that matters for each) the search ends when it has
+    met all of them or no width left can matter.
+    """
+    least = -math.inf if needed is None else min(needed.values(), default=math.inf)
+    left = -1 if needed is None else len(needed)
+    widest: dict[int, float] = {}
+    queue = [(-width, other) for b in starts for other, width in links.get(b, ())]
+    heapq.heapify(queue)
+    while queue and left != 0:
+        negative, basin = heapq.heappop(queue)
+        if -negative < least:
+            break
+        if basin in widest or basin in hot:
+            continue
+        widest[basin] = -negative
+        if needed is not None and basin in needed:
+            left -= 1
+        for other, width in links[basin]:
+            if other not in widest:
+                heapq.heappush(queue, (max(negative, -width), other))
+    return widest
+
+
 def _undecided_zones(
     edges: tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]],
     zone_of_hot: dict[int, int],
@@ -709,33 +741,21 @@ def _undecided_zones(
     zones (0-based).
 
     ``edges`` are the touching basins and their passes, ``zone_of_hot`` the zone of every basin
-    with a hot spot. The width of a way is its narrowest pass. From every basin, a step to a
-    neighbor counts as equally good when its pass is at most ``tolerance_m`` narrower than the
-    widest way from that basin to any hot spot; the zones are those of the hot spots that such
-    steps reach. The comparison is made at every basin again, so metal that hangs by a narrow
-    root on clearly decided metal is decided too.
+    with a hot spot. The width of a way is its narrowest pass, and a way does not lead through
+    another hot spot. A zone counts for a basin when both hold:
+
+    * Its widest way to the basin is at most ``tolerance_m`` narrower than the widest way from
+      the basin to any hot spot. Without this, small steps could lead down a taper to its thin
+      end.
+    * Steps reach it whose passes are at most ``tolerance_m`` narrower than the widest way from
+      the basin they start at. Without this, metal that hangs by a narrow root on clearly decided
+      metal would count as undecided.
     """
     links: dict[int, list[tuple[int, float]]] = {}
     for a, b, width in zip(*(column.tolist() for column in edges), strict=True):
         links.setdefault(a, []).append((b, width))
         links.setdefault(b, []).append((a, width))
-    # The widest way from every basin to any hot spot, widest first.
-    widest: dict[int, float] = {}
-    queue = [
-        (-width, other)
-        for basin in zone_of_hot
-        for other, width in links.get(basin, ())
-        if other not in zone_of_hot
-    ]
-    heapq.heapify(queue)
-    while queue:
-        negative, basin = heapq.heappop(queue)
-        if basin in widest:
-            continue
-        widest[basin] = -negative
-        for other, width in links[basin]:
-            if other not in zone_of_hot and other not in widest:
-                heapq.heappush(queue, (max(negative, -width), other))
+    widest = _widest_ways(links, zone_of_hot, zone_of_hot.keys())
     # The zones that the steps reach: spread each zone against the steps until nothing changes.
     zones: dict[int, set[int]] = {basin: set() for basin in widest}
     changed = [(basin, zone) for basin, zone in zone_of_hot.items()]
@@ -745,8 +765,19 @@ def _undecided_zones(
             if basin in zones and zone not in zones[basin] and width >= widest[basin] - tolerance_m:
                 zones[basin].add(zone)
                 changed.append((basin, zone))
-    undecided = {basin: found - {int(basin_zone[basin])} for basin, found in zones.items()}
-    return {basin: others for basin, others in undecided.items() if others}
+    # Keep a zone where its own widest way is wide enough.
+    reached_by: dict[int, dict[int, float]] = {}
+    for basin, found in zones.items():
+        for zone in found - {int(basin_zone[basin])}:
+            reached_by.setdefault(zone, {})[basin] = widest[basin] - tolerance_m
+    undecided: dict[int, set[int]] = {}
+    for hot, zone in zone_of_hot.items():
+        needed = reached_by.get(zone, {})
+        ways = _widest_ways(links, (hot,), zone_of_hot.keys(), needed)
+        for basin, least in needed.items():
+            if ways.get(basin, -math.inf) >= least:
+                undecided.setdefault(basin, set()).add(zone)
+    return undecided
 
 
 def _triple(index: NDArray[np.int64]) -> tuple[int, int, int]:
