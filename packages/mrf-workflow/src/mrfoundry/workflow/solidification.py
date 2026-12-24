@@ -1211,7 +1211,7 @@ def _estimate(
 
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
     """Peak memory of a run per cell with this step; that of the NumPy step for an unknown one."""
-    while isinstance(update_step, partial):
+    if isinstance(update_step, partial):  # one of a partial is a single one too
         update_step = update_step.func
     return NATIVE_RUN_BYTES_PER_CELL if update_step is NativeUpdateStep else RUN_BYTES_PER_CELL
 

@@ -1520,10 +1520,12 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
         bodies=(riser,),
         up=(0.0, 0.0, 1.0),
         outer=OuterConditions(open_metal=Convection(50.0, 300.0, "fictitious")),
+        spacing_m=0.005,
     )
     default = run_solidification(CUBE.mesh, given)
+    assert default.estimate.cells >= 2 * 4096  # the core gives each thread at least 4096 cells
     reference = run_solidification(CUBE.mesh, given, update_step=NumpyUpdateStep)
-    threads = run_solidification(CUBE.mesh, given, update_step=partial(NativeUpdateStep, threads=3))
+    threads = run_solidification(CUBE.mesh, given, update_step=partial(NativeUpdateStep, threads=2))
     assert default.provenance["simulation"]["solver"]["update_step"] == NativeUpdateStep.name
     assert reference.provenance["simulation"]["solver"]["update_step"] == NumpyUpdateStep.name
     for run in (reference, threads):
@@ -1538,6 +1540,15 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
     # 74 bytes per cell in place of 121.
     saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
     assert saved == 47 * default.estimate.cells
+    assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (
+        default.estimate.memory_bytes
+    )
+
+    class OwnStep(NativeUpdateStep):
+        """A step of the caller: nothing is known about its memory."""
+
+    own = prepare_solidification(CUBE.mesh, given, update_step=OwnStep)
+    assert own.estimate.memory_bytes == reference.estimate.memory_bytes
 
 
 def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:

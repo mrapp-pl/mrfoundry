@@ -57,6 +57,8 @@ The steps are calculated in C++ with one thread. More threads give exactly the s
 ```python
 from functools import partial
 
+from mrfoundry.solid import NativeUpdateStep
+
 run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
 ```
 
