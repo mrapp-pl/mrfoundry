@@ -1,10 +1,14 @@
 """The call log: one immutable record per tool call, kept without losing a digit."""
 
+import contextlib
 import json
 import math
+import tracemalloc
 from collections import deque
 from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
 from enum import Enum, StrEnum
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -13,6 +17,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
+from mrfoundry.assistant import call_log
 from mrfoundry.assistant.call_log import (
     MAX_NESTING,
     CallLog,
@@ -123,7 +128,7 @@ def test_number_in_a_text_or_a_key_is_not_a_logged_number() -> None:
     assert LoggedData(data={"4711": "the riser is 80 mm high"}).numbers() == ()
 
 
-@pytest.mark.parametrize("path", ["/missing", "/name", "a", ""])
+@pytest.mark.parametrize("path", ["/missing", "/name", "a", "", "b/a", "/a~2", "/a~", "/a/"])
 def test_spec_that_points_at_no_number_is_refused(path: str) -> None:
     with pytest.raises(ValidationError):
         LoggedData(
@@ -477,6 +482,9 @@ def test_warning_without_a_range_has_no_unit() -> None:
         {"value": np.int64(2**53 + 1)},
         {"unit": "m", "valid_range": MODULUS_RANGE.model_copy(update={"max": math.nan})},
         {"value": 10**400},
+        {"value": Decimal("0.12345678901234567890123")},
+        {"value": Fraction(1, 3)},
+        {"value": np.bool_(True)},
         {"value": True},
         {"code": ""},
         {"code": "\udcff"},
@@ -658,6 +666,9 @@ def test_text_that_is_not_a_log_is_refused(text: str) -> None:
         ('"modulus_m":0.', '"modulus_m":9.0,"modulus_m":0.', "twice"),
         ('"duration_s":', '"duration_s":9.0,"duration_s":', "twice"),
         ('"volume_m3":1e-300', '"volume_m3":1e999', "too large"),
+        ('"volume_m3":1e-300', '"volume_m3":1.0E-999', "too small"),
+        ('"volume_m3":1e-300', '"volume_m3":NaN', "not JSON"),
+        ('"max":0.5', '"max":9007199254740993', "more digits"),
     ],
 )
 def test_json_that_would_be_read_as_something_else_is_refused(
@@ -678,3 +689,54 @@ def test_too_long_log_is_refused() -> None:
     assert len(CallLog.from_json(text, max_characters=len(text))) == 1
     with pytest.raises(ValueError, match="longer than"):
         CallLog.from_json(text, max_characters=len(text) - 1)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"number_specs": [], "data": {"k" * 20_000: [1] * 20_000}},
+        {"number_specs": [], "data": {"k" * 20_000: [None] * 20_000}},
+        {"number_specs": [{}] * 20_000, "data": {}},
+    ],
+    ids=["numbers", "nulls", "specs"],
+)
+def test_small_file_does_not_fill_the_memory(inputs: dict[str, Any]) -> None:
+    # Every one of 20000 paths would hold the long key: 400 MB for a file of 0.1 MB.
+    log = CallLog()
+    _append(log)
+    document = json.loads(log.to_json())
+    document["records"][0]["inputs"] = inputs
+    text = json.dumps(document)
+    limit_bytes = 200 * len(text)
+    tracemalloc.start()
+    try:
+        with contextlib.suppress(ValueError):
+            CallLog.from_json(text)
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak_bytes < limit_bytes
+
+
+def test_texts_under_a_long_key_are_read_without_writing_their_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Time would grow with the length of the key times the number of texts.
+    log = CallLog()
+    _append(log, inputs=LoggedData(data={}), output=LoggedData(data={"k": ["NaN"] * 10}))
+    text = log.to_json()
+    monkeypatch.setattr(call_log, "_path", None)
+    assert CallLog.from_json(text).records == log.records
+
+
+def test_only_the_first_wrong_source_key_is_reported() -> None:
+    with pytest.raises(ValidationError) as raised:
+        _append(CallLog(), source_keys=(1, 1, 1))
+    assert raised.value.error_count() == 1
+
+
+def test_only_the_first_wrong_record_is_reported() -> None:
+    document = {"format": "mrfoundry-call-log", "schema_version": 1, "records": [{}] * 100}
+    with pytest.raises(ValidationError) as raised:
+        CallLog.from_json(json.dumps(document))
+    assert {error["loc"][1] for error in raised.value.errors()} == {0}
