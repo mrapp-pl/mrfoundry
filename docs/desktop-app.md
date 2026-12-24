@@ -529,13 +529,13 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
   \<A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
   the surface area of the casting in cm²: the surface of the model without the faces where its
-  separate bodies touch or overlap. Use the model of the whole casting:
-  [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
-  and no warning says so. It is "undefined" when the region touches no casting
+  separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v3, current v4); run the analysis again."
+  modulus method (v3, current v4); run the analysis again." Use the model of the whole casting:
+  [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
+  and no warning says so.
 - **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
   percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
