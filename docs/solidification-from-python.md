@@ -293,7 +293,7 @@ inputs = SolidificationInputs(
 Three things to check in your own model:
 
 - **The heat loss of the open top.** The metal loses heat only through the coefficient you give. Radiation is not modeled, and hot metal can lose much more heat by radiation than by convection. If the coefficient does not include it, the riser freezes sooner than calculated.
-- **The height of the mold.** `mold_above_open_top_m` says how far the mold stands above the open top. If you leave it out, the sand thickness is put on top, and a riser that is really level with the mold is calculated too short. See [Open tops](solidification-workflow.md#open-tops).
+- **The height of the mold.** `mold_above_open_top_m` says how far the mold stands above the open top; 0 means level. If you leave it out, the mold stands higher by the sand thickness, and the calculated freezing time of a riser that is really level with the mold is too short. If the mold is level with the top, also give the heat loss of its upper side, as in the example (`Side.Z_MAX` when up is +z). Without it the calculated times are too long, so the riser looks better than it is. See [Open tops](solidification-workflow.md#open-tops).
 - **The position of the bodies.** A riser that does not touch the casting gives no error and no warning. It is calculated as a separate block in the sand.
 
 ## 4. The estimate
@@ -349,7 +349,7 @@ In this example the riser freezes last, and the last metal of the casting is rig
 
 **The result depends on the heat loss of the open top.** With 300 instead of 20 W/(m²·K) at the top of the riser, the riser of this example is solid after 199 s and the casting after 204 s: the riser freezes first and cannot feed the casting. Try a higher coefficient before you rely on a riser.
 
-**The result depends on the grid.** The plate is only four cells thick here, to keep the example fast. On such a grid the calculated times are too long: by 3 to 11 % for a plate that fits the grid, and by 29 to 66 % for a cube ([details](theory/solidification-solver.md)). A compact riser therefore gains more time from a coarse grid than a plate and looks better than it is. Repeat a real run with half the `spacing_m`: here the casting then takes 208 s and the riser 231 s. Half the spacing means 8 times as many cells and about 4 times as many steps.
+**The result depends on the grid.** The plate is only four cells thick here, to keep the example fast. On such a grid the calculated times are too long: by 3 to 11 % for a plate that fits the grid, and by 29 to 66 % for a cube ([details](theory/solidification-solver.md)). A compact riser therefore gains more time from a coarse grid than a plate and looks better than it is. Repeat a real run with half the `spacing_m`: here the casting then takes 208 s and the riser 231 s. Half the spacing means 8 times as many cells and about 4 times as many steps. This example then took 2 minutes instead of a few seconds.
 
 `last_solidification_time_s` is `None` if part of the metal is still liquid at `end_time_s`. The place is the center of one cell; several cells can freeze last at almost the same time.
 
