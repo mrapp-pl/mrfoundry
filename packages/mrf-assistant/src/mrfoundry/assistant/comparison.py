@@ -127,9 +127,10 @@ class _Value:
 UNKNOWN_ERROR: Final = LoggedWarning(
     code=UNKNOWN_ERROR_CODE,
     message=(
-        "The compared values come from a voxel grid, and their error is not known. Two equal "
-        "parts of a casting can get different values, so the order does not show which part really "
-        "has the smaller value. A finer grid that gives the same order does not prove it."
+        "The compared values come from a voxel grid, and how far each of them is off is not known. "
+        "Two equal parts of a casting can get different values, so the order alone does not show "
+        "which part really has the smaller value. A finer grid that gives the same order does not "
+        "prove it."
     ),
 )
 
