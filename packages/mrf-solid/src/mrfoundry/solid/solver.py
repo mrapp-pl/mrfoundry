@@ -23,6 +23,13 @@ A solid cell can melt again when hotter metal lies next to it. Its time is then 
 set again when it freezes again, so the times describe the last freezing. The result counts
 these cells.
 
+Size of the voxels
+------------------
+
+After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
+layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
+times.
+
 Size of the mold box
 --------------------
 
@@ -64,6 +71,7 @@ from mrfoundry.solid.conditions import (
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, locate_probe
 from mrfoundry.solid.result import (
@@ -201,6 +209,10 @@ def simulate_solidification(
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)
+    if run.is_solid:
+        last_solid_s = float(np.nanmax(run.solidus.time_s))
+        pour_k = initial.pour_temperature_k
+        warnings += heated_layer_warnings(grid, setup.problem, pour_k, last_solid_s)
     warnings += _unfinished_warnings(run)
     for report in reports.values():
         warnings += report.warnings
@@ -244,6 +256,7 @@ def simulate_solidification(
                 "output_times_s": list(settings.output_times_s),
                 "stop_when_solid": settings.stop_when_solid,
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
+                "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,

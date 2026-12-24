@@ -27,7 +27,7 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
     DomainBody,
@@ -40,6 +40,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.solid import (
     DEFAULT_SAFETY_FACTOR,
+    MIN_HEATED_LAYER_VOXELS,
     Adiabatic,
     ConductionProblem,
     Convection,
@@ -59,6 +60,8 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.solid.conduction import ConductivityTable, step_limit
+from mrfoundry.solid.grid_check import LARGEST_MEASURED_ERRORS, heated_layer_warnings
+from mrfoundry.solid.run_setup import set_up_run
 
 type Points = dict[float, float]
 type Array = NDArray[np.float64]
@@ -1555,6 +1558,99 @@ def quantities(result: SolidificationResult) -> set[str]:
     return {warning.quantity for warning in result.warnings}
 
 
+# --- the grid check (issue #2409) ---------------------------------------------------------
+
+
+def layer_warnings(
+    ids: Sequence[int], last_solid_s: float, *materials: ResolvedMaterial, dx: float = 0.01
+) -> list[RuleWarning]:
+    """The warnings for a bar whose last metal was solid at a given time."""
+    given = by_id(alloy(), interface(1000.0), *(materials or (mold(),)))
+    setup = set_up_run(bar(ids, dx), given, FILL, held())
+    return heated_layer_warnings(bar(ids, dx), setup.problem, POUR_K, last_solid_s)
+
+
+def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
+    # sqrt(1e-4 m2/s * t) over 0.01 m is sqrt(t) voxels.
+    [warning] = layer_warnings([METAL, SAND], 6.25)
+    assert warning.value == pytest.approx(2.5)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
+    assert "about 2.5 voxels" in warning.message
+    assert "up to 22 %" in warning.message
+    assert "too long" in warning.message
+    assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
+    # Just below the limit the text does not say that the layer has the 4 voxels it needs.
+    [warning] = layer_warnings([METAL, SAND], 15.99)
+    assert "about 3.9 voxels" in warning.message
+    assert "too long by up to 12 %" in warning.message
+    assert "can also be too short" in warning.message
+    assert "conducts several times better when hot" in warning.message
+    assert layer_warnings([METAL, SAND], 16.01) == []
+    # The largest edge of a cell counts.
+    [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
+    assert warning.value == pytest.approx(1.25)
+
+
+def test_the_heated_layer_takes_the_diffusivity_at_the_pouring_temperature() -> None:
+    # k = 40 and c_p = 250 at 1000 K: 40 / 2.5e5 = 1.6e-4 m2/s, so 4 voxels after 10 s.
+    sand = mold(k={200.0: 5.0, 1000.0: 40.0, 1300.0: 5.0}, c_p={200.0: 90.0, 1300.0: 310.0})
+    assert layer_warnings([METAL, SAND], 9.9, sand) != []
+    [warning] = layer_warnings([METAL, SAND], 2.5, sand)
+    assert warning.value == pytest.approx(2.0)
+
+
+def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() -> None:
+    chill = mold("fictitious_chill", k=1000.0)
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    # Only the chill touches the metal: 10 * sqrt(t) voxels.
+    assert layer_warnings([METAL, CHILL, SAND], 1.0, mold(), chill, contact) == []
+    # Now the sand touches it as well.
+    [warning] = layer_warnings([SAND, METAL, CHILL], 1.0, mold(), chill, contact)
+    assert warning.value == pytest.approx(1.0)
+    assert "fictitious_sand" in warning.message
+    # A thin layer in the chill itself: there the times can be too short as well as too long.
+    [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    assert warning.value == pytest.approx(3.0)
+    assert "wrong by up to 60 %, too short or too long" in warning.message
+    # Metal without a mold has no such layer.
+    assert layer_warnings([METAL, METAL], 1.0) == []
+
+
+def test_every_thin_layer_has_a_measured_error() -> None:
+    limits = [least for least, _ in LARGEST_MEASURED_ERRORS]
+    errors = [error for _, error in LARGEST_MEASURED_ERRORS]
+    assert limits == sorted(limits, reverse=True)
+    assert errors == sorted(errors)
+    assert limits[0] < MIN_HEATED_LAYER_VOXELS
+    assert limits[-1] == 0.0
+
+
+def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() -> None:
+    # At the pouring temperature k = 2.5, so a = 2.5e-5 m2/s: the layer has sqrt(t) / 2 voxels.
+    sand = mold(k={MOLD_K: 10.0, POUR_K: 2.5})
+
+    def run(end_time_s: float) -> tuple[SolidificationResult, list[RuleWarning]]:
+        result = small_run(
+            alloy(),
+            sand,
+            interface(1000.0),
+            ids=[METAL, METAL, *[SAND] * 20],
+            settings=RunSettings(end_time_s=end_time_s, stop_when_solid=True),
+        )
+        return result, [w for w in result.warnings if w.quantity == "heated_mold_layer_voxels"]
+
+    result, [warning] = run(1e3)
+    last_s = float(np.nanmax(result.solidification_time_s))
+    assert last_s < 64.0
+    assert warning.value == pytest.approx(math.sqrt(last_s) / 2.0)
+    assert result.provenance["settings"]["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
+    # One cell is still liquid, so the last solidification time is not known.
+    result, warnings = run(0.9 * last_s)
+    assert np.count_nonzero(~np.isnan(result.solidification_time_s)) == 1
+    assert warnings == []
+
+
 def test_a_missing_interface_is_refused_only_where_metal_and_mold_touch() -> None:
     with pytest.raises(ValueError, match="no interface is given"):
         small_run(alloy(), mold())
@@ -1791,6 +1887,7 @@ def test_a_dry_cast_steel_run_that_finishes_has_only_the_warnings_of_its_inputs(
         "domain_checks",
         "open_metal_surface_area_m2",
         "outer_mold_temperature_rise_k",  # the sand of a bar reaches the sides at once
+        "heated_mold_layer_voxels",  # and its cells are large for so short a time
         "fictitious_contact.heat_transfer_coefficient_w_per_m2_k",  # low confidence
     }
     assert result.source_keys == ("Fixture2000",)
