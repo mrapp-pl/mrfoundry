@@ -103,7 +103,12 @@ _InputRow = tuple[str, str, str, str]
 """Label (plain text), value, source and validity range (HTML)."""
 
 
-def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation]) -> str:
+def render_gating_section(
+    inputs: GatingInputs,
+    result: Result[GatingCalculation],
+    *,
+    has_other_warnings: bool = False,
+) -> str:
     """Return the HTML fragment that shows a gating calculation.
 
     The section has the warnings in full, the inputs with their sources and validity ranges, the
@@ -117,6 +122,9 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
         inputs: The inputs the calculation was made with.
         result: What :func:`~mrfoundry.workflow.gating.calculate_gating` returned for ``inputs``,
             with its warnings and source keys.
+        has_other_warnings: The document around the section shows warnings that ``result`` does not
+            have. Without a warning in ``result`` the section then says "No warnings of the
+            calculation.", because "No warnings." would contradict them.
 
     Raises:
         ValueError: The result was not calculated from ``inputs``: it repeats an input with another
@@ -136,7 +144,10 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
         "<p><strong>This model is not validated against measured pours.</strong> It is a "
         "quasi-steady hydraulic calculation, not a filling simulation. Its limits are listed "
         "below.</p>",
-        _warnings_block(_stored_form(warning) for warning in result.warnings),
+        _warnings_block(
+            (_stored_form(warning) for warning in result.warnings),
+            none_text="No warnings of the calculation." if has_other_warnings else "No warnings.",
+        ),
         "<h3>Inputs</h3>",
         _inputs_table(inputs, used=sizing is not None),
         "<h3>Method</h3>",
