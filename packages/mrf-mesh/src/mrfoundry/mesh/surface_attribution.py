@@ -64,6 +64,9 @@ the mesh, not its triangles. Where the bodies stay unknown, all of the surface c
 casting surface. If two of them can then have surface inside each other,
 ``SurfaceAttribution.bodies_known`` is false, and :func:`unknown_bodies_warning` gives a
 warning. All of this needs a closed surface; an open one is not detected here.
+Limit: joined triangles of two bodies with inner corners at a shared loop of edges can be
+separated the wrong way round. The area is then wrong without this warning; a mesh whose bodies
+have vertices of their own is not affected.
 
 A surface with one shell has no internal surface, and only the sample points of triangles
 near another shell are tested. Example: a 100 mm cube with a riser of the same footprint,

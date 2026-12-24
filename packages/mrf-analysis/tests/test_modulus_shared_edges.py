@@ -88,6 +88,14 @@ def test_two_identical_cubes_as_triangles_give_the_warning() -> None:
     assert warning.quantity == SURFACE_BODIES_QUANTITY
 
 
+def test_a_third_body_apart_does_not_hide_the_warning() -> None:
+    boxes, _ = CASES["two_identical_cubes"]
+    mesh = _bodies((*boxes, ((100, 0, 0), (160, 60, 60))), merged=False)
+    grid = generate_voxel_grid(mesh, SPACING_M).grid
+    (warning,) = casting_modulus(grid, mesh.triangles_m).warnings
+    assert warning.quantity == SURFACE_BODIES_QUANTITY
+
+
 def test_a_mesh_with_merged_vertices_is_separated_as_its_triangles_are() -> None:
     # The riser touches the cube with a whole face, and merging joins their vertices.
     boxes, area_mm2 = CASES["riser_on_a_cube"]
