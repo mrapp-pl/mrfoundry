@@ -814,18 +814,19 @@ shape factor `k` and the number of warnings of the zone. A value that is missing
 holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
 only, not a classification of the shape. A zone that warns about its thick part also has
 `M thick part = ... mm` after `M`, the modulus to use for its riser. A zone that warns about
-undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as well
-belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). The `volumes:`
-line says whether the volumes are exact or counted in whole voxels, as the `modulus volume:` line of
+undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
+well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
+`--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
+more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole voxels, as the `modulus volume:` line of
 `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once,
-and so is one of these two when more than four zones have it: it then names the first zones and the
-largest value. Too few voxels across
-the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
+hot spots and of the two checks. A warning with the same text is printed once. When more than four
+zones warn about their thick part, one warning stands for all of them; it names the first eight zones
+and the largest value, and each `zone` line has the value of its zone. The same holds for undecided
+metal. Too few voxels across the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
 its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
 end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings
 about the whole casting or its grid. The coarse spacing of the example is for speed: both the
