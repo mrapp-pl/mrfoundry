@@ -474,15 +474,27 @@ class ZoneConnection:
             overestimates the distance to the surface, more at a re-entrant edge (0 to ``h / 2``
             where the faces of the neck lie on voxel faces), low by up to half a voxel diagonal
             where the voxel centers lie off the axis of the neck. Not corrected.
+        voxel_a: Voxel of the neck on the side of ``zone_a``: with ``voxel_b`` the neighboring
+            pair whose smaller distance is ``neck_radius_m``. It can lie in ``zone_b`` when the
+            border was moved to the middle of the narrowest stretch. ``None`` if not known.
+        voxel_b: The other voxel, on the side of ``zone_b``.
     """
 
     zone_a: int
     zone_b: int
     neck_radius_m: float
+    voxel_a: tuple[int, int, int] | None = None
+    voxel_b: tuple[int, int, int] | None = None
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the neck."""
-        return {"zones": [self.zone_a, self.zone_b], "neck_radius_m": self.neck_radius_m}
+        return {
+            "zones": [self.zone_a, self.zone_b],
+            "neck_radius_m": self.neck_radius_m,
+            "voxels": None
+            if self.voxel_a is None or self.voxel_b is None
+            else [list(self.voxel_a), list(self.voxel_b)],
+        }
 
 
 @dataclass(frozen=True, eq=False)
@@ -701,6 +713,68 @@ def _split_at_narrowest_stretch(
         below = members[(values[members] < level) & in_band[jump[members]]]
         result[below] = result[jump[below]]
     return result
+
+
+def _neck_voxels(
+    zones: NDArray[np.int32], values: NDArray[np.float64], necks: dict[tuple[int, int], float]
+) -> dict[tuple[int, int], tuple[int, int]]:
+    """For every neck ``(a, b)`` (``a < b``), the flat grid indices of the voxel pair in
+    zones ``a`` and ``b`` whose smaller distance is the neck radius. Among several pairs, the
+    lowest index in ``a`` and then in ``b``."""
+    if not necks:
+        return {}
+    shape = zones.shape
+    zone_count = max(b for _, b in necks) + 1
+    wanted_keys = np.array([a * zone_count + b for a, b in necks], dtype=np.int64)
+    wanted_values = np.array(list(necks.values()), dtype=np.float64)
+    order = np.argsort(wanted_keys)
+    wanted_keys, wanted_values = wanted_keys[order], wanted_values[order]
+    best: dict[tuple[int, int], tuple[int, int]] = {}
+    rows = max(1, _BLOCK_CELLS // (shape[1] * shape[2]))
+
+    def span(delta: int, size: int, low: int = 0, high: int | None = None) -> tuple[int, int]:
+        """Range ``[start, stop)`` of the voxels in ``[low, high)`` along one axis whose
+        neighbor at ``delta`` lies inside the grid."""
+        high = size if high is None else high
+        start, stop = max(low, -delta), min(high, size - delta)
+        return start, max(start, stop)
+
+    for i0 in range(0, shape[0], rows):
+        i1 = min(shape[0], i0 + rows)
+        for offset in _HALF_OFFSETS:
+            bounds = [
+                span(offset[0], shape[0], i0, i1),
+                span(offset[1], shape[1]),
+                span(offset[2], shape[2]),
+            ]
+            here_slices = tuple(slice(lo, hi) for lo, hi in bounds)
+            there_slices = tuple(
+                slice(lo + d, hi + d) for (lo, hi), d in zip(bounds, offset, strict=True)
+            )
+            here, there = zones[here_slices], zones[there_slices]
+            cross = (here > 0) & (there > 0) & (here != there)
+            if not cross.any():
+                continue
+            local = np.nonzero(cross)
+            za, zb = here[local].astype(np.int64), there[local].astype(np.int64)
+            key = np.minimum(za, zb) * zone_count + np.maximum(za, zb)
+            slot = np.clip(np.searchsorted(wanted_keys, key), 0, wanted_keys.size - 1)
+            value = np.minimum(values[here_slices][local], values[there_slices][local])
+            hit = (wanted_keys[slot] == key) & (value == wanted_values[slot])
+            if not hit.any():
+                continue
+            here_coords = tuple(c[hit] + lo for c, (lo, _) in zip(local, bounds, strict=True))
+            there_coords = tuple(c + d for c, d in zip(here_coords, offset, strict=True))
+            fa = np.ravel_multi_index(here_coords, shape)
+            fb = np.ravel_multi_index(there_coords, shape)
+            swap = za[hit] > zb[hit]
+            first = np.where(swap, fb, fa)  # the voxel in the zone with the smaller label
+            second = np.where(swap, fa, fb)
+            for k, f, s in zip(key[hit].tolist(), first.tolist(), second.tolist(), strict=True):
+                pair = (k // zone_count, k % zone_count)
+                if pair not in best or (f, s) < best[pair]:
+                    best[pair] = (f, s)
+    return best
 
 
 def _basin_passes(
@@ -1138,6 +1212,19 @@ def find_hot_spots(
         a_zone[between], b_zone[between], edge_v[between], zone_count
     )
 
+    # The voxels of the necks, while the zones still meet at them.
+    zones = np.zeros(grid.shape, dtype=np.int32)
+    zones[grid.mask] = zone + 1
+    neck_voxels = _neck_voxels(
+        zones,
+        field.values_m,
+        {
+            (int(a) + 1, int(b) + 1): float(v)
+            for a, b, v in zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True)
+        },
+    )
+    del zones
+
     if ascent is not None:
         zone = _split_at_narrowest_stretch(
             zone, values, ascent, inside, padded_shape, spacing, roots[hot_basins]
@@ -1298,8 +1385,19 @@ def find_hot_spots(
     zones[grid.mask] = zone + 1
     del basin_grid
     zones.flags.writeable = False
+
+    def grid_index(flat: int) -> tuple[int, int, int]:
+        i, j, k = np.unravel_index(flat, grid.shape)
+        return (int(i), int(j), int(k))
+
     connections = tuple(
-        ZoneConnection(zone_a=int(a) + 1, zone_b=int(b) + 1, neck_radius_m=float(v))
+        ZoneConnection(
+            zone_a=int(a) + 1,
+            zone_b=int(b) + 1,
+            neck_radius_m=float(v),
+            voxel_a=grid_index(neck_voxels[(int(a) + 1, int(b) + 1)][0]),
+            voxel_b=grid_index(neck_voxels[(int(a) + 1, int(b) + 1)][1]),
+        )
         for a, b, v in zip(neck_a.tolist(), neck_b.tolist(), neck_v.tolist(), strict=True)
     )
     return HotSpotAnalysis(

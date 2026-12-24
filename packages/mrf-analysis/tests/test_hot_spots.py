@@ -1144,9 +1144,15 @@ def test_provenance_is_json() -> None:
     assert record["min_prominence_m"] == analysis.min_prominence_m
     assert len(record["hot_spots"]) == 2
     assert record["hot_spots"][0]["prominence_m"] is None
+    (neck,) = analysis.connections
     assert record["connections"] == [
-        {"zones": [1, 2], "neck_radius_m": analysis.connections[0].neck_radius_m}
+        {
+            "zones": [1, 2],
+            "neck_radius_m": analysis.connections[0].neck_radius_m,
+            "voxels": [list(v) for v in (neck.voxel_a, neck.voxel_b) if v is not None],
+        }
     ]
+    assert len(record["connections"][0]["voxels"]) == 2
 
 
 def test_invalid_input() -> None:

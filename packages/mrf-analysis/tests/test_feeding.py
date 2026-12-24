@@ -9,9 +9,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis import feeding as feeding_module
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis import hot_spots as hot_spots_module
+from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_METHOD,
@@ -458,7 +461,9 @@ def _reference_route_records(
             if radius[far] > radius[peak] or (radius[far] == radius[peak] and far < peak):
                 peak = far
             edge = (min(far, near), max(far, near))
-            (first, second) = feeding_module._neck_voxels(analysis, {edge: tree[edge]})[edge]
+            (first, second) = hot_spots_module._neck_voxels(
+                analysis.zones, analysis.field.values_m, {edge: tree[edge]}
+            )[edge]
             far_flat, near_flat = (first, second) if far < near else (second, first)
             far_index, near_index = triple(far_flat), triple(near_flat)
             midpoint = (center(far_index) + center(near_index)) / 2
@@ -692,5 +697,66 @@ def test_a_neck_radius_that_is_not_on_the_zone_boundary_is_refused() -> None:
     (connection,) = analysis.connections
     wrong = dataclasses.replace(connection, neck_radius_m=connection.neck_radius_m + 1e-6)
     broken = dataclasses.replace(analysis, connections=(wrong,))
-    with pytest.raises(ValueError, match="is not the smaller distance of any voxel pair"):
+    with pytest.raises(ValueError, match="is not the smaller distance of its two voxels"):
         feeding_routes(broken, {big})
+
+
+def test_a_neck_without_voxels_is_refused() -> None:
+    analysis = _analyze(DUMBBELL)
+    (connection,) = analysis.connections
+    bare = dataclasses.replace(connection, voxel_a=None, voxel_b=None)
+    with pytest.raises(ValueError, match="between zones 1 and 2 has no position"):
+        feeding_routes(dataclasses.replace(analysis, connections=(bare,)), {1})
+
+
+def _bar_profile(*sections: tuple[float, float]) -> SurfaceMesh:
+    """A solid of square sections along x: ``(x, side)`` in millimeters."""
+    vertices = [
+        (x, sy * side / 2, sz * side / 2)
+        for x, side in sections
+        for sy, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    faces = []
+    for i in range(len(sections) - 1):
+        for j in range(4):
+            a, b = 4 * i + j, 4 * i + (j + 1) % 4
+            faces += [(a, b, b + 4), (a, b + 4, a + 4)]
+    n = 4 * (len(sections) - 1)
+    faces += [(0, 2, 1), (0, 3, 2), (n, n + 1, n + 2), (n, n + 2, n + 3)]
+    turn = Rotation.from_euler("xyz", (7, 15, 3), degrees=True)
+    solid = trimesh.Trimesh(turn.apply(np.array(vertices)) / 1e3, faces, process=False)
+    if solid.volume < 0:
+        solid.invert()
+    return SurfaceMesh.from_arrays(solid.vertices, solid.faces, merge_vertices=False)
+
+
+@pytest.mark.parametrize(
+    ("sections", "x_mm"),
+    [
+        # Two 40 mm blocks on a bar of 20 mm, and on one that grows from 20 to 28 mm: the thinnest
+        # place is anywhere on the first bar, and at the thin end of the second.
+        (((0, 40), (40, 40), (40, 20), (240, 20), (240, 40), (280, 40)), (40, 240)),
+        (((0, 40), (40, 40), (40, 20), (240, 28), (240, 40), (280, 40)), (40, 100)),
+    ],
+)
+def test_the_neck_keeps_its_voxels_when_the_border_of_the_zones_moves(
+    sections: tuple[tuple[float, float], ...], x_mm: tuple[float, float]
+) -> None:
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(_bar_profile(*sections), H)))
+    assert analysis.field.reference is DistanceReference.SURFACE
+    (route,) = feeding_routes(analysis, {1}).routes
+    (neck,) = route.necks
+    values = analysis.field.values_m
+    assert min(values[neck.near_index], values[neck.far_index]) == neck.neck_radius_m
+    assert np.abs(np.subtract(neck.near_index, neck.far_index)).max() == 1
+    turn = Rotation.from_euler("xyz", (7, 15, 3), degrees=True)
+    x = 1e3 * turn.inv().apply(np.array(neck.position_m))[0]
+    assert x_mm[0] <= x <= x_mm[1]
+
+
+def test_the_border_of_two_equal_blocks_lies_in_the_middle_of_their_bar() -> None:
+    mesh = _bar_profile((0, 40), (40, 40), (40, 20), (240, 20), (240, 40), (280, 40))
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, H)))
+    first, second = analysis.hot_spots
+    # Half of the bar is 40 cm3 of the 208 cm3; the split is even within 3 %.
+    assert first.zone_volume_m3 == pytest.approx(second.zone_volume_m3, rel=0.03)

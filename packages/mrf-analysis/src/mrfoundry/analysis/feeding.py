@@ -63,8 +63,10 @@ Method
    the riser with a larger hot spot than a zone nearer to it. Padding the necks alone does
    not remove an inversion: the thinner zone nearer to the riser needs padding too.
 5. **Neck position.** Every neck on a route is located on the grid: the pair of
-   neighboring voxels (26-connected), one in each zone, whose smaller distance value is
-   the neck radius. Among several such pairs, the one with the lowest voxel index in the
+   neighboring voxels (26-connected), one on the side of each zone, whose smaller distance
+   value is the neck radius (:attr:`.ZoneConnection.voxel_a`). On a field measured to the
+   surface the border of the zones lies in the middle of the narrowest stretch, so both voxels
+   can lie in the same zone. Among several such pairs, the one with the lowest voxel index in the
    zone with the smaller label is taken, then the lowest index in the other zone. The
    position is the midpoint of the two voxel centers.
 
@@ -111,7 +113,6 @@ All quantities are SI.
 
 from __future__ import annotations
 
-import itertools
 import math
 import operator
 from collections.abc import Iterable
@@ -158,15 +159,6 @@ FEEDING_RISER_POSITION: Final = "hot_spot_of_riser_zone"
 """How the position of a riser is modeled, recorded in the provenance: a riser zone is
 assumed to be fed at its hot spot (module docstring, "Riser position")."""
 
-_HALF_OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
-    (i, j, k) for i, j, k in itertools.product((-1, 0, 1), repeat=3) if (i, j, k) > (0, 0, 0)
-)
-"""13 offsets, one of each pair ``o`` and ``-o``, to visit every neighbor pair once."""
-
-_BLOCK_CELLS: Final = 1 << 18
-"""Cells of one block of the blockwise search for the neck voxels: a cache size for speed,
-not a physical constant. It does not change the result."""
-
 
 @dataclass(frozen=True)
 class NeckCheck:
@@ -176,8 +168,8 @@ class NeckCheck:
         near_zone: The zone on the riser side of the neck.
         far_zone: The zone on the other side, farther from the riser.
         neck_radius_m: Radius of the neck (:attr:`ZoneConnection.neck_radius_m`).
-        near_index: Voxel of the neck in ``near_zone``.
-        far_index: Voxel of the neck in ``far_zone``; it neighbors ``near_index``.
+        near_index: Voxel of the neck on the side of ``near_zone``.
+        far_index: Voxel of the neck on the side of ``far_zone``; it neighbors ``near_index``.
         position_m: Midpoint of the centers of the two voxels, in meters.
         far_peak_zone: The zone with the largest hot spot on the far side of the neck along
             the route (ties go to the smaller label).
@@ -388,68 +380,29 @@ def _feeding_forest(
     return parent, tree
 
 
-def _neck_voxels(
-    analysis: HotSpotAnalysis, necks: dict[tuple[int, int], float]
-) -> dict[tuple[int, int], tuple[int, int]]:
-    """For every neck ``(a, b)`` (``a < b``), the flat grid indices of the voxel pair in
-    zones ``a`` and ``b`` whose smaller distance is the neck radius (module docstring,
-    step 5)."""
-    if not necks:
-        return {}
-    zones = analysis.zones
+def _checked_neck_voxels(
+    analysis: HotSpotAnalysis, necks: set[tuple[int, int]]
+) -> dict[tuple[int, int], tuple[tuple[int, int, int], tuple[int, int, int]]]:
+    """The stored voxel pair of every neck ``(a, b)`` of ``necks`` (``a < b``).
+
+    Raises:
+        ValueError: If a pair is missing or its smaller distance is not the neck radius.
+    """
     values = analysis.field.values_m
-    shape = zones.shape
-    zone_count = len(analysis.hot_spots) + 1
-    wanted_keys = np.array([a * zone_count + b for a, b in necks], dtype=np.int64)
-    wanted_values = np.array(list(necks.values()), dtype=np.float64)
-    order = np.argsort(wanted_keys)
-    wanted_keys, wanted_values = wanted_keys[order], wanted_values[order]
-    best: dict[tuple[int, int], tuple[int, int]] = {}
-    rows = max(1, _BLOCK_CELLS // (shape[1] * shape[2]))
-
-    def span(delta: int, size: int, low: int = 0, high: int | None = None) -> tuple[int, int]:
-        """Range ``[start, stop)`` of the voxels in ``[low, high)`` along one axis whose
-        neighbor at ``delta`` lies inside the grid."""
-        high = size if high is None else high
-        start, stop = max(low, -delta), min(high, size - delta)
-        return start, max(start, stop)
-
-    for i0 in range(0, shape[0], rows):
-        i1 = min(shape[0], i0 + rows)
-        for offset in _HALF_OFFSETS:
-            bounds = [
-                span(offset[0], shape[0], i0, i1),
-                span(offset[1], shape[1]),
-                span(offset[2], shape[2]),
-            ]
-            here_slices = tuple(slice(lo, hi) for lo, hi in bounds)
-            there_slices = tuple(
-                slice(lo + d, hi + d) for (lo, hi), d in zip(bounds, offset, strict=True)
+    voxels = {}
+    for c in analysis.connections:
+        if (c.zone_a, c.zone_b) not in necks:
+            continue
+        if c.voxel_a is None or c.voxel_b is None:
+            raise ValueError(f"the neck between zones {c.zone_a} and {c.zone_b} has no position")
+        if min(values[c.voxel_a], values[c.voxel_b]) != c.neck_radius_m:
+            raise ValueError(
+                f"the neck radius {c.neck_radius_m!r} m between zones {c.zone_a} and {c.zone_b} "
+                f"is not the smaller distance of its two voxels; the analysis does not match its "
+                f"distance field"
             )
-            here, there = zones[here_slices], zones[there_slices]
-            cross = (here > 0) & (there > 0) & (here != there)
-            if not cross.any():
-                continue
-            local = np.nonzero(cross)
-            za, zb = here[local].astype(np.int64), there[local].astype(np.int64)
-            key = np.minimum(za, zb) * zone_count + np.maximum(za, zb)
-            slot = np.clip(np.searchsorted(wanted_keys, key), 0, wanted_keys.size - 1)
-            value = np.minimum(values[here_slices][local], values[there_slices][local])
-            hit = (wanted_keys[slot] == key) & (value == wanted_values[slot])
-            if not hit.any():
-                continue
-            here_coords = tuple(c[hit] + lo for c, (lo, _) in zip(local, bounds, strict=True))
-            there_coords = tuple(c + d for c, d in zip(here_coords, offset, strict=True))
-            fa = np.ravel_multi_index(here_coords, shape)
-            fb = np.ravel_multi_index(there_coords, shape)
-            swap = za[hit] > zb[hit]
-            first = np.where(swap, fb, fa)  # the voxel in the zone with the smaller label
-            second = np.where(swap, fa, fb)
-            for k, f, s in zip(key[hit].tolist(), first.tolist(), second.tolist(), strict=True):
-                pair = (k // zone_count, k % zone_count)
-                if pair not in best or (f, s) < best[pair]:
-                    best[pair] = (f, s)
-    return best
+        voxels[(c.zone_a, c.zone_b)] = (c.voxel_a, c.voxel_b)
+    return voxels
 
 
 def _check_finite(analysis: HotSpotAnalysis) -> None:
@@ -481,7 +434,7 @@ def _neck_geometry(
     analysis: HotSpotAnalysis,
     parent: dict[int, int],
     tree: dict[tuple[int, int], float],
-    voxels: dict[tuple[int, int], tuple[int, int]],
+    voxels: dict[tuple[int, int], tuple[tuple[int, int, int], tuple[int, int, int]]],
     far_zones: list[int],
 ) -> dict[int, _NeckGeometry]:
     """For every zone of ``far_zones``, the neck to its parent on the feeding routes with its
@@ -489,18 +442,18 @@ def _neck_geometry(
     routes pass it."""
     if not far_zones:
         return {}
-    far_flat: list[int] = []
-    near_flat: list[int] = []
+    far_voxels: list[tuple[int, int, int]] = []
+    near_voxels: list[tuple[int, int, int]] = []
     for far in far_zones:
         near = parent[far]
         first, second = voxels[(min(far, near), max(far, near))]  # smaller label first
-        far_flat.append(first if far < near else second)
-        near_flat.append(second if far < near else first)
+        far_voxels.append(first if far < near else second)
+        near_voxels.append(second if far < near else first)
     grid = analysis.field.grid
     origin = np.asarray(grid.origin_m, dtype=np.float64)
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
-    far_index = np.stack(np.unravel_index(np.array(far_flat, dtype=np.int64), grid.shape), axis=1)
-    near_index = np.stack(np.unravel_index(np.array(near_flat, dtype=np.int64), grid.shape), axis=1)
+    far_index = np.array(far_voxels, dtype=np.int64)
+    near_index = np.array(near_voxels, dtype=np.int64)
     far_center = origin + (far_index.astype(np.float64) + 0.5) * spacing
     near_center = origin + (near_index.astype(np.float64) + 0.5) * spacing
     position = (far_center + near_center) / 2
@@ -574,8 +527,8 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         TypeError: If ``analysis`` is not a :class:`HotSpotAnalysis` or a riser zone is not
             an integer.
         ValueError: If a riser zone is not a zone label of the analysis, if a hot spot
-            radius, a neck radius or the threshold is not finite, or if a neck radius is
-            not found on the boundary of its two zones (an analysis that was not built by
+            radius, a neck radius or the threshold is not finite, or if a neck has no
+            voxels or its radius is not their smaller distance (an analysis that was not built by
             :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` from its own zones).
     """
     if not isinstance(analysis, HotSpotAnalysis):
@@ -597,15 +550,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         paths[zone] = tuple(walk)
     # The routes form a tree: every neck of a route joins a zone to its parent.
     used = {(min(zone, parent[zone]), max(zone, parent[zone])) for zone in paths}
-    voxels = _neck_voxels(analysis, {edge: tree[edge] for edge in sorted(used)})
-    missing = sorted(used - voxels.keys())
-    if missing:
-        a, b = missing[0]
-        raise ValueError(
-            f"the neck radius {tree[(a, b)]!r} m between zones {a} and {b} is not the smaller "
-            f"distance of any voxel pair on their boundary; the analysis does not match its "
-            f"zones and distance field"
-        )
+    voxels = _checked_neck_voxels(analysis, used)
     geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
     # One check per neck and far peak, shared by all the routes through that neck that see
     # the same far peak (the checks are immutable).
