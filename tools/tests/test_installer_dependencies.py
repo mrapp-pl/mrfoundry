@@ -1,4 +1,4 @@
-"""The app's bundle holds no h5py, as long as its notices are missing (issue #2435).
+"""The app's bundle holds no h5py before a Windows bundle with it is checked (issue #2435).
 
 The installer is built from ``uv sync --all-packages --no-dev --group installer``. These tests
 follow ``uv.lock`` as that command does.

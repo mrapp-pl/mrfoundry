@@ -546,7 +546,7 @@ class _Array:
 def _require_h5py() -> None:
     if h5py is None:
         raise ImportError(
-            "saving and loading a solidification run needs h5py: install the extra 'results' of "
+            "saving and loading a solidification run needs h5py, the extra 'results' of "
             f"mrf-solid ({_H5PY_ERROR})",
             name="h5py",
         ) from _H5PY_ERROR

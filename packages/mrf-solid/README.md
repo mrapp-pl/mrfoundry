@@ -25,8 +25,9 @@ What is here today:
   HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
   limit. Both need `h5py`, the extra `results` of this package; without it everything else works
-  and these two raise an `ImportError` that names the extra. The extra keeps `h5py` out of the app's
-  bundle, because the notices of the libraries inside its wheel (HDF5, zlib) are missing (#2435).
+  and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
+  with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
+  has been checked (#2435).
 
 ```python
 result = simulate_solidification(
