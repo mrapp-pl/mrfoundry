@@ -21,6 +21,8 @@ This module holds the public functions and the writing. The reading is in module
   OCCT reads the file;
 - :mod:`~mrfoundry.cad.step_dropped_solids`, :mod:`~mrfoundry.cad.step_shape_graph` and
   :mod:`~mrfoundry.cad.step_missing_bodies`: the checks for bodies OCCT left out;
+- :mod:`~mrfoundry.cad.step_repeated_shapes`: parts stored in two representations;
+- :mod:`~mrfoundry.cad.step_hidden_bodies`: the bodies that are hidden in CAD;
 - :mod:`~mrfoundry.cad.step_units`: the length unit of the file.
 
 :mod:`~mrfoundry.cad.step_errors`, :mod:`~mrfoundry.cad.step_occt` and
@@ -63,7 +65,7 @@ from mrfoundry.cad.step_errors import (
     StepVerificationError,
 )
 from mrfoundry.cad.step_occt import _occt_messages_silenced
-from mrfoundry.cad.step_read import _existing_step_file
+from mrfoundry.cad.step_read import StepFindings, _existing_step_file
 from mrfoundry.cad.step_read_process import _return_step_reader, _shape_from_brep, _take_step_reader
 from mrfoundry.cad.step_units import _SHAPE_UNIT_MM, StepLengthUnit
 from mrfoundry.core.tempfiles import create_temp_file
@@ -292,6 +294,13 @@ def read_step_with_unit(
             large to convert to ``float`` included). Any positive finite limit is honored: a
             limit longer than one wait of the platform allows is waited for in several waits.
     """
+    return _read_step_with_findings(path, assumed_unit, timeout_s)[:2]
+
+
+def _read_step_with_findings(
+    path: str | Path, assumed_unit: str | None = None, timeout_s: float = STEP_READ_TIMEOUT_S
+) -> tuple[TopoDS_Shape, StepLengthUnit, StepFindings]:
+    """:func:`read_step_with_unit`, and what the user should know about the file."""
     limit_s = _checked_timeout_s(timeout_s)
     file_path = _existing_step_file(path)
     reader = _take_step_reader()
@@ -304,8 +313,8 @@ def read_step_with_unit(
     _return_step_reader(reader)
     if isinstance(reply, BaseException):
         raise reply
-    brep, unit = reply
-    return _shape_from_brep(brep, file_path), unit
+    brep, unit, findings = reply
+    return _shape_from_brep(brep, file_path), unit, findings
 
 
 def _checked_timeout_s(timeout_s: float) -> float:

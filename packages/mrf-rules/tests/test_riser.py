@@ -74,6 +74,29 @@ def test_modulus_h_equals_d_both_ends() -> None:
     assert result.value == pytest.approx(0.12 / 6.0, rel=1e-15)
 
 
+@pytest.mark.parametrize(
+    ("contact_diameter_m", "expected_m"),
+    # D = H = 0.12 m, top cools, the ring of the base outside the contact cools. Dividing
+    # V = pi D^3 / 4 and A = pi D^2 + pi D^2 / 4 + pi (D^2 - d^2) / 4 by pi D^2 / 4 gives
+    # M = D / (6 - (d / D)^2): 0.12 / 5.4375, 0.12 / 5.75 and 0.12 / (53 / 9).
+    [(0.09, 0.0220690), (0.06, 0.0208696), (0.04, 0.0203774)],
+)
+def test_modulus_of_a_riser_on_a_neck_lies_between_the_two_bottom_flags(
+    contact_diameter_m: float, expected_m: float
+) -> None:
+    """The docstring of cylinder_modulus_m says so, and which flag is on the safe side."""
+    size_m = 0.12
+    volume = math.pi * size_m**3 / 4.0
+    ring = math.pi * (size_m**2 - contact_diameter_m**2) / 4.0
+    true_m = volume / (math.pi * size_m**2 + math.pi * size_m**2 / 4.0 + ring)
+    assert true_m == pytest.approx(expected_m, rel=1e-5)
+    low = cylinder_modulus_m(size_m, size_m, top_cools=True, bottom_cools=True).value
+    high = cylinder_modulus_m(size_m, size_m, top_cools=True, bottom_cools=False).value
+    assert low == pytest.approx(0.020)
+    assert high == pytest.approx(0.024)
+    assert low < true_m < high
+
+
 def test_modulus_lateral_only_is_infinite_cylinder() -> None:
     # No cooling end face: V/A = r / 2 = D / 4 for any height.
     for height_m in (0.01, 0.2, 5.0):

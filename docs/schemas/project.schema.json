@@ -411,7 +411,7 @@
             }
           ],
           "default": null,
-          "description": "Volume enclosed by the surface mesh, for the check.",
+          "description": "Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once.",
           "title": "Reference Volume M3"
         },
         "region": {

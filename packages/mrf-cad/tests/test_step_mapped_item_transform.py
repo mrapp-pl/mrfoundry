@@ -607,3 +607,232 @@ def test_a_scaled_2d_wireframe_next_to_the_model_is_accepted(
         "#9068 = AXIS2_PLACEMENT_2D('',#9024,#9021);\n",
     )
     _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))
+
+
+# A symbol (a line of 20 mm), a map of it, the axes and the origin of the operators below.
+_SYMBOL = (
+    "#9500 = CARTESIAN_POINT('',(0.,0.,0.));\n#9505 = CARTESIAN_POINT('',(20.,0.,0.));\n"
+    "#9501 = DIRECTION('',(1.,0.,0.));\n#9502 = DIRECTION('',(0.,1.,0.));\n"
+    "#9503 = DIRECTION('',(0.,0.,1.));\n#9504 = AXIS2_PLACEMENT_3D('',#9500,#9503,#9501);\n"
+    "#9506 = POLYLINE('',(#9500,#9505));\n#9600 = GEOMETRIC_CURVE_SET('',(#9506));\n"
+    "#9601 = SHAPE_REPRESENTATION('symbol',(#9504,#9600),#345);\n"
+    "#9602 = REPRESENTATION_MAP(#9504,#9601);\n"
+)
+_MAP_OF_THE_PART = "#9607 = REPRESENTATION_MAP(#11,#10);\n"
+_SCALED_3D = "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#9501,#9502,#9500,2.5,#9503)"
+_MIRRORED_3D = (
+    "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#9501,#9502,#9500,1.,#9509);\n"
+    "#9509 = DIRECTION('',(0.,0.,-1.))"
+)
+_COMPLEX_2D = (
+    "( CARTESIAN_TRANSFORMATION_OPERATOR(#9507,#9508,#9510,2.) "
+    "CARTESIAN_TRANSFORMATION_OPERATOR_2D() FUNCTIONALLY_DEFINED_TRANSFORMATION('','') "
+    "GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') );\n"
+    "#9507 = DIRECTION('',(1.,0.));\n#9508 = DIRECTION('',(0.,1.));\n"
+    "#9510 = CARTESIAN_POINT('',(0.,0.))"
+)
+# The symbol placed in a representation that is itself mapped by #9612.
+_NESTED_SYMBOL = (
+    "#9605 = SHAPE_REPRESENTATION('',(#9504,#9604),#345);\n"
+    "#9611 = REPRESENTATION_MAP(#9504,#9605);\n#9612 = MAPPED_ITEM('',#9611,#9504);\n"
+)
+
+
+def _box_with(tmp_path: Path, source: str, operator: str, user: str) -> Path:
+    """The box and a mapped item #9604 of ``source`` with ``operator``, used by ``user``."""
+    path = tmp_path / "drawing.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), path)
+    assert _BREP_REPRESENTATION in path.read_text(), "write_step changed the layout"
+    _append(
+        path,
+        _SYMBOL
+        + _MAP_OF_THE_PART
+        + f"#9603 = {operator};\n#9604 = MAPPED_ITEM('',{source},#9603);\n"
+        + user,
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    "operator",
+    [
+        pytest.param(_SCALED_3D, id="scaled"),
+        pytest.param(_MIRRORED_3D, id="mirrored"),
+        pytest.param(_COMPLEX_2D, id="complex-2d"),
+    ],
+)
+@pytest.mark.parametrize("source", ["#9602", "#9607"], ids=["symbol", "part"])
+@pytest.mark.parametrize(
+    "user",
+    [
+        pytest.param("#9605 = DRAUGHTING_MODEL('',(#9504,#9604),#345);\n", id="drawing"),
+        pytest.param("#9605 = DRAWING_SHEET_REVISION('',(#9604),#345,'1');\n", id="sheet"),
+        pytest.param(
+            _NESTED_SYMBOL + "#9613 = DRAUGHTING_MODEL('',(#9504,#9612),#345);\n",
+            id="nested-in-a-drawing",
+        ),
+        pytest.param("#9605 = SHAPE_REPRESENTATION('',(#9504,#9604),#345);\n", id="not-used"),
+    ],
+)
+def test_a_placement_occt_builds_no_shape_from_is_accepted(
+    tmp_path: Path, source: str, operator: str, user: str
+) -> None:
+    """A drawing next to the model shows a symbol or a view of the part at a scale (#2290)."""
+    path = _box_with(tmp_path, source, operator, user)
+    assert volume_m3(read_step(path)) == pytest.approx(BOX_VOLUME_M3)
+    _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))
+
+
+# Both ways that tie a representation to the product of the box.
+_DEFINES_THE_PART = "SHAPE_DEFINITION_REPRESENTATION(#4,{0})"
+_RELATES_TO_THE_PART = "SHAPE_REPRESENTATION_RELATIONSHIP('','',#10,{0})"
+
+
+@pytest.mark.parametrize("tie", [_DEFINES_THE_PART, _RELATES_TO_THE_PART], ids=["sdr", "srr"])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("operator", "reason"),
+    [
+        pytest.param(_SCALED_3D, r"the transformation scales by 2\.5", id="scaled"),
+        pytest.param(_MIRRORED_3D, "the axes of the transformation form a left", id="mirrored"),
+        pytest.param(_COMPLEX_2D, "the transformation is missing or OCCT does not", id="complex"),
+    ],
+)
+def test_a_placement_that_a_product_and_a_drawing_use_is_rejected(
+    tmp_path: Path, tie: str, nested: bool, operator: str, reason: str
+) -> None:
+    """The drawing next to it does not hide a placement that OCCT builds."""
+    user = _NESTED_SYMBOL + "#9613 = DRAUGHTING_MODEL('',(#9604,#9612),#345);\n"
+    if nested:
+        user += "#9614 = SHAPE_REPRESENTATION('',(#9504,#9612),#345);\n"
+    user += f"#9615 = {tie.format('#9614' if nested else '#9605')};\n"
+    path = _box_with(tmp_path, "#9607", operator, user)
+    _assert_rejected(path, rf"StepRepr_MappedItem \(entity \d+ in the file\): {reason}")
+
+
+def test_a_scaled_symbol_with_an_unresolved_context_is_rejected(tmp_path: Path) -> None:
+    """OCCT builds its curves at the wrong scale, although the context does not say it is 3D."""
+    user = (
+        "#9605 = SHAPE_REPRESENTATION('',(#9504,#9604),#345);\n"
+        "#9606 = SHAPE_DEFINITION_REPRESENTATION(#4,#9605);\n"
+        "#9700 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) PARAMETRIC_REPRESENTATION_CONTEXT() "
+        "REPRESENTATION_CONTEXT('','') );\n"
+    )
+    path = _box_with(tmp_path, "#9602", _SCALED_3D, user)
+    _replace(path, "'symbol',(#9504,#9600),#345)", "'symbol',(#9504,#9600),#9700)")
+    _assert_rejected(path, r".*the transformation scales by 2\.5")
+
+
+def test_a_scaled_mapped_solid_in_a_component_of_an_assembly_is_rejected(tmp_path: Path) -> None:
+    path = _assembly(tmp_path, "assembly.step")
+    source, replaced = re.subn(
+        r"= ADVANCED_BREP_SHAPE_REPRESENTATION\('',\((#\d+),(#\d+)\),(#\d+)\);",
+        r"= SHAPE_REPRESENTATION('',(\1,#9604),\3);\n"
+        r"#9608 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(\1,\2),\3);\n"
+        r"#9602 = REPRESENTATION_MAP(\1,#9608);\n"
+        f"#9604 = MAPPED_ITEM('',#9602,#9603);\n#9603 = {_SCALED_3D};\n"
+        "#9500 = CARTESIAN_POINT('',(0.,0.,0.));\n#9501 = DIRECTION('',(1.,0.,0.));\n"
+        "#9502 = DIRECTION('',(0.,1.,0.));\n#9503 = DIRECTION('',(0.,0.,1.));",
+        path.read_text(),
+        count=1,
+    )
+    assert replaced == 1, "write_step changed the layout this test edits"
+    path.write_text(source)
+    _assert_rejected(path, r".*the transformation scales by 2\.5")
+
+
+# A shell of the box as a surface model, and the map #9602 of a representation with it.
+_SURFACE_MODEL = "#9511 = SHELL_BASED_SURFACE_MODEL('',(#16));\n"
+_SURFACE = "MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#9504,#9511),#345)"
+_OUTER = "SHAPE_REPRESENTATION('',(#9504,#9604),#345)"
+_DEFINITION = "SHAPE_DEFINITION_REPRESENTATION(#4,#9605)"
+
+
+@pytest.mark.parametrize(
+    ("mapped", "outer", "tie"),
+    [
+        pytest.param(
+            _SURFACE,
+            _OUTER,
+            "( PROPERTY_DEFINITION_REPRESENTATION(#4,#9605) SHAPE_DEFINITION_REPRESENTATION() )",
+            id="complex-definition",
+        ),
+        pytest.param(
+            _SURFACE,
+            _OUTER,
+            "( GEOMETRIC_REPRESENTATION_RELATIONSHIP() REPRESENTATION_RELATIONSHIP('','',#10,#9605)"
+            " SHAPE_REPRESENTATION_RELATIONSHIP() )",
+            id="complex-relationship",
+        ),
+        pytest.param(_SURFACE, _OUTER, "PROPERTY_DEFINITION_REPRESENTATION(#4,#9605)", id="pdr"),
+        pytest.param(
+            _SURFACE, "REPRESENTATION('',(#9504,#9604),#345)", _DEFINITION, id="plain-outer"
+        ),
+        pytest.param(
+            _SURFACE,
+            "( MANIFOLD_SURFACE_SHAPE_REPRESENTATION() REPRESENTATION('',(#9504,#9604),#345) "
+            "SHAPE_REPRESENTATION() )",
+            _DEFINITION,
+            id="complex-outer",
+        ),
+        pytest.param(
+            "REPRESENTATION('',(#9504,#9511),#345)", _OUTER, _DEFINITION, id="plain-mapped"
+        ),
+        pytest.param(
+            "( MANIFOLD_SURFACE_SHAPE_REPRESENTATION() REPRESENTATION('',(#9504,#9511),#345) "
+            "SHAPE_REPRESENTATION() )",
+            _OUTER,
+            _DEFINITION,
+            id="complex-mapped",
+        ),
+        pytest.param(
+            _SURFACE,
+            "SHAPE_REPRESENTATION('',(#9504,#9620),#345);\n#9620 = STYLED_ITEM('',(),#9604)",
+            _DEFINITION,
+            id="styled",
+        ),
+    ],
+)
+def test_a_scaled_surface_that_occt_may_leave_out_is_rejected(
+    tmp_path: Path, mapped: str, outer: str, tie: str
+) -> None:
+    """The product asks for the surface, but OCCT drops it without a message (#2290)."""
+    user = f"{_SURFACE_MODEL}#9605 = {outer};\n#9606 = {tie};\n"
+    path = _box_with(tmp_path, "#9602", _SCALED_3D, user)
+    _replace(path, "SHAPE_REPRESENTATION('symbol',(#9504,#9600),#345)", mapped)
+    _assert_rejected(path, r".*the transformation scales by 2\.5")
+
+
+@pytest.mark.parametrize(
+    "drawing",
+    [
+        "( CHARACTERIZED_OBJECT('','') CHARACTERIZED_REPRESENTATION() DRAUGHTING_MODEL() "
+        "REPRESENTATION('',(#9504,#9604),#345) )",
+        # A combination OCCT has no class for.
+        "( DRAUGHTING_MODEL() REPRESENTATION('',(#9504,#9604),#345) SHAPE_REPRESENTATION() "
+        "TESSELLATED_SHAPE_REPRESENTATION() )",
+    ],
+    ids=["resolved", "not-resolved"],
+)
+def test_a_scaled_view_in_a_drawing_tied_to_the_product_is_accepted(
+    tmp_path: Path, drawing: str
+) -> None:
+    """AP242 ties a drawing written as a complex entity to the product and to its shape."""
+    user = (
+        f"#9605 = {drawing};\n#9606 = PROPERTY_DEFINITION_REPRESENTATION(#4,#9605);\n"
+        "#9608 = ( MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP() "
+        "REPRESENTATION_RELATIONSHIP('','',#9605,#10) );\n"
+    )
+    path = _box_with(tmp_path, "#9607", _SCALED_3D, user)
+    _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))
+
+
+def test_a_2d_operator_in_a_2d_representation_of_the_product_is_accepted(tmp_path: Path) -> None:
+    user = (
+        "#9605 = SHAPE_REPRESENTATION('',(#9504,#9604),#345);\n"
+        "#9606 = SHAPE_DEFINITION_REPRESENTATION(#4,#9605);\n"
+        "#9700 = GEOMETRIC_REPRESENTATION_CONTEXT('','',2);\n" + _ENTITIES_2D
+    )
+    path = _box_with(tmp_path, "#9602", _OPERATOR_2D, user)
+    _replace(path, "'symbol',(#9504,#9600),#345)", "'symbol',(#9504,#9600),#9700)")
+    assert volume_m3(read_step(path)) == pytest.approx(BOX_VOLUME_M3)

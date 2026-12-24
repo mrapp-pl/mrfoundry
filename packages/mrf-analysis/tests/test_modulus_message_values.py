@@ -26,7 +26,7 @@ def _deviation_text(deviation: float) -> str:
         1.0 + deviation, 1.0, subject="the voxel volume", consequence="the modulus is off"
     )
     assert warning is not None
-    text = re.search(r"mesh by (\S+)% \(at most 8% allowed\)", warning.message)
+    text = re.search(r"model by (\S+)% \(at most 8% allowed\)", warning.message)
     assert text is not None, warning.message
     return text[1]
 
@@ -78,7 +78,7 @@ def test_a_float32_deviation_just_above_the_limit_reads_above_it() -> None:
         consequence="the modulus is off",
     )
     assert warning is not None
-    text = re.search(r"mesh by \+(\S+)% \(at most 8% allowed\)", warning.message)
+    text = re.search(r"model by \+(\S+)% \(at most 8% allowed\)", warning.message)
     assert text is not None, warning.message
     assert float(text[1]) == pytest.approx(8.04, abs=0.005)
 
@@ -93,7 +93,7 @@ def test_a_float32_reference_volume_of_a_casting_gives_a_warning() -> None:
         reference_volume_m3=np.float32(volume_m3 / 1.0804),  # type: ignore[arg-type]
     )
     (warning,) = result.warnings
-    assert "mesh by +8.04% (at most 8% allowed)" in warning.message
+    assert "model by +8.04% (at most 8% allowed)" in warning.message
 
 
 def _unattributed_share_warning(share: float) -> RuleWarning:
