@@ -747,8 +747,20 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich jest za duże. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel spacing or the thinnest wall thickness.</source>
-        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
+        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne.</translation>
+    </message>
+    <message>
+        <source>Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Give a voxel spacing of at most {spacing} mm or the thinnest wall thickness.</source>
+        <translation>Podaj rozmiar woksela najwyżej {spacing} mm albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the thinnest wall thickness.</source>
+        <translation>Podaj rozmiar woksela najwyżej {spacing} mm (może być potrzebne dalsze zagęszczenie siatki) albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -811,6 +823,30 @@
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
     <message>
+        <source>A body has no voxel in the voxel grid of the casting and the mold: the spacing is too coarse for it, other bodies cover it, or it lies outside the sand thickness.</source>
+        <translation>Bryła nie ma żadnego woksela w siatce wokselowej odlewu z formą: rozmiar woksela jest dla niej zbyt duży, zakrywają ją inne bryły albo leży poza grubością masy.</translation>
+    </message>
+    <message>
+        <source>The voxel grid of the casting and the mold cuts off part of a chill or a sleeve (voxels: {count}). Give a larger sand thickness on that side.</source>
+        <translation>Siatka wokselowa odlewu z formą obcina część ochładzalnika lub otuliny (liczba wokseli: {count}). Podaj większą grubość masy z tej strony.</translation>
+    </message>
+    <message>
+        <source>Bodies of different mold materials overlap, and no rule says which one comes first (voxels: {count}). The body given first keeps them. Make the bodies not overlap.</source>
+        <translation>Bryły z różnych materiałów formy nachodzą na siebie i żadna reguła nie mówi, która ma pierwszeństwo (liczba wokseli: {count}). Zachowuje je bryła podana wcześniej. Popraw bryły tak, aby na siebie nie nachodziły.</translation>
+    </message>
+    <message>
+        <source>The triangles of a body are not consistently oriented, so overlapping parts of it cancel out. If it is a metal body, the surface of the metal towards the mold is not known either. Repair the model.</source>
+        <translation>Trójkąty bryły nie są zgodnie zorientowane, więc jej nachodzące na siebie części się znoszą. Jeśli jest to bryła metalu, nie jest znana także powierzchnia metalu od strony formy. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
+        <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
+    </message>
+    <message>
+        <source>Where metal bodies meet, the metal surface is known only to {percent} %, so the area of the voxel faces between the metal and the mold cannot be checked against it. A solidification simulation may take the heat transfer coefficient there wrong without a number for the error. Give a finer voxel spacing.</source>
+        <translation>W miejscach styku brył metalu powierzchnia metalu jest znana tylko z dokładnością do {percent} %, więc nie można z nią porównać pola ścian wokseli między metalem a formą. Symulacja krzepnięcia może przyjąć tam błędny współczynnik wymiany ciepła, a wielkość błędu nie jest znana. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
         <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
     </message>
@@ -823,8 +859,8 @@
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
-        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona lub zaniżona nawet o {percent} %, a przekrój zwężki odpowiednio za mały lub za duży.</translation>
     </message>
     <message>
         <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
