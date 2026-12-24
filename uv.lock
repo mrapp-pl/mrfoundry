@@ -1021,6 +1021,11 @@ dependencies = [
     { name = "vtk" },
 ]
 
+[package.optional-dependencies]
+solidification = [
+    { name = "mrf-solid", extra = ["results"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "mrf-analysis", editable = "packages/mrf-analysis" },
@@ -1031,6 +1036,7 @@ requires-dist = [
     { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "mrf-report", editable = "packages/mrf-report" },
     { name = "mrf-rules", editable = "packages/mrf-rules" },
+    { name = "mrf-solid", extras = ["results"], marker = "extra == 'solidification'", editable = "packages/mrf-solid" },
     { name = "mrf-workflow", editable = "packages/mrf-workflow" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "pyside6", specifier = ">=6.8" },
@@ -1039,6 +1045,7 @@ requires-dist = [
     { name = "trimesh", specifier = ">=4.5" },
     { name = "vtk", specifier = ">=9.3.1" },
 ]
+provides-extras = ["solidification"]
 
 [[package]]
 name = "mrf-assistant"

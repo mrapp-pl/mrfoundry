@@ -24,6 +24,13 @@ dependencies = [
     "mrf-report",
 ]
 
+# The results file of ``mrf solidify``. An extra, so that the bundle of the app does not contain h5py
+# before its license notices and a Windows bundle with it have been checked (issue #2435).
+[project.optional-dependencies]
+solidification = [
+    "mrf-solid[results]",
+]
+
 [project.scripts]
 mrf = "mrfoundry.app.cli_entry:main"
 mrf-app = "mrfoundry.app.main:main"

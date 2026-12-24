@@ -1,0 +1,452 @@
+"""Read the inputs of a solidification run from a TOML file.
+
+:func:`read_solidification_input_file` reads and checks one file.
+:meth:`SolidificationInputFile.load_bodies` reads the models of the bodies that the file names, and
+:meth:`SolidificationInputFile.to_inputs` gives the
+:class:`~mrfoundry.workflow.SolidificationInputs` of
+:func:`~mrfoundry.workflow.run_solidification`. :func:`missing_inputs` names everything that is
+still missing, before any long work. ``mrf solidify`` uses them, and a window can.
+
+Format
+------
+
+The keys are the fields of :class:`~mrfoundry.workflow.SolidificationInputs` and
+:class:`~mrfoundry.solid.RunSettings`, whose docstrings define them. Every quantity is in the SI
+unit that its key ends with. ``...`` stands for a number: this module holds no example value, so
+that none is copied into a calculation. ::
+
+    # Keys without a table come first, as TOML requires.
+    end_time_s = ...                    # the run ends at this simulated time at the latest
+    stop_when_solid = true              # optional: false goes on to end_time_s; true if left out
+    output_times_s = [..., ...]         # optional: times at which the fields are stored as well
+    safety_factor = ...                 # optional: share of the largest possible time step
+    time_step_s = ...                   # optional: the time step itself, instead of the share
+
+    alloy_id = "..."                    # optional: the alloy of the project
+    sand_material = "..."               # id of a material of the profile
+    mold_type = "..."                   # optional: for profile values that depend on it
+    pour_temperature_k = { value = ..., source_keys = ["AuthorYear"] }  # optional: the profile
+    mold_temperature_k = { value = ..., source_keys = ["AuthorYear"] }  # optional: the profile
+    sand_thickness_m = ...              # or [[x_min, x_max], [y_min, y_max], [z_min, z_max]]
+    spacing_m = ...                     # optional: voxel edge; chosen from the thinnest wall
+    thinnest_wall_m = ...               # optional: a known wall, instead of the estimate
+
+    open_casting_top = false            # optional: whether the top of the casting is open
+    up = [..., ..., ...]                # optional: for open tops; the mold top of the project
+    mold_above_open_top_m = ...         # optional: 0 for a mold that ends level with the top
+
+    [[bodies]]                          # optional: one table for each body besides the casting
+    name = "riser 1"
+    role = "riser"                      # or "gating", "chill", "sleeve", "core"
+    file = "riser.stl"                  # STL or STEP, in the coordinates of the casting
+    unit = "mm"                         # required for an STL, which has no unit; or "cm", "m", "in"
+    material = "..."                    # for a chill, a sleeve and a core; not for metal
+    open_top = true                     # optional: for a riser or gating
+
+    [outer.open_metal]                  # required with an open top
+    kind = "convection"                 # or "adiabatic", which has no other key
+    heat_transfer_coefficient_w_per_m2_k = ...
+    environment_temperature_k = ...
+    source = "AuthorYear"               # optional; without it the run warns
+
+    [outer.sides.x_min]                 # optional: one table for each side, or "outside"
+    kind = "symmetry_plane"             # or "convection", "adiabatic"
+
+    [[thermocouples]]                   # optional
+    name = "center"
+    position_m = [..., ..., ...]
+
+The path of a body is relative to the folder of the input file. The side ``outside`` is the wall
+of the mold beside the shaft above an open top.
+
+Whatever the file leaves out and the project or the profile does not give is named by
+:func:`missing_inputs`; nothing is filled in. Only ``stop_when_solid`` differs from the function:
+it is true when left out, which changes no freezing time.
+
+What is checked where
+---------------------
+
+This module checks the form of the file: unknown keys, types, words that are not one of the
+choices, NaN and infinity, and the settings of the run. It stops at the first problem and raises
+:class:`SolidificationInputFileError`, which names the file and the key; entries of a list are
+counted from 1. The workflow checks what the values mean. This module does not import Qt.
+
+``mrf-solid`` is imported with a clear message when it is missing: for the app it is only the extra
+``solidification``, until its libraries can go into the bundle (issue #2435).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from mrfoundry.app.toml_table import TomlFileError, TomlTable
+from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.core.profile import ProfileResolver
+from mrfoundry.core.tomlfile import load_toml_file
+from mrfoundry.core.units import LENGTH_UNITS
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.project import LoadedProject
+from mrfoundry.workflow import (
+    BodyRole,
+    MissingInputsError,
+    MoldAssemblyBody,
+    SolidificationInputs,
+    SourcedValue,
+    import_casting_model,
+    prepare_solidification,
+)
+
+try:
+    from mrfoundry.solid import (
+        Adiabatic,
+        Convection,
+        OuterConditions,
+        RunSettings,
+        Side,
+        SymmetryPlane,
+        Thermocouple,
+    )
+except ImportError as error:
+    raise ImportError(
+        f"the solidification simulation needs the package mrf-solid ({error})", name="mrf-solid"
+    ) from error
+
+__all__ = [
+    "BodyFile",
+    "LoadedBodies",
+    "SolidificationInputFile",
+    "SolidificationInputFileError",
+    "missing_inputs",
+    "read_solidification_input_file",
+]
+
+type SandThickness = float | tuple[tuple[float, float], ...]
+type FileCondition = Adiabatic | Convection | SymmetryPlane
+
+_BODY_ROLES: Final = tuple(role.value for role in BodyRole if role is not BodyRole.CASTING)
+
+_SETTING_KEYS: Final = ("output_times_s", "safety_factor", "time_step_s")
+
+_ANY_END_TIME_S: Final = 1.0
+"""Stands for a missing end time while the other inputs are checked; no run is made with it."""
+
+
+class SolidificationInputFileError(TomlFileError):
+    """A solidification input file cannot be read, or a value in it is missing or not valid."""
+
+
+@dataclass(frozen=True)
+class BodyFile:
+    """One ``[[bodies]]`` table. ``unit`` is ``None`` when the file gives none."""
+
+    name: str
+    role: BodyRole
+    path: Path
+    unit: str | None
+    material: str | None
+    open_top: bool
+
+
+@dataclass(frozen=True, eq=False)
+class LoadedBodies:
+    """The bodies with their surfaces, and the warnings of their import with the body's name."""
+
+    bodies: tuple[MoldAssemblyBody, ...]
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class SolidificationInputFile:
+    """The checked content of a solidification input file; ``None`` means not given.
+
+    ``path`` is the file. The other attributes are the keys of the file.
+    """
+
+    path: Path
+    end_time_s: float | None
+    stop_when_solid: bool
+    output_times_s: tuple[float, ...]
+    safety_factor: float | None
+    time_step_s: float | None
+    alloy_id: str | None
+    sand_material: str | None
+    mold_type: str | None
+    pour_temperature_k: SourcedValue | None
+    mold_temperature_k: SourcedValue | None
+    sand_thickness_m: SandThickness | None
+    spacing_m: float | None
+    thinnest_wall_m: float | None
+    open_casting_top: bool
+    up: tuple[float, float, float] | None
+    mold_above_open_top_m: float | None
+    bodies: tuple[BodyFile, ...]
+    outer: OuterConditions | None
+    thermocouples: tuple[Thermocouple, ...]
+
+    def load_bodies(self, registry: ReaderRegistry) -> LoadedBodies:
+        """Read the model of every body.
+
+        Raises:
+            SolidificationInputFileError: a model cannot be read, or an STL has no ``unit``.
+        """
+        bodies: list[MoldAssemblyBody] = []
+        warnings: list[str] = []
+        for number, body in enumerate(self.bodies, start=1):
+            key = f"bodies[{number}]"
+            try:
+                if body.unit is None and not registry.reader_for(body.path).declares_units:
+                    raise SolidificationInputFileError(
+                        self.path,
+                        f"{key}.unit: missing; {body.path.name} carries no length unit, so give "
+                        f"one of {', '.join(LENGTH_UNITS)}",
+                    )
+                imported = import_casting_model(body.path, body.unit, registry=registry)
+            except FileNotFoundError as error:
+                raise SolidificationInputFileError(
+                    self.path, f"{key}.file: file not found: {body.path}"
+                ) from error
+            except (OSError, ModelImportError) as error:
+                raise SolidificationInputFileError(self.path, f"{key}.file: {error}") from error
+            warnings += [f"{body.name}: {warning.message}" for warning in imported.warnings]
+            bodies.append(
+                MoldAssemblyBody(
+                    body.name, body.role, imported.mesh, body.material, open_top=body.open_top
+                )
+            )
+        return LoadedBodies(tuple(bodies), tuple(warnings))
+
+    def to_inputs(self, bodies: Sequence[MoldAssemblyBody]) -> SolidificationInputs:
+        """Return the inputs of the run with the loaded ``bodies``.
+
+        Raises:
+            SolidificationInputFileError: the file has no end time.
+        """
+        if self.end_time_s is None:
+            raise SolidificationInputFileError(self.path, "end_time_s: missing")
+        return self._inputs(bodies, self._settings(self.end_time_s))
+
+    def _settings(self, end_time_s: float) -> RunSettings:
+        return RunSettings(
+            end_time_s=end_time_s,
+            output_times_s=self.output_times_s,
+            safety_factor=self.safety_factor,
+            time_step_s=self.time_step_s,
+            stop_when_solid=self.stop_when_solid,
+        )
+
+    def _inputs(
+        self, bodies: Sequence[MoldAssemblyBody], settings: RunSettings
+    ) -> SolidificationInputs:
+        return SolidificationInputs(
+            settings=settings,
+            alloy_id=self.alloy_id,
+            sand_material=self.sand_material,
+            pour_temperature_k=self.pour_temperature_k,
+            mold_temperature_k=self.mold_temperature_k,
+            sand_thickness_m=self.sand_thickness_m,
+            bodies=bodies,
+            mold_type=self.mold_type,
+            spacing_m=self.spacing_m,
+            thinnest_wall_m=self.thinnest_wall_m,
+            outer=self.outer,
+            thermocouples=self.thermocouples,
+            open_casting_top=self.open_casting_top,
+            up=self.up,
+            mold_above_open_top_m=self.mold_above_open_top_m,
+        )
+
+
+class _InputsComplete(Exception):
+    """Ends the check of the inputs before the work begins."""
+
+
+def _end_the_check() -> None:
+    raise _InputsComplete
+
+
+def missing_inputs(
+    project: LoadedProject,
+    given: SolidificationInputFile,
+    bodies: Sequence[MoldAssemblyBody],
+    *,
+    registry: ReaderRegistry,
+    resolver: ProfileResolver | None,
+) -> tuple[str, ...]:
+    """One line for everything that the file, the project and the profile leave out.
+
+    It takes the checks of :func:`~mrfoundry.workflow.prepare_solidification` and stops before
+    the model is read, so it is quick. A heat transfer coefficient between two materials that is
+    missing alone is found only when the domain is built: only materials that touch need one.
+
+    Raises:
+        ValueError: an input cannot be used.
+    """
+    missing: tuple[str, ...] = ()
+    settings = RunSettings(end_time_s=_ANY_END_TIME_S)
+    try:
+        prepare_solidification(
+            project,
+            given._inputs(bodies, settings),
+            registry=registry,
+            resolver=resolver,
+            check_cancelled=_end_the_check,
+        )
+    except _InputsComplete:
+        pass
+    except MissingInputsError as error:
+        missing = error.missing
+    if given.end_time_s is None:
+        end = "end_time_s: the simulated time at which the run ends at the latest"
+        missing = (end, *missing)
+    return missing
+
+
+def read_solidification_input_file(path: Path) -> SolidificationInputFile:
+    """Read and check the solidification input file at ``path``; the module docstring has the
+    format.
+
+    Raises:
+        SolidificationInputFileError: The file cannot be read, is not valid TOML, or has a key or
+            a value that is unknown or not valid.
+    """
+    values = load_toml_file(path, SolidificationInputFileError)
+    root = TomlTable(path, "", values, SolidificationInputFileError)
+    root.only_keys(
+        "end_time_s",
+        "stop_when_solid",
+        *_SETTING_KEYS,
+        "alloy_id",
+        "sand_material",
+        "mold_type",
+        "pour_temperature_k",
+        "mold_temperature_k",
+        "sand_thickness_m",
+        "spacing_m",
+        "thinnest_wall_m",
+        "open_casting_top",
+        "up",
+        "mold_above_open_top_m",
+        "bodies",
+        "outer",
+        "thermocouples",
+    )
+    given = SolidificationInputFile(
+        path=path,
+        end_time_s=_number(root, "end_time_s"),
+        stop_when_solid=root.boolean("stop_when_solid") if root.has("stop_when_solid") else True,
+        output_times_s=root.numbers("output_times_s") if root.has("output_times_s") else (),
+        safety_factor=_number(root, "safety_factor"),
+        time_step_s=_number(root, "time_step_s"),
+        alloy_id=_text(root, "alloy_id"),
+        sand_material=_text(root, "sand_material"),
+        mold_type=_text(root, "mold_type"),
+        pour_temperature_k=_sourced(root, "pour_temperature_k"),
+        mold_temperature_k=_sourced(root, "mold_temperature_k"),
+        sand_thickness_m=_sand_thickness(root) if root.has("sand_thickness_m") else None,
+        spacing_m=_number(root, "spacing_m"),
+        thinnest_wall_m=_number(root, "thinnest_wall_m"),
+        open_casting_top=(
+            root.boolean("open_casting_top") if root.has("open_casting_top") else False
+        ),
+        up=root.three_numbers("up") if root.has("up") else None,
+        mold_above_open_top_m=_number(root, "mold_above_open_top_m"),
+        bodies=_bodies(root, path.parent) if root.has("bodies") else (),
+        outer=_outer(root.table("outer")) if root.has("outer") else None,
+        thermocouples=_thermocouples(root) if root.has("thermocouples") else (),
+    )
+    if given.end_time_s is not None:
+        try:
+            given._settings(given.end_time_s)
+        except ValueError as error:  # its text names the key
+            raise SolidificationInputFileError(path, str(error)) from error
+    return given
+
+
+# --- parts of the file ----------------------------------------------------------------------
+
+
+def _number(table: TomlTable, key: str) -> float | None:
+    return table.number(key) if table.has(key) else None
+
+
+def _text(table: TomlTable, key: str) -> str | None:
+    return table.text(key) if table.has(key) else None
+
+
+def _sourced(table: TomlTable, key: str) -> SourcedValue | None:
+    return table.sourced_value(key) if table.has(key) else None
+
+
+def _sand_thickness(root: TomlTable) -> SandThickness:
+    key = "sand_thickness_m"
+    if not root.is_array(key):
+        return root.number(key)
+    pairs = root.number_pairs(key)
+    if len(pairs) != 3:
+        raise root.error(
+            key,
+            "must be one number, or three pairs: [[x_min, x_max], [y_min, y_max], [z_min, z_max]]",
+        )
+    return pairs
+
+
+def _bodies(root: TomlTable, folder: Path) -> tuple[BodyFile, ...]:
+    bodies = []
+    for table in root.tables("bodies"):
+        table.only_keys("name", "role", "file", "unit", "material", "open_top")
+        bodies.append(
+            BodyFile(
+                name=table.text("name"),
+                role=BodyRole(table.choice("role", _BODY_ROLES)),
+                path=folder / table.text("file"),
+                unit=table.choice("unit", LENGTH_UNITS) if table.has("unit") else None,
+                material=_text(table, "material"),
+                open_top=table.boolean("open_top") if table.has("open_top") else False,
+            )
+        )
+    return tuple(bodies)
+
+
+def _outer(table: TomlTable) -> OuterConditions:
+    table.only_keys("sides", "open_metal")
+    sides: dict[Side, FileCondition] = {}
+    if table.has("sides"):
+        given = table.table("sides")
+        given.only_keys(*Side)
+        for side in Side:
+            if given.has(side):
+                # The wall beside an open top is inside the box: it cannot cut the casting.
+                sides[side] = _condition(given.table(side), may_cut=side is not Side.OUTSIDE)
+    open_metal = None
+    if table.has("open_metal"):
+        open_metal = _condition(table.table("open_metal"), may_cut=False)
+    return OuterConditions(sides, open_metal)
+
+
+def _condition(table: TomlTable, *, may_cut: bool) -> FileCondition:
+    kinds = ("convection", "adiabatic", *(("symmetry_plane",) if may_cut else ()))
+    kind = table.choice("kind", kinds)
+    if kind != "convection":
+        table.only_keys("kind")
+        return Adiabatic() if kind == "adiabatic" else SymmetryPlane()
+    coefficient, environment = "heat_transfer_coefficient_w_per_m2_k", "environment_temperature_k"
+    table.only_keys("kind", coefficient, environment, "source")
+    values = []
+    for key in (coefficient, environment):
+        value = table.number(key)
+        if value <= 0.0:
+            raise table.error(key, f"must be above 0, not {value}")
+        values.append(value)
+    source = table.source_key("source") if table.has("source") else TODO_SOURCE
+    return Convection(values[0], values[1], source)
+
+
+def _thermocouples(root: TomlTable) -> tuple[Thermocouple, ...]:
+    points = []
+    for table in root.tables("thermocouples"):
+        table.only_keys("name", "position_m")
+        points.append(Thermocouple(table.text("name"), table.three_numbers("position_m")))
+    return tuple(points)
