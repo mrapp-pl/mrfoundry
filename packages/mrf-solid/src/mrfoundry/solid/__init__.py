@@ -71,7 +71,11 @@ from mrfoundry.solid.solid_fraction import (
     mass_from_volume_solid_fraction,
     volume_from_mass_solid_fraction,
 )
-from mrfoundry.solid.solver import BOX_HEATING_TOLERANCE, simulate_solidification
+from mrfoundry.solid.solver import (
+    BOX_HEATING_TOLERANCE,
+    SIDE_HEAT_TOLERANCE,
+    simulate_solidification,
+)
 from mrfoundry.solid.update_step import (
     NumpyUpdateStep,
     ThermalState,
@@ -86,6 +90,7 @@ __all__ = [
     "MAX_JSON_BYTES",
     "MIN_HEATED_LAYER_VOXELS",
     "RESULTS_FORMAT_VERSION",
+    "SIDE_HEAT_TOLERANCE",
     "Adiabatic",
     "ConductionProblem",
     "Convection",

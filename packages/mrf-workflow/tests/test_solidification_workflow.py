@@ -1165,6 +1165,20 @@ def test_a_small_mold_box_reaches_the_result() -> None:
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
 
 
+def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
+    held = dict.fromkeys(
+        (Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX),
+        PrescribedTemperature(300.0),
+    )
+    found = _warned(
+        settings=RunSettings(end_time_s=3000.0, stop_when_solid=True),
+        sand_thickness_m=0.05,
+        outer=OuterConditions(held),
+    )
+    assert "outer_mold_heat_share" in found
+    assert "outer_mold_temperature_rise_k" not in found
+
+
 def test_the_staircase_area_reaches_the_result() -> None:
     found = _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
     assert "voxel_interface_area_ratio" in found

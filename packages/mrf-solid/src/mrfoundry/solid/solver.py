@@ -47,8 +47,8 @@ pouring and mold temperature before all metal is solid:
 
 Where a side is held at a temperature or cooled by convection, the cell next to it hardly changes,
 however near the metal is. There the heat through the side counts instead
-(:data:`SIDE_HEAT_TOLERANCE`): the side is too near when it takes up that much heat although it is
-at the temperature of the mold. With another temperature, that temperature can cause it as well.
+(:data:`SIDE_HEAT_TOLERANCE`): the side is too near when it takes up that much heat although all
+sides are at the temperature of the mold. A side at another temperature can cause it as well.
 
 The mold beside the empty shaft above an open metal surface does not count: it is warm because the
 metal is near. A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the
@@ -100,6 +100,8 @@ __all__ = [
     "BOX_HEATING_QUANTITY",
     "BOX_HEATING_TOLERANCE",
     "DOMAIN_CHECKS_QUANTITY",
+    "SIDE_HEAT_QUANTITY",
+    "SIDE_HEAT_TOLERANCE",
     "SOLVER_VERSION",
     "UNFINISHED_QUANTITY",
     "simulate_solidification",
@@ -145,7 +147,17 @@ share of the heat that the metal gives off until it is solid, per area of its fa
 mold. A numerical parameter; the largest share of any face counts.
 
 An endless mold would keep this heat. A side at the temperature of the mold draws it off, which
-makes the solidification times too short."""
+makes the solidification times too short. Measured with fictitious materials against the largest
+box, sides held or cooled by convection: 728 runs with 5 sets of sand-like properties on 6 blocks,
+walls and bars, to choose the limit, then 1216 runs with 4 other sets on 8 shapes, to check it.
+Up to a share of 3 % the last solidification time was off by at most 0.02 %, up to 20 % by up to
+0.9 %. A separate search for exceptions found two:
+
+- a mold that takes up very little heat. With a heat capacity of 2e4 J/(m3*K) the time was 1.4 %
+  too short at 2.7 %, and with 4e3 J/(m3*K) at least 4.5 % at 2.8 %;
+- a thin wall in the same mold as a far heavier body that is cooled strongly from outside. That body
+  raises the average that the heat is compared with. The time of the wall was up to 1.7 % too
+  short."""
 
 BOX_HEATING_QUANTITY: Final = "outer_mold_temperature_rise_k"
 """Quantity of the warnings about the sides of the mold box: the largest change of the temperature
@@ -391,32 +403,29 @@ class _Span:
 class _SideHeat:
     """The heat that left through each of some outer mold faces."""
 
-    def __init__(
-        self, problem: ConductionProblem, faces: OuterFaces, outer_mold_cells: NDArray[np.intp]
-    ) -> None:
-        self.temperature_k = faces.temperature_k
+    def __init__(self, problem: ConductionProblem, faces: OuterFaces) -> None:
+        self._outside_k = faces.temperature_k
         self._resistance = faces.resistance_m2_k_per_w
         self._half_cell_m = problem.spacing_m[faces.axis] / 2.0
-        # Not the mold beside the shaft above an open metal surface.
-        self._cells = faces.cells[np.isin(faces.cells, outer_mold_cells)]
+        self._cells = faces.cells
         numbers = problem.material_ids.reshape(-1)[self._cells]
         self._conductivities = [
             (np.flatnonzero(numbers == number), problem.conductivity_tables[number])
             for number in np.unique(numbers).tolist()
         ]
-        self._heat_j_per_m2 = np.zeros(self._cells.size, dtype=np.float64)
+        self.heat_j_per_m2 = np.zeros(self._cells.size, dtype=np.float64)
 
     def add(self, temperature_k: FloatArray, step_s: float) -> None:
         """One step from the temperatures of all cells at its start, as the update step takes it."""
         at_k = temperature_k.reshape(-1)[self._cells]
         for faces, table in self._conductivities:
             resistance = self._half_cell_m / table.at(at_k[faces]) + self._resistance
-            self._heat_j_per_m2[faces] += step_s * (at_k[faces] - self.temperature_k) / resistance
+            self.heat_j_per_m2[faces] += step_s * (at_k[faces] - self._outside_k) / resistance
 
     @property
     def largest_j_per_m2(self) -> float:
         """The largest heat per area through one face; negative where it came in."""
-        return max(self._heat_j_per_m2.tolist(), key=abs, default=0.0)
+        return max(self.heat_j_per_m2.tolist(), key=abs)
 
 
 class _Run:
@@ -477,11 +486,7 @@ class _Run:
         """Largest warming of an outer mold cell while some metal was not solid."""
         self.outer_cooling_k = 0.0
         """Largest cooling of an outer mold cell in that time, as a change: not above zero."""
-        self.side_heats = [
-            _SideHeat(self._problem, faces, setup.outer_mold_cells)
-            for faces in self._problem.outer_faces
-            if not np.isin(faces.cells[0], self.metal_cells)
-        ]
+        self.side_heats = [_SideHeat(self._problem, faces) for faces in setup.outer_mold_faces]
         """The heat through the outer mold faces that are not adiabatic, while some metal was not
         solid."""
         self._outer_heat_j = 0.0
@@ -673,7 +678,7 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
 
 def _heat_per_cooling_area_j_per_m2(domain: MaterialDomain, setup: RunSetup) -> float:
     """What the metal gives off until it is solid, per area of its faces toward the mold; infinite
-    without such faces."""
+    without such faces, so that no heat through the mold counts then."""
     solid = setup.metal_table.fully_solid_enthalpy_j_per_m3
     assert solid is not None  # checked by set_up_run
     metal = [entry for entry in domain.table.entries if entry.category.is_metal]
@@ -739,30 +744,30 @@ def _box_warnings(
         if changes
         for change_k in (max(changes, key=abs),)
     ]
-    # The heat through the sides, where the temperature has not said the same already.
-    near: list[float] = []
-    other: list[float] = []
-    for side in run.side_heats:
-        share = side.largest_j_per_m2 / heat_per_area_j_per_m2
-        if abs(share) > SIDE_HEAT_TOLERANCE:
-            (near if abs(side.temperature_k - mold_k) <= abs(limit_k) else other).append(share)
-    found += [
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=SIDE_HEAT_QUANTITY,
-            value=share,
-            valid_range=ValidityRange(min=-SIDE_HEAT_TOLERANCE, max=SIDE_HEAT_TOLERANCE, unit="1"),
-            message=(
-                f"before all metal was solid, {100.0 * abs(share):.3g} % of the heat that the "
-                f"metal gives off per area {'left' if share > 0.0 else 'came in'} through an "
-                f"outer side of the mold, more than the accepted {100.0 * SIDE_HEAT_TOLERANCE:g} "
-                f"%; {text}"
-            ),
+    # The heat through the sides. A side at another temperature than the mold, however little,
+    # passes heat in a box of any size, also to the sides beside it.
+    heat_j_per_m2 = max((side.largest_j_per_m2 for side in run.side_heats), key=abs, default=0.0)
+    share = heat_j_per_m2 / heat_per_area_j_per_m2
+    is_said = by_metal or by_given
+    if abs(share) > SIDE_HEAT_TOLERANCE and not is_said:
+        found.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SIDE_HEAT_QUANTITY,
+                value=share,
+                valid_range=ValidityRange(
+                    min=-SIDE_HEAT_TOLERANCE, max=SIDE_HEAT_TOLERANCE, unit="1"
+                ),
+                message=(
+                    f"up to {abs(heat_j_per_m2):.3g} J/m2 {'left' if share > 0.0 else 'came in'} "
+                    "through an outer side of the mold before all metal was solid. That is "
+                    f"{100.0 * abs(share):.3g} % of what the metal gives off per area of its "
+                    f"surface toward the mold, more than the accepted "
+                    f"{100.0 * SIDE_HEAT_TOLERANCE:g} %; "
+                    f"{part_of_input if given_k else too_small}"
+                ),
+            )
         )
-        for shares, said, text in ((near, by_metal, too_small), (other, by_given, part_of_input))
-        if shares and not said
-        for share in (max(shares, key=abs),)
-    ]
     return found
 
 
