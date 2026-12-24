@@ -108,7 +108,7 @@ named and marked as such.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -134,6 +134,7 @@ __all__ = [
     "SURFACE_BORDER_WIDTH_QUANTITY",
     "SURFACE_SAMPLES_PER_VOXEL_EDGE",
     "SurfaceAttribution",
+    "attribute_label_arrays",
     "attribute_labels",
     "attribute_surface",
     "checked_labels",
@@ -1051,6 +1052,19 @@ def attribute_labels(
     surface: SurfaceMesh | ArrayLike,
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels already validated."""
+    return attribute_label_arrays(grid, (label_array,), surface)[0]
+
+
+def attribute_label_arrays(
+    grid: VoxelGrid,
+    label_arrays: Sequence[NDArray[np.integer[Any]]],
+    surface: SurfaceMesh | ArrayLike,
+) -> tuple[SurfaceAttribution, ...]:
+    """:func:`attribute_labels` of each of ``label_arrays``, in their order.
+
+    The results equal those of separate calls. The samples of the surface, the test for inner
+    faces and the voxels around the samples do not depend on the labels and are found once.
+    """
     if isinstance(surface, SurfaceMesh):
         triangles = checked_triangles(surface.triangles_m)
         boundary, bodies_known = _MaterialBoundary.of(surface)
@@ -1064,7 +1078,7 @@ def attribute_labels(
     samples = _SurfaceSamples.of(triangles, edge)
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
-    sums: dict[int, float] = {}
+    sums: list[dict[int, float]] = [{} for _ in label_arrays]
     # A group of points shares one boundary test: the points of one triangle in one voxel,
     # cells beyond the grid clipped to one layer around it.
     padded = shape + 2
@@ -1073,7 +1087,7 @@ def attribute_labels(
     for block in samples.blocks(_CHUNK):
         points = block.points
         if boundary is None:
-            owner = _owners(label_array, points, origin, spacing, shape)
+            on_boundary = None
         else:
             cell = np.floor((points - origin) / spacing)
             clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
@@ -1082,12 +1096,36 @@ def attribute_labels(
             del clipped
             group = block.face * cells_padded + key
             on_boundary, tested = boundary.test(points, block.face, block.batch, group, tested)
-            owner = np.full(len(points), _INTERNAL, dtype=np.int64)
-            owner[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
-        owners, position = np.unique(owner, return_inverse=True)
-        partial = np.array([sums.get(k, 0.0) for k in owners.tolist()])
-        np.add.at(partial, position.ravel(), block.weights)
-        sums.update(zip(owners.tolist(), partial.tolist(), strict=True))
+            points = points[on_boundary]
+        cells = _SampleCells.of(points, origin, spacing, shape)
+        for labels, area in zip(label_arrays, sums, strict=True):
+            owner = _owners(labels, points, cells, origin, spacing, shape)
+            if on_boundary is not None:
+                own = owner
+                owner = np.full(len(on_boundary), _INTERNAL, dtype=np.int64)
+                owner[on_boundary] = own
+            owners, position = np.unique(owner, return_inverse=True)
+            partial = np.array([area.get(k, 0.0) for k in owners.tolist()])
+            np.add.at(partial, position.ravel(), block.weights)
+            area.update(zip(owners.tolist(), partial.tolist(), strict=True))
+    total_area = float(math.fsum(samples.areas))
+    return tuple(
+        _attribution(grid, labels, area, samples, edge, total_area, boundary, bodies_known)
+        for labels, area in zip(label_arrays, sums, strict=True)
+    )
+
+
+def _attribution(
+    grid: VoxelGrid,
+    label_array: NDArray[np.integer[Any]],
+    sums: dict[int, float],
+    samples: _SurfaceSamples,
+    edge: float,
+    total_area: float,
+    boundary: _MaterialBoundary | None,
+    bodies_known: bool,
+) -> SurfaceAttribution:
+    """The result for one label array from the area ``sums`` per owner."""
     internal_area = sums.pop(_INTERNAL, 0.0)
     unattributed = sums.pop(0, 0.0)
     border_width = 1.0
@@ -1098,7 +1136,7 @@ def attribute_labels(
     return SurfaceAttribution(
         area_by_label_m2=dict(sorted(sums.items())),
         unattributed_area_m2=unattributed,
-        total_area_m2=float(math.fsum(samples.areas)),
+        total_area_m2=total_area,
         internal_area_m2=internal_area,
         border_width_voxels=border_width,
         bodies_known=bodies_known,
@@ -1134,31 +1172,57 @@ def _has_shared_edge(faces: NDArray[np.int64]) -> bool:
     return bool((uses > 2).any())
 
 
+@dataclass(frozen=True)
+class _SampleCells:
+    """The voxels that hold the sample points; they do not depend on the labels."""
+
+    near: NDArray[np.int64]
+    """The points at most one cell beyond the grid."""
+    voxel: NDArray[np.int64]
+    """Voxel of each of these points, clipped to the grid."""
+    cells: NDArray[np.int64]
+    """Each of these voxels once."""
+    cell_of_point: NDArray[np.int64]
+    """Position in :attr:`cells` of the voxel of each near point."""
+
+    @classmethod
+    def of(
+        cls,
+        points: NDArray[np.float64],
+        origin: NDArray[np.float64],
+        spacing: NDArray[np.float64],
+        shape: NDArray[np.int64],
+    ) -> _SampleCells:
+        cell = np.floor((points - origin) / spacing)
+        # A point at most one cell beyond the grid counts as in the border voxel; a point
+        # farther outside has no voxel of the grid around it and stays unattributed (module
+        # docstring). The test runs on the floats, before a far point could overflow int64.
+        near = np.flatnonzero(np.all((cell >= -1.0) & (cell <= shape), axis=1))
+        voxel = np.clip(cell[near].astype(np.int64), 0, shape - 1)
+        del cell
+        grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+        linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid_shape)
+        cells_linear, cell_of_point = np.unique(linear, return_inverse=True)
+        cells = np.stack(np.unravel_index(cells_linear, grid_shape), axis=1)
+        return cls(near, voxel, cells, cell_of_point)
+
+
 def _owners(
     labels: NDArray[np.integer[Any]],
     points: NDArray[np.float64],
+    found: _SampleCells,
     origin: NDArray[np.float64],
     spacing: NDArray[np.float64],
     shape: NDArray[np.int64],
 ) -> NDArray[np.int64]:
     """Region of each sample point, 0 for none (module docstring)."""
     owner = np.zeros(len(points), dtype=np.int64)
-    cell = np.floor((points - origin) / spacing)
-    # A point at most one cell beyond the grid counts as in the border voxel; a point
-    # farther outside has no voxel of the grid around it and stays unattributed (module
-    # docstring). The test runs on the floats, before a far point could overflow int64.
-    near = np.flatnonzero(np.all((cell >= -1.0) & (cell <= shape), axis=1))
+    near, voxel, cell_of_point = found.near, found.voxel, found.cell_of_point
     if not len(near):
         return owner
-    voxel = np.clip(cell[near].astype(np.int64), 0, shape - 1)
-    del cell
-    grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
-    linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid_shape)
-    cells_linear, cell_of_point = np.unique(linear, return_inverse=True)
-    cells = np.stack(np.unravel_index(cells_linear, grid_shape), axis=1)
     # The labels around each voxel that holds a sample point: one label decides all its
     # points at once; only voxels next to a region border need the distances.
-    highest, lowest = _label_range_around(labels, cells, shape)
+    highest, lowest = _label_range_around(labels, found.cells, shape)
     near_owner = np.where(highest == 0, 0, lowest)[cell_of_point]
     border = np.flatnonzero(((highest != lowest) & (highest != 0))[cell_of_point])
     if len(border):

@@ -129,14 +129,13 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     ZoneConnection,
     find_hot_spots,
-    zone_moduli,
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     RegionModulus,
 )
-from mrfoundry.analysis.zone_block import block_moduli, block_modulus_warning
+from mrfoundry.analysis.zone_block import block_modulus_warning, zone_and_block_moduli
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import count_shells, find_shells
@@ -364,10 +363,12 @@ def analyze_hot_spots(
         report_stage(STAGE_ZONE_MODULI)
     start = time.perf_counter()
     reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid)
-    moduli = zone_moduli(hot_spots, mesh, reference_volume_m3=reference_volume_m3)
+    moduli, block_moduli = zone_and_block_moduli(
+        hot_spots, mesh, reference_volume_m3=reference_volume_m3
+    )
     thick_parts = {
         modulus.region: warning
-        for modulus, block in zip(moduli, block_moduli(hot_spots, mesh), strict=True)
+        for modulus, block in zip(moduli, block_moduli, strict=True)
         if (warning := block_modulus_warning(modulus.region, modulus.modulus_m, block.modulus_m))
     }
     moduli_s = time.perf_counter() - start
