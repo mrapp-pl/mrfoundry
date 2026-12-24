@@ -1,15 +1,17 @@
-"""``mrf`` when the reader of its stdout has gone (``mrf info x.mrcast | head -0``).
+"""``mrf`` when its stdout cannot be written (``mrf info x.mrcast | head -0``).
 
-Only its output has no reader. ``mrf`` then exits quietly with code 0: no ``error:`` line, and
+When only its output has no reader, ``mrf`` exits quietly with code 0: no ``error:`` line, and
 no "Exception ignored" message from the interpreter's last flush. A broken pipe on stderr is
-still an error.
+still an error, and so is a stdout that fails for another reason, such as a full disk.
 """
 
 import errno
+import hashlib
 import io
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +19,7 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli, cli_entry
+from mrfoundry.cad import make_box_with_cylinder, write_step
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 CLI_TIMEOUT_S = 120
@@ -162,6 +165,143 @@ def test_a_closed_pipe_prints_nothing_at_interpreter_shutdown(
     assert "error:" not in result.stderr
     assert "Exception ignored" not in result.stderr
     assert "BrokenPipeError" not in result.stderr
+
+
+@pytest.fixture(scope="module")
+def step_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project of a STEP model: ``mrf info`` starts a process to read it."""
+    folder = tmp_path_factory.mktemp("broken_pipe_step")
+    step = folder / "casting.step"
+    write_step(make_box_with_cylinder(), step)
+    path = folder / "casting.mrcast"
+    assert cli.main(["import", str(step), "-o", str(path)]) == cli.EXIT_OK
+    return path
+
+
+@pytest.fixture(scope="module")
+def unreadable_step_project(step_project: Path) -> Path:
+    """``step_project`` with a model file that is not STEP, and a checksum that fits it."""
+    damaged = b"not a STEP file\n"
+    path = step_project.with_name("damaged.mrcast")
+    with zipfile.ZipFile(step_project) as source:
+        files = {name: source.read(name) for name in source.namelist()}
+    (model,) = (name for name in files if name.startswith("input/"))
+    checksum = hashlib.sha256(files[model]).hexdigest().encode()
+    files = {
+        name: content.replace(checksum, hashlib.sha256(damaged).hexdigest().encode())
+        for name, content in files.items()
+    }
+    files[model] = damaged
+    with zipfile.ZipFile(path, "w") as target:
+        for name, content in files.items():
+            target.writestr(name, content)
+    return path
+
+
+def _run_mrf(argv: list[str], stdout: int, unbuffered: str) -> subprocess.CompletedProcess[str]:
+    """Run ``mrf`` as a program with the file descriptor ``stdout``; stderr is captured."""
+    return subprocess.run(
+        [sys.executable, "-m", "mrfoundry.app.cli", *argv],
+        stdout=stdout,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": unbuffered},
+        timeout=CLI_TIMEOUT_S,
+        check=False,
+    )
+
+
+def _run_without_reader(argv: list[str], unbuffered: str) -> subprocess.CompletedProcess[str]:
+    """Run ``mrf`` with a pipe as stdout whose reading end is closed before it starts."""
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        return _run_mrf(argv, write_end, unbuffered)
+    finally:
+        os.close(write_end)
+
+
+_BUFFERING = pytest.mark.parametrize("unbuffered", ["1", ""], ids=["unbuffered", "buffered"])
+_NEEDS_DEV_FULL = pytest.mark.skipif(
+    not Path("/dev/full").exists(), reason="needs /dev/full, a device that is always full"
+)
+_HELP_AND_VERSION = [
+    pytest.param(["--help"], id="help"),
+    pytest.param(["--version"], id="version"),
+    pytest.param(["profile", "check", "--help"], id="profile-check-help"),
+]
+
+
+@_BUFFERING
+def test_info_of_a_step_project_without_a_reader_exits_quietly(
+    step_project: Path, unbuffered: str
+) -> None:
+    """``multiprocessing`` flushes stdout before it starts the process that reads the model."""
+    result = _run_without_reader(["info", str(step_project)], unbuffered)
+    assert (result.returncode, result.stderr) == (cli.EXIT_OK, "")
+
+
+def test_an_unreadable_model_without_a_reader_of_stdout_is_still_an_error(
+    unreadable_step_project: Path,
+) -> None:
+    """Buffered: the command reaches the model, whose error is not that of stdout."""
+    result = _run_without_reader(["info", str(unreadable_step_project)], "")
+    assert result.returncode == cli.EXIT_ERROR
+    (line,) = result.stderr.splitlines()
+    assert line.startswith("error: ")
+    assert "Broken pipe" not in line
+
+
+@_BUFFERING
+@pytest.mark.parametrize("argv", _HELP_AND_VERSION)
+def test_help_and_version_without_a_reader_exit_quietly(argv: list[str], unbuffered: str) -> None:
+    result = _run_without_reader(argv, unbuffered)
+    assert (result.returncode, result.stderr) == (cli.EXIT_OK, "")
+
+
+@_NEEDS_DEV_FULL
+@_BUFFERING
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["info", "{project}"], id="info"),
+        pytest.param(["info", "{step_project}"], id="info-step"),
+        *_HELP_AND_VERSION,
+    ],
+)
+def test_a_full_stdout_is_one_error_line_with_code_1(
+    argv: list[str], project: Path, step_project: Path, unbuffered: str
+) -> None:
+    argv = [arg.format(project=project, step_project=step_project) for arg in argv]
+    with open("/dev/full", "wb") as full:
+        result = _run_mrf(argv, full.fileno(), unbuffered)
+    assert result.returncode == cli.EXIT_ERROR
+    assert result.stderr == f"error: [Errno {errno.ENOSPC}] {os.strerror(errno.ENOSPC)}\n"
+
+
+def test_a_broken_stderr_is_an_error_after_a_library_met_a_closed_stdout(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error that ends the command counts, not that stdout has failed before."""
+
+    def flush_then_write_to_closed_stderr(args: object, out: object) -> int:
+        sys.stdout.flush()  # as ``multiprocessing`` does: not raised here
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    monkeypatch.setattr(cli, "_dispatch", flush_then_write_to_closed_stderr)
+    monkeypatch.setattr(sys, "stdout", _ClosedStdout())
+    assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_ERROR
+
+
+def test_main_leaves_sys_stdout_as_it_found_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = sys.stdout
+    cli.main(["info", str(tmp_path / "nope.mrcast")])
+    with pytest.raises(SystemExit):
+        cli.main(["--version"])
+    assert sys.stdout is before
 
 
 _CLOSE_STDERR_AND_RUN_MRF = (
