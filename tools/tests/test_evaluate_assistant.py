@@ -40,11 +40,11 @@ def sphere(tmp_path: Path) -> Path:
 
 def recorded(sphere: Path, runs: object) -> dict[str, Any]:
     """The data of a recording with the same runs for every scenario."""
-    scenarios = tool.load_scenarios(sphere).scenarios
+    scenarios = tool.load_scenarios(sphere)
     return {
         "scenarios": {
-            name: {"question": scenario.question, "runs": runs}
-            for name, scenario in scenarios.items()
+            name: {"fingerprint": scenarios.fingerprint(name), "runs": runs}
+            for name in scenarios.scenarios
         }
     }
 
@@ -61,10 +61,11 @@ def turn(text: str, end: str = "complete") -> dict[str, Any]:
 
 
 def test_the_reference_answers_are_right(sphere: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert tool.main(["--scenarios", str(sphere), "--runs", "2"]) == 0
+    assert tool.main(["--scenarios", str(sphere)]) == 0
     out = capsys.readouterr().out
-    assert "Runs of each scenario: 2." in out
-    assert "| **all** | 3 | 100.0% | 100.0% |" in out
+    assert "Runs of each scenario: 1." in out
+    assert "| **all** | 3 | 100.0% | 0.0% | 0.0% | - |" in out
+    assert "Accepted at the first try: 100.0%." in out
     assert "| numbers | 100.0% | 0 |" in out
 
 
@@ -75,7 +76,7 @@ def test_all_runs_of_a_recording_are_scored(
     assert replay(sphere, recorded(sphere, runs)) == 1
     out = capsys.readouterr().out
     assert "Runs of each scenario: 2." in out
-    assert "| **all** | 3 | 0.0% | 0.0% |" in out
+    assert "| **all** | 3 | 0.0% | 0.0% | 100.0% | 0.0% |" in out
     assert "| arguments | - | 6 |" in out
     assert "| numbers | 0.0% | 3 |" in out
     assert "Rejected answers: 6." in out
@@ -88,17 +89,35 @@ def test_a_recording_that_does_not_fit_is_an_error(
     sphere: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data = recorded(sphere, [[turn("Yes.")]])
-    data["scenarios"]["sphere-surface-en"]["question"] = "What is the mass?"
+    data["scenarios"]["sphere-surface-en"]["fingerprint"] = "0"
     assert replay(sphere, data) == 2
     assert "changed since the recording: sphere-surface-en" in capsys.readouterr().err
 
     request = {"request_id": "a", "name": "model_summary", "arguments": {}}
-    no_answer = {"text": "", "tool_requests": [request], "end": "complete"}
-    twice = {**no_answer, "tool_requests": [request, request]}
-    cases: list[object] = [[[no_answer]], [[twice]], [[]]]
-    for runs in cases:
-        assert replay(sphere, recorded(sphere, runs)) == 2
-        assert "cannot be replayed" in capsys.readouterr().err
+    twice = {"text": "", "tool_requests": [request, request], "end": "complete"}
+    assert replay(sphere, recorded(sphere, [[twice]])) == 2
+    assert "cannot be replayed" in capsys.readouterr().err
+
+
+def test_a_run_that_ends_too_early_does_not_stop_the_others(
+    sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert replay(sphere, recorded(sphere, [[]])) == 1
+    out = capsys.readouterr().out
+    assert out.count("- content: no answer: the recording ends here, record it again") == 3
+
+
+def test_what_no_person_has_judged_is_listed(
+    sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = {"request_id": "a", "name": "model_summary", "arguments": {}}
+    call = {"text": "", "tool_requests": [request], "end": "complete"}
+    answer = turn("The ball is round. [[call-1:/volume_m3]], [[call-1:/surface_area_m2]].")
+    data = recorded(sphere, [[call, answer]])
+    assert replay(sphere, data) == 1
+    out = capsys.readouterr().out
+    assert "| **all** | 3 | 0.0% | 66.7% | 33.3% | - |" in out
+    assert "- to review: The ball is round." in out
 
 
 @pytest.mark.parametrize("data", [[1], "x", {}, {"a": [[turn("x")]]}])
@@ -113,7 +132,6 @@ def test_a_wrong_command_line_is_an_error(sphere: Path, tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     assert tool.main(["--scenarios", str(empty)]) == 2
-    assert tool.main(["--scenarios", str(sphere), "--runs", "0"]) == 2
     assert tool.main(["--scenarios", str(sphere), "--recording", str(empty / "none.json")]) == 2
     with pytest.raises(SystemExit, match="2"):
-        tool.main(["--runs", "2", "--recording", "x.json"])
+        tool.main(["--unknown"])

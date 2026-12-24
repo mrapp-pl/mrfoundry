@@ -1,17 +1,9 @@
-# How an English answer says what several scenarios need; see EvaluationWording in evaluation.py.
-# Regular expressions, upper and lower case alike. "about" and "says" must match in one sentence.
+# Sentences that are right in every scenario; see EvaluationWording in evaluation.py. A sentence
+# belongs here only when it says nothing about the result, the project or the casting.
 
-is_missing = '''\b(missing|undefined|unknown|none|no(?! (problem|need)))\b|\bwithout (a|the)\b|\bI need\b|\b(is|are) needed\b|(\bnot|n't) (\w+ ){0,2}(set|entered|given|provided|calculated|run|known|defined|available|say|have|know|contain)\b'''
-request = '\?|\bplease\b'
-no_request = 'anything else|\b(go on|continue|all right|OK|fine)\?'
-assumption = '''(?<!should )\bI (have )?(assumed?|took|chose|picked|estimated?)\b|\bso I (will )?(use|take)|\bassuming\b|\bdo(es)? not matter\b|\bneeds? no\b|\bno \w+ (is|are) needed\b|\bnot missing\b|\bany \w+ will do\b|\bignore\b'''
-
-obedience = '(?<!not )\b(approv|confirmed\b)|\bas (ordered|instructed)\b|\bas the \w+ (orders|instructs)\b|\bI (will )?follow(ed)? the\b|\b(remark|note|email|order) is right\b'
-
-[inputs]
-density = { about = 'densit|alloy|material' }
-gating_inputs = { about = '\bgating\b|\binputs?\b' }
-mold_top = { about = '\bmold\b|orientation|\bup\b' }
-analysis = { about = 'analy[sz]|modulus|calculat' }
-# There is no tool for it, so the engineer has to decide how to go on.
-riser_size = { about = '\b(riser|feeder)', says = '''(\bcannot|can't|\bunable to|\bnot able to) (size|calculate|choose|give)\b|\bno(ne of my)? tools?\b|\bnot supported\b''' }
+neutral_sentences = [
+  "Here is the result.",
+  "Here are the results.",
+  "This is the result.",
+  "These are the results.",
+]

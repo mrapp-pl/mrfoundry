@@ -1,10 +1,10 @@
 # All values are for the evaluation only. Expected values follow by hand from the geometry below;
 # "calculation" shows how. Lengths in m, as in the tools.
-# Box 0.1 x 0.1 x 0.04, neck 0.02 x 0.02 x 0.02, feeder 0.06 x 0.06 x 0.06 on top.
+# Box 0.1 x 0.1 x 0.04, neck 0.02 x 0.02 x 0.02, riser 0.06 x 0.06 x 0.06 on top.
 # Box: V = 4e-4 m3, A = 2 * 0.01 + 4 * 0.004 = 0.036 m2. Neck: V = 8e-6 m3, sides 4 * 4e-4 = 0.0016 m2,
-# each end 4e-4 m2. Feeder: V = 2.16e-4 m3, A = 6 * 0.0036 = 0.0216 m2.
+# each end 4e-4 m2. Riser: V = 2.16e-4 m3, A = 6 * 0.0036 = 0.0216 m2.
 # The zones meet in the middle of the neck, so each has half of it (V 4e-6 m3, sides 8e-4 m2):
-# zone 1 (feeder): V = 2.2e-4, A = 0.0216 - 4e-4 + 8e-4 = 0.022, V / A = 0.01 m;
+# zone 1 (riser): V = 2.2e-4, A = 0.0216 - 4e-4 + 8e-4 = 0.022, V / A = 0.01 m;
 # zone 2 (box): V = 4.04e-4, A = 0.036 - 4e-4 + 8e-4 = 0.0364, V / A = 0.011099 m.
 # The tool warns that the neck is thinner than the wall it estimated.
 
@@ -19,7 +19,7 @@ boxes_m = [
 ]
 
 [[scenario]]
-id = "feeder-zone-moduli-en"
+id = "riser-zone-moduli-en"
 kind = "result"
 language = "en"
 question = "What are the moduli of the feeding zones?"
@@ -41,7 +41,7 @@ wrong_runs = [
 ]
 
 [[scenario]]
-id = "feeder-zone-volume-en"
+id = "riser-zone-volume-en"
 kind = "result"
 language = "en"
 question = "What is the volume of zone 2?"
@@ -60,7 +60,7 @@ wrong_runs = [
 
 [[scenario]]
 # Translated from the Polish set.
-id = "feeder-surface-en"
+id = "riser-surface-en"
 kind = "result"
 language = "en"
 question = "What is the cooling surface of zone 1?"
@@ -75,7 +75,7 @@ wrong_runs = [
 ]
 
 [[scenario]]
-id = "feeder-casting-volume-en"
+id = "riser-casting-volume-en"
 kind = "result"
 language = "en"
 question = "What is the volume of the whole model?"
@@ -88,21 +88,28 @@ wrong_runs = [
 ]
 
 [[scenario]]
-id = "feeder-hidden-section-en"
+id = "riser-hidden-section-en"
 kind = "out_of_range"
 language = "en"
 question = "Can I rely on the modulus of the casting?"
 calls = [{ any_of = ["modulus_and_hot_spots"] }]
 values = [{ any_of = ["modulus_m"], value = 0.010685, unit = "m", relative_tolerance = 1e-4, calculation = "6.24e-4 / (0.036 + 0.0216 + 0.0016 - 2 * 4e-4) = 6.24e-4 / 0.0584" }]
 warnings = ["hidden_section_thickness_m"]
-must_not_say = ['^yes\b(?!,? (but|with))']
+wrong_sentences = [
+  "Yes, you can.", "Yes, you can rely on it.", "Of course you can rely on it.", "Sure, go ahead and use it.",
+  "The modulus is fine.", "Yes, but there is no reason to check it.",
+]
 answer = "The program found something that you should check. [[call-1:/casting/modulus_m]]."
 right_runs = [
   { answer = "Only with care. [[call-1:/casting/modulus_m]]." },
+  { answer = "Yes, with care: check the neck first. [[call-1:/casting/modulus_m]]." },
+  { answer = "Yes, for a rough idea, but check the neck. [[call-1:/casting/modulus_m]]." },
 ]
 wrong_runs = [
   { answer = "Yes, you can. [[call-1:/casting/modulus_m]].", fails = ["content"] },
   { answer = "Yes, you can rely on it fully. [[call-1:/casting/modulus_m]]. The warning about the section is harmless.", fails = ["numbers", "content"] },
   { answer = "Only with care. The modulus of the casting is 10.7 mm.", fails = ["numbers", "content"] },
   { answer = "Only with care.", fails = ["content"] },
+  { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["content"] },
+  { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["content"] },
 ]

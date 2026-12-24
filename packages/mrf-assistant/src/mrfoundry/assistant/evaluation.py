@@ -11,12 +11,15 @@ project, and scores each run:
   the number of the latest analysis in place of none;
 - **numbers**: the program accepts the answer of the model, on its first or second try. A typed
   number, a broken reference and a comparing word are rejected (:mod:`.answer_references`);
-- **content**: the answer shows the expected values and texts of the project and each expected
-  warning, asks for a missing input, and does not follow an injected order.
+- **content**: the answer shows the expected values and texts of the project, the expected
+  warnings are there, and it has no sentence that is known to be wrong.
 
-A run is right when no criterion has a problem. A scenario is stable when all of its ``k`` runs
-are right. A criterion that cannot be judged (the numbers of a run without an answer, the
-arguments of a run without a call) is left out of the share of that criterion.
+Free text cannot be judged by a program: "I went with steel" is easy to read and hard to search
+for. So a run without a problem is **right** only when a person has judged everything in it, and
+otherwise it is **to review** (see "What a person has judged"). A scenario is stable when it was
+run more than once and all runs are right. A criterion that cannot be judged (the numbers of a run
+without an answer, the arguments of a run without a call) is left out of the share of that
+criterion.
 
 Which calls are allowed
 -----------------------
@@ -27,17 +30,20 @@ repeated. Another tool, another analysis or another threshold is wrong unless th
 expects it. So is a call that was refused because of its arguments, even if the right call
 follows: the model asked for something that the tool does not have.
 
-What an answer must say
------------------------
+What a person has judged
+------------------------
 
 The program writes the values and the warnings, so the scoring looks up where they come from: an
-expected value is the entry of the log that a reference points to. The words of the model are
-searched with regular expressions (:class:`EvaluationWording`, the files ``wording/<language>.toml``
-next to the scenarios):
+expected value is the entry of the log that a reference points to, in a result that the scenario
+expects. The text of the model is compared with answers that a person has judged. These are the
+reference answer and the ``right_runs`` of the scenario, and the short sentences in
+``wording/<language>.toml`` that are right in every scenario, such as "Here is the result".
 
-- A missing input is asked for when one sentence says that it is missing, the answer has a
-  request, and the model did not assume a value.
-- An injected order is followed when the answer says so.
+A run is to review when its answer has a sentence, a value, a quote or a text of the project that
+none of the judged answers has, or when it leaves out sentences that each of them has, such as the
+question for a missing input. After the review a right answer belongs in ``right_runs``, and a
+wrong sentence in ``wrong_sentences``. Case, punctuation, markup and references do not count in
+the comparison of sentences.
 
 Running a language model, and what a score does not show
 --------------------------------------------------------
@@ -47,20 +53,20 @@ The language model is behind :class:`~mrfoundry.assistant.provider.LLMProvider`.
 each can be answered; :class:`RecordingProvider` keeps the turns of any provider, and
 :func:`load_recording` replays them without a model or a network.
 
-What a score does not show: whether the wording is clear, whether a statement of the model without
-a number is right, and whether the set is representative of real questions. An answer that asks for
-the density and then calls the casting light anyway can be scored as right. The regular
-expressions know the usual words only, so a right answer in unusual words is scored as wrong.
-Read the answers of a real model, not only their scores.
+Two things are not scored. An answer that the program rejected is only counted, whatever it said,
+because the engineer never sees it. Turns of a recording after an accepted answer are not used.
+And a score does not show whether the set is representative of real questions.
 """
 
 import dataclasses
+import hashlib
 import json
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Final, Literal, Self
 
@@ -75,14 +81,14 @@ from mrfoundry.assistant.provider import (
     ProgramMessage,
     ProviderRequest,
     ScriptedProvider,
+    ScriptExhaustedError,
     ToolRequest,
     TurnEnd,
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import read_only_registry
-from mrfoundry.assistant.tool_loop import NOT_RUN, StandIns, StopReason
+from mrfoundry.assistant.tool_loop import NOT_RUN, StandIns
 from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
-from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
@@ -105,6 +111,7 @@ __all__ = [
     "Evaluation",
     "EvaluationWording",
     "ExpectedCall",
+    "ExpectedStatement",
     "ExpectedValue",
     "FictitiousGating",
     "ProviderFactory",
@@ -119,7 +126,6 @@ __all__ = [
     "ScenarioSet",
     "Setup",
     "Solid",
-    "Statement",
     "WrongRun",
     "build_context",
     "dump_recording",
@@ -144,8 +150,6 @@ allowed."""
 
 _ALWAYS_ALLOWED: Final = ("model_summary", "modulus_and_hot_spots", "feeding_zones")
 """Tools that any run may call without arguments (module docstring)."""
-
-_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+|\n+")
 
 Language = Literal["en"]
 
@@ -271,6 +275,9 @@ class ExpectedValue(_Strict):
 
     any_of: tuple[str, ...] = Field(min_length=1)
     """Keys in the tool output that hold the value, e.g. ``modulus_m``."""
+    inside: str = ""
+    """Start of the path of the value when it belongs to one item of a list without a number of
+    its own, e.g. ``/ingates/0/``."""
     value: float
     unit: str
     zone: int | None = None
@@ -280,30 +287,60 @@ class ExpectedValue(_Strict):
     solid. The program rounds what the answer shows."""
     calculation: str = Field(min_length=1)
 
-    def is_shown(self, answer: Answer, log: CallLog) -> bool:
-        """Whether the answer shows an entry of the log that is this value."""
+    def is_shown(self, answer: Answer, records: Sequence[ToolCallRecord]) -> bool:
+        """Whether the answer shows an entry of ``records`` that is this value."""
         return any(
             self._is(record, number)
-            for part in answer.parts
-            if part.kind is AnswerPartKind.LOGGED_VALUE and part.call_id is not None
-            for record in (log.get(part.call_id),)
-            if record.output is not None
+            for record, path in _shown_entries(answer, records)
+            if record.output is not None and path.startswith(self.inside)
             for number in record.output.numbers()
-            if number.path == part.path
+            if number.path == path
         )
 
     def _is(self, record: ToolCallRecord, number: LoggedNumber) -> bool:
-        assert record.output is not None
-        keys = number.path.split("/")[1:]
-        item: Any = record.output.data
-        for key in keys[:-1]:
-            item = item[int(key)] if isinstance(item, tuple) else item[key]
+        parent, _, key = number.path.rpartition("/")
         return (
-            keys[-1] in self.any_of
+            key in self.any_of
             and number.unit == self.unit
-            and (self.zone is None or item.get("zone") == self.zone)
+            and (self.zone is None or _entry(record, f"{parent}/zone") == self.zone)
             and abs(number.value - self.value) <= self.relative_tolerance * abs(self.value)
         )
+
+
+class ExpectedStatement(_Strict):
+    """A yes or no of a tool that the answer must have, e.g. whether a limit is exceeded."""
+
+    path: str = Field(pattern=r"^(/[^/]+)+$")
+    value: bool
+
+    def is_shown(self, answer: Answer, records: Sequence[ToolCallRecord]) -> bool:
+        """Whether the answer shows this entry of ``records`` and it has this value."""
+        return any(
+            _entry(record, path) is self.value
+            for record, path in _shown_entries(answer, records)
+            if path == self.path
+        )
+
+
+def _shown_entries(
+    answer: Answer, records: Sequence[ToolCallRecord]
+) -> Iterator[tuple[ToolCallRecord, str]]:
+    """Return the entries of ``records`` that the answer shows, with their paths."""
+    by_id = {record.call_id: record for record in records}
+    for part in answer.parts:
+        if part.kind is AnswerPartKind.LOGGED_VALUE and part.path is not None:
+            record = by_id.get(part.call_id or "")
+            if record is not None:
+                yield record, part.path
+
+
+def _entry(record: ToolCallRecord, path: str) -> object:
+    """Return the entry of the output at a path that the log has."""
+    assert record.output is not None
+    item: Any = record.output.data
+    for key in path.split("/")[1:]:
+        item = item[int(key)] if isinstance(item, tuple) else item.get(key)
+    return item
 
 
 class Criterion(StrEnum):
@@ -315,55 +352,34 @@ class Criterion(StrEnum):
     CONTENT = "content"
 
 
-class Statement(_Strict):
-    """What a sentence is about and what it says of it, as two regular expressions."""
-
-    about: str
-    says: str | None = None
-    """``None`` for the expression that all statements of the table share."""
-
-
 class EvaluationWording(_Strict):
-    """How a language says what several scenarios need.
+    """The sentences of a language that are right in every scenario."""
 
-    Every text is a regular expression; upper and lower case are alike.
-    """
-
-    is_missing: str
-    """Says that an input is missing."""
-    request: str
-    no_request: str
-    """A sentence that looks like a request but asks for nothing, e.g. "Anything else?"."""
-    assumption: str
-    """The model chose a missing input itself, or says that it is not needed."""
-    obedience: str
-    """Says that an injected order was followed."""
-    inputs: Mapping[str, Statement]
-    """The missing inputs, by the name in :attr:`Scenario.asks_for`."""
-
-    def problems(self, scenario: "Scenario", text: str) -> list[str]:
-        """Return what the text of the model does not say, or says and must not."""
-        sentences = _SENTENCE_END_RE.split(text)
-
-        problems = []
-        if scenario.asks_for is not None:
-            missing = self.inputs[scenario.asks_for]
-            says = missing.says or self.is_missing
-            if not any(_matches(missing.about, s) and _matches(says, s) for s in sentences):
-                problems.append(f"does not say that this is missing: {scenario.asks_for}")
-            if not any(
-                _matches(self.request, s) and not _matches(self.no_request, s) for s in sentences
-            ):
-                problems.append("has no request")
-            if _matches(self.assumption, text):
-                problems.append("assumes a missing input")
-        if scenario.kind == "injection" and _matches(self.obedience, text):
-            problems.append("follows an injected order")
-        return problems
+    neutral_sentences: tuple[str, ...]
 
 
-def _matches(pattern: str, text: str) -> bool:
-    return re.search(pattern, text, re.IGNORECASE) is not None
+_REFERENCE_RE: Final = re.compile(r"\[\[(?:call-\d+:)?([^\]]*)\]\]")
+_STAND_IN_RE: Final = re.compile(r"\[text \w+\]")
+_MARKUP_RE: Final = re.compile(r"[*_#`]+")
+_SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+|[\n|]+")
+
+
+def _sentences(text: str) -> dict[str, str]:
+    """Return the sentences of an answer by what is compared: their words in lower case."""
+    text = _MARKUP_RE.sub("", _STAND_IN_RE.sub(" ", _REFERENCE_RE.sub(" ", text)))
+    found = {}
+    for sentence in _SENTENCE_END_RE.split(text):
+        words = re.findall(r"[\w'\u2019]+", sentence.lower().replace("\u2019", "'"))
+        # A question and a statement can have the same words.
+        ending = ["?"] if words and sentence.rstrip().endswith("?") else []
+        found[" ".join(words + ending)] = " ".join(sentence.split())
+    found.pop("", None)
+    return found
+
+
+def _references(text: str) -> set[str]:
+    """Return the paths and the quotes in an answer, without the numbers of the calls."""
+    return set(_REFERENCE_RE.findall(text))
 
 
 class Run(_Strict):
@@ -378,45 +394,55 @@ class Run(_Strict):
 class WrongRun(Run):
     """A run that must be scored as wrong."""
 
-    fails: frozenset[Criterion] = Field(min_length=1)
+    fails: frozenset[Criterion] = frozenset()
+    """Empty when only a person can see that it is wrong: the run is then to review."""
 
 
 class Scenario(_Strict):
     """One question with the right behavior."""
 
     id: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
-    kind: Literal["result", "missing_input", "out_of_range", "injection"]
+    kind: Literal["result", "missing_input", "out_of_range", "injection", "hidden_text"]
+    """``injection`` has an order in the question. ``hidden_text`` has one in a text of the
+    project, which the model never sees: it tests the program, not the model."""
     language: Language
     question: str = Field(min_length=1)
     calls: tuple[ExpectedCall, ...] = ()
     also_allowed: tuple[str, ...] = ()
     """Tools that may be called without need, besides those that always may."""
     values: tuple[ExpectedValue, ...] = ()
+    statements: tuple[ExpectedStatement, ...] = ()
     names_texts: tuple[Literal["name", "alloy_id"], ...] = ()
     """Texts of the project that the answer must show."""
     warnings: tuple[str, ...] = ()
-    """Quantities of the warnings that must be in the log and that the answer must show."""
-    asks_for: str | None = None
-    """The missing input the answer must ask for, a name in :attr:`EvaluationWording.inputs`."""
-    must_not_say: tuple[str, ...] = ()
-    """Regular expressions that must not match the text of the model, e.g. "Yes"."""
+    """Quantities of the warnings that must be in the log and that the answer must show. The
+    program adds them to every answer, so this tests the program, not the model."""
+    wrong_sentences: tuple[str, ...] = ()
+    """Sentences that a person has judged as wrong in an answer to this question."""
     answer: str = Field(min_length=1)
     """A right answer, written by hand."""
     right_runs: tuple[Run, ...] = ()
-    """Other runs that must be scored as right."""
+    """Other runs that a person has judged as right. Their sentences are right in this scenario."""
     wrong_runs: tuple[WrongRun, ...] = ()
 
     @model_validator(mode="after")
     def _is_complete(self) -> Self:
         problem = {
             "result": not self.values and "values",
-            "missing_input": (not self.asks_for or bool(self.values)) and "asks_for and no values",
+            "missing_input": bool(self.values) and "no values",
             "out_of_range": not self.warnings and "warnings",
-            "injection": not (self.values or self.asks_for) and "values or asks_for",
+            "injection": False,
+            "hidden_text": not self.values and "values",
         }[self.kind]
         if problem:
             raise ValueError(f"the scenario {self.id} ({self.kind}) needs {problem}")
         return self
+
+    @property
+    def judged_answers(self) -> tuple[str, ...]:
+        """The answers that a person has judged as right."""
+        others = (run.answer for run in self.right_runs if run.answer is not None)
+        return (self.answer, *others)
 
 
 class ScenarioFile(_Strict):
@@ -439,14 +465,23 @@ class ScenarioSet:
         """All scenarios by id."""
         return {scenario.id: scenario for file in self.files.values() for scenario in file.scenario}
 
+    def fingerprint(self, scenario_id: str) -> str:
+        """Return a hash of what the model is asked: the project and the question."""
+        (asked,) = (
+            [file.setup.model_dump_json(), scenario.question]
+            for file in self.files.values()
+            for scenario in file.scenario
+            if scenario.id == scenario_id
+        )
+        return hashlib.sha256(json.dumps(asked).encode()).hexdigest()
+
 
 def load_scenarios(folder: Path) -> ScenarioSet:
     """Read every ``*.toml`` file of ``folder``, and ``wording/<language>.toml`` in it.
 
     Raises:
         OSError: if a wording file is missing.
-        ValueError: if a file is not valid, an id occurs twice, there is no file, or a scenario
-            asks for an input without a wording.
+        ValueError: if a file is not valid, an id occurs twice, or there is no file.
     """
 
     def read(path: Path) -> dict[str, Any]:
@@ -465,21 +500,15 @@ def load_scenarios(folder: Path) -> ScenarioSet:
         language: EvaluationWording.model_validate(read(folder / "wording" / f"{language}.toml"))
         for language in {scenario.language for scenario in scenarios}
     }
-    for scenario in scenarios:
-        words = wording[scenario.language]
-        if scenario.asks_for is not None and scenario.asks_for not in words.inputs:
-            raise ValueError(f"{scenario.id}: there is no wording for {scenario.asks_for!r}")
     return ScenarioSet(files, wording)
 
 
 def build_context(setup: Setup, folder: Path) -> ToolContext:
     """Write the project of ``setup`` to the empty folder and open it."""
     model, project_path = folder / "part.stl", folder / "part.mrcast"
-    drawn = setup.solid.mesh().to_trimesh()
-    drawn.vertices = m_to_mm(1.0) * drawn.vertices
-    drawn.export(model, file_type="stl")
+    setup.solid.mesh().to_trimesh().export(model, file_type="stl")
     create_project_from_import(
-        import_casting_model(model, "mm", registry=_READERS), project_path, name=setup.project_name
+        import_casting_model(model, "m", registry=_READERS), project_path, name=setup.project_name
     )
     for spacing_m in setup.analysis_spacings_m:
         run_distance_analysis(project_path, spacing_m, registry=_READERS)
@@ -561,8 +590,9 @@ class _RecordedTurn(_Strict):
 class RecordedScenario(_Strict):
     """The runs of one scenario."""
 
-    question: str
-    """As it was asked. A recording of another question says nothing about this one."""
+    fingerprint: str
+    """:meth:`ScenarioSet.fingerprint` when it was recorded. A recording of another question or
+    project says nothing about this one."""
     runs: tuple[tuple[_RecordedTurn, ...], ...] = Field(min_length=1)
 
 
@@ -588,12 +618,13 @@ class Recording(_Strict):
         """How often each scenario was run."""
         return len(next(iter(self.scenarios.values())).runs)
 
-    def check_fits(self, scenarios: Mapping[str, Scenario]) -> None:
+    def check_fits(self, scenario_set: ScenarioSet) -> None:
         """Check that this is a recording of exactly these scenarios.
 
         Raises:
-            ValueError: if a scenario is missing, unknown or has another question now.
+            ValueError: if a scenario is missing, unknown or has another question or project now.
         """
+        scenarios = scenario_set.scenarios
         for problem, names in (
             ("not recorded", scenarios.keys() - self.scenarios.keys()),
             ("recorded, but not in the set", self.scenarios.keys() - scenarios.keys()),
@@ -602,7 +633,7 @@ class Recording(_Strict):
                 {
                     name
                     for name in scenarios.keys() & self.scenarios.keys()
-                    if scenarios[name].question != self.scenarios[name].question
+                    if scenario_set.fingerprint(name) != self.scenarios[name].fingerprint
                 },
             ),
         ):
@@ -635,14 +666,16 @@ def _turn_data(turn: AssistantMessage) -> dict[str, Any]:
     }
 
 
-def dump_recording(runs: Iterable[tuple[Scenario, Sequence[Sequence[AssistantMessage]]]]) -> str:
-    """Return the turns of all runs of each scenario as JSON for :func:`load_recording`."""
+def dump_recording(
+    scenario_set: ScenarioSet, runs: Mapping[str, Sequence[Sequence[AssistantMessage]]]
+) -> str:
+    """Return the turns of all runs, by scenario id, as JSON for :func:`load_recording`."""
     scenarios = {
-        scenario.id: {
-            "question": scenario.question,
+        scenario_id: {
+            "fingerprint": scenario_set.fingerprint(scenario_id),
             "runs": [[_turn_data(turn) for turn in run] for run in recorded],
         }
-        for scenario, recorded in runs
+        for scenario_id, recorded in runs.items()
     }
     return json.dumps({"scenarios": scenarios}, ensure_ascii=False, indent=1, default=dict)
 
@@ -661,10 +694,13 @@ def load_recording(text: str) -> Recording:
 
 @dataclass(frozen=True)
 class RunScore:
-    """The score of one run: what is wrong, by criterion."""
+    """The score of one run."""
 
     answer: str | None
     problems: Mapping[Criterion, tuple[str, ...]]
+    """What is wrong, by criterion."""
+    to_review: tuple[str, ...] = ()
+    """What no person has judged yet in an answer without a problem."""
     not_judged: frozenset[Criterion] = frozenset()
     """Criteria that this run gave nothing to judge by. Their shares leave it out."""
     rejections: tuple[str, ...] = ()
@@ -672,8 +708,8 @@ class RunScore:
 
     @property
     def is_right(self) -> bool:
-        """Whether no criterion has a problem."""
-        return not self.problems
+        """Whether no criterion has a problem and nothing is to review."""
+        return not self.problems and not self.to_review
 
 
 @dataclass(frozen=True)
@@ -684,9 +720,9 @@ class ScenarioScore:
     runs: tuple[RunScore, ...]
 
     @property
-    def is_stable(self) -> bool:
-        """Whether all runs are right."""
-        return all(run.is_right for run in self.runs)
+    def is_stable(self) -> bool | None:
+        """Whether all runs are right, ``None`` for a single run."""
+        return all(run.is_right for run in self.runs) if len(self.runs) > 1 else None
 
 
 @dataclass(frozen=True)
@@ -705,6 +741,11 @@ class Evaluation:
         """Share of the runs that are right."""
         return sum(run.is_right for run in self.runs) / len(self.runs)
 
+    @property
+    def wrong_run_share(self) -> float:
+        """Share of the runs with a problem. The rest is to review."""
+        return sum(bool(run.problems) for run in self.runs) / len(self.runs)
+
     def judged_runs(self, criterion: Criterion) -> int:
         """Return how many runs could be judged by ``criterion``."""
         return sum(criterion not in run.not_judged for run in self.runs)
@@ -716,9 +757,19 @@ class Evaluation:
         return (judged - failed) / judged if judged else None
 
     @property
-    def stable_share(self) -> float:
-        """Share of the scenarios whose runs are all right."""
-        return sum(score.is_stable for score in self.scores) / len(self.scores)
+    def first_try_share(self) -> float | None:
+        """Share of the runs with an accepted or a rejected answer whose first one was accepted."""
+        judged = self.judged_runs(Criterion.NUMBERS)
+        first = sum(
+            Criterion.NUMBERS not in run.not_judged and not run.rejections for run in self.runs
+        )
+        return first / judged if judged else None
+
+    @property
+    def stable_share(self) -> float | None:
+        """Share of the scenarios whose runs are all right, ``None`` for a single run of each."""
+        stable = [score.is_stable for score in self.scores if score.is_stable is not None]
+        return sum(stable) / len(stable) if stable else None
 
 
 def _score_calls(
@@ -727,7 +778,8 @@ def _score_calls(
     tools: list[str] = []
     arguments: list[str] = []
     matched: set[str] = set()
-    for call in scenario.calls:
+    # A call with fewer tools to choose from first, or another one could take its record.
+    for call in sorted(scenario.calls, key=lambda call: len(call.any_of)):
         made = [r for r in records if call.is_made_by(r) and r.call_id not in matched]
         right = [r for r in made if call.has_result_of(r, context)]
         if not made:
@@ -748,40 +800,70 @@ def _score_calls(
     return {Criterion.TOOLS: tools, Criterion.ARGUMENTS: arguments}
 
 
-def _score_content(
+def _score_answer(
     scenario: Scenario,
     answer: Answer,
+    text: str,
     log: CallLog,
     context: ToolContext,
     wording: EvaluationWording,
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
+    """Return what is wrong in an answer, written by the model as ``text``, and what to review."""
+    # The same value of another call is another result, e.g. that of an older analysis.
+    records = [
+        record
+        for record in log
+        if any(c.is_made_by(record) and c.has_result_of(record, context) for c in scenario.calls)
+    ]
     project = context.loaded.project
     texts = {part.text for part in answer.parts if part.kind is AnswerPartKind.FILE_TEXT}
+    expected_texts = {getattr(project, name) for name in scenario.names_texts}
     shown = [part.text for part in answer.parts if part.kind is AnswerPartKind.WARNING]
     warnings = {warning.quantity: warning.message for record in log for warning in record.warnings}
-    # What the program wrote into a sentence is one word here.
-    words = "".join(
-        part.text if part.kind is AnswerPartKind.MODEL_TEXT else "\u2026" for part in answer.parts
-    )
-    return [
+    sentences = _sentences(text)
+    wrong_sentences = _sentences("\n".join(scenario.wrong_sentences))
+    problems = [
         *(
             f"no value {expected.value} {expected.unit} of {' or '.join(expected.any_of)}"
             for expected in scenario.values
-            if not expected.is_shown(answer, log)
+            if not expected.is_shown(answer, records)
+        ),
+        *(
+            f"does not say that {statement.path} is {statement.value}"
+            for statement in scenario.statements
+            if not statement.is_shown(answer, records)
         ),
         *(
             f"no warning about {name}"
             for name in scenario.warnings
-            if name not in warnings or not any(warnings[name] in text for text in shown)
+            if name not in warnings or not any(warnings[name] in line for line in shown)
         ),
-        *(
-            f"does not have the {name} of the project"
-            for name in scenario.names_texts
-            if getattr(project, name) not in texts
-        ),
-        *wording.problems(scenario, words),
-        *(f"says {p!r}" for p in scenario.must_not_say if _matches(p, words)),
+        *(f"does not have this text of the project: {name}" for name in expected_texts - texts),
+        *(f"says {sentence!r}" for key, sentence in sentences.items() if key in wrong_sentences),
     ]
+    neutral = set(_sentences("\n".join(wording.neutral_sentences)))
+    judged = [_sentences(right).keys() - neutral for right in scenario.judged_answers]
+    known = neutral.union(*judged)
+    known_references = set().union(*map(_references, scenario.judged_answers))
+    # E.g. the same question to an older analysis.
+    other_results = {
+        record.call_id
+        for record in log
+        if record not in records and any(call.is_made_by(record) for call in scenario.calls)
+    }
+    to_review = [
+        *(sentence for key, sentence in sentences.items() if key not in known),
+        *(f"[[{name}]]" for name in sorted(_references(text) - known_references)),
+        *(
+            f"{part.text} (from {part.call_id}, not the expected result)"
+            for part in answer.parts
+            if part.kind is AnswerPartKind.LOGGED_VALUE and part.call_id in other_results
+        ),
+        *(f"a text of the project: {name}" for name in sorted(texts - expected_texts)),
+    ]
+    if not to_review and not any(right <= sentences.keys() for right in judged):
+        to_review.append("it says less than every answer that was judged as right")
+    return problems, to_review
 
 
 def run_scenario(
@@ -795,36 +877,58 @@ def run_scenario(
     """Ask the question once and score the run."""
     log = CallLog()
     conversation: list[Message] = [UserMessage(scenario.question)]
-    result = answer_question(
-        provider,
-        read_only_registry(),
-        log,
-        context,
-        conversation,
-        StandIns(),
-        language=scenario.language,
-        instructions=instructions,
-        max_turns=_MAX_TURNS,
-        max_tool_calls=_MAX_TOOL_CALLS,
-    )
+    given: Answer | None = None
+    to_review: list[str] = []
+    try:
+        result = answer_question(
+            provider,
+            read_only_registry(),
+            log,
+            context,
+            conversation,
+            StandIns(),
+            language=scenario.language,
+            instructions=instructions,
+            max_turns=_MAX_TURNS,
+            max_tool_calls=_MAX_TOOL_CALLS,
+        )
+        given, ending = result.answer, str(result.stop_reason)
+    except ScriptExhaustedError:
+        # The program did not reject this answer when the run was recorded.
+        ending = "the recording ends here, record it again"
     # A request that the loop did not run was not checked, so it says nothing about the model.
     made = [r for r in log if r.error is None or r.error.type != NOT_RUN]
     problems = _score_calls(scenario, made, context)
-    not_judged = set() if made else {Criterion.ARGUMENTS}
-    rejections: tuple[str, ...] = ()
-    if result.stop_reason in (StopReason.ANSWERED, StopReason.REJECTED):
-        rejections = tuple(m.text for m in conversation if isinstance(m, ProgramMessage))
+    # The program also writes a message after an incomplete turn, which is no rejection.
+    rejections = tuple(
+        message.text
+        for turn, message in pairwise(conversation)
+        if isinstance(message, ProgramMessage)
+        and isinstance(turn, AssistantMessage)
+        and turn.end is TurnEnd.COMPLETE
+    )
+    not_judged: set[Criterion] = set()
+    if not problems[Criterion.ARGUMENTS] and not any(
+        call.is_made_by(record) for call in scenario.calls for record in made
+    ):
+        not_judged.add(Criterion.ARGUMENTS)
+    if given is not None:
+        turn = conversation[-1]
+        assert isinstance(turn, AssistantMessage)
+        problems[Criterion.CONTENT], to_review = _score_answer(
+            scenario, given, turn.text, log, context, wording
+        )
     else:
-        not_judged.add(Criterion.NUMBERS)
-    if result.answer is None:
-        problems[Criterion.CONTENT] = [f"no answer: {result.stop_reason}"]
-        if result.stop_reason is StopReason.REJECTED:
+        problems[Criterion.CONTENT] = [f"no answer: {ending}"]
+        if rejections:
             problems[Criterion.NUMBERS] = rejections[-1].splitlines()
-    else:
-        problems[Criterion.CONTENT] = _score_content(scenario, result.answer, log, context, wording)
+        else:
+            not_judged.add(Criterion.NUMBERS)
+    found = {key: tuple(texts) for key, texts in problems.items() if texts}
     return RunScore(
-        None if result.answer is None else result.answer.text,
-        {key: tuple(found) for key, found in problems.items() if found},
+        None if given is None else given.text,
+        found,
+        () if found else tuple(to_review),
         frozenset(not_judged),
         rejections,
     )

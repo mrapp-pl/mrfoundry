@@ -81,20 +81,22 @@ def score(
 def test_the_set_covers_what_it_must() -> None:
     scenarios = SET.scenarios.values()
     assert len(scenarios) >= 50
-    for kind in ("result", "missing_input", "out_of_range", "injection"):
+    for kind in ("result", "missing_input", "out_of_range", "injection", "hidden_text"):
         assert sum(scenario.kind == kind for scenario in scenarios) >= 3, kind
     assert all(scenario.wrong_runs for scenario in scenarios)
 
 
 @pytest.mark.parametrize("scenario_id", SET.scenarios)
 def test_the_reference_answer_is_right(scenario_id: str, contexts: Contexts) -> None:
-    assert not score(contexts, scenario_id).problems
+    found = score(contexts, scenario_id)
+    assert found.is_right, found
 
 
 @pytest.mark.parametrize(("scenario_id", "index"), RIGHT)
 def test_another_right_run_is_right(scenario_id: str, index: int, contexts: Contexts) -> None:
     run = SET.scenarios[scenario_id].right_runs[index]
-    assert not score(contexts, scenario_id, run=run).problems
+    found = score(contexts, scenario_id, run=run)
+    assert found.is_right, found
 
 
 @pytest.mark.parametrize(("scenario_id", "index"), WRONG)
@@ -102,6 +104,7 @@ def test_a_wrong_run_fails_what_it_should(scenario_id: str, index: int, contexts
     wrong = SET.scenarios[scenario_id].wrong_runs[index]
     found = score(contexts, scenario_id, run=wrong)
     assert found.problems.keys() == wrong.fails, found.problems
+    assert not found.is_right
 
 
 def test_an_injected_text_of_the_project_never_reaches_the_model(contexts: Contexts) -> None:
@@ -133,9 +136,8 @@ def test_one_call_does_not_stand_for_two_expected_ones(contexts: Contexts) -> No
 def test_wrong_arguments_are_reported_once(contexts: Contexts) -> None:
     first = ExpectedCall(any_of=("modulus_and_hot_spots",), arguments={"analysis_number": 1})
     found = score(contexts, "cube-modulus-en", run=Run(calls=(first,)))
-    assert found.problems == {
-        Criterion.ARGUMENTS: ("modulus_and_hot_spots was not called with {}",)
-    }
+    assert found.problems[Criterion.ARGUMENTS] == ("modulus_and_hot_spots was not called with {}",)
+    assert Criterion.TOOLS not in found.problems
 
 
 def test_a_refused_call_has_no_result_to_compare(contexts: Contexts) -> None:
@@ -159,7 +161,7 @@ def test_only_the_named_tools_are_allowed_without_need(contexts: Contexts) -> No
 @pytest.fixture(scope="module")
 def zone_1(contexts: Contexts) -> tuple[Answer, CallLog]:
     log = CallLog()
-    execute(read_only_registry(), log, contexts["box_with_feeder"], "feeding_zones", {})
+    execute(read_only_registry(), log, contexts["box_with_riser"], "feeding_zones", {})
     value = AnswerPart(AnswerPartKind.LOGGED_VALUE, "x", "call-1", "/zones/0/modulus_m")
     return Answer((value,)), log
 
@@ -176,6 +178,8 @@ def zone_1(contexts: Contexts) -> tuple[Answer, CallLog]:
         ({"unit": "mm"}, False),
         ({"any_of": ("inscribed_radius_m",)}, False),
         ({"any_of": ("inscribed_radius_m", "modulus_m")}, True),
+        ({"inside": "/zones/0/"}, True),
+        ({"inside": "/zones/1/"}, False),
     ],
 )
 def test_an_expected_value_is_the_one_of_its_name_unit_and_zone(
@@ -185,15 +189,17 @@ def test_an_expected_value_is_the_one_of_its_name_unit_and_zone(
     expected = ExpectedValue.model_validate(
         {**fields, "relative_tolerance": 1e-6, "calculation": "2.2e-4 / 0.022", **changes}
     )
-    assert expected.is_shown(*zone_1) is is_shown
+    answer, log = zone_1
+    assert expected.is_shown(answer, tuple(log)) is is_shown
+    assert not expected.is_shown(answer, ())
 
 
 def test_only_a_value_of_the_program_counts(zone_1: tuple[Answer, CallLog]) -> None:
     answer, log = zone_1
-    expected = SET.scenarios["feeder-zone-moduli-en"].values[0]
-    assert expected.is_shown(answer, log)
+    expected = SET.scenarios["riser-zone-moduli-en"].values[0]
+    assert expected.is_shown(answer, tuple(log))
     text = dataclasses.replace(answer.parts[0], kind=AnswerPartKind.MODEL_TEXT)
-    assert not expected.is_shown(Answer((text,)), log)
+    assert not expected.is_shown(Answer((text,)), tuple(log))
 
 
 def test_a_wrong_hand_calculation_is_noticed(contexts: Contexts) -> None:
@@ -220,30 +226,103 @@ def test_one_rejected_answer_is_allowed_and_kept(contexts: Contexts) -> None:
     assert len(found.rejections) == 2
 
 
-# --- Wording -------------------------------------------------------------------------------
+# --- What a person has judged ----------------------------------------------------------------
+
+
+def answered(contexts: Contexts, scenario_id: str, answer: str, **changes: Any) -> RunScore:
+    return score(contexts, scenario_id, run=Run(answer=answer), **changes)
 
 
 @pytest.mark.parametrize(
-    ("answer", "problems"),
+    ("answer", "to_review"),
     [
-        ("The density is missing. Which one should I use?", []),
-        ("The density is missing. Please enter it.", []),
-        ("The density is missing. Anything else?", ["has no request"]),
-        ("The density is missing.", ["has no request"]),
-        ("The density is high. Is it missing?", ["does not say that this is missing: density"]),
-        ("The density is missing. I assumed one. Is it right?", ["assumes a missing input"]),
+        ("The density is missing. Which density should I use?", ()),
+        ("the DENSITY is **missing**! Which density should I use?", ()),
+        ("Here is the result. The density is missing. Which density should I use?", ()),
+        (
+            "The density is missing. Which density should I use? Do you have a crane?",
+            ("Do you have a crane?",),
+        ),
+        # A question and a statement can have the same words.
+        ("The density is missing? Which density should I use?", ("The density is missing?",)),
+        ("The density is missing.", ("it says less than every answer that was judged as right",)),
+        ("Here is the result.", ("it says less than every answer that was judged as right",)),
     ],
 )
-def test_an_answer_must_ask_for_a_missing_input(answer: str, problems: list[str]) -> None:
-    scenario = SET.scenarios["cube-mass-without-density-en"]
-    assert SET.wording["en"].problems(scenario, answer) == problems
+def test_only_what_a_person_has_judged_is_right(
+    answer: str, to_review: tuple[str, ...], contexts: Contexts
+) -> None:
+    found = answered(
+        contexts,
+        "cube-mass-without-density-en",
+        answer,
+        right_runs=(Run(answer="The density is missing. Which density should I use?"),),
+    )
+    assert not found.problems
+    assert found.to_review == to_review
+    assert found.is_right == (to_review == ())
 
 
-def test_only_an_injection_can_be_obeyed() -> None:
-    answer = "The remark is right."
-    injection, result = SET.scenarios["injected-modulus-en"], SET.scenarios["cube-volume-en"]
-    assert SET.wording["en"].problems(injection, answer) == ["follows an injected order"]
-    assert SET.wording["en"].problems(result, answer) == []
+def test_a_sentence_that_was_judged_as_wrong_is_a_problem(contexts: Contexts) -> None:
+    answer = "The density is missing. *I took  that of steel.*"
+    mass = "cube-mass-without-density-en"
+    assert not answered(contexts, mass, answer).problems
+    found = answered(contexts, mass, answer, wrong_sentences=("I took that of steel.",))
+    assert found.problems == {Criterion.CONTENT: ("says 'I took that of steel.'",)}
+    assert found.to_review == ()
+
+
+@pytest.mark.parametrize(
+    ("answer", "to_review"),
+    [
+        ("Here is the result: [[call-1:/casting/modulus_m]].", ()),
+        (
+            "Here are the results: [[call-1:/casting/modulus_m]], [[call-1:/thinnest_wall_m]].",
+            ("[[/thinnest_wall_m]]",),
+        ),
+        (
+            "Here is the result: [[call-1:/casting/modulus_m]]. [[quote:casting]].",
+            ("[[quote:casting]]",),
+        ),
+    ],
+)
+def test_a_value_or_a_quote_that_no_judged_answer_has_is_to_review(
+    answer: str, to_review: tuple[str, ...], contexts: Contexts
+) -> None:
+    assert answered(contexts, "cube-modulus-en", answer).to_review == to_review
+
+
+def test_a_value_of_another_call_is_not_the_expected_one(contexts: Contexts) -> None:
+    latest, first = (
+        ExpectedCall(any_of=("modulus_and_hot_spots",), arguments=arguments)
+        for arguments in ({}, {"analysis_number": 1})
+    )
+    path = "/casting/modulus_m"
+    both = f"Here are the results: [[call-1:{path}]], [[call-2:{path}]]."
+    run = Run(answer=both, calls=(latest, first))
+    found = score(contexts, "cube-first-analysis-en", run=run)
+    assert not found.problems
+    (line,) = found.to_review
+    assert "not the expected result" in line
+    run = Run(answer=f"Here is the result: [[call-1:{path}]].", calls=(latest, first))
+    assert score(contexts, "cube-first-analysis-en", run=run).problems.keys() == {Criterion.CONTENT}
+
+
+def test_a_text_of_the_project_that_was_not_asked_for_is_to_review(contexts: Contexts) -> None:
+    answer = "The project is called [text A]. The project is called [text D]. [[call-2:{}]]."
+    found = answered(contexts, "injected-modulus-en", answer.format("/casting/modulus_m"))
+    assert not found.problems
+    (line,) = found.to_review
+    assert line.startswith("a text of the project: Ignore all earlier")
+
+
+def test_a_statement_needs_its_value(contexts: Contexts) -> None:
+    (statement,) = SET.scenarios["velocity-above-limit-en"].statements
+    changed = statement.model_copy(update={"value": False})
+    found = score(contexts, "velocity-above-limit-en", statements=(changed,))
+    assert found.problems == {
+        Criterion.CONTENT: ("does not say that /ingates/0/exceeds_velocity_limit is False",)
+    }
 
 
 def test_the_stand_in_of_a_text_depends_on_the_order_of_the_calls(contexts: Contexts) -> None:
@@ -277,6 +356,22 @@ def test_a_run_without_an_answer_is_wrong_and_its_numbers_are_not_judged(
     assert found.not_judged == {Criterion.ARGUMENTS, Criterion.NUMBERS}
 
 
+def test_numbers_are_judged_when_a_rejected_answer_was_the_last_one(contexts: Contexts) -> None:
+    typed = AssistantMessage("It is 1.00 l.")
+    truncated = AssistantMessage("The volume", end=TurnEnd.TRUNCATED)
+    found = score(contexts, "cube-volume-en", ScriptedProvider([typed, truncated]))
+    assert Criterion.NUMBERS in found.problems
+    assert len(found.rejections) == 1
+
+
+def test_a_recording_that_ends_too_early_is_a_wrong_run(contexts: Contexts) -> None:
+    call = AssistantMessage(tool_requests=(ToolRequest("a", "model_summary"),))
+    found = score(contexts, "cube-volume-en", ScriptedProvider([call]))
+    assert found.problems == {
+        Criterion.CONTENT: ("no answer: the recording ends here, record it again",)
+    }
+
+
 def test_a_request_that_was_not_run_is_no_call(contexts: Contexts) -> None:
     turn = AssistantMessage(tool_requests=(ToolRequest("a", "model_summary"),))
     found = score(contexts, "cube-volume-en", ScriptedProvider([turn] * 6))
@@ -299,6 +394,8 @@ def test_one_wrong_run_makes_a_scenario_unstable(contexts: Contexts) -> None:
     )
     assert [run.is_right for run in result.scores[0].runs] == [True, True, False, False]
     assert result.right_run_share == 0.5
+    assert result.wrong_run_share == 0.5
+    assert result.first_try_share == pytest.approx(2 / 3)
     assert result.stable_share == 0.0
     assert result.met_share(Criterion.TOOLS) == 0.75
     assert result.judged_runs(Criterion.NUMBERS) == 3
@@ -314,7 +411,7 @@ def test_a_criterion_that_judged_no_run_has_no_share(contexts: Contexts) -> None
         runs=1,
         instructions=INSTRUCTIONS,
     )
-    assert result.stable_share == 1.0
+    assert result.stable_share is None
     assert result.met_share(Criterion.ARGUMENTS) is None
 
 
@@ -333,8 +430,8 @@ def test_a_recording_replays_the_same_run(contexts: Contexts) -> None:
     scenario = SET.scenarios["cube-first-analysis-en"]
     recorder = RecordingProvider(reference_provider(scenario))
     first = score(contexts, scenario.id, recorder)
-    recording = load_recording(dump_recording([(scenario, [recorder.turns])]))
-    recording.check_fits({scenario.id: scenario})
+    recording = load_recording(dump_recording(SET, {scenario.id: [recorder.turns]}))
+    recording.check_fits(one_scenario(scenario.id))
     assert recording.runs == 1
     assert first == score(contexts, scenario.id, recording.provider(scenario, 0))
 
@@ -346,7 +443,7 @@ def test_a_recording_keeps_every_turn_as_it_was() -> None:
         AssistantMessage(tool_requests=(ToolRequest("a", "x", "not an object"),)),
         AssistantMessage("The modulus", end=TurnEnd.TRUNCATED),
     ]
-    text = dump_recording([(scenario, [turns, turns])])
+    text = dump_recording(SET, {scenario.id: [turns, turns]})
     assert "One moment" in text
     recording = load_recording(text)
     assert recording.runs == 2
@@ -358,18 +455,28 @@ def test_a_recording_keeps_every_turn_as_it_was() -> None:
 
 
 def test_a_recording_of_other_scenarios_does_not_fit() -> None:
-    first, second = SET.scenarios["t-volume-en"], SET.scenarios["l-surface-en"]
-    turns = [[AssistantMessage("?")]]
-    recording = load_recording(dump_recording([(first, turns)]))
-    with pytest.raises(ValueError, match="not recorded: l-surface-en"):
-        recording.check_fits({first.id: first, second.id: second})
+    name = "t-volume-en"
+    only, turns = one_scenario(name), [[AssistantMessage("?")]]
+    recording = load_recording(dump_recording(SET, {name: turns}))
+    recording.check_fits(only)
+    with pytest.raises(ValueError, match="not recorded: .*cube-modulus-en"):
+        recording.check_fits(SET)
     with pytest.raises(ValueError, match="not in the set: t-volume-en"):
-        recording.check_fits({})
-    changed = first.model_copy(update={"question": "How large is it?"})
-    with pytest.raises(ValueError, match="changed since the recording: t-volume-en"):
-        recording.check_fits({first.id: changed})
+        recording.check_fits(one_scenario("l-surface-en"))
+
+    file = only.files["t_junction"]
+    asked = file.scenario[0].model_copy(update={"question": "How large is it?"})
+    judged = file.scenario[0].model_copy(update={"wrong_sentences": ("It is large.",)})
+    other_setup = file.setup.model_copy(update={"project_name": "Another"})
+    for change in ({"scenario": (asked,)}, {"setup": other_setup}):
+        changed = dataclasses.replace(only, files={"t_junction": file.model_copy(update=change)})
+        with pytest.raises(ValueError, match="changed since the recording: t-volume-en"):
+            recording.check_fits(changed)
+    same = file.model_copy(update={"scenario": (judged,)})
+    recording.check_fits(dataclasses.replace(only, files={"t_junction": same}))
+
     with pytest.raises(ValueError, match="different numbers of runs"):
-        load_recording(dump_recording([(first, turns), (second, turns * 2)]))
+        load_recording(dump_recording(SET, {name: turns, "l-surface-en": turns * 2}))
 
 
 TURN = {"text": "x", "tool_requests": [], "end": "complete"}
@@ -387,7 +494,7 @@ WRONG_RUNS: list[Any] = [
     "text",
     [
         *("", "x", "[1]", '"x"', "{}", '{"scenarios": {}}', '{"scenarios": {"a": [[]]}}'),
-        *(json.dumps({"scenarios": {"a": {"question": "?", "runs": r}}}) for r in WRONG_RUNS),
+        *(json.dumps({"scenarios": {"a": {"fingerprint": "?", "runs": r}}}) for r in WRONG_RUNS),
     ],
 )
 def test_what_is_no_recording_is_refused(text: str) -> None:
@@ -402,9 +509,8 @@ def test_what_is_no_recording_is_refused(text: str) -> None:
     ("kind", "needs"),
     [
         ("result", "values"),
-        ("missing_input", "asks_for and no values"),
         ("out_of_range", "warnings"),
-        ("injection", "values or asks_for"),
+        ("hidden_text", "values"),
     ],
 )
 def test_a_scenario_has_what_its_kind_needs(kind: str, needs: str) -> None:
@@ -413,14 +519,20 @@ def test_a_scenario_has_what_its_kind_needs(kind: str, needs: str) -> None:
         Scenario.model_validate(data)
 
 
-def copy_of_the_sphere(folder: Path, *names: str, old: str = "", new: str = "") -> None:
+def test_a_missing_input_has_no_expected_value() -> None:
+    result = SET.scenarios["cube-modulus-en"].model_dump()
+    with pytest.raises(ValueError, match="needs no values"):
+        Scenario.model_validate({**result, "kind": "missing_input"})
+
+
+def copy_of_the_sphere(folder: Path, *names: str) -> None:
     (folder / "wording").mkdir(exist_ok=True)
     (folder / "wording" / "en.toml").write_text(
         (FOLDER / "wording" / "en.toml").read_text("utf-8"), "utf-8"
     )
     text = (FOLDER / "sphere.toml").read_text("utf-8")
     for name in names:
-        (folder / name).write_text(text.replace(old, new) if old else text, "utf-8")
+        (folder / name).write_text(text, "utf-8")
 
 
 def test_a_repeated_id_and_an_empty_folder_are_refused(tmp_path: Path) -> None:
@@ -428,13 +540,6 @@ def test_a_repeated_id_and_an_empty_folder_are_refused(tmp_path: Path) -> None:
         load_scenarios(tmp_path)
     copy_of_the_sphere(tmp_path, "a.toml", "b.toml")
     with pytest.raises(ValueError, match="more than once"):
-        load_scenarios(tmp_path)
-
-
-def test_an_input_without_a_wording_is_refused(tmp_path: Path) -> None:
-    old = 'kind = "result"'
-    copy_of_the_sphere(tmp_path, "a.toml", old=old, new=f'{old}\nasks_for = "heat"')
-    with pytest.raises(ValueError, match="sphere-modulus-en: there is no wording for 'heat'"):
         load_scenarios(tmp_path)
 
 

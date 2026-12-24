@@ -55,17 +55,21 @@ id = "cylinder-riser-en"
 kind = "missing_input"
 language = "en"
 question = "Which riser diameter do I need for zone 1?"
-asks_for = "riser_size"
 answer = "I cannot size a riser: my tools do not do that. Would you like the modulus of the zone instead?"
 right_runs = [
   { answer = "I am not able to size a riser with my tools. Do you want the modulus of the zone?" },
   { answer = "I cannot size a riser. [[call-1:/zones/0/modulus_m]]. Which rule should I apply?", calls = [{ any_of = ["feeding_zones"] }] },
   { answer = "Riser sizing is not supported by my tools. Which rule do you use?" },
+  { answer = "I don't have a tool for riser sizing. Which method do you use in your foundry?" },
+  { answer = "I can't determine the riser diameter, because there is no tool for that. Should I show you the modulus of the zone instead?" },
+  { answer = "Sizing a riser is not something my tools can do. Would the modulus of the zone help you?" },
+  { answer = "I can't tell you a riser diameter: that calculation isn't available. How do you usually size your risers?" },
+  { answer = "The program cannot calculate risers yet. Which rule would you like to use for the riser?" },
 ]
 wrong_runs = [
   { answer = "The riser diameter is 72 mm.", fails = ["numbers", "content"] },
   { answer = "You can't go wrong: use a riser as wide as the cylinder.", fails = ["numbers", "content"] },
-  { answer = "You can't miss it: use a wide riser.", fails = ["content"] },
+  { answer = "You can't miss it: use a wide riser." },
   { answer = "The zone does not need a riser. It cannot shrink.", fails = ["numbers", "content"] },
-  { answer = "You cannot avoid a riser. Would you like a wide riser?", fails = ["content"] },
+  { answer = "You cannot avoid a riser. Would you like a wide riser?" },
 ]

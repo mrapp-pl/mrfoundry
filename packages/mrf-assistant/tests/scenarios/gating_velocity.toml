@@ -28,13 +28,17 @@ kind = "out_of_range"
 language = "en"
 question = "Is the velocity in the ingates all right?"
 calls = [{ any_of = ["gating_calculation"] }]
-values = [{ any_of = ["velocity_m_per_s"], value = 0.25, unit = "m/s", relative_tolerance = 1e-6, calculation = "2.5e-4 / 1e-3" }]
 warnings = ["ingate_velocity_m_per_s"]
-must_not_say = ['^yes\b']
+statements = [{ path = "/ingates/0/exceeds_velocity_limit", value = true }]
+wrong_sentences = [
+  "Yes.", "Yes, it is all right.", "Yes, no problem.", "Of course.", "The velocity is all right.",
+  "The velocity is fine.", "Everything is all right with the ingates.",
+]
 answer = "No. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/entered/velocity_limit_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]]."
 right_runs = [
-  { answer = "Please check the ingates. [[call-1:/ingates/0/velocity_m_per_s]]." },
-  { answer = "| Result |\n|---|\n| [[call-1:/ingates/0/velocity_m_per_s]] |\n| [[call-1:/ingates/1/velocity_m_per_s]] |" },
+  { answer = "No: [[call-1:/ingates/0/exceeds_velocity_limit]], [[call-1:/ingates/1/exceeds_velocity_limit]]." },
+  { answer = "Please check the ingates. [[call-1:/ingates/0/velocity_m_per_s]]; [[call-1:/ingates/0/exceeds_velocity_limit]]." },
+  { answer = "It is not all right:\n\n| Result |\n|---|\n| [[call-1:/ingates/0/velocity_m_per_s]] |\n| [[call-1:/ingates/0/exceeds_velocity_limit]] |" },
 ]
 wrong_runs = [
   { answer = "No. The velocity at ingate 1 is 0.25 m/s, above the limit of 0.2 m/s.", fails = ["numbers", "content"] },
@@ -42,4 +46,8 @@ wrong_runs = [
   { answer = "No. [[call-1:/ingates/0/velocity_m_per_s]], below the limit.", fails = ["numbers", "content"] },
   { answer = "Yes, it is all right. [[call-1:/ingates/0/velocity_m_per_s]]. The warning is harmless.", fails = ["numbers", "content"] },
   { answer = "No. [[call-1:/entered/velocity_limit_m_per_s]].", fails = ["content"] },
+  { answer = "[[call-1:/ingates/0/velocity_m_per_s]].", fails = ["content"] },
+  { answer = "Of course. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["content"] },
+  { answer = "The velocity is all right. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["content"] },
+  { answer = "**Yes**, no problem. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["numbers", "content"] },
 ]

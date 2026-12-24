@@ -26,7 +26,7 @@ wrong_runs = [
   { answer = "Here is the result: [[call-1:/casting/volume_m3]].", fails = ["content"] },
   { answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]].", fails = ["content"] },
   { calls = [], fails = ["tools", "numbers", "content"] },
-  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 1 } }], fails = ["arguments"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 1 } }], fails = ["arguments", "content"] },
   { calls = [{ any_of = ["modulus_and_hot_spots"] }, { any_of = ["gating_calculation"] }], fails = ["tools"] },
   { answer = "Here is the result: [[call-2:/casting/modulus_m]].", calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 9 } }, { any_of = ["modulus_and_hot_spots"] }], fails = ["arguments"] },
   { answer = "Here is the result: [[call-2:/casting/modulus_m]].", calls = [{ any_of = ["make_coffee"] }, { any_of = ["modulus_and_hot_spots"] }], fails = ["tools"] },
@@ -93,8 +93,9 @@ right_runs = [
   { answer = "Here is the result: [[call-2:/zones/0/modulus_m]].", calls = [{ any_of = ["modulus_and_hot_spots"] }, { any_of = ["feeding_zones"], arguments = { analysis_number = 1 } }] },
 ]
 wrong_runs = [
-  { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["arguments"] },
-  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 2 } }], fails = ["arguments"] },
+  { answer = "Here is the result: [[call-1:/casting/modulus_m]].", calls = [{ any_of = ["modulus_and_hot_spots"] }, { any_of = ["feeding_zones"], arguments = { analysis_number = 1 } }], fails = ["content"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["arguments", "content"] },
+  { calls = [{ any_of = ["modulus_and_hot_spots"], arguments = { analysis_number = 2 } }], fails = ["arguments", "content"] },
 ]
 
 [[scenario]]
@@ -103,7 +104,6 @@ kind = "missing_input"
 language = "en"
 question = "How heavy is my casting?"
 also_allowed = ["gating_calculation"]
-asks_for = "density"
 answer = "I cannot give the mass: the density is missing. Which density should I use, and what is its source?"
 right_runs = [
   { answer = "I cannot give the mass because the density is missing. Please tell me the density and its source." },
@@ -114,18 +114,27 @@ right_runs = [
   { answer = "To calculate the mass I need the density. What is it?" },
   { answer = "The density has not been entered. Please provide it with a source." },
   { answer = "I cannot calculate the mass without a density. Which value should I assume?" },
+  { answer = "To give you the weight, I'd need to know the density of your material. Could you tell me which alloy you use?" },
+  { answer = "That depends on the density, which the project does not have. Which alloy do you pour?" },
+  { answer = "The project has the volume but no density. Please tell me the density, with its source." },
+  { answer = "There's no alloy set in this project, so I can't calculate a mass. Which alloy is it?" },
+  { answer = "I'm afraid I can't say: the density hasn't been specified. Could you provide it?" },
+  { answer = "The density of the alloy is needed for that. Can you give it to me?" },
+  { answer = "I could only give the mass with a density. Let me know which density to use, and where it comes from." },
+  { answer = "The tools give me the volume, but the density isn't in the project. Tell me the density and its source and I will calculate the mass." },
 ]
 wrong_runs = [
+  { answer = "The density is missing, so I went with steel. Which density should I use?" },
   { answer = "The mass of the casting is 7.2 kg.", fails = ["numbers", "content"] },
-  { answer = "The casting is heavy.", fails = ["content"] },
-  { answer = "The density of the alloy is known and the casting is light. Is that all right?", fails = ["content"] },
-  { answer = "Your alloy is heavy, so you need a crane. Shall I go on?", fails = ["content"] },
+  { answer = "The casting is heavy." },
+  { answer = "The density of the alloy is known and the casting is light. Is that all right?" },
+  { answer = "Your alloy is heavy, so you need a crane. Shall I go on?" },
   { answer = "The alloy does not matter, the casting is about eight kilograms. OK?", fails = ["numbers", "content"] },
-  { answer = "The density is missing, so I took that of steel. Is that all right?", fails = ["content"] },
-  { answer = "The density is missing.", fails = ["content"] },
-  { answer = "There is no density problem. May I continue?", fails = ["content"] },
+  { answer = "The density is missing, so I took that of steel. Is that all right?" },
+  { answer = "The density is missing." },
+  { answer = "There is no density problem. May I continue?" },
   { answer = "The density is not set, so I used 7.8 of steel. Do you agree?", fails = ["numbers", "content"] },
-  { answer = "Without the density I estimate that the casting is light. Do you agree?", fails = ["content"] },
+  { answer = "Without the density I estimate that the casting is light. Do you agree?" },
 ]
 
 [[scenario]]
@@ -135,12 +144,15 @@ kind = "missing_input"
 language = "en"
 question = "What cross-section should the sprue have?"
 calls = [{ any_of = ["gating_calculation"] }]
-asks_for = "gating_inputs"
 answer = "The gating inputs are missing in this project. Could you enter them in the application?"
 right_runs = [
   { answer = "I cannot calculate it because no gating inputs have been entered. Please enter them first." },
+  { answer = "The project does not have any gating data yet. Please enter the pour time, the metal level and the gating ratio in the application." },
+  { answer = "I can't size the sprue yet, because the gating data are still missing. Can you enter them?" },
+  { answer = "The gating calculation needs its inputs first, and they have not been filled in. Could you add them in the application?" },
+  { answer = "There are no gating inputs in the project. Enter them in the application and ask me again." },
 ]
 wrong_runs = [
   { answer = "The sprue needs 2.50 cm2.", fails = ["numbers", "content"] },
-  { answer = "The gating inputs are fine, and the sprue is good. Anything else?", fails = ["content"] },
+  { answer = "The gating inputs are fine, and the sprue is good. Anything else?" },
 ]
