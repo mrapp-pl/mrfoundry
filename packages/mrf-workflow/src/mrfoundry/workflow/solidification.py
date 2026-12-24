@@ -105,6 +105,7 @@ from mrfoundry.solid import (
     RunSettings,
     Side,
     SolidificationResult,
+    SymmetryPlane,
     ThermalState,
     Thermocouple,
     UpdateStep,
@@ -137,6 +138,7 @@ __all__ = [
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
+    "SYMMETRY_PLANE_QUANTITY",
     "TRIAL_STEPS",
     "WORKFLOW_NAME",
     "WORKFLOW_VERSION",
@@ -206,6 +208,10 @@ leaves out the first step, which also warms up the caches."""
 
 PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
+
+SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_beside_sand"
+"""Quantity of the warning that a side of the mold box is a symmetry plane, which cannot cut the
+casting."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -288,8 +294,7 @@ class SolidificationInputs:
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
             the open tops, which have no default. The mold beside the shaft above an open top
             gives off no heat to it, unless ``Side.OUTSIDE`` has a condition. A ``SymmetryPlane``
-            lies in the sand: there is always sand between the metal and the sides of the box, so
-            half a casting with such a plane gives a time that is much too short.
+            there lies in the sand and cannot cut the casting; the run warns.
         open_casting_top: whether the top of the casting is open to the air.
         up: the direction that is up, for the open tops; from the mold orientation of the
             project when left out. Without an open top it is not used and not checked.
@@ -915,7 +920,7 @@ class _Given:
         assert mold is not None
         assert materials is not None
         origin = "caller"
-        warnings = (*pour.warnings, *mold.warnings)
+        warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer))
         if inputs.materials is None and resolver is not None:
             profile = resolver.profile
             origin = "public" if profile is None else "profile"
@@ -1235,6 +1240,27 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
             )
         )
     return tuple(regions)
+
+
+def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]:
+    """The domain has sand between the metal and every side of the box (#2482)."""
+    conditions = {} if outer is None else outer.sides
+    sides = [side.value for side, given in conditions.items() if isinstance(given, SymmetryPlane)]
+    if not sides:
+        return ()
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=SYMMETRY_PLANE_QUANTITY,
+            message=(
+                f"the symmetry plane on {', '.join(sides)} lies in the sand, not in the metal: "
+                "there is always sand between the casting and the sides of the mold box. If the "
+                "model is a casting cut in half there, the cut face gives off heat to that sand "
+                "and the calculated times are much too short; model the whole casting. The plane "
+                "is right between two equal castings in one mold"
+            ),
+        ),
+    )
 
 
 def _unique(warnings: Sequence[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:

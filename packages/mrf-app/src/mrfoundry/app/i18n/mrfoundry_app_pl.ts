@@ -803,6 +803,10 @@
         <translation>Materiały pochodzą z profilu odlewni, który jest wersją roboczą: jego wartości nie zostały sprawdzone i wydane.</translation>
     </message>
     <message>
+        <source>The symmetry plane of the solidification simulation lies in the sand, not in the metal. If the model is a casting cut in half there, the calculated times are much too short. Model the whole casting. The plane is right between two equal castings in one mold.</source>
+        <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w piasku, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy są o wiele za krótkie. Zamodeluj cały odlew. Taka płaszczyzna jest poprawna między dwoma jednakowymi odlewami w jednej formie.</translation>
+    </message>
+    <message>
         <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or repair the orientation of the triangles.</source>
         <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo napraw orientację trójkątów.</translation>
     </message>
