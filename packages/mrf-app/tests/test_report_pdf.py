@@ -2,7 +2,9 @@
 
 import hashlib
 import html
+import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -400,6 +402,115 @@ def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+GATING_INPUTS = """
+gate_level_m = 0.0
+metal_level_m = 0.17
+gating_mass_kg = 1.0
+mold_class = "sand"
+
+[density_liquid_kg_per_m3]
+value = 7000.0
+source_keys = ["FakeLiquid2000"]
+
+[density_solid_kg_per_m3]
+value = 8000.0
+source_keys = ["FakeSolid2000"]
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[gravity_m_per_s2]
+value = 10.0
+source_keys = ["FakeGravity2000"]
+
+[pour_time.manual]
+pour_time_s = 4.0
+
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.0]
+"""
+"""Fictitious round numbers, with source keys that name no real source."""
+
+linux_only = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the offscreen platform is chosen only on Linux"
+)
+
+
+def _run_with_display(
+    code: str, *args: str | Path, **variables: str
+) -> subprocess.CompletedProcess[str]:
+    """Run ``code`` in a new process whose only Qt platform variables are ``variables``."""
+    names = ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY")
+    env = {key: value for key, value in os.environ.items() if key not in names}
+    return subprocess.run(
+        [sys.executable, "-c", code, *map(str, args)],
+        env={**env, **variables},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+@linux_only
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"DISPLAY": ":99"},
+        {"WAYLAND_DISPLAY": "wayland-99"},
+        {"DISPLAY": ":99", "QT_QPA_PLATFORM": ""},
+    ],
+    ids=["x11", "wayland", "empty-platform"],
+)
+@pytest.mark.parametrize("command", ["report", "gating"])
+def test_a_display_that_cannot_be_reached_does_not_stop_the_pdf(
+    project: Path, tmp_path: Path, command: str, variables: dict[str, str]
+) -> None:
+    # Qt aborts the process when the platform of the display does not start (exit code 134).
+    source = tmp_path / "block.mrcast"
+    shutil.copyfile(project, source)
+    output = tmp_path / "out.pdf"
+    if command == "report":
+        args: list[str | Path] = ["report", source, "-o", output]
+    else:
+        assert cli.main(["set-mold", str(source), "--top", "+z"]) == cli.EXIT_OK
+        inputs = tmp_path / "inputs.toml"
+        inputs.write_text(GATING_INPUTS, encoding="utf-8")
+        args = ["gating", source, "--inputs", inputs, "--pdf", output]
+    code = "import sys; from mrfoundry.app import cli; sys.exit(cli.main(sys.argv[1:]))"
+    result = _run_with_display(code, *args, **variables)
+    assert result.returncode == cli.EXIT_OK, result.stderr
+    assert output.read_bytes().startswith(b"%PDF")
+
+
+@linux_only
+def test_an_entered_qt_platform_is_used_for_the_pdf() -> None:
+    code = (
+        "from PySide6.QtGui import QGuiApplication\n"
+        "from mrfoundry.app.report_pdf import html_to_pdf_bytes\n"
+        "try:\n"
+        "    html_to_pdf_bytes('<p>x</p>')\n"
+        "except RuntimeError:\n"
+        "    pass  # no fonts on this platform: the app exists, the PDF is refused\n"
+        "print(QGuiApplication.platformName())\n"
+    )
+    result = _run_with_display(code, DISPLAY=":99", QT_QPA_PLATFORM="minimal")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "minimal"
 
 
 def test_missing_fonts_give_a_clean_cli_error_and_no_file(

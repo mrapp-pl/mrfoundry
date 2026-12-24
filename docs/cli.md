@@ -200,18 +200,18 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 $ mrf analyze block.mrcast
 analyzed block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
-created: 2026-12-05T20:31:53.362745+00:00
-grid: 21 x 15 x 9 voxels
-spacing: 6.316 x 6.154 x 5.714 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
-max distance: 22.86 mm
+created: 2026-12-23T22:36:19.097712+00:00
+grid: 20 x 14 x 8 voxels
+spacing: 6.667 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
+max distance: 20 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 22.86 mm (plate), r/2 = 11.43 mm (cylinder), r/3 = 7.619 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-timings: model_import 0.041 s, grid_generation 0.367 s, distance_field 0.015 s, modulus 0.003 s, results_file 0.000 s
-total time: 0.428 s
+timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
+total time: 0.416 s
 ```
 
 Spacing, wall thickness and distances are printed in millimeters. The solidification modulus
@@ -295,17 +295,17 @@ $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
-created: 2026-12-05T20:58:23.278141+00:00
-grid: 21 x 15 x 9 voxels
-spacing: 6.316 x 6.154 x 5.714 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
-max distance: 22.86 mm
+created: 2026-12-23T22:36:20.744587+00:00
+grid: 20 x 14 x 8 voxels
+spacing: 6.667 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
+max distance: 20 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 22.86 mm (plate), r/2 = 11.43 mm (cylinder), r/3 = 7.619 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-total time: 0.092 s
+total time: 0.403 s
 ```
 
 Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`. The
@@ -672,7 +672,8 @@ zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M 
 necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
-total time: 0.016 s
+warnings: 1
+total time: 0.012 s
 warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
@@ -726,10 +727,17 @@ shape factor `k` and the number of warnings of the zone. A value that is missing
 `-`: zone 1 above has no prominence, and the same
 holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
 only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
-Warnings of the analysis are printed on stderr as
-`warning: ...` and do not change the exit code. The coarse spacing of the example is for
-speed: both the analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels
-cross the thinnest wall, so use a finer `--spacing-mm` for real work.
+
+Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
+warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
+on the grid or an unlikely length unit), then those of reading the model again, then those of the
+hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
+the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
+its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
+end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings
+about the whole casting or its grid. The coarse spacing of the example is for speed: both the
+analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels cross the thinnest
+wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -978,6 +986,15 @@ level is `gate_level_m` of the input file. When the file leaves it out, the heig
 plane of the project is used, and the line `reference gate level from:` says so. With neither, the
 command stops and names both ways to give it. No other input has a default, and the program does
 not suggest any value.
+
+`gate_level_m` and `metal_level_m` are heights along the mold top. The optional key `mold_top` of the
+input file is the direction they were entered for, as a unit vector in model coordinates:
+`mold_top = [0.0, 0.0, 1.0]` is +Z. The app writes it when it saves the inputs and a mold top is
+chosen. When the project has another mold top, the same numbers mean other heights in the casting:
+the command then stops with an `error:` line that names both directions (exit code 1). Correct the
+levels and the key; the program never converts a level. Directions that differ only by rounding are
+the same. A file without the key is calculated with the mold top of the project, and nothing is
+compared.
 
 All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
 in the coordinates of the model. The module docstring of
