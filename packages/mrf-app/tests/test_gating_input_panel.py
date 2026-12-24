@@ -593,6 +593,14 @@ def test_a_negative_mass_of_a_chart_point_is_named(
     assert mass.problem == ""
     assert panel.inputs() is not None
 
+    # A file with such a mass is loaded, and the mass is named in the same way.
+    chart = PiecewiseLinearTable(x=(-10.0, 20.0), y=(4.0, 6.0), x_unit="kg", y_unit="s")
+    pour_time = dataclasses.replace(_CHART, chart=chart)
+    assert panel.save_file(tmp_path / "saved.toml")
+    assert panel.load_file(_write(tmp_path / "negative.toml", _FULL, pour_time=pour_time))
+    assert panel.chart_points.rows[0].mass.problem == "Must not be negative."
+    assert panel.inputs() is None
+
 
 def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> None:
     _enter_full(panel)
