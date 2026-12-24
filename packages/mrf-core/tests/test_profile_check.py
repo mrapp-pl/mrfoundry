@@ -472,6 +472,27 @@ def test_a_directory_without_profile_toml_is_one_error_and_is_not_walked(
     assert errors[0].startswith(f"{tmp_path / 'profile.toml'}: cannot read file: ")
 
 
+@pytest.mark.parametrize("section", ["process", "catalogs", "catalogs/sleeves"])
+def test_misplaced_files_in_a_linked_section_are_reported(tmp_path: Path, section: str) -> None:
+    """The errors are those of a real directory, with the paths in the profile (#2220)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    folder = profile / section
+    (folder / "sub").mkdir()
+    for path in (folder / "EXTRA.TOML", folder / "sub" / "more.toml"):
+        path.write_text("# fictitious\n", encoding="utf-8")
+    before = check(profile)
+    assert [error for error in before if error.startswith(str(folder))] == [
+        f"{path}: {unexpected_profile_path_message(profile, path)}"
+        for path in (folder / "EXTRA.TOML", folder / "sub" / "more.toml")
+    ]
+    folder.rename(tmp_path / "elsewhere")
+    try:
+        folder.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    except (OSError, NotImplementedError) as error:  # Windows without the privilege
+        pytest.skip(f"symbolic links cannot be created: {error}")
+    assert check(profile) == before
+
+
 def test_a_section_file_named_only_toml_is_reported(tmp_path: Path) -> None:
     """``Path(".toml").suffix`` is empty; the file is neither loaded nor hashed (#710)."""
     profile = copy_profile(PROFILE_A, tmp_path / "a")
