@@ -379,10 +379,14 @@ def _check_thermocouples(result: SolidificationResult) -> None:
 class _Stream:
     """The open file as HDF5 sees it: its errors are kept in ``error`` instead of raised.
 
-    HDF5 cannot give up on a file. After a failed write it tries again when the file is closed
-    and when the process ends, and then it can crash the process (seen with HDF5 2.0.0 and a full
-    disk). So it is told that all went well, and the caller looks at ``error`` afterwards. For a
-    read this also tells an error of the disk from damaged content, which HDF5 reports alike.
+    Two other ways fail when the disk is full (seen with h5py 3.16.0 and HDF5 2.0.0). If HDF5
+    opens the file by its name, it tries a failed write again when the file is closed and when the
+    process ends, and can crash the process. If it gets a Python file that raises, the process
+    lives, but h5py cannot pass every error on: a ``SystemError`` comes out, or only a message on
+    stderr. So HDF5 is told that all went well, and the caller looks at ``error`` afterwards.
+    After an error the data and the position are wrong, so nothing read or written then counts.
+
+    For a read this also tells an error of the disk from damaged content, which HDF5 reports alike.
     """
 
     def __init__(self, handle: BinaryIO) -> None:
@@ -395,14 +399,21 @@ class _Stream:
             raise self.error
 
     def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
-        return self._handle.seek(offset, whence)
+        # The file is buffered: moving in it writes the buffer, so a full disk often shows here.
+        with self._kept():
+            return self._handle.seek(offset, whence)
+        return offset
 
     def tell(self) -> int:
-        return self._handle.tell()
+        with self._kept():
+            return self._handle.tell()
+        return 0
 
     def read(self, size: int = -1) -> bytes:
         # h5py takes only an object with this method for a file; it calls ``readinto``.
-        return self._handle.read(size)
+        with self._kept():
+            return self._handle.read(size)
+        return b""
 
     def readinto(self, buffer: Any) -> int:
         view = memoryview(buffer)
@@ -421,7 +432,7 @@ class _Stream:
     def truncate(self, size: int | None = None) -> int:
         with self._kept():
             self._handle.truncate(size)
-        return self._handle.tell() if size is None else size
+        return self.tell() if size is None else size
 
     def flush(self) -> None:
         with self._kept():
@@ -503,6 +514,7 @@ def save_solidification_result(
         )
     except OSError as error:
         raise _write_error(error, path) from error
+    stream: _Stream | None = None
     try:
         try:
             if existing is not None:
@@ -531,8 +543,11 @@ def save_solidification_result(
         # A failed removal must not hide the error that stopped the save.
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
-        if isinstance(error, OSError):
-            raise _write_error(error, path, temp_name) from error
+        # An error of the disk is the reason for whatever h5py raised after it. It is not raised
+        # itself: chained to the error of h5py it would make the cycle of :meth:`_Stream._kept`.
+        cause = stream.error if stream is not None and stream.error is not None else error
+        if isinstance(error, Exception) and isinstance(cause, OSError):
+            raise _write_error(cause, path, temp_name) from error
         raise
 
 
@@ -762,11 +777,11 @@ def load_solidification_result(
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name)
     with open(name, "rb") as handle:
-        if handle.read(len(_HDF5_SIGNATURE)) != _HDF5_SIGNATURE:
-            raise CorruptedResultsFileError(f"{name} is not a results file: it is not HDF5")
-        file_bytes = os.fstat(handle.fileno()).st_size
         stream = _Stream(handle)
         try:
+            if stream.read(len(_HDF5_SIGNATURE)) != _HDF5_SIGNATURE:
+                raise CorruptedResultsFileError(f"{name} is not a results file: it is not HDF5")
+            file_bytes = os.fstat(handle.fileno()).st_size
             with h5py.File(stream, "r") as file:
                 result = _Reader(file, name).read(file_bytes, max_uncompressed_bytes)
             stream.raise_error()

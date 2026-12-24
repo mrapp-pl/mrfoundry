@@ -24,7 +24,8 @@ What is here today:
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
   HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
-  limit. HDF5 comes with the package `h5py`.
+  limit. HDF5 comes with the package `h5py`. The notices of the libraries inside the `h5py` wheel
+  (HDF5, zlib) are not covered yet; they must be before the app bundles this package.
 
 ```python
 result = simulate_solidification(

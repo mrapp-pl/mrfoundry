@@ -29,6 +29,9 @@ from mrfoundry.solid.result import (
     TimeStepRecord,
 )
 from mrfoundry.solid.results_file import (
+    DEFAULT_MAX_RESULTS_BYTES,
+    MAX_JSON_BYTES,
+    RESULTS_FORMAT_VERSION,
     CorruptedResultsFileError,
     NewerResultsVersionError,
     ResultsFileError,
@@ -51,7 +54,10 @@ from mrfoundry.solid.update_step import (
 
 __all__ = [
     "BOX_HEATING_TOLERANCE",
+    "DEFAULT_MAX_RESULTS_BYTES",
     "DEFAULT_SAFETY_FACTOR",
+    "MAX_JSON_BYTES",
+    "RESULTS_FORMAT_VERSION",
     "Adiabatic",
     "ConductionProblem",
     "Convection",

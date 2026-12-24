@@ -1130,59 +1130,141 @@ def test_a_failed_save_leaves_the_old_file(
     assert os.listdir(saved.parent) == [saved.name]
 
 
-def test_one_failed_write_among_good_ones_is_not_forgotten(
-    saved: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.filterwarnings("error")  # an error that h5py cannot pass on is only a warning
+@pytest.mark.parametrize("lasting", [False, True], ids=["once", "from then on"])
+@pytest.mark.parametrize(
+    ("action", "method"),
+    [
+        ("save", "seek"),
+        ("save", "tell"),
+        ("save", "write"),
+        ("save", "truncate"),
+        ("save", "flush"),
+        ("load", "seek"),
+        ("load", "tell"),
+        ("load", "read"),
+        ("load", "readinto"),
+    ],
+)
+def test_any_failed_call_of_the_file_is_an_error_of_the_disk(
+    saved: Path, monkeypatch: pytest.MonkeyPatch, action: str, method: str, lasting: bool
 ) -> None:
+    """A buffered file writes when it is moved, so ``seek`` can be the call that fails."""
     before = saved.read_bytes()
-    count = {"calls": 0, "fail at": 0}
+    calls, failing_call = 0, sys.maxsize
 
-    class FailingOnce(FailingFile):
-        def readinto(self, buffer: Any) -> int:
-            return int(self.handle.readinto(buffer))
+    class FailingCall:
+        def __init__(self, handle: Any) -> None:
+            self.handle = handle
 
-        def write(self, data: Any) -> int:
-            count["calls"] += 1
-            if count["calls"] == count["fail at"]:
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self.handle.close()
+
+        def __getattr__(self, name: str) -> Any:
+            return self.failing if name == method else getattr(self.handle, name)
+
+        def failing(self, *arguments: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            if calls == failing_call or (lasting and calls > failing_call):
                 raise OSError(errno.EIO, "device error")
-            return int(self.handle.write(data))
+            return getattr(self.handle, method)(*arguments)
 
-    def opened(path: str, mode: str) -> FailingOnce:
-        return FailingOnce(open(path, mode))
+    def run() -> None:
+        if action == "save":
+            save_solidification_result(result(), saved)
+        else:
+            load_solidification_result(saved)
+
+    def opened(path: str, mode: str) -> FailingCall:
+        return FailingCall(open(path, mode))
 
     monkeypatch.setattr(results_file, "open", opened, raising=False)
-    save_solidification_result(result(), saved)
-    writes = count["calls"]
-    assert writes > 10
-    for number in range(1, writes + 1):
-        count.update({"calls": 0, "fail at": number})
-        with pytest.raises(OSError, match="device error"):
-            save_solidification_result(result(warnings=()), saved)
+    run()
+    good_calls = calls
+    assert good_calls > 0
+    for number in range(1, good_calls + 1):
+        calls, failing_call = 0, number
+        with pytest.raises(OSError, match="device error") as caught:
+            run()
+        assert (caught.value.errno, caught.value.filename) == (errno.EIO, str(saved))
         assert saved.read_bytes() == before
+        assert os.listdir(saved.parent) == [saved.name]
+    assert h5py.h5f.get_obj_count(h5py.h5f.OBJ_ALL, h5py.h5f.OBJ_FILE) == 0
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"), [(SystemError, OSError), (KeyboardInterrupt, KeyboardInterrupt)]
+)
+def test_the_error_of_the_disk_explains_a_later_error_of_the_library(
+    saved: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raised: type[BaseException],
+    expected: type[BaseException],
+) -> None:
+    before = saved.read_bytes()
+
+    def write(_file: Any, _arrays: Any, _documents: Any, stream: Any) -> None:
+        stream.error = OSError(errno.ENOSPC, "no space")
+        raise raised("from the library, or from Ctrl+C")
+
+    monkeypatch.setattr(results_file, "_write", write)
+    with pytest.raises(expected) as caught:
+        save_solidification_result(result(), saved)
+    if isinstance(caught.value, OSError):
+        assert (caught.value.errno, caught.value.filename) == (errno.ENOSPC, str(saved))
+    assert saved.read_bytes() == before
+    assert os.listdir(saved.parent) == [saved.name]
+
+
+def result_to_fill_a_disk(cells: int) -> SolidificationResult:
+    """The small result, or one with ``cells`` metal cells along each edge."""
+    if cells == 0:
+        return result()
+    field = frozen(np.linspace(300.0, 900.0, cells**3).reshape((cells,) * 3))
+    ids = np.full(field.shape, METAL, dtype=np.uint8)
+    return result(
+        domain=replace(grid(), material_ids=ids),
+        outputs=(OutputState(2.0, field, field, 0.0, 0.0),),
+        liquidus_time_s=field,
+        solidification_time_s=field,
+        thermocouples=(),
+    )
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX resource limits only")
-def test_a_disk_that_fills_up_leaves_the_old_file(saved: Path) -> None:
-    """The real thing, at any point of the file; HDF5 on its own crashed the process here."""
+@pytest.mark.parametrize("cells", [0, 9])
+def test_a_disk_that_fills_up_leaves_the_old_file(saved: Path, cells: int) -> None:
+    """The real thing, at any point of the file; HDF5 on its own crashed the process here.
+
+    With 9 cells along each edge a field is larger than the buffer of the file.
+    """
+    save_solidification_result(result_to_fill_a_disk(cells), saved)
     before = saved.read_bytes()
     script = """
         import resource, sys
         sys.path.insert(0, sys.argv[1])
-        from test_results_file import result, save_solidification_result
+        from test_results_file import result_to_fill_a_disk, save_solidification_result
+        given = result_to_fill_a_disk(int(sys.argv[4]))
         failed = 0
         for limit in range(0, int(sys.argv[3]), 499):
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, resource.RLIM_INFINITY))
             try:
-                save_solidification_result(result(), sys.argv[2])
+                save_solidification_result(given, sys.argv[2])
             except OSError as error:
                 assert sys.argv[2] in str(error) and ".tmp" not in str(error), error
                 failed += 1
             else:
                 raise AssertionError(f"saved within {limit} bytes")
         resource.setrlimit(resource.RLIMIT_FSIZE, (resource.RLIM_INFINITY,) * 2)
-        save_solidification_result(result(), sys.argv[2] + ".new")
+        save_solidification_result(given, sys.argv[2] + ".new")
         print(failed)
     """
-    done = in_a_new_process(script, saved, len(before))
+    done = in_a_new_process(script, saved, len(before), cells)
+    # No "Exception ignored" either: h5py prints that for an error it cannot pass on.
     assert (done.returncode, done.stderr) == (0, "")
     assert int(done.stdout) > 10
     assert saved.read_bytes() == before
