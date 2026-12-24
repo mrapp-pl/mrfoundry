@@ -9,23 +9,25 @@ What stands next to the fields
 ------------------------------
 
 Which value is "in the fields" is not remembered but compared: the numbers and the source keys of a
-candidate stand there. So it also holds for a loaded file, and it ends with the first change. While
-it holds, all warnings of the profile for the value stand there, because the calculation does not
-repeat them. They follow the inputs: with another mass the same value may get another warning. When
-the fields name a foundry profile as the source and no candidate stands in them, the panel says so.
+candidate stand there, perhaps with keys that the user added. So it also holds for a loaded file,
+and it ends with the first change. While it holds, all warnings of the profile for the value stand
+there, because the calculation does not repeat them. They follow the inputs: with another mass the
+same value may get another warning. When the fields name a foundry profile as the source and no
+candidate stands in them, the panel says so.
 
 A changed number
 ----------------
 
 A source key of a profile must not stay next to a number that is not the profile's. The picker
-remembers the numbers that a key came with, from a picked value or a loaded file
-(:class:`_KeptKeys`), and takes the key out of its field when the user changes one of them. A key
-that the user typed is left alone: it may be typed before its number.
+remembers the numbers that a key came with (:class:`_KeptKeys`), from a picked value, a loaded file
+or fields in which it recognizes a value of the profile, and takes the key out of its field when the
+user changes one of them. Any other key that the user typed is left alone: it may be typed before
+its number.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, cast
 
@@ -52,7 +54,6 @@ from mrfoundry.workflow import (
     GatingRatioInput,
     LossCoefficientInput,
     PourTimeMethod,
-    SourcedValue,
     SqrtMassPourTime,
     VelocityLimitInput,
 )
@@ -95,6 +96,7 @@ class OfferBox(QWidget):
         self.keys_removed = False
         """Whether a hand-made change has just taken the profile's key away."""
         self._in_fields: ProfileCandidate[OfferedValue] | None = None
+        self._in_part = False
         self._names_profile = False
         self._decimal_point: str = "."
         self.heading = QLabel(self)
@@ -133,6 +135,7 @@ class OfferBox(QWidget):
         offer: Offer[OfferedValue],
         in_fields: ProfileCandidate[OfferedValue] | None,
         *,
+        in_part: bool,
         names_profile: bool,
         input_name: str,
         decimal_point: str,
@@ -142,13 +145,14 @@ class OfferBox(QWidget):
         Args:
             offer: What the profile offers.
             in_fields: The candidate that the fields hold, if any.
+            in_part: Whether they hold only one of its two numbers, which a filter has.
             names_profile: Whether a source key in the fields is that of a foundry profile.
             input_name: What the values are for, translated.
             decimal_point: Decimal separator of the UI language.
         """
         chosen = self.chosen
         self.offer, self._in_fields, self._names_profile = offer, in_fields, names_profile
-        self._decimal_point = decimal_point
+        self._in_part, self._decimal_point = in_part, decimal_point
         items = [self.tr("(not chosen)"), *map(self._item_text, offer.candidates)]
         if items != [self.list.itemText(index) for index in range(self.list.count())]:
             blocked = self.list.blockSignals(True)
@@ -188,8 +192,11 @@ class OfferBox(QWidget):
                 )
             )
         if in_fields is not None:
+            value = self._item_text(in_fields)
             paragraphs.append(
-                self.tr("In the fields: {value}").format(value=self._item_text(in_fields))
+                self.tr("Only one number of it is in the fields: {value}").format(value=value)
+                if self._in_part
+                else self.tr("In the fields: {value}").format(value=value)
             )
             paragraphs.append(self._details(in_fields))
         elif self._names_profile:
@@ -359,9 +366,20 @@ class ProfilePicker:
             ),
         ):
             shown = cast(Offer[OfferedValue], offer)
+            in_fields = None
+            held: dict[_SourceEntry, tuple[str, ...]] = {}
+            for candidate in shown.candidates:
+                held = self._held_sources(candidate.value) or {}
+                if held:
+                    in_fields = candidate
+                    break
+            numbers = self._numbers()
+            for source, keys in held.items():
+                self._kept[source] = _KeptKeys(keys, numbers[source]())
             box.set_state(
                 shown,
-                next((c for c in shown.candidates if self._is_in_fields(c.value)), None),
+                in_fields,
+                in_part=in_fields is not None and len(held) < _part_count(in_fields.value),
                 names_profile=any(map(_profile_keys, sources)),
                 input_name=name.text(),
                 decimal_point=panel.decimal_point(),
@@ -431,51 +449,55 @@ class ProfilePicker:
                 tuple(row.pour_time.value for row in rows),
                 panel.chart_basis.choice,
             ),
-            panel.ratio_source: lambda: tuple(entry.value for entry in panel.ratio),
+            panel.ratio_source: lambda: (
+                *(entry.value for entry in panel.ratio),
+                panel.system_type.choice,
+            ),
             panel.velocity_limit.source: lambda: (panel.velocity_limit.number.value,),
             panel.filter_capacity.source: lambda: (panel.filter_capacity.number.value,),
             panel.filter_ratio.source: lambda: (panel.filter_ratio.number.value,),
         }
 
-    def _is_in_fields(self, value: OfferedValue) -> bool:
-        """Whether the fields in use hold the numbers and the source keys of ``value``."""
+    def _held_sources(self, value: OfferedValue) -> dict[_SourceEntry, tuple[str, ...]] | None:
+        """The source fields in use whose numbers and keys are those of ``value``.
+
+        Each with the keys that came with the value; the user may have added others. ``None`` when
+        no part of the value is in the fields. Only a filter can be there in part.
+        """
         panel, numbers = self._panel, self._numbers()
-
-        def holds(source: _SourceEntry, keys: Sequence[str], *expected: object) -> bool:
-            return source.keys == tuple(keys) and numbers[source]() == expected
-
-        def holds_criterion(source: _SourceEntry, criterion: SourcedValue | None) -> bool:
-            if criterion is None:
-                return holds(source, (), None)
-            return holds(source, criterion.source_keys, criterion.value)
-
         method = panel.pour_time_method.choice
+        parts: list[tuple[_SourceEntry, tuple[str, ...], tuple[object, ...]]] = []
         match value:
-            case LossCoefficientInput():
-                bounds = value.valid_range
+            case LossCoefficientInput(valid_range=bounds):
                 ends = (None, None) if bounds is None else (bounds.min, bounds.max)
-                return holds(panel.loss.source, value.source_keys, value.value, *ends)
+                parts.append((panel.loss.source, value.source_keys, (value.value, *ends)))
             case SqrtMassPourTime(coefficient_s_per_sqrt_kg=coefficient):
-                return method == PourTimeMethod.SQRT_MASS and holds(
-                    panel.coefficient.source,
-                    coefficient.source_keys,
-                    coefficient.value,
-                    value.mass_basis,
-                )
+                if method == PourTimeMethod.SQRT_MASS:
+                    expected = (coefficient.value, value.mass_basis)
+                    parts.append((panel.coefficient.source, coefficient.source_keys, expected))
             case ChartPourTime(chart=chart):
-                return method == PourTimeMethod.CHART and holds(
-                    panel.chart_source, value.source_keys, chart.x, chart.y, value.mass_basis
-                )
+                if method == PourTimeMethod.CHART:
+                    points = (chart.x, chart.y, value.mass_basis)
+                    parts.append((panel.chart_source, value.source_keys, points))
             case GatingRatioInput():
-                return holds(panel.ratio_source, value.source_keys, *value.ratio)
+                ratio = (*value.ratio, value.system_type)
+                parts.append((panel.ratio_source, value.source_keys, ratio))
             case VelocityLimitInput(velocity_limit_m_per_s=limit):
-                return holds(panel.velocity_limit.source, limit.source_keys, limit.value)
+                parts.append((panel.velocity_limit.source, limit.source_keys, (limit.value,)))
             case FilterCriteria():
-                return (
-                    panel.filters_check.isChecked()
-                    and holds_criterion(panel.filter_capacity.source, value.capacity_kg_per_m2)
-                    and holds_criterion(panel.filter_ratio.source, value.filter_to_choke_ratio)
-                )
+                if panel.filters_check.isChecked():
+                    for source, criterion in (
+                        (panel.filter_capacity.source, value.capacity_kg_per_m2),
+                        (panel.filter_ratio.source, value.filter_to_choke_ratio),
+                    ):
+                        if criterion is not None:
+                            parts.append((source, criterion.source_keys, (criterion.value,)))
+        held = {
+            source: keys
+            for source, keys, expected in parts
+            if set(keys) <= set(source.keys) and numbers[source]() == expected
+        }
+        return held or None
 
     # -- source keys -------------------------------------------------------------------
 
@@ -539,8 +561,8 @@ class ProfilePicker:
         if profile is None:
             return QCoreApplication.translate(
                 "ProfilePicker",
-                "No foundry profile is loaded, so no value is offered. Choose one with File > "
-                "Foundry profile, or enter the values yourself.",
+                "No foundry profile is loaded, so no value is offered. The status bar says more. "
+                "Choose a profile with File > Foundry profile, or enter the values yourself.",
             )
         problem = self._offers_problem()
         name = QCoreApplication.translate(
@@ -587,6 +609,13 @@ class ProfilePicker:
         return localize_number(
             format_significant(mass_kg, _MASS_DIGITS), self._panel.decimal_point()
         )
+
+
+def _part_count(value: OfferedValue) -> int:
+    """How many source fields ``value`` fills with a number."""
+    if isinstance(value, FilterCriteria):
+        return sum(c is not None for c in (value.capacity_kg_per_m2, value.filter_to_choke_ratio))
+    return 1
 
 
 def _profile_keys(source: _SourceEntry) -> tuple[str, ...]:

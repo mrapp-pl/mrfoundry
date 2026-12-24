@@ -202,6 +202,38 @@ def test_the_loss_coefficient_is_looked_up_for_the_gross_poured_mass(
     ]
 
 
+def test_the_loss_coefficient_is_checked_against_the_head_of_the_calculation(
+    written: Callable[[str], Profile],
+) -> None:
+    method = 'effective_head_method = "two_heights"'
+    profile = written(_parameter("loss_coefficient", 0.1, "1", method))
+    (candidate,) = gating_offers(profile, _FOR_ANY_ALLOY).loss_coefficient.candidates
+    assert any("the query has 'fill_profile'" in w.message for w in candidate.warnings)
+
+
+def test_a_velocity_for_the_mass_takes_the_place_of_the_general_one(
+    written: Callable[[str], Profile],
+) -> None:
+    profile = written(
+        _parameter("made_up_speed", 1.0, "m/s", 'entry_id = "any_mass"')
+        + _parameter("made_up_speed", 2.0, "m/s", _for_mass("light_casting", 0, 50, "casting"))
+    )
+    known = dataclasses.replace(_FOR_ANY_ALLOY, gross_poured_mass_kg=500.0)
+    assert _entries(gating_offers(profile, known).velocity_limit) == ["light_casting"]
+
+
+def test_a_value_without_a_mass_basis_gets_the_warnings_of_both_masses(
+    written: Callable[[str], Profile],
+) -> None:
+    domain = "input_domain = { mass_kg = { min = 0.0, max = 25.0 } }"
+    profile = written(_parameter("made_up_speed", 1.0, "m/s", domain))
+    # 20 kg of the casting are inside, 60 kg gross are not.
+    (candidate,) = gating_offers(profile, _FOR_ANY_ALLOY).velocity_limit.candidates
+    messages = [warning.message for warning in candidate.warnings]
+    assert any("(input_domain)" in message for message in messages)
+    assert len(messages) == len(set(messages))
+
+
 def test_a_missing_gross_mass_is_not_reported_for_a_value_of_the_casting_mass(
     written: Callable[[str], Profile],
 ) -> None:

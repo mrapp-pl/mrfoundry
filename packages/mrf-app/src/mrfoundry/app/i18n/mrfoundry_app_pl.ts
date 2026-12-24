@@ -3101,6 +3101,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Wartość zmieniono ręcznie, więc usunięto klucz źródła z profilu.</translation>
     </message>
     <message>
+        <source>Only one number of it is in the fields: {value}</source>
+        <translation>W polach jest tylko jedna z jej liczb: {value}</translation>
+    </message>
+    <message>
         <source>In the fields: {value}</source>
         <translation>W polach: {value}</translation>
     </message>
@@ -3207,8 +3211,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
 <context>
     <name>ProfilePicker</name>
     <message>
-        <source>No foundry profile is loaded, so no value is offered. Choose one with File &gt; Foundry profile, or enter the values yourself.</source>
-        <translation>Nie wczytano profilu odlewni, więc nie ma proponowanych wartości. Wybierz go w menu Plik &gt; Profil odlewni albo wpisz wartości samodzielnie.</translation>
+        <source>No foundry profile is loaded, so no value is offered. The status bar says more. Choose a profile with File &gt; Foundry profile, or enter the values yourself.</source>
+        <translation>Nie wczytano profilu odlewni, więc nie ma proponowanych wartości. Więcej informacji jest na pasku stanu. Wybierz profil w menu Plik &gt; Profil odlewni albo wpisz wartości samodzielnie.</translation>
     </message>
     <message>
         <source>Foundry profile: {name} (r{revision})</source>

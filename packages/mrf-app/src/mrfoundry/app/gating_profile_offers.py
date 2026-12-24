@@ -13,7 +13,8 @@ A query has one mass and one mass basis:
   shape of the casting, which is the head of the calculation.
 * A pour time coefficient, a chart, a ratio preset and a velocity limit each state their own basis.
   So they are looked up twice, with the casting mass and with the gross poured mass, and each answer
-  is kept only for the basis that the value states. The calculation takes the same mass for it.
+  is kept only for the basis that the value states. The calculation takes the same mass for it. A
+  value that states no basis gets the warnings of both masses.
 
 Values that the profile states for a mold type of its own are never offered, because the panel knows
 only the kind of mold. :attr:`Offer.for_mold_type` names them.
@@ -262,7 +263,7 @@ def _for_each_basis[T](
         left_out = find(resolver, _query(known, basis, **changes)).left_out
         found.append(
             ProfileCandidates(
-                candidates=tuple(c for c in stated.candidates if c.mass_basis in (None, basis)),
+                candidates=stated.candidates,
                 left_out=tuple(
                     item for item in left_out if not _is_for_other_mass(resolver, item, basis)
                 ),
@@ -306,7 +307,9 @@ def _joined[T](parts: Iterable[ProfileCandidates[T]]) -> ProfileCandidates[T]:
     left_out: dict[LeftOut, None] = {}
     for part in parts:
         for candidate in part.candidates:
-            candidates.setdefault(candidate.id, candidate)
+            known = candidates.get(candidate.id, candidate)
+            warnings = tuple(dict.fromkeys((*known.warnings, *candidate.warnings)))
+            candidates[candidate.id] = replace(known, warnings=warnings)
         left_out.update(dict.fromkeys(part.left_out))
     return ProfileCandidates(candidates=tuple(candidates.values()), left_out=tuple(left_out))
 

@@ -377,6 +377,34 @@ def test_each_number_of_a_picked_value_guards_its_key(panel: GatingInputPanel) -
     assert panel.filter_capacity.source.keys  # its number is still that of the profile
 
 
+def test_a_key_that_the_user_adds_leaves_the_warnings(shown: _Shown, foundry_b: Profile) -> None:
+    panel = shown.panel
+    panel.set_profile(foundry_b, "fictitious_steel_b", _VOLUME_M3)
+    _pick(panel.loss_offer, "b_loss_coefficient_steel")
+    panel.loss_offer.choose(None)
+    panel.loss.source.edit.setText(f"{B_KEY}b_loss_coefficient_steel, FakeMu2000")
+    assert panel.loss_offer.text().startswith("In the fields: 0.333")
+    assert "is a draft" in panel.loss_offer.text()
+    _retype(panel, panel.loss.number.edit, "0.34")
+    assert panel.loss.source.keys == ("FakeMu2000",)
+
+
+def test_a_filter_can_stay_in_part(panel: GatingInputPanel) -> None:
+    _pick(panel.filter_offer, "a_filter_1")
+    panel.filter_ratio.number.edit.setText("5")
+    text = panel.filter_offer.text()
+    assert "Only one number of it is in the fields: 1111 kg/m², 3.33 : 1" in text
+    assert "does not offer this value" not in text
+
+
+def test_another_system_type_is_not_that_of_the_preset(panel: GatingInputPanel) -> None:
+    panel.mold_class.set_choice("sand")
+    _pick(panel.ratio_offer, "a_steel_pressurized")
+    panel.system_type.set_choice("unpressurized")
+    assert panel.ratio_source.is_blank
+    assert "In the fields" not in panel.ratio_offer.text()
+
+
 def test_what_the_profile_does_not_state_can_be_added(panel: GatingInputPanel) -> None:
     _pick(panel.loss_offer, "steel")
     panel.head_method.set_choice("fill_profile")
@@ -387,12 +415,20 @@ def test_a_key_that_the_user_types_before_its_number_stays(panel: GatingInputPan
     _retype(panel, panel.loss.source.edit, f"{A_KEY}a_loss_coefficient_steel")
     _retype(panel, panel.loss.number.edit, "0.111")
     assert panel.loss.source.keys == (A_KEY + "a_loss_coefficient_steel",)
+    # Once the panel recognizes the value, the key is guarded like that of a picked one.
+    panel.loss_min.edit.setText("0.1")
+    panel.loss_max.edit.setText("0.2")
+    assert panel.loss_offer.text().startswith("In the fields: 0.111")
+    _retype(panel, panel.loss.number.edit, "0.12")
+    assert panel.loss.source.is_blank
 
 
 def _fill_and_save(panel: GatingInputPanel, path: Path) -> None:
     _pick(panel.loss_offer, "steel")
     panel.mold_class.set_choice("sand")
     _pick(panel.ratio_offer, "a_steel_pressurized")
+    _pick(panel.filter_offer, "a_filter_1")
+    panel.filter_count.edit.setText("1")
     for entry, text in (
         (panel.metal_level, "200"),
         (panel.density_liquid.number, "7000"),
@@ -422,6 +458,9 @@ def test_a_loaded_value_is_recognized_and_guarded_too(
     assert "states no effective_head_method" in panel.loss_offer.text()
     _retype(panel, panel.loss.number.edit, "0.12")
     assert panel.loss.source.keys == ()
+    # The vendor document came with the number too.
+    _retype(panel, panel.filter_capacity.number.edit, "2222")
+    assert panel.filter_capacity.source.is_blank
     assert panel.ratio_source.keys == (A_KEY + "a_steel_pressurized",)
 
 
