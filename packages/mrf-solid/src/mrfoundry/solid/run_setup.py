@@ -105,7 +105,7 @@ class RunSetup:
         initial_temperature_k: temperature per material ID at time zero.
         materials: the materials used, by id, interfaces included.
         outer_mold_cells: flat indices of the mold cells with an outer face, other than one on
-            a symmetry plane.
+            a symmetry plane or toward the shaft above an open metal surface.
         warnings: warnings of the inputs.
         source_keys: BibTeX keys of the properties used.
     """
@@ -366,6 +366,29 @@ def _outer_layers(domain: MaterialDomain) -> Iterator[tuple[Side, int, NDArray[n
             yield Side.OUTSIDE, axis, mask
 
 
+def _shafts(domain: MaterialDomain, metal: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """The cells outside the domain in a straight line from an open metal face.
+
+    The mold beside such a shaft warms because the metal is near, not because the box is small.
+    """
+    outside = domain.material_ids == 0
+    shafts = np.zeros(domain.shape, dtype=np.bool_)
+    if not outside.any():
+        return shafts
+    for axis in AXES:
+        # Views with the axis first; the last assignment goes through to ``shafts``.
+        empty, source = np.moveaxis(outside, axis, 0), np.moveaxis(metal, axis, 0)
+        result = np.moveaxis(shafts, axis, 0)
+        count = len(empty)
+        for order in (range(1, count), range(count - 2, -1, -1)):
+            back = -order.step
+            line = np.zeros(empty.shape[1:], dtype=np.bool_)
+            for layer in order:
+                line = empty[layer] & (line | source[layer + back])
+                result[layer] |= line
+    return shafts
+
+
 def _outer_faces(
     domain: MaterialDomain, outer: OuterConditions, notes: _Notes
 ) -> tuple[tuple[OuterFaces, ...], IndexArray, float]:
@@ -373,6 +396,7 @@ def _outer_faces(
     metal = domain.mask_of(*(category for category in MaterialCategory if category.is_metal))
     groups: list[OuterFaces] = []
     outer_mold = np.zeros(domain.shape, dtype=np.bool_)
+    shafts = _shafts(domain, metal)
     open_metal_m2 = 0.0
     for side, axis, layer in _outer_layers(domain):
         area_m2 = domain.cell_volume_m3 / domain.spacing_m[axis]
@@ -390,8 +414,13 @@ def _outer_faces(
                 continue  # neither an end of the mold box nor an open metal surface
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
-            else:
+            elif side is not Side.OUTSIDE:
                 outer_mold |= mask
+            else:
+                low, high = lower_cells(axis), upper_cells(axis)
+                for own, other in ((low, high), (high, low)):
+                    empty = (domain.material_ids[other] == 0) & ~shafts[other]
+                    outer_mold[own] |= mask[own] & empty
             _note_source(condition, notes)
             if not isinstance(condition, Adiabatic):
                 groups.append(_faces(cells, axis, condition))
@@ -472,7 +501,9 @@ def _add_model_warnings(
             WarningCode.LOW_CONFIDENCE,
             OPEN_METAL_QUANTITY,
             f"{open_metal_m2:.6g} m2 of metal surface is open; insulating and exothermic covers "
-            "are not modeled, only the condition given for the surface",
+            "are not modeled, only the condition given for the surface. Radiation is not modeled "
+            "either, and it takes much of the heat that hot open metal loses: unless the given "
+            "condition includes it, the metal freezes sooner than calculated",
             open_metal_m2,
         )
 

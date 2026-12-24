@@ -32,6 +32,17 @@ Whether an alloy and a mold material touch is known only when the domain is buil
 
 The roles are casting, riser, gating, chill, sleeve and core. All metal is of the alloy of the casting. A core is a body of sand with a material of its own.
 
+## Open tops
+
+The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
+
+The mold always stands above an open top, by the sand thickness on that side and at least by one cell. This has two effects:
+
+- If the top is really level with the mold, the mold above it takes up heat that it would not take up in reality, so the metal freezes too soon: by about 10 % for a block of 80 mm with 80 mm of sand (fictitious materials, issue #2503). How much depends on the materials and the shape, and a finer grid does not help. A smaller sand thickness on that side makes the error smaller. A time that is too short is on the safe side for a riser, but not for an open casting.
+- If the mold really stands higher, it gives off heat to the shaft above the metal. The calculation leaves that out unless `outer.sides` has a condition for it (`Side.OUTSIDE`), so the metal freezes slightly too late.
+
+Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
+
 ## Estimate and limits
 
 | Figure | How it is found |
@@ -54,11 +65,12 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
 | Outer sides of the mold box warm up before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
 | Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
+| Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
-| Open metal surface without a cover | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | cannot occur here: the domain puts sand around all metal. In the solver: `test_metal_next_to_a_cell_outside_the_domain_is_open` in `packages/mrf-solid/tests/test_solidification_solver.py` |
+| Open metal surface: covers and radiation are left out | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | `test_a_plate_cools_through_its_open_top_as_calculated_by_hand` |
+| Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
-| Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
 | Symmetry plane in the mold, so it cannot cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
@@ -67,6 +79,6 @@ The result also holds the warnings of the import, the grid, the bodies (for exam
 
 - A casting cannot be cut in half at a plane of symmetry. There is always mold between the metal and the sides of the box, so the cut face gives off heat to it and the calculated time is too short. How much depends on the shape: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. Model the whole casting. A run with a `SymmetryPlane` in `outer.sides` warns. Half a model without one gives no such warning, because the program cannot tell that it is a half.
 - `SymmetryPlane` in `outer.sides` is only for a plane in the mold, with the mirror image of the casting at the same distance on its other side. The warning about a small mold box suggests such a plane; it does not mean half a casting.
-- A riser that is open to the air cannot be described: the domain has sand above it.
+- Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
 - The staircase area ratio is reported but not corrected.
 - The results stay in memory; nothing is stored in the project.
