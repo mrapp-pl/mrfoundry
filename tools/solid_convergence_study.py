@@ -8,20 +8,22 @@ Usage::
 **Every material in this tool is fictitious.** The values are chosen to have the size of steel
 and sand, they describe no real material, and none of them may be copied into ``data/``.
 
-Parts, each of about a minute or less (the grid part of the cube and the sphere take that per
-contact, so give ``--contacts`` to split them), and independent of each other:
+Parts, independent of each other. Each takes from half a minute to a minute and a half;
+``grid-sphere``, ``grid-cube``, ``staircase`` and ``voxels-curved`` take that for each contact, so
+give ``--contacts`` to split them:
 
 * ``reference``: checks of the one-dimensional reference itself.
 * ``grid-plate``, ``grid-cylinder``, ``grid-sphere``, ``grid-cube``: last solidification time and
   temperature curves at fixed points for a voxel size h, h/2, h/4 and h/8, with the observed
   order.
 * ``time-step``: the effect of the step safety factor.
-* ``staircase``: solids that are turned or curved against the grid.
+* ``staircase``, ``staircase-fine``: solids that are turned or curved against the grid.
 * ``sand-box``: the thickness of the sand and the warning about it.
 * ``voxels-plate``, ``voxels-curved``: the error against the number of voxels across the wall.
 * ``materials``: the same for other fictitious materials.
 
-``--contacts`` changes the grid parts and ``voxels-curved``, ``--voxels`` the grid parts only.
+``--contacts`` changes the grid parts, ``staircase`` and ``voxels-curved``; ``--voxels`` changes
+the grid parts only.
 
 The solids are those of ``mrfoundry.geometry.t0``, voxelized with ``generate_voxel_grid`` and put
 into sand with ``generate_material_domain``. To save time only a part of the domain is computed
@@ -350,6 +352,17 @@ def outer_warming_k(
     return warmest
 
 
+def wall_area_m2(
+    body: Body, solid: t0.T0Solid, domain: MaterialDomain, keep: Sequence[str]
+) -> float:
+    """Area of the ideal wall towards the sand in the part that is computed, without the cuts."""
+    hx_m, hy_m, hz_m = domain.spacing_m
+    if body.keep.count("one") == 2:
+        return 2.0 * hx_m * hy_m
+    area_m2 = math.pi * body.wall_m * hz_m if body.keep.count("one") else solid.area_m2
+    return float(area_m2 / 2.0 ** list(keep).count("half"))
+
+
 @dataclass(frozen=True, eq=False)
 class Run:
     """What the study takes from a run of the solver.
@@ -366,7 +379,7 @@ class Run:
     history_k: FloatArray
     warming_k: float
     box_warning_k: float | None
-    area_ratio: float | None
+    area_ratio: float
     volume_ratio: float
     cells: int
     steps: int
@@ -414,6 +427,10 @@ def run_solver(
     box = [w.value for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
     unfinished = any(w.quantity == "metal_not_solid_volume_m3" for w in result.warnings)
     curves = [record.temperature_k for record in result.thermocouples]
+    metal_and_sand = (
+        *domain.table.ids_of(MaterialCategory.CASTING),
+        *domain.table.ids_of(MaterialCategory.SAND),
+    )
     return Run(
         voxel_m=max(domain.spacing_m),
         voxels=body.wall_m / max(domain.spacing_m),
@@ -422,7 +439,7 @@ def run_solver(
         history_k=np.column_stack(curves) if curves else np.zeros((0, 0)),
         warming_k=outer_warming_k(domain, result.outputs[-1].temperature_k, keep),
         box_warning_k=box[0] if box and whole else None,
-        area_ratio=generated.interfaces[0].area_ratio,
+        area_ratio=domain.face_area_m2(*metal_and_sand) / wall_area_m2(body, solid, domain, keep),
         volume_ratio=generated.domain.volume_of_m3(MaterialCategory.CASTING) / solid.volume_m3,
         cells=domain.cell_count,
         steps=result.time_step.step_count,
@@ -718,18 +735,67 @@ def time_step_study(_options: Options) -> tuple[str, list[Record]]:
             rows,
         ),
     ]
+
+    # The plates of issue #2409. One column of cells has no neighbors at its sides, so its step
+    # limit is three times that of a block of the same voxels; a third of it is the block's step.
+    rows = []
+    for wall_m, contact in ((0.008, 400.0), (0.02, 400.0), (0.02, 2000.0), (0.06, 2000.0)):
+        row = [f"plate {m_to_mm(wall_m):g} mm", contact_name(contact)]
+        for voxels in (4, 8):
+            for share in (1.0, 1.0 / 3.0):
+                small, large = (
+                    run_solver(
+                        plate(wall_m),
+                        wall_m / voxels,
+                        contact,
+                        sand_layer_m(wall_m),
+                        safety_factor=factor * share,
+                    ).solid_s
+                    for factor in (0.1, 1.0)
+                )
+                change = large / small - 1.0
+                records.append(
+                    {
+                        "body": "plate",
+                        "wall_m": wall_m,
+                        "contact_w_per_m2_k": contact_name(contact),
+                        "voxels": voxels,
+                        "share_of_column_limit": share,
+                        "change_from_factor_0.1_to_1": change,
+                    }
+                )
+                row.append(percent(change, 3))
+        rows.append(row)
+        progress(f"{row[0]} {row[1]}: done")
+    text += [
+        "",
+        "Change of the time from a factor of 0.1 to 1, for one column of cells (as everywhere in "
+        "this study) and for the steps of a block of the same voxels.",
+        "",
+        markdown(
+            ["solid", "h, W/(m2 K)"]
+            + [f"{n} voxels, {what}" for n in (4, 8) for what in ("column", "block")],
+            rows,
+        ),
+    ]
     return "\n".join(text), records
 
 
-def staircase_study(_options: Options) -> tuple[str, list[Record]]:
-    """The same cube along the grid and turned; cylinder and sphere with the area corrected."""
+def staircase_study(
+    contacts: Sequence[float], voxels: Sequence[int], *, short: bool = False
+) -> tuple[str, list[Record]]:
+    """The same cube along the grid and turned; cylinder and sphere with the area corrected.
+
+    ``short`` leaves out the corrected area and the bodies that the grid parts hold at the same
+    voxels or finer ones along the grid.
+    """
     sand_m = 0.03
-    voxels_m = (0.04 / 8, 0.04 / 16, 0.04 / 24)
+    edge = 0.04
+    voxels_m = [edge / n for n in voxels]
     records: list[Record] = []
     rows = []
-    edge = 0.04
-    for contact in (300.0, PERFECT):
-        aligned = [run_solver(cube(edge), edge / n, contact, sand_m).solid_s for n in (8, 16, 32)]
+    for contact in contacts:
+        aligned = [run_solver(cube(edge), edge / n, contact, sand_m).solid_s for n in (6, 12, 24)]
         cube_s = extrapolated(*aligned)
         for body, exact_s in (
             (cube(edge), cube_s),
@@ -740,8 +806,10 @@ def staircase_study(_options: Options) -> tuple[str, list[Record]]:
             if body.shape is not None:
                 exact_s = reference(body.shape, edge, contact, sand_m).solidification_time_s
             assert exact_s is not None
+            if short and body.name in ("cube", "cylinder"):
+                continue
             for divided in (False, True):
-                if divided and (math.isinf(contact) or body.name == "cube"):
+                if divided and (short or math.isinf(contact) or body.name == "cube"):
                     continue
                 row = [body.name, contact_name(contact), "yes" if divided else "no"]
                 row.append(number(exact_s, 1))
@@ -766,8 +834,7 @@ def staircase_study(_options: Options) -> tuple[str, list[Record]]:
                         }
                     )
                     row.append(percent(error, 1))
-                known = [r for r in ratios if r is not None]
-                row.insert(3, f"{min(known):.2f} to {max(known):.2f}")
+                row.insert(3, f"{min(ratios):.2f} to {max(ratios):.2f}")
                 rows.append(row)
                 progress(f"{' '.join(row[:3])}: done")
     text = [
@@ -842,9 +909,13 @@ def sand_box_study(_options: Options) -> tuple[str, list[Record]]:
         "",
     ]
     rows = []
-    shares = (0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 6.0)
+    shares = (0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
+    shell_m = 0.25e-3  # the same shells for every thickness, so that only the thickness differs
     for shape, wall_m in (("plate", 0.02), ("cylinder", 0.04)):
-        solutions = [reference(shape, wall_m, PERFECT, share * wall_m) for share in shares]
+        solutions = [
+            reference(shape, wall_m, PERFECT, share * wall_m, sand_voxel_m=shell_m)
+            for share in shares
+        ]
         for share, solution in zip(shares, solutions, strict=True):
             change = solution.solidification_time_s / solutions[-1].solidification_time_s - 1.0
             warned = solution.outer_warming_k > BOX_HEATING_TOLERANCE * (POUR_K - MOLD_K)
@@ -1222,7 +1293,8 @@ PARTS: dict[str, Callable[[Options], tuple[str, list[Record]]]] = {
     "grid-sphere": lambda options: grid_study(sphere(0.04), 0.03, options),
     "grid-cube": lambda options: grid_study(cube(0.04), 0.03, options),
     "time-step": time_step_study,
-    "staircase": staircase_study,
+    "staircase": lambda options: staircase_study(options.contacts, (8, 16)),
+    "staircase-fine": lambda _: staircase_study((300.0,), (24,), short=True),
     "sand-box": sand_box_study,
     "voxels-plate": plate_voxels_study,
     "voxels-curved": curved_voxels_study,
@@ -1264,7 +1336,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=_contact,
         default=list(CONTACTS),
         metavar="H",
-        help="grid parts and voxels-curved: heat transfer coefficients in W/(m2 K), or 'perfect'",
+        help="grid parts, staircase and voxels-curved: heat transfer coefficients in W/(m2 K), or 'perfect'",
     )
     parser.add_argument(
         "--voxels",

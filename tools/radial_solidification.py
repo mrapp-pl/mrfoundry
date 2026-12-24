@@ -57,7 +57,8 @@ TABLE_STEP_K = 0.02
 """Temperature step of the H(T) table. A numerical parameter."""
 
 RELATIVE_TOLERANCE = 1e-7
-"""Error tolerance of the time integration, relative to the enthalpy. A numerical parameter."""
+"""Error tolerance of the time integration, relative to the enthalpy at
+the end of the table of each material. A numerical parameter."""
 
 
 @dataclass(frozen=True)
@@ -146,7 +147,9 @@ def graded_edges_m(start_m: float, end_m: float, cells: int, ratio: float) -> Fl
     """Edges of shells whose widths grow geometrically, the last ``ratio`` times the first."""
     widths = np.geomspace(1.0, ratio, cells)
     edges = np.concatenate([[0.0], np.cumsum(widths)]) / np.sum(widths)
-    return start_m + (end_m - start_m) * edges
+    result = start_m + (end_m - start_m) * edges
+    result[-1] = end_m  # exact, not up to rounding: the middle of the metal is an end
+    return result
 
 
 def _half_shell_path_m(shape: str, inner_m: FloatArray, outer_m: FloatArray) -> FloatArray:
@@ -191,6 +194,13 @@ class _Shells:
         for part, table, at in zip(self._parts, self._tables, (metal_k, mold_k), strict=True):
             enthalpy[part] = np.interp(at, *table)
         return enthalpy
+
+    def enthalpy_scale(self) -> FloatArray:
+        """The enthalpy of each shell at the end of its table, the scale of the tolerance."""
+        scale = np.empty(self.centers_m.size)
+        for part, (_, values) in zip(self._parts, self._tables, strict=True):
+            scale[part] = values[-1]
+        return scale
 
     def solid_enthalpy(self) -> float:
         """The enthalpy of the metal at its solidus."""
@@ -276,7 +286,7 @@ def solve(
         events=last_liquid,
         dense_output=bool(len(output_times_s)),
         rtol=relative_tolerance,
-        atol=relative_tolerance * float(np.max(start)),
+        atol=relative_tolerance * shells.enthalpy_scale(),
         lband=1,
         uband=1,
     )
