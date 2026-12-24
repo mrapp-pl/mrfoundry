@@ -200,10 +200,11 @@ mm, although the block alone has about 7.7 mm. When the thick part has a modulus
 higher than the zone, the zone warns: "The modulus of a feeding zone includes its thinner parts
 (walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
 modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
-riser. That is usually on the safe side and can make the riser larger than needed. The volume to
-feed stays that of the whole zone." The thick part also loses heat into the thin wall, which this
-modulus does not count. In our examples it was between 7 % below and 35 % above the value of our own
-solidification solver.
+riser. That is usually on the safe side and can make the riser larger than needed, much larger where
+walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
+thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
+a block around the crossing of three plates it was about 40 to 100 % above it.
 
 **No warning is no proof.** The program does not split off a wall that is more than about half as
 thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
