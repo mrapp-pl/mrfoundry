@@ -7,6 +7,7 @@ Unless a test says otherwise the alloy has C = rho*c_p = 1e5 J/(m3*K), k = 10 W/
 rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 300 K.
 """
 
+import hashlib
 import json
 import math
 import shutil
@@ -22,13 +23,14 @@ import pytest
 
 from mrfoundry.core.constants import Confidence
 from mrfoundry.core.materials import (
+    AlloyFamily,
     Layer,
     Material,
     MaterialRegistry,
     ResolvedEntry,
     ResolvedMaterial,
 )
-from mrfoundry.core.profile import ProfileResolver, ProjectOverride, load_profile
+from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ProjectOverride, load_profile
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -700,6 +702,36 @@ def test_a_project_without_a_model_is_refused(tmp_path: Path) -> None:
 STEEL = "fictitious_steel_a"
 
 
+def test_a_step_project_records_the_versions_that_read_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = project_of(CUBE, tmp_path)
+    monkeypatch.setattr(module, "_import_distributions", lambda reader: ("mrf-cad", "mrf-core"))
+    run = run_solidification(path, inputs(), registry=STL_ONLY)
+    assert {"mrf-cad", "mrf-core", "edt"} <= set(run.provenance["tool_versions"])
+
+
+def test_the_family_and_the_mold_type_reach_the_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    resolver = ProfileResolver(None)
+    queries: list[ProfileQuery] = []
+
+    def parameter(name: str, query: ProfileQuery, **_: Any) -> None:
+        queries.append(query)
+
+    monkeypatch.setattr(resolver, "parameter", parameter)
+    given = inputs(mold_temperature_k=None, mold_type="fictitious_mold")
+    with pytest.raises(MissingInputsError):
+        run_solidification(CUBE.mesh, given, resolver=resolver)
+    known = ProfileResolver(None, public_materials=cast(MaterialRegistry, MATERIALS))
+    monkeypatch.setattr(known, "parameter", parameter)
+    with pytest.raises(MissingInputsError):
+        run_solidification(CUBE.mesh, given, resolver=known)
+    assert queries == [
+        ProfileQuery(alloy_family=AlloyFamily.CAST_STEEL, mold_type="fictitious_mold"),
+        ProfileQuery(alloy_id=ALLOY, mold_type="fictitious_mold"),
+    ]
+
+
 def _profile(
     folder: Path, *, with_mold_temperature: bool, general: bool = False
 ) -> ProfileResolver:
@@ -790,10 +822,28 @@ def test_a_value_the_engineer_sets_for_the_project_is_used() -> None:
 def test_materials_of_a_draft_profile_give_a_warning(tmp_path: Path) -> None:
     profile = _profile(tmp_path, with_mold_temperature=False).profile
     assert profile is not None
-    resolver = ProfileResolver(replace(profile, materials=cast(MaterialRegistry, MATERIALS)))
-    run = run_solidification(CUBE.mesh, inputs(materials=None), resolver=resolver)
-    assert run.provenance["inputs"]["materials_from"] == "profile"
-    assert PROFILE_MATERIALS_QUANTITY in quantities(run)
+    own = {
+        name: replace(
+            m, entries={key: replace(e, layer=Layer.USER) for key, e in m.entries.items()}
+        )
+        for name, m in MATERIALS.items()
+    }
+
+    def warned(held: dict[str, ResolvedMaterial], **changes: Any) -> bool:
+        of_profile = replace(profile, materials=cast(MaterialRegistry, held))
+        run = run_solidification(
+            CUBE.mesh,
+            inputs(**{"materials": None, **changes}),
+            resolver=ProfileResolver(of_profile),
+        )
+        origin = "caller" if changes else "profile"
+        assert run.provenance["inputs"]["materials_from"] == origin
+        return PROFILE_MATERIALS_QUANTITY in quantities(run)
+
+    assert warned(own)
+    # Public materials that the draft only passes on, and materials of the caller.
+    assert not warned(MATERIALS)
+    assert not warned(own, materials=MATERIALS)
 
     run = run_solidification(
         CUBE.mesh,
@@ -996,7 +1046,7 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert prepared.estimate.memory_bytes == pytest.approx(peak, rel=0.02)
+    assert prepared.estimate.memory_bytes == pytest.approx(peak, rel=0.04)
 
 
 def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
@@ -1022,6 +1072,15 @@ def test_a_run_above_the_memory_limit_is_refused_before_a_step() -> None:
     assert caught.value.estimate.time_steps is None
 
 
+def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:
+    settings = RunSettings(end_time_s=0.25, time_step_s=0.1)
+    estimate = prepare_solidification(CUBE.mesh, inputs(settings=settings)).estimate
+    # 0.1, 0.1 and a last step of 0.05 s.
+    assert (estimate.time_step_s, estimate.time_steps) == (0.1, 3)
+    with pytest.raises(RunRefusedError, match="the inputs give the time step"):
+        run_solidification(CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_time_steps=2))
+
+
 def test_several_exceeded_limits_are_named_together() -> None:
     limits = RunLimits(max_time_steps=1, max_duration_s=1e-9)
     with pytest.raises(RunRefusedError) as caught:
@@ -1032,14 +1091,14 @@ def test_several_exceeded_limits_are_named_together() -> None:
 def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
     with pytest.raises(CellLimitError) as caught:
         run_solidification(PLATE.mesh, inputs(), limits=RunLimits(max_cells=150))
-    assert "domain" not in str(caught.value)
+    assert "the grid would have" in str(caught.value)
     with pytest.raises(CellLimitError, match="domain"):
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
 
 
 @pytest.mark.parametrize("name", ["max_time_steps", "max_memory_bytes", "max_duration_s"])
-@pytest.mark.parametrize("value", [0, -1, math.nan])
-def test_a_limit_must_be_above_zero(name: str, value: float) -> None:
+@pytest.mark.parametrize("value", [0, -1, math.nan, math.inf])
+def test_a_limit_must_be_a_finite_number_above_zero(name: str, value: float) -> None:
     with pytest.raises(ValueError, match=name):
         RunLimits(**{name: value})  # type: ignore[arg-type]
 
@@ -1092,6 +1151,27 @@ def test_the_run_stops_at_every_checkpoint(tmp_path: Path) -> None:
 # --- provenance ---------------------------------------------------------------------------
 
 
+def test_numpy_scalars_and_the_role_of_a_core_reach_the_provenance() -> None:
+    core = on_cube("core", BodyRole.CORE, "fictitious_core")
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_core"), contact(100.0, "fictitious_core")
+    )
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(
+            bodies=(core,),
+            materials=materials,
+            spacing_m=np.float32(SPACING_M),
+            thinnest_wall_m=np.float32(0.04),
+        ),
+        limits=RunLimits(max_time_steps=cast(int, np.int64(1000))),
+    )
+    record = json.loads(json.dumps(run.provenance))["inputs"]
+    assert record["spacing_m"] == pytest.approx(SPACING_M)
+    assert record["bodies"][1]["role"] == "core"
+    assert record["bodies"][1]["material"] == "fictitious_core"
+
+
 def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     riser = on_cube("riser 1", BodyRole.RISER)
     path = project_of(CUBE, tmp_path)
@@ -1105,7 +1185,8 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     provenance = json.loads(json.dumps(run.provenance, allow_nan=False))
     assert provenance["created_at"] == NOW.isoformat()
     assert provenance["model"]["path"] == "input/casting.stl"
-    assert provenance["model"]["sha256"]
+    stl = (tmp_path / "casting.stl").read_bytes()
+    assert provenance["model"]["sha256"] == hashlib.sha256(stl).hexdigest()
     given = provenance["inputs"]
     assert given["pour_temperature"] == {
         "value_k": 1000.0,

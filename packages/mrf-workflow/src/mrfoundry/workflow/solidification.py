@@ -72,7 +72,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
-from mrfoundry.core.materials import MaterialKind, ResolvedMaterial, ThermalModel
+from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
@@ -112,6 +112,7 @@ from mrfoundry.workflow.distance_analysis import (
 from mrfoundry.workflow.gating import SourcedValue
 from mrfoundry.workflow.model_import import (
     ImportResult,
+    _import_distributions,
     import_casting_model_from_project,
     tool_versions,
 )
@@ -301,8 +302,8 @@ class RunLimits:
 
     def __post_init__(self) -> None:
         for name, value in asdict(self).items():
-            if value is not None and not value > 0:
-                raise ValueError(f"{name} must be above zero, got {value!r}")
+            if value is not None and not 0 < value < math.inf:
+                raise ValueError(f"{name} must be a finite number above zero, got {value!r}")
 
 
 @dataclass(frozen=True)
@@ -785,7 +786,13 @@ class _Given:
         if inputs.materials is None and resolver is not None:
             profile = resolver.profile
             origin = "public" if profile is None else "profile"
-            if profile is not None and profile.is_draft:
+            own = any(
+                resolved.layer is Layer.USER
+                for material in materials.values()
+                if material.id in used or material.material.kind is MaterialKind.INTERFACE
+                for resolved in material.entries.values()
+            )
+            if profile is not None and profile.is_draft and own:
                 draft = RuleWarning(
                     code=WarningCode.LOW_CONFIDENCE,
                     quantity=PROFILE_MATERIALS_QUANTITY,
@@ -1000,7 +1007,7 @@ def _estimate(
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
-    _refuse_above(estimate, limits)
+    _refuse_above(estimate, limits, inputs.settings.time_step_s)
 
     trial = _Trial(update_step, check_cancelled)
     try:
@@ -1021,7 +1028,7 @@ def _estimate(
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
         duration_s=steps * trial.seconds_per_step(),
     )
-    _refuse_above(estimate, limits)
+    _refuse_above(estimate, limits, inputs.settings.time_step_s)
     return estimate
 
 
@@ -1039,7 +1046,7 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
     return steps
 
 
-def _refuse_above(estimate: RunEstimate, limits: RunLimits) -> None:
+def _refuse_above(estimate: RunEstimate, limits: RunLimits, given_step_s: float | None) -> None:
     exceeded: list[str] = []
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
         exceeded.append(
@@ -1048,10 +1055,14 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits) -> None:
         )
     steps = estimate.time_steps
     if limits.max_time_steps is not None and steps is not None and steps > limits.max_time_steps:
+        reason = (
+            f"the material {estimate.limiting_material} sets the step limit"
+            if given_step_s is None
+            else "the inputs give the time step"
+        )
         exceeded.append(
-            f"it needs {steps} time steps of {estimate.time_step_s:.6g} s (the material "
-            f"{estimate.limiting_material} sets the step limit), above the limit of "
-            f"{limits.max_time_steps} steps"
+            f"it needs {steps} time steps of {estimate.time_step_s:.6g} s ({reason}), "
+            f"above the limit of {limits.max_time_steps} steps"
         )
     duration = estimate.duration_s
     longest = limits.max_duration_s
@@ -1137,7 +1148,14 @@ def _provenance(
     return {
         "workflow": {"name": WORKFLOW_NAME, "version": WORKFLOW_VERSION},
         "created_at": created_at.isoformat(),
-        "tool_versions": tool_versions(_TRACKED_DISTRIBUTIONS),
+        "tool_versions": tool_versions(
+            dict.fromkeys(
+                (
+                    *_TRACKED_DISTRIBUTIONS,
+                    *(() if imported is None else _import_distributions(imported.reader)),
+                )
+            )
+        ),
         "model": model,
         "profile": None
         if profile is None

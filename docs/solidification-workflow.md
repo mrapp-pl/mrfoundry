@@ -40,7 +40,7 @@ The roles are casting, riser, gating, chill, sleeve and core. All metal is of th
 | Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for the NumPy step of the solver |
 | Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs |
 
-A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory is checked first, before any of it is taken; the steps and the duration are then not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
+A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
 `check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
 
