@@ -94,6 +94,7 @@ OUTER = OuterConditions(
 )
 SAFETY_FACTOR = 0.5
 SMALL_CELLS = 1000
+MAX_THREADS = 1024  # of the native step
 
 UNITS = {
     "density_solid_kg_per_m3": "kg/m3",
@@ -432,6 +433,13 @@ def _steps(text: str) -> int:
     return value
 
 
+def _threads(text: str) -> int:
+    value = _count(text)
+    if value > MAX_THREADS:
+        raise argparse.ArgumentTypeError(f"at most {MAX_THREADS} threads are possible, got {text}")
+    return value
+
+
 def _share(text: str) -> float:
     try:
         value = float(text)
@@ -448,7 +456,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cells", nargs="+", type=_count, default=[1_000_000])
     parser.add_argument("--steps", type=_steps, default=10)
     parser.add_argument("--cores", nargs="+", choices=CORES, default=list(CORES))
-    parser.add_argument("--threads", nargs="+", type=_count, default=[1, 2, 4])
+    parser.add_argument("--threads", nargs="+", type=_threads, default=[1, 2, 4])
     parser.add_argument("--metal-share", type=_share, default=0.2, help="of the box, by volume")
     parser.add_argument("--json", type=Path, default=None, help="also write the results here")
     args = parser.parse_args(argv)

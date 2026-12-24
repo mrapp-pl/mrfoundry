@@ -109,7 +109,7 @@ def test_the_tool_prints_tables_and_writes_json(tmp_path: Path) -> None:
     [
         *(("--cells", value) for value in ("0", "-1", "1.5", "nan", "many")),
         ("--steps", "1"),
-        ("--threads", "0"),
+        *(("--threads", value) for value in ("0", "1025")),
         *(("--metal-share", value) for value in ("0", "1", "nan", "some")),
     ],
 )
