@@ -163,7 +163,7 @@ of this size cannot exist: check the unit in which the areas were entered".
 
 The usual reason is a wrong unit. The panel takes ingate areas in cm², the input file in m²: 5 cm² is
 `area_m2 = 0.0005` in the file, not `area_m2 = 5.0`. The calculation still uses the areas as entered.
-The velocity is then far too low, and the column "Velocity check" can read "within the limit" although
+The velocity can then be far too low, and the column "Velocity check" can read "within the limit" although
 the velocity in the real ingates is above it. Correct the areas and calculate again. If the
 areas are right, check the size of the casting model: it may have been read in the wrong unit.
 

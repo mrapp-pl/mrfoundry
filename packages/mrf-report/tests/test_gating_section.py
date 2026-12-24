@@ -442,6 +442,10 @@ def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> No
     assert "count only for an ingate below the metal level, and there is none" in out
     assert _row(out, "Gravity g")[0] == "10.0 m/s2"
     assert "The mean flow is split" not in out
+    compared = "The entered ingate areas were still compared with the surface of the casting."
+    assert compared not in out
+    entered = IngateInput((0.0, 0.05, 0.08), area_m2=5e-4)
+    assert compared in _render(_inputs(metal_level_m=0.05, ingates=(entered,)))
 
 
 @pytest.mark.parametrize(
