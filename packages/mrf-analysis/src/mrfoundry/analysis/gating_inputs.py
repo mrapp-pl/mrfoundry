@@ -115,6 +115,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import (
     Result,
@@ -165,7 +166,7 @@ and unsigned integers and floats (not bools, strings, complex numbers or objects
 _NOT_NUMBERS: Final = "must hold int or float components"
 
 _USUAL_DIGITS: Final = 6
-"""Significant digits of a length in a warning message. For display only."""
+"""Significant digits of a length in a warning message, as in :func:`format_significant`."""
 
 Point3 = tuple[float, float, float]
 
@@ -437,7 +438,9 @@ def _level_text(level_m: float, height_m: float) -> str:
     Far from the origin six digits of the level itself would hide where it lies: 1234.5378 m
     next to a casting 0.1 m high would read 1234.54 m.
     """
-    extra = math.floor(math.log10(abs(level_m) / height_m)) + 1 if abs(level_m) > height_m else 0
+    extra = 0
+    if abs(level_m) > height_m:
+        extra = math.floor(math.log10(abs(level_m)) - math.log10(height_m)) + 1
     return format_significant(level_m, min(_USUAL_DIGITS + extra, sys.float_info.dig))
 
 
@@ -447,12 +450,10 @@ def _outside_height_texts(above_m: float, height_m: float) -> tuple[str, str]:
     With the usual digits, or as many more as it takes for a value above ``height_m`` to read
     as one.
     """
-    digits = _USUAL_DIGITS
-    texts = format_significant(above_m, digits), format_significant(height_m, digits)
-    while above_m > height_m and texts[0] == texts[1]:
-        digits += 1
-        texts = format_significant(above_m, digits), format_significant(height_m, digits)
-    return texts
+    texts = outside_limit_texts(above_m, height_m, side="above")
+    usual = format_significant(above_m), format_significant(height_m)
+    # The usual texts write a very small or large length without an exponent.
+    return usual if texts == (f"{above_m:.6g}", f"{height_m:.6g}") else texts
 
 
 def casting_heights(

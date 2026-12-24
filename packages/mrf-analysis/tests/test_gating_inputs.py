@@ -200,6 +200,12 @@ def test_the_warning_message_does_not_round_the_height_onto_the_casting_height()
     assert message.endswith("clamped to 0.3 m")
 
 
+@pytest.mark.parametrize("level_m", [1.7e308, -1.7e308, -1e-16, -1e6])
+def test_the_warning_message_of_an_extreme_level(level_m: float) -> None:
+    message = casting_heights(_box(), UP_Z, gate_level_m=level_m).warnings[0].message
+    assert "[0, 0.3] m (the casting height)" in message
+
+
 def test_the_quantity_matches_the_gating_rules() -> None:
     gating = pytest.importorskip("mrfoundry.rules.gating")
 
