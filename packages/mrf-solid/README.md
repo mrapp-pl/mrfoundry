@@ -91,3 +91,22 @@ native step and compares each single step with the NumPy one.
 `tools/bench_solidification_step.py` measures the time and the resident memory of both steps, alone
 and in a whole run. The liquidus and solidification times are taken between the steps, in NumPy
 for both. The benchmark shows that time as well.
+
+**Threads.** Measured with that tool on an idle machine with 4 CPUs, on 9.94 million cells: the
+median step of the NumPy version took 127 ns per cell. The native one took 32 ns with one thread,
+24 ns with two and 12 ns with four (median of three runs; with two they ranged from 17 to 25 ns).
+
+**Memory.** On the same grid, where a fifth of the cells is metal, a whole run with the native step
+and one output state needed 84 bytes per cell. The target of ADR 0014 is about 61. The arrays:
+
+| Array | Bytes per cell |
+|---|---|
+| Enthalpy and temperature, before and after the step (float64) | 32 |
+| Temperature and solid fraction of one output state | 16 |
+| Liquidus time and solidification time on the whole grid, for the result | 16 |
+| Indices of the cells of each material and of the outer faces | 8.4 |
+| Indices, crossing times and flags of the metal cells (28 bytes per metal cell) | 5.6 |
+| Material IDs, in the domain and in the native step | 2 |
+
+That is about 80. The work memory of the native step is part of the rest. The step alone, material
+IDs included, needs about 2 bytes per cell, the NumPy step 85.
