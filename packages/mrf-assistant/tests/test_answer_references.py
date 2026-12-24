@@ -1105,3 +1105,24 @@ def test_a_warning_about_another_value_does_not_replace_the_one_about_no_number(
     data = {"zones": zones, "is_fed": True}
     log = _log(_record(data=data, specs=specs, warnings=(warning,)))
     assert "modulus of zone 1: ?" in _shown("[[call-1:/is_fed]]", log)
+
+
+def test_a_long_mark_shows_the_inputs_that_differ() -> None:
+    many: dict[str, Any] = {f"has_{i}": True for i in range(100)}
+    log = _log(_riser(0.12, 1, **many), _riser(0.18, 2, **{**many, "has_99": False}))
+    assert "has 99: no" in _shown("[[call-2:/riser/height_m]]", log)
+
+
+@pytest.mark.parametrize(
+    "items", [[{"riser_no": 3, "w_m": 0.1}], [{"label": 1, "w_m": 0.1}, {"label": 1, "w_m": 0.1}]]
+)
+def test_unclear_parts_in_the_inputs_are_left_out(items: list[dict[str, Any]]) -> None:
+    specs = tuple(
+        NumberSpec(path=f"/risers/{i}/{key}", unit=unit, origin="argument")
+        for i, item in enumerate(items)
+        for key, unit in zip(item, ("1", "m"), strict=True)
+    )
+    record = _riser(0.18).model_copy(
+        update={"inputs": LoggedData(number_specs=specs, data={"risers": items})}
+    )
+    assert _shown("[[call-1:/riser/height_m]]", _log(record)) == "height of the riser: 180 mm"

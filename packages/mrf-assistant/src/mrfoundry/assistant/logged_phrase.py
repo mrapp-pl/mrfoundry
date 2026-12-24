@@ -207,8 +207,12 @@ class CallView:
         """Return the parts that the call was made for: ``zone 3``."""
         if self.record.inputs is None:
             return []
-        entries = [_entry(self.record.inputs, self._inputs, path) for path in self._inputs]
-        names = [part_name(x, wording) for x in entries if x is not None]
+        names = []
+        for path in self._inputs:
+            entry = _entry(self.record.inputs, self._inputs, path)
+            assert entry is not None
+            with contextlib.suppress(UnclearPartError):
+                names.append(part_name(entry, wording))
         return [name for name in names if name is not None]
 
     def result(self) -> Any:
@@ -225,7 +229,7 @@ class CallView:
         text is not that of the ``first`` call.
         """
         tool = tool_name(self.record, wording)
-        given = []
+        given: list[tuple[bool, str]] = []
         inputs = self.record.inputs
         for path in () if inputs is None else _statements(inputs.data):
             assert inputs is not None
@@ -236,17 +240,19 @@ class CallView:
             except UnclearPartError:
                 name = entry_name(entry, wording, with_part=False)
             value = entry.value
+            is_same = value == first.input_value(path)
             if entry.number is not None and is_finite(entry.number.value):
                 unit = entry.number.unit
                 shown = write_value(entry.number.value, unit, entry.quantity, wording)
-                given.append(f"{name}: {shown}")
+                given.append((is_same, f"{name}: {shown}"))
             elif isinstance(value, bool):
-                given.append(f"{name}: {wording.yes if value else wording.no}")
-            elif isinstance(value, str) and value != first.input_value(path):
-                given.append(wording.other_text.format(name))
+                given.append((is_same, f"{name}: {wording.yes if value else wording.no}"))
+            elif isinstance(value, str) and not is_same:
+                given.append((is_same, wording.other_text.format(name)))
         if len(given) > MAX_SHOWN_INPUTS:
-            given = [*given[:MAX_SHOWN_INPUTS], "\u2026"]
-        return ", ".join([wording.run.format(tool=tool, number=number), *given])
+            given.sort(key=lambda item: item[0])  # what differs from the first call comes first
+            given = [*given[:MAX_SHOWN_INPUTS], (True, "\u2026")]
+        return ", ".join([wording.run.format(tool=tool, number=number), *(x for _, x in given)])
 
     def input_value(self, path: str) -> object:
         """Return the input at a JSON Pointer, ``None`` without one."""
