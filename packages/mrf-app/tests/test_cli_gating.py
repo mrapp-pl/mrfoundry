@@ -1777,8 +1777,8 @@ def test_entered_areas_larger_than_the_casting_are_in_every_output(
     # 5 cm2 entered as 5 m2; the block has 2 (12 * 8 + 12 * 4 + 8 * 4) = 352 cm2.
     inputs = _write(project, _changed((POINT, POINT + "area_m2 = 5.0\n")))
     output, page = project.with_name("out.json"), project.with_name("out.html")
-    argv = ["gating", project, "--inputs", inputs, "--json", output, "--html", page]
-    code, out, err = _main(capsys, *argv, "--pdf", project.with_name("out.pdf"))
+    argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+    code, out, err = _main(capsys, *argv, "--html", page, "--pdf", project.with_name("out.pdf"))
     assert code == cli.EXIT_OK, err
     assert _lines(out)["warnings"] == "1"
     assert "area 50000 cm2" in _lines(out)["ingate 1"]
