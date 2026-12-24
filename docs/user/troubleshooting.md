@@ -643,6 +643,17 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
   error.
 
+### The convergence check exceeds the cell limit
+
+- **You see:** the results at h, then `error: the convergence check needs a finer grid (h/2), which
+  would exceed the cell limit: ...` and exit code 1.
+- **Cause:** `--convergence` builds a second grid at half the voxel spacing, about eight times as
+  many cells, so it can exceed the limit of 100 million cells when the analysis did not.
+- **What to do:** the printed results at h are complete. To check the convergence, run
+  `mrf analyze` with a larger `--spacing-mm` and then `mrf hot-spots --convergence` on that new
+  analysis.
+- **Code:** `cli_hot_spots.py` (`_convergence_cell_limit_text`).
+
 ## STEP and the command line
 
 Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong command line gives

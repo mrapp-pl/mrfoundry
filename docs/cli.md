@@ -708,19 +708,6 @@ voxels at h and more; fewer voxels took less". The convergence check rebuilds th
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
-
-The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
-command then prints everything it found at h (the zones, the necks, the warnings and, with
-`--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
-exit code 1:
-
-```text
-error: the convergence check needs a finer grid (h/2), which would exceed the cell limit: the grid would have N cells, more than max_cells=100000000; the results at h are printed on stdout; for the check, run a coarser analysis first (mrf analyze --spacing-mm), or run without --convergence
-```
-
-The limit cannot be changed. To check the convergence, run `mrf analyze` with a larger
-`--spacing-mm` and then `mrf hot-spots --convergence` on that new analysis.
-
 For the dumbbell above (only stdout is shown; the run also prints warnings):
 
 ```text
@@ -737,6 +724,18 @@ route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16
 neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
+
+The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
+command then prints everything it found at h (the zones, the necks, the warnings and, with
+`--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
+exit code 1:
+
+```text
+error: the convergence check needs a finer grid (h/2), which would exceed the cell limit: the grid would have N cells, more than max_cells=100000000; the results at h are printed on stdout; for the check, run a coarser analysis first (mrf analyze --spacing-mm), or run without --convergence
+```
+
+The limit cannot be changed. To check the convergence, run `mrf analyze` with a larger
+`--spacing-mm` and then `mrf hot-spots --convergence` on that new analysis.
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
 four significant digits and no exponent, as in the zone table of the desktop app. The coordinates

@@ -53,7 +53,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, TextIO
 
-from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.project import AnalysisRecord, load_project
@@ -162,7 +162,11 @@ def _no_stage(_stage: str) -> None:
 
 
 def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports."""
+    """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports.
+
+    Two errors are printed here and returned as an exit code instead: a riser zone that does
+    not exist, and a convergence check over the cell limit, which comes after the results at h.
+    """
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
@@ -220,7 +224,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 _no_stage,
             )
         except CellLimitError as exc:
-            cell_limit_error = exc  # raised after the results at h, which are complete, are printed
+            cell_limit_error = exc  # reported after the results at h, which are complete
 
     messages = _distinct_messages(
         without_repeated_wall(record.warnings, result.warnings),
@@ -248,7 +252,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for message in messages:
         print(f"warning: {message}", file=err)
     if cell_limit_error is not None:
-        raise ValueError(_convergence_cell_limit_text(cell_limit_error)) from cell_limit_error
+        # not raised: main() flushes stdout, which now holds results, only when a code is returned
+        print(f"error: {_convergence_cell_limit_text(cell_limit_error)}", file=err)
+        return EXIT_ERROR
     return EXIT_OK
 
 

@@ -2,7 +2,10 @@
 
 import argparse
 import io
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +33,7 @@ from mrfoundry.workflow import (
     load_distance_field,
 )
 
+CLI_TIMEOUT_S = 120
 # Two 40 mm cubes joined by a 10 mm bar, in meters.
 DUMBBELL = [
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -441,6 +445,50 @@ def test_convergence_over_the_cell_limit_keeps_the_results_at_h(
         "printed on stdout; for the check, run a coarser analysis first "
         "(mrf analyze --spacing-mm), or run without --convergence"
     )
+
+
+_RUN_MRF_OVER_THE_CELL_LIMIT = """
+import sys
+from mrfoundry.app import cli, feeding_zone_extras_job
+from mrfoundry.mesh import CellLimitError
+
+def over_the_limit(*args):
+    raise CellLimitError("too many cells; raise max_cells")
+
+feeding_zone_extras_job.run_hot_spot_convergence = over_the_limit
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+def test_convergence_over_the_cell_limit_without_a_reader_of_stdout_exits_with_1(
+    dumbbell: Path,
+) -> None:
+    """The buffered results must not fail again in Python's flush at shutdown (exit code 120)."""
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _RUN_MRF_OVER_THE_CELL_LIMIT,
+                "hot-spots",
+                str(dumbbell),
+                "--convergence",
+            ],
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": ""},
+            timeout=CLI_TIMEOUT_S,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+    assert result.returncode == cli.EXIT_ERROR
+    assert "error: the convergence check needs a finer grid (h/2)" in result.stderr
+    assert "Exception ignored" not in result.stderr
 
 
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
