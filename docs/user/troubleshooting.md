@@ -259,7 +259,13 @@ column):
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
   cases correct the orientation before you use the results.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
-  the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
+  the surface counts the overlap more than once. A body that lies completely inside another one may
+  be a void or the space of a core whose normals point the wrong way: the program cannot tell them
+  apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
+  reverse its normals, so that they point into the void, and do not merge it, because merging
+  deletes the void. If the import also reports normals that point inwards, correct those bodies
+  first. Merge the other bodies in CAD if they form one casting, but keep the void: until they are
+  merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
   the place where the parts cross counts twice, and the modulus can be wrong there. A part can also

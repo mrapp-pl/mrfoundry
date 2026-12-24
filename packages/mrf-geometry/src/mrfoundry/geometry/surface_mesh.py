@@ -466,13 +466,27 @@ def _self_crossing_warning(
 def _overlap_warning(
     mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...]
 ) -> ImportWarning:
-    """Warning that closed shells overlap, for a watertight, consistently oriented mesh."""
+    """Warning that closed shells overlap, for a watertight, consistently oriented mesh.
+
+    A void whose normals point the wrong way has the same triangles as a body inside another one
+    (issue #2522), so the text names both. The void comes first: merging the bodies deletes it.
+    """
+    # Imported here: the shells module builds on SurfaceMesh.
+    from mrfoundry.geometry.shells import ShellRole
+
+    # With the outer body turned inside out, the normals of a sound void look wrong as well.
+    shells = [structure.shells[k] for k in overlapping]
+    inverted = any(s.role is ShellRole.BODY and s.volume_m3 < 0.0 for s in shells)
+    first = "first correct the bodies whose normals point inwards; then, " if inverted else ""
     return ImportWarning(
         ImportWarningCode.OVERLAPPING_SHELLS,
         f"{len(overlapping)} of the {len(structure.shells)} closed shells of the surface "
         "(separate bodies) intersect or lie inside one another; the analysis uses their "
-        f"union, but the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) counts "
-        "the overlap more than once; merge the bodies in CAD if they form one casting",
+        "union, so a void whose normals point the wrong way is filled with metal, and the volume "
+        f"enclosed by the surface ({mesh.volume_m3:.6g} m3) is not that of the union; {first}if "
+        "one of them is meant as a void or the space of a core, its normals must point into the "
+        "void: reverse them if they do not, and do not merge it, which would delete it; merge the "
+        "other bodies in CAD if they form one casting, and import the model again",
     )
 
 
