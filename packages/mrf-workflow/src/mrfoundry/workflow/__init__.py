@@ -105,6 +105,7 @@ from mrfoundry.workflow.solidification import (
     prepare_solidification,
     run_solidification,
 )
+from mrfoundry.workflow.solidification_file import save_solidification_run
 
 __all__ = [
     "ANALYSIS_STEP_NAME",
@@ -198,4 +199,5 @@ __all__ = [
     "require_casting_model_file",
     "run_distance_analysis",
     "run_solidification",
+    "save_solidification_run",
 ]
