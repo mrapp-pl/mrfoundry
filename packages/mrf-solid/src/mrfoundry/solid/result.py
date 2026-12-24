@@ -100,8 +100,10 @@ class SolidificationResult:
         domain: the grid of the run.
         outputs: the fields at the output times and at the end of the run.
         liquidus_time_s: when each metal cell began to freeze: the last time its enthalpy fell
-            to that of the fully liquid alloy at the liquidus. NaN outside the metal and where
-            the cell is fully liquid at the end of the run.
+            to that of the fully liquid alloy at the liquidus. An alloy that freezes at one
+            temperature begins when it has given off a first small share of its latent heat
+            (``FREEZING_BEGUN_SHARE`` in the solver). NaN outside the metal and where the cell is
+            fully liquid at the end of the run.
         solidification_time_s: when each metal cell became fully solid for the last time. NaN
             outside the metal and where the cell is not fully solid at the end of the run.
         remelted_cells: metal cells that were fully solid and partly melted again. Their
@@ -131,7 +133,12 @@ class SolidificationResult:
 
     @property
     def local_freezing_time_s(self) -> FloatArray:
-        """Time each metal cell took from the liquidus to fully solid; NaN where not known."""
+        """Time each metal cell took from the liquidus to fully solid; NaN where not known.
+
+        For an alloy that freezes at one temperature this depends on the voxel size and is not how
+        long the cell stays at that temperature
+        (:data:`~mrfoundry.solid.solver.FREEZING_BEGUN_SHARE`).
+        """
         return self.solidification_time_s - self.liquidus_time_s
 
     @property

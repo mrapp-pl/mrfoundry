@@ -18,6 +18,7 @@ the casting surface, of the mold surface or of the contact (TODO(source), issue 
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -83,8 +84,12 @@ OPEN_METAL_QUANTITY: Final = "open_metal_surface_area_m2"
 _CONDUCTIVITY: Final = "thermal_conductivity_w_per_m_k"
 _HEAT_TRANSFER: Final = "heat_transfer_coefficient_w_per_m2_k"
 _LIQUIDUS: Final = "liquidus_temperature_k"
+_SOLIDUS: Final = "solidus_temperature_k"
 _DENSITY_TABLE: Final = "density_kg_per_m3"
 _MOISTURE: Final = "moisture_mass_fraction"
+
+_ROUNDING_RTOL: Final = 1e-9
+"""Relative difference of two temperatures that is only rounding. A numerical parameter."""
 
 type IndexArray = NDArray[np.intp]
 
@@ -120,8 +125,11 @@ def set_up_run(
     materials: Mapping[str, ResolvedMaterial],
     initial: InstantFill,
     outer: OuterConditions,
+    mold_end: Side | None = None,
 ) -> RunSetup:
     """Check the inputs of a run and build its conduction problem.
+
+    ``mold_end`` is a side where the real mold ends, so that its cells may get warm.
 
     Raises:
         ValueError: for any input the run cannot use (module docstring).
@@ -153,7 +161,7 @@ def set_up_run(
             contact[metal.material_id, mold.material_id] = resistance
             contact[mold.material_id, metal.material_id] = resistance
 
-    faces, outer_mold_cells, open_metal_m2 = _outer_faces(domain, outer, notes)
+    faces, outer_mold_cells, open_metal_m2 = _outer_faces(domain, outer, notes, mold_end)
     start_k = {
         entry.material_id: (
             initial.pour_temperature_k if entry.category.is_metal else initial.mold_temperature_k
@@ -280,6 +288,26 @@ def _require_liquid(
             f"the pouring temperature {pour_k} K must be above the liquidus of {alloy.id}, "
             f"{max(limits)} K"
         )
+    for name, what, frozen_by_k in (
+        (_LIQUIDUS, "begins", limits[0]),
+        (_SOLIDUS, "ends", float(table.temperature_k(solid))),
+    ):
+        given = _entry(alloy, name)
+        if given is None or not isinstance(given.entry, ScalarProperty):
+            continue
+        # Only rounding is let through. How far the two may differ is an open question of issue
+        # #2495.
+        # An enthalpy table holds no solid fraction, so there is nothing to compare them with.
+        if not math.isclose(given.entry.value, frozen_by_k, rel_tol=_ROUNDING_RTOL):
+            notes.warn(
+                WarningCode.LOW_CONFIDENCE,
+                f"{alloy.id}.{name}",
+                f"the {name} of {alloy.id} is {given.entry.value:.10g} K, but in the "
+                f"solid_fraction table freezing {what} at {frozen_by_k:.10g} K, a difference of "
+                f"{abs(given.entry.value - frozen_by_k):.3g} K; the run uses the table, so its "
+                "solidification times are only as good as that",
+                given.entry.value,
+            )
 
 
 def _interface(
@@ -365,7 +393,7 @@ def _shafts(domain: MaterialDomain, metal: NDArray[np.bool_]) -> NDArray[np.bool
 
 
 def _outer_faces(
-    domain: MaterialDomain, outer: OuterConditions, notes: _Notes
+    domain: MaterialDomain, outer: OuterConditions, notes: _Notes, mold_end: Side | None
 ) -> tuple[tuple[OuterFaces, ...], IndexArray, float]:
     """The outer faces that let heat pass, the outer mold cells and the open metal area."""
     metal = domain.mask_of(*(category for category in MaterialCategory if category.is_metal))
@@ -390,7 +418,8 @@ def _outer_faces(
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
             elif side is not Side.OUTSIDE:
-                outer_mold |= mask
+                if side is not mold_end:
+                    outer_mold |= mask
             else:
                 low, high = lower_cells(axis), upper_cells(axis)
                 for own, other in ((low, high), (high, low)):
