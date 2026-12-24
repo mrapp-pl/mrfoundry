@@ -58,9 +58,11 @@ the grid axes, they come nearer to it at some places than at others. Its promine
 half a voxel diagonal. From a point where the true field has no maximum, a path leads to a higher
 one without going down. Every point of the path lies within half a diagonal of the center of its
 voxel, and the true distance changes by no more than the way, so the values at those centers are
-at most half a diagonal below the start (own reasoning). The default threshold of one voxel
-diagonal is twice that. It was set for the field of a bare voxel grid, described next, and is
-kept until it is decided again for the exact field (issue #1069).
+at most half a diagonal below the start (own reasoning). This needs a solid that is thick enough:
+where the grid breaks a thin wall or a sharp edge into separate pieces, each piece has a hot spot
+of its own, whatever the threshold, and the warnings about too few voxels name it. The default
+threshold of one voxel diagonal is twice that. It was set for the field of a bare voxel grid,
+described next, and is kept until it is decided again for the exact field (issue #1069).
 
 **Bare voxel grid.** Its field is the distance to the nearest outside voxel center
 (:attr:`~mrfoundry.analysis.edt_field.DistanceReference.OUTSIDE_VOXEL_CENTER`). A voxel is
@@ -465,13 +467,13 @@ class ZoneConnection:
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
             distance field, with the grid error of :attr:`HotSpot.inscribed_radius_m`. On a
-            field measured to the surface it is at most the true radius of the neck. On the
-            field of a bare grid the error has either sign: high by up to about one voxel
-            diagonal where
-            the field overestimates the distance to the surface, more at a re-entrant edge
-            (0 to ``h / 2`` where the faces of the neck lie on voxel faces), low by up to
-            half a voxel diagonal where the voxel centers lie off the axis of the neck; not
-            corrected.
+            field measured to the surface it is mostly low, by up to about half a voxel diagonal.
+            It can be high where the neck is shorter than about a voxel, because the centers of
+            two neighboring voxels can lie on both sides of it. On the field of a bare grid the
+            error has either sign: high by up to about one voxel diagonal where the field
+            overestimates the distance to the surface, more at a re-entrant edge (0 to ``h / 2``
+            where the faces of the neck lie on voxel faces), low by up to half a voxel diagonal
+            where the voxel centers lie off the axis of the neck. Not corrected.
     """
 
     zone_a: int
