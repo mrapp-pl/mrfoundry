@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
@@ -110,6 +111,7 @@ _GRID_H = "h"
 _GRID_H_HALF = "h/2"
 _CASTING_QUANTITIES = frozenset(
     {
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         SURFACE_BORDER_WIDTH_QUANTITY,
