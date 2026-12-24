@@ -160,7 +160,8 @@ Warnings (rule 11)
 * The voxel faces of an open top differ in area from its flat face by more than rounding.
 * A body other than sand, or a separate part of it, ends one or two layers of cells before the
   plane where metal is cut, with sand between them.
-* A body other than sand reaches that plane but is too thin for a cell there.
+* A body other than sand reaches that plane but is too thin for a cell there. A part of a body that
+  is too thin is not found.
 * A metal body ends flat at the middle of the only one that counts as cut, which can be a whole one.
 * The bodies lie so far from the origin that float32 rounding may change their cells.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
@@ -1619,7 +1620,9 @@ def _short_of_the_cut(
             end_m = float(heights[index].max())
             if (index, side) in reached:
                 continue
-            begins_before = float(heights[index].min()) < plane_m
+            # Not a chill of the other half that touches the plane.
+            tolerance_m = CUT_PLANE_TOLERANCE_VOXELS * lattice.spacing_m[axis]
+            begins_before = float(heights[index].min()) < plane_m - tolerance_m
             if not short and begins_before and plane_m - end_m < lattice.spacing_m[axis]:
                 yield index, _thin_end_warning(body.name, where)
             # A whole body is cut nowhere, so it is the only one that ends at the side.
