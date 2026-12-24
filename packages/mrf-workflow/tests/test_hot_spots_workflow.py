@@ -316,6 +316,21 @@ def test_a_mesh_inside_the_solid_voxels_is_rejected() -> None:
         analyze_hot_spots(casting.analysis.field, small)
 
 
+def test_a_voxel_just_outside_the_mesh_reads_farther_out_than_allowed() -> None:
+    # Issue #1765: "0.001 m outside ... (at most 0.001 m ... allowed)" contradicts itself.
+    grid = VoxelGrid(
+        mask=np.ones((10, 10, 10), dtype=bool), origin_m=(0.0,) * 3, spacing_m=(0.002,) * 3
+    )
+    field = distance_field_m(grid)
+    # The last voxel center is at x = 0.019 m.
+    for x_max_m, outside in ((0.0179999997, "0.0010000003"), (0.015, "0.004")):
+        mesh = _boxes(((0.0, 0.0, 0.0), (x_max_m, 0.02, 0.02)))
+        with pytest.raises(ValueError, match="not the one the distance field") as error:
+            analyze_hot_spots(field, mesh)
+        assert f"center {outside} m outside the bounding box" in str(error.value)
+        assert "along x (at most 0.001 m, half a voxel edge, allowed)" in str(error.value)
+
+
 def test_a_larger_mesh_warns_about_the_voxel_volume() -> None:
     casting = analyze_casting_model(SHAPE_SOLIDS["sphere"].mesh, 0.005)
     large = t0.sphere(0.08).mesh
@@ -423,7 +438,9 @@ def test_a_voxel_volume_that_overflows_raises() -> None:
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
-def test_a_voxel_volume_of_all_zones_that_overflows_raises() -> None:
+def test_a_voxel_volume_of_all_zones_that_overflows_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A sum of finite zone volumes that overflows to inf raises (#1600).
 
     Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
@@ -432,7 +449,12 @@ def test_a_voxel_volume_of_all_zones_that_overflows_raises() -> None:
     mesh gives no reference volume. The field and the mesh are built as in the test above.
     Here the hot spots are found, so the volume of the mesh is computed too: trimesh
     overflows on the powers of its coordinates, with NumPy warnings that are not checked.
+    The modulus merges the vertices of the mesh, which is refused this far from the origin, so
+    that check is switched off here.
     """
+    monkeypatch.setattr(
+        "mrfoundry.geometry.surface_mesh._require_mergeable", lambda corners_m: None
+    )
     spacing_m = 1e102
     mask = np.zeros((13, 7, 7), dtype=bool)
     mask[1:6, 1:6, 1:6] = True

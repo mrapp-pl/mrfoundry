@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 if TYPE_CHECKING:
@@ -210,11 +211,18 @@ def _require_distinct_merge_keys(
         scaled = axis_planes * scale
         farthest = int(np.argmax(np.abs(scaled)))
         if abs(scaled[farthest]) >= int64_limit:
+            distance_text, limit_text = outside_limit_texts(
+                abs(axis_planes[farthest]),
+                int64_limit / scale,
+                side="above",
+                value_spec=".3g",
+                limit_spec=".3g",
+            )
             raise ValueError(
-                f"a box face along {names[axis]} lies {abs(axis_planes[farthest]):.3g} m from "
-                f"the origin, beyond the {int64_limit / scale:.3g} m that the vertex merge of "
-                f"trimesh can represent at its tolerance of {merge_tolerance_m:.3g} m; move "
-                "the boxes closer to the origin"
+                f"a box face along {names[axis]} lies {distance_text} m from the origin, at or "
+                f"beyond the {limit_text} m limit of what the vertex merge of trimesh can "
+                f"represent at its tolerance of {merge_tolerance_m:.3g} m; move the boxes closer "
+                "to the origin"
             )
         keys = np.round(scaled)
         same = np.flatnonzero(keys[1:] == keys[:-1])
@@ -336,7 +344,7 @@ def cylinder(radius_m: float, height_m: float, sections: int = 256) -> T0Solid:
 
     The analytic values describe the ideal cylinder. The mesh is a prism over a regular
     polygon with ``sections`` sides inscribed in the circle, so its volume is smaller by a
-    factor ``sin(2 pi / n) / (2 pi / n)`` (below 0.01 % for the default 256 sides).
+    factor ``sin(2 pi / n) / (2 pi / n)`` (about 0.01 % for the default 256 sides).
     The inscribed radius is ``min(r, h / 2)``.
     """
     _require_positive(radius_m=radius_m, height_m=height_m)
