@@ -1633,3 +1633,20 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     assert "promień przewężenia zmienia się o 2,5 mm" in changed
     assert "Przewężenie o promieniu 3,5 mm" in unmatched
     assert "(przewężenia: 3)" in unchecked
+
+
+def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    lefts = [0.01 + 0.05 * n for n in range(5)]
+    bosses = tuple(((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts)
+    boxes: _Boxes = (((0.0, 0.0, 0.0), (0.25, 0.05, 0.006)), *bosses)
+    panel = _zones_of(window, boxes, 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "thick part" in i]
+    (line,) = lines
+    assert line.startswith("Zones 1, 2, 3, 4, 5: The moduli of many feeding zones include")
+    last = panel.zone_table.columnCount() - 1
+    for row in range(5):
+        item = panel.zone_table.item(row, last)
+        assert item is not None
+        assert "the thick part alone has a modulus of about" in item.toolTip()

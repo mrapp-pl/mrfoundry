@@ -55,6 +55,7 @@ All quantities are SI.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Final
 
 import edt
@@ -68,6 +69,7 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     _body_grid,
     _steepest_ascent_codes,
+    zone_list_text,
 )
 from mrfoundry.analysis.modulus import RegionModulus, _region_moduli
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -78,8 +80,10 @@ from mrfoundry.mesh.resolution import EDT_THREADS
 __all__ = [
     "MAX_BLOCK_MODULUS_RATIO",
     "ZONE_BLOCK_MODULUS_QUANTITY",
+    "ZONE_BLOCK_ZONES_QUANTITY",
     "block_moduli",
     "block_modulus_warning",
+    "blocks_modulus_warning",
     "zone_blocks",
 ]
 
@@ -101,6 +105,11 @@ MAX_BLOCK_MODULUS_RATIO: Final = 1.1
 Our own choice, about the error of the modulus of a block against our solidification solver in a
 poor conductor (9 %; module docstring), and well above the 2 % that plain solids reach; not a
 physical constant."""
+
+ZONE_BLOCK_ZONES_QUANTITY: Final = "zone_block_zones"
+"""Quantity of the one warning for the thick parts of many zones
+(:data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS`); its value is the largest
+excess of the modulus of a thick part over that of its zone, as a fraction."""
 
 ZONE_BLOCK_MODULUS_QUANTITY: Final = "zone_block_modulus"
 """Quantity name of the warning that the thick part of a zone has a clearly higher modulus than
@@ -238,5 +247,35 @@ def block_modulus_warning(
             f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
             "thick part, so use the modulus of the thick part for the riser; the volume to feed "
             "stays that of the whole zone"
+        ),
+    )
+
+
+def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleWarning:
+    """The one warning for all zones of ``moduli_m``: for the label of every zone that has the
+    warning of :func:`block_modulus_warning`, the modulus of the zone and that of its block.
+
+    It does not list the moduli of the thick parts; each zone keeps its own warning with its value.
+    """
+    excess = {zone: block_m / zone_m - 1.0 for zone, (zone_m, block_m) in moduli_m.items()}
+    worst = max(excess, key=lambda zone: excess[zone])
+    more_text, limit_text = outside_limit_texts(
+        excess[worst] * 100.0,
+        (MAX_BLOCK_MODULUS_RATIO - 1.0) * 100.0,
+        side="above",
+        value_spec=".0f",
+        limit_spec=".0f",
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=ZONE_BLOCK_ZONES_QUANTITY,
+        value=excess[worst],
+        valid_range=ValidityRange(min=0.0, max=MAX_BLOCK_MODULUS_RATIO - 1.0, unit="1"),
+        message=(
+            f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
+            "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
+            f"{limit_text} % higher, up to {more_text} % in zone {worst}; a riser sized from the "
+            "modulus of the zone can freeze before the thick part, so use the modulus of the thick "
+            "part for the riser; the volume to feed stays that of the whole zone"
         ),
     )

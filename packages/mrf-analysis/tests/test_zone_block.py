@@ -14,8 +14,10 @@ from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_m
 from mrfoundry.analysis.zone_block import (
     MAX_BLOCK_MODULUS_RATIO,
     ZONE_BLOCK_MODULUS_QUANTITY,
+    ZONE_BLOCK_ZONES_QUANTITY,
     block_moduli,
     block_modulus_warning,
+    blocks_modulus_warning,
     zone_blocks,
 )
 from mrfoundry.geometry import t0
@@ -117,6 +119,15 @@ def test_a_block_is_split_from_the_bar_to_its_neck(
         assert modulus.modulus_m == pytest.approx(by_hand, rel=0.05)
         # The bar changes the modulus little, but not the volume.
         assert modulus.volume_m3 == pytest.approx(64e-6, rel=0.08)
+
+
+def test_one_warning_for_many_zones_names_the_worst() -> None:
+    moduli = {zone: (5e-3, (5.6 + zone / 10) * 1e-3) for zone in range(1, 11)}
+    warning = blocks_modulus_warning(moduli)
+    assert warning.quantity == ZONE_BLOCK_ZONES_QUANTITY
+    assert warning.value == pytest.approx(0.32)
+    assert "10 zones (1, 2, 3, 4, 5, 6, 7, 8 and 2 more)" in warning.message
+    assert "more than 10 % higher, up to 32 % in zone 10" in warning.message
 
 
 def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:

@@ -40,6 +40,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
@@ -50,7 +51,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
 )
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -763,6 +764,22 @@ class FieldPanel(QDockWidget):
                 "the grid cannot tell to which one it is joined best. Equal parts of the casting "
                 "can get different zones, so do not rely on the volume and the modulus of these "
                 "zones. A finer voxel spacing may not change that."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
+        if warning.quantity == ZONE_BLOCK_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The moduli of many feeding zones include their thinner parts (walls, bars or a "
+                "taper): the thick part alone has a modulus up to {percent} % higher. A riser "
+                "sized from the modulus of the zone can freeze before the thick part, so use the "
+                "modulus of the thick part for the riser. The volume to feed stays that of the "
+                "whole zone. The last column of the zone table shows the text for each zone when "
+                "you point at it."
+            ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
+        if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Up to {share} % of the volume of many feeding zones could as well belong to other "
+                "zones: the grid cannot tell to which one it is joined best. Equal parts of the "
+                "casting can get different zones, so do not rely on the volume and the modulus of "
+                "these zones. A finer voxel spacing may not change that."
             ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(

@@ -41,7 +41,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final
 
-from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, ZoneConnection
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.wall_text import voxel_count_below
@@ -108,6 +109,10 @@ class ZoneRow:
         shape_factor: ``k = r / M`` without a unit, :data:`MISSING` without a modulus. A
             number for comparison, not a classification.
         warning_count: Number of warnings of the zone.
+        thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
+            it, else ``None``. Not a cell of the table.
+        undecided_percent: Share of the volume that could as well belong to other zones when the
+            zone warns about it, else ``None``. Not a cell of the table.
     """
 
     zone: str
@@ -120,6 +125,8 @@ class ZoneRow:
     contact_area_cm2: str
     shape_factor: str
     warning_count: str
+    thick_part_modulus_mm: str | None = None
+    undecided_percent: str | None = None
 
     def cells(self) -> tuple[str, ...]:
         """The cells in column order: zone, position (one cell), r, prominence, V, M,
@@ -226,6 +233,9 @@ def zone_row(
 
     ``spacing_m`` is the voxel spacing of the grid of the analysis (:func:`position_mm_texts`).
     """
+    warned = {warning.quantity: warning.value for warning in zone.warnings}
+    thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+    undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
         position_mm=position_mm_texts(zone.position_m, spacing_m, decimal_point, missing),
@@ -237,6 +247,12 @@ def zone_row(
         contact_area_cm2=_number(zone.contact_area_m2, m2_to_cm2, decimal_point, missing),
         shape_factor=_number(zone.shape_factor, _plain, decimal_point, missing),
         warning_count=str(len(zone.warnings)),
+        thick_part_modulus_mm=None
+        if thick_part_m is None
+        else length_mm_text(thick_part_m, decimal_point, missing),
+        undecided_percent=None
+        if undecided is None
+        else localize_number(f"{undecided * 100.0:.0f}", decimal_point),
     )
 
 

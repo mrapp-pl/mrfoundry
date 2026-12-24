@@ -743,3 +743,20 @@ def test_a_neck_beside_a_wider_way_prints_that_way() -> None:
         "widest way 3.5 -> 4.75 mm, its change 1.25 mm (limit 5 mm), "
         "true radius 0 to 8 mm by the grid at h, 4 to 7 mm at h/2"
     )
+
+
+def test_many_zones_with_a_thick_part_print_one_warning_and_a_value_each(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lefts = [0.01 + 0.05 * n for n in range(5)]
+    bosses = [((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts]
+    boxes = [((0.0, 0.0, 0.0), (0.25, 0.05, 0.006)), *bosses]
+    project = _project(tmp_path, boxes, "bosses", spacing_mm="2")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    zones = [line for line in out.splitlines() if line.startswith("zone ")]
+    assert len(zones) == 5
+    assert all(", M thick part = " in line for line in zones)
+    assert err.count("the thick part alone") == 1
+    assert "the moduli of 5 zones (1, 2, 3, 4, 5) include" in err

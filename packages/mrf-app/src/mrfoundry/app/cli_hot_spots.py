@@ -528,10 +528,15 @@ def _select_analysis(
 
 def _zone_line(row: ZoneRow) -> str:
     position = _POSITION_SEPARATOR.join(row.position_mm)
+    # Values of the warnings of this zone: the list of warnings can have one text for many zones.
+    thick_part = (
+        f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
+    )
+    undecided = f"V undecided = {row.undecided_percent} %, " if row.undecided_percent else ""
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, "
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"

@@ -775,12 +775,17 @@ modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
 `-`: zone 1 above has no prominence, and the same
 holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
-only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
+only, not a classification of the shape. A zone that warns about its thick part or about undecided
+metal also has `M thick part = ... mm` or `V undecided = ... %` after `M`
+([warnings](user/hot-spots-and-feeding-zones.md#warnings)). A neck line gives the two zones it joins
+and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
+hot spots and of the two checks. A warning with the same text is printed once,
+and so is one of these two when more than four zones have it: it then names the first zones and the
+largest value. Too few voxels across
 the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
 its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
 end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings

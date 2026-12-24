@@ -183,6 +183,12 @@ depend on the choice too, although only the zone that got the metal warns. For a
 the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
 equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
+**Many zones with the same warning.** When more than four zones have one of the last two warnings,
+the list shows it once for all of them, with the zones in front ("Zones 1, 2, 3, 4, 5, 6, 7, 8 and
+375 more") and the largest value in the text. Nothing is lost: every zone still counts its warning
+in the last column of the zone table, and the text for that zone appears when you point at the
+number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone.
+
 **The voxel volume does not match the model.** The zone moduli take their volume from voxels
 and their cooling area from the surface. If the voxel volume of all zones together differs
 from the volume enclosed by the surface by more than 8 %, the moduli and `k` are unreliable.

@@ -36,6 +36,7 @@ Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 
 from __future__ import annotations
 
+import html
 import math
 from collections.abc import Callable, Iterable
 
@@ -58,11 +59,16 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
@@ -112,6 +118,15 @@ _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
 _GRID_H = "h"
 _GRID_H_HALF = "h/2"
+_ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+}
+"""The one warning for many zones, and the warning that each of these zones keeps."""
+
+_NAMED_ZONES = 8
+"""Most zones named in front of a warning about many zones."""
+
 _CASTING_QUANTITIES = frozenset(
     {
         MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -591,9 +606,22 @@ class FeedingZonePanel(QDockWidget):
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
+        """The zone or zones ``warning`` is about; ``None`` for the whole casting."""
         if warning.quantity in _CASTING_QUANTITIES:
             return None
+        single = _ONE_FOR_ALL_QUANTITIES.get(warning.quantity)
+        if single is not None:
+            zones = [
+                zone.zone
+                for zone in analysis.zones
+                if any(own.quantity == single for own in zone.warnings)
+            ]
+            first = ", ".join(str(zone) for zone in zones[:_NAMED_ZONES])
+            if len(zones) <= _NAMED_ZONES:
+                return self.tr("Zones {zones}").format(zones=first)
+            return self.tr("Zones {zones} and {more} more").format(
+                zones=first, more=len(zones) - _NAMED_ZONES
+            )
         for zone in analysis.zones:
             if warning in zone.warnings:
                 return self.tr("Zone {zone}").format(zone=zone.zone)
@@ -908,7 +936,10 @@ class FeedingZonePanel(QDockWidget):
                 self.tr("k = r/M"),
                 self.tr("For comparison only; it does not classify the zone"),
             ),
-            (self.tr("Warnings"), self.tr("Number of warnings of the zone, listed below")),
+            (
+                self.tr("Warnings"),
+                self.tr("Number of warnings of the zone; point at it to read them"),
+            ),
         ]
         self.zone_table.setHorizontalHeaderLabels([text for text, _tip in zone_headers])
         for column, (_text, tip) in enumerate(zone_headers):
@@ -989,12 +1020,21 @@ class FeedingZonePanel(QDockWidget):
             necks = neck_rows(analysis.necks, decimal_point)
         self.zone_table.setRowCount(len(zones))
         for row, zone_row in enumerate(zones):
+            last = len(zone_row.cells()) - 1
             for column, text in enumerate(zone_row.cells()):
                 item = QTableWidgetItem(text)
                 alignment = Qt.AlignmentFlag.AlignVCenter | (
                     Qt.AlignmentFlag.AlignLeft if column <= 1 else Qt.AlignmentFlag.AlignRight
                 )
                 item.setTextAlignment(alignment)
+                if column == last and analysis is not None:
+                    warnings = analysis.zones[row].warnings
+                    # Escaped, since Qt reads a tooltip with a tag as rich text; the tag wraps it.
+                    item.setToolTip(
+                        html.escape(
+                            "\n".join(self._warning_line(w, None) for w in warnings), quote=False
+                        ).replace("\n", "<br>")
+                    )
                 if column == 0:
                     red, green, blue = zone_color_rgb(int(zone_row.zone))
                     item.setData(
