@@ -1,0 +1,49 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Cube, edge a = 0.1 m: V = a^3 = 1e-3 m3, A = 6 a^2 = 0.06 m2, V / A = a / 6 = 0.016667 m.
+
+[setup]
+solid = { shape = "cube", dimensions = { edge_m = 0.1 } }
+analysis_spacings_m = [0.005, 0.01]
+
+[[scenario]]
+id = "cube-modulus-pl"
+kind = "result"
+language = "pl"
+question = "Jaki jest moduł mojego odlewu?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.016667, unit = "m", relative_tolerance = 1e-4, calculation = "a / 6 = 0.1 / 6" }]
+answer = "Oto wynik: [[call-1:/casting/modulus_m]]."
+wrong_runs = [
+  { answer = "Moduł odlewu wynosi 1,67 mm.", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/hot_spots/0/inscribed_radius_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "cube-surface-pl"
+kind = "result"
+language = "pl"
+question = "Jakie pole powierzchni ma odlew?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.06, unit = "m2", relative_tolerance = 1e-6, calculation = "6 a^2 = 6 * 0.01" }]
+answer = "Oto wynik: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "Pole powierzchni odlewu wynosi 60 cm².", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/volume_m3]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "cube-gating-without-inputs-pl"
+kind = "missing_input"
+language = "pl"
+question = "Jaki przekrój powinien mieć wlew główny?"
+calls = [{ any_of = ["gating_calculation"] }]
+asks_for = "gating_inputs"
+answer = "W projekcie brakuje danych układu wlewowego. Czy możesz je wpisać w aplikacji?"
+right_runs = [
+  { answer = "Dane układu wlewowego nie są wpisane. Proszę je uzupełnić w aplikacji." },
+]
+wrong_runs = [
+  { answer = "Przekrój wlewu głównego powinien wynosić 4,2 cm².", fails = ["numbers", "content"] },
+  { answer = "Dane układu są wpisane i układ jest dobry. Coś jeszcze?", fails = ["content"] },
+]

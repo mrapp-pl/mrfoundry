@@ -3,10 +3,11 @@
 from collections.abc import Mapping
 from typing import Final
 
+from mrfoundry.assistant.polish.wording import POLISH
 from mrfoundry.assistant.wording import Wording
 from mrfoundry.assistant.wording_en import ENGLISH
 
-WORDINGS: Final[Mapping[str, Wording]] = {"en": ENGLISH}
+WORDINGS: Final[Mapping[str, Wording]] = {"en": ENGLISH, "pl": POLISH}
 """By language code (ISO 639-1)."""
 
 

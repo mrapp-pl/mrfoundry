@@ -147,7 +147,7 @@ _ALWAYS_ALLOWED: Final = ("model_summary", "modulus_and_hot_spots", "feeding_zon
 
 _SENTENCE_END_RE: Final = re.compile(r"(?<=[.!?])\s+|\n+")
 
-Language = Literal["en"]
+Language = Literal["en", "pl"]
 
 
 class _Strict(BaseModel):

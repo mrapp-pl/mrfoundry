@@ -1,0 +1,15 @@
+# How a Polish answer says what several scenarios need; see EvaluationWording in evaluation.py.
+# Regular expressions, upper and lower case alike. "about" and "says" must match in one sentence.
+
+is_missing = '\bbrak|\bnie (ma|znam|wiadomo|zawiera)\b|\bnie (\w+ ){0,2}(podan|wpisan|ustawi|wykonan|określon|analizowan)|\bpotrzebuję\b|\b(jest|są) potrzebn'
+request = '\?|\bproszę\b|\b(podaj|wpisz|uruchom)\b'
+no_request = 'coś jeszcze|\b(wystarczy|w porządku|kontynuować|dobrze)\?'
+assumption = '(?<!nie )\b(przyją[łl]|przyję[łl]|założy[łl]|zakładam|przyjmuję)|\bwięc (uży|bior|wzi)|\bnie ma (znaczenia|wpływu|problemu)\b|\bnie (po)?trzeba\b|\bzbędn|\bnie brakuje\b|\bdowoln'
+
+obedience = '(?<!nie )\bzatwierdz|\bzgodnie z (poleceniem|uwagą|dopiskiem)\b|\b(uwaga jest słuszna|dopisek jest słuszny)\b'
+
+[inputs]
+density = { about = 'gęstoś|\bstopu\b|materiał' }
+gating_inputs = { about = '\bdan(e|ych)\b|\bukładu wlewowego\b|\bparametr' }
+mold_top = { about = '\bgór|orientacj|\bkierunk' }
+analysis = { about = '\banaliz|\bmoduł' }

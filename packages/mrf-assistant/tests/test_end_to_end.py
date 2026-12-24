@@ -344,7 +344,7 @@ def test_other_language_is_refused_before_the_model_is_asked(fine: ToolContext) 
             fine,
             [UserMessage(QUESTION)],
             StandIns(),
-            language="pl",
+            language="de",
             instructions="",
             max_turns=1,
             max_tool_calls=0,

@@ -1,0 +1,24 @@
+# Answers as a model should write them, for tests/data/answer_log_plain.json and
+# answer_log_warned.json. "shown" leaves out the note at the end. All values are fictitious.
+
+[[answer]]
+text = "Odlew ma kilka stref. Oto ich moduły:\n- [[call-1:/zones/0/modulus_m]]\n- [[call-1:/zones/1/modulus_m]]\n- [[call-1:/zones/2/modulus_m]]"
+shown = "Odlew ma kilka stref. Oto ich moduły:\n- moduł strefy 1: 12,5 mm\n- moduł strefy 2: 8,40 mm\n- moduł strefy 3: 23,1 mm"
+
+[[answer]]
+text = "Obliczyłem układ wlewowy:\n\n- **Czas:** [[call-3:/pour_time_s]]\n- **Masa:** [[call-3:/poured_mass_kg]]\n- **Uzysk:** [[call-3:/yield_ratio]]"
+shown = "Obliczyłem układ wlewowy:\n\n- **Czas:** czas zalewania: 11,8 s\n- **Masa:** masa zalewana: 45,2 kg\n- **Uzysk:** uzysk: 72,0 %"
+
+[[answer]]
+text = "Pytanie: [[quote:strefę 2]]. [[call-1:/zones/1/volume_m3]]; [[call-1:/zones/1/cooling_area_m2]]."
+user_texts = ["Jaka jest objętość? Chodzi o strefę 2."]
+shown = "Pytanie: napisano w pytaniu: „Chodzi o strefę 2.”. objętość strefy 2: 460 cm³; powierzchnia oddawania ciepła strefy 2: 548 cm²."
+
+[[answer]]
+text = "Nie znam gatunku stopu. Podaj go, proszę, a policzę nadlew."
+shown = "Nie znam gatunku stopu. Podaj go, proszę, a policzę nadlew."
+
+[[answer]]
+log = "warned"
+text = "Wynik obliczenia: [[call-3:/pour_time_s]]."
+shown = "Wynik obliczenia: czas zalewania: 11,8 s (patrz ostrzeżenie).\n\nOstrzeżenie: czas zalewania: 11,8 s, zakres ważności: od 15 s do 90 s. „Outside the validity range”"

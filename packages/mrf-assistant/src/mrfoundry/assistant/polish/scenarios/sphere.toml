@@ -1,0 +1,34 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Sphere r = 0.04: V = 4/3 pi r^3 = 2.6808e-4 m3, A = 4 pi r^2 = 0.020106 m2, V / A = r / 3 = 0.013333 m.
+# The flat faces of the model make its volume 0.2 % smaller, the voxels make it 0.8 % larger.
+
+[setup]
+solid = { shape = "sphere", dimensions = { radius_m = 0.04 } }
+analysis_spacings_m = [0.004]
+
+[[scenario]]
+id = "sphere-modulus-pl"
+kind = "result"
+language = "pl"
+question = "Podaj moduł kuli."
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.013333, unit = "m", relative_tolerance = 0.02, calculation = "r / 3 = 0.04 / 3" }]
+answer = "Oto wynik: [[call-1:/casting/modulus_m]]."
+wrong_runs = [
+  { answer = "Moduł odlewu wynosi 15,3 mm.", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/hot_spots/0/inscribed_radius_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "sphere-volume-pl"
+kind = "result"
+language = "pl"
+question = "Jaka jest objętość modelu?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 2.6808e-4, unit = "m3", relative_tolerance = 0.005, calculation = "4/3 pi * 0.04^3" }]
+answer = "Oto wynik: [[call-1:/volume_m3]]."
+wrong_runs = [
+  { answer = "Objętość modelu wynosi 268 l.", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/surface_area_m2]].", fails = ["content"] },
+]

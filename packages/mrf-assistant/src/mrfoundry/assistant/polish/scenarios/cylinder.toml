@@ -1,0 +1,35 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Cylinder r = 0.03, h = 0.12: V = pi r^2 h = 3.3929e-4 m3,
+# A = 2 pi r (r + h) = 0.028274 m2, V / A = r h / (2 (r + h)) = 0.0036 / 0.3 = 0.012 m.
+# The voxels are 0.6 % larger than the solid, so the tool gives 0.01207 m.
+
+[setup]
+solid = { shape = "cylinder", dimensions = { radius_m = 0.03, height_m = 0.12 } }
+analysis_spacings_m = [0.003]
+
+[[scenario]]
+id = "cylinder-modulus-pl"
+kind = "result"
+language = "pl"
+question = "Jaki moduł ma ten walec?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.012, unit = "m", relative_tolerance = 0.01, calculation = "r h / (2 (r + h)) = 0.0036 / 0.3" }]
+answer = "Oto wynik: [[call-1:/casting/modulus_m]]."
+wrong_runs = [
+  { answer = "Moduł odlewu wynosi 11,2 mm.", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/hot_spots/0/inscribed_radius_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "cylinder-surface-pl"
+kind = "result"
+language = "pl"
+question = "Jak duża jest powierzchnia modelu?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.028274, unit = "m2", relative_tolerance = 1e-3, calculation = "2 pi * 0.03 * 0.15" }]
+answer = "Oto wynik: [[call-1:/surface_area_m2]]."
+wrong_runs = [
+  { answer = "Pole powierzchni modelu wynosi 238 cm².", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/volume_m3]].", fails = ["content"] },
+]

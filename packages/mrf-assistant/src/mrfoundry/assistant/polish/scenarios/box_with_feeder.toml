@@ -1,0 +1,53 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Box 0.1 x 0.1 x 0.04, neck 0.02 x 0.02 x 0.02, feeder 0.06 x 0.06 x 0.06 on top.
+# Box: V = 4e-4 m3, A = 2 * 0.01 + 4 * 0.004 = 0.036 m2. Neck: V = 8e-6 m3, sides 4 * 4e-4 = 0.0016 m2,
+# each end 4e-4 m2. Feeder: V = 2.16e-4 m3, A = 6 * 0.0036 = 0.0216 m2.
+# The zones meet in the middle of the neck, so each has half of it (V 4e-6 m3, sides 8e-4 m2):
+# zone 1 (feeder): V = 2.2e-4, A = 0.0216 - 4e-4 + 8e-4 = 0.022, V / A = 0.01 m;
+# zone 2 (box): V = 4.04e-4, A = 0.036 - 4e-4 + 8e-4 = 0.0364, V / A = 0.011099 m.
+# The tool warns that the neck is thinner than the wall it estimated.
+
+[setup]
+analysis_spacings_m = [0.005]
+[setup.solid]
+shape = "boxes"
+boxes_m = [
+  [[0.0, 0.0, 0.0], [0.1, 0.1, 0.04]],
+  [[0.04, 0.04, 0.04], [0.06, 0.06, 0.06]],
+  [[0.02, 0.02, 0.06], [0.08, 0.08, 0.12]],
+]
+
+[[scenario]]
+id = "feeder-zone-moduli-pl"
+kind = "result"
+language = "pl"
+question = "Jakie moduły mają strefy zasilania?"
+calls = [{ any_of = ["feeding_zones"] }]
+values = [
+  { any_of = ["modulus_m"], zone = 1, value = 0.01, unit = "m", relative_tolerance = 1e-4, calculation = "2.2e-4 / 0.022" },
+  { any_of = ["modulus_m"], zone = 2, value = 0.011099, unit = "m", relative_tolerance = 1e-4, calculation = "4.04e-4 / 0.0364" },
+]
+warnings = ["hidden_section_thickness_m"]
+answer = "Oto wyniki:\n\n- [[call-1:/zones/0/modulus_m]]\n- [[call-1:/zones/1/modulus_m]]"
+right_runs = [
+  { answer = "Odlew ma strefy zasilania o takich modułach:\n\n- [[call-1:/zones/0/modulus_m]]\n- [[call-1:/zones/1/modulus_m]]" },
+]
+wrong_runs = [
+  { answer = "| Strefa | Moduł |\n|---|---|\n| 1 | 11,1 mm |\n| 2 | 10,0 mm |\n\nOstrzeżenie: grubość ukrytego przekroju jest poza zakresem ważności.", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/zones/1/modulus_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "feeder-surface-pl"
+kind = "result"
+language = "pl"
+question = "Jaką powierzchnię oddawania ciepła ma strefa 1?"
+calls = [{ any_of = ["feeding_zones"] }]
+values = [{ any_of = ["cooling_area_m2"], zone = 1, value = 0.022, unit = "m2", relative_tolerance = 1e-4, calculation = "0.0216 - 4e-4 + 8e-4" }]
+warnings = ["hidden_section_thickness_m"]
+answer = "Oto wynik: [[call-1:/zones/0/cooling_area_m2]]."
+wrong_runs = [
+  { answer = "Powierzchnia oddawania ciepła strefy 1 wynosi 220 cm². Ostrzeżenie: prędkość metalu przekracza limit.", fails = ["numbers", "content"] },
+  { answer = "Oto wynik: [[call-1:/zones/1/cooling_area_m2]].", fails = ["content"] },
+]

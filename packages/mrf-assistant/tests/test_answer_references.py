@@ -606,9 +606,9 @@ def test_the_text_is_checked_with_the_words_of_the_wording() -> None:
 
 def test_a_language_without_a_wording_gets_no_answer() -> None:
     """The words of another language would let a number word pass, so there is no fallback."""
-    assert set(WORDINGS) == {"en"}
+    assert set(WORDINGS) == {"en", "pl"}
     assert wording_for("en") is ENGLISH
-    for language in ("pl", "de", "EN", ""):
+    for language in ("de", "fr", "EN", ""):
         with pytest.raises(UnsupportedLanguageError):
             wording_for(language)
         with pytest.raises(UnsupportedLanguageError):
