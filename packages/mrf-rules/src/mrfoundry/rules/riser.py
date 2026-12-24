@@ -473,7 +473,8 @@ class CylindricalRiser(BaseModel):
         diameter_m: Diameter ``D``.
         height_m: Height ``H``.
         volume_m3: Volume ``pi D^2 H / 4``.
-        modulus_m: Modulus ``V/A`` with the cooling end faces the riser was sized for.
+        modulus_m: Modulus ``V/A`` with the cooling end faces, and the contact if
+            there is one, that the riser was sized for.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -500,6 +501,9 @@ def _diameter_on_contact(
             f"already has a modulus of {narrowest} m, above required_modulus_m = {modulus_m}. A "
             "narrower riser stands on metal with its whole base; use bottom_cools=False"
         )
+    if modulus_m == narrowest:
+        # The root below can be a wider riser of the same modulus (4 r + n < 3).
+        return contact_m
     q = (contact_m / without_contact_m) ** 2 / (4.0 * ratio + end_faces)
     # cos(t) is at least -1 for M >= M_d; rounding can put it a last digit below.
     angle = math.acos(max(-1.0, 1.0 - 13.5 * q))
@@ -551,9 +555,13 @@ def size_cylindrical_riser(
     ``M > M_d`` the left side is positive at ``D = 0`` and negative at ``D = d``: one root is
     negative, one is narrower than the contact, and the largest is the riser. For
     ``M < M_d`` a riser narrower than the contact is enough; it stands on metal with its
-    whole base, and the contact is refused. The modulus reaches ``M`` here too, but ``D`` is
-    the smallest one only up to rounding where the modulus hardly changes with ``D`` (a squat
-    riser hardly wider than its contact).
+    whole base, and the contact is refused. For ``M = M_d`` the riser is as wide as its contact.
+
+    For ``4 r + n < 3`` (a squat riser) the modulus first falls when the riser grows wider than
+    its contact, because the ring it gains cools more than the volume it gains. So ``D`` jumps
+    at ``M_d``: with ``r = 0.25`` and one cooling end face, from ``d`` to ``1.62 d``. The modulus
+    reaches ``M`` with a contact too, but ``D`` is the smallest one, and ``H / D`` equal to
+    ``r``, only up to rounding.
 
     The ratio depends on the riser type and the foundry practice, so it has no default:
     pass it with the BibTeX keys of its source.

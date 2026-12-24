@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable, Generator
 from decimal import Decimal
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -253,6 +254,27 @@ def test_a_riser_sized_on_a_contact_reaches_its_modulus(
         contact_diameter_m=contact_m,
     )
     assert again.value == riser.modulus_m
+
+
+@pytest.mark.parametrize(("ratio", "top"), [(0.25, False), (0.4, False), (0.2, True), (1.0, True)])
+def test_a_modulus_that_the_width_of_the_contact_reaches_needs_no_wider_riser(
+    ratio: float, top: bool
+) -> None:
+    # A squat riser has the same modulus again at a larger diameter: with r = 1/4 and n = 1,
+    # M = D / 4 / (2 - (d/D)^2) is d/4 at D = d and at D = 1.618 d (D^3 - 2 d D^2 + d^3 = 0).
+    contact_m = 0.08
+    flags = {"top_cools": top, "bottom_cools": True, "contact_diameter_m": contact_m}
+    modulus_m = cylinder_modulus_m(contact_m, ratio * contact_m, **flags).value  # type: ignore[arg-type]
+    sizing: dict[str, Any] = {
+        "height_to_diameter": ratio,
+        "height_to_diameter_source_keys": KEY,
+        **flags,
+    }
+    assert size_cylindrical_riser(modulus_m, **sizing).value.diameter_m == contact_m
+    if ratio == 0.25:
+        wider = size_cylindrical_riser(modulus_m * (1.0 + 1e-9), **sizing).value
+        golden = (1.0 + math.sqrt(5.0)) / 2.0
+        assert wider.diameter_m == pytest.approx(golden * contact_m, rel=1e-7)
 
 
 def test_a_contact_wider_than_the_riser_is_refused() -> None:
