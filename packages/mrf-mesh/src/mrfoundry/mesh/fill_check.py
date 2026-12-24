@@ -467,8 +467,11 @@ class _Material:
         joined[line[exits]] = ~aside[exits]
         exits = exits[early[exits] & ~aside[exits]]
         thickness = thickness.copy()
-        thickness[line[exits]] = _thickness_m(
-            offset[exits], normals[line[exits]], self.inward_normals[triangle[exits]]
+        # Never more than up to the end behind it: the normal of a triangle about as narrow as
+        # the rounding says little.
+        thickness[line[exits]] = np.minimum(
+            thickness[line[exits]],
+            _thickness_m(offset[exits], normals[line[exits]], self.inward_normals[triangle[exits]]),
         )
         return joined, thickness
 
