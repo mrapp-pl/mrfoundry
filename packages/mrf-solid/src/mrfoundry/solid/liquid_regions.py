@@ -1,0 +1,664 @@
+"""Regions of metal that is not solid yet, and where each of them freezes last (ADR 0014).
+
+While a casting freezes, the metal that is not fully solid falls apart into separate regions.
+:class:`LiquidRegions` watches a run (:mod:`mrfoundry.solid.observers`), follows these regions
+from step to step and says when a region split, how large the parts were, which of them held a
+riser cell, and which cells of each region froze last::
+
+    regions = LiquidRegions()
+    simulate_solidification(..., observers=[regions])
+    regions.result.isolated_regions
+
+What a region is
+----------------
+
+* A cell is **not solid** while its enthalpy is above the one at which the alloy is fully solid,
+  the same limit as for the solidification time. Casting, riser and gating cells all count. In
+  this module "liquid" means these cells, also where they are nearly solid; a volume here is
+  that of whole cells, not of the liquid metal in them.
+* Two such cells are connected when they share a face (connectivity 6, the default). With
+  connectivity 26 an edge or a corner is enough. With 6 a region falls apart earlier, so more
+  regions are reported as isolated and not fewer.
+* The regions are **labeled** at time zero, after every ``every_steps``-th step, and at the end
+  of the run. Labels, and with them the numbers of regions that begin at the same time, are in
+  the order of the lowest linear cell index of the regions.
+
+How a region is followed
+------------------------
+
+A region at one labeling and a region at the next one are related when they share a cell.
+
+* Related to each other and to nothing else: the same region, whether it shrank or grew.
+* Related to several later regions: it **split**. It ends, and each part begins as a new region.
+* Several regions related to one later region: they **merged**, because metal between them
+  melted again. They end, and a new region begins. When one of them split in the same step, the
+  split is recorded as well, and the merged region is one of its parts, with its whole volume.
+* Related to no later region: it is **solid**.
+* A region related to no earlier one is metal that **melted again** after it was solid. So is
+  one that seems to be an old region moved to other cells.
+
+Time of an event
+----------------
+
+An event has the time of the labeling that shows it, the end of a step. It happened after the
+last time the old state was seen, which is recorded next to it (``seen_s``). Between the two
+nothing is known: a part that separates and freezes within that time is not seen as a part, and
+the region only shrinks. ``every_steps`` above 1 makes that time longer: splits are found later
+and with smaller parts, some are missed, and the last-to-freeze regions are larger.
+
+Isolated regions
+----------------
+
+A region is **isolated** when it holds no riser cell that is not solid at the time it begins.
+For a part of a split this is the definition of ADR 0014. The same test is used for a region
+that begins in another way: a body without a riser is isolated from time zero, all of a casting
+without any riser included, and so is a pocket that melted again without a riser cell.
+
+A region that begins with a riser cell is not called isolated later, when that riser cell is
+solid and the rest is still liquid. The riser no longer reaches it then, so
+:attr:`LiquidRegion.without_riser_since_s` gives the time from which it held none.
+
+An isolated region is a result of the thermal calculation. It is not a verdict on porosity, and
+no warning is given for it. No region is left out because it is small: on a voxel grid a region
+of one or two cells can be an effect of the grid, and its cell count is given to judge that.
+
+Last-to-freeze region
+---------------------
+
+The cells of a region that were still not solid the last time it was seen, before all of it was
+solid. They are connected, but they may be many: all cells that froze between two labelings
+belong to them, for example the whole middle of an even plate. The exact time of each is in
+``SolidificationResult.solidification_time_s``. The centroid of a curved set of cells can lie
+outside of it.
+
+A region that split or merged has none; its parts have. A region that is not solid when the run
+ends has none either, and a warning gives the volume that is left (rule 11). When metal melts
+again after its region was solid, a later region covers it.
+
+Limits
+------
+
+The regions are as good as the run they come from: a wall with few voxels and the staircase of
+an oblique surface change when and where the liquid is cut, and a neck thinner than a voxel or
+two can close too early or not exist on the grid.
+
+Memory
+------
+
+Two bytes per cell of the box around the metal for the states, two for the metal and the riser,
+and four bytes per cell of the box around the liquid for the labels, twice while two labelings
+are compared. Finding a match takes up to 16 bytes per cell of that box for a moment. Regions
+are labeled only when the set of cells that are not solid changed.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Final
+
+import numpy as np
+from numpy.typing import NDArray
+
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.mesh import MaterialCategory
+from mrfoundry.solid.observers import ObservedRun, ObservedStep, ObserverReport
+from mrfoundry.solid.update_step import ThermalState
+
+__all__ = [
+    "LIQUID_REGIONS_VERSION",
+    "OPEN_REGIONS_QUANTITY",
+    "LastToFreeze",
+    "LiquidRegion",
+    "LiquidRegions",
+    "LiquidRegionsResult",
+    "RegionEnd",
+    "RegionOrigin",
+    "RegionSplit",
+    "label_regions",
+]
+
+LIQUID_REGIONS_VERSION: Final = "1"
+"""Version of the method. Bump it whenever the same run would give other regions."""
+
+OPEN_REGIONS_QUANTITY: Final = "liquid_regions_not_solid_volume_m3"
+"""Quantity of the warning that the run ended before all regions were solid."""
+
+# The connectivities of ADR 0014, as the number of coordinates in which a neighbor may differ.
+_STEPS_TO_NEIGHBOR: Final = {6: 1, 26: 3}
+
+type BoolArray = NDArray[np.bool_]
+type IndexArray = NDArray[np.intp]
+type LabelArray = NDArray[np.int32]
+
+
+class RegionOrigin(StrEnum):
+    """How a region began."""
+
+    START = "start"
+    """It was there at time zero."""
+    SPLIT = "split"
+    """It is a part of a region that split."""
+    MERGE = "merge"
+    """Several regions became one."""
+    REMELT = "remelt"
+    """Solid metal melted again."""
+
+
+class RegionEnd(StrEnum):
+    """How a region ended."""
+
+    SOLID = "solid"
+    """All of it was solid."""
+    SPLIT = "split"
+    """It fell apart into several regions."""
+    MERGED = "merged"
+    """It became one with another region."""
+
+
+@dataclass(frozen=True, eq=False)
+class LastToFreeze:
+    """The cells of a region that froze last (module docstring, "Last-to-freeze region").
+
+    Attributes:
+        cells: their linear indices in the grid of the run, increasing; read-only.
+        volume_m3: volume of these cells.
+        centroid_m: mean of the cell centers, in the coordinates of the model.
+        seen_s: the last time these cells were seen not solid.
+        solid_by_s: the time by which all of them were solid.
+    """
+
+    cells: IndexArray
+    volume_m3: float
+    centroid_m: tuple[float, float, float]
+    seen_s: float
+    solid_by_s: float
+
+    @property
+    def cell_count(self) -> int:
+        """Number of cells."""
+        return int(self.cells.size)
+
+
+@dataclass(frozen=True, eq=False)
+class LiquidRegion:
+    """One region from its beginning to its end.
+
+    Attributes:
+        number: its place in :attr:`LiquidRegionsResult.regions`.
+        origin: how it began.
+        parents: numbers of the regions it came from.
+        start_s: the time of the labeling at which it began.
+        start_cell_count: number of its cells then.
+        start_volume_m3: volume of these cells.
+        start_centroid_m: mean of their centers, in the coordinates of the model.
+        start_riser_cell_count: how many of them were riser cells.
+        without_riser_since_s: the time from which on the region held no riser cell that was not
+            solid, until it ended; ``None`` if it held one at its last labeling.
+        end: how it ended; ``None`` if it was not solid when the run ended.
+        end_s: the time of the labeling that showed its end, or ``None``.
+        last_to_freeze: its last cells, if it ended solid.
+    """
+
+    number: int
+    origin: RegionOrigin
+    parents: tuple[int, ...]
+    start_s: float
+    start_cell_count: int
+    start_volume_m3: float
+    start_centroid_m: tuple[float, float, float]
+    start_riser_cell_count: int
+    without_riser_since_s: float | None
+    end: RegionEnd | None
+    end_s: float | None
+    last_to_freeze: LastToFreeze | None
+
+    @property
+    def isolated(self) -> bool:
+        """Whether it began without a riser cell that was not solid (module docstring)."""
+        return self.start_riser_cell_count == 0
+
+
+@dataclass(frozen=True, eq=False)
+class RegionSplit:
+    """A region fell apart.
+
+    Attributes:
+        region: number of the region that split.
+        seen_s: the last time it was seen in one piece.
+        time_s: the time of the labeling that showed the parts.
+        parts: the parts; their volumes at that time are ``start_volume_m3``.
+    """
+
+    region: int
+    seen_s: float
+    time_s: float
+    parts: tuple[LiquidRegion, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class LiquidRegionsResult:
+    """The regions of a run.
+
+    Attributes:
+        regions: all regions, in the order in which they began; those that began at the same
+            time in the order of their lowest cell.
+        splits: all splits, by time and then in the order of the lowest cell of the region.
+        end_time_s: the end of the run.
+        connectivity: 6 or 26.
+        every_steps: number of steps from one labeling to the next.
+    """
+
+    regions: tuple[LiquidRegion, ...]
+    splits: tuple[RegionSplit, ...]
+    end_time_s: float
+    connectivity: int
+    every_steps: int
+
+    @property
+    def isolated_regions(self) -> tuple[LiquidRegion, ...]:
+        """The regions that began without a riser cell that was not solid."""
+        return tuple(region for region in self.regions if region.isolated)
+
+
+def label_regions(mask: BoolArray, connectivity: int) -> tuple[LabelArray, int]:
+    """Label the connected cells of a 3-D ``mask``; also returns the number of labels.
+
+    Labels count from 1 in the order of the lowest linear index of each region; 0 is outside.
+    SciPy gives them in this order without promising it, so a test compares it with a search.
+    """
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    structure = ndimage.generate_binary_structure(3, _STEPS_TO_NEIGHBOR[connectivity])
+    labels, count = ndimage.label(mask, structure=structure, output=np.int32)
+    return labels, int(count)
+
+
+@dataclass(eq=False)
+class _Labeling:
+    """The labels at one time, on the box around the liquid."""
+
+    low: tuple[int, ...]
+    """First cell of the box, within the box around the metal."""
+    labels: LabelArray
+    riser_cells: IndexArray
+    """Number of riser cells of each label; entry 0 has no meaning."""
+    regions: IndexArray
+    """Number of the region of each label; entry 0 has no meaning."""
+
+    @property
+    def count(self) -> int:
+        return self.regions.size - 1
+
+
+@dataclass(eq=False)
+class _Track:
+    """What is known of a region so far."""
+
+    origin: RegionOrigin
+    parents: tuple[int, ...]
+    start_s: float
+    cell_count: int
+    centroid_m: tuple[float, float, float]
+    riser_cell_count: int
+    without_riser_since_s: float | None
+    end: RegionEnd | None = None
+    end_s: float | None = None
+    last: LastToFreeze | None = None
+
+
+@dataclass(eq=False)
+class _Watch:
+    """The state of the observer during one run."""
+
+    run: ObservedRun
+    solid_j_per_m3: float
+    box: tuple[slice, ...]
+    """The box around the metal."""
+    metal: BoolArray
+    riser: BoolArray | None
+    """Riser cells within that box, or ``None`` without any."""
+    labeled: BoolArray
+    """Cells that were not solid at the last labeling."""
+    now: BoolArray
+    """Cells that are not solid at ``now_s``."""
+    labeling: _Labeling
+    now_s: float = 0.0
+    seen_s: float | None = None
+    """The last time the cells were compared with ``labeled``; ``None`` before time zero."""
+    step_count: int = 0
+    tracks: list[_Track] = field(default_factory=list)
+    splits: list[tuple[int, float, float, tuple[int, ...]]] = field(default_factory=list)
+
+
+class LiquidRegions:
+    """Follows the regions of metal that is not solid during a run (module docstring).
+
+    Args:
+        connectivity: 6 (cells that share a face) or 26 (an edge or a corner is enough).
+        every_steps: label the regions after every so many steps. The end of the run is always
+            labeled.
+        name: name in the provenance; give another one to watch a run with both connectivities.
+    """
+
+    def __init__(
+        self, *, connectivity: int = 6, every_steps: int = 1, name: str = "liquid_regions"
+    ) -> None:
+        for setting, value in (("connectivity", connectivity), ("every_steps", every_steps)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{setting} must be an integer, not {value!r}")
+        if connectivity not in _STEPS_TO_NEIGHBOR:
+            raise ValueError(f"connectivity must be 6 or 26, not {connectivity}")
+        if every_steps < 1:
+            raise ValueError(f"every_steps must be at least 1, not {every_steps}")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"name must be a text that is not blank, not {name!r}")
+        self._connectivity = connectivity
+        self._every_steps = every_steps
+        self._name = name
+        self._watch: _Watch | None = None
+        self._result: LiquidRegionsResult | None = None
+
+    @property
+    def name(self) -> str:
+        """Name in the provenance."""
+        return self._name
+
+    @property
+    def result(self) -> LiquidRegionsResult:
+        """The regions of the last run; a RuntimeError before a run has finished."""
+        if self._result is None:
+            raise RuntimeError("the liquid regions of no finished run are known")
+        return self._result
+
+    def start(self, run: ObservedRun) -> None:
+        """See :meth:`StepObserver.start`."""
+        self._result = None
+        solid = run.metal_table.fully_solid_enthalpy_j_per_m3
+        if solid is None:
+            raise ValueError(f"the enthalpy at which {run.alloy.id} is fully solid is not known")
+        shape = run.domain.shape
+        metal = np.zeros(shape, dtype=np.bool_)
+        metal.reshape(-1)[run.metal_cells] = True
+        box = _box_around(metal)
+        riser_ids = run.domain.table.ids_of(MaterialCategory.RISER)
+        riser = np.isin(run.domain.material_ids[box], riser_ids)
+        metal = metal[box].copy()  # lets go of the array over the whole domain
+        self._watch = _Watch(
+            run=run,
+            solid_j_per_m3=solid,
+            box=box,
+            metal=metal,
+            riser=riser if np.any(riser) else None,
+            labeled=np.zeros_like(metal),
+            now=np.zeros_like(metal),
+            labeling=_nothing(),
+        )
+
+    def observe(self, step: ObservedStep) -> None:
+        """See :meth:`StepObserver.observe`."""
+        watch = self._watch
+        assert watch is not None  # start comes first
+        if watch.seen_s is None:
+            _look(watch, step.old, step.start_s)
+            self._label(watch)
+        # Seen at every step, because any step can be the last one.
+        _look(watch, step.new, step.end_s)
+        watch.step_count += 1
+        if watch.step_count % self._every_steps == 0:
+            self._label(watch)
+
+    def finish(self) -> ObserverReport:
+        """See :meth:`StepObserver.finish`."""
+        watch = self._watch
+        assert watch is not None
+        self._label(watch)
+        cell_m3 = watch.run.problem.cell_volume_m3
+        regions = tuple(
+            LiquidRegion(
+                number=number,
+                origin=track.origin,
+                parents=track.parents,
+                start_s=track.start_s,
+                start_cell_count=track.cell_count,
+                start_volume_m3=track.cell_count * cell_m3,
+                start_centroid_m=track.centroid_m,
+                start_riser_cell_count=track.riser_cell_count,
+                without_riser_since_s=track.without_riser_since_s,
+                end=track.end,
+                end_s=track.end_s,
+                last_to_freeze=track.last,
+            )
+            for number, track in enumerate(watch.tracks)
+        )
+        self._result = LiquidRegionsResult(
+            regions=regions,
+            splits=tuple(
+                RegionSplit(region, seen_s, time_s, tuple(regions[part] for part in parts))
+                for region, seen_s, time_s, parts in watch.splits
+            ),
+            end_time_s=watch.now_s,
+            connectivity=self._connectivity,
+            every_steps=self._every_steps,
+        )
+        warnings = _open_warnings(watch)
+        self._watch = None  # its arrays are as large as the casting
+        return ObserverReport(
+            warnings=warnings,
+            provenance={
+                "name": "mrfoundry.solid.liquid_regions",
+                "version": LIQUID_REGIONS_VERSION,
+                "connectivity": self._connectivity,
+                "every_steps": self._every_steps,
+            },
+        )
+
+    def _label(self, watch: _Watch) -> None:
+        """Label the cells of ``watch.now`` and relate the regions to the last ones."""
+        if watch.seen_s == watch.now_s:  # done already; ``now`` holds an older state since then
+            return
+        if not np.array_equal(watch.now, watch.labeled):
+            old, new = watch.labeling, self._labeling(watch)
+            _follow(watch, old, new)
+            watch.labeling = new
+            watch.now, watch.labeled = watch.labeled, watch.now
+        watch.seen_s = watch.now_s
+
+    def _labeling(self, watch: _Watch) -> _Labeling:
+        if not np.any(watch.now):
+            return _nothing()
+        box = _box_around(watch.now)
+        labels, count = label_regions(watch.now[box], self._connectivity)
+        riser_cells = np.zeros(count + 1, dtype=np.intp)
+        if watch.riser is not None:
+            riser_cells = np.bincount(labels[watch.riser[box]], minlength=count + 1)
+        return _Labeling(
+            low=tuple(part.start for part in box),
+            labels=labels,
+            riser_cells=riser_cells,
+            regions=np.full(count + 1, -1, dtype=np.intp),
+        )
+
+
+def _nothing() -> _Labeling:
+    """The labeling without any region."""
+    return _Labeling(
+        low=(0, 0, 0),
+        labels=np.zeros((0, 0, 0), dtype=np.int32),
+        riser_cells=np.zeros(1, dtype=np.intp),
+        regions=np.full(1, -1, dtype=np.intp),
+    )
+
+
+def _look(watch: _Watch, state: ThermalState, time_s: float) -> None:
+    """Note which metal cells are not solid; values outside the metal have no meaning here."""
+    np.greater(state.enthalpy_j_per_m3[watch.box], watch.solid_j_per_m3, out=watch.now)
+    watch.now &= watch.metal
+    watch.now_s = time_s
+
+
+def _box_around(mask: BoolArray) -> tuple[slice, ...]:
+    """The smallest box that holds all true cells of ``mask``; there must be one."""
+    box = []
+    for others in ((1, 2), (0, 2), (0, 1)):
+        planes = np.flatnonzero(np.any(mask, axis=others))
+        box.append(slice(int(planes[0]), int(planes[-1]) + 1))
+    return tuple(box)
+
+
+def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
+    """Give every label of ``new`` its region and end the regions that did not go on."""
+    first, seen_s, now_s = watch.seen_s is None, watch.seen_s, watch.now_s
+    before, after = _related(old, new)
+    relatives_before = np.bincount(before, minlength=old.count + 1)
+    relatives_after = np.bincount(after)
+
+    same = (relatives_before[before] == 1) & (relatives_after[after] == 1)
+    kept, still = before[same], after[same]
+    new.regions[still] = old.regions[kept]
+    changed = (old.riser_cells[kept] > 0) != (new.riser_cells[still] > 0)
+    for label in still[changed]:
+        lost = new.riser_cells[label] == 0
+        watch.tracks[new.regions[label]].without_riser_since_s = now_s if lost else None
+
+    came_from: defaultdict[int, list[int]] = defaultdict(list)
+    became: defaultdict[int, list[int]] = defaultdict(list)
+    for a, b in zip(before[~same].tolist(), after[~same].tolist(), strict=True):
+        came_from[b].append(a)
+        became[a].append(b)
+
+    begins = np.ones(new.count + 1, dtype=np.bool_)
+    begins[still] = begins[0] = False
+    for label, cells in _cells_of(watch, new, begins).items():
+        parents = came_from[label]
+        if first:
+            origin = RegionOrigin.START
+        elif not parents:
+            origin = RegionOrigin.REMELT
+        else:
+            origin = RegionOrigin.SPLIT if len(parents) == 1 else RegionOrigin.MERGE
+        riser_cell_count = int(new.riser_cells[label])
+        new.regions[label] = len(watch.tracks)
+        watch.tracks.append(
+            _Track(
+                origin=origin,
+                parents=tuple(sorted(int(old.regions[parent]) for parent in parents)),
+                start_s=now_s,
+                cell_count=int(cells.size),
+                centroid_m=_centroid_m(watch.run, cells),
+                riser_cell_count=riser_cell_count,
+                without_riser_since_s=now_s if riser_cell_count == 0 else None,
+            )
+        )
+
+    if seen_s is None:
+        return
+    for label, parts in became.items():  # in the order of the old labels
+        region = int(old.regions[label])
+        track = watch.tracks[region]
+        track.end_s = now_s
+        if len(parts) == 1:
+            track.end = RegionEnd.MERGED
+            continue
+        track.end = RegionEnd.SPLIT
+        numbers = tuple(int(new.regions[part]) for part in parts)
+        watch.splits.append((region, seen_s, now_s, numbers))
+    gone = relatives_before == 0
+    gone[0] = False
+    for label, cells in _cells_of(watch, old, gone).items():
+        track = watch.tracks[old.regions[label]]
+        track.end, track.end_s = RegionEnd.SOLID, now_s
+        cells.setflags(write=False)
+        track.last = LastToFreeze(
+            cells=cells,
+            volume_m3=cells.size * watch.run.problem.cell_volume_m3,
+            centroid_m=_centroid_m(watch.run, cells),
+            seen_s=seen_s,
+            solid_by_s=now_s,
+        )
+
+
+def _related(old: _Labeling, new: _Labeling) -> tuple[IndexArray, IndexArray]:
+    """The pairs of an old and a new label that share a cell, by old and then new label."""
+    low = np.maximum(old.low, new.low)
+    high = np.minimum(
+        np.add(old.low, old.labels.shape),
+        np.add(new.low, new.labels.shape),
+    )
+    if np.any(high <= low):
+        nothing = np.zeros(0, dtype=np.intp)
+        return nothing, nothing
+    base = new.count + 1
+    pair = _part(old, low, high).astype(np.intp) * base + _part(new, low, high)
+    pairs = (old.count + 1) * base
+    if pairs <= pair.size:
+        found = np.flatnonzero(np.bincount(pair.reshape(-1), minlength=pairs))
+    else:  # so many regions that sorting the cells is cheaper than counting every pair
+        found = np.unique(pair)
+    before, after = np.divmod(found, base)
+    both = (before > 0) & (after > 0)
+    return before[both], after[both]
+
+
+def _part(labeling: _Labeling, low: IndexArray, high: IndexArray) -> LabelArray:
+    """The labels from cell ``low`` up to ``high`` of the box around the metal."""
+    return labeling.labels[
+        tuple(
+            slice(int(a) - start, int(b) - start)
+            for a, b, start in zip(low, high, labeling.low, strict=True)
+        )
+    ]
+
+
+def _cells_of(watch: _Watch, labeling: _Labeling, wanted: BoolArray) -> dict[int, IndexArray]:
+    """The linear cell indices in the domain of each label that ``wanted`` marks, increasing."""
+    if not np.any(wanted):
+        return {}
+    flat = labeling.labels.reshape(-1)
+    places = np.flatnonzero(wanted[flat])
+    places = places[np.argsort(flat[places], kind="stable")]
+    labels = flat[places]
+    in_box = np.unravel_index(places, labeling.labels.shape)
+    in_domain = tuple(
+        index + start + metal.start
+        for index, start, metal in zip(in_box, labeling.low, watch.box, strict=True)
+    )
+    cells = np.ravel_multi_index(in_domain, watch.run.domain.shape)
+    starts = np.flatnonzero(np.diff(labels, prepend=0))
+    ends = [*starts[1:].tolist(), labels.size]
+    # Copies, so that a small region does not keep the cells of all others in memory.
+    return {int(labels[a]): cells[a:b].copy() for a, b in zip(starts.tolist(), ends, strict=True)}
+
+
+def _centroid_m(run: ObservedRun, cells: IndexArray) -> tuple[float, float, float]:
+    """Mean of the centers of ``cells``."""
+    x, y, z = (
+        origin + (float(np.mean(index)) + 0.5) * spacing
+        for origin, spacing, index in zip(
+            run.domain.origin_m,
+            run.domain.spacing_m,
+            np.unravel_index(cells, run.domain.shape),
+            strict=True,
+        )
+    )
+    return x, y, z
+
+
+def _open_warnings(watch: _Watch) -> tuple[RuleWarning, ...]:
+    count = watch.labeling.count
+    if count == 0:
+        return ()
+    volume_m3 = np.count_nonzero(watch.labeled) * watch.run.problem.cell_volume_m3
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=OPEN_REGIONS_QUANTITY,
+            value=volume_m3,
+            message=(
+                f"{count} region{'' if count == 1 else 's'} of metal with {volume_m3:.6g} m3 "
+                f"were not solid when the run ended at {watch.now_s:.6g} s; where they freeze "
+                "last, and whether they split before, is not known"
+            ),
+        ),
+    )

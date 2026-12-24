@@ -17,6 +17,9 @@ What is here today:
   replace it (`update_step=`); the rest of the run stays the same.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
+- `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
+  is not fully solid. It records every split with the volume of the parts, which regions began
+  without a riser cell (isolated regions), and the cells of each region that froze last.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
@@ -34,6 +37,20 @@ result = simulate_solidification(
 result.solidification_time_s  # one value per cell; NaN outside the metal
 result.warnings  # must be shown with the result (rule 11)
 ```
+
+The regions come from an observer passed to the same call:
+
+```python
+regions = LiquidRegions()  # connectivity=6, every_steps=1
+simulate_solidification(..., observers=[regions])
+for region in regions.result.isolated_regions:
+    region.start_s, region.start_volume_m3, region.last_to_freeze
+```
+
+An isolated region is a result of the thermal calculation, not a verdict on porosity. Regions of
+a few cells can be an effect of the voxel grid; they are reported with their cell count and not
+filtered. An event is known to the time between two labelings, not better: `seen_s` is the
+last time the old state was seen.
 
 Limits of the solver:
 
