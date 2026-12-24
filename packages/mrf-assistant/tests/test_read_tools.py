@@ -11,10 +11,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
-from mrfoundry.assistant import read_tools
+from mrfoundry.assistant import answering, read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import Answer, AnswerPart, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
@@ -43,6 +44,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.mesh import VoxelGrid
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
@@ -953,8 +955,9 @@ def test_radii_carry_half_a_voxel_diagonal_as_their_error(
     (remark,) = _remarks(_answer_about_radii(dumbbell, "\n".join(lines)))  # once for both
     assert (remark.call_id, remark.path) == (call, "/max_radius_shortfall_m")
     assert remark.text.startswith(
-        "Inscribed radius: measured from a voxel center, so the true one can be larger, but not "
-        "smaller; largest error of an inscribed radius: 4.33 mm"
+        "Inscribed radius: measured from a voxel center, so the true one can be larger, but "
+        "apart from rounding not smaller; inscribed radius of a hot spot too small by at "
+        "most: 4.33 mm"
     )
 
 
@@ -986,4 +989,62 @@ def test_a_field_measured_to_voxels_has_no_bound_for_the_radius(
     }[name]
     text = f"The result: [[{call}:/{items}/0/inscribed_radius_m]]."
     (remark,) = _remarks(_answer_about_radii(dumbbell, text))
-    assert "too large or too small, and the program knows no bound" in remark.text
+    assert remark.text.startswith("Inscribed radius of analysis 1: ")
+    assert "too large or too small, and no bound for that is known" in remark.text
+
+
+def _log_with_radii(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch, *shortfalls_m: float | None
+) -> CallLog:
+    """Return a log with ``feeding_zones`` of one analysis for each shortfall."""
+    (analysis,) = dumbbell.loaded.project.analyses
+    context = _with_analyses(dumbbell, *(analysis for _ in shortfalls_m))
+    log = CallLog()
+    for number, shortfall_m in enumerate(shortfalls_m, 1):
+        monkeypatch.setattr(read_tools, "_max_radius_shortfall_m", lambda _, m=shortfall_m: m)
+        execute(read_only_registry(), log, context, "feeding_zones", {"analysis_number": number})
+    return log
+
+
+def _radius_remarks(log: CallLog) -> list[str]:
+    text = "\n".join(f"[[call-{i}:/zones/0/inscribed_radius_m]]" for i in range(1, len(log) + 1))
+    resolved = resolve_answer(text, log=log, wording=ENGLISH)
+    return [part.text for part in answering._radius_errors(resolved, log, ENGLISH, ())]
+
+
+def test_every_remark_about_radii_names_its_analysis(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without_bound, with_bound = _radius_remarks(_log_with_radii(dumbbell, monkeypatch, None, 0.004))
+    assert "no bound" in without_bound
+    assert "analysis 1" in without_bound
+    assert "4.00 mm" in with_bound
+    assert "analysis number: 2" in with_bound
+    first, second = _radius_remarks(_log_with_radii(dumbbell, monkeypatch, None, None))
+    assert "analysis 1" in first
+    assert "analysis 2" in second
+
+
+@pytest.mark.parametrize("shortfall_m", [None, 0.004])
+def test_a_repeated_call_gives_one_remark_about_radii(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch, shortfall_m: float | None
+) -> None:
+    log = _log_with_radii(dumbbell, monkeypatch, shortfall_m)
+    execute(read_only_registry(), log, dumbbell, "feeding_zones", {"analysis_number": 1})
+    assert len(_radius_remarks(log)) == 1
+
+
+def test_a_log_of_an_earlier_tool_version_has_no_bound_for_the_radius(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = json.loads(_log_with_radii(dumbbell, monkeypatch, None).to_json())
+    del data["records"][0]["output"]["data"]["max_radius_shortfall_m"]
+    (remark,) = _radius_remarks(CallLog.from_json(json.dumps(data)))
+    assert "no bound" in remark
+
+
+def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
+    grid = VoxelGrid(np.ones((2, 2, 2), dtype=bool), (0.0, 0.0, 0.0), (0.002, 0.003, 0.006))
+    values = np.ones((2, 2, 2))
+    field = DistanceField(grid, values, np.dtype(np.float32), DistanceReference.SURFACE)
+    assert read_tools._max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2

@@ -479,24 +479,27 @@ def _radius_errors(
         for segment in resolved.segments
         if segment.path is not None and _INSCRIBED_RADIUS_RE.match(segment.path)
     }
-    path = "/max_radius_shortfall_m"
     parts = []
     for record in log.records:
         if record.call_id not in call_ids or record.output is None:
             continue
-        if record.output.data[path[1:]] is None:
+        path = "/max_radius_shortfall_m"
+        # A log of an earlier version of the tools does not have it.
+        if record.output.data.get(path[1:]) is None:
             text = (
-                "Inscribed radius: measured from a voxel center to the voxels outside the casting. "
-                "It can be too large or too small, and the program knows no bound for that."
+                f"Inscribed radius of analysis {record.output.data['analysis_number']}: measured "
+                "from a voxel center to the voxels outside the casting. It can be too large or too "
+                "small, and no bound for that is known."
             )
             parts.append(AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path))
         else:
             text = (
                 "Inscribed radius: measured from a voxel center, so the true one can be larger, "
-                "but not smaller; {}"
+                "but apart from rounding not smaller; {}"
             )
             parts.append(_remark(text, record.call_id, path, log, wording, user_texts))
-    return parts
+    # A call that was repeated gives the same text again.
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
 def _remark(
