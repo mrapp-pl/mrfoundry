@@ -30,9 +30,9 @@ of the 26 voxels around it, or where none of them is in the mask, the nearest on
 * The surface rule stops at the voxels around a point, and reports what is farther away as
   unattributed. Here the search goes on, so that no volume is lost: in the tip of a sharp edge
   and in a wall thinner than a voxel there can be metal with no voxel of the mask next to it.
-  The surface there stays unattributed, so a modulus is then too large; the modulus warns about
-  unattributed surface above a tolerance. (Which of several equally near voxels is taken there
-  follows from the search tree. The same input gives the same result.)
+  The surface there stays unattributed (issue #2528), so a modulus is then too large; the modulus
+  warns about unattributed surface above a tolerance. (Which of several equally near voxels is
+  taken there follows from the search tree. The same input gives the same result.)
 * The nearest voxel is looked for in the whole mask, not only among labeled voxels. If it has no
   label itself (label 0, a part of the casting that belongs to no region), the volume is
   *unattributed*. Otherwise a region would get metal from the skin of its neighbor.
@@ -53,10 +53,12 @@ regions would mean nothing. ``VolumeAttribution.method`` says which one was used
 * ``open_surface``: the surface is not closed, or bodies that share edges cannot be told apart.
 * ``unknown_orientation``: the triangles are not consistently oriented, so the material count is
   not defined.
-* ``undetermined_cells``: the surfaces of two overlapping bodies cross inside a voxel, and the
-  fractions of the single bodies do not give the fraction of their union. **Which value to use
-  there is not decided yet** (issue #1070). :func:`_unusable_fractions` is the one place that
-  turns such a voxel into this fallback.
+* ``undetermined_cells``: the surfaces of two overlapping bodies pass through the same voxel, and
+  the fractions of the single bodies do not give the fraction of their union, only a lower and
+  an upper bound (:mod:`mrfoundry.mesh.volume_fractions`). **Which value to use there is not
+  decided yet** (issue #1070), so such a voxel leads to the voxel count.
+  :data:`_UNDETERMINED_WEIGHT` is the one place to change: a number instead of ``None`` takes the
+  value at that place between the bounds, 0.5 their midpoint, and there is no fallback then.
 * ``count_out_of_range``: a body encloses part of the grid twice or inside out
   (:mod:`mrfoundry.mesh.volume_fractions`).
 * ``other_solid``: the surface reaches out of the grid, a voxel of the mask holds no metal, or a
@@ -65,12 +67,20 @@ regions would mean nothing. ``VolumeAttribution.method`` says which one was used
   the regions of the grid. For the surface the grid was filled from this cannot happen: the grid
   covers it, and the center of a voxel decides the mask.
 
-Voids need no fallback, and an inverted body counts as a body. Bodies that only touch need none
-either, as long as their faces coincide. In a file that rounds its coordinates, as a binary STL
-file does to float32, a contact face that is tilted against the axes does not: the faces cross
-by the rounding, and the bodies count as overlapping. Measured on a riser on a block, rounded to
-float32: ``undetermined_cells`` in 39 of 40 random orientations, never along the axes, and never
-without the rounding.
+Voids need no fallback, and an inverted body counts as a body.
+
+``undetermined_cells`` is common for a model drawn as several bodies. The surfaces need not cross:
+it is enough that both pass through one voxel. Measured, with the bodies along the axes and
+turned, at 8 to 3 mm voxels:
+
+* A riser that reaches into a block or into a lying cylinder, and a neck cut to the round of a
+  cylinder: mostly or always, from a STEP file as from an STL file and along the axes too.
+  The triangles of two round faces do not coincide even where the faces do.
+* Bodies that only touch need no fallback as long as their faces coincide: a riser that stands on
+  a flat face, read from a STEP file. In a file that rounds its coordinates, as a binary STL
+  file does to float32, a contact face that is tilted against the axes does not coincide: a riser
+  on a block, rounded to float32, fell back in 39 of 40 random orientations, never along the
+  axes, and never without the rounding.
 
 Computed when needed
 --------------------
@@ -86,18 +96,22 @@ Memory
 
 A tile has about a million cells, or one column of the grid, so the memory does not grow with
 the grid: a few arrays of one tile, the block of (triangle, column) pairs, and the triangles in
-voxel units (:mod:`mrfoundry.mesh.volume_fractions`, "Memory"). Where metal lies far from every
-voxel of the mask, the border voxels of the mask are searched about a million at a time.
+voxel units (:mod:`mrfoundry.mesh.volume_fractions`, "Memory"). Metal far from every voxel of the
+mask is collected until there are ``_FAR_VOXELS`` such voxels, and then given to its regions; the
+border voxels of the mask are searched about a million at a time.
 
 Measured with ``tracemalloc`` on a 100 mm cube, a cylinder of that size and a plate of 400 x 400
 x 20 mm, both also tilted, and one box in another: 56 to 152 MB on 1 million cells, 44 to 152 MB
 on 5 and 21 million; 223 MB for a sphere of 327 680 triangles on 1 million cells; 132 to 189 MB
-for a thin wedge with metal far from the mask on 12.5 million cells. So the step stays outside
+for a thin wedge with metal far from the mask on 12.5 million cells; 131 MB for thin sheets of
+which nearly all metal is far from the mask on 34 million cells (1.2 GB if all of it, 8.1 million
+voxels, is collected first, in the same time). So the step stays outside
 :data:`mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL`, which bounds what grows with the grid: it
 allows 0.5 GB on 12.5 million cells and 4.1 GB on 1e8. Larger grids were not measured.
 
 The time of the step was 0.5 to 1.9 times that of the grid generation on the same cases, and 2.3
-times for the wedge, whose two large faces cut every column of a grid five cells high.
+times for the wedge, whose two large faces cut every column of a grid five cells high. For the thin
+sheets it was 3.2 times.
 
 All quantities are SI. Nothing here is a physical constant.
 """
@@ -105,7 +119,7 @@ All quantities are SI. Nothing here is a physical constant.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
 
@@ -135,6 +149,12 @@ _MAX_BINS: Final = 1 << 20
 _SLAB_CELLS: Final = 1 << 20
 # Voxels of the mask in one search tree. A software parameter for memory.
 _TREE_VOXELS: Final = 1 << 20
+# Voxels far from the mask that are collected before their regions are looked up. A software
+# parameter for memory: each lookup builds the search trees again.
+_FAR_VOXELS: Final = 1 << 18
+# Where between its two bounds the fraction of an undetermined cell is taken, from 0 (lower) to
+# 1 (upper bound). None: not decided (issue #1070), the volume is a voxel count then.
+_UNDETERMINED_WEIGHT: Final[float | None] = None
 
 
 class VolumeMethod(StrEnum):
@@ -227,17 +247,23 @@ def attribute_volume(
     if isinstance(tiles, VolumeFallback):
         return count_volume(grid, label_array, tiles)
     far: list[tuple[NDArray[np.int64], NDArray[np.float64]]] = []
+    far_count = 0
     overlap = 0.0
     for tile in tiles:
-        reason = _unusable_fractions(tile.result, grid.mask[tile.columns])
+        columns, result = tile.columns, tile.result
+        if _UNDETERMINED_WEIGHT is not None:
+            result = _determined(result, _UNDETERMINED_WEIGHT)
+        reason = _unusable_fractions(result, grid.mask[columns])
         if reason is not None:
             return count_volume(grid, label_array, reason)
-        far.append(_add_tile(cells, grid, label_array, tile))
-        overlap += tile.result.overlap_cells
-    voxels = np.concatenate([part for part, _ in far])
-    if len(voxels):
-        fractions = np.concatenate([part for _, part in far])
-        cells.add(_nearest_labels(grid, label_array, voxels), fractions)
+        far.append(_add_tile(cells, grid, label_array, columns, result.fractions))
+        overlap += result.overlap_cells
+        far_count += len(far[-1][0])
+        if far_count >= _FAR_VOXELS:
+            _add_far(cells, grid, label_array, far)
+            far, far_count = [], 0
+    if far_count:
+        _add_far(cells, grid, label_array, far)
     return cells.attribution(VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3)
 
 
@@ -289,11 +315,7 @@ def _reaches_out_of(grid: VoxelGrid, mesh: SurfaceMesh) -> bool:
 def _unusable_fractions(
     result: CutCellFractions, inside: NDArray[np.bool_]
 ) -> VolumeFallback | None:
-    """Why the fractions of a tile cannot be used, or ``None`` (module docstring).
-
-    The one place that decides about undetermined cells: once their value is decided, the
-    first test goes, and :mod:`mrfoundry.mesh.volume_fractions` stores that value.
-    """
+    """Why the fractions of a tile cannot be used, or ``None`` (module docstring)."""
     if len(result.undetermined_cells):
         return VolumeFallback.UNDETERMINED_CELLS
     if result.count_out_of_range:
@@ -302,6 +324,28 @@ def _unusable_fractions(
     if np.any(inside & (result.fractions == 0.0)) or np.any(~inside & (result.fractions == 1.0)):
         return VolumeFallback.OTHER_SOLID
     return None
+
+
+def _determined(result: CutCellFractions, weight: float) -> CutCellFractions:
+    """``result`` with the undetermined cells at ``weight`` between their two bounds.
+
+    What the cells gain is no longer counted as overlap of the bodies, so the volume and the
+    reference volume of the casting stay equal.
+    """
+    cells = result.undetermined_cells
+    if not len(cells):
+        return result
+    fractions = result.fractions.copy()
+    lower = fractions.flat[cells]
+    gain = weight * (result.undetermined_upper - lower)
+    fractions.flat[cells] = lower + gain
+    return replace(
+        result,
+        fractions=fractions,
+        undetermined_cells=cells[:0],
+        undetermined_upper=result.undetermined_upper[:0],
+        overlap_cells=result.overlap_cells - float(gain.sum()),
+    )
 
 
 class _Cells:
@@ -350,22 +394,37 @@ class _Cells:
         )
 
 
+def _add_far(
+    cells: _Cells,
+    grid: VoxelGrid,
+    labels: NDArray[np.integer[Any]],
+    far: list[tuple[NDArray[np.int64], NDArray[np.float64]]],
+) -> None:
+    """Add the volume of the voxels far from the mask that :func:`_add_tile` left."""
+    voxels = np.concatenate([part for part, _ in far])
+    fractions = np.concatenate([part for _, part in far])
+    cells.add(_nearest_labels(grid, labels, voxels), fractions)
+
+
 def _add_tile(
-    cells: _Cells, grid: VoxelGrid, labels: NDArray[np.integer[Any]], tile: FractionTile
+    cells: _Cells,
+    grid: VoxelGrid,
+    labels: NDArray[np.integer[Any]],
+    columns: tuple[slice, slice],
+    fractions: NDArray[np.float64],
 ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
-    """Add the volume of a tile to the sums, without the voxels far from the mask.
+    """Add the volume of the tile of ``columns`` to the sums, without the voxels far from the mask.
 
     Returns:
         The voxels with metal and no voxel of the mask among the 27 around them, shape
         ``(n, 3)``, and their fractions.
     """
-    fractions = tile.result.fractions
-    inside = grid.mask[tile.columns]
-    cells.add(labels[tile.columns][inside], fractions[inside])
+    inside = grid.mask[columns]
+    cells.add(labels[columns][inside], fractions[inside])
     cut = np.nonzero(~inside & (fractions > 0.0))
     left_fractions = fractions[cut]
     left = np.stack(cut, axis=1).astype(np.int64)
-    left += np.array([tile.columns[0].start, tile.columns[1].start, 0])
+    left += np.array([columns[0].start, columns[1].start, 0])
     shape = np.asarray(grid.shape)
     for offset in _offsets_by_distance(grid.spacing_m):
         if not len(left):
