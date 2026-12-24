@@ -423,6 +423,39 @@ def test_ascii_stl_with_an_unreadable_body_on_the_solid_line_is_refused(tmp_path
         StlReader().read(path, "mm")
 
 
+def test_stl_too_far_from_the_origin_is_refused_instead_of_losing_a_body(tmp_path: Path) -> None:
+    # Issue #2253: only one of the two bodies was imported, with a wrong size in the warning.
+    casting, riser = _two_solid_ascii_mm()
+    path = tmp_path / "far.stl"
+    path.write_text(casting + riser, encoding="ascii")
+    mesh = StlReader().read(path, "mm").mesh
+    trimesh.Trimesh(mesh.vertices_m * 1e13, mesh.faces, process=False).export(path)
+    with pytest.raises(
+        ModelImportError, match=r"far\.stl: a vertex has a coordinate of .* m, beyond"
+    ):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "corners",
+    [[(1e30, 0.0, 0.0)] * 3, [(1e15, 0.0, 0.0), (1e15, 0.0, 0.0), (0.0, 0.0, 0.0)]],
+    ids=["point", "line"],
+)
+def test_a_collapsed_facet_far_away_does_not_stop_the_import(
+    tmp_path: Path, corners: list[tuple[float, float, float]]
+) -> None:
+    casting, _ = _two_solid_ascii_mm()
+    lines = [f"vertex {x} {y} {z}" for x, y, z in corners]
+    facet = "\n".join(["facet normal 0 0 0", "outer loop", *lines, "endloop", "endfacet"])
+    path = tmp_path / "far-facet.stl"
+    path.write_text(casting.replace("endsolid", f"{facet}\nendsolid", 1), encoding="ascii")
+    result = StlReader().read(path, "mm")
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert result.warnings == ()
+
+
 def _ascii_block_stl() -> bytes:
     return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
 
