@@ -126,6 +126,20 @@ not a physical constant."""
 # attribution that does not grow with the surface (module docstring, "Memory"). A software
 # parameter.
 _CHUNK: Final = 65_536
+# Squared longest edge over the area of a triangle above which it is slender. Splitting a
+# triangle into ``s x s`` takes at most this many samples per squared edge of area; the value
+# is 2.3 for an equilateral triangle, 4 for half a square and 5 for half a 1 x 2 rectangle.
+# A software parameter.
+_SLENDER_RATIO: Final = 8.0
+# About how many pieces the slender triangles cut at once have. A software parameter for
+# memory; the order of the samples, and so the last digits of the sums, depend on it.
+_SPLIT_PIECES: Final = 32_768
+# How much narrower than its largest width a strip of a slender triangle is made: above the
+# rounding of its diagonal. A numerical tolerance.
+_WIDTH_RTOL: Final = 1e-9
+# Relative accuracy of the sample edge that keeps the samples to the limit. A software
+# parameter.
+_EDGE_RTOL: Final = 1e-3
 # Owner of a sample point on internal surface (module docstring, "Internal surface") while
 # the attribution runs; region labels are never negative. A marker, not a number.
 _INTERNAL: Final = -1
@@ -249,75 +263,221 @@ def _barycentric_centroids(s: int, low: int, high: int) -> NDArray[np.float64]:
 
 
 @dataclass(frozen=True)
+class _Pieces:
+    """Triangles whose sub-triangles are the samples: ordinary triangles of the surface as
+    they are, slender ones in the pieces of :func:`_strips`."""
+
+    corners: NDArray[np.float64]
+    """Shape ``(pieces, 3, 3)``."""
+    areas: NDArray[np.float64]
+    face: NDArray[np.int64]
+    """Triangle of the surface that each piece belongs to."""
+    subdivision: NDArray[np.int64]
+
+
+@dataclass(frozen=True)
+class _SampleBlock:
+    """Consecutive sample points (:meth:`_SurfaceSamples.blocks`)."""
+
+    points: NDArray[np.float64]
+    weights: NDArray[np.float64]
+    """Area carried by each point."""
+    face: NDArray[np.int64]
+    """Triangle of the surface each point lies on."""
+    piece: NDArray[np.int64]
+    """Number of the piece each point lies on. The points of a piece are consecutive, also
+    over several blocks."""
+
+
+@dataclass(frozen=True)
 class _SurfaceSamples:
     """Sample points of the surface (module docstring), produced in bounded blocks.
 
-    The points are ordered by subdivision, then by triangle, then by sub-triangle; the
-    areas they carry (``weights``, in the same order) add up to the mesh area. The points of
-    one triangle are therefore consecutive.
+    First come those of the ordinary triangles, ordered by subdivision, then by triangle,
+    then by sub-triangle. Those of the slender triangles follow in the same order of their
+    pieces, a group of triangles at a time (:data:`_SPLIT_PIECES`). The areas they carry add
+    up to the mesh area.
     """
 
-    a: NDArray[np.float64]
-    e1: NDArray[np.float64]
-    e2: NDArray[np.float64]
-    subdivision: NDArray[np.int64]
-    weights: NDArray[np.float64]
+    triangles: NDArray[np.float64]
+    areas: NDArray[np.float64]
+    longest: NDArray[np.float64]
+    slender: NDArray[np.bool_]
+    edge_m: float
+    """Largest edge of a sub-triangle: the edge asked for, or a longer one that keeps the
+    samples to :data:`MAX_SURFACE_SAMPLES`."""
 
     @classmethod
     def of(cls, triangles: NDArray[np.float64], edge_m: float) -> _SurfaceSamples:
-        a = triangles[:, 0]
-        e1 = triangles[:, 1] - a
-        e2 = triangles[:, 2] - a
-        areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
-        longest = np.max(
-            np.linalg.norm(np.stack([e1, e2, triangles[:, 2] - triangles[:, 1]]), axis=2), axis=0
-        )
-        subdivision = np.maximum(np.ceil(longest / edge_m), 1.0)
-        total = float(np.sum(subdivision**2))
-        if total > MAX_SURFACE_SAMPLES:
-            subdivision = np.maximum(
-                np.floor(subdivision * math.sqrt(MAX_SURFACE_SAMPLES / total)), 1.0
-            )
-        counts = subdivision.astype(np.int64)
-        # Every sub-triangle carries an equal share of its triangle's area.
-        weights = [
-            np.repeat(areas[counts == s] / float(s * s), int(s * s)) for s in np.unique(counts)
-        ]
-        return cls(a, e1, e2, counts, np.concatenate(weights) if weights else np.zeros(0))
+        sides = np.roll(triangles, -1, axis=1) - triangles
+        areas = 0.5 * np.linalg.norm(np.cross(sides[:, 0], sides[:, 1]), axis=1)
+        longest = np.linalg.norm(sides, axis=2).max(axis=1, initial=0.0)
+        slender = (areas > 0.0) & (longest**2 > _SLENDER_RATIO * areas)
+        if _sample_estimate(longest, areas, slender, edge_m) > MAX_SURFACE_SAMPLES:
+            # The estimate falls with the edge, to 0 when no triangle is split.
+            low, high = 1.0, max(float(longest.max()) / edge_m, 1.0)
+            while high > low * (1.0 + _EDGE_RTOL):
+                middle = math.sqrt(low * high)
+                if _sample_estimate(longest, areas, slender, middle * edge_m) > MAX_SURFACE_SAMPLES:
+                    low = middle
+                else:
+                    high = middle
+            edge_m *= high
+        return cls(triangles, areas, longest, slender, edge_m)
 
-    def blocks(self, size: int) -> Iterator[tuple[int, NDArray[np.float64], NDArray[np.int64]]]:
-        """``(index of the first point, points, triangle of each point)`` in blocks of at
-        most ``size`` points.
+    def blocks(self, size: int) -> Iterator[_SampleBlock]:
+        """The sample points in blocks of at most ``size`` points.
 
-        The sub-triangles of a triangle with more of them than ``size`` are split over
-        several blocks.
+        The sub-triangles of a piece with more of them than ``size`` are split over
+        several blocks. The order of the points does not depend on ``size``.
         """
-        begin = 0
-        for s in np.unique(self.subdivision).tolist():
-            index = np.flatnonzero(self.subdivision == s)
-            count = s * s
-            if count <= size:
-                # Whole triangles, as many as fit in a block.
-                parts = [
-                    (index[f : f + size // count], 0, count)
-                    for f in range(0, len(index), size // count)
-                ]
-            else:
-                # One triangle at a time, its sub-triangles in several blocks.
-                parts = [
-                    (index[f : f + 1], low, min(low + size, count))
-                    for f in range(len(index))
-                    for low in range(0, count, size)
-                ]
-            for part, low, high in parts:
-                uv = _barycentric_centroids(s, low, high)
-                points = (
-                    self.a[part, None, :]
-                    + uv[None, :, :1] * self.e1[part, None, :]
-                    + uv[None, :, 1:] * self.e2[part, None, :]
-                ).reshape(-1, 3)
-                yield begin, points, np.repeat(part, high - low)
-                begin += len(points)
+        ordinary = np.flatnonzero(~self.slender)
+        first = 0
+        yield from _piece_blocks(
+            _Pieces(
+                self.triangles[ordinary],
+                self.areas[ordinary],
+                ordinary,
+                _subdivision(self.longest[ordinary], self.areas[ordinary], self.edge_m),
+            ),
+            first,
+            size,
+        )
+        first += len(ordinary)
+        slender = np.flatnonzero(self.slender)
+        longest = self.longest[slender]
+        width = _strip_width(2.0 * self.areas[slender] / longest, self.edge_m)
+        cumulative = np.cumsum(2.0 * np.ceil(longest / width))
+        start = 0
+        while start < len(slender):
+            before = float(cumulative[start - 1]) if start > 0 else 0.0
+            stop = int(np.searchsorted(cumulative, before + _SPLIT_PIECES, side="right"))
+            part = slender[start : max(stop, start + 1)]
+            start += len(part)
+            pieces = _strips(self.triangles[part], self.areas[part], part, self.edge_m)
+            yield from _piece_blocks(pieces, first, size)
+            first += len(pieces.face)
+
+
+def _subdivision(
+    longest: NDArray[np.float64], areas: NDArray[np.float64], edge_m: float
+) -> NDArray[np.int64]:
+    """``s`` of each triangle; 1 for one without area, whose samples carry nothing."""
+    split = np.where(areas > 0.0, np.ceil(longest / edge_m), 1.0)
+    result: NDArray[np.int64] = np.maximum(split, 1.0).astype(np.int64)
+    return result
+
+
+def _sample_estimate(
+    longest: NDArray[np.float64],
+    areas: NDArray[np.float64],
+    slender: NDArray[np.bool_],
+    edge_m: float,
+) -> float:
+    """How many samples the triangles take beyond one each: exact for ordinary triangles, at
+    most this many for slender ones."""
+    split = np.maximum(np.where(areas > 0.0, np.ceil(longest / edge_m), 1.0), 1.0)
+    counts = split**2
+    height = 2.0 * areas[slender] / longest[slender]
+    width = _strip_width(height, edge_m)
+    # The two sides of the foot of the height take one strip more than the whole length.
+    pieces = 2.0 * (np.ceil(longest[slender] / width) + 1.0)
+    counts[slender] = pieces * np.maximum(np.ceil(np.hypot(width, height) / edge_m), 1.0) ** 2
+    return float(np.sum(counts - 1.0))
+
+
+def _strip_width(height: NDArray[np.float64], edge_m: float) -> NDArray[np.float64]:
+    """Largest width of the strips of a slender triangle of this height over its longest edge.
+
+    The diagonal of a strip is no longer than ``edge_m`` where the height allows it; a higher
+    triangle gets strips as wide as they are high.
+    """
+    narrow = np.sqrt(np.maximum(edge_m**2 - height**2, 0.0))
+    # A little less, so that rounding does not make the diagonal longer than the edge.
+    width: NDArray[np.float64] = (1.0 - _WIDTH_RTOL) * np.maximum(height, narrow)
+    return width
+
+
+def _strips(
+    corners: NDArray[np.float64],
+    areas: NDArray[np.float64],
+    face: NDArray[np.int64],
+    edge_m: float,
+) -> _Pieces:
+    """Slender triangles cut across their longest edge into strips, and those into triangles.
+
+    The height on the longest edge cuts a triangle into two right triangles. Each of them is
+    cut parallel to the height into ``n`` strips of equal width. Strip ``k`` (from 0 at the
+    tip) consists of two triangles with the shares ``(k + 1) / n^2`` and ``k / n^2`` of the
+    area of the right triangle.
+    """
+    rows = np.arange(len(corners))
+    sides = corners[:, [1, 2, 0]] - corners
+    lengths = np.linalg.norm(sides, axis=2)
+    side = np.argmax(lengths, axis=1)
+    longest = lengths[rows, side]
+    start, end, apex = (corners[rows, (side + k) % 3] for k in range(3))
+    along = end - start
+    share = np.clip(np.einsum("ij,ij->i", apex - start, along) / longest**2, 0.0, 1.0)
+    foot = start + share[:, None] * along
+    width = _strip_width(2.0 * areas / longest, edge_m)
+    found = []
+    for tip, part in ((start, share), (end, 1.0 - share)):
+        count = np.maximum(np.ceil(part * longest / width), 1.0).astype(np.int64)
+        of = np.repeat(rows, count)
+        k = np.arange(len(of)) - np.repeat(np.cumsum(count) - count, count)
+        n = count[of]
+        base = (foot - tip)[of]
+        top = (apex - tip)[of]
+        origin = tip[of]
+        low, high = (k / n)[:, None], ((k + 1) / n)[:, None]
+        near, far, upper = origin + low * base, origin + high * base, origin + high * top
+        unit = (areas * part)[of] / n.astype(np.float64) ** 2
+        found.append((np.stack([near, far, upper], axis=1), unit * (k + 1), of))
+        found.append((np.stack([near, upper, origin + low * top], axis=1), unit * k, of))
+    pieces, shares, owner = (np.concatenate(parts) for parts in zip(*found, strict=True))
+    # The strip at a tip is one triangle, and a right triangle has no second part.
+    kept = shares > 0.0
+    pieces, shares, owner = pieces[kept], shares[kept], owner[kept]
+    piece_sides = pieces[:, [1, 2, 0]] - pieces
+    piece_longest = np.linalg.norm(piece_sides, axis=2).max(axis=1, initial=0.0)
+    return _Pieces(pieces, shares, face[owner], _subdivision(piece_longest, shares, edge_m))
+
+
+def _piece_blocks(pieces: _Pieces, first: int, size: int) -> Iterator[_SampleBlock]:
+    """The samples of pieces numbered from ``first``, at most ``size`` in a block."""
+    for s in np.unique(pieces.subdivision).tolist():
+        index = np.flatnonzero(pieces.subdivision == s)
+        count = s * s
+        if count <= size:
+            # Whole pieces, as many as fit in a block.
+            parts = [
+                (index[f : f + size // count], 0, count)
+                for f in range(0, len(index), size // count)
+            ]
+        else:
+            # One piece at a time, its sub-triangles in several blocks.
+            parts = [
+                (index[f : f + 1], low, min(low + size, count))
+                for f in range(len(index))
+                for low in range(0, count, size)
+            ]
+        for part, low, high in parts:
+            uv = _barycentric_centroids(s, low, high)
+            a = pieces.corners[part, 0]
+            e1 = pieces.corners[part, 1] - a
+            e2 = pieces.corners[part, 2] - a
+            points = (
+                a[:, None, :] + uv[None, :, :1] * e1[:, None, :] + uv[None, :, 1:] * e2[:, None, :]
+            ).reshape(-1, 3)
+            repeats = high - low
+            yield _SampleBlock(
+                points,
+                # Every sub-triangle carries an equal share of the area of its piece.
+                np.repeat(pieces.areas[part] / float(count), repeats),
+                np.repeat(pieces.face[part], repeats),
+                np.repeat(first + part, repeats),
+            )
 
 
 @dataclass(frozen=True)
@@ -437,18 +597,19 @@ class _MaterialBoundary:
         self,
         points: NDArray[np.float64],
         face_of_point: NDArray[np.int64],
+        piece_of_point: NDArray[np.int64],
         group_of_point: NDArray[np.int64],
         earlier: _TestedGroups,
     ) -> tuple[NDArray[np.bool_], _TestedGroups]:
         """Whether each point of a block lies on the boundary of the material.
 
-        The points of one group (the samples of one triangle in one voxel) share the answer
-        for their first tested point, so the boundary between casting and internal surface
-        is resolved to a voxel, as the attribution itself is. The points of a triangle are
-        consecutive, so a group can reach into the next block only through the last
-        triangle of a block: ``earlier`` holds the answers of the groups of the previous
-        block's last triangle, and the second result those of this block's last triangle
-        (with ``earlier`` when it is the same triangle). So the answers do not depend on
+        The points of one group (the samples of one piece of a triangle in one voxel) share the
+        answer for their first tested point, so the boundary between casting and internal
+        surface is resolved to a voxel, as the attribution itself is. The points of a piece
+        are consecutive, so a group can reach into the next block only through the last
+        piece of a block: ``earlier`` holds the answers of the groups of the previous
+        block's last piece, and the second result those of this block's last piece
+        (with ``earlier`` when it is the same piece). So the answers do not depend on
         where the blocks begin.
         """
         flags = np.ones(len(points), dtype=bool)
@@ -489,16 +650,16 @@ class _MaterialBoundary:
         flags[tested] = answer[inverse.ravel()]
         if not len(points):
             return flags, earlier
-        last_face = int(face_of_point[-1])
-        of_last = face_of_point[tested[first]] == last_face
+        last_piece = int(piece_of_point[-1])
+        of_last = piece_of_point[tested[first]] == last_piece
         groups, answer = groups[of_last], answer[of_last]
-        if earlier.face == last_face:
+        if earlier.piece == last_piece:
             kept = ~np.isin(earlier.groups, groups)
             groups = np.concatenate([groups, earlier.groups[kept]])
             answer = np.concatenate([answer, earlier.answers[kept]])
             order = np.argsort(groups)
             groups, answer = groups[order], answer[order]
-        return flags, _TestedGroups(last_face, groups, answer)
+        return flags, _TestedGroups(last_piece, groups, answer)
 
     def _second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
@@ -684,10 +845,10 @@ def _near_plane_candidates(
 
 @dataclass(frozen=True)
 class _TestedGroups:
-    """Answers of the material-boundary test for the tested groups of one triangle, the
+    """Answers of the material-boundary test for the tested groups of one piece, the
     groups sorted (see :meth:`_MaterialBoundary.test`)."""
 
-    face: int
+    piece: int
     groups: NDArray[np.int64]
     answers: NDArray[np.bool_]
 
@@ -753,49 +914,38 @@ def _attribute(
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
     samples = _SurfaceSamples.of(triangles, min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE)
-    weights = samples.weights
-    total_area = float(math.fsum(weights)) if len(weights) else 0.0
-    owner = np.zeros(len(weights), dtype=np.int64)
-    # A group of points shares one boundary test: the points of one triangle in one voxel,
+    # A running sum per owner. Each area is added in the order of the samples, so the sums do
+    # not depend on where the blocks begin.
+    sums: dict[int, float] = {}
+    # A group of points shares one boundary test: the points of one piece in one voxel,
     # cells beyond the grid clipped to one layer around it.
     padded = shape + 2
     cells_padded = int(np.prod(padded))
     tested = _TestedGroups.none()
-    for begin, points, face_of_point in samples.blocks(_CHUNK):
-        block = owner[begin : begin + len(points)]
+    for block in samples.blocks(_CHUNK):
+        points = block.points
         if boundary is None:
-            block[:] = _owners(label_array, points, origin, spacing, shape)
-            continue
-        cell = np.floor((points - origin) / spacing)
-        clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
-        del cell
-        cell_key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
-        del clipped
-        group = face_of_point * cells_padded + cell_key
-        on_boundary, tested = boundary.test(points, face_of_point, group, tested)
-        block[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
-        block[~on_boundary] = _INTERNAL
-    internal_area = float(math.fsum(weights[owner == _INTERNAL]))
-    unattributed = float(math.fsum(weights[owner == 0]))
-    # The internal samples go to no region: to bin 0, which the sums below leave out.
-    np.maximum(owner, 0, out=owner)
-    sums: dict[int, float] = {}
-    if len(owner) and int(owner.max()) <= len(owner):
-        # Labels no larger than the number of samples (zone labels count from 1): binned by
-        # the label itself, without sorting the samples. Each bin adds its samples in
-        # their order, as the sorted path below does, so both give the same sums.
-        present = np.flatnonzero(np.bincount(owner))
-        partial = np.bincount(owner, weights=weights)
-        sums = {int(k): float(partial[k]) for k in present.tolist() if k != 0}
-    elif len(owner):
-        attributed = owner != 0
-        keys, inverse = np.unique(owner[attributed], return_inverse=True)
-        partial = np.bincount(inverse, weights=weights[attributed])
-        sums = {int(k): float(v) for k, v in zip(keys.tolist(), partial.tolist(), strict=True)}
+            owner = _owners(label_array, points, origin, spacing, shape)
+        else:
+            cell = np.floor((points - origin) / spacing)
+            clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
+            del cell
+            key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
+            del clipped
+            group = block.piece * cells_padded + key
+            on_boundary, tested = boundary.test(points, block.face, block.piece, group, tested)
+            owner = np.full(len(points), _INTERNAL, dtype=np.int64)
+            owner[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
+        owners, position = np.unique(owner, return_inverse=True)
+        partial = np.array([sums.get(k, 0.0) for k in owners.tolist()])
+        np.add.at(partial, position.ravel(), block.weights)
+        sums.update(zip(owners.tolist(), partial.tolist(), strict=True))
+    internal_area = sums.pop(_INTERNAL, 0.0)
+    unattributed = sums.pop(0, 0.0)
     return SurfaceAttribution(
-        area_by_label_m2=sums,
+        area_by_label_m2=dict(sorted(sums.items())),
         unattributed_area_m2=unattributed,
-        total_area_m2=total_area,
+        total_area_m2=float(math.fsum(samples.areas)),
         internal_area_m2=internal_area,
     )
 
