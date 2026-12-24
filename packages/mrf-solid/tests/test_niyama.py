@@ -502,6 +502,47 @@ def test_a_step_that_also_holds_an_end_of_freezing(old_k: float, new_k: float, m
     assert "niyama_mixed_rate_volume_m3" not in quantities(stage.report.warnings)
 
 
+@pytest.mark.parametrize(
+    ("point_k", "old_k", "new_k", "mixed"),
+    [
+        (690.0, 695.0, 685.0, False),
+        (690.0, 705.0, 685.0, True),  # the corner before the point
+        (705.0, 710.0, 700.0, False),
+        (705.0, 710.0, 695.0, True),  # and after it
+        (700.0, 705.0, 695.0, True),
+    ],
+)
+def test_a_step_that_also_holds_a_corner(
+    point_k: float, old_k: float, new_k: float, mixed: bool
+) -> None:
+    corner = alloy({600.0: 1.0, 700.0: 0.95, 800.0: 0.0})
+    stage = Stage(np.full((2, 2, 2), METAL), corner, EvaluationTemperature(point_k, SOURCE))
+    stage.step(old_k, new_k, 1.0)
+    assert np.all(stage.close().mixed_rate == mixed)
+
+
+def test_looking_back_exactly_to_the_melting_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The table refuses the enthalpy at 800 K, which is not unique. The cell itself stays below.
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(800.0), EvaluationTemperature(790.0, SOURCE))
+    for reach_k, mixed in ((9.0, False), (10.0, True), (1e6, True)):
+        monkeypatch.setattr(stage, "_look_back_k", lambda cells, at=reach_k: np.full(8, at))
+        stage.step(785.0, 795.0, 1.0)
+        stage.step(795.0, 785.0, 1.0)
+        assert np.all(stage.close().mixed_rate == mixed)
+
+
+@pytest.mark.parametrize(
+    ("fraction", "mixed"),
+    # (1e5 + 5e5 * f) / (1e5 + 5e5 * (1 - f)) is 4e5 / 3e5 = 1.33 and 4.25e5 / 2.75e5 = 1.55.
+    [(0.6, False), (0.65, True)],
+)
+def test_a_small_corner_gives_no_warning(fraction: float, mixed: bool) -> None:
+    metal = alloy({600.0: 1.0, 700.0: fraction, 800.0: 0.0})
+    stage = Stage(np.full((2, 2, 2), METAL), metal, EvaluationTemperature(700.0, SOURCE))
+    stage.step(705.0, 695.0, 1.0)
+    assert np.all(stage.close().mixed_rate == mixed)
+
+
 # --- whole runs -----------------------------------------------------------------------------
 
 
@@ -638,6 +679,37 @@ def test_a_point_at_the_end_of_freezing_gives_values_that_are_too_low() -> None:
     (warning,) = [w for w in run.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
     assert "too low" in warning.message
     assert warning.value == pytest.approx(error.size * 4 * 0.005**3)
+
+
+@pytest.mark.parametrize("solid_fraction", [0.95, 0.951])
+def test_a_corner_inside_the_freezing_range_gives_a_warning(solid_fraction: float) -> None:
+    # Below 700 K the metal gives off 1e5 + 0.05 * 5e7 / 100 = 1.25e5 J/(m3 K), above it
+    # 1e5 + 0.95 * 5e7 / 100 = 5.75e5. The rate changes by 4.6, so Ny by up to
+    # 1 - 1 / sqrt(4.6) = 53 %. The cells are up to 51 % too low, also where the grid is fine.
+    corner = {600.0: 1.0, 700.0: 0.95, 800.0: 0.0}
+    point = EvaluationSolidFraction(solid_fraction, SOURCE)
+    result = half_infinite(40, 0.005, 60.0, point, alloy(corner))
+    known = np.isfinite(result.niyama_sqrt_k_sqrt_s_per_m)
+    assert np.count_nonzero(known[:, 0, 0]) > 6
+    np.testing.assert_array_equal(result.mixed_rate, known)
+    assert not np.all(result.unusable[known])
+    (warning,) = [w for w in result.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
+    assert "up to about 53% too low" in warning.message
+
+
+@pytest.mark.parametrize("below_k", [0.5, 1.0, 3.0])
+def test_an_alloy_that_freezes_at_one_temperature_in_sand(below_k: float) -> None:
+    # A cell leaves its melting temperature, where H is not unique, and passes the point in the
+    # same step.
+    ids = np.full((8, 8, 8), SAND)
+    ids[2:6, 2:6, 2:6] = METAL
+    observer = Niyama(EvaluationTemperature(800.0 - below_k, SOURCE))
+    run = simulate(ids, alloy(800.0), observer, dx=0.005, end_s=4000.0, stop_when_solid=True)
+    known = np.isfinite(observer.result.niyama_sqrt_k_sqrt_s_per_m)
+    assert np.any(known)
+    np.testing.assert_array_equal(observer.result.mixed_rate, known)
+    (warning,) = [w for w in run.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
+    assert "freezes at one temperature" in warning.message
 
 
 def test_much_heat_in_a_small_part_of_the_range_gives_a_warning() -> None:

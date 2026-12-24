@@ -44,13 +44,15 @@ def test_the_tables_are_printed(
     tool: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     case = (({600.0: 1.0, 800.0: 0.0}, 0.9),)
-    for name in ("LINEAR_CASES", "STEEP_CASES", "END_CASES"):
+    for name in ("LINEAR_CASES", "STEEP_CASES", "CORNER_CASES"):
         monkeypatch.setattr(tool, name, case)
+    monkeypatch.setattr(tool, "OTHER_CONDITIONS", ((*case[0], 590.0, 900.0),))
     monkeypatch.setattr(tool, "FLAT_DEPTH_M", 0.06)
     monkeypatch.setattr(tool, "FLAT_END_S", 5.0)
     monkeypatch.setattr(tool, "CYLINDER_CASES", (4,))
     assert tool.main([]) == 0
     printed = capsys.readouterr().out
     assert "## flat" in printed
-    assert "| 600 K: 1, 800 K: 0 | 0.9 | 200 |" in printed
+    assert "| 600 K: 1, 800 K: 0 | 0.9 | 400 | 1000 | 200 |" in printed
+    assert "| 600 K: 1, 800 K: 0 | 0.9 | 590 | 900 | 200 |" in printed
     assert "| 4 | 1 |" in printed

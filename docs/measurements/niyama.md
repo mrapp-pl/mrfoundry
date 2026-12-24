@@ -1,19 +1,20 @@
 # Accuracy of the Niyama value
 
 How far the gradient, the cooling rate and the Niyama value of `mrfoundry.solid.niyama` are from the right ones on the
-reference solver. This measurement is the origin of two numerical parameters of that module,
-`MAX_CELL_STEP_OVER_FREEZING_WIDTH = 1` and `SURFACE_LAYER_COUNT = 4`. Neither is a physical constant. All materials are
+reference solver. This measurement is the origin of four numerical parameters of that module:
+`MAX_CELL_STEP_OVER_FREEZING_WIDTH = 1`, `SURFACE_LAYER_COUNT = 4`, `MAX_SLOPE_CHANGE = 1.5` and
+`LOOK_BACK_CELL_STEPS = 0.5`. None is a physical constant. All materials are
 fictitious, so the page says nothing about a real alloy, and nothing about porosity.
 
 ```
 uv run python tools/measure_niyama.py
 ```
 
-It takes about half a minute. The run below is from 2026-12-24.
+It takes about a minute. The run below is from 2026-12-24.
 
 ## A flat casting
 
-A half-infinite casting, poured at 1000 K, is cooled from one face held at 400 K. Its temperature depends on
+A half-infinite casting is cooled from one face held at a temperature. Its temperature depends on
 x / sqrt(t) alone, so the exact Niyama value follows from an ordinary differential equation and is the same at every
 depth. The cell width is no parameter of this case: length and time scale out of it.
 
@@ -22,7 +23,11 @@ depth. The cell width is no parameter of this case: length and time scale out of
     freezing width = (H_liquid - H_solid) / (largest dH/dT between solid and liquid)
 
 `point` is the solid fraction at which the value is taken. The ratio tables leave out the cell at the cooled face; its
-error is in the last column of the case tables. "Error without a warning" covers the cells up to a ratio of 1.
+error is in the last column of the case tables. "No warning" covers the cells up to a ratio of 1 whose cooling rate is not
+mixed, "mixed rate" those of `NiyamaResult.mixed_rate` at any ratio.
+
+A sand mold keeps the metal at its face warm, so the gradients are small. A face held just below the end of freezing
+does the same here and keeps the exact solution. It stands in for sand with these mild curves only.
 
 Solid fraction linear in temperature:
 
@@ -37,18 +42,18 @@ Solid fraction linear in temperature:
 | 4 to 10 | 20 | +63% | +178% |
 | above 10 | 8 | +153% | +384% |
 
-| solid fraction | point | width (K) | error without a warning | outermost cell |
-|---|---|---|---|---|
-| 600 K: 1, 800 K: 0 | 0.5 | 200 | -7% to +1% | -44% |
-| 600 K: 1, 800 K: 0 | 0.9 | 200 | -2% to +2% | -46% |
-| 700 K: 1, 800 K: 0 | 0.5 | 100 | -6% to +3% | -37% |
-| 700 K: 1, 800 K: 0 | 0.9 | 100 | +2% to +7% | -46% |
-| 750 K: 1, 800 K: 0 | 0.5 | 50 | -7% to +7% | -23% |
-| 750 K: 1, 800 K: 0 | 0.9 | 50 | +5% to +11% | -38% |
-| 780 K: 1, 800 K: 0 | 0.5 | 20 | -7% to -0% | +11% |
-| 780 K: 1, 800 K: 0 | 0.9 | 20 | +14% to +14% | -16% |
-| 795 K: 1, 800 K: 0 | 0.5 | 5 | none | +113% |
-| 795 K: 1, 800 K: 0 | 0.9 | 5 | none | +56% |
+| solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | outermost cell |
+|---|---|---|---|---|---|---|---|
+| 600 K: 1, 800 K: 0 | 0.5 | 400 | 1000 | 200 | -7% to +1% | none | -44% |
+| 600 K: 1, 800 K: 0 | 0.9 | 400 | 1000 | 200 | -2% to +2% | none | -46% |
+| 700 K: 1, 800 K: 0 | 0.5 | 400 | 1000 | 100 | -6% to +3% | +19% | -37% |
+| 700 K: 1, 800 K: 0 | 0.9 | 400 | 1000 | 100 | +2% to +7% | none | -46% |
+| 750 K: 1, 800 K: 0 | 0.5 | 400 | 1000 | 50 | -7% to +7% | +7% to +60% | -23% |
+| 750 K: 1, 800 K: 0 | 0.9 | 400 | 1000 | 50 | +5% to +11% | +11% to +31% | -38% |
+| 780 K: 1, 800 K: 0 | 0.5 | 400 | 1000 | 20 | -7% to -0% | +3% to +146% | +11% |
+| 780 K: 1, 800 K: 0 | 0.9 | 400 | 1000 | 20 | +14% | +15% to +101% | -16% |
+| 795 K: 1, 800 K: 0 | 0.5 | 400 | 1000 | 5 | none | +73% to +384% | +113% |
+| 795 K: 1, 800 K: 0 | 0.9 | 400 | 1000 | 5 | none | +53% to +296% | +56% |
 
 Much heat released in a small part of the range:
 
@@ -63,43 +68,75 @@ Much heat released in a small part of the range:
 | 4 to 10 | 13 | -43% | +198% |
 | above 10 | 5 | +221% | +302% |
 
-| solid fraction | point | width (K) | error without a warning | outermost cell |
-|---|---|---|---|---|
-| 700 K: 1, 702 K: 0.6, 800 K: 0 | 0.9 | 5.94 | none | +113% |
-| 600 K: 1, 602 K: 0.5, 800 K: 0 | 0.9 | 5.56 | none | +206% |
-| 700 K: 1, 710 K: 0.8, 800 K: 0 | 0.9 | 54.5 | +12% to +25% | -26% |
-| 600 K: 1, 780 K: 0.95, 800 K: 0 | 0.5 | 28.3 | -8% to +13% | +9% |
-| 600 K: 1, 780 K: 0.95, 800 K: 0 | 0.98 | 28.3 | -12% to -12% | -68% |
-| 600 K: 1, 700 K: 0.7, 800 K: 0 | 0.9 | 156 | -8% to +7% | -53% |
-| 600 K: 1, 700 K: 0.3, 800 K: 0 | 0.5 | 156 | -5% to +12% | -33% |
+| solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | outermost cell |
+|---|---|---|---|---|---|---|---|
+| 700 K: 1, 702 K: 0.6, 800 K: 0 | 0.9 | 400 | 1000 | 5.94 | none | +118% to +302% | +113% |
+| 600 K: 1, 602 K: 0.5, 800 K: 0 | 0.9 | 400 | 1000 | 5.56 | none | +132% to +283% | +206% |
+| 700 K: 1, 710 K: 0.8, 800 K: 0 | 0.9 | 400 | 1000 | 54.5 | none | +12% to +41% | -26% |
+| 600 K: 1, 780 K: 0.95, 800 K: 0 | 0.5 | 400 | 1000 | 28.3 | -8% to +1% | +5% to +140% | +9% |
+| 600 K: 1, 780 K: 0.95, 800 K: 0 | 0.98 | 400 | 1000 | 28.3 | -12% | none | -68% |
+| 600 K: 1, 700 K: 0.7, 800 K: 0 | 0.9 | 400 | 1000 | 156 | -8% to +7% | +2% | -53% |
+| 600 K: 1, 700 K: 0.3, 800 K: 0 | 0.5 | 400 | 1000 | 156 | -5% to +3% | +0% to +12% | -33% |
 
-At the end of freezing (the run warns about the cooling rate of every cell):
+Little superheat, or a face just below the end of freezing:
 
-| ratio | cells | lowest error | highest error |
-|---|---|---|---|
-| 0 to 0.25 | 5 | -44% | -9% |
-| 0.25 to 0.5 | 10 | -65% | -4% |
-| 0.5 to 0.75 | 7 | -66% | -30% |
-| 0.75 to 1 | 3 | -47% | -25% |
-| 1 to 2 | 5 | -57% | -7% |
-| 2 to 4 | 1 | -57% | -57% |
+| solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | outermost cell |
+|---|---|---|---|---|---|---|---|
+| 750 K: 1, 800 K: 0 | 0.1 | 400 | 805 | 50 | +2% to +19% | +26% to +207% | -89% |
+| 750 K: 1, 800 K: 0 | 0.1 | 740 | 1000 | 50 | -5% | -3% to +16% | +18% |
+| 700 K: 1, 800 K: 0 | 0.1 | 400 | 805 | 100 | +0% to +15% | +25% to +111% | -87% |
+| 700 K: 1, 800 K: 0 | 0.1 | 690 | 1000 | 100 | -7% to +5% | -1% to +14% | +4% |
+| 700 K: 1, 800 K: 0 | 0.5 | 400 | 805 | 100 | -1% to +13% | +27% | -76% |
+| 700 K: 1, 800 K: 0 | 0.5 | 690 | 1000 | 100 | +0% to +1% | none | -35% |
+| 700 K: 1, 800 K: 0 | 0.9 | 400 | 805 | 100 | +1% to +8% | none | -66% |
+| 700 K: 1, 800 K: 0 | 0.9 | 690 | 1000 | 100 | +0% | none | -2% |
+| 700 K: 1, 710 K: 0.8, 800 K: 0 | 0.9 | 400 | 805 | 54.5 | none | +10% to +49% | -52% |
+| 700 K: 1, 710 K: 0.8, 800 K: 0 | 0.9 | 690 | 1000 | 54.5 | none | none | -3% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.96 | 400 | 805 | 122 | -14% to +8% | -45% to +0% | -80% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.96 | 590 | 1000 | 122 | -24% to +5% | +4% | -65% |
 
-| solid fraction | point | width (K) | error without a warning | outermost cell |
-|---|---|---|---|---|
-| 600 K: 1, 800 K: 0 | 1 | 200 | -46% to -4% | -67% |
-| 700 K: 1, 800 K: 0 | 1 | 100 | -56% to -13% | -76% |
-| 750 K: 1, 800 K: 0 | 1 | 50 | -66% to -25% | -81% |
+At the end of freezing, and at or just below a corner of the curve:
+
+| solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | outermost cell |
+|---|---|---|---|---|---|---|---|
+| 600 K: 1, 800 K: 0 | 1 | 400 | 1000 | 200 | none | -46% to -4% | -67% |
+| 700 K: 1, 800 K: 0 | 1 | 400 | 1000 | 100 | none | -57% to -13% | -76% |
+| 750 K: 1, 800 K: 0 | 1 | 400 | 1000 | 50 | none | -66% to -7% | -81% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.95 | 400 | 1000 | 122 | none | -51% to -18% | -61% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.951 | 400 | 1000 | 122 | none | -51% to -15% | -61% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.955 | 400 | 1000 | 122 | none | -53% to +0% | -74% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.96 | 400 | 1000 | 122 | +1% to +6% | -47% to +1% | -73% |
+| 600 K: 1, 700 K: 0.95, 800 K: 0 | 0.97 | 400 | 1000 | 122 | -18% to +9% | -31% to -3% | -72% |
+| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.8 | 400 | 1000 | 140 | none | -36% to +4% | -60% |
+| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.82 | 400 | 1000 | 140 | none | -35% to +0% | -60% |
+| 600 K: 1, 700 K: 0.8, 800 K: 0 | 0.85 | 400 | 1000 | 140 | -8% to +5% | -27% to -0% | -64% |
+| 600 K: 1, 700 K: 0.6, 800 K: 0 | 0.6 | 400 | 1000 | 175 | -18% to -2% | none | -48% |
+| 600 K: 1, 700 K: 0.4, 800 K: 0 | 0.4 | 400 | 1000 | 175 | -2% to +11% | none | -42% |
+| 600 K: 1, 700 K: 0.3, 800 K: 0 | 0.3 | 400 | 1000 | 156 | none | -7% to +29% | -42% |
+| 600 K: 1, 620 K: 0.8, 800 K: 0 | 0.8 | 400 | 1000 | 117 | none | +2% to +36% | -28% |
+| 700 K: 1, 710 K: 0.6, 800 K: 0 | 0.6 | 400 | 1000 | 28.6 | none | -6% to +110% | -11% |
 
 What follows from it:
 
-- **Up to a ratio of 1** the error is -7 to +14 % for a straight solid fraction curve and -12 to +25 % over all curves.
-  Above it the error grows evenly, almost always upwards, which looks safe and is not. There is no second value of the
-  ratio from which on the error is of another kind.
+- **Up to a ratio of 1** the error of the cells without a mixed cooling rate is -24 to +19 % over all cases. With much
+  superheat and a straight solid fraction curve it is -7 to +14 %. Above a ratio of 1 the error grows evenly, almost
+  always upwards, which looks safe and is not. There is no second value of the ratio from which on the error is of
+  another kind.
+- **Alloys that release much of their heat within a few kelvin** are worse than these tables show. The tool has them
+  with a cold face only, where every cell gets a warning. In a slab in sand, against a separate one-dimensional solver
+  on a finer grid, single cells without a warning were up to about 50 % off, in both directions. That check is not
+  part of the tool, its reference is itself uncertain by up to about 35 %, and it was made with a look back of 0.3.
 - **The width must come from the steepest part of the curve.** With the whole freezing range instead, alloys that
   release 40 to 50 % of the latent heat in 2 K were up to about 280 % too high without a warning.
-- **At the very end of freezing** the value is too low by up to about 65 % and scatters from cell to cell. The step in
-  which a cell becomes solid contains slow cooling before that moment and fast cooling after it, and the cooling rate
-  is taken over the whole step.
+- **At a corner of the curve** the cooling rate mixes two parts of the curve and the value scatters from cell to cell,
+  also on a fine grid. The end of freezing is such a corner. With the change c of dH/dT in the corner, the values were at
+  most about 1 - 1/sqrt(c) too low where dH/dT falls, and about sqrt(c) - 1 too high where it rises: 53 % for
+  c = 4.6 (measured 51 to 53 %), 37 % for c = 2.5 (measured 36 %), 38 % for c = 1.9 upwards (measured 36 %).
+- **Just below a corner** the error is still there, because a cell needs several steps to settle to its new speed. For
+  most of the corners measured here it fades within 0.3 to 0.5 temperature differences from cell to cell; the -24 % and
+  -18 % above are the exceptions. A sharper change reaches further. This gives `LOOK_BACK_CELL_STEPS`. A change of
+  dH/dT by a factor below 1.5 gave errors of -18 to +11 %, within what cells without a corner have, and is
+  `MAX_SLOPE_CHANGE`.
 - **The cell at the cooled face** is unreliable in both directions.
 
 ## A cylinder in sand
