@@ -28,6 +28,11 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.feeding_convergence import (
+    FEEDING_DEFICIT_CHANGE_QUANTITY,
+    FEEDING_FED_ON_ONE_GRID_QUANTITY,
+    FEEDING_ROUTES_UNCHECKED_QUANTITY,
+)
 from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
@@ -761,6 +766,23 @@ class FieldPanel(QDockWidget):
                 "the riser (Heuvers criterion). Give the zone its own riser, pad the necks by "
                 "that much, or put a chill on it."
             ).format(deficit=self.mm(warning.value))
+        if warning.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, the largest deficit on the feeding route of a "
+                "zone changes by {change} mm, more than the two voxel sizes allow. This can happen "
+                "when two ways to a riser are nearly equally wide. Plan for the larger deficit, or "
+                "check on a finer grid."
+            ).format(change=self.mm(warning.value))
+        if warning.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY:
+            return self.tr(
+                "A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone "
+                "its own riser, or check on a finer grid."
+            )
+        if warning.quantity == FEEDING_ROUTES_UNCHECKED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The change of the feeding between the two voxel spacings was not checked "
+                "(zones: {count})."
+            ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
             return self.tr(
                 "The number of hot spots changes when the voxel spacing is halved; the "

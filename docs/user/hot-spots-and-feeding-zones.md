@@ -213,9 +213,10 @@ to each neck radius how much smaller or larger the true one can be, and says so 
 tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
 a voxel diagonal, and a finer grid lowers this limit.
 
-The check does not compare the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
+This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
-the check finds no difference.
+the check finds no difference. `mrf hot-spots` can
+[compare the routes](#compare-the-routes-at-h-and-h2) as well.
 
 When the distances were not measured to the surface (see [the shape
 factor](#the-shape-factor-k-is-a-number-for-comparison-only)), no such limit is known. The change of
@@ -250,10 +251,29 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   be a little thicker, and a very short neck a little thinner, than reported. N lies between half
   a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
   the table. When two routes have necks of nearly the same radius, the grid can also change which
-  one is chosen, and N does not cover that; compare the routes on a finer grid to find out. The
+  one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
+  routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
   sentence is left out when the distances were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
+
+### Compare the routes at h and h/2
+
+`mrf hot-spots` with both `--convergence` and `--riser-zone` finds the routes on the grid at `h / 2`
+as well and compares them zone by zone. The app does not do this yet. A warning is given when
+
+- **a zone is fed on one grid and unfed on the other.** Give the zone its own riser, or check on a
+  finer grid.
+- **the largest deficit of a zone changes by more than the errors of the two grids allow.** This
+  can happen when two ways to a riser are nearly equally wide: a small change then turns the route to
+  the other way, which can pass a much larger hot spot. The warning names both routes and both
+  deficits. Plan for the larger deficit, or check on a finer grid.
+
+A route that goes through other zones with a deficit that agrees is shown, but it is no warning:
+where several zones meet around a point, the position of the grid decides which of them touch. When a
+riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. When the
+distances were not measured to the surface, only the first point is checked, and a warning says so
+too. An agreement does not show that there is no second way of nearly the same width.
 
 ## In the desktop app
 

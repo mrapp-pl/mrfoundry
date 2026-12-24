@@ -662,7 +662,8 @@ options:
                         voxels: slower, needs more memory)
   --riser-zone N        also print the feeding routes and the Heuvers check
                         for a riser at zone N, as numbered in the zone list;
-                        repeat for several risers (no default)
+                        repeat for several risers (no default); with
+                        --convergence, also compare the routes at h and h/2
 ```
 
 `--analysis N` is 1-based, as `mrf info` lists the analyses (`analysis 1:`, ...). Without it,
@@ -719,8 +720,7 @@ meet around a point, the position of the grid decides which of them touch, so a 
 only is no disagreement while a way as wide exists on the other. `(joined on one grid only)` means
 that there is no way at all on the other grid; that counts as not converged. The limit is the
 largest change with which both grids allow the same true radius, so a change within it does not show
-that a radius is accurate. The feeding routes are not compared: when two ways are nearly equally wide,
-the route and its deficit can change although the result is `converged`. A neck without a known uncertainty is listed with `no limit known, not
+that a radius is accurate. A neck without a known uncertainty is listed with `no limit known, not
 checked`; it does not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
 memory, and says the figures come from one computer only. The time part has the meaning of the
@@ -733,6 +733,20 @@ surface (unless it warns about bodies less than one voxel diagonal apart). The c
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
+
+With both options the feeding routes at h/2 are found as well, with the risers in the matched zones.
+Each `route match:` line gives both routes in the zone numbers at h (a zone without a match as
+`[N at h/2]`), both largest deficits, the limit of their change and the true deficits that each grid
+allows. The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It
+is `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more
+than the errors of the two grids allow. A warning then names the zone, both routes and both deficits,
+and says what to do: plan for the larger deficit, or check on a finer grid. It names the cause when
+the grids show it: two ways that are nearly equally wide, or zones that touch on one grid only.
+Another route with an agreeing deficit is printed but is no difference. The routes are `not compared`
+when a riser zone has no match at h/2, or when the check finds other zones at h than the stored
+analysis has, and `not fully checked` when another zone has no match or the distances were not
+measured to the surface.
+
 For the dumbbell above (only stdout is shown; the run also prints warnings):
 
 ```text
@@ -749,6 +763,8 @@ feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
+route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm (limit of the change 8.196 mm), true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
+route result: converged: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
 ```
 
 The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The

@@ -75,7 +75,8 @@ Method
    by more where the solid has narrow gaps ("Threshold" in :mod:`.hot_spots`). The bound holds
    for the necks of the reported route. The grid can also change which route is the widest when
    two routes have necks of nearly the same radius, and the other route can pass a much larger
-   hot spot; the bound does not cover that.
+   hot spot; the bound does not cover that. :mod:`.feeding_convergence` compares the routes of two
+   grids.
 6. **Neck position.** Every neck on a route is located on the grid: the pair of
    neighboring voxels (26-connected), one in each zone, whose smaller distance value is
    the neck radius. Among several such pairs, the one with the lowest voxel index in the
