@@ -244,8 +244,8 @@ default threshold it is above the bound of a spurious prominence on the exact fi
 voxel diagonal, see "Threshold"), so it may be a real hot spot that the grid does not resolve,
 for example a thick section joined to an equally thick one by a neck only slightly thinner. The
 hot spot whose zone holds it carries a warning
-(:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters): its zone, and the zone modulus, may cover two hot
-spots.
+(:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters):
+its zone, and the zone modulus, may cover two hot spots.
 
 On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
 against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
