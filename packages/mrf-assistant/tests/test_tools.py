@@ -1,5 +1,7 @@
 """Tools, their registry, the confirmation of side effects and the record of every call."""
 
+import copy
+import dataclasses
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -244,6 +246,83 @@ def test_error_of_the_function_is_recorded_unchanged(context: ToolContext) -> No
     assert record.output is None
 
 
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_interrupted_call_is_recorded_and_still_stops(
+    context: ToolContext, stop: type[BaseException]
+) -> None:
+    def interrupted(_inputs: EchoInput, _context: ToolContext) -> ToolResult[EchoOutput]:
+        raise stop
+
+    log = CallLog()
+    registry = ToolRegistry([dataclasses.replace(_tool(Spy()), function=interrupted)])
+    with pytest.raises(stop):
+        execute(registry, log, context, "echo", {"length_m": 1.0})
+    assert log.records[0].error is not None
+    assert log.records[0].error.type == stop.__name__
+
+
+def test_error_without_a_readable_message_is_recorded(context: ToolContext) -> None:
+    class Unreadable(Exception):
+        def __str__(self) -> str:
+            raise RuntimeError
+
+    record = execute(
+        ToolRegistry([_tool(Spy(Unreadable()))]), CallLog(), context, "echo", {"length_m": 1.0}
+    )
+    assert record.error is not None
+    assert record.error.type == "Unreadable"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"source_keys": ("Smith 2000",)},
+        {"warnings": ("w",)},
+        {"output": UntrustedText(untrusted_text="another model")},
+    ],
+)
+def test_side_effect_with_a_result_the_log_refuses_is_recorded(
+    context: ToolContext, result: dict[str, Any]
+) -> None:
+    ran = []
+
+    def save(inputs: EchoInput, _context: ToolContext) -> ToolResult[Any]:
+        ran.append(inputs)
+        output = EchoOutput(length_m=1.0, name=UntrustedText(untrusted_text="x"))
+        return ToolResult(**({"output": output} | result))
+
+    log = CallLog()
+    tool = dataclasses.replace(_tool(Spy(), side_effects=True), function=save)
+    record = execute(
+        ToolRegistry([tool]), log, context, "echo", {"length_m": 1.0}, confirm=Confirmation
+    )
+    assert len(ran) == len(log) == 1
+    assert record.error is not None
+    assert record.error.message.startswith("the tool ran, but")
+
+
+def test_clock_without_a_zone_stops_before_the_tool_runs(context: ToolContext) -> None:
+    spy = Spy()
+    with pytest.raises(ValueError, match="zone"):
+        execute(
+            ToolRegistry([_tool(spy)]),
+            CallLog(),
+            context,
+            "echo",
+            {"length_m": 1.0},
+            now=lambda: datetime(2026, 1, 2),
+        )
+    assert spy.calls == 0
+
+
+def test_logged_inputs_can_be_the_arguments_of_another_call(context: ToolContext) -> None:
+    registry, log = ToolRegistry([_tool(Spy())]), CallLog()
+    first = execute(registry, log, context, "echo", {"length_m": 0.1})
+    assert first.inputs is not None
+    assert execute(registry, log, context, "echo", first.inputs.data).error is None
+    assert execute(registry, log, context, "echo", []).error is not None  # type: ignore[arg-type]
+
+
 # --- side effects -------------------------------------------------------------------------
 
 
@@ -284,16 +363,27 @@ def test_confirmation_is_for_one_call_only(context: ToolContext) -> None:
     spy = Spy()
     tool = _tool(spy, side_effects=True)
     inputs = EchoInput(length_m=0.1)
-    confirmation = Confirmation(tool.pending(inputs))
+    confirmation = Confirmation(tool.pending(inputs, context))
     with pytest.raises(ConfirmationRequiredError):
         tool.run(EchoInput(length_m=0.2), context, confirmation)
     with pytest.raises(ConfirmationRequiredError):
         _tool(spy, side_effects=True, name="other").run(inputs, context, confirmation)
+    with pytest.raises(ConfirmationRequiredError):  # another project
+        tool.run(inputs, dataclasses.replace(context), confirmation)
     assert spy.calls == 0
     tool.run(inputs, context, confirmation)
     with pytest.raises(ConfirmationRequiredError):
         tool.run(inputs, context, confirmation)
     assert spy.calls == 1
+
+
+def test_confirmation_cannot_be_copied_or_changed(context: ToolContext) -> None:
+    tool = _tool(Spy(), side_effects=True)
+    confirmation = Confirmation(tool.pending(EchoInput(length_m=0.1), context))
+    with pytest.raises(TypeError):
+        copy.copy(confirmation)
+    with pytest.raises(AttributeError):
+        confirmation.call = tool.pending(EchoInput(length_m=0.2), context)  # type: ignore[misc]
 
 
 def test_arguments_cannot_confirm_a_call(context: ToolContext) -> None:
@@ -343,9 +433,13 @@ def test_stored_warning_keeps_its_fields(
     assert (logged.value, logged.unit, logged.valid_range) == (0.05, "m", expected)
 
 
-def test_stored_range_without_a_unit_is_refused() -> None:
-    with pytest.raises(ValueError, match="no unit"):
-        logged_warning(AnalysisWarning(code="x", message="y", valid_min=0.0))
+@pytest.mark.parametrize("fields", [{"valid_min": 0.0}, {"value": 1.0, "unit": "mm"}])
+def test_stored_warning_without_an_si_unit_is_kept_without_its_numbers(
+    fields: dict[str, Any],
+) -> None:
+    logged = logged_warning(AnalysisWarning(code="x", message="y", quantity="", **fields))
+    assert logged.message.startswith("y (the stored numbers")
+    assert (logged.quantity, logged.value, logged.unit, logged.valid_range) == (None,) * 4
 
 
 def test_import_warning_keeps_its_fields() -> None:

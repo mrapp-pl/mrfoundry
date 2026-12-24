@@ -13,18 +13,19 @@ Side effects
 
 A tool that changes anything outside its own result (a file, a project) has ``side_effects``.
 It runs only with a :class:`Confirmation` of this very call: same tool, same version, same
-inputs, used once. The application creates it after a person has agreed to the
+inputs, same open project, used once. The application creates it after a person has agreed to the
 :class:`PendingCall`; a language model has no way to create one.
 """
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 from mrfoundry.assistant.call_log import (
     CallLog,
@@ -35,12 +36,13 @@ from mrfoundry.assistant.call_log import (
 )
 from mrfoundry.assistant.tool_data import ToolInput, ToolOutput, logged_data
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.project import LoadedProject
+from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import GatingInputs, ImportResult, import_casting_model_from_project
 
 __all__ = [
     "Confirmation",
     "ConfirmationRequiredError",
+    "EnteredGating",
     "PendingCall",
     "Tool",
     "ToolContext",
@@ -62,19 +64,34 @@ class ConfirmationRequiredError(PermissionError):
 
 
 @dataclass(frozen=True)
+class EnteredGating:
+    """The gating inputs the engineer entered.
+
+    Attributes:
+        inputs: The inputs of the calculation.
+        mold_top: The mold top that the two levels in ``inputs`` were entered for. For another
+            one the same numbers mean other heights in the casting.
+    """
+
+    inputs: GatingInputs
+    mold_top: MoldOrientation
+
+
+@dataclass(frozen=True, eq=False)
 class ToolContext:
     """What the application gives to the tools. The language model cannot choose any of it.
+
+    Two contexts are equal only when they are the same object.
 
     Attributes:
         loaded: The open project.
         readers: Readers for the casting model of the project.
-        gating_inputs: The gating inputs the engineer entered, or ``None``. Their levels must
-            belong to the mold top of the project.
+        gating: What the engineer entered for the gating calculation, or ``None``.
     """
 
     loaded: LoadedProject
     readers: ReaderRegistry
-    gating_inputs: GatingInputs | None = None
+    gating: EnteredGating | None = None
 
     @cached_property
     def imported(self) -> ImportResult:
@@ -98,18 +115,30 @@ class PendingCall:
     tool_name: str
     tool_version: str
     inputs: LoggedData
+    context: ToolContext
 
 
-@dataclass(eq=False)
 class Confirmation:
     """A person agreed to :attr:`call`. Only the application creates it. It is valid once."""
 
-    call: PendingCall
-    _used: bool = field(default=False, init=False, repr=False)
+    def __init__(self, call: PendingCall) -> None:
+        self._call = call
+        self._used = False
+        self._lock = threading.Lock()
+
+    @property
+    def call(self) -> PendingCall:
+        """The call the person agreed to."""
+        return self._call
+
+    def __copy__(self) -> NoReturn:
+        # A copy would be a second agreement that nobody gave.
+        raise TypeError("a confirmation cannot be copied")
 
     def _use_for(self, call: PendingCall) -> bool:
-        valid = not self._used and self.call == call
-        self._used = self._used or valid
+        with self._lock:
+            valid = not self._used and self._call == call
+            self._used = self._used or valid
         return valid
 
 
@@ -157,15 +186,17 @@ class Tool[InputT: ToolInput, OutputT: ToolOutput]:
         Raises:
             ValueError: if they do not fit :attr:`input_model` (a ``pydantic.ValidationError``)
                 or are not JSON.
-            TypeError: if they hold an object that JSON does not have.
+            TypeError: if they are no mapping or hold an object that JSON does not have.
         """
+        if not isinstance(arguments, Mapping):
+            raise TypeError(f"arguments must be a mapping, not {type(arguments).__name__}")
         # Through JSON, so that a list is accepted for a tuple while a text or a boolean is
         # still refused for a number.
-        return self.input_model.model_validate_json(json.dumps(arguments, allow_nan=False))
+        return self.input_model.model_validate_json(json.dumps(dict(arguments), allow_nan=False))
 
-    def pending(self, inputs: InputT) -> PendingCall:
+    def pending(self, inputs: InputT, context: ToolContext) -> PendingCall:
         """Return the call that a person has to agree to."""
-        return PendingCall(self.name, self.version, logged_data(inputs))
+        return PendingCall(self.name, self.version, logged_data(inputs), context)
 
     def run(
         self, inputs: InputT, context: ToolContext, confirmation: Confirmation | None = None
@@ -178,7 +209,8 @@ class Tool[InputT: ToolInput, OutputT: ToolOutput]:
             Exception: whatever the function raises, unchanged.
         """
         if self.side_effects and not (
-            isinstance(confirmation, Confirmation) and confirmation._use_for(self.pending(inputs))
+            isinstance(confirmation, Confirmation)
+            and confirmation._use_for(self.pending(inputs, context))
         ):
             raise ConfirmationRequiredError(
                 f"the tool {self.name} has side effects and needs a confirmation of this call"
@@ -237,6 +269,14 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _tool_error(exc: BaseException, prefix: str = "") -> ToolError:
+    try:
+        message = str(exc)
+    except Exception:
+        message = "the error has no readable message"
+    return ToolError(type=type(exc).__name__, message=prefix + message)
+
+
 def execute(
     registry: ToolRegistry,
     log: CallLog,
@@ -262,14 +302,35 @@ def execute(
     Returns:
         The record, with the output, or with the error of whatever step failed. An error of
         the function does not leave this function as an exception.
+
+    Raises:
+        ValueError: if ``now`` gives a time without a zone. Nothing has run then.
+        BaseException: one that is no ``Exception``, such as ``KeyboardInterrupt``, is raised
+            again after its record was written.
     """
     version: str | None = None
     inputs: LoggedData | None = None
-    output: LoggedData | None = None
-    error: ToolError | None = None
-    warnings: tuple[LoggedWarning, ...] = ()
-    source_keys: tuple[str, ...] = ()
-    started_at, start_s = now(), time.perf_counter()
+    started_at, start_s = _aware(now()), time.perf_counter()
+
+    def append(
+        *,
+        output: LoggedData | None = None,
+        error: ToolError | None = None,
+        warnings: tuple[LoggedWarning, ...] = (),
+        source_keys: tuple[str, ...] = (),
+    ) -> ToolCallRecord:
+        return log.append(
+            tool_name=name if isinstance(name, str) else repr(name),
+            tool_version=version,
+            inputs=inputs,
+            output=output,
+            error=error,
+            warnings=warnings,
+            source_keys=source_keys,
+            started_at=started_at,
+            duration_s=time.perf_counter() - start_s,
+        )
+
     try:
         tool = registry.get(name)
         version = tool.version
@@ -277,22 +338,29 @@ def execute(
         inputs = logged_data(parsed)
         confirmation = None
         if tool.side_effects and confirm is not None:
-            confirmation = confirm(tool.pending(parsed))
+            confirmation = confirm(tool.pending(parsed, context))
             # The time of the call, not of the person who thought about it.
-            started_at, start_s = now(), time.perf_counter()
+            started_at, start_s = _aware(now()), time.perf_counter()
         result = tool.run(parsed, context, confirmation)
-        warnings, source_keys = result.warnings, result.source_keys
-        output = logged_data(result.output)
     except Exception as exc:
-        error = ToolError(type=type(exc).__name__, message=str(exc))
-    return log.append(
-        tool_name=name,
-        tool_version=version,
-        inputs=inputs,
-        output=output,
-        error=error,
-        warnings=warnings,
-        source_keys=source_keys,
-        started_at=started_at,
-        duration_s=time.perf_counter() - start_s,
-    )
+        return append(error=_tool_error(exc))
+    except BaseException as exc:
+        append(error=_tool_error(exc))
+        raise
+    try:
+        if not isinstance(result.output, tool.output_model):
+            raise TypeError(f"the output is a {type(result.output).__name__}")
+        return append(
+            output=logged_data(result.output),
+            warnings=result.warnings,
+            source_keys=result.source_keys,
+        )
+    except Exception as exc:
+        # The tool ran, so there must be a record, above all after a side effect.
+        return append(error=_tool_error(exc, "the tool ran, but the log cannot keep its result: "))
+
+
+def _aware(moment: datetime) -> datetime:
+    if moment.utcoffset() is None:
+        raise ValueError("the clock gives a time without a zone")
+    return moment

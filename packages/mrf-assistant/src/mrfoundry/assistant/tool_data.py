@@ -161,32 +161,37 @@ def logged_data(model: ToolInput | ToolOutput) -> LoggedData:
 
 
 def logged_warning(warning: RuleWarning | AnalysisWarning | ImportWarning) -> LoggedWarning:
-    """Return a warning of a rule, a stored analysis or an import for the log, unchanged.
+    """Return a warning of a rule, a stored analysis or an import for the log.
 
     A stored analysis writes an open end of a validity range as ``None``; the log has the
-    infinity it stands for.
-
-    Raises:
-        ValueError: if a stored warning has a range without a unit or a unit that is not SI.
+    infinity it stands for. A damaged project can hold a value or a range without an SI unit.
+    The warning is kept then, and its message says that the numbers were left out.
     """
     if isinstance(warning, RuleWarning):
         return LoggedWarning.from_rule_warning(warning)
     if isinstance(warning, ImportWarning):
         return LoggedWarning(code=warning.code.value, message=warning.message)
-    valid_range = None
-    if not (warning.valid_min is None and warning.valid_max is None):
-        if warning.unit is None:
-            raise ValueError(f"the validity range of a stored warning has no unit: {warning}")
-        valid_range = ValidityRange(
-            min=-math.inf if warning.valid_min is None else warning.valid_min,
-            max=math.inf if warning.valid_max is None else warning.valid_max,
-            unit=warning.unit,
+    quantity = warning.quantity or None
+    unit, low, high = warning.unit, warning.valid_min, warning.valid_max
+    has_range = not (low is None and high is None)
+    if (unit is None and has_range) or (unit is not None and not is_si_unit(unit)):
+        note = "(the stored numbers of this warning have no SI unit and are left out)"
+        return LoggedWarning(
+            code=warning.code, message=f"{warning.message} {note}", quantity=quantity
         )
     return LoggedWarning(
         code=warning.code,
         message=warning.message,
-        quantity=warning.quantity,
+        quantity=quantity,
         value=warning.value,
-        unit=warning.unit,
-        valid_range=valid_range,
+        unit=unit,
+        valid_range=(
+            ValidityRange(
+                min=-math.inf if low is None else low,
+                max=math.inf if high is None else high,
+                unit=unit,
+            )
+            if has_range and unit is not None
+            else None
+        ),
     )
