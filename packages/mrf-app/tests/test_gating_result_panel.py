@@ -396,8 +396,8 @@ _ENTERED_AREAS = {
     ),
     "pl": (
         "Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy "
-        "element układu wlewowego ma przekrój {side} niż obliczona zwężka, {choke} cm², więc "
-        "zalewanie potrwa {effect} niż zadany czas zalewania."
+        "element układu wlewowego ma przekrój {side} niż przekrój obliczonej zwężki, {choke} cm², "
+        "więc zalewanie potrwa {effect} niż zadany czas zalewania."
     ),
 }
 
@@ -427,6 +427,21 @@ def test_entered_ingates_too_small_or_too_large_are_told_apart(
     sentence = _ENTERED_AREAS[language].format(total=total, choke=choke, side=side, effect=effect)
     assert f"• {sentence}" in _warning_lines(shown.panel)
     assert sentence in shown.panel.summary_label.text()
+
+
+def test_entered_ingates_below_a_choke_at_the_sprue_name_the_choke(
+    panel: GatingResultPanel,
+) -> None:
+    """The range is then open above, and its lower end is the choke."""
+    result = _result(ingates=_SMALL_INGATES)
+    (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == float("inf")
+    panel.set_result(result)
+    sentence = _ENTERED_AREAS["en"].format(
+        total="2", choke="5.23024", side="narrower", effect="more"
+    )
+    assert f"• {sentence}" in _warning_lines(panel)
 
 
 def test_entered_ingates_next_to_the_choke_do_not_read_as_the_choke(
