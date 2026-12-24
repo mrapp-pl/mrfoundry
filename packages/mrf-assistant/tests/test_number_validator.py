@@ -160,7 +160,7 @@ def check(answer: str, language: AnswerLanguage = "en", log: CallLog = LOG) -> A
     [
         "Zone 1 has a modulus of 12.3 mm and zone 2 of 15.4 mm.",
         "The modulus of zone 2 is 1.54 cm.",
-        "There are two feeding zones: 12.3 mm in zone 1 and 15.4 mm in zone 2.",
+        "There are two feeding zones, with moduli of 12.3 mm in zone 1 and 15.4 mm in zone 2.",
         "Zones 1 and 2 have moduli of 12.3 and 15.4 mm, respectively.",
         "The riser has a diameter of 92.5 mm and a height of 138.75 mm.",
         "Take a riser 92.5 mm in diameter and 139 mm high.",
@@ -172,7 +172,7 @@ def check(answer: str, language: AnswerLanguage = "en", log: CallLog = LOG) -> A
         "For your 72 mm part in EN-GJS-500-7, zone 2 needs a riser.",
         "The largest modulus is 15.4 mm.",
         "| Part | Modulus | Volume |\n|---|---|---|\n| Zone 1 | 12.3 mm | 500 cm3 |",
-        "1. Zone 1: 12.3 mm\n2. Zone 2: 15.4 mm",
+        "1. Zone 1: modulus 12.3 mm\n2. Zone 2: modulus 15.4 mm",
         "The part `M8` has 2 zones.",
         "The offset is \u22125.7 mm.",
         "No numbers here.",
@@ -220,7 +220,7 @@ def test_right_polish_answers(answer: str) -> None:
         ("Zone 1 has a modulus of 15.4 mm.", Reason.WRONG_PART),
         ("The casting volume is 932 cm3.", Reason.WRONG_PART),
         ("Zone 3 needs no riser.", Reason.UNKNOWN_PART),
-        ("You need 2 risers.", Reason.WRONG_PART),
+        ("You need 2 risers.", Reason.UNNAMED),
         ("The offset is 5.7 mm.", Reason.NO_SOURCE),
         ("The value 2 is right.", Reason.UNNAMED),
         ("Use an M12 bolt.", Reason.UNREADABLE),
@@ -256,10 +256,9 @@ def test_the_place_is_in_the_original_answer() -> None:
     assert number.name_confirmed
 
 
-def test_a_number_without_a_name_is_marked() -> None:
+def test_a_number_needs_a_name() -> None:
     (number,) = check("It is 15.4 mm.").numbers
-    assert number.verdict is Verdict.SOURCED
-    assert not number.name_confirmed
+    assert number.reason is Reason.UNNAMED
 
 
 def test_the_question_names_the_quantity() -> None:
@@ -328,7 +327,7 @@ WARNING = LoggedWarning(
         ("The riser modulus is 18.5 mm.", False),
         ("The riser modulus is 18.5 mm. There are no warnings.", False),
         ("The riser modulus is 18.5 mm. Warning: the margin is outside its range.", True),
-        ("The riser modulus is 18.5 mm. Warning: the margin range is 1.0 to 2.0.", True),
+        ("The riser modulus is 18.5 mm. Warning: the limits of the margin are 1.0 and 2.0.", True),
         ("Nothing was calculated.", True),
     ],
 )
@@ -393,3 +392,145 @@ def test_a_repeated_argument_is_no_source_under_any_name() -> None:
     )
     (number,) = check("The modulus is 20 mm.", log=log).numbers
     assert number.reason is Reason.MODEL_INPUT
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        # A comparison, in both directions.
+        ("The modulus of zone 2 is above 15 mm.", "The modulus of zone 2 is above 16 mm."),
+        (
+            "The velocity at ingate 2 is 0.41 m/s, below the limit of 0.5 m/s.",
+            "The velocity at ingate 1 is 0.504 m/s, below the limit of 0.5 m/s.",
+        ),
+        # Words that tell two quantities apart.
+        ("The available volume is 99.6 dm3.", "The volume is 99.6 dm3."),
+        ("The required volume is 99.9 dm3.", "The available volume is 99.9 dm3."),
+        ("The velocity limit is 0.5 m/s.", "The velocity is 0.5 m/s."),
+        # The part named in a heading, a parent item or the sentence before.
+        ("### Zone 2\n\n- Modulus: 15.4 mm", "### Zone 1\n\n- Modulus: 15.4 mm"),
+        ("**Riser**\n\n- Volume: 932 cm3", "**Zone 1**\n\n- Volume: 932 cm3"),
+        ("Zone 2 is last. Its modulus is 15.4 mm.", "Zone 1 is last. Its modulus is 15.4 mm."),
+        # Tables: the number of the part, and the unit in the header or in a column.
+        (
+            "| Zone | Modulus (mm) |\n|---|---|\n| 1 | 12.3 |\n| 2 | 15.4 |",
+            "| Zone | Modulus (mm) |\n|---|---|\n| 1 | 15.4 |\n| 2 | 12.3 |",
+        ),
+        (
+            "Zone | Modulus\n---|---\nZone 1 | 12.3 mm",
+            "Zone | Modulus\n---|---\nZone 1 | 15.4 mm",
+        ),
+        (
+            "| Riser | Value | Unit |\n|---|---|---|\n| Diameter | 92.5 | mm |",
+            "| Riser | Value | Unit |\n|---|---|---|\n| Diameter | 92.5 | cm |",
+        ),
+        # Lists in the same order.
+        (
+            "Zones 1 and 2 have moduli of 12.3 and 15.4 mm.",
+            "Zones 1 and 2 have moduli of 15.4 and 12.3 mm.",
+        ),
+        (
+            "The riser diameter and height are 92.5 mm and 138.75 mm.",
+            "The riser height and diameter are 92.5 mm and 138.75 mm.",
+        ),
+        (
+            "The moduli are 12.3 mm (zone 1) and 15.4 mm (zone 2).",
+            "The moduli are 15.4 mm (zone 1) and 12.3 mm (zone 2).",
+        ),
+        # One value of several.
+        ("The modulus of zone 1 is 12.3 mm.", "The modulus is 12.3 mm."),
+        ("The smallest modulus is 12.3 mm.", "The average modulus is 12.3 mm."),
+        # A repetition in brackets.
+        (
+            "A riser 92.5 mm in diameter and 139 mm high (92.5 x 139 mm).",
+            "A riser 92.5 mm in diameter and 139 mm high (139 x 92.5 mm).",
+        ),
+        # A word that changes the meaning.
+        ("The riser height is 139 mm.", "Raise the riser height by 139 mm."),
+        # Digits that are none.
+        ("The yield is 62 %, or 0.62.", "The yield is 62 %, or 0.62 %."),
+        # A hot spot has the number of its zone.
+        ("Hot spot 2 has a modulus of 15.4 mm.", "Hot spot 1 has a modulus of 15.4 mm."),
+    ],
+)
+def test_right_and_wrong_pairs(right: str, wrong: str) -> None:
+    result = check(right)
+    assert result.is_accepted, result.explanation()
+    assert not check(wrong).is_accepted
+
+
+def test_an_unknown_word_is_named_in_the_detail() -> None:
+    (number,) = check("Raise the riser height by 139 mm.").rejected_numbers
+    assert number.reason is Reason.UNKNOWN_WORDS
+    assert "Raise" in number.detail
+
+
+@pytest.mark.parametrize(
+    ("answer", "is_accepted"),
+    [
+        ("The mass is 30 kg.", False),
+        ("The calculated casting mass is 30 kg.", False),
+        ("Your casting of 30 kg has a calculated mass of 29.25 kg.", True),
+    ],
+)
+def test_a_user_number_is_no_result(answer: str, is_accepted: bool) -> None:
+    log = make_log(("measure", {}, {"casting_mass_kg": 29.25}))
+    result = check_answer(
+        answer, log=log, language="en", user_texts=["My casting has a mass of about 30 kg."]
+    )
+    assert result.is_accepted is is_accepted, result.explanation()
+
+
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [("1400 \u00b0C", "1673.15 K"), ("0.7", "70 %"), ("2 min", "120 s")],
+)
+def test_a_user_number_may_be_converted(given: str, said: str) -> None:
+    result = check_answer(
+        f"Your {said} is fine.", log=CallLog(), language="en", user_texts=[f"Take {given}."]
+    )
+    assert [n.verdict for n in result.numbers] == [Verdict.GIVEN_BY_USER], result.explanation()
+
+
+def test_a_part_number_can_come_from_the_arguments() -> None:
+    log = make_log(("size_riser", {"zone": 3}, {"riser_height_m": 0.18}))
+    assert check("The riser of zone 3 has a height of 180 mm.", log=log).is_accepted
+    assert not check("The riser of zone 1 has a height of 180 mm.", log=log).is_accepted
+
+
+@pytest.mark.parametrize(
+    ("told", "is_accepted"),
+    [
+        ("Other results have no warnings, but the margin has a warning.", True),
+        ("The margin is outside the validity range.", True),
+        ("The margin exceeds the required one.", False),
+        ("The outside diameter is fine.", False),
+        ("Warnings: none.", False),
+        ("The warning can be disregarded.", False),
+    ],
+)
+def test_what_counts_as_a_told_warning(told: str, is_accepted: bool) -> None:
+    log = make_log(RISER, warnings=[WARNING])
+    assert check(f"The riser modulus is 18.5 mm. {told}", log=log).is_accepted is is_accepted
+
+
+def test_a_long_answer_is_rejected_without_reading_it() -> None:
+    result = check("The modulus of zone 2 is 15.4 mm. " * 1000)
+    assert result.answer_reasons == (Reason.TOO_LONG,)
+    assert not result.is_accepted
+    assert result.explanation()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["9" * 5000, "1/" + "9" * 5000, "&#" + "9" * 5000 + ";", "1e999 kg", "5 m\u0130llion kg"],
+)
+def test_hostile_numbers_are_rejected(text: str) -> None:
+    assert not check(text).is_accepted
+    check_answer("Yes.", log=LOG, language="en", user_texts=[text])
+
+
+@pytest.mark.parametrize("word", ["of ", "the ", "a ", "zone ", "( ", "1 ", "9 x ", "1/", "x1"])
+def test_repeated_words_take_no_long_time(word: str) -> None:
+    # Without a bound on the backtracking this runs for years, so the test needs no clock.
+    check(("The modulus " + word * 2000)[:4000] + "x 12.5 mm.")

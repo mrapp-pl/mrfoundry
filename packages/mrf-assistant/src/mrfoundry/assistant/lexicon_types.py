@@ -7,9 +7,12 @@ from typing import Final, Literal
 
 __all__ = [
     "GENERIC_KINDS",
+    "IMPLIED_MARKS",
     "KINDS",
+    "MARK_TOKENS",
     "OBJECT_LOG_NAMES",
-    "QUALIFIER_LOG_NAMES",
+    "OPTIONAL_MARKS",
+    "WEAK_MARKS",
     "Kind",
     "Lexicon",
     "NumberWord",
@@ -84,6 +87,7 @@ KINDS: Final[Mapping[str, Kind]] = {
     "length": _kind("m", "lengths?"),
     "depth": _kind("m", "depths?"),
     "edge": _kind("m", "edges?|sides?"),
+    "extent": _kind("m", "extents?"),
     "spacing": _kind("m", "spacing"),
     "prominence": _kind("m", "prominence"),
     "distance": _kind("m", "distances?|offset|shift|reach"),
@@ -93,10 +97,12 @@ KINDS: Final[Mapping[str, Kind]] = {
     "area": _kind("m2", "areas?|sections?"),
     "mass": _kind("kg", "mass|masses|weight"),
     "density": _kind("kg/m3", "density"),
-    "temperature": _kind("K", "temperatures?|liquidus|solidus"),
+    "temperature": _kind("K", "temperatures?"),
     "superheat": _kind("K", "superheat|undercooling|[a-z_]*difference"),
     "velocity": _kind("m/s", "velocity|velocities|speed"),
     "flow": _kind("m3/s", "flows?"),
+    "mass_flow": _kind("kg/s", "rates?|flows?"),
+    "factor": _kind("1", "factors?|coefficients?"),
     "pour_rate": _kind("kg/s", "pour_rate|mass_flow"),
     "pour_time": _kind("s", "pour(?:ing)?_time|fill(?:ing)?_time"),
     "solidification_time": _kind("s", "solidification_times?"),
@@ -111,15 +117,17 @@ KINDS: Final[Mapping[str, Kind]] = {
     "shrinkage": _kind("1", "shrinkage"),
     "loss_coefficient": _kind("1", "loss_coefficient"),
     "extension_factor": _kind("1", "(?:modulus_)?extension_factor|mef"),
-    "ratio": _kind("1", "ratio|height_to_diameter"),
+    "slenderness": _kind("1", "height_to_diameter(?:_ratio)?"),
+    "ratio": _kind("1", "ratio"),
     "fraction": _kind("1", "fractions?|share"),
 }
 """The quantities the number check can tell apart, with their names in the call log."""
 
 GENERIC_KINDS: Final[Mapping[str, frozenset[str]]] = {
+    "any_flow": frozenset({"flow", "mass_flow"}),
     "time": frozenset({"pour_time", "solidification_time"}),
     "size": frozenset(
-        {"diameter", "radius", "height", "thickness", "width", "length", "depth", "edge"}
+        {"diameter", "radius", "height", "thickness", "width", "length", "depth", "edge", "extent"}
     ),
 }
 """Words that name one of several kinds: the kinds they can mean."""
@@ -145,20 +153,36 @@ OBJECT_LOG_NAMES: Final[Mapping[str, re.Pattern[str]]] = {
 }
 """The parts the number check can tell apart, with their names in the call log."""
 
-QUALIFIER_LOG_NAMES: Final[Mapping[str, re.Pattern[str]]] = {
-    name: re.compile(rf"(?<![a-z])(?:{pattern})(?![a-z])")
-    for name, pattern in {
-        "required": "required",
-        "available": "available",
-        "top": "top",
-        "bottom": "bottom",
-        "total": "total",
-        "minimum": "minimum|min",
-        "maximum": "maximum|max|peak",
-        "limit": "[a-z_]*limits?|threshold|max(?:imum)?|min(?:imum)?",
-    }.items()
+MARK_TOKENS: Final[Mapping[str, str]] = {
+    "min": "minimum",
+    "max": "maximum",
+    "limits": "limit",
+    "threshold": "limit",
+    "gross": "total",
+    "poured": "pour",
+    "pouring": "pour",
+    "maxima": "maximum",
+    "triangles": "triangle",
+    "voxels": "voxel",
 }
-"""Words that tell two quantities of one kind apart, e.g. the required and the available."""
+"""Words in the names of logged numbers that mean another key of :attr:`Lexicon.marks`. Every
+other word in a name is its own mark: ``cooling_area_m2`` has the mark "cooling"."""
+
+WEAK_MARKS: Final = frozenset(
+    {"above", "exceeds", "gate", "liquid", "metal", "plane", "reference", "solid", "surface"}
+)
+"""Marks whose words are common in other meanings. They can name a value but exclude none."""
+
+IMPLIED_MARKS: Final[Mapping[str, frozenset[str]]] = {
+    "pour": frozenset({"total"}),
+    "total": frozenset({"pour"}),
+}
+"""Marks an answer may use for a value with another one: the poured mass is a total."""
+
+OPTIONAL_MARKS: Final = frozenset(
+    {"voxel", "reference", "mean", "manual", "surface", "estimated", "given", "snapped", "metal"}
+)
+"""Marks an answer may leave out as long as no other value of the same result fits as well."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,10 +191,10 @@ class Lexicon:
 
     units: tuple[UnitPhrase, ...]
     number_words: Mapping[str, NumberWord]
+    both: str
+    """Words for two of two, which stand for the parts themselves without a noun."""
     one: str
     """Words for 1 that are also pronouns; they count only before a unit or a part."""
-    number_joiner: str
-    """Joins the parts of one number word: ``one hundred and five``."""
     decimal_words: str
     """The word for the decimal sign: ``four point five``."""
     and_a_half: str
@@ -183,6 +207,12 @@ class Lexicon:
     """Words that make the number before them a comparison: ``15 % more``, ``3-fold``."""
     ordinal_fractions: str
     """Ordinals that make a fraction with the number word before them: ``two thirds``."""
+    before_unit: str
+    """Words before a unit that is only named: ``in mm``."""
+    unit_header: str
+    """Headers of a table column with units."""
+    single_units: str
+    """Words for one of a unit without a number: ``an hour``."""
     vague: str
     """Words for an unknown count of tens or hundreds."""
     connectors: str
@@ -198,19 +228,41 @@ class Lexicon:
     below: str
     """Words that put the value below the number after them."""
     above: str
+    abbreviations: str
+    """Words with a point that ends no sentence. "min." is handled by the reader."""
+    be_words: str
+    gives_words: str
+    """Words right before a value: ``the ratio is one``."""
+    quantity_link: str
+    """Words between a number and its quantity: ``12 mm in diameter``."""
+    number_of: str
+    """Words before a counted part: ``number of zones``."""
     copula: str
     """Words that tie a quantity directly to the number after them."""
     of_words: str
     """Words between a quantity and the part it belongs to: ``modulus of the riser``."""
-    link_words: str
-    """Words that link a number to a part named after it: ``12 mm in zone 1``."""
     quantities: tuple[QuantityWord, ...]
     objects: tuple[ObjectWord, ...]
-    qualifiers: Mapping[str, str]
-    """Words per key of :data:`QUALIFIER_LOG_NAMES`."""
+    marks: Mapping[str, str]
+    """Words that tell two quantities of one kind apart, e.g. the required and the available.
+    A key is a word in the names of logged numbers (:data:`MARK_TOKENS`). A key that is in no
+    name, such as "average", marks a value that no tool returned."""
+    splitters: str
+    """Words that separate what belongs to the number before them and to the one after."""
+    clause_starts: str
+    """Words after a number that start a clause of their own: ``because``."""
+    count_adjectives: str
+    """Words between a count and its noun: ``2 separate zones``."""
+    plain: str
+    """Words that do not change what a number next to them means. This list is closed on
+    purpose: a word that is in no list leads to a rejection."""
     warning: str
-    """Words that tell the reader about a warning."""
+    """Phrases that tell the reader about a warning."""
+    by_user: str
+    """Words before a number of the user: ``your``."""
+    but: str
+    """Words that start a contrast: ``but``."""
     calculated: str
     """Words that call a number the result of a calculation."""
-    no_warning: str
-    """Phrases that say that there is no warning."""
+    negation: str
+    """Words that turn a phrase of :attr:`warning` into its opposite."""

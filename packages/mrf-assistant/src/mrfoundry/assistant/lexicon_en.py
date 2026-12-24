@@ -34,7 +34,7 @@ _UNITS: Final = (
     *(UnitPhrase(words(name), unit) for unit, name in _LENGTHS.items()),
     UnitPhrase(words(r"kilograms?|kilogrammes?|kilos?"), "kg"),
     UnitPhrase(words(r"grams?|grammes?"), "g"),
-    UnitPhrase(words(r"tonn?es?|metric tons?"), "t"),
+    UnitPhrase(words(r"ton(?:ne)?s?|metric tons?"), "t"),
     UnitPhrase(words(r"seconds?|secs?"), "s"),
     UnitPhrase(words(r"minutes?|mins"), "min"),
     UnitPhrase(words(r"hours?|hrs?"), "h"),
@@ -61,6 +61,7 @@ def _number_words() -> dict[str, NumberWord]:
     }
     values |= {word: NumberWord(value, "teen") for value, word in enumerate(teens, 10)}
     values |= {word: NumberWord(10 * value, "ten") for value, word in enumerate(tens, 2)}
+    values["both"] = values["pair"] = NumberWord(2, "teen")
     values["hundred"] = NumberWord(100, "scale")
     values["thousand"] = NumberWord(1000, "scale")
     values["million"] = NumberWord(10**6, "scale")
@@ -69,31 +70,36 @@ def _number_words() -> dict[str, NumberWord]:
 
 _QUANTITIES: Final = {
     "extension_factor": r"modulus extension factors?|MEF",
-    "modulus": r"modul(?:us|i)",
-    "diameter": r"diameters?|dia\.?",
+    "modulus": r"(?-i:M)(?= ?=)|modul(?:us|i)",
+    "diameter": r"(?-i:D)(?= ?=)|diameters?|dia\.?",
     "radius": r"radius|radii",
-    "height": r"heights?|high|tall",
+    "height": r"(?-i:H)(?= ?=)|heights?|high|tall",
     "head": r"heads?",
     "thickness": r"thickness(?:es)?|thick|walls?",
     "width": r"widths?|wide",
     "length": r"lengths?|long",
     "depth": r"depths?|deep",
     "edge": r"edges?|sides?",
+    "extent": r"extents?|bounding box",
     "spacing": r"spacing|voxel size",
     "prominence": r"prominences?",
     "distance": r"distances?|offsets?|shift|reach",
     "level": r"levels?",
     "deficit": r"deficits?|inversion",
-    "volume": r"volumes?",
-    "area": r"areas?|surfaces?|cross[- ]sections?",
+    "volume": r"(?-i:V)(?= ?=)|volumes?",
+    "area": r"(?-i:A)(?= ?=)|areas?|surfaces?|cross[- ]sections?",
     "mass": r"mass(?:es)?|weigh(?:s|t|ts|ing|ed)?",
     "density": r"densit(?:y|ies)",
     "superheat": r"superheat|undercooling|temperature difference",
     "temperature": r"temperatures?|liquidus|solidus",
+    "slenderness": r"height[- ]to[- ]diameter(?: ratio)?|h/d(?: ratio)?|slenderness",
     "pour_rate": r"pour(?:ing)? rates?|mass flow(?: rate)?",
-    "flow": r"(?:volume )?flows?(?: rates?)?",
+    "any_flow": r"flows?(?: rates?)?",
+    "flow": r"volum(?:e|etric) flows?(?: rates?)?",
+    "mass_flow": r"rates?|mass flows?(?: rates?)?",
+    "factor": r"factors?|coefficients?",
     "velocity": r"velocit(?:y|ies)|speeds?",
-    "pour_time": r"(?:pour|fill)(?:ing)?[- ]times?",
+    "pour_time": r"(?:fill|pour)(?:ing)? takes|fills the mou?ld in|(?:pour|fill)(?:ing)?[- ]times?",
     "solidification_time": (
         r"solidification[- ]times?|solidif(?:y|ies|ied)|freez(?:es|ing)(?: time)?"
     ),
@@ -103,16 +109,14 @@ _QUANTITIES: Final = {
     "loss_coefficient": r"loss coefficients?",
     "pour_coefficient": r"(?:pour(?:ing)? time )?coefficients?",
     "angle": r"angles?|draft",
-    "margin": r"margins?|safety factors?",
+    "margin": r"margins?",
     "efficiency": r"efficienc(?:y|ies)",
-    "yield": r"yields?",
+    "yield": r"yield",
     "shrinkage": r"shrinkage",
     "ratio": r"ratios?",
     "fraction": r"fractions?|shares?",
     "time": r"times?|durations?|lasts|takes",
-    "size": (
-        r"sizes?|dimensions?|cubes?|plates?|blocks?|bars?|cylinders?|spheres?|balls?|box(?:es)?"
-    ),
+    "size": (r"sizes?|dimensions?|cubes?|plates?|blocks?|bars?|cylinders?|balls?|box(?:es)?"),
 }
 
 _OBJECTS: Final = {
@@ -125,7 +129,7 @@ _OBJECTS: Final = {
     "hot_spot": r"hot[- ]?spots?",
     "zone": r"(?:feeding )?zones?",
     "casting": r"castings?",
-    "mold": r"mou?lds?",
+    "mold": r"(?<!enters the )(?<!into the )mou?lds?",
     "filter": r"filters?",
     "chill": r"chills?",
     "core": r"cores?",
@@ -142,22 +146,38 @@ _ORDINALS: Final = _words_of("first second third fourth fifth", "sixth seventh e
 LEXICON: Final = Lexicon(
     units=_UNITS,
     number_words=_number_words(),
+    both=r"both",
     one="one",
-    number_joiner="and",
     decimal_words="point",
     and_a_half="and a half",
     scales={"hundred": 100, "thousand": 1000, "million": 10**6},
     minus="minus|negative",
     relative=(
-        r"half|halves|halved|halving|quarters?|twice|thrice|triple[ds]?|quadruple[ds]?|tenfold|"
+        r"half|halves|halved|halving|quarters?|twice|thrice|triple[ds]?|quadruple[ds]?|"
+        r"quintuple[ds]?|sextuple[ds]?|(?!manifold|unfold|scaffold|blindfold)[a-z]+fold|unity|nil|"
         r"(?<!-)doubl(?:e(?!-)(?! check)[ds]?|ing)|(?:an )?order of magnitude|orders of magnitude"
     ),
     relative_after=(
-        r"-?fold|(?:percentage )?points?|more|less|higher|lower|greater|smaller|larger|"
+        r"times|-?fold|(?:percentage )?points?|more|less|higher|lower|greater|smaller|larger|"
         r"bigger|longer|shorter|faster|slower|thicker|thinner|heavier|lighter"
     ),
     ordinal_fractions=r"thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?",
-    vague=r"dozens?|tens|hundreds|thousands|millions",
+    before_unit=(
+        r"in|per|of|the|to|and|or|as|by|from|at|for|on|with|into|unit|units|a|an|is|are|"
+        r"second|third|this|that|every|each|last|next|same"
+    ),
+    unit_header=r"units?",
+    single_units=(
+        r"(?:a|an|one full|half an|another|per|every|each) (?:(?:milli|centi|deci)?met(?:er|re)|"
+        r"inch|foot|(?:kilo)?gram|kilo|tonn?e?|second(?! \w)|minute|hour|day|lit(?:er|re)|degree)"
+    ),
+    vague=(
+        r"dozens?|tens|hundreds|thousands|millions|umpteen|"
+        r"(?:a )?(?:few|couple(?: of)?|several|some|many) "
+        r"(?:(?:milli|centi|deci)?met(?:er|re)s|inches|(?:kilo)?grams|kilos|ton(?:ne)?s|seconds|"
+        r"minutes|hours|lit(?:er|re)s|degrees|per ?cent|mm|cm|kg|risers|zones|ingates|"
+        r"hot[- ]?spots)|a couple(?: of)?"
+    ),
     connectors=r"to|and|or|by|through|versus|vs\.?",
     months={
         **{month: number for number, month in enumerate(_MONTHS, 1)},
@@ -167,37 +187,128 @@ LEXICON: Final = Lexicon(
     count_nouns=r"steps?|options?|ways?|reasons?|questions?|variants?|alternatives?|things",
     label_signs=r"no\.?|nr\.?|number|#",
     ordinals={word: number for number, word in enumerate(_ORDINALS, 1)},
-    below=r"less than|below|under|at most|up to|smaller than|lower than|no more than|not more than",
-    above=(
-        r"more than|above|over|at least|greater than|higher than|larger than|exceeds|no less than"
+    below=(
+        r"less than|below|under|at most|up to|smaller than|lower than|no more than|not more than|"
+        r"shorter than|(?:does|do|must|may|should|can)(?: not|n't) exceed|within"
     ),
+    above=(
+        r"more than|above|over|at least|greater than|higher than|larger than|longer than|"
+        r"exceed(?:s|ing)?|no less than|not less than"
+    ),
+    abbreviations=r"approx|nr|no|dia|deg|e\.g|i\.e|vs|ca|max",
+    be_words=r"is|are",
+    gives_words=r"is|are|equals",
+    quantity_link=r"in|of",
+    number_of=r"number of",
     copula=(
         r"is|are|was|equals?|of|about|approximately|approx\.?|around|roughly|exactly|only|just|"
         r"reaches|comes to|amounts to|has|have|a|an|the|at|nearly|almost|value"
     ),
     of_words=r"of|for|in|at|the|a|an|this|that|each|by|from",
-    link_words=r"in|for|at|of|on|by|the|is the|modulus|value",
     quantities=tuple(QuantityWord(words(text), kind) for kind, text in _QUANTITIES.items()),
     objects=tuple(ObjectWord(words(text), name) for name, text in _OBJECTS.items()),
-    qualifiers={
-        "required": r"required|requires|needed|needs|necessary",
+    marks={
+        "required": (
+            r"required|(?:requires?|needs?)(?! to\b| (?:a|an|its own|their own|no|any|one) )|"
+            r"needed|necessary|(?:must|has to|have to|had to) have"
+        ),
         "available": r"available",
         "top": r"top",
         "bottom": r"bottom",
-        "total": r"total|overall",
-        "minimum": r"minimum|smallest|least",
-        "maximum": r"maximum|largest|greatest|highest|peak",
-        "limit": r"limits?|thresholds?|validity range",
+        "total": r"total|overall|gross|altogether|in all|all|together|combined|sum",
+        "minimum": r"minimum|min\.?|minimal|smallest|least|lowest|thinnest|shortest",
+        "maximum": r"maximum|max\.?|maximal|largest|greatest|highest|biggest|thickest|longest|most",
+        "peak": r"peak",
+        "average": r"average|averages?|mean|median|typical",
+        "difference": r"differ\w*|change[sd]?|deviation|tolerance",
+        "share": r"each|every|per|apiece|respective",
+        "limit": (
+            r"limits?|limited|thresholds?|bounds?|valid(?:ity|ated)?(?: range)?|allowed|allowable|"
+            r"permitted|permissible|admissible|critical"
+        ),
+        "pour": r"pour(?:ed|ing|s)?|metal (?:mass|weight)",
+        "liquidus": r"liquidus",
+        "solidus": r"solidus",
+        "liquid": r"liquid|melt",
+        "solid": r"solid",
+        "inscribed": r"inscribed",
+        "cooling": r"cooling|cooled",
+        "contact": r"contact",
+        "unattributed": r"unattributed|unassigned",
+        "voxel": r"voxels?|voxelized",
+        "reference": r"reference|exact|enclosed",
+        "surface": r"surface",
+        "literature": r"literature|textbook",
+        "effective": r"effective",
+        "safety": r"safety",
+        "loss": r"loss",
+        "manual": r"manual(?:ly)?",
+        "triangle": r"triangles?|facets?",
+        "regional": r"regional|raw",
+        "snap": r"snap(?:ped|ping)?|moved",
+        "uncertainty": r"uncertaint(?:y|ies)",
+        "gating": r"gating",
+        "parting": r"parting",
+        "plane": r"plane",
+        "metal": r"metal",
+        "gate": r"gate",
+        "above": r"above",
+        "filled": r"filled",
+        "exceeds": r"exceeds?|exceeding|exceeded",
     },
-    warning=(
-        r"warnings?|warns?|caution|outside|out of range|beyond|exceed(?:s|ed|ing)?|too (?:high|"
-        r"low|large|small|fast)|unverified|not verified|low confidence|without (?:a )?"
-        r"(?:verified )?source|no (?:verified )?source|not valid"
+    splitters=(
+        r"and|or|while|whereas|but|with|above|below|under|over|than|versus|vs\.?|from|to|"
+        r"of which|i\.e\.?|that is|which"
+    ),
+    clause_starts=(
+        r"because|since|so|which|while|whereas|but|as|and|or|if|when|where|therefore|thus|"
+        r"hence|although|though|assuming|based|according|according to|than|compared"
+    ),
+    count_adjectives=r"of|the|separate|different|distinct|isolated|feeding|thermal|local",
+    plain=(
+        # Articles, pronouns and particles.
+        r"i\.e\.?|e\.g\.?|i'd|we'd|the|a|an|this|that|these|those|it|its|both|their|they|there|"
+        r"here|"
+        r"your|you|we|our|i|"
+        r"also|then|thus|so|now|again|itself|own|respectively|please|note|"
+        # Verbs that give a value.
+        r"is|are|was|were|be|being|has|have|having|had|gives?|giving|given|shows?|showing|"
+        r"equals?|equal|reaches|amounts?|comes?|returns?|returned|reports?|reported|states?|"
+        r"works out|found|find|finds|found to be|lists?|uses?|using|used|take|should be|"
+        r"contains?|holds?|measures?|measured|corresponds?|results?|resulting|means|"
+        r"must be|will be|will have|would be|ranges?|lies?|"
+        # Prepositions and joining words.
+        r"of|in|for|at|on|with|to|from|and|or|between|as|which|while|but|than|whereas|"
+        r"because|since|when|where|if|based|according|"
+        # Words about the rounding and the form of the number.
+        r"about|approximately|approx\.?|roughly|around|exactly|only|just|nearly|almost|circa|"
+        r"ca\.?|rounded|value|values|number|numbers|result|results|figure|quantity|"
+        r"respective|converted|expressed|unit|units|"
+        # Nouns and adjectives for simple solids and for what the tools do.
+        r"part|parts|model|project|solid|body|shape|geometry|geometric|gating system|system|"
+        r"tool|tools|calculation|rule|cylindrical|spherical|rectangular|side|recommended|"
+        r"yields|places?|put|stays?|runs?|current|currently|across|recommend|should have|"
+        r"needs?|requires?|do|does|not|need to|consider|choose|use|fits?|"
+        r"suggested|proposed|chosen|well|slightly|clearly|far|fine|good|sits?|stands?|feeds?|fed|"
+        r"comparison|enters? the mou?ld|into the mou?ld|whole|entire|single|feeding|thermal|"
+        r"sphere|radius|bounding|"
+        r"warning|warnings|note|answer|summary|details?|stored|open|first|last"
+    ),
+    but=r"but|however|except|yet",
+    by_user=(
+        r"your(?: (?:part|casting|model))?|you (?:gave|entered|stated|asked for|specified|"
+        r"mentioned)|the given"
     ),
     calculated=r"calculat\w+|comput(?:e|es|ed|ation)|results? (?:is|are|in|of)",
-    no_warning=(
-        r"(?:no|without(?: any)?|zero|not any|free of|does not (?:carry|have|give)(?: any| a)?|"
-        r"never) (?:\w+ )?warnings?|no reason (?:for|to) \w+|not (?:outside|beyond|exceed\w*)|"
-        r"ignore (?:\w+ )?warnings?"
+    warning=(
+        r"warnings?|warns?|outside (?:of )?(?:the |its |their )?(?:\w+ )?(?:validity |valid )?"
+        r"(?:range|limits?)|out of (?:the )?(?:\w+ )?range|not (?:within|in|inside) (?:the |its )?"
+        r"(?:\w+ )?range|(?:above|exceeds?|over|beyond) (?:the |its )?(?:\w+ )?limit|unverified|"
+        r"not verified|low confidence|without (?:a )?(?:verified )?source|"
+        r"no (?:verified )?source|not valid"
+    ),
+    negation=(
+        r"no|not|none|without|never|nothing|free|zero|\w+n't|nil|nor|neither|ignored?|"
+        r"irrelevant|disregard\w*|dismiss\w*|absent|lacks?|cannot|false|cleared|resolved"
     ),
 )

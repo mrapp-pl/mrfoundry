@@ -7,6 +7,7 @@ model. The copies are found here a second time, because the log cannot check an 
 bounds of a validity range and the length of a list in the output are sources too.
 """
 
+import contextlib
 import math
 import re
 from collections.abc import Iterator, Mapping
@@ -14,16 +15,18 @@ from dataclasses import dataclass, replace
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedNumber, ToolCallRecord
-from mrfoundry.assistant.lexicon_types import KINDS, OBJECT_LOG_NAMES, QUALIFIER_LOG_NAMES
+from mrfoundry.assistant.lexicon_types import KINDS, MARK_TOKENS, OBJECT_LOG_NAMES
+from mrfoundry.assistant.text_context import label_object
 from mrfoundry.assistant.text_units import Exponents, unit_exponents
+from mrfoundry.core.units import si_unit_id_suffix
 
 __all__ = ["LogSource", "log_sources", "log_texts"]
 
 _ID_KEYS: Final = ("label", "id", "number")
-_SAME_NUMBERS: Final = {"hot_spot": "zone"}
-"""A hot spot and its feeding zone have the same number."""
+_FILLERS: Final = frozenset({"count", "to", "of", "per", "across", "is"})
+"""Words in a name that say nothing on their own."""
 _TRAILING_DIGITS_RE: Final = re.compile(r"(\d+)$")
-_BOUND_QUALIFIERS: Final = frozenset({"required", "minimum", "maximum", "limit"})
+_BOUND_MARKS: Final = frozenset({"required", "minimum", "maximum", "limit"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +34,7 @@ class LogSource:
     """One number in the log that can be the source of a number in an answer."""
 
     call_id: str
+    tool_name: str
     path: str
     """JSON Pointer in the output; ``#min``, ``#max`` and ``#count`` mark a bound of the range
     of that number and the length of a list."""
@@ -41,9 +45,12 @@ class LogSource:
     """The key of the number, with its unit suffix."""
     kinds: frozenset[str] = frozenset()
     objects: frozenset[str] = frozenset()
-    qualifiers: frozenset[str] = frozenset()
+    marks: frozenset[str] = frozenset()
+    """The words of :attr:`name` that are no kind, no part and no unit, e.g. "required"."""
     labels: frozenset[tuple[str, int]] = frozenset()
     """The numbered parts it belongs to, e.g. ``("zone", 2)``."""
+    context: frozenset[tuple[str, int]] = frozenset()
+    """Numbered parts in the arguments of the call: a riser for zone 3."""
     limits: tuple[float, ...] = ()
     """Limits of this value in the same result, in :attr:`unit`."""
     has_warning: bool = False
@@ -66,7 +73,7 @@ def _kinds(names: list[str], exponents: Exponents) -> frozenset[str]:
     }
     for name in names:
         if found := frozenset(k for k, kind in possible.items() if kind.log_name.search(name)):
-            return found
+            return found - {"ratio", "fraction"} or found  # "yield_ratio" is a yield
     return frozenset(possible) if len(possible) == 1 and exponents else frozenset()
 
 
@@ -74,15 +81,24 @@ def _names_of(patterns: Mapping[str, re.Pattern[str]], name: str) -> frozenset[s
     return frozenset(key for key, pattern in patterns.items() if pattern.search(name))
 
 
+def _marks(leaf: str, unit: str) -> frozenset[str]:
+    """Return what a name says beside its kind, its part and its unit."""
+    rest = leaf
+    if unit != "1":
+        with contextlib.suppress(ValueError):  # a unit without a suffix
+            rest = leaf.removesuffix(f"_{si_unit_id_suffix(unit)}")
+    for kind in KINDS.values():
+        rest = kind.log_name.sub("_", rest)
+    for pattern in OBJECT_LOG_NAMES.values():
+        rest = pattern.sub("_", rest)
+    words = (word for word in re.split(r"[\W_]+", rest) if len(word) > 1 and word not in _FILLERS)
+    return frozenset(MARK_TOKENS.get(word, word) for word in words)
+
+
 def _objects(names: list[str]) -> frozenset[str]:
     return next(
         (found for name in names if (found := _names_of(OBJECT_LOG_NAMES, name))), frozenset()
     )
-
-
-def label_object(name: str) -> str:
-    """Return the part whose numbers ``name`` uses."""
-    return _SAME_NUMBERS.get(name, name)
 
 
 def _id_of(value: object) -> int | None:
@@ -161,9 +177,10 @@ def _source(record: ToolCallRecord, data: Mapping[str, Any], number: LoggedNumbe
     labels = _labels(data, number.path)
     if record.inputs is not None and not labels:
         labels = _own_labels(record.inputs.data)
-    qualifiers = _names_of(QUALIFIER_LOG_NAMES, leaf)
+    marks = _marks(leaf, number.unit)
     return LogSource(
         record.call_id,
+        record.tool_name,
         number.path,
         number.value,
         number.unit,
@@ -171,10 +188,11 @@ def _source(record: ToolCallRecord, data: Mapping[str, Any], number: LoggedNumbe
         leaf,
         kinds=_kinds(names, exponents),
         objects=_objects(names),
-        qualifiers=qualifiers,
+        marks=marks,
         labels=labels,
+        context=frozenset() if record.inputs is None else _own_labels(record.inputs.data),
         has_warning=bool(record.warnings),
-        is_bound="limit" in qualifiers,
+        is_bound="limit" in marks,
         is_entered=number.origin == "entered",
     )
 
@@ -183,7 +201,7 @@ def _is_limit_of(limit: LogSource, source: LogSource) -> bool:
     """Whether ``limit`` bounds ``source``: same unit and kind, in the same mapping or above."""
     return (
         limit.path != source.path
-        and bool(limit.qualifiers & _BOUND_QUALIFIERS)
+        and bool(limit.marks & _BOUND_MARKS)
         and limit.exponents == source.exponents
         and (limit.kinds == source.kinds or not limit.kinds)
         and (_parent(source.path) + "/").startswith(
@@ -243,6 +261,7 @@ def _record_sources(record: ToolCallRecord) -> Iterator[LogSource]:
                         source,
                         path=f"{source.path}#{mark}",
                         value=bound,
+                        marks=source.marks | {"limit"},
                         is_bound=True,
                         is_entered=False,
                     )
@@ -255,6 +274,7 @@ def _record_sources(record: ToolCallRecord) -> Iterator[LogSource]:
             if math.isfinite(bound):
                 yield LogSource(
                     record.call_id,
+                    record.tool_name,
                     f"warnings/{index}#{mark}",
                     bound,
                     warning.valid_range.unit,
@@ -262,6 +282,7 @@ def _record_sources(record: ToolCallRecord) -> Iterator[LogSource]:
                     name,
                     kinds=_kinds([name], exponents),
                     objects=_objects([name]),
+                    marks=_marks(name, warning.valid_range.unit) | {"limit"},
                     has_warning=True,
                     is_bound=True,
                 )
@@ -277,6 +298,7 @@ def _counts(record: ToolCallRecord, node: object, path: str, name: str) -> Itera
     elif isinstance(node, tuple):
         yield LogSource(
             record.call_id,
+            record.tool_name,
             f"{path}#count",
             len(node),
             "1",

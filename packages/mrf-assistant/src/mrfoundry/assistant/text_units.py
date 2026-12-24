@@ -119,7 +119,9 @@ _LETTER: Final = r"[^\W\d_]"
 _SYMBOL_RE: Final = re.compile(
     "|".join(re.escape(symbol) for symbol in sorted(_SYMBOLS, key=len, reverse=True))
 )
-_EXPONENT_RE: Final = re.compile(r"\^\(?(?P<caret>[+-]?\d(?:\.5)?)\)?|(?P<plain>[23])")
+_EXPONENT_RE: Final = re.compile(
+    r"\^(?:\((?P<inner>[+-]?\d(?:\.5)?)\)|(?P<caret>[+-]?\d(?:\.5)?))|(?P<plain>[23])"
+)
 _PRODUCT_RE: Final = re.compile(r" ?[·⋅*] ?")
 _NEGATIVE_FACTOR_RE: Final = re.compile(r" (?=[A-Za-z]+\^\(?-)")
 _WORD_CHAR_RE: Final = re.compile(r"[\w^]")
@@ -178,7 +180,9 @@ def _read_atom(text: str, start: int) -> _Read | None:
     unit, end = _ATOMS[_SYMBOLS[match[0]]], match.end()
     if exponent := _EXPONENT_RE.match(text, end):
         end = exponent.end()
-        powered = _power(unit, Fraction(exponent["caret"] or exponent["plain"]))
+        powered = _power(
+            unit, Fraction(exponent["inner"] or exponent["caret"] or exponent["plain"])
+        )
         if powered is None:
             return None
         unit = powered

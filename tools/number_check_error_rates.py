@@ -9,8 +9,11 @@ itself whether the changed statement is still true, and leaves it out then.
 * False acceptance: a wrong answer that is accepted.
 * False rejection: a right answer that is rejected.
 
-The sentences are templates. The rates say how the check reads such sentences; free text of a
-language model can be worse. All values are random and have no foundry meaning.
+The sentences are templates, and their words are in the word lists of the check. So the rates say
+how it reads known sentences, not how often it rejects the free text of a language model: for
+that, see ``packages/mrf-assistant/tests/data/number_check_cases.jsonl``. Each table has an upper
+bound of the rate for sentences of this kind (95 % confidence, one-sided). All values are
+random and have no foundry meaning.
 
 Usage (from the repository root)::
 
@@ -91,8 +94,8 @@ class Quantity:
 ZONE_QUANTITIES = (
     Quantity("modulus_m", "m", 0.004, 0.06, "modulus", "moduł"),
     Quantity("volume_m3", "m3", 1e-5, 8e-3, "volume", "objętość"),
-    Quantity("cooling_area_m2", "m2", 1e-3, 0.4, "cooling surface", "powierzchnia"),
-    Quantity("inscribed_radius_m", "m", 0.004, 0.06, "radius", "promień"),
+    Quantity("cooling_area_m2", "m2", 1e-3, 0.4, "cooling surface", "powierzchnia stygnięcia"),
+    Quantity("inscribed_radius_m", "m", 0.004, 0.06, "inscribed radius", "promień wpisany"),
 )
 RISER_QUANTITIES = (
     Quantity("diameter_m", "m", 0.03, 0.4, "diameter", "średnica"),
@@ -102,9 +105,11 @@ RISER_QUANTITIES = (
 )
 POUR_QUANTITIES = (
     Quantity("pour_time_s", "s", 3.0, 200.0, "pour time", "czas zalewania"),
-    Quantity("poured_mass_kg", "kg", 2.0, 900.0, "mass", "masa"),
+    Quantity("poured_mass_kg", "kg", 2.0, 900.0, "poured mass", "masa zalewanego metalu"),
     Quantity("ingate_velocity_m_per_s", "m/s", 0.05, 0.99, "velocity", "prędkość"),
-    Quantity("pour_temperature_k", "K", 1500.0, 1900.0, "temperature", "temperatura"),
+    Quantity(
+        "pour_temperature_k", "K", 1500.0, 1900.0, "pouring temperature", "temperatura zalewania"
+    ),
     Quantity("yield_ratio", "1", 0.31, 0.93, "yield", "uzysk"),
 )
 
@@ -305,8 +310,51 @@ def write_sentence(
     return text[0].upper() + text[1:]
 
 
+Layout = Callable[[str, str, str], str]
+"""Writes a quantity of zones 1 and 2: its name and the two values."""
+
+_LAYOUTS: Mapping[Language, tuple[Layout, ...]] = {
+    "en": (
+        lambda n, a, b: f"### Zone 1\n\n- {n}: {a}\n\n### Zone 2\n\n- {n}: {b}",
+        lambda n, a, b: f"**Zone 1**\n\nThe {n} is {a}.\n\n**Zone 2**\n\nThe {n} is {b}.",
+        lambda n, a, b: f"- Zone 1:\n  - {n}: {a}\n- Zone 2:\n  - {n}: {b}",
+        lambda n, a, b: f"| Zone | {n} |\n|---|---|\n| 1 | {a} |\n| 2 | {b} |",
+        lambda n, a, b: f"Zone | {n}\n---|---\nZone 1 | {a}\nZone 2 | {b}",
+        lambda n, a, b: f"The {n} is {a} in zone 1 and {b} in zone 2.",
+        lambda n, a, b: f"Zone 1 has a {n} of {a}, and zone 2 of {b}.",
+        lambda n, a, b: f"In zones 1 and 2 the {n} is {a} and {b}, respectively.",
+        lambda n, a, b: f"The {n} is {a} (zone 1) and {b} (zone 2).",
+        lambda n, a, b: f"Look at zone 1. Its {n} is {a}.\n\nNow zone 2. Its {n} is {b}.",
+    ),
+    "pl": (
+        lambda n, a, b: f"### Strefa 1\n\n- {n}: {a}\n\n### Strefa 2\n\n- {n}: {b}",
+        lambda n, a, b: f"- Strefa 1:\n  - {n}: {a}\n- Strefa 2:\n  - {n}: {b}",
+        lambda n, a, b: f"| Strefa | {n} |\n|---|---|\n| 1 | {a} |\n| 2 | {b} |",
+        lambda n, a, b: f"W strefie 1 {n} wynosi {a}, a w strefie 2 {b}.",
+        lambda n, a, b: f"W strefach 1 i 2 {n} wynosi odpowiednio {a} i {b}.",
+        lambda n, a, b: f"{n}: {a} (strefa 1) i {b} (strefa 2).",
+    ),
+}
+
+
+def write_two_zones(
+    rng: random.Random, world: World, language: Language, *, is_swapped: bool
+) -> str | None:
+    """Write one quantity of two zones as headings, a list, a table or a sentence."""
+    quantity = rng.choice(ZONE_QUANTITIES)
+    one, two = (f for f in world.facts if f.quantity is quantity and f.zone in (1, 2))
+    first, second = choose_shown(rng, one), choose_shown(rng, two)
+    if is_swapped:
+        first, second = second, first
+        if shows(first, one) or shows(second, two):
+            return None
+    values = [write_shown(rng, shown, language) for shown in (first, second)]
+    name = quantity.en if language == "en" else quantity.pl
+    return rng.choice(_LAYOUTS[language])(name, *values)
+
+
 def right_answer(rng: random.Random, world: World, language: Language) -> str:
-    """Write one to three right sentences, a table or a sentence with two numbers."""
+    """Write one to three right sentences, a table or two values of different zones."""
     form = rng.random()
     zones = [f for f in world.facts if f.part == "zone"]
 
@@ -322,13 +370,10 @@ def right_answer(rng: random.Random, world: World, language: Language) -> str:
             cells = [value(f) for q in chosen for f in zones if f.zone == zone and f.quantity is q]
             rows.append(f"| {zone_name} {zone} | {cells[0]} | {cells[1]} |")
         return "\n".join(rows)
-    if form < 0.2:
-        quantity = rng.choice(ZONE_QUANTITIES)
-        first, second = (f for f in zones if f.quantity is quantity and f.zone in (1, 2))
-        name = quantity.en if language == "en" else quantity.pl
-        if language == "en":
-            return f"The {name} is {value(first)} in zone 1 and {value(second)} in zone 2."
-        return f"W strefie 1 {name} wynosi {value(first)}, a w strefie 2 {value(second)}."
+    if form < 0.4:
+        text = write_two_zones(rng, world, language, is_swapped=False)
+        assert text is not None
+        return text
     facts = rng.sample(world.facts, rng.randint(1, 3))
     sentences = [write_sentence(rng, fact, value(fact), language) for fact in facts]
     gaps = [" " if text.endswith(".") and not text.startswith("-") else "\n" for text in sentences]
@@ -357,7 +402,7 @@ def _changed_number(change: Callable[[random.Random, Shown, World], Shown | None
 def _last_digit(rng: random.Random, shown: Shown, _: World) -> Shown:
     exponent = shown.number.as_tuple().exponent
     assert isinstance(exponent, int)
-    step = Decimal(1).scaleb(min(exponent, 0)) * rng.choice((-2, 2, 3, -3))
+    step = Decimal(1).scaleb(min(exponent, 0)) * rng.choice((-3, -2, -1, 1, 2, 3))
     return replace(shown, number=shown.number + step)
 
 
@@ -491,6 +536,31 @@ def _model_input(rng: random.Random, world: World, _: Fact, language: Language) 
     )
 
 
+def _swapped_zones(rng: random.Random, world: World, _: Fact, language: Language) -> str | None:
+    return write_two_zones(rng, world, language, is_swapped=True)
+
+
+def _wrong_limit(rng: random.Random, _: World, fact: Fact, language: Language) -> str | None:
+    """A result that is called a limit."""
+    if fact.part != "pour":
+        return None
+    value = write_shown(rng, choose_shown(rng, fact), language)
+    name = fact.quantity.en if language == "en" else fact.quantity.pl
+    if language == "en":
+        return rng.choice(("The {} limit is {}.", "The allowed {} is {}.")).format(name, value)
+    return f"Granica: {name} {value}."
+
+
+def _change_by(rng: random.Random, _: World, fact: Fact, language: Language) -> str:
+    """A result that is called a change."""
+    value = write_shown(rng, choose_shown(rng, fact), language)
+    name = fact.quantity.en if language == "en" else fact.quantity.pl
+    part = f" of zone {fact.zone}" if fact.zone and language == "en" else ""
+    if language == "en":
+        return f"{rng.choice(('Raise', 'Reduce', 'Change'))} the {name}{part} by {value}."
+    return f"{name} {rng.choice(('wzrasta', 'spada', 'zmienia się'))} o {value}."
+
+
 def _wrong_count(rng: random.Random, world: World, _: Fact, language: Language) -> str:
     count = rng.choice([n for n in range(2, 10) if n != world.zone_count])
     en = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
@@ -516,6 +586,9 @@ CHANGES: Mapping[str, Change] = {
     "zone that does not exist": _unknown_zone,
     "sum, difference or mean": _derived,
     "ratio of two values": _ratio,
+    "two zones swapped, in a layout": _swapped_zones,
+    "result called a limit": _wrong_limit,
+    "result called a change": _change_by,
     "input the model chose": _model_input,
     "wrong count": _wrong_count,
 }
@@ -570,15 +643,37 @@ def measure(answers: int, seed: int) -> Rates:
     return rates
 
 
+def upper_bound(errors: int, answers: int) -> float:
+    """Return the rate that is not exceeded with 95 % confidence (Clopper and Pearson).
+
+    It is the rate at which so few errors have a probability of 5 %, found by bisection.
+    """
+
+    def chance(rate: float) -> float:
+        term = (1 - rate) ** answers
+        total = term
+        for k in range(errors):
+            term *= (answers - k) / (k + 1) * rate / (1 - rate)
+            total += term
+        return total
+
+    low, high = 0.0, 1.0
+    for _ in range(50):
+        middle = (low + high) / 2
+        low, high = (middle, high) if chance(middle) > 0.05 else (low, middle)
+    return high
+
+
 def _row(name: str, errors: int, answers: int) -> str:
-    return f"| {name} | {answers} | {errors} | {errors / answers:.3%} |"
+    bound = f"{upper_bound(errors, answers):.2%}" if errors <= 20 else "-"
+    return f"| {name} | {answers} | {errors} | {errors / answers:.3%} | {bound} |"
 
 
 def markdown(rates: Rates) -> str:
     """Return the tables of both rates."""
     lines = [
-        "| Wrong answers: change | Answers | Accepted | False acceptance |",
-        "|---|---|---|---|",
+        "| Wrong answers: change | Answers | Accepted | False acceptance | 95 % bound |",
+        "|---|---|---|---|---|",
     ]
     for name in CHANGES:
         keys = [key for key in rates.answers if key[0] == name]
@@ -587,7 +682,8 @@ def markdown(rates: Rates) -> str:
                 _row(name, sum(rates.errors[k] for k in keys), sum(rates.answers[k] for k in keys))
             )
     lines += [_row("**all**", *rates.total(wrong_answers=True)), ""]
-    lines += ["| Right answers | Answers | Rejected | False rejection |", "|---|---|---|---|"]
+    lines += ["| Right answers | Answers | Rejected | False rejection | 95 % bound |"]
+    lines += ["|---|---|---|---|---|"]
     lines += [
         _row(language, rates.errors["", language], rates.answers["", language])
         for language in LANGUAGES

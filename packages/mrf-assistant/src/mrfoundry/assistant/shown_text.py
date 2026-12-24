@@ -23,13 +23,18 @@ UNREADABLE: Final = "\ufffd"
 
 _HYPHENS: Final = frozenset("\u2010\u2011\u2212\ufe63\uff0d")
 """Hyphens and minus signs, all written as ``-``. The en dash is kept: it can mean a range."""
-_LOOKALIKES: Final = {"\u00d7": "x", "\u2019": "'"}
-"""The multiplication sign and the typographic apostrophe, written with plain characters."""
+_LOOKALIKES: Final = {
+    "\u00d7": "x",
+    "\u2019": "'",
+    "\u00d8": "diameter ",
+    "\u2300": "diameter ",
+}
+"""The multiplication sign, the typographic apostrophe and the diameter signs."""
 _BIDI_CONTROLS: Final = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
 """They can show the digits of a number in another order."""
-_ENTITY_RE: Final = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+_ENTITY_RE: Final = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);")
 _TAG_RE: Final = re.compile(r"</?(b|i|em|strong|u|p|code|span|sup|sub|br)\s*/?>", re.IGNORECASE)
 _TAG_TEXT: Final = {"sup": "^", "br": "\n", "p": "\n"}
 _LATEX_RE: Final = re.compile(

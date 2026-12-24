@@ -21,7 +21,7 @@ Formats
 """
 
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
@@ -31,12 +31,14 @@ from typing import Final, Literal
 from mrfoundry.assistant.lexicon import LEXICONS, OBJECT_WORDS, any_of
 from mrfoundry.assistant.lexicon_types import NumberWord
 from mrfoundry.assistant.shown_text import UNREADABLE
+from mrfoundry.assistant.text_tables import TextTables
 from mrfoundry.assistant.text_units import TextUnit, read_unit
 
 __all__ = [
     "AnswerLanguage",
     "NumberKind",
     "TextNumber",
+    "named_units",
     "names_with_digits",
     "read_numbers",
 ]
@@ -88,12 +90,15 @@ class TextNumber:
 
 _EN_DASH: Final = "\u2013"
 _LETTER: Final = r"[^\W\d_]"
+_MAX_DIGITS: Final = 40
+"""More digits than any number in the log has. It bounds the work for a hostile text."""
 _NAME_RE: Final = re.compile(rf"(?<![\w.,]){_LETTER}\w*(?:[-_./:+]\w+)*")
 _SPACED_NAME_RE: Final = re.compile(
     r"(?<!\w)[A-Z]{2,}(?:[ -][A-Z]{1,4})* \d[\w-]*(?::\d{4})?(?!\w)"
 )
-_FORMULAS: Final = frozenset({"co2", "sio2", "h2o", "al2o3", "2d", "3d"})
-"""Formulas and words with a digit that are the same in every text."""
+_DIMENSION_WORD_RE: Final = re.compile(r"(?<![\w.,])[23]-?D(?!\w)")
+_FORMULAS: Final = frozenset({"co2", "sio2", "h2o", "al2o3"})
+"""Formulas with a digit that are the same in every text."""
 
 _YEARS: Final = range(1900, 2100)
 _ISO_DATE_RE: Final = re.compile(
@@ -119,7 +124,7 @@ _WORD_DATE_RES: Final = (
     ),
 )
 
-_LIST_MARKER_RE: Final = re.compile(r"(?m)^[ ]*(?:[-+•>] )?(?P<number>\d{1,2})[.)](?= )")
+_LIST_MARKER_RE: Final = re.compile(r"(?m)^[ ]*(?:[-+•>] )?(?P<number>\d{1,2})[.)](?= +\S)")
 _SIGNS: Final = "|".join(lexicon.label_signs for lexicon in LEXICONS.values())
 _AND: Final = r"(?:, | ?[-\u2013] ?|,? (?:and|or|to|i|oraz|lub|do) )"
 _LABEL_NUMBER: Final = r"\d{1,3}(?![\w%])(?![.,]\d)"
@@ -163,14 +168,15 @@ _ORDINAL_FRACTION_RE: Final = re.compile(
     re.IGNORECASE,
 )
 _A_FRACTION_RE: Final = re.compile(
-    rf"(?<!\w)an? (?:{LEXICONS['en'].ordinal_fractions})(?= of\b)", re.IGNORECASE
+    rf"(?<!\w)an? (?:{LEXICONS['en'].ordinal_fractions})(?= of\b| the\b| as\b|[.,;)]|\n|$)",
+    re.IGNORECASE,
 )
 _VAGUE_RE: Final = any_of("vague")
 _COUNT_NOUN_RE: Final = re.compile(
     rf" (?:{'|'.join(lexicon.count_nouns for lexicon in LEXICONS.values())})(?!\w)", re.IGNORECASE
 )
 _CONNECTOR_RE: Final = re.compile(
-    rf" ?(?:[,\u2013\u2014\-/x±+]|(?:, ?)?(?<!\w)"
+    rf" ?(?:[,\u2013\u2014\-/x+]|(?:, ?)?(?<!\w)"
     rf"(?:{'|'.join(lexicon.connectors for lexicon in LEXICONS.values())})(?!\w)) ?",
     re.IGNORECASE,
 )
@@ -216,6 +222,8 @@ class _Numeral:
 
 
 def _numeral(digits: str, decimals: str, end: int) -> _Numeral:
+    if len(digits) + len(decimals) > _MAX_DIGITS:
+        return _Numeral(Fraction(0), Fraction(0), 0, end, "the number has too many digits")
     value = Fraction(int(digits + decimals), 10 ** len(decimals))
     shown = (digits + decimals).lstrip("0")
     return _Numeral(value, Fraction(1, 2 * 10 ** len(decimals)), len(shown), end)
@@ -246,6 +254,8 @@ def _read_numeral(text: str, start: int, language: AnswerLanguage) -> _Numeral:
     if power := _BARE_TEN_POWER_RE.match(text, start):
         return _Numeral(Fraction(10) ** int(power["power"]), Fraction(0), 1, power.end())
     fraction = _FRACTION_RE.match(text, start)
+    if fraction is not None and len(fraction[0]) > _MAX_DIGITS:
+        return _numeral(fraction[0], "", fraction.end())
     if fraction is not None and int(fraction["denominator"]):
         part = Fraction(int(fraction["numerator"]), int(fraction["denominator"]))
         return _Numeral(int(fraction["whole"] or 0) + part, Fraction(0), 1, fraction.end())
@@ -254,8 +264,10 @@ def _read_numeral(text: str, start: int, language: AnswerLanguage) -> _Numeral:
         if match := pattern.match(text, numeral.end):
             numeral = _scaled(numeral, Fraction(10) ** int(match["power"]), match.end())
             break
-    if match := _SCALE_RE.match(text, numeral.end):
-        numeral = _scaled(numeral, Fraction(_SCALES[match["word"].lower()]), match.end())
+    match = _SCALE_RE.match(text, numeral.end)
+    # Without regard to case, a dotted capital I matches "i" but has another lower-case form.
+    if match is not None and (factor := _SCALES.get(match["word"].lower())):
+        numeral = _scaled(numeral, Fraction(factor), match.end())
     return numeral
 
 
@@ -294,7 +306,8 @@ def _read_dates(reader: _Reader) -> None:
     for pattern in (_ISO_DATE_RE, _SHORT_DATE_RE, *_WORD_DATE_RES):
         for match in pattern.finditer(reader.text):
             groups = match.groupdict()
-            month = _MONTHS[groups["name"].lower()] if "name" in groups else int(groups["month"])
+            name = groups.get("name")
+            month = int(groups["month"]) if name is None else _MONTHS.get(name.lower(), 0)
             year = int(groups["year"])
             try:
                 date(year, month, int(groups["day"]))
@@ -308,7 +321,15 @@ def _read_dates(reader: _Reader) -> None:
 def _read_names(reader: _Reader) -> None:
     text = reader.text
     for match in _SPACED_NAME_RE.finditer(text):
-        if match[0].casefold() in reader.known_names and reader.is_free(*match.span()):
+        is_quantity = _unit_after(text, match.end()) is not None  # "MASS 80 t"
+        if (
+            not is_quantity
+            and match[0].casefold() in reader.known_names
+            and reader.is_free(*match.span())
+        ):
+            reader.add(TextNumber(*match.span(), NumberKind.NAME))
+    for match in _DIMENSION_WORD_RE.finditer(text):
+        if reader.is_free(*match.span()):
             reader.add(TextNumber(*match.span(), NumberKind.NAME))
     for match in _NAME_RE.finditer(text):
         start, end = match.span()
@@ -324,7 +345,10 @@ def _read_list_markers(reader: _Reader) -> None:
     expected = 1
     for match in _LIST_MARKER_RE.finditer(reader.text):
         number = int(match["number"])
-        if number == 1 or number == expected:
+        line_before = reader.text[max(0, match.start() - _SIGN_REACH) : match.start()].rstrip()
+        if _IS_RE.search(f"{line_before} "):
+            continue  # "the margin is", then "1) fine"
+        if number in (1, expected):
             reader.add(TextNumber(*match.span("number"), NumberKind.LIST_MARKER, Fraction(number)))
             expected = number + 1
 
@@ -358,6 +382,15 @@ def _label_numbers(text: str, start: int) -> Iterator[re.Match[str]]:
         number = re.compile(r"\d+").match(text, following.start("number"))
 
 
+_COUNT_BEFORE_RE: Final = re.compile(
+    rf"(?:{'|'.join(lexicon.number_of for lexicon in LEXICONS.values())}) (?:\w+ )?$", re.IGNORECASE
+)
+_PLURAL_RE: Final = re.compile(r"(?<!analysi)s$")
+_INCHES_RE: Final = re.compile(
+    r" ?(?:in\.?|ft|feet|foot) (?:wide|high|long|thick|deep|tall|in dia|dia)", re.IGNORECASE
+)
+
+
 def _read_labels(reader: _Reader) -> None:
     text = reader.text
     gap = re.compile(rf"[ -](?:(?:{_SIGNS}) ?)?|#", re.IGNORECASE)
@@ -368,9 +401,16 @@ def _read_labels(reader: _Reader) -> None:
         kind = NumberKind.TEXT_LABEL if name is None else NumberKind.LABEL
         for noun in pattern.finditer(text):
             sign = gap.match(text, noun.end())
-            if sign is None:
+            if sign is None or _COUNT_BEFORE_RE.search(
+                text, max(0, noun.start() - _SIGN_REACH), noun.start()
+            ):
                 continue
-            for number in _label_numbers(text, sign.end()):
+            numbers = [n for n in _label_numbers(text, sign.end())]
+            if len(numbers) == 1 and (
+                _PLURAL_RE.search(noun[0]) or _INCHES_RE.match(text, numbers[0].end())
+            ):
+                continue  # "I found zones 2": a count, not a name
+            for number in numbers:
                 if reader.is_free(*number.span()):
                     value = Fraction(int(number[0]))
                     reader.add(TextNumber(*number.span(), kind, value, object_name=name))
@@ -430,6 +470,7 @@ def _number_words(language: AnswerLanguage) -> dict[str, NumberWord]:
 
 _WORDS: Final = {"en": _number_words("en"), "pl": _number_words("pl")}
 _ONES: Final = re.compile("|".join(lexicon.one for lexicon in LEXICONS.values()), re.IGNORECASE)
+_BOTH: Final = re.compile("|".join(lexicon.both for lexicon in LEXICONS.values()), re.IGNORECASE)
 _ROLE_RANK: Final = {"hundred": 3, "ten": 2, "teen": 1, "unit": 1}
 _HALF_RE: Final = re.compile(
     rf" (?:{'|'.join(lexicon.and_a_half for lexicon in LEXICONS.values())})(?!\w)", re.IGNORECASE
@@ -497,6 +538,14 @@ def _read_word_sum(
     return number.value, end
 
 
+_IS_RE: Final = re.compile(
+    rf"(?<!\w)(?:{'|'.join(lexicon.gives_words for lexicon in LEXICONS.values())}) $", re.IGNORECASE
+)
+    rf"(?<!\w)(?:{'|'.join(lexicon.gives_words for lexicon in LEXICONS.values())}) $", re.IGNORECASE
+)
+_INEXACT_RE: Final = re.compile(r"-(?:odd|ish|something|plus|to|some)(?!\w)", re.IGNORECASE)
+
+
 def _read_number_words(reader: _Reader) -> None:
     text = reader.text
     words = _WORDS[reader.language]
@@ -523,9 +572,17 @@ def _read_number_words(reader: _Reader) -> None:
             assert fraction_end is not None
             reader.add(TextNumber(match.start(), fraction_end.end(), NumberKind.RELATIVE))
             continue
-        is_one = _ONES.fullmatch(text, match.start(), end) is not None
+        is_one = (
+            _ONES.fullmatch(text, match.start(), end) is not None
+            or _BOTH.fullmatch(text, match.start(), end) is not None
+        )
         after = _unit_after(text, end)
-        if is_one and after is None and _object_after(text, end) is None:
+        if (
+            is_one
+            and after is None
+            and _object_after(text, end) is None
+            and not _IS_RE.search(text, max(0, match.start() - _SIGN_REACH), match.start())
+        ):
             continue  # a pronoun: "one of the zones"
         if (
             text[end : end + 1] == "-"
@@ -533,7 +590,11 @@ def _read_number_words(reader: _Reader) -> None:
             and _RELATIVE_AFTER_RE.match(text, end) is None
             and _object_after(text, end) is None
         ):
-            continue  # "a two-part mold"
+            if _INEXACT_RE.match(text, end) is None:
+                continue  # "a two-part mold"
+            numeral = _Numeral(value, half_step, digits, end, "an inexact number has no source")
+            _add_value(reader, match.start(), numeral, sign=1)
+            continue
         numeral = _Numeral(value, half_step, digits, end)
         _add_value(reader, match.start(), numeral, sign=_word_sign(text, match.start()))
 
@@ -561,15 +622,19 @@ def _read_decimal_words(text: str, start: int, words: dict[str, NumberWord]) -> 
 # ---------------------------------------------------------------------------
 
 
+_SIGN_REACH: Final = 40
+"""How many characters before a number can hold its sign and what decides about a dash."""
+
+
 def _word_sign(text: str, start: int) -> int:
-    return -1 if _MINUS_WORD_RE.search(text, 0, start) else 1
+    return -1 if _MINUS_WORD_RE.search(text, max(0, start - _SIGN_REACH), start) else 1
 
 
 def _sign(text: str, start: int) -> tuple[int, int, str]:
     """Return the sign of the number at ``start``, where it begins and a problem."""
     if _word_sign(text, start) < 0:
         return -1, start, ""
-    before = text[:start]
+    before = text[max(0, start - _SIGN_REACH) : start]
     if before.endswith("+"):
         return 1, start, ""
     if before.endswith(("-", _EN_DASH)):
@@ -682,6 +747,9 @@ def _share_units(text: str, numbers: list[TextNumber]) -> list[TextNumber]:
             and following.value is not None
             and following.unit is not None
             and is_joined(text, number, following)
+            and not (
+                following.unit.is_percent and number.value is not None and abs(number.value) <= 1
+            )
         ):
             shared[index] = replace(number, unit=following.unit)
     return shared
@@ -720,6 +788,104 @@ def _join_times(text: str, numbers: list[TextNumber]) -> list[TextNumber]:
     return joined
 
 
+_UNIT_NAME_RE: Final = re.compile(r"[\[(](?:in |w )?(?P<unit>[^\W\d][^\s\])|]{0,12})[\])]")
+"""A unit without a number: ``Volume (dm3)``."""
+
+
+def _named_unit(text: str, start: int, end: int) -> TextUnit | None:
+    for match in _UNIT_NAME_RE.finditer(text, start, end):
+        unit = read_unit(text, match.start("unit"))
+        if unit is not None and unit[1] == match.end("unit"):
+            return unit[0]
+    return None
+
+
+def named_units(text: str) -> tuple[tuple[int, int], ...]:
+    """Return the places of units without a number: ``Volume (dm3)``."""
+    return tuple(
+        match.span("unit")
+        for match in _UNIT_NAME_RE.finditer(text)
+        if (unit := read_unit(text, match.start("unit"))) and unit[1] == match.end("unit")
+    )
+
+
+def _explain_named_units(reader: _Reader) -> None:
+    for start, end in named_units(reader.text):
+        reader.explain(start, end)
+
+
+_UNIT_HEADER_RE: Final = re.compile(
+    "|".join(lexicon.unit_header for lexicon in LEXICONS.values()), re.IGNORECASE
+)
+_A_UNIT_RE: Final = re.compile(
+    rf"(?<!\w)(?:{'|'.join(lexicon.single_units for lexicon in LEXICONS.values())})(?!\w)",
+    re.IGNORECASE,
+)
+
+
+_UNIT_TOKEN_RE: Final = re.compile(rf"(?<=[^\W\d_] )(?<!\w)(?:{_LETTER}{{2,}}[23]?|°C)(?!\w)")
+_BEFORE_UNIT_RE: Final = re.compile(
+    rf"(?<!\w)(?:{'|'.join(lexicon.before_unit for lexicon in LEXICONS.values())}) $",
+    re.IGNORECASE,
+)
+
+
+def _read_bare_units(reader: _Reader) -> None:
+    """Report a unit that stands for one of them, or that follows a word instead of a number.
+
+    ``solidifies in an hour``, ``fourty kilograms``, ``lO kg``. "In mm" is no number.
+    """
+    text = reader.text
+    for match in _UNIT_TOKEN_RE.finditer(text):
+        unit = read_unit(text, match.start())
+        if (
+            unit is not None
+            and unit[1] >= match.end()
+            and reader.is_free(*match.span())
+            and not _BEFORE_UNIT_RE.search(text, max(0, match.start() - _SIGN_REACH), match.start())
+        ):
+            problem = "a unit after a word that is no number"
+            reader.add(TextNumber(*match.span(), NumberKind.UNREADABLE, problem=problem))
+    for match in _A_UNIT_RE.finditer(reader.text):
+        if reader.is_free(*match.span()):
+            problem = "a unit without a number"
+            reader.add(TextNumber(*match.span(), NumberKind.UNREADABLE, problem=problem))
+
+
+def _column_unit(text: str, tables: TextTables, place: int) -> TextUnit | None:
+    """Return the unit in the row of ``place`` in a column with the header "Unit"."""
+    for (start, end), header in tables.row(place):
+        cell = text[start:end].strip()
+        if _UNIT_HEADER_RE.fullmatch(text[slice(*header)].strip()) and cell:
+            unit = read_unit(text, text.index(cell, start))
+            return None if unit is None or text[unit[1] : end].strip() else unit[0]
+    return None
+
+
+def _read_tables(text: str, numbers: Sequence[TextNumber]) -> list[TextNumber]:
+    """Take the unit of a cell, or the part it numbers, from the header of its column."""
+    if "|" not in text:
+        return list(numbers)
+    tables = TextTables(text)
+    found = []
+    for number in numbers:
+        cells = tables.cells(number.start)
+        if cells is not None and number.unit is None and number.kind is NumberKind.VALUE:
+            (start, end), header, first = cells
+            is_whole_cell = text[start:end].strip(" #") == text[number.start : number.end]
+            named = None if header is None else _named_unit(text, *header)
+            if unit := named or _column_unit(text, tables, number.start):
+                number = replace(number, unit=unit)
+            elif header is not None and first is None and is_whole_cell:
+                for word in OBJECT_WORDS:
+                    name = text[slice(*header)].strip(" #.")
+                    if word.pattern.fullmatch(re.sub(r"(?i) (?:no|nr|number|numer)$", "", name)):
+                        number = replace(number, kind=NumberKind.LABEL, object_name=word.name)
+                        break
+        found.append(number)
+    return found
+
+
 def read_numbers(
     text: str, *, language: AnswerLanguage, known_names: Collection[str] = ()
 ) -> tuple[TextNumber, ...]:
@@ -734,10 +900,13 @@ def read_numbers(
     _read_dates(reader)
     _read_names(reader)
     _read_list_markers(reader)
+    _explain_named_units(reader)
     _read_labels(reader)
     _read_values(reader)
     _read_number_words(reader)
     _read_phrases(reader)
+    _read_bare_units(reader)
     _read_rest(reader)
     numbers = sorted(reader.numbers, key=lambda number: (number.start, number.end))
-    return tuple(_join_times(text, _share_units(text, numbers)))
+    numbers = _join_times(text, _share_units(text, numbers))
+    return tuple(_read_tables(text, numbers))
