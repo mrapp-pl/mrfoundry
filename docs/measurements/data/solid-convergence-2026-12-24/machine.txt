@@ -1,0 +1,13 @@
+date_utc: 2026-12-24T13:29Z to 13:39Z
+commit: 1a6bf5c32723d47483e7bcf86fb632c1acdb0b7f
+up to 3 parts at the same time, OMP_NUM_THREADS=1
+Linux 6.18.44-fc-v5705 x86_64
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+               total        used        free      shared  buff/cache   available
+Mem:           16087        1893       12453          16        2040       14193
+Swap:              0           0           0
+python 3.13.18 numpy 2.5.5 scipy 1.18.1
