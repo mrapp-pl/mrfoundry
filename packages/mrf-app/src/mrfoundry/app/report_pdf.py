@@ -8,9 +8,11 @@ This module imports Qt, so it is imported lazily and only for PDF output. It nee
 display: it reuses the running Qt application (``QCoreApplication.instance()``); without one it
 creates a ``QApplication``, the type the desktop app and the tests use, so a PDF written first
 never leaves a ``QGuiApplication`` behind that a later ``QApplication`` user would trip over
-(Qt allows one application per process). On Linux without ``DISPLAY`` or ``WAYLAND_DISPLAY``
-it runs on Qt's ``offscreen`` platform. Qt's ``offscreen`` platform on Windows has no fonts,
-so it is not used there; a rendering without any font is refused, not written.
+(Qt allows one application per process). On Linux the created application runs on Qt's
+``offscreen`` platform, unless ``QT_QPA_PLATFORM`` names another one: ``DISPLAY`` and
+``WAYLAND_DISPLAY`` do not say whether the display can be reached, and Qt aborts the process
+when it cannot. Qt's ``offscreen`` platform on Windows has no fonts, so it is not used there; a
+rendering without any font is refused, not written.
 """
 
 from __future__ import annotations
@@ -63,11 +65,9 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
     carry the same title; "mrFOUNDRY report" only when ``html`` has no title.
     """
     if QCoreApplication.instance() is None:
-        headless = sys.platform.startswith("linux") and not (
-            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        )
-        if headless:
-            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        # Qt reads an empty QT_QPA_PLATFORM as not set.
+        if sys.platform.startswith("linux") and not os.environ.get("QT_QPA_PLATFORM"):
+            os.environ["QT_QPA_PLATFORM"] = "offscreen"
         _keep_alive.append(QApplication(["mrf"]))
     if not QFontDatabase.families():
         raise PdfFontsMissingError(
