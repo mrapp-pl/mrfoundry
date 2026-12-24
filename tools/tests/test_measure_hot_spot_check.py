@@ -9,6 +9,7 @@ from types import ModuleType
 
 import pytest
 
+from mrfoundry.mesh import MaterialCategory
 from mrfoundry.workflow import Circumstance, Verdict
 
 TOOL = Path(__file__).resolve().parents[1] / "measure_hot_spot_check.py"
@@ -110,3 +111,18 @@ def test_thick_metal_beside_a_thin_section_draws_the_last_metal_to_the_step(
     (left,) = check.unmatched_regions
     assert left.centroid_m[0] > 0.045  # the middle of the cube is at 30 mm, the step at 60 mm
     assert left.nearest_zone == 1
+
+
+def test_the_exact_field_gives_the_same_place_and_the_true_distance(tool: ModuleType) -> None:
+    run, regions = tool.simulate("cube", "conductive", 10.0)
+    casting = run.domain.voxel_grid(MaterialCategory.CASTING)
+    surface = tool.voxel_surface(casting)
+    assert surface.volume_m3 == pytest.approx(0.06**3)  # positive: the triangles face outward
+    # 6 cells across: the centers next to the middle are 25 mm from the nearest face.
+    assert tool.exact_field(casting).max_m == pytest.approx(0.025)
+    (bare,), (exact,) = (
+        tool.compare(run, regions, given).checks[0].pairs for given in (False, True)
+    )
+    assert bare.distance_m == pytest.approx(exact.distance_m)
+    assert not tool.along_the_grid(tool.SHAPES["bar, tilted"])
+    assert not tool.along_the_grid(tool.SHAPES["square block, round bore"])

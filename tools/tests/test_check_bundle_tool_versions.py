@@ -82,7 +82,7 @@ def test_a_bundle_with_every_dist_info_passes(
     bundle = _bundle(tmp_path, _all_dist_infos(tool))
     assert tool.main([str(bundle)]) == 0
     out = capsys.readouterr().out
-    assert "13 of 13 tracked distributions have a dist-info with METADATA, missing: none" in out
+    assert "14 of 14 tracked distributions have a dist-info with METADATA, missing: none" in out
 
 
 def test_the_bundle_of_run_47970751142_fails(
@@ -133,7 +133,7 @@ def test_an_empty_dist_info_folder_does_not_count(
     (bundle / "_internal" / "scipy-1.0.dist-info" / "METADATA").unlink()
     assert tool.main([str(bundle)]) == 1
     captured = capsys.readouterr()
-    assert "12 of 13 tracked distributions have a dist-info with METADATA, missing: scipy" in (
+    assert "13 of 14 tracked distributions have a dist-info with METADATA, missing: scipy" in (
         captured.out
     )
     assert "error: no *.dist-info/METADATA in _internal for: scipy" in captured.err

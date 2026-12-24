@@ -4,10 +4,15 @@ Usage::
 
     uv run python tools/measure_hot_spot_check.py                # the table, about 3 minutes
     uv run python tools/measure_hot_spot_check.py --cell-mm 2.5  # finer, much longer
+    uv run python tools/measure_hot_spot_check.py --exact        # on the exact distance field
 
 Every case of :data:`SHAPES` is a casting in sand. Its hot spots
 (:mod:`mrfoundry.analysis.hot_spots`) are compared with a run of the reference solver
 (:mod:`mrfoundry.workflow.hot_spot_check`), for each sand of :data:`SANDS`.
+
+The hot spots come from the distance field of the bare voxel grid. The app uses the exact distance
+to the surface. ``--exact`` does the same for the shapes along the grid, whose surface is that of
+their voxels; the turned ones and the round bore are left out.
 
 All materials are fictitious. The results are in ``docs/measurements/hot-spot-check.md``.
 """
@@ -27,10 +32,18 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
-from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import (
+    MaterialCategory,
+    MaterialDomain,
+    MaterialEntry,
+    MaterialTable,
+    VoxelGrid,
+)
+from mrfoundry.mesh.surface_distance import surface_distance
 from mrfoundry.solid import (
     Adiabatic,
     InstantFill,
@@ -249,17 +262,58 @@ def simulate(
     return run, (faces.result, corners.result)
 
 
-def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
+def measure(shape: str, sand: str, cell_mm: float, exact: bool = False) -> HotSpotCheckResult:
     """Compare both methods on one case."""
-    return compare(*simulate(shape, sand, cell_mm))
+    return compare(*simulate(shape, sand, cell_mm), exact)
 
 
 def compare(
-    run: SolidificationResult, regions: tuple[LiquidRegionsResult, LiquidRegionsResult]
+    run: SolidificationResult,
+    regions: tuple[LiquidRegionsResult, LiquidRegionsResult],
+    exact: bool = False,
 ) -> HotSpotCheckResult:
-    """The comparison for a finished run."""
+    """The comparison for a finished run; ``exact`` only when all faces are voxel faces."""
     casting = run.domain.voxel_grid(MaterialCategory.CASTING)
-    return check_hot_spots(find_hot_spots(distance_field_m(casting)), run, regions)
+    field = exact_field(casting) if exact else distance_field_m(casting)
+    return check_hot_spots(find_hot_spots(field), run, regions)
+
+
+def along_the_grid(shape: Shape) -> bool:
+    """Whether all faces of the casting are voxel faces."""
+    return shape.bore_mm is None and not any(shape.turn_deg)
+
+
+def exact_field(casting: VoxelGrid) -> DistanceField:
+    """The exact distance to the surface of the voxels."""
+    distance = surface_distance(casting, voxel_surface(casting))
+    return DistanceField(
+        casting,
+        distance.distance_m.astype(np.float64),
+        np.dtype(np.float32),
+        DistanceReference.SURFACE,
+        distance.triangle,
+    )
+
+
+def voxel_surface(grid: VoxelGrid) -> SurfaceMesh:
+    """The outer faces of the inside voxels, two triangles each."""
+    inside = np.pad(grid.mask, 1)
+    squares = []
+    for axis in range(3):
+        across, up, along = (np.eye(3, dtype=np.int64)[(axis + n) % 3] for n in (1, 2, 0))
+        for side in (1, -1):
+            low = np.argwhere(inside & ~np.roll(inside, -side, axis)) - 1
+            if side == 1:
+                low += along
+            first, second = (across, up) if side == 1 else (up, across)
+            squares.append(np.stack([low, low + first, low + first + second, low + second], axis=1))
+    corners = np.concatenate(squares)
+    points, index = np.unique(corners.reshape(-1, 3), axis=0, return_inverse=True)
+    index = index.reshape(-1, 4)
+    faces = np.concatenate([index[:, [0, 1, 2]], index[:, [0, 2, 3]]])
+    return SurfaceMesh(
+        np.asarray(grid.origin_m) + points * np.asarray(grid.spacing_m), faces.astype(np.int64)
+    )
 
 
 def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
@@ -296,11 +350,12 @@ def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
-def table(cell_mm: float, sands: Sequence[str] = tuple(SANDS)) -> list[str]:
+def table(cell_mm: float, sands: Sequence[str] = tuple(SANDS), exact: bool = False) -> list[str]:
     """All cases as a Markdown table."""
-    cases = [(shape, sand) for shape in SHAPES for sand in sands]
+    shapes = [name for name, shape in SHAPES.items() if along_the_grid(shape) or not exact]
+    cases = [(shape, sand) for shape in shapes for sand in sands]
     with ProcessPoolExecutor(os.cpu_count()) as pool:
-        jobs = [pool.submit(measure, shape, sand, cell_mm) for shape, sand in cases]
+        jobs = [pool.submit(measure, shape, sand, cell_mm, exact) for shape, sand in cases]
         found = [job.result() for job in jobs]
     return [
         "| case | sand | verdict | hot spots with a region | distance / R of these "
@@ -319,8 +374,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--cell-mm", type=float, default=5.0, help="cell size, a divisor of 10")
     parser.add_argument("--sand", choices=SANDS, nargs="+", default=list(SANDS))
+    parser.add_argument("--exact", action="store_true", help="use the exact distance field")
     given = parser.parse_args(arguments)
-    print("\n".join(table(given.cell_mm, given.sand)))
+    print("\n".join(table(given.cell_mm, given.sand, given.exact)))
 
 
 if __name__ == "__main__":
