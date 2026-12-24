@@ -12,8 +12,7 @@ Read this first:
   becomes solid. Filling, shrinkage, feeding flow and radiation are not modeled.
 - **The program has no default for any physical value.** Temperatures, the sand thickness and all
   material data are yours to give. What is missing is named before anything is calculated.
-- **Nothing is stored in the project.** Keep the input file and the printed output with the results
-  file.
+- **Nothing is stored in the project.** Keep the input file with the results file.
 
 Terms follow the [glossary](../GLOSSARY.md).
 

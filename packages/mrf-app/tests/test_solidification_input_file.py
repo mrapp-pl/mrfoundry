@@ -264,7 +264,7 @@ def test_the_warnings_of_a_body_name_it(tmp_path: Path) -> None:
     given = read_solidification_input_file(_with_body(tmp_path, 'unit = "cm"'))
     warnings = given.load_bodies(build_reader_registry()).warnings
     assert warnings
-    assert all(text.startswith("b: ") for text in warnings)
+    assert all(warning.message.startswith("b: ") for warning in warnings)
 
 
 @pytest.mark.parametrize(

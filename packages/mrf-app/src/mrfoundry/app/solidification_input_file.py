@@ -88,7 +88,7 @@ from mrfoundry.core.profile import ProfileResolver
 from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
-from mrfoundry.project import LoadedProject
+from mrfoundry.project import AnalysisWarning, LoadedProject
 from mrfoundry.workflow import (
     BodyRole,
     MissingInputsError,
@@ -176,7 +176,7 @@ class LoadedBodies:
     """The bodies with their surfaces, and the warnings of their import with the body's name."""
 
     bodies: tuple[MoldAssemblyBody, ...]
-    warnings: tuple[str, ...]
+    warnings: tuple[AnalysisWarning, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -214,7 +214,7 @@ class SolidificationInputFile:
             SolidificationInputFileError: a model cannot be read, or an STL has no ``unit``.
         """
         bodies: list[MoldAssemblyBody] = []
-        warnings: list[str] = []
+        warnings: list[AnalysisWarning] = []
         for number, body in enumerate(self.bodies, start=1):
             key = f"bodies[{number}]"
             try:
@@ -231,7 +231,16 @@ class SolidificationInputFile:
                 ) from error
             except (OSError, ModelImportError) as error:
                 raise SolidificationInputFileError(self.path, f"{key}.file: {error}") from error
-            warnings += [f"{body.name}: {warning.message}" for warning in imported.warnings]
+            # With the form that a results file can hold: a quantity, and no name of a model file.
+            warnings += [
+                AnalysisWarning(
+                    code=warning.code.value,
+                    message=f"{body.name}: "
+                    + warning.message.replace(body.path.name, "the model file"),
+                    quantity="import",
+                )
+                for warning in imported.warnings
+            ]
             bodies.append(
                 MoldAssemblyBody(
                     body.name, body.role, imported.mesh, body.material, open_top=body.open_top

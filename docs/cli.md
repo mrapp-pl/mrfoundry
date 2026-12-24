@@ -1381,7 +1381,7 @@ voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
 estimate time steps: at most 48000 of 0.02083 s
-estimate duration: at most about 5.906 s on this computer
+estimate duration: at most about 6.203 s on this computer
 result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 stored: nothing is stored in the project
@@ -1397,7 +1397,6 @@ wrote cube.h5
 warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
 warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In test cases with fictitious materials the last solidification time was then too long by up to 190 %. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. In the last case, and in a mold that conducts several times better when hot, the error can be larger. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
-note: warnings above that the results file does not hold: 1 of 4; keep this output with the file
 ```
 
 - **Order of the checks.** Before anything long starts, everything that is missing in the file, the
@@ -1431,9 +1430,8 @@ note: warnings above that the results file does not hold: 1 of 4; keep this outp
   included. In the example the voxels
   are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
 - **The results file** (`-o`) holds the whole result as HDF5, described in
-  [solidification-results-format.md](solidification-results-format.md). It does not hold the warnings
-  about the inputs, the profile and the bodies
-  ([#2551](https://github.com/mrapp-pl/mrfoundry/issues/2551)); a `note:` counts them. An existing file is
+  [solidification-results-format.md](solidification-results-format.md). It holds every
+  warning of the run. An existing file is
   replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
   the profile and anything that is not a regular file never. A file that another program makes under
   the same name during the run is kept, and the result gets a number in its name. A folder that cannot

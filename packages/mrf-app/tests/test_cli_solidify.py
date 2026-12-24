@@ -32,9 +32,7 @@ from mrfoundry.solid import (
     NativeUpdateStep,
     OuterConditions,
     RunSettings,
-    SolidificationResult,
     load_solidification_result,
-    save_solidification_result,
 )
 from mrfoundry.workflow import (
     BodyRole,
@@ -44,6 +42,7 @@ from mrfoundry.workflow import (
     SolidificationRun,
     SourcedValue,
     run_solidification,
+    save_solidification_run,
 )
 
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
@@ -225,14 +224,12 @@ def test_the_result_is_that_of_a_direct_call(bench: Bench) -> None:
     assert lines["estimate cells"] == "4096, 512 of them metal"
     assert out.endswith(f"wrote {bench.results}\n")
 
-    printed = [line.removeprefix("warning: ") for line in err.splitlines()[:-1]]
+    printed = [line.removeprefix("warning: ") for line in err.splitlines()]
     assert printed == [warning.message for warning in direct.warnings]
-    in_file = {warning.message for warning in direct.result.warnings}
-    early = sum(text not in in_file for text in printed)
-    assert early
+    stored = load_solidification_result(bench.results)
+    assert [warning.message for warning in stored.warnings] == printed
     assert lines["warnings"].startswith(f"{len(printed)}, ")
     assert out.index("result: all metal is solid\n") < out.index("model: ")
-    assert err.splitlines()[-1].startswith("note: warnings above that the results file does not")
 
 
 def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
@@ -265,6 +262,20 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     # The warning about the warm outer sides, in the words of the input file, not of Python.
     assert 'give that side as a condition of kind "symmetry_plane"' in err
     assert "SymmetryPlane" not in err
+
+
+def test_the_file_holds_the_warnings_of_the_models_of_the_bodies(bench: Bench) -> None:
+    path = bench.folder / "riser.stl"
+    box = trimesh.creation.box(bounds=((10, 10, EDGE_MM), (30, 30, 60)))
+    box.invert()
+    box.export(path)
+    bench.write(INPUTS + RISER)
+    code, _, err = bench.solidify("-o", bench.results, "--yes")
+    printed = [line.removeprefix("warning: ") for line in err.splitlines()]
+    assert code == cli.EXIT_OK, err
+    assert printed[0].startswith("riser 1: ")
+    stored = load_solidification_result(bench.results)
+    assert [warning.message for warning in stored.warnings] == printed
 
 
 def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(bench: Bench) -> None:
@@ -530,7 +541,7 @@ def test_a_result_that_cannot_be_saved_is_still_printed(
     def full(result: object, path: Path) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("mrfoundry.solid.save_solidification_result", full)
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", full)
     code, out, err = bench.solidify("-o", bench.results, "--yes")
     assert code == cli.EXIT_ERROR
     assert "all metal solid after: " in out
@@ -637,11 +648,11 @@ def test_an_adiabatic_open_top_needs_no_other_value(bench: Bench) -> None:
 def test_a_ctrl_c_during_the_save_keeps_the_finished_result(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def interrupted(result: SolidificationResult, path: Path) -> None:
+    def interrupted(run: SolidificationRun, path: Path) -> None:
         signal.raise_signal(signal.SIGINT)
-        save_solidification_result(result, path)
+        save_solidification_run(run, path)
 
-    monkeypatch.setattr("mrfoundry.solid.save_solidification_result", interrupted)
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", interrupted)
     code, out, err = bench.solidify("-o", bench.results, "--yes")
     assert code == 130
     assert _lines(out)["result"] == "all metal is solid"
@@ -745,7 +756,7 @@ def test_a_failed_save_is_reported_without_a_reader(
     def full(result: object, path: Path) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("mrfoundry.solid.save_solidification_result", full)
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", full)
     monkeypatch.setattr(sys, "stdout", _Gone())
     code, _, err = bench.solidify("-o", bench.results, "--yes")
     assert code == cli.EXIT_ERROR
@@ -814,7 +825,7 @@ def test_the_docs_example_prints_what_the_command_prints(
         return [line for line in text.splitlines() if not line.startswith("estimate duration: ")]
 
     # A terminal mixes the two streams; the docs show the lines as they come.
-    errors = [line for line in expected.splitlines() if line.startswith(("warning: ", "note: "))]
+    errors = [line for line in expected.splitlines() if line.startswith("warning: ")]
     others = [line for line in without_machine(expected) if line not in errors]
     assert err.splitlines() == errors
     assert without_machine(out) == others

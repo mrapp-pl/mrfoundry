@@ -30,8 +30,8 @@ that fails keeps the rest from being done: a stdout without a reader does not st
 ``-o``, and a result that cannot be stored is still printed.
 
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
-needs h5py, which the installed program does not have yet (issue #2435); this is checked first. The
-file does not hold the warnings of the workflow (issue #2551); a note says when there are any.
+needs h5py, which the installed program does not have yet (issue #2435); this is checked first. It
+holds every warning of the run.
 
 The results go to stdout and the warnings to stderr. Exit codes: 0 success (warnings allowed, also
 when not all metal is solid at the end time), 1 error, a refused run or the answer no, 2 invalid
@@ -49,6 +49,7 @@ import signal
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import FrameType
@@ -277,7 +278,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
     if output is not None:
         _require_room(output, prepared, given)
 
-    shown = _unique([*bodies.warnings, *(warning.message for warning in prepared.warnings)])
+    shown = _unique(warning.message for warning in (*bodies.warnings, *prepared.warnings))
     _print_warnings(shown, err)
     printer = _Printer(out)
     printer.show(
@@ -303,6 +304,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
 
     with _stop_on_ctrl_c() as interrupted:
         run = _simulate(prepared, err, interrupted)
+        # The command has read the models of the bodies, so the run does not know their warnings.
+        run = replace(run, warnings=(*bodies.warnings, *run.warnings))
         _finish(run, shown, output, printer, err, overwrite=args.force)
         if interrupted():
             raise KeyboardInterrupt  # cli.main ends the program as for any other Ctrl-C
@@ -382,14 +385,15 @@ def _finish(
     Whatever fails, the rest is still done: the run can have taken hours.
     """
     from mrfoundry.app.solidification_rows import solidification_rows
-    from mrfoundry.solid import ResultsFileError, save_solidification_result
+    from mrfoundry.solid import ResultsFileError
+    from mrfoundry.workflow import save_solidification_run
 
     not_saved: Exception | None = None
     target = output
     if output is not None:
         try:
             target = output if overwrite else _free_name(output)
-            save_solidification_result(run.result, target)
+            save_solidification_run(run, target)
         except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
             not_saved = exc
     warnings = _unique([*shown, *warning_texts(run)])
@@ -404,14 +408,12 @@ def _finish(
     _print_warnings(warnings[len(shown) :], err)
     if not_saved is not None:
         raise ValueError(f"the results file was not written: {not_saved}") from not_saved
-    if target is not None:
-        if target != output:
-            print(
-                f"note: {output} was made by another program during the run and is kept; the "
-                f"result is in {target}",
-                file=err,
-            )
-        _print_warnings_not_in_file(run, warnings, err)
+    if target != output:
+        print(
+            f"note: {output} was made by another program during the run and is kept; the result "
+            f"is in {target}",
+            file=err,
+        )
 
 
 class _Printer:
@@ -672,20 +674,6 @@ class _ProgressLine:
 def warning_texts(run: SolidificationRun) -> tuple[str, ...]:
     """The warnings of ``run`` in the words of the input file, each once."""
     return _unique(warning.message for warning in run.warnings)
-
-
-def _print_warnings_not_in_file(
-    run: SolidificationRun, printed: tuple[str, ...], err: TextIO
-) -> None:
-    """Say how many of the ``printed`` warnings the results file does not hold (issue #2551)."""
-    held = {_in_file_words(warning.message) for warning in run.result.warnings}
-    lost = sum(text not in held for text in printed)
-    if lost:
-        print(
-            f"note: warnings above that the results file does not hold: {lost} of {len(printed)}; "
-            "keep this output with the file",
-            file=err,
-        )
 
 
 # --- text -----------------------------------------------------------------------------------
