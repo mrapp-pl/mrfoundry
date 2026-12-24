@@ -1089,6 +1089,35 @@ def test_a_low_metal_level_has_the_documented_error() -> None:
     assert any(new > old for new, old in zip(errors, errors_without, strict=True))
 
 
+def test_a_lying_cylinder_that_fills_to_its_top_has_the_documented_error() -> None:
+    # The cross-section is 2 L sqrt(z (P - z)), so at H = P the head is P (3 pi / 16)^2.
+    mesh = _turned(_cylinder(0.05, 0.12, sections=4000), 90.0)
+    exact = 0.1 * (3.0 * math.pi / 16.0) ** 2
+    errors = {
+        layers: _head_of(_profile(mesh, layers=layers), 0.1) / exact - 1.0
+        for layers in (50, 100, 200, 400, 800)
+    }
+    expected = {50: -0.0060, 100: -0.0057, 200: -0.0053, 400: -0.0026, 800: -0.0013}
+    assert errors == pytest.approx(expected, abs=1e-4)
+
+
+@pytest.mark.parametrize(("bore_ratio", "expected"), [(0.8, -0.0063), (0.9, -0.0059)])
+def test_a_lying_pipe_that_fills_to_its_top_has_the_documented_error(
+    bore_ratio: float, expected: float
+) -> None:
+    outer = _cylinder(0.05, 0.12, sections=500)
+    bore = _cylinder(0.05 * bore_ratio, 0.12, sections=500)
+    # The bore is a cavity from end to end: its end faces cancel those of the outer cylinder.
+    pipe = SurfaceMesh.from_arrays(
+        np.vstack([outer.vertices_m, bore.vertices_m]),
+        np.vstack([outer.faces, bore.faces[:, ::-1] + len(outer.vertices_m)]),
+        merge_vertices=False,
+    )
+    mesh = _turned(pipe, 90.0)
+    error = _head_of(_profile(mesh), 0.1) / _exact_head(mesh, 0.1) - 1.0
+    assert error == pytest.approx(expected, abs=1e-4)
+
+
 @pytest.mark.parametrize(("gate", "metal"), [(0.0, 0.0), (0.0, -0.1), (0.1, 0.1), (0.1, 0.05)])
 def test_a_metal_level_that_fills_nothing_changes_nothing(gate: float, metal: float) -> None:
     mesh = _stem_with_plate(1e-6)

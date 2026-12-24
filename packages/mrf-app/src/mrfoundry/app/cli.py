@@ -582,7 +582,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     loaded = load_project(_require_project_file(args.project))
     project = loaded.project
     print(f"project: {project.name}", file=out)
-    print(f"schema version: {project.schema_version}", file=out)
+    print(f"schema version: {loaded.stored_schema_version}", file=out)
     print(f"units: {project.units}", file=out)
     print(f"created: {project.created_at.isoformat()}", file=out)
     print(f"modified: {project.modified_at.isoformat()}", file=out)

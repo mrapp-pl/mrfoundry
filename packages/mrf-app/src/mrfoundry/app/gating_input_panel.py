@@ -1116,6 +1116,9 @@ class GatingInputPanel(QDockWidget):
         self.levels_note.setText(self.levels_note_text())
         self.levels_check_label.setText(self.levels_check_text())
         self.levels_check_label.setVisible(self.levels_need_check)
+        if not self.levels_need_check and self._confirm_levels_has_focus():
+            # Qt would pass the focus of the hidden button to the next field, and select its text.
+            self.scroll_area.setFocus()
         self.confirm_levels_button.setVisible(self.levels_need_check)
         self.gate_level_note.setText(self.gate_level_note_text())
         self.gate_level_note.setVisible(self.takes_offered_gate_level)
@@ -1361,10 +1364,21 @@ class GatingInputPanel(QDockWidget):
         )
 
     def confirm_levels(self) -> None:
-        """Take the entered levels as right for the present mold top."""
+        """Take the entered levels as right for the present mold top.
+
+        The focus of the button, which hides, goes to the one that calculates if that is enabled.
+        """
+        had_focus = self._confirm_levels_has_focus()
         self._levels_mold_top = self._mold_top
         self._former_levels.pop(self._levels, None)
-        self._on_changed()
+        self._on_changed()  # the window enables the button that calculates, or not
+        if had_focus and self.calculate_button.isEnabled():
+            self.calculate_button.setFocus()
+            self._focus_timer.start()
+
+    def _confirm_levels_has_focus(self) -> bool:
+        # Not hasFocus(), which also needs the window to be active.
+        return self.window().focusWidget() is self.confirm_levels_button
 
     def set_profile(
         self, profile: Profile | None, alloy_id: str | None, casting_volume_m3: float | None
