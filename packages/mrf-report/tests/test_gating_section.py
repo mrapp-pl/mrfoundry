@@ -424,6 +424,93 @@ def _exact_row(fragment: str, label: str) -> list[str]:
     return parsed.exact_rows[index]
 
 
+_LEVEL_LABELS = (
+    "Lowest level of the casting",
+    "Highest level of the casting",
+    "Reference gate level",
+    "Metal level in the pouring basin",
+)
+
+
+def _box_at(offset_m: float) -> tuple[GatingInputs, Result[GatingCalculation]]:
+    """:data:`BOX` moved by ``offset_m`` along every axis, with the gate 3 mm above its bottom."""
+    low, high = (offset_m,) * 3, (offset_m + 0.2, offset_m + 0.1, offset_m + 0.1)
+    mesh = boxes_union_mesh([(low, high)])
+    gate_m = offset_m + 0.003
+    inputs = _inputs(
+        gate_level_m=gate_m,
+        metal_level_m=offset_m + 0.2,
+        ingates=(
+            IngateInput((offset_m, offset_m + 0.05, gate_m)),
+            IngateInput((offset_m + 0.203, offset_m + 0.05, gate_m)),
+        ),
+    )
+    box = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    return inputs, calculate_gating(box, (0.0, 0.0, 1.0), inputs, layer_count=50)
+
+
+def _level_texts(fragment: str) -> list[str]:
+    return [_row(fragment, label)[0] for label in _LEVEL_LABELS]
+
+
+def _ingate_points(fragment: str) -> list[list[str]]:
+    """The given point and the point on the casting of every ingate."""
+    rows = _parsed(fragment).rows
+    header = next(i for i, row in enumerate(rows) if row[1:2] == ["Given point (x, y, z)"])
+    return [row[1:3] for row in rows[header + 1 : header + 3]]
+
+
+def test_the_levels_far_from_the_origin_are_as_fine_as_the_casting_height() -> None:
+    inputs, result = _box_at(1234.5678)
+    out = render_gating_section(inputs, result)
+    assert _row(out, "Casting height") == ["100 mm"]
+    assert _level_texts(out) == ["1234567.8 mm", "1234667.8 mm", "1234570.8 mm", "1234767.8 mm"]
+    heights = result.value.heights
+    exact = (
+        heights.bottom_level_m,
+        heights.top_level_m,
+        inputs.gate_level_m,
+        inputs.metal_level_m,
+    )
+    for label, level in zip(_LEVEL_LABELS, exact, strict=True):
+        assert _exact_row(out, label) == [f"{level!r} m"]
+
+
+def test_the_ingate_points_far_from_the_origin_are_as_fine_as_the_casting_height() -> None:
+    out = render_gating_section(*_box_at(1234.5678))
+    y_z = "1234617.8 mm, 1234570.8 mm"
+    assert _ingate_points(out) == [
+        [f"1234567.8 mm, {y_z}"] * 2,
+        [f"1234770.8 mm, {y_z}", f"1234767.8 mm, {y_z}"],
+    ]
+
+
+def test_print_shows_the_levels_far_from_the_origin_with_their_exact_values() -> None:
+    inputs, result = _box_at(1234.5678)
+    token = report_html._FOR_PRINT.set(True)
+    try:
+        out = render_gating_section(inputs, result)
+    finally:
+        report_html._FOR_PRINT.reset(token)
+    heights = result.value.heights
+    assert _level_texts(out) == [
+        f"1234567.8 mm ({heights.bottom_level_m!r} m)",
+        f"1234667.8 mm ({heights.top_level_m!r} m)",
+        f"1234570.8 mm ({inputs.gate_level_m!r} m)",
+        f"1234767.8 mm ({inputs.metal_level_m!r} m)",
+    ]
+
+
+def test_the_levels_and_points_near_the_origin_keep_six_digits() -> None:
+    out = render_gating_section(*_box_at(0.31234567))
+    assert _level_texts(out) == ["312.346 mm", "412.346 mm", "315.346 mm", "512.346 mm"]
+    y_z = "362.346 mm, 315.346 mm"
+    assert _ingate_points(out) == [
+        [f"312.346 mm, {y_z}"] * 2,
+        [f"515.346 mm, {y_z}", f"512.346 mm, {y_z}"],
+    ]
+
+
 @pytest.mark.parametrize("gate_level_m", [-0.05, 0.02], ids=["gate_below", "gate_inside"])
 @pytest.mark.parametrize("capacity", [1000.0, 100_000.0], ids=["by_capacity", "by_choke"])
 def test_every_result_stands_at_its_label_with_its_unit(
