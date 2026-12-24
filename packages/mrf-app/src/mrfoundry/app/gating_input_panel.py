@@ -117,6 +117,7 @@ from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.project_panel import mold_top_label
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     WrapAnywhereLabel,
     fit_width_to_body,
     plain_tool_tip,
@@ -822,16 +823,16 @@ class GatingInputPanel(QDockWidget):
         self.save_button = QPushButton(body)
         self._body_layout.addWidget(self.load_button)
         self._body_layout.addWidget(self.save_button)
-        self.status_label = self._wrapped_label(body)
+        self.status_label = self._selectable_label(body)
         self.calculate_button = QPushButton(body)
         self.calculate_button.setEnabled(False)
         self._body_layout.addWidget(self.calculate_button)
-        self.calculate_label = self._wrapped_label(body)
+        self.calculate_label = self._selectable_label(body)
         self.calculate_label.hide()
 
         self.levels_heading = self._section(body)
-        self.levels_note = self._wrapped_label(body)
-        self.levels_check_label = self._wrapped_label(body)
+        self.levels_note = self._selectable_label(body)
+        self.levels_check_label = self._selectable_label(body)
         font = self.levels_check_label.font()
         font.setBold(True)
         self.levels_check_label.setFont(font)
@@ -955,7 +956,13 @@ class GatingInputPanel(QDockWidget):
         return box
 
     def _wrapped_label(self, body: QWidget) -> QLabel:
-        label = QLabel(body)
+        return self._add_text(QLabel(body))
+
+    def _selectable_label(self, body: QWidget) -> SelectableLabel:
+        """A text that can be selected, and that Tab reaches while it shows something."""
+        return self._add_text(SelectableLabel(body))
+
+    def _add_text[LabelT: QLabel](self, label: LabelT) -> LabelT:
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         self._body_layout.addWidget(label)
@@ -1052,11 +1059,14 @@ class GatingInputPanel(QDockWidget):
         self._focus_timer.start()
 
     def _set_tab_order(self) -> None:
-        """Let Tab follow the fields down the panel: Qt puts a new row after everything else."""
+        """Let Tab follow the panel down: Qt puts a new row after everything else.
+
+        A selectable text that is empty now gets its place too, for when it shows something.
+        """
         stops = [
             widget
             for widget in _in_layout_order(self._body_layout)
-            if widget.focusPolicy() & Qt.FocusPolicy.TabFocus
+            if widget.focusPolicy() & Qt.FocusPolicy.TabFocus or isinstance(widget, SelectableLabel)
         ]
         for before, after in itertools.pairwise(stops):
             QWidget.setTabOrder(before, after)
