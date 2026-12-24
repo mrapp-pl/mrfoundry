@@ -122,7 +122,7 @@ _QUANTITIES: Final = {
     "distance": r"odległoś\w+|odsunięci\w+|przesunięci\w+",
     "level": r"poziom\w*|na wysokości",
     "deficit": r"niedob\w+|niedobór",
-    "volume": r"objętoś\w+",
+    "volume": r"(?<!udział wypełnionej )objętoś\w+",
     "area": r"pol(?:e|a|u|em)|powierzchni\w*|przekr(?:ój|oju|oje|ojów|ojem)",
     "mass": r"mas(?:a|y|ę|ą|ie)|waż(?:y|ą|ący|ące|ącego)|wag(?:a|i|ę)",
     "density": r"gęstoś\w+",
@@ -148,7 +148,7 @@ _QUANTITIES: Final = {
     "yield": r"uzysk\w*",
     "shrinkage": r"skurcz\w*",
     "ratio": r"stosun\w+|przełożeni\w+",
-    "fraction": r"udział\w*(?: wypełnionej objętości)?",
+    "fraction": r"udział\w*",
     "time": r"czas\w*|trwa",
     "size": (
         r"rozmiar\w*|wymiar\w*|sześcian\w*|płyt\w*|blok\w*|walc(?:a|u|em|e|ów)?|walec|"
@@ -349,7 +349,7 @@ LEXICON: Final = Lexicon(
         "metal": r"metal\w*",
         "gate": r"wlew\w*",
         "above": r"nad|powyżej",
-        "filled": r"wypełnion\w+",
+        "filled": r"wypełnion\w+(?: objętości)?",
         "exceeds": r"przekracz\w+",
     },
     splitters=(
