@@ -4,8 +4,8 @@ name: Build Windows
 # bundle, Inno Setup installer, install test. See installer/README.md.
 
 on:
-  # Pull requests and pushes to main build only when something that the job reads changed: what
-  # goes into the bundle, and the scripts, tests and local action that its steps run. The push
+  # Pull requests and pushes to main build only when a file of these lists changed: what goes
+  # into the bundle, and the scripts, tests and local action of the bundle build. The push
   # runs give main a native-binaries-inventory artifact to compare pull requests against.
   # The two lists must stay the same: tools/tests/test_workflow_tool_paths.py checks it.
   push:

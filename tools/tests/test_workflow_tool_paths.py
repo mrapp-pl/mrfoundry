@@ -329,6 +329,11 @@ def test_build_windows_paths_cover_the_tests_it_runs() -> None:
         "packages/mrf-native/CMakeLists.txt",
         "packages/mrf-native/src/native.cpp",
         "pyproject.toml",
+        # tools/third_party_licenses.py loads the notices modules by file path.
+        "tools/notices_native.py",
+        "tools/notices_ocp.py",
+        "tools/notices_qt.py",
+        "tools/notices_vtk.py",
         "uv.lock",
     ],
 )
