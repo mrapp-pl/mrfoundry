@@ -155,6 +155,19 @@ the hot spot threshold; it may be a separate hot spot that the grid does not res
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
 
+**The zones share metal in an arbitrary way.** Metal without a hot spot of its own, such as a wall
+that joins several bosses or a bar between two blocks, can go as a whole to one zone. When it is
+joined to several zones equally well, the choice is arbitrary, and equal bosses can get very
+different zones. Equally well means that the radii of the narrowest places on the way differ by no
+more than half a voxel diagonal. A zone with more than 10 % of such volume warns: "N % of the volume
+of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is
+joined best. Equal parts of the casting can get different zones, so do not rely on the volume and
+the modulus of these zones. A finer voxel spacing may not change that."
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones. Their volume and modulus
+depend on the choice too, although only the zone that got the metal warns. For a riser, calculate
+the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
+equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+
 **The voxel volume does not match the model.** The zone moduli take their volume from voxels
 and their cooling area from the surface. If the voxel volume of all zones together differs
 from the volume enclosed by the surface by more than 8 %, the moduli and `k` are unreliable.
