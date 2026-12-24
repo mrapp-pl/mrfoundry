@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from mrfoundry.analysis.feeding import FeedingAnalysis, feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis
+from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.workflow import StageReporter
@@ -45,18 +46,27 @@ def run_hot_spot_convergence(
     mesh: SurfaceMesh,
     min_prominence_m: float | None,
     report_stage: StageReporter,
+    *,
+    threads: int | None = None,
 ) -> HotSpotConvergence:
     """Compare the hot spots of the shown analysis (spacing h) with those at h/2.
 
     ``mesh`` is the surface mesh the shown field was computed from; h is the voxel spacing
     of ``shown`` and the default grid alignment is used. ``min_prominence_m`` is the
     prominence threshold for both grids, or ``None`` for the default of each grid.
+    ``threads`` is the number of threads, ``None`` for all available
+    (:func:`~mrfoundry.app.cli_analysis.analysis_threads`); the result does not depend on it.
 
     Raises:
         ValueError: Invalid spacing or threshold, or an error of the grid generator.
     """
     report_stage(STAGE_HOT_SPOT_CONVERGENCE)
-    return hot_spot_convergence(mesh, shown.spacing_m, min_prominence_m=min_prominence_m)
+    return hot_spot_convergence(
+        mesh,
+        shown.spacing_m,
+        min_prominence_m=min_prominence_m,
+        parallel=analysis_threads() if threads is None else threads,
+    )
 
 
 def run_feeding_routes(

@@ -33,7 +33,7 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.005
@@ -55,8 +55,9 @@ DUMBBELL = _boxes(
 
 # A 60 mm cube joined by a 20 mm x 20 mm bar to a 30 mm block. Every face lies on a voxel
 # face of both grids (bounding-box alignment, coordinates in multiples of h/2 and even voxel
-# counts across every box), so the distance field is exact on both: the block's peak is
-# 15 mm, the bar's pass 10 mm, the block's prominence 5 mm. That lies between the default
+# counts across every box), so the maximum of the distance field in every box is half a voxel
+# below half its width on both: the block's peak is 15 mm - h/2, the bar's pass 10 mm - h/2,
+# the block's prominence 5 mm. That lies between the default
 # thresholds of the two grids, one voxel diagonal: sqrt(3) * 5 mm = 8.66 mm at h and
 # 4.33 mm at h/2. The block is a hot spot only on the fine grid.
 BLOCK_PROMINENCE_M = 0.005
@@ -65,6 +66,22 @@ BLOCK_BETWEEN_THRESHOLDS = _boxes(
     ((0.06, 0.02, 0.02), (0.1, 0.04, 0.04)),
     ((0.1, 0.015, 0.015), (0.13, 0.045, 0.045)),
 )
+
+
+def _compare_bare_grids(
+    mesh: SurfaceMesh, spacing_m: float, alignment: Alignment = DEFAULT_ALIGNMENT
+) -> HotSpotComparison:
+    """The comparison at h and h/2 on the fields of the bare voxel grids.
+
+    Some solids below were chosen for the errors of that field, which move the hot spot from
+    one grid to the other; the exact field of the same grids does not.
+    """
+    coarse, fine = (
+        find_hot_spots(distance_field_m(generate_voxel_grid(mesh, h, alignment=alignment).grid))
+        for h in (spacing_m, spacing_m / 2)
+    )
+    return compare_hot_spots(coarse, fine)
+
 
 T0_SOLIDS = {
     "cube": t0.cube(0.1),
@@ -257,7 +274,8 @@ def test_hot_spot_found_only_on_the_finer_grid_warns() -> None:
     assert block.grid == "fine"
     assert block.zone == 2
     assert 0.1 <= block.position_m[0] <= 0.13
-    assert block.inscribed_radius_m == pytest.approx(0.015, rel=1e-6)
+    # Half a voxel of the fine grid (h/2) below the true 15 mm.
+    assert block.inscribed_radius_m == pytest.approx(0.015 - 0.25 * H, rel=1e-6)
     fine_block = result.fine.hot_spots[1]
     assert fine_block.prominence_m == pytest.approx(BLOCK_PROMINENCE_M, rel=1e-6)
     assert block.nearest_zone == 1
@@ -390,7 +408,8 @@ def test_matching_takes_the_second_nearest_when_the_nearest_is_taken() -> None:
 # radius 20 and 21 mm) with a pass of 18 mm between them, prominences of 2 and 3 mm. Both
 # grids keep one hot spot, but in different cubes: the coarse grid (h = 2.5 mm, threshold
 # 4.3 mm) overestimates the smaller cube most and holds the larger one as an unresolved
-# maximum, the fine grid puts its hot spot in the larger cube.
+# maximum, the fine grid puts its hot spot in the larger cube. This is on the bare grids; the
+# exact field puts both hot spots in the larger cube.
 BAR_BETWEEN_CUBES = _boxes(
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
     ((0.04, 0.002, 0.002), (0.12, 0.038, 0.038)),
@@ -399,8 +418,7 @@ BAR_BETWEEN_CUBES = _boxes(
 
 
 def test_a_hot_spot_that_moves_to_another_cube_with_the_grid_warns() -> None:
-    result = hot_spot_convergence(BAR_BETWEEN_CUBES, 0.0025)
-    comparison = result.comparison
+    comparison = _compare_bare_grids(BAR_BETWEEN_CUBES, 0.0025)
 
     assert comparison.coarse_count == comparison.fine_count == 1
     (coarse_spot,) = comparison.coarse.hot_spots
@@ -422,7 +440,6 @@ def test_a_hot_spot_that_moves_to_another_cube_with_the_grid_warns() -> None:
         assert "beyond the match tolerance" in unmatched.warning.message
     assert coarse_spot.position_m[0] + unmatched_coarse.reach_m < 0.12  # not the larger cube
     assert not comparison.agrees
-    assert result.has_warnings
     assert comparison.warnings == (unmatched_coarse.warning, unmatched_fine.warning)
     assert all(w.quantity == HOT_SPOT_UNMATCHED_QUANTITY for w in comparison.warnings)
     assert all(w.code == WarningCode.OUT_OF_RANGE for w in comparison.warnings)
@@ -446,8 +463,7 @@ SECOND_CUBE_START_X_M = 0.03632
 
 
 def test_position_region_stops_at_the_saddle_of_an_unresolved_maximum() -> None:
-    result = hot_spot_convergence(BAR_BETWEEN_NEAR_TWIN_CUBES, 0.002, alignment=Alignment.none())
-    comparison = result.comparison
+    comparison = _compare_bare_grids(BAR_BETWEEN_NEAR_TWIN_CUBES, 0.002, Alignment.none())
 
     assert comparison.coarse_count == comparison.fine_count == 1
     (fine_spot,) = comparison.fine.hot_spots
@@ -465,7 +481,6 @@ def test_position_region_stops_at_the_saddle_of_an_unresolved_maximum() -> None:
     assert match.offset_m > match.offset_limit_m
     assert not match.position_converged
     assert not comparison.agrees
-    assert result.has_warnings
     (warning,) = comparison.warnings
     assert warning is match.warning
     assert warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY
@@ -475,6 +490,23 @@ def test_position_region_stops_at_the_saddle_of_an_unresolved_maximum() -> None:
     assert warning.valid_range.max == match.offset_limit_m
     assert not warning.valid_range.contains(warning.value)
     assert "depends on the grid" in warning.message
+    _assert_consistent(comparison)
+
+
+@pytest.mark.parametrize(
+    ("mesh", "spacing_m", "alignment"),
+    [
+        (BAR_BETWEEN_CUBES, 0.0025, DEFAULT_ALIGNMENT),
+        (BAR_BETWEEN_NEAR_TWIN_CUBES, 0.002, Alignment.none()),
+    ],
+    ids=["cubes", "near twin cubes"],
+)
+def test_the_exact_field_agrees_where_the_bare_grids_do_not(
+    mesh: SurfaceMesh, spacing_m: float, alignment: Alignment
+) -> None:
+    comparison = hot_spot_convergence(mesh, spacing_m, alignment=alignment).comparison
+    assert comparison.agrees
+    assert len(comparison.matches) == 1
     _assert_consistent(comparison)
 
 

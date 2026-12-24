@@ -341,14 +341,20 @@ def test_skip_lines_print_each_voxels_target_exactly(
 def test_result_line_prints_the_voxels_target_exactly(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def fake_run_case(case: object, repeat: int, limit_bytes: int, poll_s: float) -> object:
+    seen: list[int] = []
+
+    def fake_run_case(
+        case: object, repeat: int, limit_bytes: int, poll_s: float, threads: int
+    ) -> object:
         assert isinstance(case, bench.Case)
+        seen.append(threads)
         return bench.CaseResult(case.shape, case.target_voxels, "failed", detail="fake")
 
     monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
     monkeypatch.setattr(bench, "run_case", fake_run_case)
     code = bench.main(["--shape", "block", "--voxels", "1.5e6", "2.5e6", "--min-free-gb", "0"])
     assert code == 0
+    assert seen == [1, 1]  # one thread without --threads
     lines = capsys.readouterr().out.splitlines()
     assert [line.split(":")[0] for line in lines] == [
         "zones block target 1500000",
