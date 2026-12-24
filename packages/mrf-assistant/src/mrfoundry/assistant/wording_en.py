@@ -153,6 +153,7 @@ ENGLISH: Final = Wording(
         "Inscribed radius of analysis {analysis}: measured from a voxel center. It can be too "
         "large or too small, and no bound for that is known."
     ),
+    joined_zones="(zones {} and {})",
     neck_bound=(
         "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
         "most this: {shortfall}; {excess}"
@@ -162,7 +163,7 @@ ENGLISH: Final = Wording(
         "bound for that is known."
     ),
     neck_not_shown=(
-        "The voxel grid cannot tell whether metal connects the two zones at all: {value}"
+        "The voxel grid does not show that metal connects the two zones at all: {value}"
     ),
     deficit_bound=(
         "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "

@@ -89,6 +89,8 @@ class Wording:
     number of the analysis."""
     radius_without_bound: str
     """As :attr:`radius_to_voxels`, when the log does not say what was measured to."""
+    joined_zones: str
+    """The two zones that a neck joins, after its number, e.g. ``(zones 1 and 3)``."""
     neck_bound: str
     """The radius of a neck was taken from the voxel grid. It can be too small by at most the
     ``{shortfall}`` and too large by at most the ``{excess}``; both have their names."""
@@ -96,8 +98,8 @@ class Wording:
     """The radius of a neck was taken from the voxel grid. It can be too small or too large, and
     no bound for that is known."""
     neck_not_shown: str
-    """The voxel grid cannot tell whether metal connects the two zones of a neck at all.
-    ``{value}`` names the neck, e.g. ``connection shown by the voxel grid of neck 1: no``."""
+    """The voxel grid does not show that metal connects the two zones of a neck at all.
+    ``{value}`` names the neck, e.g. ``radius of neck 1 (zones 1 and 3): 2.00 mm``."""
     deficit_bound: str
     """A deficit of radius on a feeding route was taken from the voxel grid. It can be too large,
     with no bound given, or too small by at most the ``{value}``, which has its name. ``{risers}``

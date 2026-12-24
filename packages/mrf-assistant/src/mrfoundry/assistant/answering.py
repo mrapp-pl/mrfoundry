@@ -96,8 +96,9 @@ _INSCRIBED_RADIUS_RE: Final = re.compile(
 _NECK_RADIUS_RE: Final = re.compile(
     r"((?:/routes/\d+)?/necks/\d+/neck_radius|/routes/\d+/bottleneck_radius)_m\Z"
 )
-_OF_NECKS_RE: Final = re.compile(r"/necks/\d+(?=/)|(?P<route>/routes/\d+)(?=/)")
-"""The path of a neck or of a feeding route that a value belongs to."""
+_NECK_RE: Final = re.compile(r"/necks/\d+(?=/)")
+_ROUTE_RE: Final = re.compile(r"/routes/\d+(?=/)")
+_OF_ROUTES_RE: Final = re.compile(r"/(?:routes|riser_zones)(?:/|\Z)")
 _DEFICIT_RE: Final = re.compile(r"(/routes/\d+/(?:max_|necks/\d+/)deficit)_m\Z")
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
@@ -555,6 +556,18 @@ def _neck_errors(
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
+def _necks_behind(view: CallView, path: str) -> list[str]:
+    """Return the paths of the necks that the value at ``path`` rests on."""
+    if match := _NECK_RE.match(path):
+        return [match[0]]
+    if match := _ROUTE_RE.match(path):
+        path = f"{match[0]}/necks"
+    necks = view.entry(path)
+    if necks is None or necks.key != "necks" or not isinstance(necks.value, tuple):
+        return []
+    return [f"{path}/{index}" for index in range(len(necks.value))]
+
+
 def _necks_not_shown(
     resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
 ) -> list[AnswerPart]:
@@ -565,20 +578,14 @@ def _necks_not_shown(
     records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
     parts = []
     for call_id, path in _entries(resolved):
-        if (match := _OF_NECKS_RE.match(path)) is None:
-            continue
         view = CallView(records[call_id])
-        necks = [match[0]]
-        if match["route"] is not None:
-            entry = view.entry(f"{match[0]}/necks")
-            count = len(entry.value) if entry and isinstance(entry.value, tuple) else 0
-            necks = [f"{match[0]}/necks/{index}" for index in range(count)]
-        for neck in necks:
+        for neck in _necks_behind(view, path):
             shown = view.entry(f"{neck}/is_connection_shown")
-            if shown is not None and shown.value is False:
-                value = _logged(call_id, shown.path, log, wording, user_texts)
-                text = wording.neck_not_shown.format(value=value)
-                parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, shown.path))
+            if shown is None or shown.value is True:
+                continue
+            value = _logged(call_id, f"{neck}/neck_radius_m", log, wording, user_texts)
+            text = wording.neck_not_shown.format(value=value)
+            parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, shown.path))
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
@@ -616,7 +623,7 @@ def _riser_selections(resolved: ResolvedAnswer, log: CallLog, wording: Wording) 
     """
     shown = _entries(resolved)
     named = {call_id for call_id, path in shown if _DEFICIT_RE.match(path)}
-    call_ids = {call_id for call_id, path in shown if path.startswith("/routes/")} - named
+    call_ids = {call_id for call_id, path in shown if _OF_ROUTES_RE.match(path)} - named
     texts = {
         wording.riser_selection.format(risers=_risers(record)): record.call_id
         for record in log.records

@@ -421,6 +421,7 @@ class _Resolver:
         self._comparisons: dict[str, Comparison | None] = {}
         self._named_part: tuple[str, tuple[str, ...]] | None = None
         """The part that the text right before names: the call and the keys of the item."""
+        self._has_several_analyses: bool | None = None
         self._range_warnings: dict[str, list[Segment]] = {}
         self.warnings: dict[Segment, list[Segment]] = {}
 
@@ -572,7 +573,12 @@ class _Resolver:
             raise _RejectedError(ReferenceProblem.PLACE)
 
     def _part(self, name: str, view: CallView, path: str) -> Segment:
-        """Return the name of a part, with the warnings of its call but without a mark."""
+        """Return the name of a part, with the warnings of its call.
+
+        Its only mark is the analysis: zone 2 of another analysis can be another zone.
+        """
+        if (analysis := self._analysis(view)) and analysis != name:
+            name = f"{name} ({analysis})"
         call_id, warnings = view.record.call_id, self._call_warnings(view)
         kind, has_warning = SegmentKind.LOGGED_VALUE, bool(warnings)
         segment = Segment(kind, name, call_id, path, has_warning=has_warning)
@@ -629,6 +635,9 @@ class _Resolver:
             chosen = view.chosen_parts(words)
             name = f"{entry_name(entry, words)} " if chosen else ""
             marks += [x for x in chosen if f"{x} " not in name]
+        analysis = self._analysis(view)
+        if analysis and analysis not in marks:
+            marks.append(analysis)
         if self._is_in_other_tool(view, entry, phrase):
             marks.append(tool_name(record, words))
         warnings = self._call_warnings(view)
@@ -650,6 +659,17 @@ class _Resolver:
         if warnings:
             self.warnings[segment] = warnings
         return segment
+
+    def _analysis(self, view: CallView) -> str:
+        """Return the analysis of a call when the log has results of several, else ``""``."""
+        if self._has_several_analyses is None:
+            numbers = {
+                self._view(record.call_id).analysis_number
+                for record in self._records.values()
+                if record.output is not None
+            }
+            self._has_several_analyses = len(numbers - {None}) > 1
+        return view.analysis_name(self._wording) if self._has_several_analyses else ""
 
     def _call_warnings(self, view: CallView) -> list[Segment]:
         return [self._warning(view, warning) for warning in view.record.warnings]

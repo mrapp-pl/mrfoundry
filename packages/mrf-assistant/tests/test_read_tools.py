@@ -1136,8 +1136,8 @@ def test_remarks_about_radii_are_in_the_words_of_the_language(
     monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
     answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks/0/neck_radius_m]].")
     (remark,) = _remarks(answer)
-    assert remark.text.startswith("N largest shortfall of the radius of neck 1: ")
-    assert " / largest excess of the radius of neck 1: " in remark.text
+    assert remark.text.startswith("N largest shortfall of the radius of neck 1 (zones 1 and 2): ")
+    assert " / largest excess of the radius of neck 1 (zones 1 and 2): " in remark.text
 
 
 def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> None:
@@ -1145,8 +1145,8 @@ def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> Non
     (remark,) = _remarks(_answer_about_radii(dumbbell, f"The result: {neck}.\nAgain: {neck}."))
     assert remark.text.startswith("Radius of a neck: taken from the voxel grid. ")
     assert (remark.call_id, remark.path) == ("call-2", "/necks/0/neck_radius_m")
-    assert "largest shortfall of the radius of neck 1: " in remark.text
-    assert "largest excess of the radius of neck 1: " in remark.text
+    assert "largest shortfall of the radius of neck 1 (zones 1 and 2): " in remark.text
+    assert "largest excess of the radius of neck 1 (zones 1 and 2): " in remark.text
     both = f"The results: {neck}, [[call-2:/zones/0/inscribed_radius_m]]."
     starts = [part.text.split(":")[0] for part in _remarks(_answer_about_radii(dumbbell, both))]
     assert starts == ["Inscribed radius of analysis 1", "Radius of a neck"]
@@ -1303,12 +1303,12 @@ def _answer_about_routes(context: ToolContext, answer: str) -> Answer:
         ),
         (
             "/routes/0/necks/1/deficit_m",
-            "deficit of radius of neck 1 on the route of zone 2: 30.0 mm",
+            "deficit of radius of neck 1 (zones 1 and 3) on the route of zone 2: 30.0 mm",
             "Deficit of radius (zones with a riser: 1): ",
         ),
         (
             "/routes/0/necks/1/neck_radius_m",
-            "radius of neck 1 on the route of zone 2: 7.50 mm",
+            "radius of neck 1 (zones 1 and 3) on the route of zone 2: 7.50 mm",
             "Radius of a neck: ",
         ),
         (
@@ -1318,7 +1318,8 @@ def _answer_about_routes(context: ToolContext, answer: str) -> Answer:
         ),
         (
             "/routes/0/necks/0/far_peak_radius_m",
-            "largest inscribed radius before the neck of neck 2 on the route of zone 2: 37.5 mm",
+            "largest inscribed radius before the neck of neck 2 (zones 2 and 3) on the route of "
+            "zone 2: 37.5 mm",
             "Inscribed radius of analysis 1: ",
         ),
     ],
@@ -1343,7 +1344,7 @@ def test_the_radius_of_a_neck_without_a_bound_says_so(
     assert _remarks(answer)[0].text == ENGLISH.neck_without_bound
 
 
-_NOT_SHOWN = "The voxel grid cannot tell whether metal connects the two zones at all: "
+_NOT_SHOWN = "The voxel grid does not show that metal connects the two zones at all: "
 
 
 def _neck_that_may_be_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1364,10 +1365,10 @@ def _neck_that_may_be_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("path", "necks"),
     [
-        ("/routes/0/max_deficit_m", ["neck 1 on the route of zone 2"]),
-        ("/routes/0/is_connected_to_riser", ["neck 1 on the route of zone 2"]),
-        ("/routes/0/necks/0/neck_radius_m", ["neck 1 on the route of zone 2"]),
-        ("/routes/1/bottleneck_radius_m", ["neck 1 on the route of zone 3"]),
+        ("/routes/0/max_deficit_m", ["neck 1 (zones 1 and 3) on the route of zone 2"]),
+        ("/routes/0/is_connected_to_riser", ["neck 1 (zones 1 and 3) on the route of zone 2"]),
+        ("/routes/0/necks/0/neck_radius_m", ["neck 1 (zones 1 and 3) on the route of zone 2"]),
+        ("/routes/1/bottleneck_radius_m", ["neck 1 (zones 1 and 3) on the route of zone 3"]),
         ("/routes/2/is_connected_to_riser", []),
     ],
 )
@@ -1377,10 +1378,27 @@ def test_a_neck_that_may_be_a_gap_is_named(
     _neck_that_may_be_a_gap(monkeypatch)
     answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:{path}]].")
     texts = [part.text for part in _remarks(answer) if part.text.startswith(_NOT_SHOWN)]
-    assert texts == [
-        f"{_NOT_SHOWN}connection shown by the voxel grid of {neck}: no (see the warning)"
-        for neck in necks
+    assert [text.removeprefix(_NOT_SHOWN).partition(": ")[0] for text in texts] == [
+        f"radius of {neck}" for neck in necks
     ]
+
+
+def test_without_a_bound_no_connection_is_shown(
+    four_cubes: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(read_tools, "load_distance_field", _old_field)
+    context = _with_risers(four_cubes, 1)
+    answer = _answer_about_routes(
+        context, "The result: [[call-1:/routes/0/is_connected_to_riser]]."
+    )
+    assert len([x for x in _remarks(answer) if x.text.startswith(_NOT_SHOWN)]) == 2
+
+
+@pytest.mark.parametrize("path", ["/routes:count", "/riser_zones/0", "/riser_zones:count"])
+def test_the_selection_is_named_with_lists_too(four_cubes: ToolContext, path: str) -> None:
+    answer = _answer_about_routes(_with_risers(four_cubes, 1, 4), f"The result: [[call-1:{path}]].")
+    (remark,) = _remarks(answer)
+    assert remark.text.endswith(": 1, 4")
 
 
 def test_a_neck_of_the_zones_that_may_be_a_gap_is_named(
@@ -1389,6 +1407,8 @@ def test_a_neck_of_the_zones_that_may_be_a_gap_is_named(
     _neck_that_may_be_a_gap(monkeypatch)
     answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks/0/neck_radius_m]].")
     assert _NOT_SHOWN in _remarks(answer)[1].text
+    answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks:count]].")
+    assert _NOT_SHOWN in _remarks(answer)[0].text
 
 
 def test_the_radii_of_necks_are_compared_with_their_uncertainties(
@@ -1410,7 +1430,7 @@ def test_a_deficit_without_a_bound_says_so(
     context = _with_risers(four_cubes, 1)
     assert _output(_run(context, "feeding_routes"))["routes"][0]["max_deficit_error_m"] is None
     answer = _answer_about_routes(context, "The result: [[call-1:/routes/0/max_deficit_m]].")
-    (part,) = _remarks(answer)
+    (part,) = [x for x in _remarks(answer) if x.text.startswith("Deficit of radius")]
     assert "It can be too small or too large, and no bound for that is known." in part.text
 
 

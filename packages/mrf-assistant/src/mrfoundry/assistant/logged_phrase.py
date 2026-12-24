@@ -28,6 +28,8 @@ _PART_KEYS: Final[Mapping[str, str]] = {
     "zone_b": "zones",
 }
 """Keys with the number of a part, and the key of that part in the wording."""
+_JOINED_ZONES: Final = (("zone_a", "zone_b"), ("near_zone", "far_zone"))
+_ANALYSIS_KEY: Final = "analysis_number"
 _ZONE_KEY: Final = "zone"
 """The only one of them that says where an item belongs: a neck joins two zones."""
 _ZONE_NUMBER_RE: Final = re.compile(r"(?:^|_)zones?$")
@@ -223,6 +225,18 @@ class CallView:
         """The numbers of the output outside their validity range."""
         paths = [path for path, n in self._outputs.items() if n.in_valid_range is False]
         return [entry for path in paths if (entry := self.entry(path)) is not None]
+
+    @property
+    def analysis_number(self) -> int | None:
+        """The analysis that the result comes from, ``None`` for other calculations."""
+        assert self.record.output is not None
+        number = self.record.output.data.get(_ANALYSIS_KEY)
+        return number if _is_number(number) else None
+
+    def analysis_name(self, wording: Wording) -> str:
+        """Return ``analysis 1``, or ``""`` for a calculation without an analysis."""
+        number = self.analysis_number
+        return "" if number is None else f"{_part('analysis', wording).name} {number}"
 
     def chosen_parts(self, wording: Wording) -> list[str]:
         """Return the parts that the call was made for: ``zone 3``."""
@@ -436,9 +450,18 @@ def _parts(entry: Entry, wording: Wording) -> Iterator[str]:
         list_key = levels[index - 1].key if index else ""
         own = _own_key(levels[index - 1].value, int(level.key), list_key) if index else None
         number = int(level.key) + 1 if own is None else level.value[own]
-        yield f"{_part(list_key, wording).of} {number}"
+        yield f"{_part(list_key, wording).of} {number}{_joined_zones(level.value, wording)}"
         if own is None and _is_number(level.value.get(_ZONE_KEY)):
             yield f"{_part(_PART_KEYS[_ZONE_KEY], wording).of} {level.value[_ZONE_KEY]}"
+
+
+def _joined_zones(item: Mapping[str, object], wording: Wording) -> str:
+    """Return the two zones that a neck joins: its number alone does not say where it is."""
+    for keys in _JOINED_ZONES:
+        zones = [zone for key in keys if isinstance(zone := item.get(key), int)]
+        if len(zones) == len(keys):
+            return f" {wording.joined_zones.format(*sorted(zones))}"
+    return ""
 
 
 def _place(entry: Entry, wording: Wording, tool_name: str) -> str:
