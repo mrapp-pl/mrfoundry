@@ -23,7 +23,8 @@ components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, d
 Unicode database and others). They get their own entries,
 see ``runtime_notices``. So do the libraries in ``vtk.libs`` of the vtk wheel (HDF5,
 netCDF, libxml2, SQLite, zlib and others), whose texts are in ``notices_vtk.py``, and the
-libraries compiled into our own extension module (``notices_native.py``).
+libraries compiled into our own extension module (``notices_native.py``). When ``mrf-app``
+depends on h5py, the libraries inside the h5py wheel are listed too (``notices_h5py.py``).
 
 Usage (from the repository root)::
 
@@ -2574,6 +2575,11 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     if root == ROOT_DISTRIBUTION:
         extra, extra_problems = runtime_notices()
         notices += extra
+        for dist in dists:
+            if canonicalize_name(dist.metadata["Name"]) == "h5py":
+                notices += _sibling_module("notices_h5py").h5py_notices(
+                    sys.modules[__name__], dist.version, windows=sys.platform == "win32"
+                )
         problems += extra_problems
     return sorted(notices, key=lambda n: n.name.lower()), problems
 
