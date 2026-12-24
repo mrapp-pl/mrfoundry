@@ -235,16 +235,18 @@ double largest_coordinate(const Vec3& position) noexcept {
 // Claim: if the computed distance of the point to the slab of a node N is above the rounded sum
 // best + slab_margin, then d(p, T) > best for every triangle T in N.
 //
-// Proof. Let e = 2^-53, let S be the sum of `scale` and the largest coordinate of the point, and
-// let D be the exact distance from p to T.
+// Proof. Let e = 2^-53, let S be the sum of `scale` and the largest absolute coordinate of the
+// point, and let D be the exact distance from p to T.
 // (a) The normal n has a length of at most 1, so |n . p - n . x| <= D for the nearest point x of T,
 //     and n . x lies between the smallest and the largest n . vertex of T. With exact arithmetic
 //     the distance to the slab is therefore at most D.
 // (b) Each computed product n . p, n . vertex has an error below 8 * e * S, and the subtraction one
 //     below 4 * e * S. So the computed distance to the slab is at most D + 20 * e * S.
 // (c) d(p, T) is at least D minus a small multiple of e * s, where s <= 8 * S (accuracy at
-//     raw_distance_sq; an edge or a height that is left out can only make d larger), and it is
-//     never below the computed distance to the box, which only makes it larger.
+//     raw_distance_sq). That holds for thin triangles too: a foot on the plane can be far off, but
+//     it is used only where its computed coordinates lie in the triangle, so it is the distance to
+//     a point of T, up to rounding. An edge or a height that is left out, and the distance to the
+//     box as the lower bound, can only make d larger.
 // (d) best <= 4 * S, so the rounded sum is at least best + slab_margin - 5 * e * S.
 // Together d(p, T) > best + slab_margin - k * e * S, where k is some hundreds at most. The margin
 // is 2^-40 * S = 8192 * e * S. It costs nothing: it is far below the size of any triangle that

@@ -380,6 +380,22 @@ def test_ties_above_a_plane_are_not_lost(offset_m: float) -> None:
     np.testing.assert_array_equal(triangle, alone.argmin(axis=1))
 
 
+def test_ties_near_the_origin_are_not_lost_when_the_triangles_are_large() -> None:
+    """The rounding of a slab grows with the mesh, not only with the coordinates of the point."""
+    rng = np.random.default_rng(1072)
+    steps = np.linspace(-1.0, 1.0, 7)
+    corners = np.stack(np.meshgrid(steps, steps, [0.0], indexing="ij"), axis=-1).reshape(-1, 3)
+    _, faces = oblique_plane(6)
+    for _ in range(40):
+        axes = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        vertices = corners @ axes.T
+        points = np.logspace(-12.0, -4.0, 25)[:, None] * axes[:, 2]
+        alone = single_triangle_distances(points, vertices, faces)
+        distance, triangle = TriangleBvh(vertices, faces).nearest(points)
+        np.testing.assert_array_equal(distance, alone.min(axis=1))
+        np.testing.assert_array_equal(triangle, alone.argmin(axis=1))
+
+
 def test_ties_go_to_the_lowest_triangle() -> None:
     vertices, faces = box_mesh((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0))
     bvh = TriangleBvh(vertices, faces)
