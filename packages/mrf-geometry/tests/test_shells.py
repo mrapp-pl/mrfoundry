@@ -423,13 +423,15 @@ def test_equal_bodies_of_opposite_orientation_are_not_a_matter_of_the_whole_surf
     )
 
 
-def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_volume() -> None:
+def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # A double-sided triangle. Its volume is zero, but the volume of the surface is summed from
     # another origin than that of the shell and can be rounded to a value above zero. The value is
     # set here, because the rounding differs between platforms.
     corners_m = np.array([[0.1, 0.2, 0.3], [0.15, 0.21, 0.3], [0.1, 0.27, 0.3]])
     mesh = SurfaceMesh.from_arrays(corners_m, np.array([[0, 1, 2], [0, 2, 1]]))
-    mesh.__dict__["volume_m3"] = 1e-22
+    monkeypatch.setattr("mrfoundry.geometry.surface_mesh._signed_volume_m3", lambda surface: 1e-22)
     assert find_shells(mesh).shells[0].volume_m3 == 0.0
     (warning,) = [
         found
