@@ -514,7 +514,7 @@ class GatingCalculation:
 
         ``False`` when the casting fills only in part, and with risers: whether the metal level
         reaches their tops is not checked. The pour time belongs to the gross poured mass, so only
-        with ``True`` does a choke that is too narrow mean a longer pour.
+        with ``True`` does a narrower or wider choke mean a longer or shorter pour.
         """
         return _whole_poured_mass_can_fill(self.fill_head, self.masses)
 
@@ -1266,23 +1266,24 @@ def _entered_area_warnings(
 ) -> list[RuleWarning]:
     """Warn when the entered ingates move or resize the choke, the smallest element.
 
-    A narrower one means a longer pour only when the whole poured mass goes into the mold. A wider
-    one means a shorter pour in any case.
+    Only when the whole poured mass is known to go into the mold does another choke mean another
+    pour time. Risers leave that open in both directions: the effective head leaves them out.
     """
     total = _open_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)
     if math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL):
         return []
     side = "narrower" if smallest < choke_m2 else "wider"
-    if smallest < choke_m2 and not whole_mass_can_fill:
-        effect = (
-            "at the calculated effective head the flow is smaller than the calculated flow, for "
-            "which the ingate velocities are given"
-        )
-    else:
+    if whole_mass_can_fill:
         effect = (
             f"the pour takes {'more' if smallest < choke_m2 else 'less'} time than the requested "
             "pour time, for which the flow and the ingate velocities are given"
+        )
+    else:
+        effect = (
+            f"at the calculated effective head the flow is "
+            f"{'smaller' if smallest < choke_m2 else 'larger'} than the calculated flow, for "
+            "which the ingate velocities are given"
         )
     digits = _different_digits(smallest, choke_m2)
     counted = " of the ingates below the metal level" if some_left_out else ""

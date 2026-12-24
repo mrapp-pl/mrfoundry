@@ -471,10 +471,17 @@ _LESS_FLOW = {
 }
 
 
-def _with_less_flow(sentence: str, language: str) -> str:
-    """``sentence`` with what is true also when the casting fills only in part."""
+_MORE_FLOW = {
+    "en": _LESS_FLOW["en"].replace("smaller", "larger"),
+    "pl": _LESS_FLOW["pl"].replace("mniejszy", "większy"),
+}
+
+
+def _with_the_flow(sentence: str, language: str, *, less: bool = True) -> str:
+    """``sentence`` with what is true also when the casting fills only in part or has risers."""
     start = {"en": "so the pour takes", "pl": "więc zalewanie potrwa"}[language]
-    return sentence[: sentence.index(start)] + _LESS_FLOW[language]
+    flow = _LESS_FLOW if less else _MORE_FLOW
+    return sentence[: sentence.index(start)] + flow[language]
 
 
 @pytest.mark.parametrize(
@@ -504,9 +511,8 @@ def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
         side=side,
         effect=effect,
     )
-    if side in ("narrower", "mniejszy"):
-        # The box fills to 0.08 m of its 0.1 m, so the pour need not take longer.
-        sentence = _with_less_flow(sentence, language)
+    # The box fills to 0.08 m of its 0.1 m, so the pour time is not known.
+    sentence = _with_the_flow(sentence, language, less=side in ("narrower", "mniejszy"))
     assert f"• {sentence}" in _warning_lines(shown.panel)
     assert sentence in shown.panel.summary_label.text()
 
@@ -527,7 +533,7 @@ def test_entered_ingates_in_a_partial_fill_do_not_make_the_pour_longer(
         side={"en": "narrower", "pl": "mniejszy"}[language],
         effect="",
     )
-    assert f"• {_with_less_flow(sentence, language)}" in _warning_lines(shown.panel)
+    assert f"• {_with_the_flow(sentence, language)}" in _warning_lines(shown.panel)
 
 
 def test_entered_ingates_make_the_pour_longer_next_to_one_at_the_top_of_a_full_casting(
@@ -563,14 +569,14 @@ _OPEN_AREAS = {
 
 
 @pytest.mark.parametrize(
-    ("language", "total", "choke", "intro"),
+    ("language", "total", "choke"),
     [
-        ("en", "6.31345", "12.6269", "The ingates that are left out change this. "),
-        ("pl", "6,31345", "12,6269", "Pominięte wlewy doprowadzające to zmieniają. "),
+        ("en", "6.31345", "12.6269"),
+        ("pl", "6,31345", "12,6269"),
     ],
 )
 def test_ratio_ingates_that_are_left_and_too_narrow_are_shown_with_both_areas(
-    shown: _Window, language: str, total: str, choke: str, intro: str
+    shown: _Window, language: str, total: str, choke: str
 ) -> None:
     """25 kg in 8 s are 25 / (7000 * 8) = 4.4642857e-4 m3/s. With H = C = 0.1 m the effective head
     is 0.025 m, so the choke is that flow over 0.5 sqrt(0.5) m/s, 12.6269 cm2; half of it is left.
@@ -580,7 +586,7 @@ def test_ratio_ingates_that_are_left_and_too_narrow_are_shown_with_both_areas(
     sentence = _OPEN_AREAS[language].format(total=total, choke=choke)
     assert f"• {sentence}" in _warning_lines(shown.panel)
     lines = shown.panel.summary_label.text().splitlines()
-    (index,) = [index for index, line in enumerate(lines) if line == f"{intro}{sentence}"]
+    index = lines.index(sentence)
     # It stands below the choke by the gating ratio.
     assert index > 0
     assert shown.panel.choke_element_text("ingate") in lines[index - 1]

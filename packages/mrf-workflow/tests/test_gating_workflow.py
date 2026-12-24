@@ -1183,10 +1183,23 @@ def test_a_partial_fill_does_not_say_that_a_narrow_ingate_makes_the_pour_longer(
     )
 
 
-def test_a_wider_choke_makes_the_pour_shorter_also_with_a_partial_fill() -> None:
+def test_a_wider_ingate_in_a_casting_with_risers_does_not_make_the_pour_shorter() -> None:
+    # The effective head leaves out the risers, which fill at a lower head than the casting.
+    wide = _entered(9e-4, 9e-4)
+    pressurized = {"gating_ratio": _PRESSURIZED, "ingates": wide}
+    shorter = "the pour takes less time than the requested pour time"
+    larger = "at the calculated effective head the flow is larger than the calculated flow"
+    for risers, text in (((), shorter), ((0.0005,), larger)):
+        result = calculate_gating(BOX, UP_Z, _inputs(riser_volumes_m3=risers, **pressurized))
+        message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
+        assert "wider than the calculated choke" in message
+        assert text in message
+
+
+def test_a_wider_ingate_in_a_partial_fill_has_a_larger_flow() -> None:
     result = _with_dry_ingates((3e-3, False), gating_ratio=_PRESSURIZED)
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
-    assert "the pour takes less time than the requested pour time" in message
+    assert "the flow is larger than the calculated flow, for which" in message
 
 
 @pytest.mark.parametrize(

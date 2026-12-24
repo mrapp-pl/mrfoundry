@@ -1145,7 +1145,7 @@ warning: the volume profile covers the casting alone: the risers fill together w
 - `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio and
   none of them is left out. When ingates are left out, the others can together be narrower than the
   choke. They are then the smallest element, and a warning gives both areas. With a filter there is
-  also the warning that the gating system `chokes at the ingate`, although `choke by the gating ratio`
+  also the warning that the gating system `chokes at the ingate`, even when `choke by the gating ratio`
   names the sprue bottom. With entered ingate areas (`area_m2`) another element can be the smallest: a
   warning then says so with its area.
 - The entered areas of all ingates together cannot be larger than the whole surface of the casting.
