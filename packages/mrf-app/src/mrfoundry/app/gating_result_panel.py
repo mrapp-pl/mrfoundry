@@ -466,11 +466,13 @@ class GatingResultPanel(QDockWidget):
             label = self.tr("{quantity} (for comparison only)").format(quantity=label)
         return label
 
-    def limit_check_text(self, exceeds_limit: bool | None) -> str:
-        """Return whether a velocity is above its limit, in words."""
-        if exceeds_limit is None:
+    def limit_check_text(self, ingate: IngateRow) -> str:
+        """Return whether the velocity is above its limit, or that the ingate is left out."""
+        if ingate.left_out:
+            return self.tr("left out")
+        if ingate.exceeds_limit is None:
             return MISSING
-        return self.tr("above the limit") if exceeds_limit else self.tr("within the limit")
+        return self.tr("above the limit") if ingate.exceeds_limit else self.tr("within the limit")
 
     def ingates_text(self) -> str:
         """Return the heading of the ingate table."""
@@ -544,7 +546,7 @@ class GatingResultPanel(QDockWidget):
             table.setItem(line, 0, _item(str(ingate.number), number=True))
             for column, cell in enumerate(cells, start=1):
                 table.setItem(line, column, _item(cell.text, number=True))
-            check = _item(self.limit_check_text(ingate.exceeds_limit))
+            check = _item(self.limit_check_text(ingate))
             if ingate.exceeds_limit:
                 font = check.font()
                 font.setBold(True)
@@ -700,8 +702,17 @@ class GatingResultPanel(QDockWidget):
             ).format(value=shown, low=low, high=high)
         # The total is compared as the calculation did: below the range the smallest element is
         # narrower than the choke, above it wider. Its own area is only in the English message.
+        # The total has only the ingates that are not left out.
+        some_left_out = self._rows is not None and any(row.left_out for row in self._rows.ingates)
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value < valid.min:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))
+            if some_left_out:
+                return self.tr(
+                    "With the entered areas of the ingates below the metal level, {total} cm² in "
+                    "total, the smallest element of the gating system is narrower than the "
+                    "calculated choke of {choke} cm², so the pour takes more time than the "
+                    "requested pour time."
+                ).format(total=total, choke=choke)
             return self.tr(
                 "With the entered ingate areas, {total} cm² in total, the smallest element of the "
                 "gating system is narrower than the calculated choke of {choke} cm², so the pour "
@@ -709,6 +720,13 @@ class GatingResultPanel(QDockWidget):
             ).format(total=total, choke=choke)
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value > valid.max:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            if some_left_out:
+                return self.tr(
+                    "With the entered areas of the ingates below the metal level, {total} cm² in "
+                    "total, the smallest element of the gating system is wider than the "
+                    "calculated choke of {choke} cm², so the pour takes less time than the "
+                    "requested pour time."
+                ).format(total=total, choke=choke)
             return self.tr(
                 "With the entered ingate areas, {total} cm² in total, the smallest element of the "
                 "gating system is wider than the calculated choke of {choke} cm², so the pour "

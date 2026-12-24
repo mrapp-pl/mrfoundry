@@ -623,12 +623,13 @@ CONTEXT_ELEMENTS = {
 
 
 @pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize("feature", ["calt", "liga"])
 @pytest.mark.parametrize("element", CONTEXT_ELEMENTS.values(), ids=CONTEXT_ELEMENTS.keys())
-def test_pdf_turns_contextual_alternates_off_in_every_element(
-    element: str, monkeypatch: pytest.MonkeyPatch
+def test_pdf_turns_the_font_feature_off_in_every_element(
+    element: str, feature: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Needs no font with contextual alternates: it reads the setting, not the text of the PDF.
-    tag = QFont.Tag("calt")
+    # Needs no font with the feature: it reads the setting, not the text of the PDF.
+    tag = QFont.Tag(feature)
     values: list[int | None] = []
 
     def read_fonts(document: QTextDocument, _writer: QPdfWriter) -> None:
@@ -648,20 +649,27 @@ def test_pdf_turns_contextual_alternates_off_in_every_element(
     assert values == [0]
 
 
+LIGATURE_TEXT = "casting, gating ratio, attribute, effective, profile, flow"
+"""Lato and Carlito join "ti" and "tt" here into glyphs with control characters as codes."""
+
+
 @pytest.fixture
-def inter_as_default_font(qapp: QApplication) -> Iterator[None]:
-    if "Inter" not in QFontDatabase.families():
-        pytest.skip("the font Inter is not installed")
+def default_font(request: pytest.FixtureRequest, qapp: QApplication) -> Iterator[None]:
+    family: str = request.param
+    if family not in QFontDatabase.families():
+        pytest.skip(f"the font {family} is not installed")
     before = qapp.font()
-    qapp.setFont(QFont("Inter"))
+    qapp.setFont(QFont(family))
     yield
     qapp.setFont(before)
 
 
-@pytest.mark.usefixtures("inter_as_default_font")
+@pytest.mark.usefixtures("default_font")
+@pytest.mark.parametrize("default_font", ["Inter", "Lato", "Carlito", "DejaVu Sans"], indirect=True)
+@pytest.mark.parametrize("text", [CONTEXT_TEXT, LIGATURE_TEXT], ids=["context", "ligatures"])
 @pytest.mark.parametrize("element", CONTEXT_ELEMENTS.values(), ids=CONTEXT_ELEMENTS.keys())
-def test_pdf_text_is_complete_with_inter_as_the_default_font(element: str) -> None:
-    document, buffer = _open_pdf_bytes(html_to_pdf_bytes(element.format(CONTEXT_TEXT)))
-    text = " ".join(document.getAllText(0).text().split())
+def test_pdf_text_is_complete_with_the_default_font(element: str, text: str) -> None:
+    document, buffer = _open_pdf_bytes(html_to_pdf_bytes(element.format(text)))
+    found = " ".join(document.getAllText(0).text().split())
     buffer.close()
-    assert CONTEXT_TEXT in text, ascii(text)
+    assert text in found, ascii(found)

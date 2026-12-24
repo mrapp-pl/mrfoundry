@@ -18,12 +18,21 @@ from pathlib import Path
 import pytest
 import trimesh
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QMenu, QTableWidget, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QTableWidget,
+    QWidget,
+)
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, gating_input_file
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
+from mrfoundry.report import gating_section
 
 pytestmark = pytest.mark.gui
 
@@ -234,6 +243,12 @@ def test_the_example_shows_what_the_program_calculates(
     captured = capsys.readouterr()
     _check_excerpt(shown, captured.out + captured.err)
 
+    (command,) = re.findall(r"`mrf (gating block\.mrcast [^`]*--html [^`]*)`", page)
+    assert cli.main(shlex.split(command)) == cli.EXIT_OK
+    written = (folder / "gating.html").read_text(encoding="utf-8")
+    assert "<h3>Limits of the model</h3>" in written
+    assert (folder / "gating.pdf").read_bytes().startswith(b"%PDF-")
+
 
 def _check_excerpt(shown: str, printed: str) -> None:
     """Check that ``shown`` is ``printed`` with some lines left out, each time at a ``...``."""
@@ -285,6 +300,192 @@ def test_the_page_says_what_the_calculation_is_not() -> None:
     # A key with this prefix names no source, as in the tests of the calculation.
     keys = {row[3] for table in _tables() if table[0] == _INPUT_HEADER for row in table[1:]}
     assert all(key.startswith("Fake") for key in keys - {""})
+
+
+def test_the_page_lists_the_limits_of_the_model() -> None:
+    """The list is that of the HTML page and the PDF, in the words of the window.
+
+    A test of ``mrf-report`` compares that list with the module docstring of
+    ``mrfoundry.workflow.gating``. When this test fails, update the page.
+    """
+    (section,) = re.findall(r"^### Limits of the model\n(.*?)^### ", _page(), re.M | re.S)
+    bullets = [
+        " ".join(bullet.split())
+        for bullet in re.findall(r"^- (.*?)(?=^- |^$)", section, re.M | re.S)
+    ]
+    words = {
+        "loss coefficient mu ": "loss coefficient μ ",
+        "the ratio of the peak flow to the mean flow": 'the "Peak-to-mean flow ratio"',
+    }
+    limits = "\n".join(gating_section._LIMITS)
+    for report, window in words.items():
+        assert limits.count(report) == 1
+        limits = limits.replace(report, window)
+    assert bullets == limits.split("\n")
+
+    text = " ".join(section.split())
+    assert (
+        "the option `--html` writes an HTML page and `--pdf` a draft PDF, both with the inputs, "
+        "the result, the warnings and this list." in text
+    )
+    assert (
+        "There is also a warning when you enter risers, when the metal level is below the top of "
+        'the casting, and when the mold is a "permanent mold": "The choke formula is stated for '
+        'gravity pouring into sand molds, but the mold is a permanent mold."' in text
+    )
+    start = _page().split("\n## ")[0]
+    assert "[Limits of the model](#limits-of-the-model)" in start
+
+
+def _enter_example(session: _Session) -> None:
+    first, second = [table[1:] for table in _tables() if table[0] == _INPUT_HEADER]
+    session.window.gating_inputs_action.trigger()
+    _enter_table(session, first)
+    session.window.gating_input_panel.ingates.add_button.click()
+    session.settle()
+    _enter_table(session, second)
+
+
+def test_the_mass_basis_changes_the_pour_time_without_a_warning(session: _Session) -> None:
+    """The section about the pour time; the coefficient and the chart are invented."""
+    inputs, results = session.window.gating_input_panel, session.window.gating_result_panel
+    page = " ".join(_page().split())
+    assert (
+        "gives another pour time, and so other areas, and no warning says that the choice is wrong."
+        in page
+    )
+    _enter_example(session)
+    session.enter("All ingates in total (relative area)", "3")
+
+    def calculated(basis: str) -> list[float]:
+        shown = []
+        for mass in ("casting mass", "gross poured mass"):
+            session.enter(basis, mass)
+            session.calculate()
+            assert results.warnings_text() == "No warnings."
+            values = _shown_values(session)
+            shown.append((values["Pour time"][0], values["Choke area"][0]))
+        assert shown[0][0] != shown[1][0]
+        assert shown[0][1] != shown[1][1]
+        return [float(time_s) for time_s, _ in shown]
+
+    session.enter("Method", "from the square root of the mass")
+    session.enter("Pour time coefficient (s/√kg)", "2")
+    session.enter("Pour time coefficient (s/√kg): Source keys, separated by commas", "FakeTime2000")
+    masses = {row[0]: float(row[1]) for row in _results("Quantity") if row[3] == "kg"}
+    expected = [2 * masses[name] ** 0.5 for name in ("Casting mass", "Gross poured mass")]
+    assert calculated("Mass the coefficient is stated for") == pytest.approx(expected, abs=1e-3)
+
+    assert "A chart needs at least two points, and the mass must rise" in page
+    session.enter("Method", "from the chart of the foundry")
+    assert len(inputs.chart_points.rows) == 2
+    assert not inputs.chart_points.rows[0].remove_button.isEnabled()
+    for number, (mass, time_s) in enumerate((("5", "3"), ("1", "5")), start=1):
+        session.enter(f"Point {number}: Mass (kg)", mass)
+        session.enter(f"Point {number}: Pour time (s)", time_s)
+    session.enter("Pour time chart: Source keys, separated by commas", "FakeChart2000")
+    session.enter("Mass the chart is stated for", "casting mass")
+    assert not inputs.calculate_button.isEnabled(), "the masses do not rise"
+    session.enter("Point 1: Mass (kg)", "1")
+    session.enter("Point 2: Mass (kg)", "5")
+    calculated("Mass the chart is stated for")
+
+
+@pytest.mark.parametrize(
+    ("system_type", "ratio", "agrees"),
+    [
+        ("pressurized", "3 : 2 : 1", True),
+        ("pressurized", "2 : 1 : 1", True),
+        ("pressurized", "1 : 2 : 1", False),
+        ("pressurized", "1 : 2 : 2", False),
+        ("unpressurized", "1 : 2 : 2", True),
+        ("unpressurized", "1 : 1 : 2", False),
+        ("naturally pressurized", "1 : 1 : 1", True),
+        ("naturally pressurized", "3 : 2 : 1", False),
+    ],
+)
+def test_the_system_type_and_a_filter(
+    session: _Session,
+    monkeypatch: pytest.MonkeyPatch,
+    system_type: str,
+    ratio: str,
+    agrees: bool,
+) -> None:
+    """The sections about the system type and the filters; the filter data are invented."""
+    page = " ".join(_page().split())
+    rules = {
+        "pressurized": "the ingates in total have the smallest area. It must be smaller "
+        "than that of the sprue bottom, but may be equal to that of the runner.",
+        "unpressurized": "the sprue bottom has the smallest area, and the runner and the ingates "
+        "in total are both larger than it.",
+        "naturally pressurized": "the sprue bottom has the smallest area, but the others may be "
+        "equal to it.",
+    }
+    assert f'- "{system_type}": {rules[system_type]}' in page
+    assert "With a filter the sprue bottom must be the choke" in page
+    _enter_example(session)
+    names = (
+        "Sprue bottom (relative area)",
+        "Runner (relative area)",
+        "All ingates in total (relative area)",
+    )
+    for name, number in zip(names, ratio.split(" : "), strict=True):
+        session.enter(name, number)
+    session.enter("System type", system_type)
+    inputs, results = session.window.gating_input_panel, session.window.gating_result_panel
+    inputs.filters_check.setChecked(True)
+    session.enter("Number of filters", "1")
+    assert not inputs.calculate_button.isEnabled(), "one criterion is needed"
+    capacity = "Filter capacity (kg/m², one criterion is enough)"
+    session.enter(capacity, "1000")
+    session.enter(f"{capacity}: Source keys, separated by commas", "FakeFilter2000")
+
+    failed: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: failed.append(box.windowTitle()))
+    session.calculate()
+    assert failed == ([] if agrees else ["Gating calculation failed"])
+    assert (results.result is not None) == agrees
+    if agrees:
+        warned = "With a filter the sprue bottom must remain the choke." in results.warnings_text()
+        assert warned == (system_type == "pressurized")
+
+
+@pytest.mark.parametrize(
+    ("system_type", "ratio", "area_cm2", "warned"),
+    [("pressurized", "2 : 3 : 1", "50", False), ("unpressurized", "1 : 2 : 3", "0.1", True)],
+)
+def test_entered_ingate_areas_decide_the_filter_warning(
+    session: _Session, system_type: str, ratio: str, area_cm2: str, warned: bool
+) -> None:
+    """The sections about the filters and about the areas of the ingates."""
+    page = " ".join(_page().split())
+    assert "whether the entered areas make the ingates the smallest element." in page
+    assert "are each given for every ingate or for none" in page
+    _enter_example(session)
+    sprue, runner, ingates = ratio.split(" : ")
+    session.enter("Sprue bottom (relative area)", sprue)
+    session.enter("Runner (relative area)", runner)
+    session.enter("All ingates in total (relative area)", ingates)
+    session.enter("System type", system_type)
+    panel, results = session.window.gating_input_panel, session.window.gating_result_panel
+    panel.filters_check.setChecked(True)
+    session.enter("Number of filters", "1")
+    session.enter("Filter capacity (kg/m², one criterion is enough)", "1000")
+    session.enter("Ingate 1: Area (cm², optional)", area_cm2)
+    assert not panel.calculate_button.isEnabled(), "an area for one ingate only"
+    session.enter("Ingate 2: Area (cm², optional)", area_cm2)
+    session.calculate()
+    text = "With a filter the sprue bottom must remain the choke."
+    assert (text in results.warnings_text()) == warned
+
+
+def test_the_page_says_where_the_keys_of_the_file_are() -> None:
+    page = " ".join(_page().split())
+    assert '"from the real shape", for example, is `fill_profile` in the file' in page
+    (path,) = re.findall(r"`https://github\.com/mrapp-pl/mrfoundry/blob/main/([^`]+)`", page)
+    assert (PAGE.parents[2] / path).resolve() == Path(gating_input_file.__file__).resolve()
+    assert gating_input_file.__doc__ is not None
+    assert 'effective_head_method = "fill_profile"' in gating_input_file.__doc__
 
 
 def test_a_changed_mold_top_makes_the_calculation_wait(session: _Session) -> None:
