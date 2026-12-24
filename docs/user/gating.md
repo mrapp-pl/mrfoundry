@@ -267,7 +267,9 @@ result, so calculate again after a change that [removed it](#what-removes-a-resu
 replace a project or the file of the inputs.
 
 [`mrf gating`](#the-same-example-with-mrf-gating) writes the same page with `--html` and the same PDF
-with `--pdf`. Only the line that says where the gate level comes from is worded differently.
+with `--pdf`. Two things can differ: the line that says where the gate level comes from, and the
+warnings of reading the casting model. After you create a project, the window has the warnings of the
+import, and the command has those of reading the model stored in the project.
 
 ### What removes a result
 

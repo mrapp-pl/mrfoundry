@@ -793,22 +793,22 @@ working.
 ## Replacing files
 
 The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
-ask before they replace an existing file. The system dialog asks about the name you typed. When the app adds a
-suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
-it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
-(preselected answer: No). A name that was not changed gets no second question. Declining writes
-nothing.
+ask before they replace an existing file. The system dialog asks about the name you typed. When the
+app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
+file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
+replace it?" (preselected answer: No). A name that was not changed gets no second question.
+Declining writes nothing.
 
 ## Closing while the app works
 
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
-project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export
-gating calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation
-menu, Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence
-(h/2)" and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on
-the window are refused. A job cannot be interrupted.
+project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export gating
+calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top
+choices of the Orientation menu, Material > Alloy, the Parting plane panel, the analyses list and
+the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
+disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

@@ -23,6 +23,7 @@ from mrfoundry.app.gating_input_file import GatingInputFile, write_gating_input_
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
+from mrfoundry.project import load_project, save_project
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.workflow import (
     GatingInputs,
@@ -188,8 +189,29 @@ def test_the_page_is_that_of_the_command(
     assert window.statusBar().currentMessage() == message[language]
 
 
+def test_the_page_names_the_mold_top_and_the_project(session: _Session) -> None:
+    """Another mold top than +z, and a project whose name is not that of its file."""
+    session.new_project()
+    assert session.window.set_mold_top("-x")
+    session.save_project()
+    loaded = load_project(session.project)
+    renamed = loaded.project.model_copy(update={"name": "A fictitious casting"})
+    save_project(renamed, session.project, loaded.files)
+    assert session.window.open_project(session.project)
+    session.finish_job()
+    # Heights along -x: the box lies from -200 mm to 0.
+    session.load(gate_level_m=-0.2, metal_level_m=0.1)
+    session.calculate()
+    output = session.folder / "window.html"
+    assert session.window.export_gating_page(output)
+    page = output.read_text("utf-8")
+    assert "<h1>A fictitious casting</h1>" in page
+    assert "<td>-x (the direction the levels were measured along" in page
+    expected = session.cli_page().read_text("utf-8")
+    assert page == expected.replace(_FROM_FILE, _FROM_PANEL)
+
+
 def test_an_opened_project_gives_the_page_of_the_command_too(session: _Session) -> None:
-    """The warnings of reading the casting model are the same ones."""
     session.new_project()
     session.save_project()
     assert session.window.open_project(session.project)
@@ -422,6 +444,16 @@ def test_a_project_and_the_input_file_are_never_replaced(
         assert output.name in text
         assert reason in text
         assert shown.errors == []
+
+
+@pytest.mark.parametrize("name", ["other.mrcast.", "other.MRCAST ", ".mrcast"])
+def test_a_name_that_windows_would_make_a_project_name_is_refused(
+    shown: _Session, name: str
+) -> None:
+    before = sorted(shown.folder.iterdir())
+    assert not shown.window.export_gating_page(shown.folder / name)
+    assert "The name ends in .mrcast" in shown.errors[0][1]
+    assert sorted(shown.folder.iterdir()) == before
 
 
 def test_an_error_is_shown_with_its_reason_and_the_old_file_stays(
