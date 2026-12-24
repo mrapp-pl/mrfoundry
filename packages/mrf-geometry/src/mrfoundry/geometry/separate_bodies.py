@@ -35,7 +35,7 @@ from mrfoundry.geometry.material_surface import CONTACT_FRACTION
 from mrfoundry.geometry.shells import (
     ShellStructure,
     _box_pairs,
-    _inside,
+    _enclosures,
     _ShellGeometry,
     find_shells,
 )
@@ -75,7 +75,10 @@ def separate_bodies(
     contact_m = CONTACT_FRACTION * diagonal_m
     shells = [
         _ShellGeometry(
-            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
+            mesh.vertices_m,
+            mesh.faces[shell.face_indices],
+            triangles[shell.face_indices],
+            shell.volume_m3,
         )
         for shell in structure.shells
     ]
@@ -104,14 +107,16 @@ def separate_bodies(
     # connected and meets no shell of another group.
     names = np.unique(group)
     points = np.array([shells[np.flatnonzero(group == g)[0]].triangles[0, 0] for g in names])
-    encloses = np.array([_inside(points, shell, diagonal_m) for shell in shells]).T
-    encloses &= names[:, None] != group
+    enclosures = np.array([_enclosures(points, shell, diagonal_m) for shell in shells]).T
+    enclosures[names[:, None] == group] = 0
     if structure.oriented:
         signs = np.array([shell.role_sign for shell in structure.shells])
-        in_material = encloses @ signs > 0
+        in_material = enclosures @ signs > 0
     else:
-        in_material = np.count_nonzero(encloses, axis=1) % 2 == 1
-    around = [np.unique(group[row]) for row in encloses]
+        # The sign of a crossing means nothing here, only whether their number is odd.
+        enclosures %= 2
+        in_material = np.count_nonzero(enclosures, axis=1) % 2 == 1
+    around = [np.unique(group[row != 0]) for row in enclosures]
     depth = {int(g): len(a) for g, a in zip(names, around, strict=True)}
     parent = {
         int(g): max(a.tolist(), key=depth.__getitem__) if inside else int(g)
