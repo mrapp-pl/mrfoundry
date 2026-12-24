@@ -51,6 +51,7 @@ from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
 from mrfoundry.assistant.comparison import (
     COMPARE_VALUES,
     COMPARISON_PATHS,
+    UNKNOWN_ERROR_CODE,
     Comparison,
     logged_comparison,
     split_reference,
@@ -99,10 +100,9 @@ _BEFORE_RE: Final = re.compile(
     r"(?:\A|\n|[.:;,!?(|\u2013\u2014])[ *_]*(?:(?:\A|(?<=\n))[ *_]*(?:[-#]+|\d+[.)]) +[*_]*)?\Z"
 )
 _AFTER_RE: Final = re.compile(r"[ *_]*(?:\Z|\n|[.;,!?)|]|[\u2013\u2014] )")
-_ENDS_COMPARISON_RE: Final = re.compile(r"[ *_]*(?:\Z|\n|[.!?)|])")
-"""After a comparison. A comma or a semicolon would join another value to its list."""
-_VALUE_ON_LINE_RE: Final = re.compile(r"\x00[^\n.!?|]*\Z")
-"""Before a comparison: another reference in the same sentence or cell."""
+_PARAGRAPH_END_RE: Final = re.compile(r"\n[ \t]*\n")
+_AFTER_COMPARISON_RE: Final = re.compile(r"[ *_.]*(?:\Z|\n[ \t]*(?:\n|\Z))")
+"""A comparison ends its paragraph, or another value could look like a part of its list."""
 _SAME_PART_RE: Final = re.compile(r"\x00[ *_]*[:,;(|\u2013\u2014][ *_]*")
 """Between the name of a part and its values: nothing but one mark on the same line."""
 _GLUED_BEFORE_RE: Final = re.compile(r"(?:[^\W_]|[\x00\]]|(?<!\s)[.,])\Z")
@@ -192,8 +192,8 @@ _EXPLANATIONS: Final = {
         "after it the end of the line, a period, a comma or a bracket"
     ),
     ReferenceProblem.PLACE_OF_COMPARISON: (
-        "is a comparison, which becomes a list of values; put it on a line or in a sentence of its "
-        "own, without another reference"
+        "is a comparison, which becomes a list of values; put it at the end of a paragraph of "
+        "its own, without another reference and not in a table"
     ),
     ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
@@ -444,7 +444,9 @@ class _Resolver:
                 if match["path"] not in COMPARISON_PATHS or match["what"] is not None:
                     raise _RejectedError(ReferenceProblem.NOT_SHOWABLE)
                 self._require_place(before, after)
-                if _VALUE_ON_LINE_RE.search(before) or not _ENDS_COMPARISON_RE.match(after):
+                start = _PARAGRAPH_END_RE.split(before)[-1]
+                # Another reference before it, or a cell of a table, could name another part.
+                if {"\x00", "|"} & set(start) or not _AFTER_COMPARISON_RE.match(after):
                     raise _RejectedError(ReferenceProblem.PLACE_OF_COMPARISON)
                 try:
                     return self._comparison(view, match["path"])
@@ -468,7 +470,9 @@ class _Resolver:
             "/largest": words.largest_of,
             "/ascending": words.ascending_of,
         }[path].format(count)
-        marks = [
+        is_uncertain = any(x.code == UNKNOWN_ERROR_CODE for x in view.record.warnings)
+        marks = [words.uncertain_order] if is_uncertain else []
+        marks += [
             mark.format(len(references))
             for mark, references in (
                 (words.not_compared, result.not_compared),

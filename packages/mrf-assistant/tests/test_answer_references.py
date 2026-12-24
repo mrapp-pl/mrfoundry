@@ -79,6 +79,7 @@ INVENTED = Wording(
     smallest_of="plej eta el {}",
     largest_of="plej granda el {}",
     ascending_of="{} laŭorde",
+    uncertain_order="ordo ne certa",
     not_compared="mankas {}",
     without_value="sen {}",
     like_it="same kiel ĝi",

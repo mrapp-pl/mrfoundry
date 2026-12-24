@@ -15,13 +15,16 @@ over: the first of three can be like the second and the second like the third, w
 the third differ. So every statement is about two values only.
 
 The voxel grid has an error that no result states for a single zone, and it is not the same in all
-zones: two equal cubes can get different moduli. So a comparison of values from the grid has the
-warning :data:`UNKNOWN_ERROR_CODE`, unless every value states its uncertainty.
+zones: two equal cubes can get different moduli (#2481). So a comparison of values from the grid has
+the warning :data:`UNKNOWN_ERROR_CODE`, unless every value states its uncertainty. The gating
+calculation has no such error, but without an entered flow split it assumes that all ingates have
+the same velocity. A comparison must not show that as a finding, so it has a warning as well.
 
 The result is no judgment: that a zone has the smallest modulus does not say that it is fed.
 """
 
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Final
 
@@ -42,6 +45,7 @@ from mrfoundry.assistant.tools import Tool, ToolContext, ToolRefusedError, ToolR
 __all__ = [
     "COMPARE_VALUES",
     "COMPARISON_PATHS",
+    "EVEN_FLOW_CODE",
     "MAX_COMPARED",
     "UNKNOWN_ERROR_CODE",
     "CompareInput",
@@ -59,6 +63,9 @@ COMPARE_VALUES: Final = "compare_values"
 UNKNOWN_ERROR_CODE: Final = "unknown_error_of_compared_values"
 """Code of the warning that the compared values do not state their error."""
 
+EVEN_FLOW_CODE: Final = "flow_divided_by_area"
+"""Code of the warning that the compared flows of the ingates are an assumption."""
+
 _EXACT_TOOLS: Final = frozenset({"model_summary", "gating_calculation"})
 """The tools whose values do not come from a voxel grid. Any other tool gets the warning."""
 
@@ -70,6 +77,9 @@ MAX_COMPARED: Final = 100
 
 _REFERENCE: Final = r"^\[\[call-[0-9]{1,9}:/[^:\[\]\n]*\]\]$"
 _UNCERTAINTY: Final = "_uncertainty"
+_INGATE_FLOW_RE: Final = re.compile(r"/ingates/\d+/(?:flow_m3|velocity_m)_per_s")
+_ALL_INGATES_RE: Final = re.compile(r"/(?:entered/ingates|sizing/ingate_areas_m2)/.*")
+"""Values that an ingate has even when no metal flows through it."""
 
 
 class CompareInput(ToolInput):
@@ -117,9 +127,18 @@ class _Value:
 UNKNOWN_ERROR: Final = LoggedWarning(
     code=UNKNOWN_ERROR_CODE,
     message=(
-        "The compared values come from a voxel grid, and their error is not known. Values that "
-        "are close to each other can be in the wrong order. Repeat the analysis with a finer grid "
-        "to see whether the order stays."
+        "The compared values come from a voxel grid, and their error is not known. Two equal "
+        "parts of a casting can get different values, so the order does not show which part really "
+        "has the smaller value. A finer grid that gives the same order does not prove it."
+    ),
+)
+
+EVEN_FLOW: Final = LoggedWarning(
+    code=EVEN_FLOW_CODE,
+    message=(
+        "No flow split was entered, so the calculation divided the flow by the ingate areas and "
+        "every ingate has the same mean velocity. This is an assumption, not a result: a real "
+        "system does not split evenly."
     ),
 )
 
@@ -195,6 +214,11 @@ def _value(view: CallView, path: str, reference: str) -> _Value:
         raise ToolRefusedError(f"{reference} repeats an argument that you chose")
     if not has_clear_parts(entry):
         raise ToolRefusedError(f"{reference} belongs to a part without a clear number")
+    if _ALL_INGATES_RE.fullmatch(entry.path):
+        raise ToolRefusedError(
+            f"{reference} is also there for an ingate without metal; compare the values under "
+            "/ingates of the result"
+        )
     if is_part_number(entry):
         raise ToolRefusedError(f"{reference} is the number of a part, not a value")
     if any(is_vector(level.key) for level in entry.levels):
@@ -221,7 +245,19 @@ def _uncertainty(view: CallView, entry: Entry) -> float | None:
     return other.number.value if is_same_unit(other.number.unit, entry.number.unit) else None
 
 
-def has_known_errors(record: ToolCallRecord, references: Sequence[str]) -> bool:
+def _own_warnings(record: ToolCallRecord, references: Sequence[str]) -> tuple[LoggedWarning, ...]:
+    """Return what the engineer must know about a comparison, besides the warnings of the call."""
+    if not _has_known_errors(record, references):
+        return (UNKNOWN_ERROR,)
+    assert record.output is not None
+    is_flow = _INGATE_FLOW_RE.fullmatch(split_reference(references[0])[1])
+    entered = record.output.data.get("entered")
+    if is_flow and isinstance(entered, Mapping) and entered.get("flow_split") is None:
+        return (EVEN_FLOW,)
+    return ()
+
+
+def _has_known_errors(record: ToolCallRecord, references: Sequence[str]) -> bool:
     """Return whether nothing but the rounding and the stated uncertainties blurs an order."""
     if record.tool_name in _EXACT_TOOLS:
         return True
@@ -245,8 +281,11 @@ def logged_comparison(
         return None
     try:
         inputs = CompareInput.model_validate(dict(comparison.inputs.data))
-        _, result = compare(records, inputs.references)
+        record, result = compare(records, inputs.references)
     except (ValidationError, ToolRefusedError):
+        return None
+    own_warnings = _own_warnings(record, inputs.references)
+    if any(warning not in comparison.warnings for warning in own_warnings):
         return None
     # The log has mappings and tuples of its own.
     stored = comparison.output.model_dump(mode="json")["data"]
@@ -258,9 +297,7 @@ def comparison_tool(log: CallLog) -> Tool[CompareInput, Comparison]:
 
     def run(inputs: CompareInput, _context: ToolContext) -> ToolResult[Comparison]:
         record, comparison = compare(log, inputs.references)
-        warnings = record.warnings
-        if not has_known_errors(record, inputs.references):
-            warnings = (UNKNOWN_ERROR, *warnings)
+        warnings = (*_own_warnings(record, inputs.references), *record.warnings)
         return ToolResult(output=comparison, warnings=warnings, source_keys=record.source_keys)
 
     return Tool(
@@ -270,7 +307,7 @@ def comparison_tool(log: CallLog) -> Tool[CompareInput, Comparison]:
             "Compares values of one tool result that have the same name, such as the modulus of "
             "every zone. Give their references, no numbers, and those of the whole list unless "
             "the engineer asks about some only. In the answer, put the ref of smallest, largest "
-            "or ascending on a line or in a sentence of its own, with no other reference; the "
+            "or ascending in a paragraph of its own, with no other reference; the "
             "program writes the parts and values there. Values too close to be told apart are "
             "marked. It does not judge whether a value is enough, and it cannot compare with a "
             "number of the engineer or with another calculation."

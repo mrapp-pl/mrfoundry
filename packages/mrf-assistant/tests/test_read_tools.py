@@ -16,6 +16,7 @@ import pytest
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import Answer, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES, EVEN_FLOW
 from mrfoundry.assistant.provider import (
     AssistantMessage,
     ScriptedProvider,
@@ -907,3 +908,31 @@ def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: Tool
     )
     (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
     assert "11.97 mm" in remark.text
+
+
+@pytest.mark.parametrize("flow_split", [None, (0.4, 0.6)])
+def test_flows_that_follow_from_the_areas_are_compared_with_a_warning(
+    dumbbell: ToolContext, flow_split: tuple[float, ...] | None
+) -> None:
+    ingates = (
+        IngateInput((0.0, 0.05, 0.0), area_m2=0.0003),
+        IngateInput((0.23, 0.05, 0.02), area_m2=0.0009),
+    )
+    gating = _entered(_gating(ingates=ingates, flow_split=flow_split))
+    log = CallLog()
+    registry, context = read_only_registry(log), _with_mold(dumbbell, gating=gating)
+    source = execute(registry, log, context, "gating_calculation", {})
+
+    def compare(path: str) -> ToolCallRecord:
+        references = [f"[[call-1:{path.format(index)}]]" for index in (0, 1)]
+        return execute(registry, log, context, COMPARE_VALUES, {"references": references})
+
+    for name in ("velocity_m_per_s", "flow_m3_per_s"):
+        own = () if flow_split else (EVEN_FLOW,)
+        assert compare(f"/ingates/{{}}/{name}").warnings == (*own, *source.warnings)
+    assert compare("/ingates/{}/area_m2").warnings == source.warnings
+    # An ingate without metal has these too.
+    for path in ("/entered/ingates/{}/area_m2", "/sizing/ingate_areas_m2/{}"):
+        error = compare(path).error
+        assert error is not None
+        assert "without metal" in error.message

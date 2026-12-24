@@ -113,10 +113,11 @@ ENGLISH: Final = Wording(
     smallest_of="smallest of {} compared values",
     largest_of="largest of {} compared values",
     ascending_of="{} compared values, the smallest first",
+    uncertain_order="order not certain",
     not_compared="not compared: {} more",
     without_value="without a value: {} more",
-    like_it="not distinguishable from it",
-    like_smaller="not distinguishable from one before it",
+    like_it="equal to it within rounding and stated uncertainty",
+    like_smaller="equal to a smaller one within rounding and stated uncertainty",
     note=(
         "Values and warnings come from the program's calculations. The text around them was "
         "written by a language model and is not checked."

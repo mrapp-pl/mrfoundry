@@ -144,11 +144,11 @@ def test_a_tie_is_named_as_a_tie(chat: Chat) -> None:
     chat.compare(*moduli(1, 2, 3))
     assert chat.shown("[[call-2:/smallest]]") == (
         "smallest of 3 compared values: modulus of zone 1 = 12.0 mm; "
-        "not distinguishable from it: modulus of zone 2 = 12.0 mm"
+        "equal to it within rounding and stated uncertainty: modulus of zone 2 = 12.0 mm"
     )
     assert chat.shown("[[call-2:/ascending]]") == (
         "3 compared values, the smallest first: modulus of zone 1 = 12.0 mm; "
-        "not distinguishable from one before it: modulus of zone 2 = 12.0 mm; "
+        "equal to a smaller one within rounding and stated uncertainty: modulus of zone 2 = 12.0 mm; "
         "modulus of zone 3 = 20.0 mm"
     )
 
@@ -409,7 +409,9 @@ def test_values_from_a_grid_carry_a_warning_about_their_error() -> None:
     record = chat.compare(*moduli(1, 2))
     assert record.warnings == (UNKNOWN_ERROR, WARNING)
     text = chat.shown("[[call-2:/smallest]].")
-    assert text.startswith("smallest of 2 compared values (see the warning): modulus of zone 1")
+    assert text.startswith(
+        "smallest of 2 compared values (order not certain; see the warning): modulus of zone 1"
+    )
     assert text.count(UNKNOWN_ERROR.message) == 1
 
 
@@ -441,6 +443,15 @@ def test_only_known_tools_are_taken_as_exact() -> None:
         "[[call-1:/zones/0/zone]]: [[call-2:/smallest]]",
         "[[call-1:/zones/0/zone]], here: [[call-2:/smallest]]",
         "[[call-1:/zones/0/modulus_m]]; [[call-2:/smallest]]",
+        "[[call-2:/ascending]].; [[call-1:/zones/2/modulus_m]]",
+        "([[call-2:/ascending]]); [[call-1:/zones/2/modulus_m]]",
+        "[[call-2:/ascending]]\n; [[call-1:/zones/2/modulus_m]]",
+        "[[call-2:/ascending]]. And then: [[call-1:/zones/2/modulus_m]]",
+        "1. [[call-2:/ascending]]\n2. [[call-1:/zones/2/modulus_m]]",
+        "[[call-1:/zones/0/zone]]:\n[[call-2:/smallest]]",
+        "| [[call-1:/zones/0/zone]] | [[call-2:/smallest]] |",
+        "| It |\n|---|\n| [[call-2:/smallest]] |",
+        "[[call-2:/smallest]]. This is not so.",
     ],
 )
 def test_no_other_value_can_join_the_list_of_a_comparison(chat: Chat, answer: str) -> None:
@@ -450,12 +461,21 @@ def test_no_other_value_can_join_the_list_of_a_comparison(chat: Chat, answer: st
     assert ReferenceProblem.PLACE_OF_COMPARISON in problems
 
 
-def test_a_comparison_can_stand_in_a_sentence_a_line_and_a_table(chat: Chat) -> None:
+def test_a_comparison_stands_at_the_end_of_its_paragraph(chat: Chat) -> None:
     chat.zones(0.012, 0.02)
     chat.compare(*moduli(1, 2))
-    chat.shown("[[call-1:/zones/0/modulus_m]]. This is it: [[call-2:/smallest]].\n")
-    chat.shown("- [[call-2:/smallest]]\n- [[call-1:/zones/0/modulus_m]]")
-    chat.shown("| It |\n|---|\n| [[call-2:/smallest]] |")
+    chat.shown("[[call-1:/zones/0/modulus_m]].\n\nThis is it:\n[[call-2:/smallest]].\n")
+    chat.shown("**[[call-2:/smallest]]**\n \n- [[call-1:/zones/0/modulus_m]]")
+
+
+def test_a_comparison_without_its_own_warning_is_rejected() -> None:
+    chat = Chat("feeding_zones")
+    chat.zones(0.012, 0.02)
+    record = chat.compare(*moduli(1, 2))
+    source = chat.log.records[0]
+    assert logged_comparison([source], record) is not None
+    changed = record.model_copy(update={"warnings": ()})
+    assert logged_comparison([source], changed) is None
 
 
 def test_the_text_cannot_turn_a_comparison_around(chat: Chat) -> None:
@@ -504,7 +524,7 @@ def test_a_long_comparison_is_calculated_once(chat: Chat, monkeypatch: pytest.Mo
         return logged_comparison(*arguments)
 
     monkeypatch.setattr(answer_references, "logged_comparison", counted)
-    chat.shown("[[call-2:/smallest]]. [[call-2:/largest]].")
+    chat.shown("[[call-2:/smallest]].\n\n[[call-2:/largest]].")
     assert len(calls) == 1
 
 

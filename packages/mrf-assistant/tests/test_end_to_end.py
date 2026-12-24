@@ -178,7 +178,7 @@ def test_program_writes_the_order_of_the_zones_with_a_warning(fine: ToolContext)
     )
     assert result.answer is not None
     assert result.answer.text.startswith(
-        "The zones: 2 compared values, the smallest first (see the warning): "
+        "The zones: 2 compared values, the smallest first (order not certain; see the warning): "
         "modulus of zone 2 = 9.51 mm; modulus of zone 1 = 16.2 mm."
     )
     assert result.answer.text.count(UNKNOWN_ERROR.message) == 1

@@ -67,6 +67,8 @@ class Wording:
     """The result of a comparison, with ``{}`` for the number of values compared."""
     largest_of: str
     ascending_of: str
+    uncertain_order: str
+    """The mark of a comparison of values whose error is not known."""
     not_compared: str
     """The mark of a comparison that left out ``{}`` values of the list."""
     without_value: str
