@@ -1190,7 +1190,8 @@ values stored in the project; nothing is recomputed. Every section of the report
 The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
 [report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
 or `--format pdf` overrides the suffix. An existing output file is kept unless `--force` is given,
-for both formats.
+for both formats. An output that ends in `.mrcast` (in any case) is refused, also with `--force` and
+`--format`, so that a report cannot replace another project (exit code 1).
 
 ```text
 $ mrf report --help
@@ -1239,6 +1240,12 @@ its permission bits, owner and group as far as the process may set them, by the 
 saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)); if the group cannot
 be kept, the group bits may be reduced.
 
+When the solid is the one made from the STEP model of the project (`cad/` and the file name of the
+model), the model under `input/` is read first. A model that is refused today stops the command
+(exit code 1), and nothing is written: an older version may have read that model without a part of
+it, and the solid stored then lacks that part, which the checks of the solid cannot notice. Export
+the model again from CAD and make a new project from it. This costs one more STEP parse per export.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1250,8 +1257,9 @@ OCCT validity check (BRepCheck). The new file is read back and compared with
 the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
-stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
-International Standard version of AP242.
+stored (mrf import warns then). The STEP model the solid was made from is read
+first; if it is refused, nothing is written. AP242 is written as AP242DIS, the
+Draft International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
@@ -1260,7 +1268,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  -o, --output OUTPUT   the STEP file to create
+  -o, --output OUTPUT   the STEP file to create (.step or .stp)
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
@@ -1286,7 +1294,8 @@ mrf export-step: error: give the STEP file either with -o/--output or as the sec
 `write.step.schema` value); the default is AP214. Without `--solid` the project must hold
 exactly one `.step` or `.stp` file in `cad/`; with several, the error lists their names and
 `--solid` picks one, with or without the `cad/` prefix. The output file is never the project
-file itself.
+file itself, and its name must end in `.step` or `.stp` (in any case). Another suffix, or none, is
+an error (exit code 1), also with `--force`; the suffix is not added.
 
 ```text
 $ mrf export-step casting.mrcast -o out.step --schema AP242
@@ -1299,6 +1308,10 @@ volume: 0.000384 m3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
+(exit 1)
+
+$ mrf export-step casting.mrcast -o other.mrcast --force
+error: unknown STEP file suffix (use .step or .stp): other.mrcast
 (exit 1)
 ```
 
