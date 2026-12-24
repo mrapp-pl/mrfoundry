@@ -53,6 +53,7 @@ from mrfoundry.workflow import (
     VelocityLimitInput,
     calculate_gating,
 )
+from mrfoundry.workflow import gating as gating_module
 
 UP_Z = (0.0, 0.0, 1.0)
 Point = tuple[float, float, float]
@@ -423,6 +424,27 @@ def test_a_low_metal_level_gives_warnings_and_a_result() -> None:
     assert "is 0.5, but the gross poured mass, 21 kg," in (
         _warning(result, POURED_MASS_QUANTITY).message
     )
+
+
+@pytest.mark.parametrize(
+    ("missing_share", "text"),
+    [(0.1, "0.9"), (1e-5, "0.99999"), (2e-8, "0.99999998"), (2.0**-53, "0.9999999999999999")],
+)
+def test_the_share_that_fills_never_reads_as_1(missing_share: float, text: str) -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, riser_volumes_m3=()))
+    fill_head = result.value.fill_head.model_copy(
+        update={"filled_volume_fraction": 1.0 - missing_share}
+    )
+    (warning,) = gating_module._mass_warnings(result.value.masses, fill_head)
+    assert f"that fills is {text}, but" in warning.message
+
+
+def test_a_casting_that_almost_fills_has_no_text_that_says_it_fills() -> None:
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(metal_level_m=0.1 * (1.0 - 2e-8), riser_volumes_m3=())
+    )
+    assert 1.0 - 3e-8 < result.value.fill_head.filled_volume_fraction < 1.0
+    assert "that fills is 0.99999998, but" in _warning(result, POURED_MASS_QUANTITY).message
 
 
 def test_a_gate_level_outside_the_casting_is_reported_once() -> None:

@@ -219,7 +219,8 @@ _AREA_RTOL: Final = 1e-9
 physical value."""
 
 _TEXT_DIGITS: Final = 6
-"""Significant digits of an area in a message, unless two areas would then read the same."""
+"""Significant digits of a number in a message, unless two areas would then read the same or a
+share below 1 would read as 1."""
 
 
 # ---------------------------------------------------------------------------
@@ -763,7 +764,7 @@ def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[Rule
                 value=masses.gross_poured_mass_kg,
                 message=(
                     f"the share of the casting volume that fills is "
-                    f"{format_significant(fill_head.filled_volume_fraction)}, but the gross "
+                    f"{_share_text(fill_head.filled_volume_fraction)}, but the gross "
                     f"poured mass, {format_significant(masses.gross_poured_mass_kg)} kg, is that "
                     "of the whole casting: the choke, the flow and the ingate velocities are "
                     "larger than those that fill this part in the pour time"
@@ -771,6 +772,15 @@ def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[Rule
             )
         )
     return warnings
+
+
+def _share_text(share: float) -> str:
+    """A share below 1 for a message, with enough digits that it does not read as 1."""
+    digits = _TEXT_DIGITS
+    # Ends at 17 digits at the latest: they tell any two different floats apart.
+    while float(format_significant(share, digits)) >= 1.0:
+        digits += 1
+    return format_significant(share, digits)
 
 
 def _level_warnings(
