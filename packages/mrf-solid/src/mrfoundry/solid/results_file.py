@@ -13,6 +13,11 @@ and compression to use is still an open question of ADR 0014. Every dataset carr
 of its bytes: HDF5 checks its own structures but not contiguous data, so a damaged field would
 otherwise load as other temperatures.
 
+The arrays of the grid are ``(nx, ny, nz)`` in memory and ``(nz, ny, nx)`` in the file. There x
+varies fastest, which is the order that XDMF and VTK expect: a viewer would show a file with the
+order of the memory as a mirrored casting, without any error. One array at a time is turned, so a
+save needs memory for one more field, and a load for one more than it returns.
+
 Reading a file that nobody vouches for
 --------------------------------------
 
@@ -94,17 +99,19 @@ __all__ = [
 RESULTS_FORMAT_NAME: Final = "mrfoundry-solidification-results"
 """Value of the root attribute ``format``; it tells the file from any other HDF5 file."""
 
-RESULTS_FORMAT_VERSION: Final = 1
+RESULTS_FORMAT_VERSION: Final = 2
 """Value of the root attribute ``format_version``. Raise it with every change of the layout: the
-reader refuses anything it does not know."""
+reader refuses anything it does not know. Version 1 had the fields in the order of the memory; no
+release wrote it."""
 
 DEFAULT_MAX_RESULTS_BYTES: Final = 8 * 1024**3
 """Default cap on the bytes of all datasets together (8 GiB).
 
 A software safety limit, not a physical constant. Everything that is read stays in memory, so it
-also bounds the memory of a load. It holds four output states with a solid fraction on the
-largest grid that ``mrfoundry.mesh`` builds by default (1e8 cells, 8 bytes per cell and field).
-Callers can pass another ``max_uncompressed_bytes``.
+also bounds the memory of a load, apart from one more field while its axes are turned. It holds
+four output states with a solid fraction on the largest grid that ``mrfoundry.mesh`` builds by
+default (1e8 cells, 8 bytes per cell and field). Callers can pass another
+``max_uncompressed_bytes``.
 """
 
 MAX_JSON_BYTES: Final = 16 * 1024**2
@@ -188,19 +195,24 @@ class _ArrayKind:
 
     unit: str
     dtype: str = "<f8"
+    axes: str | None = None
+    """The attribute ``axes`` of an array of the grid, whose axes are turned in the file."""
 
+
+_GRID: Final = "z y x"
+_GRID_PER_OUTPUT: Final = f"output {_GRID}"
 
 _ARRAYS: Final = {
-    "material_ids": _ArrayKind("1", "|u1"),
+    "material_ids": _ArrayKind("1", "|u1", _GRID),
     "origin_m": _ArrayKind("m"),
     "spacing_m": _ArrayKind("m"),
     "output_time_s": _ArrayKind("s"),
-    "temperature_k": _ArrayKind("K"),
-    "solid_fraction": _ArrayKind("1"),
+    "temperature_k": _ArrayKind("K", axes=_GRID_PER_OUTPUT),
+    "solid_fraction": _ArrayKind("1", axes=_GRID_PER_OUTPUT),
     "stored_heat_change_j": _ArrayKind("J"),
     "outer_heat_j": _ArrayKind("J"),
-    "liquidus_time_s": _ArrayKind("s"),
-    "solidification_time_s": _ArrayKind("s"),
+    "liquidus_time_s": _ArrayKind("s", axes=_GRID),
+    "solidification_time_s": _ArrayKind("s", axes=_GRID),
     "thermocouple_time_s": _ArrayKind("s"),
     "thermocouple_temperature_k": _ArrayKind("K"),
 }
@@ -536,10 +548,13 @@ class _Array:
 
     parts: list[NDArray[Any]]
     stacked: bool = False
+    turned: bool = False
+    """Whether each part has the axes x, y, z and is stored as z, y, x."""
 
     @property
     def shape(self) -> Shape:
-        shape = self.parts[0].shape
+        """The shape in the file."""
+        shape = self.parts[0].T.shape if self.turned else self.parts[0].shape
         return (len(self.parts), *shape) if self.stacked else shape
 
 
@@ -644,19 +659,21 @@ def _arrays_of(result: SolidificationResult) -> dict[str, _Array]:
         return _Array([np.array([getattr(state, name) for state in outputs], dtype="<f8")])
 
     arrays = {
-        "material_ids": _Array([domain.material_ids]),
+        "material_ids": _Array([domain.material_ids], turned=True),
         "origin_m": _Array([np.array(domain.origin_m, dtype="<f8")]),
         "spacing_m": _Array([np.array(domain.spacing_m, dtype="<f8")]),
         "output_time_s": values("time_s"),
-        "temperature_k": _Array([state.temperature_k for state in outputs], stacked=True),
+        "temperature_k": _Array(
+            [state.temperature_k for state in outputs], stacked=True, turned=True
+        ),
         "stored_heat_change_j": values("stored_heat_change_j"),
         "outer_heat_j": values("outer_heat_j"),
-        "liquidus_time_s": _Array([result.liquidus_time_s]),
-        "solidification_time_s": _Array([result.solidification_time_s]),
+        "liquidus_time_s": _Array([result.liquidus_time_s], turned=True),
+        "solidification_time_s": _Array([result.solidification_time_s], turned=True),
     }
     fractions = [state.solid_fraction for state in outputs if state.solid_fraction is not None]
     if fractions:
-        arrays["solid_fraction"] = _Array([*fractions], stacked=True)
+        arrays["solid_fraction"] = _Array([*fractions], stacked=True, turned=True)
     if records:
         arrays["thermocouple_time_s"] = _Array([records[0].time_s])
         arrays["thermocouple_temperature_k"] = _Array(
@@ -761,11 +778,13 @@ def _write(
         dataset = file.create_dataset(name, array.shape, dtype=kind.dtype, track_times=False)
         digest = hashlib.sha256()
         for index, part in enumerate(array.parts):
-            data = np.ascontiguousarray(part, dtype=kind.dtype)
+            data = np.ascontiguousarray(part.T if array.turned else part, dtype=kind.dtype)
             dataset[index if array.stacked else ...] = data
             stream.raise_error()  # a full disk ends the save at once
             digest.update(data.data)
         dataset.attrs["units"] = np.bytes_(kind.unit)
+        if kind.axes is not None:
+            dataset.attrs["axes"] = np.bytes_(kind.axes)
         dataset.attrs["sha256"] = np.bytes_(digest.hexdigest())
     for name, text in documents.items():
         dtype = h5py.string_dtype("utf-8", len(text))
@@ -969,6 +988,12 @@ class _Reader:
                 f"mrFOUNDRY reads up to version {RESULTS_FORMAT_VERSION}; update mrFOUNDRY to "
                 "open it"
             )
+        if version == 1:
+            raise UnsupportedResultsVersionError(
+                f"{self._name} has the results format version 1 of a development version of "
+                f"mrFOUNDRY; this one reads version {RESULTS_FORMAT_VERSION}, so run the "
+                "simulation again and save it"
+            )
         if version != RESULTS_FORMAT_VERSION:
             raise UnsupportedResultsVersionError(
                 f"{self._name} has the unknown results format version {version}"
@@ -998,11 +1023,17 @@ class _Reader:
                 f"{name} is not stored as one block in the file",
             )
             kind = dataset.id.get_type()
+            attributes = ["sha256"]
             if name in _ARRAYS:
                 expected = h5py.h5t.py_create(np.dtype(_ARRAYS[name].dtype))
                 _require(kind.equal(expected), f"{name} has the wrong data type")
                 unit = self._text_attribute(dataset, "units")
                 _require(unit == _ARRAYS[name].unit, f"{name} has the wrong unit {unit!r}")
+                attributes.append("units")
+                if _ARRAYS[name].axes is not None:
+                    axes = self._text_attribute(dataset, "axes")
+                    _require(axes == _ARRAYS[name].axes, f"{name} has the wrong axes {axes!r}")
+                    attributes.append("axes")
             else:
                 _require(
                     isinstance(kind, h5py.h5t.TypeStringID)
@@ -1010,9 +1041,7 @@ class _Reader:
                     and _is_scalar(dataset.id),
                     f"{name} must be one text of fixed length",
                 )
-            _check_attributes(
-                dataset, name, ("sha256", "units") if name in _ARRAYS else ("sha256",)
-            )
+            _check_attributes(dataset, name, tuple(attributes))
             self._datasets[name] = dataset
 
     def _check_shapes(self, run: _RunDocument) -> None:
@@ -1150,11 +1179,14 @@ class _Reader:
 
     def _parts(self, name: str, selections: list[Any], shape: Shape) -> list[NDArray[Any]]:
         dataset, digest = self._datasets[name], hashlib.sha256()
+        turned = _ARRAYS[name].axes is not None
         parts = []
         for selection in selections:
             part = np.empty(shape, dtype=_ARRAYS[name].dtype)
             dataset.read_direct(part, source_sel=np.s_[selection])
             digest.update(part.data)
+            if turned:
+                part = np.ascontiguousarray(part.T)
             # The dtype of the solver's arrays; a copy only where that is not little-endian.
             part = part.astype(part.dtype.newbyteorder("="), copy=False)
             part.setflags(write=False)
