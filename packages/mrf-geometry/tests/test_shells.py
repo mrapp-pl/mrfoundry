@@ -12,7 +12,10 @@ from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mes
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     MaterialBoundary,
+    Shell,
     ShellRole,
+    ShellStructure,
+    covered_by_own_shell,
     find_shells,
     on_material_boundary,
     overlapping_shells,
@@ -743,6 +746,31 @@ def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
     np.testing.assert_array_equal(boundary, ~internal)
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["outwards", "inwards"])
+def test_a_shell_that_crosses_itself_encloses_the_overlap_twice(reverse: bool) -> None:
+    # Issue #2461: two overlapping boxes taken as one shell. Odd and even crossings would
+    # take the overlap for the outside.
+    vertices, faces = _box_100mm()
+    both = np.vstack([vertices, vertices + np.array([0.05, 0.0, 0.0])])
+    joined = np.vstack([faces, faces + len(vertices)])
+    if reverse:
+        joined = joined[:, ::-1]
+    volume_m3 = (-2.0 if reverse else 2.0) * 1e-3
+    shell = shells_module._ShellGeometry(both, joined, both[joined], volume_m3)
+    points = np.array([[x, 0.05, 0.05] for x in (-0.01, 0.02, 0.07, 0.13, 0.16)])
+    np.testing.assert_array_equal(shells_module._enclosures(points, shell, 1.0), [0, 1, 2, 1, 0])
+
+    mesh = SurfaceMesh.from_arrays(both, joined, merge_vertices=False)
+    one = Shell(face_indices=np.arange(24), volume_m3=volume_m3, role=ShellRole.BODY)
+    structure = ShellStructure((one,), np.zeros(24, dtype=np.int64), oriented=True)
+    centroids = mesh.triangles_m.mean(axis=1)
+    covered = covered_by_own_shell(mesh, structure, centroids, np.arange(24))
+    inner = np.isclose(centroids[:, 0], 0.1) | np.isclose(centroids[:, 0], 0.05)
+    inner &= np.ptp(mesh.triangles_m[:, :, 0], axis=1) == 0.0
+    np.testing.assert_array_equal(covered, inner)
+    assert inner.sum() == 4
+
+
 def test_a_kept_material_boundary_prepares_the_shells_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1202,11 +1230,11 @@ def test_open_shell_with_a_second_body_says_that_overlaps_were_not_checked(
 
 def test_body_next_to_an_open_sphere_is_not_reported_as_overlapping() -> None:
     # The small box lies outside the sphere, in a lower corner of its bounding box. The rays
-    # of the point test leave the sphere through the hole above the box, so the test takes
+    # of the point test enter the sphere through the hole above the box, so the test takes
     # the box for overlapping when it is run on this open shell. The import must not run it.
     vertices, faces = _fine_sphere(0.05)
     centroids = vertices[faces].mean(axis=1)
-    hole = (centroids[:, 2] > 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
+    hole = (centroids[:, 2] < 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
     mesh = _mesh((vertices, faces[~hole]), _box([0.029, 0.029, -0.049], [0.031, 0.031, -0.045]))
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
     (warning,) = check_surface_mesh(mesh, source_unit="m")

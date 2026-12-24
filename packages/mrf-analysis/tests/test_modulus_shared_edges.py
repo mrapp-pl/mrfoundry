@@ -3,6 +3,8 @@
 The exact areas are those of the union of the boxes, worked out by hand.
 """
 
+from itertools import pairwise
+
 import numpy as np
 import pytest
 import trimesh
@@ -11,6 +13,7 @@ from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots, zone_moduli
 from mrfoundry.analysis.modulus import casting_modulus
 from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 
@@ -143,3 +146,72 @@ def test_zone_moduli_keep_the_bodies_apart() -> None:
     moduli = zone_moduli(analysis, mesh)
     area_m2 = sum(modulus.cooling_area_m2 for modulus in moduli)
     assert area_m2 == pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL)
+
+
+Loop = list[tuple[float, float, float]]
+
+
+def _loop(half_mm: float, z_mm: float) -> Loop:
+    h = half_mm
+    return [(-h, -h, z_mm), (h, -h, z_mm), (h, h, z_mm), (-h, h, z_mm)]
+
+
+def _lathe(profile: list[tuple[float, float]]) -> list[Loop]:
+    """Quads of a square body on the z axis: its profile (half width, z) in mm, counterclockwise."""
+    quads = [_loop(*profile[0])[::-1], _loop(*profile[-1])]
+    for (h0, z0), (h1, z1) in pairwise(profile):
+        low, high = _loop(h0, z0), _loop(h1, z1)
+        quads += [[low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]] for i in range(4)]
+    return quads
+
+
+def _plate_with_boss_and_cup(cup_half_mm: float) -> tuple[SurfaceMesh, float]:
+    """A plate with a boss, and a block with a pocket over the boss; the area in mm2.
+
+    The foot of the boss is also the top edge of the pocket, and both bodies have an inner
+    corner there. Joined and separated again, the boss alone becomes one of the bodies.
+    """
+    boss, plate, c = 20.0, 50.0, cup_half_mm
+    bodies = [
+        _lathe([(plate, -20.0), (plate, 0.0), (boss, 0.0), (boss, 30.0)]),
+        # The bottom cap of this one is the top of the pocket, seen from below.
+        _lathe([(boss, 0.0), (boss, -10.0), (c, -10.0), (c, 50.0)]),
+    ]
+    vertices: list[np.ndarray] = []
+    faces: list[np.ndarray] = []
+    for quads in bodies:
+        # Vertices of its own for each body.
+        body = SurfaceMesh.from_arrays(
+            np.array(quads).reshape(-1, 3) * MM,
+            np.array(
+                [[4 * n + k for k in t] for n in range(len(quads)) for t in ((0, 1, 2), (0, 2, 3))]
+            ),
+        )
+        faces.append(body.faces + sum(len(part) for part in vertices))
+        vertices.append(body.vertices_m)
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate(vertices), np.concatenate(faces), merge_vertices=False
+    )
+    area = 2 * (2 * plate) ** 2 + 8 * plate * 20.0 + 8 * c * 50.0
+    return mesh, area
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+@pytest.mark.parametrize("cup_half_mm", [35.0, 50.0], ids=["narrow", "flush"])
+def test_bodies_separated_the_wrong_way_round_keep_the_area(
+    cup_half_mm: float, inverted: bool
+) -> None:
+    # Issue #2461: the area of the joined triangles was 26 % and 18 % too large.
+    own, area_mm2 = _plate_with_boss_and_cup(cup_half_mm)
+    if inverted:
+        own = SurfaceMesh.from_arrays(own.vertices_m, own.faces[:, ::-1], merge_vertices=False)
+    grid = generate_voxel_grid(own, SPACING_M).grid
+    joined = SurfaceMesh.from_arrays(own.vertices_m, own.faces)
+    separated, count = separate_touching_bodies(joined)
+    assert count == 4
+    # As the reader of an STL file gives it.
+    assert separated.is_watertight
+    for surface in (own, own.triangles_m, joined, separated):
+        result = casting_modulus(grid, surface)
+        assert result.cooling_area_m2 == pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL)
+        assert result.warnings == ()
