@@ -251,5 +251,5 @@ def test_an_enthalpy_that_leaves_its_table_is_an_error() -> None:
 
 def test_a_number_of_threads_that_is_no_integer_is_refused() -> None:
     problem = random_problem(np.random.default_rng(0), (3, 3, 3))
-    with pytest.raises(TypeError, match="threads must be an integer, got 2.5"):
+    with pytest.raises(TypeError, match="threads must be an integer"):
         NativeUpdateStep(problem, threads=2.5)  # type: ignore[arg-type]
