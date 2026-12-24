@@ -161,7 +161,7 @@ from mrfoundry.mesh.generate import (
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL
 from mrfoundry.mesh.surface_attribution import (
     SurfaceAttribution,
-    attribute_surface_mesh,
+    attribute_surface,
     coarse_samples_warning,
 )
 from mrfoundry.mesh.voxel_grid import (
@@ -1308,7 +1308,7 @@ def _attribute_metal(
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
-    return attribute_surface_mesh(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
+    return attribute_surface(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
 
 
 def _metal_interfaces(

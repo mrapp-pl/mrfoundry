@@ -201,13 +201,16 @@ SCALES_M = (0.01, 0.013, 0.0037, 0.05, 0.002)
         pytest.param(t0.l_junction(7.0, 16.0, 16.0), 3.0, id="overresolution-limit"),
         pytest.param(t0.l_junction(6.0, 13.0, 12.0), 4.0, id="coarser-try-one-voxel-off"),
         pytest.param(t0.t_junction(4.0, 6.0, 16.0, 7.0), 3.0, id="next-spacing-limit"),
+        pytest.param(t0.l_junction(7.0, 12.0, 14.0), 4.0, id="ridge-test-7-12-14"),
+        pytest.param(t0.l_junction(5.0, 8.0, 24.0), 4.0, id="ridge-test-5-8-24"),
     ],
 )
 def test_auto_grid_does_not_depend_on_the_size_of_the_model(
     solid: t0.T0Solid, min_voxels: float
 ) -> None:
-    # Each solid meets one limit of the automatic spacing exactly (its id): rounding of the
-    # single-precision distance field must not decide there (issue #2203).
+    # Each solid meets one limit of the automatic spacing (issue #2203) or of the ridge test
+    # (issue #2233) exactly (its id): rounding of the single-precision distance field must not
+    # decide there.
     outcomes = set()
     for scale_m in SCALES_M:
         mesh = SurfaceMesh.from_arrays(

@@ -20,7 +20,9 @@ Alignment options:
   voxel faces or through voxel centers, e.g. a parting plane or a symmetry plane. At most
   one plane per axis. Planes can be combined with the bounding-box alignment; the number of
   cells on that axis is then the smallest one (from the requested spacing up to half of
-  it) that satisfies both, and an impossible combination is an error.
+  it) that satisfies both, and an impossible combination is an error. The automatic spacing
+  (:mod:`mrfoundry.mesh.generate`) takes another spacing instead, a finer
+  one where the cell limit allows it.
 
 Every grid gets ``padding_voxels`` empty voxel layers on each side, outside the bounding
 box, so the solid never touches the grid border.
@@ -43,9 +45,11 @@ from __future__ import annotations
 import math
 import numbers
 import operator
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Literal
+from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -401,6 +405,112 @@ def _layout_axis(
     start = phase + steps * spacing
     cells = _cells_to_cover(hi - start, spacing, band_voxels)
     return start, spacing, cells
+
+
+_COUNT_BLOCK: Final = 4096
+"""Cell counts that :func:`_aligned_spacing` tries at once; only the speed depends on it."""
+
+
+def _fewest_cells(extents: Sequence[float], spacing_m: float) -> int:
+    """A lower bound of the cells of any grid of ``spacing_m``. A Python integer: a spacing of
+    1e-300 m gives more cells than a float can hold."""
+    per_axis = (min(extent / spacing_m, sys.float_info.max) for extent in extents)
+    return math.prod(max(math.floor(cells) - 1, 1) for cells in per_axis)
+
+
+def _aligned_spacing(
+    bounds: NDArray[np.float64], spacing_m: float, alignment: Alignment, max_cells: int
+) -> float | None:
+    """An isotropic spacing, ``spacing_m`` or finer, at which the planes can be laid out.
+
+    A plane combined with the bounding-box alignment needs a cell count that puts it on the
+    grid, and :func:`layout_voxel_grid` looks for one from the ``n`` cells of the spacing up
+    to ``2 n + 1``. Where there is none, the spacing becomes the extent over the smallest
+    larger ``n`` that has one (:func:`_fewest_cells_that_fit`). A finer spacing for one plane
+    can put another one out of reach (through voxel centers only odd multiples of a count
+    do), so the planes are searched until none changes the spacing.
+
+    Returns:
+        The spacing, or ``None`` when the grid would have more than ``max_cells`` cells, at
+        ``spacing_m`` already or before the planes fit.
+    """
+    if not (alignment.bounding_box and alignment.planes):
+        return spacing_m
+    extents = [float(e) for e in bounds[1] - bounds[0]]
+    # Searching for a plane among the counts of a far too fine spacing could take forever.
+    if _fewest_cells(extents, spacing_m) > max_cells:
+        return None
+    # The band in meters: the one in voxels of 1 m.
+    band_m = float(coordinate_band_voxels(max_abs_coordinate_m(bounds), 1.0, capped=False)[0])
+    settled = False
+    while not settled:
+        settled = True
+        for plane in alignment.planes:
+            extent = extents[plane.axis_index]
+            distance = plane.coordinate_m - float(bounds[0, plane.axis_index])
+            band = min(band_m / spacing_m, MAX_COORDINATE_BAND_VOXELS)
+            first = _cells_to_cover(extent, spacing_m, band)
+            last = _MAX_REFINEMENT_FACTOR * first + 1
+            if _counts_that_fit(plane, distance, extent, np.arange(first, last + 1), band).any():
+                continue
+            settled = False
+            fewest = math.inf
+            start = first
+            while start <= _MAX_REFINEMENT_FACTOR * fewest + 1:  # one block after the other
+                counts = np.arange(start, start + _COUNT_BLOCK)
+                fewest = min(
+                    fewest, _fewest_cells_that_fit(plane, distance, extent, counts, band_m, first)
+                )
+                start += _COUNT_BLOCK
+                # No later count is reached from fewer cells than this.
+                reached = min(fewest, math.ceil((start - 1) / _MAX_REFINEMENT_FACTOR))
+                if _fewest_cells(extents, extent / reached) > max_cells:
+                    return None
+            spacing_m = extent / fewest
+    return spacing_m
+
+
+def _fewest_cells_that_fit(
+    plane: ReferencePlane,
+    distance_m: float,
+    extent_m: float,
+    counts: NDArray[np.int64],
+    band_m: float,
+    at_least: int,
+) -> float:
+    """The smallest cell number of a spacing, ``at_least`` or more, from which the layout reaches
+    one of these counts with the plane on the grid; infinite if there is none.
+
+    A count ``m`` is reached from ``ceil((m - 1) / 2)`` to ``m`` cells. The coordinate band is a
+    length, so in voxels it grows with the cells: a plane rounded to a micrometer can miss the
+    grid of ``m`` cells for the coarsest of these spacings and meet it for a finer one.
+    """
+    reached = np.maximum(np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR), at_least)
+    value = distance_m / (extent_m / counts) - _plane_offset(plane)
+    in_band = np.ceil(np.abs(value - np.round(value)) * (extent_m / band_m))
+    fewest = math.inf
+    # One cell more covers the rounding of in_band.
+    for cells in (reached, np.maximum(reached, in_band), np.maximum(reached, in_band + 1)):
+        bands = np.minimum(band_m / (extent_m / cells), MAX_COORDINATE_BAND_VOXELS)
+        fits = _counts_that_fit(plane, distance_m, extent_m, counts, bands) & (cells <= counts)
+        if fits.any():
+            fewest = min(fewest, float(cells[fits].min()))
+    return fewest
+
+
+def _counts_that_fit(
+    plane: ReferencePlane,
+    distance_m: float,
+    extent_m: float,
+    counts: NDArray[np.int64],
+    band_voxels: float | NDArray[np.float64],
+) -> NDArray[np.bool_]:
+    """The cell counts of an axis that put the plane, at this distance from the start, on
+    the grid: :func:`_is_whole` for many counts at once, with the arithmetic of
+    :func:`_layout_axis`, so that both decide alike at the edge of the band."""
+    value = distance_m / (extent_m / counts) - _plane_offset(plane)
+    tolerance = np.maximum(ALIGN_TOL * np.maximum(1.0, np.abs(value)), band_voxels)
+    return np.asarray(np.abs(value - np.round(value)) <= tolerance)
 
 
 def layout_voxel_grid(
