@@ -56,6 +56,10 @@ Not every value is a good one, and the run warns about each of these:
   scatter and are as a rule too low. The end of freezing is such a corner. `mixed_rate` marks the
   cells.
 
+A value without any of these marks is not exact either. In measurements with fictitious materials it
+was 24 % too low to 19 % too high, and for alloys that release much of their heat within a few
+kelvin up to about 60 % too low or 45 % too high in single cells.
+
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
 Limits of the solver:
