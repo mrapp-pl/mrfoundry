@@ -130,8 +130,9 @@ def test_the_exact_field_gives_the_same_place_and_the_true_distance(tool: Module
 
 def test_the_way_to_the_last_metal_points_away_from_the_chill(tool: ModuleType) -> None:
     even, _ = tool.simulate("cube", "conductive", 5.0)
-    share, way_m = tool.last_metal(even)
+    share, later, way_m = tool.last_metal(even)
     assert share == pytest.approx(1.0)
+    assert later == 0.0
     assert way_m == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
     low, high = (
         tool.last_metal(tool.simulate(shape, "conductive", 5.0)[0])
@@ -139,9 +140,11 @@ def test_the_way_to_the_last_metal_points_away_from_the_chill(tool: ModuleType) 
     )
     assert low[0] == pytest.approx(high[0])
     assert 0.8 < low[0] < 0.98
-    assert low[1][0] == pytest.approx(-high[1][0])
-    assert low[1][0] > 0.01
-    assert low[1][1:] == pytest.approx((0.0, 0.0), abs=1e-9)
+    assert low[1] == pytest.approx(high[1])
+    assert 0.0 < low[1] < 0.5
+    assert low[2][0] == pytest.approx(-high[2][0])
+    assert low[2][0] > 0.01
+    assert low[2][1:] == pytest.approx((0.0, 0.0), abs=1e-9)
 
 
 @pytest.mark.parametrize("cell_mm", ["7", "0", "-5", "20"])

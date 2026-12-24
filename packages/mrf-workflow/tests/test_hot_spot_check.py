@@ -248,6 +248,37 @@ def test_a_small_hot_spot_has_the_tolerance_of_the_grids() -> None:
     assert quantities(found) == ["hot_spot_check_untested_pairs"]
 
 
+def test_a_hot_spot_smaller_than_the_reach_of_the_cells_is_never_a_clear_pair() -> None:
+    ids = sand(11, 11, 11)
+    ids[block((3, 3, 3), 5)] = CASTING  # inscribed radius 30 mm; half of it is below 17.3 mm
+    (only,) = check(ids, ([(5, 5, 5)], 50.0, 51.0)).checks
+    assert only.pairs[0].distance_m == pytest.approx(0.0, abs=1e-12)
+    assert only.pairs[0].covered_share == pytest.approx(27 / 125)  # the 3 x 3 x 3 in the middle
+    assert only.pairs[0].limited_by_grid
+    assert only.verdict is Verdict.UNDECIDED
+
+
+def test_the_covered_share_counts_only_the_cells_of_the_zone() -> None:
+    # A small cube in the opening of a U, so inside the box around the zones of the U.
+    ids = sand(31, 31, 13)
+    ids[3:28, 3:28, 3:10] = CASTING
+    ids[10:21, 10:28, 3:10] = SAND
+    ids[block((13, 18, 4), 5)] = CASTING
+    spots = hot_spots(ids)
+    places = [np.array([spot.position_m]) for spot in spots.hot_spots]
+    limits = np.full(len(places), 0.08)
+    shares = module._covered_shares(spots, places, limits)
+    others = 0
+    for spot, place, share in zip(spots.hot_spots, places, shares.tolist(), strict=True):
+        cells = np.argwhere(spots.zones > 0)
+        away_m = np.linalg.norm(np.array(ORIGIN_M) + (cells + 0.5) * CELL_M - place[0], axis=1)
+        own = spots.zones[tuple(cells.T)] == spot.zone
+        assert share == pytest.approx(np.mean(away_m[own] <= 0.08))
+        low, high = cells[own].min(axis=0), cells[own].max(axis=0)
+        others += int(np.count_nonzero(np.all((cells >= low) & (cells <= high), axis=1) & ~own))
+    assert others > 0  # otherwise the test shows nothing
+
+
 def test_grids_with_other_cells() -> None:
     # The hot spots on cells of 5 mm: 18 across, so 8 cells share the middle, and the reported
     # position is one of them. The distance is that to the middle.

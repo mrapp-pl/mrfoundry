@@ -1221,7 +1221,7 @@ def _warnings(checks: tuple[HotSpotCheck, ...], matters: bool | None) -> tuple[R
                 MELTED_AGAIN_QUANTITY,
                 float(again),
                 f"{again} region(s) melted again as a whole {of}: their metal was solid for good "
-                "later, so they do not show where metal froze last",
+                "only later or not at all, so they do not show where metal froze last",
             )
         if check.regions_not_solid:
             warn(

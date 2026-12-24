@@ -55,7 +55,7 @@ from mrfoundry.solid import (
     SolidificationResult,
     simulate_solidification,
 )
-from mrfoundry.workflow.hot_spot_check import HotSpotCheckResult, check_hot_spots
+from mrfoundry.workflow.hot_spot_check import Circumstance, HotSpotCheckResult, check_hot_spots
 
 type Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 """Lower and upper corner in millimeters."""
@@ -286,13 +286,13 @@ def compare(
 
 def last_metal(
     run: SolidificationResult, exact: bool = False
-) -> tuple[float, tuple[float, float, float]]:
-    """How much earlier and how far away the last metal freezes, seen from the largest hot spot.
+) -> tuple[float, float, tuple[float, float, float]]:
+    """How much earlier the largest hot spot freezes than the last metal, and how far away it is.
 
     Returns:
-        The solidification time at the hot spot as a share of that of the last metal, and the way
-        from the hot spot to the last metal in meters. Where several places freeze last, to the
-        nearest one.
+        The solidification time at the hot spot as a share of that of the last metal, the share of
+        the metal that was solid later than the hot spot, and the way from the hot spot to the last
+        metal in meters. Where several places freeze last, to the nearest one.
     """
     casting = run.domain.voxel_grid(MaterialCategory.CASTING)
     field = exact_field(casting) if exact else distance_field_m(casting)
@@ -310,7 +310,9 @@ def last_metal(
     nearest_m = last_m[np.argmin(np.linalg.norm(last_m - middle_m, axis=1))]
     place_m = last_m[np.linalg.norm(last_m - nearest_m, axis=1) <= diagonal_m * (1.0 + 1e-6)]
     x_m, y_m, z_m = (place_m.mean(axis=0) - middle_m).tolist()
-    return float(times_s[peak].mean()) / last_s, (x_m, y_m, z_m)
+    spot_s = float(times_s[peak].mean())
+    later = np.count_nonzero(times_s > spot_s + run.time_step.time_step_s)
+    return spot_s / last_s, later / casting.inside_count, (x_m, y_m, z_m)
 
 
 def along_the_grid(shape: Shape) -> bool:
@@ -356,6 +358,7 @@ def _row(
     sand: str,
     found: HotSpotCheckResult,
     time_share: float,
+    later_share: float,
     way_m: tuple[float, float, float],
 ) -> str:
     check = found.checks[0]
@@ -373,6 +376,12 @@ def _row(
     seen = {c.value for pair in check.pairs for c in pair.circumstances}
     seen |= {c.value for left in check.unmatched_hot_spots for c in left.circumstances}
     seen |= {c.value for left in check.unmatched_regions for c in left.circumstances}
+    extended = any(pair.zone == 1 and pair.extended for pair in check.pairs) or any(
+        left.zone == 1 and Circumstance.EXTENDED in left.circumstances
+        for left in check.unmatched_hot_spots
+    )
+    # Adding zero turns "-0.0" into "0.0".
+    way = ", ".join(f"{round(1000.0 * along_m, 1) + 0.0:.1f}" for along_m in way_m)
     order = (check.order_agreements, len(check.order_conflicts), check.order_undecided)
     cells = [
         shape,
@@ -387,8 +396,7 @@ def _row(
         " / ".join(map(str, order)) if sum(order) else "-",
         "yes" if found.connectivity_matters else "no",
         ", ".join(sorted(seen)) or "-",
-        f"{time_share:.3f}",
-        ", ".join(f"{round(1000.0 * along_m, 1) + 0.0:.1f}" for along_m in way_m),  # no "-0.0",
+        *(["-"] * 3 if extended else [f"{time_share:.3f}", f"{later_share:.2f}", way]),
     ]
     return "| " + " | ".join(cells) + " |"
 
@@ -405,11 +413,13 @@ def table(cell_mm: float, sands: Sequence[str] = tuple(SANDS), exact: bool = Fal
         "| metal that would have been a pair | distance / R of the others "
         "| regions left | pairs at 0.5 / 1 / 2 x tolerance | order right / wrong / undecided "
         "| 6 and 26 differ | circumstances | time at the largest hot spot / last time "
+        "| share of the metal solid later "
         "| from there to the last metal in x, y, z, mm |",
-        "|" + "---|" * 14,
+        "|" + "---|" * 15,
         *rows,
         "",
-        "`*`: the size of the cells decides that it is a pair.",
+        "`*`: the size of the cells decides that it is a pair. The last three columns are empty "
+        "for a hot spot that is a plane or an axis: its reported place can be anywhere on it.",
     ]
 
 
