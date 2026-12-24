@@ -207,6 +207,26 @@ def test_the_listing_functions_name_the_folder(draft: Path, refuse_listing: Refu
         assert listing.value.path == draft / "materials"
 
 
+@pytest.mark.parametrize("name", ["process", "catalogs"])
+def test_a_linked_folder_that_cannot_be_listed_is_reported_once(
+    tmp_path: Path, draft: Path, refuse_listing: Refuse, name: str
+) -> None:
+    """A linked section is searched too (#2220), so it can fail to be listed there."""
+    folder = draft / name
+    folder.rename(tmp_path / "elsewhere")
+    try:
+        folder.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    except (OSError, NotImplementedError) as error:  # Windows without the privilege
+        pytest.skip(f"symbolic links cannot be created: {error}")
+    refuse_listing(folder)
+    with pytest.raises(ProfileLoadError) as info:
+        unexpected_profile_paths(draft)
+    assert str(info.value) == denied(folder, CANNOT_LIST)
+    assert [error for error in check(draft).errors if str(folder) in error] == [
+        denied(folder, CANNOT_LIST)
+    ]
+
+
 def test_a_profile_with_an_unlisted_folder_is_not_released(
     draft: Path, refuse_listing: Refuse
 ) -> None:

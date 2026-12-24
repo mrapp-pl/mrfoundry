@@ -438,7 +438,9 @@ def test_a_voxel_volume_that_overflows_raises() -> None:
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
-def test_a_voxel_volume_of_all_zones_that_overflows_raises() -> None:
+def test_a_voxel_volume_of_all_zones_that_overflows_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A sum of finite zone volumes that overflows to inf raises (#1600).
 
     Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
@@ -447,7 +449,12 @@ def test_a_voxel_volume_of_all_zones_that_overflows_raises() -> None:
     mesh gives no reference volume. The field and the mesh are built as in the test above.
     Here the hot spots are found, so the volume of the mesh is computed too: trimesh
     overflows on the powers of its coordinates, with NumPy warnings that are not checked.
+    The modulus merges the vertices of the mesh, which is refused this far from the origin, so
+    that check is switched off here.
     """
+    monkeypatch.setattr(
+        "mrfoundry.geometry.surface_mesh._require_mergeable", lambda corners_m: None
+    )
     spacing_m = 1e102
     mask = np.zeros((13, 7, 7), dtype=bool)
     mask[1:6, 1:6, 1:6] = True

@@ -136,13 +136,16 @@ class SurfaceMesh:
         Args:
             vertices_m: Vertex coordinates in meters, shape ``(n, 3)``.
             faces: Triangle vertex indices, shape ``(m, 3)``.
-            merge_vertices: Merge vertices with equal coordinates, so that triangles that
-                share an edge also share its vertices. Needed for the watertightness check.
+            merge_vertices: Merge vertices whose coordinates are equal after rounding to the
+                merge tolerance of trimesh (1e-8 m), so that triangles that share an edge
+                also share its vertices. Needed for the watertightness check.
             source_unit: Length unit the source file was drawn in, if any.
 
         Raises:
             ValueError: The arrays have the wrong shape, contain non-finite coordinates or
-                out-of-range indices, or there are no triangles.
+                out-of-range indices, there are no triangles, or a triangle with
+                three different corners lies too far from the origin (about 9e10 m) for its
+                vertices to be merged.
         """
         vertices = np.array(vertices_m, dtype=np.float64, copy=True)
         triangles = np.array(faces, dtype=np.int64, copy=True)
@@ -150,8 +153,11 @@ class SurfaceMesh:
         if merge_vertices:
             import trimesh  # heavy: keep it off the import path of the CLI
 
+            _require_mergeable(vertices[triangles])
             merged = trimesh.Trimesh(vertices=vertices, faces=triangles, process=False)
-            merged.merge_vertices()
+            # Only a triangle that has collapsed already can still be too far away.
+            with np.errstate(invalid="ignore"):
+                merged.merge_vertices()
             vertices = np.array(merged.vertices, dtype=np.float64, copy=True)
             triangles = np.array(merged.faces, dtype=np.int64, copy=True)
         return cls(vertices, triangles, source_unit=source_unit)
@@ -393,6 +399,30 @@ def _validate_arrays(vertices: NDArray[np.float64], faces: NDArray[np.int64]) ->
         raise ValueError("vertex coordinates must be finite")
     if faces.min() < 0 or faces.max() >= len(vertices):
         raise ValueError("face indices must refer to existing vertices")
+
+
+def _require_mergeable(corners_m: NDArray[np.float64]) -> None:
+    """Reject triangles so far from the origin that trimesh would merge different corners.
+
+    trimesh divides every coordinate by its merge tolerance and casts the result to a 64-bit
+    integer. All values past the int64 range become the same integer, so separate bodies
+    would be merged into one (issue #2253). A triangle with two equal corners has collapsed
+    anyway and the readers remove it, so it may lie anywhere.
+    """
+    import trimesh
+
+    first, second, third = corners_m[:, 0], corners_m[:, 1], corners_m[:, 2]
+    collapsed = (
+        (first == second).all(axis=1) | (second == third).all(axis=1) | (third == first).all(axis=1)
+    )
+    scale = 10.0 ** trimesh.util.decimal_to_digits(trimesh.tol.merge)
+    limit_m = float(np.iinfo(np.int64).max) / scale
+    farthest_m = float(np.abs(corners_m[~collapsed]).max(initial=0.0))
+    if farthest_m >= limit_m:
+        raise ValueError(
+            f"a vertex has a coordinate of {farthest_m:.3g} m, beyond the {limit_m:.3g} m up to "
+            "which vertices can be merged; check the coordinates and the length unit of the model"
+        )
 
 
 def _count_open_edges(faces: NDArray[np.int64]) -> int:

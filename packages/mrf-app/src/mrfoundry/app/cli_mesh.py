@@ -14,7 +14,8 @@ doing before each slow step (:func:`mrfoundry.app.cli_analysis.print_progress`).
 ``--surface-out`` writes the voxel boundary surface
 (:func:`mrfoundry.mesh.voxel_boundary_surface`) as a binary STL or a legacy ASCII VTK file,
 by the file suffix, with the vertices in millimeters (the unit ``mrf import`` assumes for an
-STL file). An existing file is replaced only with ``--force``, and never the project file.
+STL file). An existing file is replaced only with ``--force``, and never the project file or,
+through a link, another ``.mrcast`` file.
 A binary STL file stores float32 coordinates: when these would merge neighboring voxel planes
 of the surface (a model far from the origin compared with the voxel spacing), nothing is
 written and the command ends with an error.
@@ -41,6 +42,7 @@ from mrfoundry.app.cli_analysis import (
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, require_output_folder
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.units import m_to_mm, mm_to_m
 from mrfoundry.project import load_project
 
@@ -243,12 +245,15 @@ def _check_surface_path(output: Path) -> None:
 
 
 def _require_replaceable(output: Path, project: Path, *, overwrite: bool) -> None:
-    """Refuse the project file, and an existing file without ``overwrite``."""
-    if path_exists(output):
-        if output.samefile(project):
-            raise ValueError(f"the surface file must differ from the project file: {output}")
-        if not overwrite:
-            raise FileExistsError(f"surface file already exists: {output} (use --force)")
+    """Refuse the project file, a link to a project, and an existing file without ``overwrite``."""
+    exists = path_exists(output)
+    if exists and output.samefile(project):
+        raise ValueError(f"the surface file must differ from the project file: {output}")
+    # Before the check for an existing file, whose message suggests --force.
+    if writes_to_project_name(output):
+        raise ValueError(f"the surface file is a link to a project file: {output}")
+    if exists and not overwrite:
+        raise FileExistsError(f"surface file already exists: {output} (use --force)")
 
 
 def _axes_with_merged_planes(vertices_mm: NDArray[np.float64]) -> list[str]:

@@ -21,6 +21,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QFileDialog,
     QLineEdit,
     QMenu,
     QMessageBox,
@@ -37,6 +38,7 @@ from mrfoundry.report import gating_section
 pytestmark = pytest.mark.gui
 
 PAGE = Path(__file__).resolve().parents[3] / "docs" / "user" / "gating.md"
+DESKTOP_PAGE = PAGE.parents[1] / "desktop-app.md"
 _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
@@ -486,6 +488,145 @@ def test_the_page_says_where_the_keys_of_the_file_are() -> None:
     assert (PAGE.parents[2] / path).resolve() == Path(gating_input_file.__file__).resolve()
     assert gating_input_file.__doc__ is not None
     assert 'effective_head_method = "fill_profile"' in gating_input_file.__doc__
+
+
+def test_an_ingate_that_the_metal_does_not_reach_gets_no_flow(session: _Session) -> None:
+    """The section about the areas and fractions of the ingates."""
+    guide = _section(PAGE, "### Areas and fractions of the ingates")
+    assert (
+        "An ingate at the metal level or above it gets no flow, and the other ingates share the "
+        "whole flow; see [below](#an-ingate-that-the-metal-does-not-reach)." in guide
+    )
+    _enter_example(session)
+    session.enter("Ingate 2: Z (mm)", "35")
+    ingates = session.window.gating_result_panel.ingate_table
+    flow, check = _INGATE_COLUMNS["Flow"], _INGATE_COLUMNS["Velocity check"]
+    session.calculate()
+    assert float(_text(ingates, 0, flow)) == float(_text(ingates, 1, flow))
+    session.enter("Metal level in the pouring basin (mm)", "35")
+    session.calculate()
+    values = _shown_values(session)
+    assert _text(ingates, 1, check) == "left out"
+    assert _text(ingates, 0, flow) == values["Mean volume flow"][0]
+
+
+def _section(page: Path, heading: str) -> str:
+    """The text below ``heading`` up to the next heading, on one line."""
+    text = page.read_text(encoding="utf-8")
+    (section,) = re.findall(rf"^{re.escape(heading)}\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    return " ".join(section.split())
+
+
+def test_the_question_before_a_save_loses_something(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both pages name the dialog, its texts and what each button does."""
+    guide = _section(PAGE, "### When saving asks before it replaces a file")
+    desktop = _section(DESKTOP_PAGE, "## Replacing files")
+    panel = session.window.gating_input_panel
+    _enter_example(session)
+    folder = session.project.parent
+    path, other = folder / "gating.toml", folder / "other.toml"
+    chosen: list[Path] = []
+    """The answers to the save dialog, in order."""
+    clicks: list[str] = []
+    """The buttons to press in the question, in order."""
+    texts: list[list[str]] = []
+    """The paragraphs of each question, with the placeholder of the pages for the name."""
+    clicked = None
+
+    def ask(box: QMessageBox) -> None:
+        nonlocal clicked
+        assert box.windowTitle() == "Replace file"
+        buttons = {_plain(button.text()): button for button in box.buttons()}
+        assert buttons.keys() == {"Replace", "Choose another file...", "Cancel"}
+        assert box.defaultButton() is buttons["Cancel"]
+        texts.append(box.text().replace(path.name, r"\<name>").split("\n\n"))
+        clicked = buttons[clicks.pop(0)]
+
+    monkeypatch.setattr(QMessageBox, "exec", ask)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: clicked)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(chosen.pop(0)), ""))
+
+    chosen.append(path)
+    assert panel.save_dialog()
+    chosen.append(path)
+    assert panel.save_dialog()
+    assert texts == [], "the comment line of the panel does not count"
+    assert "The comment line that the panel itself writes at the top does not count." in guide
+
+    # Another program changes the file and adds a comment; nothing is changed in the panel.
+    saved = path.read_text("utf-8")
+    assert "metal_level_m = 0.17\n" in saved
+    changed = saved.replace("metal_level_m = 0.17", "metal_level_m = 0.16") + "# measured again\n"
+    path.write_text(changed, "utf-8")
+    chosen.append(path)
+    clicks.append("Cancel")
+    assert not panel.save_dialog()
+    assert path.read_text("utf-8") == changed
+    assert "Unsaved changes" in panel.file_label.full_text()
+    assert (
+        'After Cancel, the panel shows "Unsaved changes" if another program changed the file, even '
+        "if you changed nothing in the panel." in guide
+    )
+    ((outside, comments, consequence),) = texts
+    assert f'- "{outside}"' in guide
+    assert f'- "{comments}"' in guide
+    assert consequence == "Cancel writes nothing and keeps the inputs in the panel."
+    assert "Cancel, the preselected button, writes nothing and keeps the inputs in the" in guide
+    assert "If several of these apply, they are in one question." in guide
+
+    chosen.extend([path, other])
+    clicks.append("Choose another file...")
+    assert panel.save_dialog()
+    assert chosen == []
+    assert path.read_text("utf-8") == changed
+    assert other.read_text("utf-8") == saved
+    assert '"Choose another file..." leaves this file as it is and opens the save dialog' in guide
+
+    # Now the file of the panel is the other one: of the first one, only the comment is noticed.
+    # The app adds the suffix.
+    chosen.append(path.with_suffix(""))
+    clicks.append("Replace")
+    assert panel.save_dialog()
+    exists = r"\<name> already exists. Do you want to replace it?"
+    assert texts[-1] == [exists, comments, consequence]
+    assert path.read_bytes() == other.read_bytes()
+    assert "only for the file whose name it shows, the one loaded or saved last." in guide
+    assert "the question also says that the file already exists." in guide
+    assert '"Replace" writes the inputs of the panel to the file.' in guide
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    chosen.append(path)
+    clicks.append("Cancel")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", refuse)
+        assert not panel.save_dialog()
+    unreadable = texts[-1][0].replace("Permission denied", r"\<reason>")
+    assert f'- "{unreadable}"' in guide
+    assert clicks == []
+
+    # Loading the file of the other program again, as the guide says.
+    path.write_text(changed.replace("metal_level_m = 0.16", "metal_level_m = 0.18"), "utf-8")
+    chosen.append(path)
+    clicks.append("Cancel")
+    assert not panel.save_dialog()
+    discard = QMessageBox.StandardButton.Discard
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: discard)
+    assert panel.load_file(path)
+    assert panel.metal_level.edit.text() == "180"
+    assert not panel.is_modified
+    assert "load the file again and answer the question about unsaved changes with Discard" in guide
+
+    assert f'"{exists}" (preselected answer: No).' in desktop
+    assert "gets no second question, except for the gating inputs in the cases below." in desktop
+    assert "If the app added the suffix, both questions are in this one dialog." in desktop
+    assert (
+        '"Replace" writes the file, "Choose another file..." opens the save dialog again, and '
+        "Cancel (preselected) writes nothing." in desktop
+    )
 
 
 def test_a_changed_mold_top_makes_the_calculation_wait(session: _Session) -> None:
