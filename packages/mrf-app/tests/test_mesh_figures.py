@@ -291,3 +291,15 @@ def test_the_module_does_not_load_qt() -> None:
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
     )
     assert run.stdout.strip() == "[]"
+
+
+def test_the_module_does_not_load_a_command_module() -> None:
+    probe = (
+        "import sys\n"
+        "import mrfoundry.app.mesh_figures\n"
+        "print(sorted(m for m in sys.modules if m.startswith('mrfoundry.app.cli')))\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert run.stdout.strip() == "[]"

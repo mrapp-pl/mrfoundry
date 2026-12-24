@@ -528,15 +528,15 @@ _ABOVE_SURFACE = {
         "• The entered areas of all ingates together, {total} cm², are larger than the whole "
         "surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit "
         "in which the areas were entered (cm² in the input panel, m² in the input file). An "
-        "ingate velocity calculated from them, and its velocity check, have no meaning until the "
-        "areas are corrected."
+        "ingate velocity calculated from a wrong area, and its velocity check, have no meaning "
+        "until the areas are corrected."
     ),
     "pl": (
         "• Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są "
         "większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości "
         "nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych "
         "układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z "
-        "tych pól i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione."
+        "błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione."
     ),
 }
 
