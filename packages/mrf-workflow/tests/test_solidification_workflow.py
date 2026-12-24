@@ -23,6 +23,8 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.core.constants import Confidence
 from mrfoundry.core.materials import (
     AlloyFamily,
@@ -55,6 +57,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    LiquidRegions,
     NativeUpdateStep,
     NumpyUpdateStep,
     OuterConditions,
@@ -65,6 +68,8 @@ from mrfoundry.solid import (
     ThermalState,
     Thermocouple,
     UpdateStepFactory,
+    load_solidification_result,
+    save_solidification_result,
     simulate_solidification,
 )
 from mrfoundry.workflow import (
@@ -81,6 +86,7 @@ from mrfoundry.workflow import (
     SolidificationInputs,
     SolidificationRun,
     SourcedValue,
+    check_hot_spots,
     create_project_from_import,
     import_casting_model,
     prepare_solidification,
@@ -1638,6 +1644,34 @@ def test_a_cut_casting_freezes_like_the_whole(
     }
     assert quantities(part) - extra == quantities(whole) - extra
     assert [face.name for face in part.domain.cut_faces] == ["casting"] * len(sides)
+
+
+def test_a_loaded_run_of_half_a_casting_still_knows_its_cut_face(tmp_path: Path) -> None:
+    half = box((0.0, -0.03, -0.03), (0.03, 0.03, 0.03))
+    given = _cut(Side.X_MIN)
+    domain = generate_material_domain(
+        [DomainBody("casting", MaterialCategory.CASTING, ALLOY, half)],
+        generate_voxel_grid(half, 0.005).grid,
+        sand_material=SAND,
+        sand_thickness_m=given["sand_thickness_m"],
+    )
+    regions = LiquidRegions()
+    run = simulate_solidification(
+        domain,
+        MATERIALS,
+        initial=InstantFill(1000.0, 300.0),
+        settings=RunSettings(end_time_s=5000.0, stop_when_solid=True),
+        outer=given["outer"],
+        observers=[regions],
+        update_step=NativeUpdateStep,
+    )
+    save_solidification_result(run, tmp_path / "half.h5")
+    loaded = load_solidification_result(tmp_path / "half.h5")
+    spots = find_hot_spots(distance_field_m(run.domain.voxel_grid(MaterialCategory.CASTING)))
+    checks = [check_hot_spots(spots, result, [regions.result]) for result in (run, loaded)]
+    for check in checks:
+        assert "plane of symmetry (x_min)" in check.warnings[-1].message
+    assert checks[0].to_provenance() == checks[1].to_provenance()
 
 
 def test_a_cut_side_must_be_a_plane_of_symmetry() -> None:
