@@ -23,7 +23,7 @@ from mrfoundry.core.units import si_unit_id_suffix
 __all__ = ["LogSource", "log_sources", "log_texts"]
 
 _ID_KEYS: Final = ("label", "id", "number")
-_FILLERS: Final = frozenset({"count", "to", "of", "per", "across", "is", "number"})
+_FILLERS: Final = frozenset({"count", "to", "of", "per", "across", "is", "number", "feeding"})
 """Words in a name that say nothing on their own."""
 _COUNT_NAME_RE: Final = re.compile(r"_count$|^number_of_")
 _TRAILING_DIGITS_RE: Final = re.compile(r"(\d+)$")
@@ -63,6 +63,9 @@ class LogSource:
     """The engineer entered it in the application. It is no calculated result."""
     is_input: bool = False
     """An argument of the call or a copy of one. It is no evidence for an answer."""
+
+
+_PLURAL_RE: Final = re.compile(r"(?<![a-z])[a-z]+[^su\W_]s(?![a-z])")
 
 
 def _keys(path: str) -> list[str]:
@@ -180,7 +183,9 @@ def _parent(path: str) -> str:
 def _source(record: ToolCallRecord, data: Mapping[str, Any], number: LoggedNumber) -> LogSource:
     exponents = unit_exponents(number.unit)
     keys = [key.lower() for key in reversed(_keys(number.path)) if not key.isdigit()]
-    names = [*keys, record.tool_name.lower()]
+    # A tool for "hot_spots" returns the values of the casting as well.
+    tool_name = _PLURAL_RE.sub("", record.tool_name.lower())
+    names = [*keys, tool_name]
     leaf = names[0]
     labels = _labels(data, number.path)
     if record.inputs is not None and not labels:
@@ -315,6 +320,7 @@ def _counts(record: ToolCallRecord, node: object, path: str, name: str) -> Itera
             (),
             name,
             objects=_objects([name]),
+            marks=_marks(name, "1"),  # "zone_warnings" are no zones
             has_warning=bool(record.warnings),
             is_count=True,
         )

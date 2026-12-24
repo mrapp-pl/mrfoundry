@@ -907,3 +907,17 @@ def test_a_quantity_in_words_is_a_number(answer: str) -> None:
 )
 def test_a_polish_quantity_in_words_is_a_number(answer: str) -> None:
     assert not check(answer, "pl").is_accepted
+
+
+def test_a_list_of_warnings_of_a_zone_is_no_list_of_zones() -> None:
+    zones = [{"label": 1, "zone_warnings": []}, {"label": 2, "zone_warnings": ["a", "b", "c"]}]
+    log = make_log(("analysis", {}, {"feeding_zones": zones}))
+    assert check("The casting has 2 feeding zones.", log=log).is_accepted
+    assert not check("The casting has 3 feeding zones.", log=log).is_accepted
+
+
+def test_a_tool_for_many_parts_returns_values_of_the_casting() -> None:
+    log = make_log(("modulus_and_hot_spots", {}, {"thinnest_wall_m": 0.02}))
+    assert check("The thinnest wall of the casting is 20 mm.", log=log).is_accepted
+    log = make_log(("size_riser", {}, {"diameter_m": 0.02}))
+    assert not check("The diameter of the casting is 20 mm.", log=log).is_accepted
