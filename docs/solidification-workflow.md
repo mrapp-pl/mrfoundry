@@ -58,11 +58,14 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Open metal surface without a cover | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | cannot occur here: the domain puts sand around all metal. In the solver: `test_metal_next_to_a_cell_outside_the_domain_is_open` in `packages/mrf-solid/tests/test_solidification_solver.py` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| Symmetry plane in the mold, so it cannot cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
 ## Limits of the model
 
+- A casting cannot be cut in half at a plane of symmetry. There is always mold between the metal and the sides of the box, so the cut face gives off heat to it and the calculated time is too short. How much depends on the shape: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. Model the whole casting. A run with a `SymmetryPlane` in `outer.sides` warns. Half a model without one gives no such warning, because the program cannot tell that it is a half.
+- `SymmetryPlane` in `outer.sides` is only for a plane in the mold, with the mirror image of the casting at the same distance on its other side. The warning about a small mold box suggests such a plane; it does not mean half a casting.
 - A riser that is open to the air cannot be described: the domain has sand above it.
 - The staircase area ratio is reported but not corrected.
 - The results stay in memory; nothing is stored in the project.

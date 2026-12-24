@@ -98,7 +98,10 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
-from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
@@ -111,7 +114,10 @@ from mrfoundry.workflow.gating import (
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
-from mrfoundry.workflow.solidification import PROFILE_MATERIALS_QUANTITY
+from mrfoundry.workflow.solidification import (
+    PROFILE_MATERIALS_QUANTITY,
+    SYMMETRY_PLANE_QUANTITY,
+)
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -698,6 +704,20 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The materials come from a foundry profile that is a draft: its values are not "
                 "reviewed and released."
+            )
+        if warning.quantity == SYMMETRY_PLANE_QUANTITY:
+            return self.tr(
+                "The symmetry plane of the solidification simulation lies in the mold, not in the "
+                "metal. If the model is a casting cut in half there, the calculated times can be "
+                "much too short. Model the whole casting. The plane is right only where the mold "
+                "holds the mirror image of the casting on the other side of it."
+            )
+        if warning.quantity == SURFACE_BODIES_QUANTITY:
+            return self.tr(
+                "The bodies of the surface mesh cannot be told apart. Where they touch or "
+                "overlap, faces inside the casting count as casting surface, so the cooling "
+                "area can be too large and the solidification modulus too small. Join the "
+                "bodies into one in the CAD program, or repair the orientation of the triangles."
             )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(

@@ -21,9 +21,6 @@ using Vec3 = std::array<double, 3>;
 inline constexpr double kMaxCoordinate = 0x1p+240;
 inline constexpr double kMinMeshScale = 0x1p-240;
 
-// Upper limit of the `threads` argument: a guard against a mistyped count.
-inline constexpr std::int64_t kMaxThreads = 1024;
-
 // Read-only view of `count` points in a strided float64 array. Values are copied out with
 // memcpy, so the data does not have to be aligned.
 struct PointView {
@@ -66,6 +63,13 @@ struct Triangle {
 
 struct Node {
     Box box;
+    // Up to rounding (slab_margin), the triangles of the node also lie in the slab
+    // low <= normal . x <= high. The normal is the mean normal of the triangles, a little shorter
+    // than 1, or 0 where their sum has no usable length. Where the surface is oblique to the
+    // axes the slab is much thinner than the box.
+    Vec3 normal;
+    double low;
+    double high;
     // Leaf: triangles_[first] to triangles_[first + count - 1]. Inner node (count == 0): the
     // children are nodes_[first] and nodes_[first + 1].
     std::int32_t first;
@@ -85,8 +89,8 @@ public:
     // For every point, writes the distance to the nearest triangle and the id of that triangle:
     // the lowest id among the triangles with the smallest computed distance. The result does not
     // depend on `threads`. Throws std::invalid_argument for a point that is not finite or
-    // farther than kMaxCoordinate from the origin, or for `threads` outside 1..kMaxThreads;
-    // the output arrays then hold no result.
+    // farther than kMaxCoordinate from the origin, or for `threads` outside 1..kMaxThreads
+    // (parallel_blocks.hpp); the output arrays then hold no result.
     void nearest(const PointView& points, std::int64_t threads, double* distance,
                  std::int32_t* triangle) const;
 
@@ -96,6 +100,7 @@ private:
 
     std::vector<Triangle> triangles_;
     std::vector<Node> nodes_;
+    double scale_ = 0.0;  // largest absolute coordinate of the vertices
 };
 
 }  // namespace mrfoundry::native
