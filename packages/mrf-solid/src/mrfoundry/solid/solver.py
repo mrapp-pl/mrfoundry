@@ -17,7 +17,9 @@ use this, and neither changes the steps of the run:
 * **Output times.** The enthalpy is interpolated and the temperature recovered from it.
 * **Liquidus and solidification time.** A cell is fully liquid down to the enthalpy ``H_l`` at
   its liquidus, and fully solid from the enthalpy ``H_s`` downwards. The time at which its
-  enthalpy falls to one of them is interpolated linearly in the step.
+  enthalpy falls to one of them is interpolated linearly in the step. For an alloy that freezes at
+  one temperature the liquidus time is that at which :data:`FREEZING_BEGUN_SHARE` of the latent
+  heat is gone.
 
 A solid cell can melt again when hotter metal lies next to it. Its time is then taken back, and
 set again when it freezes again, so the times describe the last freezing. The result counts
@@ -98,9 +100,25 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "2"
+SOLVER_VERSION: Final = "3"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
-every cell of a metal poured just above its liquidus has a liquidus time."""
+every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
+liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
+latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+
+FREEZING_BEGUN_SHARE: Final = 1e-6
+"""Share of the latent heat that a cell must have given off to count as freezing, for an alloy
+that freezes at one temperature. A numerical parameter.
+
+A cell between neighbors at the melting temperature loses its superheat ever more slowly and never
+quite passes the liquid end. Whether rounding puts it on that end or just above it was chance, and
+the liquidus time jumped with it. The share lies far above rounding, so the time is always the
+later one, when the cell begins to give off latent heat.
+
+An inner cell begins only when a neighbor is solid. Its local freezing time is therefore a matter of
+the grid and tends to zero on finer grids; it is not the time that a thermocouple there stays at
+the melting temperature. An alloy with a freezing range of a few thousandths of a kelvin or less can
+have the same jump, and the share does not apply to it."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Change of the temperature of an outer mold cell that is still accepted before all metal is
@@ -400,8 +418,11 @@ class _Run:
             )
         )
         self.metal_cells.setflags(write=False)
-        self.liquidus = _Crossing(table.fully_liquid_enthalpy_j_per_m3, self.metal_cells.size)
-        self.solidus = _Crossing(table.fully_solid_enthalpy_j_per_m3, self.metal_cells.size)
+        liquid, solid = table.fully_liquid_enthalpy_j_per_m3, table.fully_solid_enthalpy_j_per_m3
+        if table.plateau_temperature_k is not None:
+            liquid -= FREEZING_BEGUN_SHARE * (liquid - solid)
+        self.liquidus = _Crossing(liquid, self.metal_cells.size)
+        self.solidus = _Crossing(solid, self.metal_cells.size)
         self.time_s = 0.0
         self.step_count = 0
         self.outputs: list[OutputState] = []

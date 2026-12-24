@@ -789,7 +789,8 @@ def test_the_freezing_of_one_cell_by_hand() -> None:
 def test_the_times_inside_a_long_step_by_hand() -> None:
     # The cell of the test above in steps of 2 s; the heat flow is constant during each.
     # Step 1: 4e4 * 700 = 2.8e7 W/m3. The 200 K down to 800 K are 2e7 J/m3, reached after
-    # 5/7 s. By the end 5.6e7 are gone, so 3.6e7 of the 5e7 J/m3 of latent heat.
+    # 5/7 s; freezing counts from a millionth of the latent heat, 50 J/m3, later. By the end
+    # 5.6e7 are gone, so 3.6e7 of the 5e7 J/m3 of latent heat.
     # Step 2: 4e4 * 500 = 2e7 W/m3 takes the other 1.4e7 J/m3 in 0.7 s, that is at 2.7 s.
     result = simulate_solidification(
         grid([[[METAL]]]),
@@ -802,7 +803,7 @@ def test_the_times_inside_a_long_step_by_hand() -> None:
         ),
     )
     assert result.time_step.step_count == 2
-    assert result.liquidus_time_s[0, 0, 0] == pytest.approx(5.0 / 7.0, rel=1e-12)
+    assert result.liquidus_time_s[0, 0, 0] == pytest.approx((2e7 + 50.0) / 2.8e7, rel=1e-12)
     assert result.solidification_time_s[0, 0, 0] == pytest.approx(2.7, rel=1e-12)
 
 
@@ -997,7 +998,8 @@ def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None
     solid, liquid = table.fully_solid_enthalpy_j_per_m3, table.fully_liquid_enthalpy_j_per_m3
     assert solid is not None
     assert liquid is not None
-    values = np.array([solid - 5e6, solid, solid + 1e6, liquid - 1e6, liquid, liquid + 5e6])
+    begun = liquid - 1e-6 * (liquid - solid)  # the alloy freezes at one temperature
+    values = np.array([solid - 5e6, solid, solid + 1e6, begun, liquid, liquid + 5e6])
     histories: list[Array] = []
 
     class Scripted(NumpyUpdateStep):
@@ -1023,7 +1025,7 @@ def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None
     for cell in zip(*np.nonzero(is_metal), strict=True):
         for threshold, times in (
             (solid, result.solidification_time_s),
-            (liquid, result.liquidus_time_s),
+            (begun, result.liquidus_time_s),
         ):
             expected, reached, undone = math.nan, False, False
             for n in range(steps):
@@ -2004,3 +2006,53 @@ def test_the_result_arrays_are_read_only() -> None:
     for array in (result.solidification_time_s, result.outputs[-1].temperature_k):
         with pytest.raises(ValueError, match="read-only"):
             array[0, 0, 0] = 0.0
+
+
+# The liquidus time of an alloy that freezes at one temperature (issue #2494)
+
+
+def _isothermal_block(c_p: float, cells: int = 7) -> SolidificationResult:
+    """A cube of metal cells of 5 mm in sand. Fictitious materials."""
+    ids = box((cells, cells, cells), 3).material_ids
+    return simulate_solidification(
+        grid(ids, (0.005, 0.005, 0.005)),
+        by_id(
+            alloy(latent=250e3, c_p=c_p),
+            mold(k=1.0, c_p=1000.0),
+            interface(500.0),
+        ),
+        initial=FILL,
+        settings=RunSettings(end_time_s=800.0, stop_when_solid=True),
+    )
+
+
+def test_a_small_change_of_the_specific_heat_changes_the_time_little() -> None:
+    # c_p grows in steps of 1 %, and with it the superheat, which is a small part of the heat of
+    # the metal. Rounding made some of the times jump by 13 %.
+    runs = [_isothermal_block(100.0 + step) for step in range(9)]
+    for one, other in pairwise(runs):
+        change = np.abs(other.liquidus_time_s / one.liquidus_time_s - 1.0)
+        assert np.nanmax(change) < 0.03
+
+
+def test_an_inner_cell_begins_to_freeze_when_a_neighbor_is_solid() -> None:
+    # Between neighbors at the melting temperature a cell can give off no heat. The first one
+    # that lets it is a neighbor that is fully solid and cools below that temperature.
+    result = _isothermal_block(107.0)
+    middle = 3 + 3
+    solid = result.solidification_time_s
+    first_neighbor_s = min(
+        solid[middle + 1, middle, middle],
+        solid[middle, middle + 1, middle],
+        solid[middle, middle, middle + 1],
+    )
+    began_s = result.liquidus_time_s[middle, middle, middle]
+    assert first_neighbor_s <= began_s <= solid[middle, middle, middle]
+    assert began_s == pytest.approx(first_neighbor_s, rel=0.01)
+
+
+def test_a_cell_next_to_the_sand_begins_when_its_superheat_is_gone() -> None:
+    # One metal cell in sand: no inner cell, so the time is that of the superheat alone, and the
+    # share of the latent heat that must be gone first does not show.
+    result = _isothermal_block(100.0, cells=1)
+    assert 0.0 < result.liquidus_time_s[3, 3, 3] < 0.1 * result.solidification_time_s[3, 3, 3]
