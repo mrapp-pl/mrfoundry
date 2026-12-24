@@ -843,8 +843,8 @@
         <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>
     <message>
-        <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from them, and its velocity check, have no meaning until the areas are corrected.</source>
-        <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z tych pól i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+        <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
+        <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
     </message>
 </context>
 <context>
@@ -1699,8 +1699,8 @@
         <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
     </message>
     <message>
-        <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from them, and its velocity check, have no meaning until the areas are corrected.</source>
-        <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z tych pól i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+        <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
+        <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
     </message>
     <message>
         <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>

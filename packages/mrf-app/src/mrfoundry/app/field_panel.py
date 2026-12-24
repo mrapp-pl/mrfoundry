@@ -767,7 +767,7 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The entered areas of all ingates together are larger than the whole surface of "
                 "the casting. Ingates of this size cannot exist: check the unit in which the "
-                "areas were entered. An ingate velocity calculated from them, and its velocity "
-                "check, have no meaning until the areas are corrected."
+                "areas were entered. An ingate velocity calculated from a wrong area, and its "
+                "velocity check, have no meaning until the areas are corrected."
             )
         return warning.message

@@ -1133,8 +1133,8 @@ def _area_above_surface_warnings(
                 f"the entered ingate areas, {total_text} for all ingates together, are larger "
                 f"than the whole surface of the casting, {surface_text}: ingates of this size "
                 "cannot exist, so check the unit in which the areas were entered; an ingate "
-                "velocity calculated from them, and its comparison with the velocity limit, have "
-                "no meaning until the areas are corrected"
+                "velocity calculated from a wrong area, and its comparison with the velocity "
+                "limit, have no meaning until the areas are corrected"
             ),
         )
     ]

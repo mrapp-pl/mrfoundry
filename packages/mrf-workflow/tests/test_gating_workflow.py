@@ -1032,8 +1032,8 @@ def test_an_area_in_cm2_entered_as_m2_does_not_fit_on_the_casting() -> None:
         "the entered ingate areas, 5 m2 (50000 cm2) for all ingates together, are larger than "
         "the whole surface of the casting, 0.06 m2 (600 cm2): ingates of this size cannot exist, "
         "so check the unit in which the areas were entered; an ingate velocity calculated from "
-        "them, and its comparison with the velocity limit, have no meaning until the areas are "
-        "corrected"
+        "a wrong area, and its comparison with the velocity limit, have no meaning until the "
+        "areas are corrected"
     )
     # The numbers are still those of the entered area: 9 kg / (7000 kg/m3 * 4 s) over 5 m2.
     (ingate,) = _velocities(result).ingates

@@ -4,6 +4,7 @@ Every material, value and BibTeX key here is fictitious, made up for the tests. 
 real material data and none of it may be copied into data/materials.
 """
 
+import math
 import re
 from pathlib import Path
 
@@ -1472,3 +1473,199 @@ def test_user_layer_may_add_a_fraction_the_public_mold_lacks(tmp_path: Path, pro
     table = sand.find("specific_heat_j_per_kg_k")
     assert table is not None
     assert table.layer is Layer.PUBLIC
+
+
+# ---------------------------------------------------------------------------
+# An alloy that freezes at one temperature (ADR 0014 section 1, issue #2177)
+# ---------------------------------------------------------------------------
+
+ISOTHERMAL_FILE = "example_fictitious_isothermal_alloy.toml"
+ISOTHERMAL_ID = "example_fictitious_isothermal_alloy"
+ISOTHERMAL_HEADER = """
+id = "example_fictitious_isothermal_alloy"
+kind = "alloy"
+family = "other"
+description = "Fictitious alloy that freezes at one temperature, not a real material."
+thermal_model = "cp_latent"
+"""
+
+
+def temperature_property(prop: str, value: float) -> str:
+    text = replace(LIQUIDUS, "liquidus_temperature_k", prop)
+    return replace(text, "value = 1000.0", f"value = {value}")
+
+
+MELTING = temperature_property("melting_temperature_k", 1000.0)
+LATENT_HEAT = """
+[[properties]]
+property = "latent_heat_j_per_kg"
+value = 1.0e5
+unit = "J/kg"
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fixture2000", page = "1" }
+valid_range = { min = 1.0e4, max = 1.0e6, unit = "J/kg" }
+"""
+SPECIFIC_HEAT = USER_SPECIFIC_HEAT[USER_SPECIFIC_HEAT.index("[[tables]]") :]
+SOLID_FRACTION = ALLOY[ALLOY.rindex("[[tables]]") :]
+ISOTHERMAL = ISOTHERMAL_HEADER + MELTING + LATENT_HEAT + SPECIFIC_HEAT
+
+
+def test_an_alloy_may_give_a_melting_temperature_instead_of_solid_fraction(
+    tmp_path: Path,
+) -> None:
+    write(tmp_path, ISOTHERMAL_FILE, ISOTHERMAL)
+    alloy = load_materials(tmp_path)[ISOTHERMAL_ID]
+    melting = alloy.scalar("melting_temperature_k")
+    assert (melting.value, melting.unit) == (1000.0, "K")
+    assert melting.source_keys == ("Fixture2000",)
+    # The fixture's value is a low-confidence default, and the result says so (rule 11).
+    assert [w.code for w in melting.warnings] == [WarningCode.LOW_CONFIDENCE]
+    # The jump of f_s is not a table: nothing pretends to know f_s at the melting temperature.
+    assert alloy.find("solid_fraction", basis="mass") is None
+    assert alloy.find("solid_fraction", basis="volume") is None
+
+
+def test_a_melting_temperature_is_not_a_function_of_temperature(tmp_path: Path) -> None:
+    write(tmp_path, ISOTHERMAL_FILE, ISOTHERMAL)
+    alloy = load_materials(tmp_path)[ISOTHERMAL_ID]
+    with pytest.raises(KeyError, match="is a scalar"):
+        alloy.at_temperature("melting_temperature_k", 1000.0)
+
+
+@pytest.mark.parametrize("basis", ["mass", "volume"])
+def test_melting_temperature_and_solid_fraction_are_not_both_given(
+    tmp_path: Path, basis: str
+) -> None:
+    table = replace(SOLID_FRACTION, 'basis = "mass"', f'basis = "{basis}"')
+    with pytest.raises(MaterialLoadError, match="either melting_temperature_k or a solid_fraction"):
+        load_material_file(write(tmp_path, ISOTHERMAL_FILE, ISOTHERMAL + table))
+
+
+def test_an_alloy_with_neither_still_loads(tmp_path: Path) -> None:
+    # As before issue #2177: a file may hold part of the data (a user layer, a first draft).
+    text = ISOTHERMAL_HEADER + LATENT_HEAT + SPECIFIC_HEAT
+    material = load_material_file(write(tmp_path, ISOTHERMAL_FILE, text))
+    assert {entry.prop for entry in material.entries} == {
+        "latent_heat_j_per_kg",
+        "specific_heat_j_per_kg_k",
+    }
+
+
+def test_melting_temperature_belongs_to_the_cp_latent_model(tmp_path: Path) -> None:
+    without = replace(ISOTHERMAL_HEADER, 'thermal_model = "cp_latent"\n', "") + MELTING
+    with pytest.raises(MaterialLoadError, match="need thermal_model"):
+        load_material_file(write(tmp_path, "a.toml", without))
+
+    # H(T) already holds the latent heat, so a melting temperature would release it twice.
+    enthalpy = ENTHALPY_TABLE.format(start=300.0)
+    text = enthalpy_alloy(description="P.", reference=300.0, table=enthalpy)
+    with pytest.raises(MaterialLoadError, match="not both"):
+        load_material_file(write(tmp_path, "b.toml", text + MELTING))
+
+
+def test_only_an_alloy_has_a_melting_temperature(tmp_path: Path) -> None:
+    text = mold(description="Fictitious.", binder=None) + MELTING
+    with pytest.raises(MaterialLoadError, match="melting_temperature_k does not apply to a mold"):
+        load_material_file(write(tmp_path, "a.toml", text))
+
+
+@pytest.mark.parametrize("value", [0.0, -5.0])
+def test_melting_temperature_must_be_above_absolute_zero(tmp_path: Path, value: float) -> None:
+    text = replace(ISOTHERMAL, "value = 1000.0", f"value = {value}")
+    text = replace(text, "min = 900.0", "min = -10.0")
+    with pytest.raises(MaterialLoadError, match="melting_temperature_k must be above 0"):
+        load_material_file(write(tmp_path, "a.toml", text))
+
+
+@pytest.mark.parametrize("prop", ["liquidus_temperature_k", "solidus_temperature_k"])
+def test_liquidus_and_solidus_equal_the_melting_temperature(tmp_path: Path, prop: str) -> None:
+    """All liquid just above T_m, all solid just below it: so T_L = T_S = T_m by definition."""
+    same = ISOTHERMAL + temperature_property(prop, 1000.0)
+    assert len(load_material_file(write(tmp_path, "a.toml", same)).properties) == 3
+    # Equal means equal: the neighboring floats are refused too, so no tolerance hides in the check.
+    for value in (
+        999.0,
+        math.nextafter(1000.0, 0.0),
+        math.nextafter(1000.0, math.inf),
+        1001.0,
+    ):
+        text = ISOTHERMAL + temperature_property(prop, value)
+        with pytest.raises(MaterialLoadError) as raised:
+            load_material_file(write(tmp_path, "b.toml", text))
+        assert f"{prop} {value} K differs from melting_temperature_k 1000.0 K" in (
+            raised.value.message
+        )
+
+
+def test_user_layer_may_override_the_melting_temperature(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ISOTHERMAL_FILE, ISOTHERMAL)
+    write(
+        user,
+        ISOTHERMAL_FILE,
+        ISOTHERMAL_HEADER + temperature_property("melting_temperature_k", 990.0),
+    )
+    alloy = load_materials(public, user)[ISOTHERMAL_ID]
+    assert alloy.scalar("melting_temperature_k").value == 990.0
+    resolved = alloy.find("melting_temperature_k")
+    assert resolved is not None
+    assert resolved.layer is Layer.USER
+    assert resolved.overridden is not None
+    # The rest of the public data stays in use.
+    assert alloy.scalar("latent_heat_j_per_kg").value == 1.0e5
+
+
+@pytest.mark.parametrize("public_is_isothermal", [True, False])
+def test_layers_may_not_combine_a_melting_temperature_with_a_solid_fraction(
+    tmp_path: Path, public_is_isothermal: bool
+) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    texts = [ISOTHERMAL_HEADER + MELTING, ISOTHERMAL_HEADER + SOLID_FRACTION]
+    if not public_is_isothermal:
+        texts.reverse()
+    write(public, ISOTHERMAL_FILE, texts[0])
+    write(user, ISOTHERMAL_FILE, texts[1])
+    load_material_file(user / ISOTHERMAL_FILE)  # valid on its own
+    with pytest.raises(MaterialLoadError, match="needs its own id") as raised:
+        load_materials(public, user)
+    assert raised.value.path == user / ISOTHERMAL_FILE
+
+
+def test_user_liquidus_must_match_the_public_melting_temperature(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ISOTHERMAL_FILE, ISOTHERMAL)
+    liquidus = temperature_property("liquidus_temperature_k", 990.0)
+    write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + liquidus)
+    with pytest.raises(MaterialLoadError, match="differs from melting_temperature_k"):
+        load_materials(public, user)
+    # Overriding both together is consistent again.
+    melting = temperature_property("melting_temperature_k", 990.0)
+    write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + liquidus + melting)
+    alloy = load_materials(public, user)[ISOTHERMAL_ID]
+    assert alloy.scalar("liquidus_temperature_k").value == 990.0
+
+
+@pytest.mark.parametrize("prop", ["liquidus_temperature_k", "solidus_temperature_k"])
+def test_user_melting_temperature_must_match_the_public_liquidus_and_solidus(
+    tmp_path: Path, prop: str
+) -> None:
+    """The error names a way out that works when the other value comes from the public layer."""
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ISOTHERMAL_FILE, ISOTHERMAL + temperature_property(prop, 1000.0))
+    melting = temperature_property("melting_temperature_k", 990.0)
+    write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + melting)
+    with pytest.raises(MaterialLoadError, match="differs from melting_temperature_k") as raised:
+        load_materials(public, user)
+    # The user file has no such value to leave out: it has to override the public one.
+    assert f"override a {prop} of the public layer together with melting_temperature_k" in (
+        raised.value.message
+    )
+    write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + melting + temperature_property(prop, 990.0))
+    alloy = load_materials(public, user)[ISOTHERMAL_ID]
+    assert alloy.scalar(prop).value == 990.0
