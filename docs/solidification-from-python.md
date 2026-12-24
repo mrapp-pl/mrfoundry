@@ -1,0 +1,336 @@
+# Run a solidification from Python
+
+This page simulates how a small casting freezes in its sand mold, with an open riser and a chill, from the project file to the freezing times. You can copy the example and run it as it is.
+
+> **mrFOUNDRY ships no data of real alloys, sands or chills.** Every material and every value on this page is made up, so the results mean nothing for a real casting. For your own casting you supply the values yourself, each with its source: see [What you have to supply](#what-you-have-to-supply). The results of the simulation have not been compared with measured castings yet.
+
+There is no command and no window for this simulation yet. [solidification-workflow.md](solidification-workflow.md) describes the inputs, limits and warnings in full.
+
+## What you have to supply
+
+Nothing in this list has a default. If something is missing, the run does not start, and one error names everything that is missing.
+
+| What | Unit | Where it goes |
+| --- | --- | --- |
+| Pouring temperature | K | `pour_temperature_k`, or the parameter `pouring_temperature_target_k` of your foundry profile |
+| Temperature of the mold before pouring | K | `mold_temperature_k`, or the parameter `initial_mold_temperature_k` of your foundry profile |
+| Thickness of the sand around the metal | m | `sand_thickness_m` |
+| Alloy: density of the solid, conductivity, specific heat, latent heat, and the melting temperature or a table of the solid fraction | kg/m³, W/(m·K), J/(kg·K), J/kg, K | a material file, or your foundry profile |
+| Sand, and every chill, sleeve and core: density, conductivity, specific heat | kg/m³, W/(m·K), J/(kg·K) | a material file, or your foundry profile |
+| Heat transfer coefficient between the alloy and each mold material it touches | W/(m²·K) | a material file of the kind `interface`, or your foundry profile |
+| Open riser top: no heat loss (`Adiabatic()`), or a heat transfer coefficient and the air temperature | W/(m²·K), K | `outer` |
+
+An alloy can instead have a table of its enthalpy with the liquidus and solidus temperatures. [foundry-profile.md](foundry-profile.md) describes the foundry profile.
+
+## 1. The materials
+
+Make a folder `materials` with these five files. The name of a file is the `id` in it, with `.toml` at the end.
+
+<details>
+<summary>The five fictitious material files</summary>
+
+```toml title="materials/fictitious_alloy.toml"
+id = "fictitious_alloy"
+kind = "alloy"
+family = "cast_steel"
+thermal_model = "cp_latent"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+unit = "kg/m3"
+value = 7000.0
+valid_range = { min = 0.0, max = 14000.0, unit = "kg/m3" }
+at_temperature_k = 300.0
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [200.0, 2500.0]
+values = [30.0, 30.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [200.0, 2500.0]
+values = [700.0, 700.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "latent_heat_j_per_kg"
+unit = "J/kg"
+value = 250000.0
+valid_range = { min = 0.0, max = 500000.0, unit = "J/kg" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "melting_temperature_k"
+unit = "K"
+value = 1700.0
+valid_range = { min = 0.0, max = 3400.0, unit = "K" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+```toml title="materials/fictitious_sand.toml"
+id = "fictitious_sand"
+kind = "mold"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+unit = "kg/m3"
+value = 1500.0
+valid_range = { min = 0.0, max = 3000.0, unit = "kg/m3" }
+at_temperature_k = 300.0
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [200.0, 2500.0]
+values = [0.7, 0.7]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [200.0, 2500.0]
+values = [1000.0, 1000.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "moisture_mass_fraction"
+unit = "1"
+value = 0.0
+valid_range = { min = 0.0, max = 0.1, unit = "1" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+```toml title="materials/fictitious_chill.toml"
+id = "fictitious_chill"
+kind = "mold"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+unit = "kg/m3"
+value = 7000.0
+valid_range = { min = 0.0, max = 14000.0, unit = "kg/m3" }
+at_temperature_k = 300.0
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [200.0, 2500.0]
+values = [40.0, 40.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [200.0, 2500.0]
+values = [500.0, 500.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+```toml title="materials/fictitious_alloy_on_sand.toml"
+id = "fictitious_alloy_on_sand"
+kind = "interface"
+alloy_id = "fictitious_alloy"
+mold_id = "fictitious_sand"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "heat_transfer_coefficient_w_per_m2_k"
+unit = "W/(m2*K)"
+value = 500.0
+valid_range = { min = 0.0, max = 1000.0, unit = "W/(m2*K)" }
+description = "Fictitious."
+confidence = "low"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+```toml title="materials/fictitious_alloy_on_chill.toml"
+id = "fictitious_alloy_on_chill"
+kind = "interface"
+alloy_id = "fictitious_alloy"
+mold_id = "fictitious_chill"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "heat_transfer_coefficient_w_per_m2_k"
+unit = "W/(m2*K)"
+value = 1500.0
+valid_range = { min = 0.0, max = 3000.0, unit = "W/(m2*K)" }
+description = "Fictitious."
+confidence = "low"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+</details>
+
+## 2. The casting
+
+You normally have a project already: `mrf import part.step -o part.mrcast` makes one from a STEP or STL file. The example makes its own model, a plate of 120 × 60 × 20 mm, and imports it.
+
+```python
+from pathlib import Path
+
+import trimesh
+
+from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.workflow import create_project_from_import, import_casting_model
+
+readers = ReaderRegistry([StlReader()])
+plate = trimesh.creation.box(bounds=[(0, 0, 0), (120, 60, 20)])  # an STL file has no unit
+plate.export("plate.stl")
+create_project_from_import(
+    import_casting_model(Path("plate.stl"), "mm", registry=readers), Path("plate.mrcast")
+)
+```
+
+A project made from a STEP file also needs the STEP reader: `from mrfoundry.cad import StepReader` and `ReaderRegistry([StlReader(), StepReader()])`.
+
+## 3. The riser, the chill and the inputs
+
+The other bodies are closed surfaces in meters, in the coordinates of the casting. The riser stands on one end of the plate and its top is open to the air; the chill lies under the other end.
+
+```python
+from mrfoundry.core.materials import load_materials
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.solid import Convection, OuterConditions, RunSettings
+from mrfoundry.workflow import BodyRole, MoldAssemblyBody, SolidificationInputs, SourcedValue
+
+
+def box_m(low_m, high_m):
+    box = trimesh.creation.box(bounds=[low_m, high_m])
+    return SurfaceMesh.from_arrays(box.vertices, box.faces)
+
+
+source = ("Fictitious2000",)  # the keys of your sources
+inputs = SolidificationInputs(
+    alloy_id="fictitious_alloy",
+    sand_material="fictitious_sand",
+    materials=load_materials(Path("materials")),
+    pour_temperature_k=SourcedValue(1800.0, source),
+    mold_temperature_k=SourcedValue(300.0, source),
+    sand_thickness_m=0.04,
+    spacing_m=0.005,
+    bodies=[
+        MoldAssemblyBody(
+            "riser",
+            BodyRole.RISER,
+            box_m((0.0, 0.01, 0.02), (0.04, 0.05, 0.07)),
+            open_top=True,
+        ),
+        MoldAssemblyBody(
+            "chill",
+            BodyRole.CHILL,
+            box_m((0.09, 0.0, -0.02), (0.12, 0.06, 0.0)),
+            material="fictitious_chill",
+        ),
+    ],
+    up=(0.0, 0.0, 1.0),
+    outer=OuterConditions(open_metal=Convection(20.0, 300.0, "Fictitious2000")),
+    settings=RunSettings(end_time_s=3600.0, stop_when_solid=True),
+)
+```
+
+`end_time_s` only has to be long enough: with `stop_when_solid=True` the run ends when all metal is solid. The top of the riser loses heat through the coefficient you give and in no other way. Radiation is not modeled, so if the coefficient does not include it, the riser freezes sooner than calculated.
+
+## 4. The estimate
+
+`prepare_solidification` checks the inputs, builds the grid and computes three steps to measure how fast this computer is. If the run would exceed one of your limits, it raises `RunRefusedError`, which says which limit and why.
+
+```python
+from mrfoundry.workflow import RunLimits, prepare_solidification
+
+prepared = prepare_solidification(
+    "plate.mrcast",
+    inputs,
+    registry=readers,
+    limits=RunLimits(max_duration_s=1800.0, max_memory_bytes=2 * 10**9),
+)
+estimate = prepared.estimate
+print(f"{estimate.cells} cells, at most {estimate.time_steps} steps of {estimate.time_step_s:.2f} s")
+print(f"{estimate.memory_bytes / 1e6:.0f} MB")
+```
+
+@OUT1@
+
+`estimate.duration_s` is the expected time in seconds for all these steps. Because the run stops when the metal is solid, it is usually much shorter.
+
+## 5. The run
+
+```python
+import numpy as np
+
+run = prepared.run()
+times_s = run.result.solidification_time_s
+for region in run.regions:
+    print(f"{region.category.value}: solid after {region.last_solidification_time_s:.0f} s")
+    in_region = run.domain.domain.mask_of(region.category)
+    cell = np.unravel_index(np.nanargmax(np.where(in_region, times_s, np.nan)), times_s.shape)
+    place_mm = [1000 * run.domain.domain.centers_m(axis)[cell[axis]] for axis in range(3)]
+    print("  last at x = {:.1f}, y = {:.1f}, z = {:.1f} mm".format(*place_mm))
+```
+
+@OUT2@
+
+@COMMENT@
+
+`last_solidification_time_s` is `None` if part of the metal is still liquid at `end_time_s`. The place is the center of one cell; several cells can freeze last at almost the same time.
+
+## 6. The warnings
+
+Read the warnings before you use a result. Each one names a quantity and says what it means.
+
+```python
+for warning in run.warnings:
+    print(f"{warning.quantity}: {warning.message}")
+```
+
+@OUT3@
+
+`run.provenance` holds all inputs, sources and versions of the run, ready to be saved as JSON.
