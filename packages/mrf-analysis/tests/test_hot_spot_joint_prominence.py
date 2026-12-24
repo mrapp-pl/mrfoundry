@@ -22,7 +22,7 @@ the mid-planes of the plates drain into it), so every maximum with a prominence 
 spurious: its true prominence is 0.
 
 The values hold for the current distance field (c0, the distance to the nearest outside
-voxel center; hot-spot method version 3). Rerun the sweep when issue #1067 replaces it with
+voxel center; hot-spot method versions 3 and 4). Rerun the sweep when issue #1067 replaces it with
 the exact distance to the surface.
 
 Prominences are reported in voxel edges ``h`` and in units of the default threshold
@@ -36,7 +36,7 @@ Run ``uv run pytest packages/mrf-analysis/tests/test_hot_spot_joint_prominence.p
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pytest
@@ -163,7 +163,11 @@ def _rotated_joint(
         origin_m=(float(origin[0]), float(origin[1]), float(origin[2])),
         spacing_m=(VOXEL_EDGE_M, VOXEL_EDGE_M, VOXEL_EDGE_M),
     )
-    return distance_field_m(grid), center
+    solid = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(rotation.apply(solid.vertices - center), solid.faces)
+    # The field of the bare grid, with the mesh only to tell that the joint is one body: a
+    # corner voxel can touch the rest at an edge or a corner alone (issue #2190).
+    return replace(distance_field_m(grid), surface_mesh=mesh), center
 
 
 def _measure(

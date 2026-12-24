@@ -28,7 +28,7 @@ numbers. No threshold, constant or source file was changed.** Whether 0.5 stays 
 - Limits: the grids are cubic and placed at a random sub-voxel offset. The sweep does not cover the layout of the
   default grid generator (bounding-box faces on voxel faces, so the spacing can differ slightly between the axes); see
   the production check under "Result". The values hold for the field of a bare voxel grid (c0, the
-  distance to the nearest outside voxel center; hot-spot method version 3). Since issue #1067 a generated grid gives the
+  distance to the nearest outside voxel center; hot-spot method versions 3 and 4). Since issue #1067 a generated grid gives the
   exact distance to the surface instead, whose spurious prominence is at most half the default threshold (module
   docstring of `mrfoundry.analysis.hot_spots`, "Threshold"). The threshold stays as it is until issue #1069 decides it.
 - Cost: 200 s for the whole sweep under `prlimit --as=5000000000`; the largest grid has 2.6e6 cells; that case alone,
