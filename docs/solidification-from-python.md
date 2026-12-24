@@ -1,14 +1,16 @@
 # Run a solidification from Python
 
-This page simulates how a small casting freezes in its sand mold, with an open riser and a chill, from the project file to the freezing times. You can copy the example and run it as it is.
+This page simulates how a small casting freezes in its sand mold, with an open riser and a chill, from the project file to the freezing times.
 
 > **mrFOUNDRY ships no data of real alloys, sands or chills.** Every material and every value on this page is made up, so the results mean nothing for a real casting. For your own casting you supply the values yourself, each with its source: see [What you have to supply](#what-you-have-to-supply). The results of the simulation have not been compared with measured castings yet.
 
 There is no command and no window for this simulation yet. [solidification-workflow.md](solidification-workflow.md) describes the inputs, limits and warnings in full.
 
+**To run the example** you need the source code and its Python environment: run `uv sync --all-packages` in the repository. Put the Python blocks of this page into one file, in order, for example `plate.py`, next to the folder `materials` of section 1. Then run `uv run --project <path of the repository> python plate.py`.
+
 ## What you have to supply
 
-Nothing in this list has a default. If something is missing, the run does not start, and one error names everything that is missing.
+Nothing in this list has a default. If a value is missing, the run does not start, and the error lists what is missing. Mistakes in a material file are reported earlier, one at a time, when the files are loaded.
 
 | What | Unit | Where it goes |
 | --- | --- | --- |
@@ -18,9 +20,14 @@ Nothing in this list has a default. If something is missing, the run does not st
 | Alloy: density of the solid, conductivity, specific heat, latent heat, and the melting temperature or a table of the solid fraction | kg/m³, W/(m·K), J/(kg·K), J/kg, K | a material file, or your foundry profile |
 | Sand, and every chill, sleeve and core: density, conductivity, specific heat | kg/m³, W/(m·K), J/(kg·K) | a material file, or your foundry profile |
 | Heat transfer coefficient between the alloy and each mold material it touches | W/(m²·K) | a material file of the kind `interface`, or your foundry profile |
-| Open riser top: no heat loss (`Adiabatic()`), or a heat transfer coefficient and the air temperature | W/(m²·K), K | `outer` |
+| For an open riser: what its top gives off, either nothing (`Adiabatic()`) or a heat transfer coefficient and the air temperature, with a source | W/(m²·K), K | `outer` |
+| For an open riser: the direction that is up | – | `up`, or the mold orientation of the project |
+| Time at which the calculation ends at the latest | s | `settings` |
+| The ids of the alloy, the sand, and the material of every chill, sleeve and core | – | `alloy_id` or the alloy of the project, `sand_material`, `material` |
 
-An alloy can instead have a table of its enthalpy with the liquidus and solidus temperatures. [foundry-profile.md](foundry-profile.md) describes the foundry profile.
+Lengths are in meters and temperatures in kelvins (°C + 273.15). The tables of a material must cover all temperatures from the cold mold to the pouring temperature.
+
+An alloy can instead have a table of its enthalpy with the liquidus and solidus temperatures. [Use a foundry profile](#use-a-foundry-profile) shows the way with a profile.
 
 ## 1. The materials
 
@@ -212,7 +219,7 @@ source = { bibtex_key = "Fictitious2000", page = "1" }
 
 ## 2. The casting
 
-You normally have a project already: `mrf import part.step -o part.mrcast` makes one from a STEP or STL file. Like every command that makes a project, the code below refuses to replace a file, so delete `plate.mrcast` before you run it again. The example makes its own model, a plate of 120 × 55 × 20 mm, and imports it.
+You normally have a project already: `mrf import part.step -o part.mrcast` makes one from a STEP or STL file. The code below does not replace an existing project, so delete `plate.mrcast` before you run it again. The example makes its own model, a plate of 120 × 55 × 20 mm, and imports it.
 
 ```python
 from pathlib import Path
@@ -234,12 +241,12 @@ A project made from a STEP file also needs the STEP reader: `from mrfoundry.cad 
 
 ## 3. The riser, the chill and the inputs
 
-The other bodies are closed surfaces in meters, in the coordinates of the casting. The riser stands on one end of the plate and its top is open to the air; the chill lies under the other end.
+The other bodies are closed surfaces in meters, in the coordinates of the casting. The riser stands on one end of the plate. Its top is open to the air and level with the top of the mold. The chill lies under the other end.
 
 ```python
 from mrfoundry.core.materials import load_materials
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.solid import Convection, OuterConditions, RunSettings
+from mrfoundry.solid import Convection, OuterConditions, RunSettings, Side
 from mrfoundry.workflow import BodyRole, MoldAssemblyBody, SolidificationInputs, SourcedValue
 
 
@@ -272,18 +279,26 @@ inputs = SolidificationInputs(
         ),
     ],
     up=(0.0, 0.0, 1.0),
-    outer=OuterConditions(open_metal=Convection(20.0, 300.0, "Fictitious2000")),
+    mold_above_open_top_m=0.0,
+    outer=OuterConditions(
+        {Side.Z_MAX: Convection(20.0, 300.0, "Fictitious2000")},  # upper side of the mold
+        open_metal=Convection(20.0, 300.0, "Fictitious2000"),  # top of the riser
+    ),
     settings=RunSettings(end_time_s=1200.0, stop_when_solid=True),
 )
 ```
 
-`end_time_s` only has to be long enough: with `stop_when_solid=True` the run ends when all metal is solid. The top of the riser loses heat through the coefficient you give and in no other way. Radiation is not modeled, so if the coefficient does not include it, the riser freezes sooner than calculated.
+`SourcedValue` holds a temperature and the keys of its sources. `end_time_s` only has to be long enough: with `stop_when_solid=True` the run ends when all metal is solid.
 
-Above the open riser there is no sand, only a shaft up to the end of the box. The sand gives off no heat to this shaft, unless you give a condition for it in `sides`. In reality some heat leaves there, so the calculated riser stays liquid slightly longer.
+Three things to check in your own model:
+
+- **The heat loss of the open top.** The metal loses heat only through the coefficient you give. Radiation is not modeled, and hot metal can lose much more heat by radiation than by convection. If the coefficient does not include it, the riser freezes sooner than calculated.
+- **The height of the mold.** `mold_above_open_top_m` says how far the mold stands above the open top. If you leave it out, the sand thickness is put on top, and a riser that is really level with the mold is calculated too short. See [Open tops](solidification-workflow.md#open-tops).
+- **The position of the bodies.** A riser that does not touch the casting gives no error and no warning. It is calculated as a separate block in the sand.
 
 ## 4. The estimate
 
-`prepare_solidification` checks the inputs, builds the grid and computes three steps to measure how fast this computer is. If the run would exceed one of your limits, it raises `RunRefusedError`, which says which limit and why.
+`prepare_solidification` checks the inputs, builds the grid and computes three steps to measure how fast this computer is. If the run would exceed one of your limits, it raises an error that says which limit and why.
 
 ```python
 from mrfoundry.workflow import RunLimits, prepare_solidification
@@ -302,8 +317,8 @@ print(f"{estimate.memory_bytes / 1e6:.0f} MB")
 ```
 
 ```text
-63840 cells, at most 3527 steps of 0.34 s
-8 MB
+43680 cells, at most 3527 steps of 0.34 s
+5 MB
 ```
 
 `estimate.duration_s` is the expected time in seconds for all these steps. Because the run stops when the metal is solid, it is usually much shorter.
@@ -326,13 +341,15 @@ for region in run.regions:
 ```text
 casting: solid after 214 s
   last at x = 27.5, y = 27.5, z = 17.5 mm
-riser: solid after 238 s
+riser: solid after 241 s
   last at x = 22.5, y = 27.5, z = 32.5 mm
 ```
 
-The riser freezes last, and the last metal of the casting is right below it. The riser is therefore still liquid while the casting freezes, as it should be. This alone does not prove that the casting is sound: feeding and shrinkage are not calculated.
+In this example the riser freezes last, and the last metal of the casting is right below it. The riser is therefore still liquid while the casting freezes, as it should be. This alone does not prove that the casting is sound: feeding and shrinkage are not calculated.
 
-The plate is only four cells thick here, to keep the example fast. On such a grid the calculated freezing times of plates in sand were 3 to 11 % too long (issue #2409). Repeat a real run with a finer `spacing_m` and see how much the times change.
+**The result depends on the heat loss of the open top.** With 300 instead of 20 W/(m²·K) at the top of the riser, the riser of this example is solid after 199 s and the casting after 204 s: the riser freezes first and cannot feed the casting. Try a higher coefficient before you rely on a riser.
+
+**The result depends on the grid.** The plate is only four cells thick here, to keep the example fast. On such a grid the calculated times are too long: by 3 to 11 % for a plate that fits the grid, and by 29 to 66 % for a cube ([details](theory/solidification-solver.md)). A compact riser therefore gains more time from a coarse grid than a plate and looks better than it is. Repeat a real run with half the `spacing_m`: here the casting then takes 208 s and the riser 231 s. Half the spacing means 8 times as many cells and about 4 times as many steps.
 
 `last_solidification_time_s` is `None` if part of the metal is still liquid at `end_time_s`. The place is the center of one cell; several cells can freeze last at almost the same time.
 
@@ -352,3 +369,32 @@ open_metal_surface_area_m2: 0.0014 m2 of metal surface is open; insulating and e
 ```
 
 `run.provenance` holds all inputs, sources and versions of the run, ready to be saved as JSON.
+
+## 7. Your own model
+
+- **Bodies from files.** The files of a CAD program are usually in millimeters, so divide by 1000. The body must be in the coordinates of the casting:
+
+  ```py
+  mesh = trimesh.load_mesh("riser.stl")
+  riser = SurfaceMesh.from_arrays(mesh.vertices / 1000, mesh.faces)
+  ```
+
+  An error about far too many cells usually means that something is in millimeters instead of meters.
+- **Closed riser.** Leave out `open_top`, `up`, `mold_above_open_top_m` and `outer`.
+- **No chill.** Leave out the body. Its material files can stay.
+- **Sleeve.** Use `BodyRole.SLEEVE` with a material file of the kind `mold`, and a file of the kind `interface` for the alloy and the sleeve. The heat that an exothermic sleeve gives off is not calculated.
+
+### Use a foundry profile
+
+A [foundry profile](foundry-profile.md) can hold the materials, the heat transfer coefficients and the two temperatures. Leave out `materials` then, because it replaces the materials of the profile, and leave out the temperatures that the profile has. The ids of the alloy and of the other materials are still needed.
+
+```py
+from mrfoundry.core.profile import ProfileResolver, load_profile
+
+profile = load_profile(Path("my_profile"), public_materials_dir=Path("materials"))
+prepared = prepare_solidification(
+    "plate.mrcast", inputs, registry=readers, resolver=ProfileResolver(profile)
+)
+```
+
+`public_materials_dir` is a folder with more material files; it can be empty. The run warns when the profile is still a draft.
