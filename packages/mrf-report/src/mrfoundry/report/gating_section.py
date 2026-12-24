@@ -103,6 +103,9 @@ _LIMITS: Final = (
     "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
     "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
     "ingate area.",
+    "Entered ingate areas are compared with the surface of the casting only as a whole: a warning "
+    "says when they are together larger than it. An area that is wrong but still fits on the "
+    "casting is not found, and areas from the gating ratio are not compared with the surface.",
     "The layout checks that need more than these inputs (velocity reducer, filter in free fall, "
     "one-sided runner) and the sprue taper (G5) are not made.",
 )
@@ -476,10 +479,15 @@ def _inputs_table(
             "not used or checked, and a missing source of one of them gave no warning.</p>"
         )
     elif not velocities_used:
+        compared = (
+            " The entered ingate areas were still compared with the surface of the casting."
+            if _areas_entered(inputs)
+            else ""
+        )
         note = (
             '<p class="note">The inputs marked "not used" count only for an ingate below the '
             "metal level, and there is none. A missing source of the velocity limit gave no "
-            "warning.</p>"
+            f"warning.{compared}</p>"
         )
     elif _areas_entered(inputs) and any(left_out):
         note = (

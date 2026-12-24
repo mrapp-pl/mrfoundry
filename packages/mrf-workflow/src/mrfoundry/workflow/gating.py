@@ -78,6 +78,9 @@ and not a filling simulation:
   flow is divided among the other ingates, by their areas or by the engineer's fractions scaled
   to add up to 1 again. A warning says so. The element areas from the gating ratio, the choke and
   the pour time are not adjusted: the left-out ingate keeps its share of the total ingate area;
+* entered ingate areas are compared with the surface of the casting only as a whole: a warning
+  says when they are together larger than it. An area that is wrong but still fits on the casting
+  is not found, and areas from the gating ratio are not compared with the surface;
 * the layout checks of the rules that need more than these inputs (velocity reducer, filter in
   free fall, one-sided runner) and the sprue taper (``G5``) are not called.
 
@@ -111,7 +114,7 @@ from mrfoundry.analysis.gating_inputs import (
 )
 from mrfoundry.core.profile import EffectiveHeadMethod
 from mrfoundry.core.tables import PiecewiseLinearTable
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import format_significant, m2_to_cm2
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.rules.fill_profile import FillProfileHead, effective_head_from_fill_profile
@@ -149,6 +152,7 @@ from mrfoundry.rules.sources import (
 __all__ = [
     "DENSITY_LIQUID_QUANTITY",
     "DENSITY_SOLID_QUANTITY",
+    "ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY",
     "ENTERED_INGATE_AREA_QUANTITY",
     "INGATE_ABOVE_METAL_QUANTITY",
     "INGATE_LEVEL_QUANTITY",
@@ -195,6 +199,10 @@ INGATE_ABOVE_METAL_QUANTITY: Final = "ingate_level_above_metal_m"
 ENTERED_INGATE_AREA_QUANTITY: Final = "entered_ingate_area_m2"
 """Quantity of the warning that the entered ingate areas change the choke."""
 
+ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY: Final = "entered_ingate_area_on_casting_m2"
+"""Quantity of the warning that the entered areas of all ingates are together larger than the
+surface of the casting."""
+
 LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY: Final = "loss_coefficient_effective_head_method"
 """Quantity of the warning that ``mu`` was not calibrated with the effective head that sizes the
 choke, or does not say so."""
@@ -210,6 +218,9 @@ grows with the distance from the origin). A numerical tolerance, not a physical 
 _AREA_RTOL: Final = 1e-9
 """Relative difference between two areas that is taken as rounding. A numerical tolerance, not a
 physical value."""
+
+_TEXT_DIGITS: Final = 6
+"""Significant digits of an area in a message, unless two areas would then read the same."""
 
 
 # ---------------------------------------------------------------------------
@@ -596,7 +607,10 @@ def calculate_gating(
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_QUANTITY` when, with the entered ingate
           areas, the smallest element of the system is not the calculated choke. The check that
           a filter needs the choke at the sprue bottom takes this smallest element. Both count
-          only the ingates that are not left out.
+          only the ingates that are not left out;
+        * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY` when the entered
+          areas of all ingates, also of those left out, are together larger than the surface area
+          of ``mesh``. No number changes.
 
     Raises:
         ValueError: The metal level is not above the gate level or reaches no part of the
@@ -679,6 +693,7 @@ def calculate_gating(
             inputs,
             ingates,
             left_out=[placement.left_out for placement in placements],
+            surface_m2=mesh.area_m2,
             pour_time_s=pour_time,
             poured_mass_kg=masses.gross_poured_mass_kg,
             head_m=fill_head.effective_head_m,
@@ -968,6 +983,7 @@ def _sizing(
     ingates: tuple[IngateInput, ...],
     *,
     left_out: Sequence[bool],
+    surface_m2: float,
     pour_time_s: float,
     poured_mass_kg: float,
     head_m: float,
@@ -1018,10 +1034,13 @@ def _sizing(
         limit=inputs.velocity_limit,
         flow_split=inputs.flow_split,
     )
+    if entered:
+        # The areas are checked by ingate_velocities, also those of the ingates left out. This
+        # warning is first: the ones below take the areas as they were entered.
+        steps.warn(*_area_above_surface_warnings(entered, surface_m2=surface_m2))
     velocities = None if velocities_result is None else steps.take(velocities_result)
     smallest_element = areas.choke
     if velocities is not None:
-        # The areas are checked by ingate_velocities.
         if entered:
             steps.warn(
                 *_entered_area_warnings(areas, velocities, choke, some_left_out=any(left_out))
@@ -1079,6 +1098,69 @@ def _smallest_element(areas: GatingAreas, velocities: IngateVelocities) -> Gatin
     return next(
         element for element, size in sizes if math.isclose(size, smallest, rel_tol=_AREA_RTOL)
     )
+
+
+def _area_above_surface_warnings(
+    entered_m2: Sequence[float], *, surface_m2: float
+) -> list[RuleWarning]:
+    """Warn when the entered ingate areas are together larger than the surface of the casting.
+
+    The metal enters the casting through a part of its surface. The cross-section of the ingate
+    there is not larger than that part: it is equal when the ingate meets the surface at a right
+    angle, and smaller when it meets it at a slant. Two ingates do not share a part of the surface,
+    so all of them together cannot be larger than the whole surface. This is geometry, so the
+    limit needs no source.
+
+    * All entered areas count, also those of the ingates that are left out of the flow split: an
+      ingate above the metal level needs its place on the casting too.
+    * ``surface_m2`` is the sum over all triangles of the mesh, whatever their orientation. The
+      walls of an internal cavity, and any surface where bodies touch or overlap, are in it although
+      no ingate can lie there. They make the limit higher than necessary, never too low.
+    * The casting is the mesh, as in the whole calculation. On a convex curve the flat triangles
+      are a little smaller than the CAD surface, which does not matter for real ingates: they cover
+      only a small part of the casting.
+    * Equal areas, up to rounding, give no warning.
+
+    The check finds an area entered in a much smaller unit than it is read in, such as a number of
+    cm2 or mm2 read as m2. It does not find a smaller mistake: areas that fit on the casting can
+    still be wrong. No tighter limit is used, because none is simple and always true. The largest
+    shadow of the casting, for example, limits one straight ingate, but not a ring gate around the
+    casting or ingates from several sides.
+    """
+    total = math.fsum(entered_m2)
+    if total <= surface_m2 or math.isclose(total, surface_m2, rel_tol=_AREA_RTOL):
+        return []
+    total_text, surface_text = _different_area_texts(total, surface_m2)
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
+            value=total,
+            valid_range=ValidityRange(min=0.0, max=surface_m2, unit="m2"),
+            message=(
+                f"the entered ingate areas, {total_text} for all ingates together, are larger "
+                f"than the whole surface of the casting, {surface_text}: ingates of this size "
+                "cannot exist, so check the unit in which the areas were entered; an ingate "
+                "velocity calculated from a wrong area, and its comparison with the velocity "
+                "limit, have no meaning until the areas are corrected"
+            ),
+        )
+    ]
+
+
+def _different_area_texts(first_m2: float, second_m2: float) -> tuple[str, str]:
+    """Two different areas in m2, as in the input file, and in cm2, as in the results.
+
+    They have more digits than usual where the usual ones would write both as the same number.
+    """
+    digits = _TEXT_DIGITS
+    while format_significant(first_m2, digits) == format_significant(second_m2, digits):
+        digits += 1  # ends: the areas differ by more than the rounding of a float
+    first, second = (
+        f"{format_significant(area, digits)} m2 ({format_significant(m2_to_cm2(area), digits)} cm2)"
+        for area in (first_m2, second_m2)
+    )
+    return first, second
 
 
 def _entered_area_warnings(

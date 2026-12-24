@@ -353,11 +353,14 @@ def test_the_entry_is_disabled_during_a_run_and_the_run_keeps_its_threads(
 def test_the_entry_has_a_text_and_a_tip_in_both_languages(window: "MainWindow") -> None:
     action = window.compute_settings_action
     assert action.text() == "&Computation settings..."
-    english_tip = action.statusTip()
-    assert english_tip
+    assert action.statusTip() == (
+        "Choose a number of processor threads; it has no effect on the analysis at present"
+    )
     window.set_language("pl")
     try:
         assert action.text() == "&Ustawienia obliczeń..."
-        assert action.statusTip() not in ("", english_tip)
+        assert action.statusTip() == (
+            "Wybierz liczbę wątków procesora; obecnie nie ma ona wpływu na analizę"
+        )
     finally:
         window.set_language("en")

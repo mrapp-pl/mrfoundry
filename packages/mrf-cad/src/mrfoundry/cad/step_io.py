@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from typing import Literal
@@ -104,6 +104,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import ShapeSignature, area_m2, is_valid, shape_signature, volume_m3
+from mrfoundry.cad.step_missing_bodies import distant_solids, external_components
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.core.units import (
     LENGTH_UNITS,
@@ -531,10 +532,13 @@ class StepLengthUnit:
             OCCT converts each representation with its own unit; ``name`` and
             ``scale_to_m`` describe the first one.
         partly_declared: ``True`` when some shape representations reference a context
-            with a usable length unit and others reference one without. OCCT then scales
-            only the former; the latter are not converted, so their numbers are taken as
-            meters (a part drawn in millimeters comes out 1000 times too large).
-            ``name`` and ``scale_to_m`` describe the declared unit.
+            with a usable length unit and others reference one without. ``name`` and
+            ``scale_to_m`` describe the declared unit. :func:`_some_numbers_in_meters` says
+            in which unit the others are read.
+        partly_in_meters: ``True`` when the numbers of a shape without a length unit were
+            taken as meters, so a part drawn in millimeters comes out 1000 times too large.
+            Only for a partly declared file. ``False`` when the numbers without a unit were
+            read in the unit of other parts, for example the positions in an assembly.
     """
 
     name: str
@@ -542,6 +546,7 @@ class StepLengthUnit:
     declared: bool = True
     consistent: bool = True
     partly_declared: bool = False
+    partly_in_meters: bool = False
 
 
 def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> TopoDS_Shape:
@@ -769,6 +774,8 @@ def _read_step_in_process(
             f"the length unit of STEP file {file_path} has an invalid conversion factor "
             f"({error.factor_mm!r} mm per file unit); it must be positive and finite"
         ) from None
+    if unit.partly_declared or not unit.declared:
+        _replace_unresolved_contexts(reader)
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
     with _occt_messages_silenced():
@@ -785,13 +792,23 @@ def _read_step_in_process(
             f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
         )
     entities, built = _transfer_results(reader)
+    if unit.partly_declared and _some_numbers_in_meters(entities, built):
+        unit = replace(unit, partly_in_meters=True)
     dropped = _dropped_solids(entities, built, file_path)
     if dropped:
         raise StepError(
             f"STEP file has solids of a type OCCT does not translate ({len(dropped)} found, "
             f"first: {dropped[0]}); the geometry would be incomplete: {file_path}"
         )
-    lost = _ShapeGraph(entities, built, file_path).lost_solids()
+    graph = _ShapeGraph(entities, built, file_path)
+    external = external_components(graph)
+    if external:
+        raise StepError(
+            f"STEP file has components whose shape is in another file ({len(external)} found, "
+            f"first: {external[0]}); their geometry is not in this file, so export the assembly "
+            f"as one file: {file_path}"
+        )
+    lost = graph.lost_solids()
     if lost:
         raise StepError(
             f"STEP file has solids behind entities OCCT does not follow ({len(lost)} found, "
@@ -1009,9 +1026,10 @@ class _ShapeGraph:
     what is not resolved. The references in the text do. Entities are named here by their
     position in the file (1 for the first one).
 
-    Not found, because the file does not say that the solid is a part of the product: one behind a
-    second relationship in a row, a plain ``REPRESENTATION_RELATIONSHIP`` or a plain
-    ``PROPERTY_DEFINITION_REPRESENTATION``. OCCT leaves these out too.
+    A solid behind a second relationship in a row or a plain ``REPRESENTATION_RELATIONSHIP`` is
+    found by :func:`~mrfoundry.cad.step_missing_bodies.distant_solids`. Not found, because the
+    file does not say that the solid is a part of the product: one behind a plain
+    ``PROPERTY_DEFINITION_REPRESENTATION``. OCCT leaves it out too.
 
     ``entities`` and ``built`` are the result of :func:`_transfer_results`. No step searches the
     file or a list of items again for each entity, so the time grows with the size of the file.
@@ -1141,7 +1159,7 @@ class _ShapeGraph:
         In file order, each with its position. When a component is left out because of an entity
         inside it, only that entity is reported, not the component.
         """
-        lost = self._lost_representations() or self._lost_components()
+        lost = self._lost_representations() or self._lost_components() or distant_solids(self)
         return [lost[index] for index in sorted(lost)]
 
     def _lost_representations(self) -> dict[int, str]:
@@ -1149,7 +1167,8 @@ class _ShapeGraph:
 
         The way is the one OCCT takes: from the representations that define a product, through
         mapped items, and from each representation reached so for one step along its
-        relationships. A second step is not taken, as in :func:`_used_representations`. Entities
+        relationships. A second step is not taken, as in :func:`_used_representations`;
+        :func:`~mrfoundry.cad.step_missing_bodies.distant_solids` takes it. Entities
         that only lead to a representation OCCT built another way have lost nothing, except a
         mapped item: each one places a copy.
         """
@@ -2286,6 +2305,17 @@ class _InvalidLengthFactorError(Exception):
         self.factor_mm = factor_mm
 
 
+def _length_factor_mm(context: StepRepr_RepresentationContext | None) -> float | None:
+    """The length unit of a context in millimeters as OCCT computes it; None without a unit."""
+    if not isinstance(context, _UNIT_CONTEXT_TYPES):
+        return None
+    units = STEPConstruct_UnitContext()
+    # The status is ignored on purpose: it is not 0 when the context also assigns a unit
+    # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
+    units.ComputeFactors(context.GlobalUnitAssignedContext())
+    return units.LengthFactor() if units.LengthDone() else None
+
+
 def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
 
@@ -2300,18 +2330,11 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     """
     factors_mm: list[float] = []
     undeclared = 0
-    for entity in _shape_contexts(reader):
-        if not isinstance(entity, _UNIT_CONTEXT_TYPES):
+    for context in _shape_contexts(reader):
+        factor_mm = _length_factor_mm(context)
+        if factor_mm is None:
             undeclared += 1
             continue
-        context = STEPConstruct_UnitContext()
-        # The status is ignored on purpose: it is not 0 when the context also assigns a unit
-        # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
-        context.ComputeFactors(entity.GlobalUnitAssignedContext())
-        if not context.LengthDone():
-            undeclared += 1
-            continue
-        factor_mm = context.LengthFactor()
         # OCCT applies a computed factor in the transfer whatever its value, so a zero,
         # negative or non-finite one is not an undeclared unit: scaling the shape again with
         # the assumed unit would give it the wrong size (#1198).
@@ -2330,6 +2353,126 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         consistent=consistent,
         partly_declared=undeclared > 0,
     )
+
+
+def _replace_unresolved_contexts(reader: STEPControl_Reader) -> None:
+    """Give the shape representations with an unresolved context one without units (#2295).
+
+    OCCT does not resolve some contexts (``ContextOfItems`` is ``None``), for example the
+    complex entity ``( GEOMETRIC_REPRESENTATION_CONTEXT(3) REPRESENTATION_CONTEXT(...) )``. It
+    then drops the component of an assembly without a message, and reads the positions of the
+    parts in an assembly as meters. With the context set here the component is built, and the
+    representation is read as if the file had the simple entity
+    ``GEOMETRIC_REPRESENTATION_CONTEXT('','',3)`` there; :func:`_some_numbers_in_meters` says
+    in which unit.
+    """
+    context = StepGeom_GeometricRepresentationContext()
+    context.Init(TCollection_HAsciiString(""), TCollection_HAsciiString(""), 3)
+    model = reader.StepModel()
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if isinstance(entity, StepShape_ShapeRepresentation) and entity.ContextOfItems() is None:
+            entity.SetContextOfItems(context)
+
+
+def _some_numbers_in_meters(entities: list[object], built: set[int]) -> bool:
+    """Whether OCCT took numbers of a shape representation without a length unit as meters.
+
+    What OCCT does with such a representation was measured with the OCP build in uv.lock:
+
+    - A context with units but without a length: always meters.
+    - A context without units: the geometry is in meters, unless only a ``MAPPED_ITEM`` of a
+      representation with a unit places it; then it is in that unit. The position of a part
+      in an assembly is in the unit of the representation of the part that the placement
+      names. If that one has no unit either, the position is in meters, and so is always the
+      origin of a part without a unit. A position given by a
+      ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` is in meters too.
+
+    When it depends on the order in which OCCT builds the shapes, the answer is True.
+
+    ``entities`` and ``built`` are the result of :func:`_transfer_results`. A representation
+    that no product uses is not read, so it does not count.
+    """
+    declared: set[int] = set()
+    without: list[StepShape_ShapeRepresentation] = []
+    placed_by: dict[int, list[StepRepr_Representation]] = {}
+    placements: list[StepRepr_RepresentationRelationshipWithTransformation] = []
+    # Representations OCCT can build without a mapped item.
+    own_shape: set[int] = set()
+    for entity in entities:
+        if isinstance(entity, StepShape_ShapeRepresentation):
+            if _length_factor_mm(entity.ContextOfItems()) is None:
+                without.append(entity)
+            else:
+                declared.add(id(entity))
+            if id(entity) in built:
+                for _item, mapped in _mapped_items(entity):
+                    placed_by.setdefault(id(mapped), []).append(entity)
+        elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
+            placements.append(entity)
+        elif isinstance(entity, StepRepr_ShapeRepresentationRelationship):
+            own_shape.update((id(entity.Rep1()), id(entity.Rep2())))
+        elif isinstance(entity, StepShape_ShapeDefinitionRepresentation):
+            own_shape.add(id(entity.UsedRepresentation()))
+
+    tied: set[int] = set()
+    for placement in placements:
+        part, assembly = id(placement.Rep1()), id(placement.Rep2())
+        tied.update((part, assembly))
+        operator = placement.TransformationOperator().ItemDefinedTransformation()
+        if operator is None:  # a CARTESIAN_TRANSFORMATION_OPERATOR_3D
+            if part not in declared or assembly not in declared:
+                return True
+            continue
+        if part in declared:
+            continue
+        if _is_away_from_origin(operator.TransformItem1()) or (
+            assembly not in declared and _is_away_from_origin(operator.TransformItem2())
+        ):
+            return True
+
+    def in_unit_of_placing(representation: StepRepr_Representation) -> bool:
+        pending, seen = [representation], {id(representation)}
+        while pending:
+            key = id(pending.pop())
+            placing = placed_by.get(key, [])
+            if not placing or key in own_shape or key in tied:
+                return False
+            for shape in placing:
+                if id(shape) in declared or id(shape) in seen:
+                    continue
+                if isinstance(shape.ContextOfItems(), _UNIT_CONTEXT_TYPES):
+                    return False
+                seen.add(id(shape))
+                pending.append(shape)
+        return True
+
+    for representation in without:
+        key = id(representation)
+        if isinstance(representation.ContextOfItems(), _UNIT_CONTEXT_TYPES):
+            if key in built or key in tied:
+                return True
+            continue
+        if key not in built:
+            continue
+        if any(
+            isinstance(item.MappingTarget(), StepGeom_CartesianTransformationOperator3d)
+            for item, _mapped in _mapped_items(representation)
+        ):
+            return True
+        items = map(representation.ItemsValue, range(1, representation.NbItems() + 1))
+        if any(
+            id(item) in built and not isinstance(item, StepRepr_MappedItem) for item in items
+        ) and not in_unit_of_placing(representation):
+            return True
+    return False
+
+
+def _is_away_from_origin(placement: object) -> bool:
+    if not isinstance(placement, StepGeom_Axis2Placement3d):
+        return False
+    point = placement.Location()
+    return any(point.CoordinatesValue(number) != 0.0 for number in (1, 2, 3))
 
 
 def _unit_name(scale_to_m: float, reader: STEPControl_Reader) -> str:
