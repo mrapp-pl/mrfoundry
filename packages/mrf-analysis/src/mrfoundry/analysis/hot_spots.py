@@ -226,9 +226,11 @@ The reported **position** is therefore taken at the peak, not from the whole cor
    plate's mid-plane stays whole, a symmetric junction stays symmetric); a field of
    double-precision values can break such a tie by a rounding error.
 3. The position is the kept voxel nearest to their centroid (ties to the lower voxel
-   index).
+   index). The distances are calculated from the voxel indices, and distances that differ by
+   less than :data:`_POSITION_TIE_FRACTION` of a voxel edge are equal, so moving the model
+   together with its grid does not change the voxel (issue #2195).
 
-No tolerance enters: the position depends only on the order of the field values. Measured
+No tolerance of the field enters: the position depends only on the order of its values. Measured
 on the T0 solids of ``tests/test_hot_spots.py``:
 
 * L and T junction, at the default grid and at every requested spacing from 1.5 to 5 mm in
@@ -347,6 +349,11 @@ hot spot whose zone holds it carries a warning
 (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters):
 its zone, and the zone modulus, may cover two hot spots.
 
+A prominence that differs from one of these two limits by no more than the rounding of the field
+(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`) equals it, so the voxel size
+does not decide (issue #2193). The two lower limits of the core are treated alike. A threshold of 0
+still gives every maximum.
+
 On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
 against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
 at others, where ``n`` is the whole part of the thickness along that line in voxel edges ``h``.
@@ -385,7 +392,8 @@ The two loops over all neighbor pairs (steepest ascent, passes between basins) r
 blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
 about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
 the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
-one maximum per thousand voxels). The thinnest-wall estimate of the warning above (see
+one maximum per thousand voxels). One byte per inside voxel (``ascent``) stays with the
+result. The thinnest-wall estimate of the warning above (see
 "Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
 sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, and 8 bytes
 per grid cell more for a field that is not 0 outside the solid, less than the loops. It
@@ -414,7 +422,7 @@ Feeding-zone moduli
 :func:`zone_moduli` gives the modulus ``V/A`` of every zone with
 :func:`mrfoundry.analysis.modulus.region_modulus` (ADR 0005, option 1): the cooling area of
 a zone is the casting surface attributed to it, without the necks to neighboring zones.
-Given the volume enclosed by the surface mesh, it also checks the voxel volume of all zones
+Given the volume enclosed by the surface mesh, it also checks the volume of all zones
 together against it and puts the warning of a large deviation on every zone modulus.
 
 All quantities are SI. Nothing here is a physical constant.
@@ -422,6 +430,7 @@ All quantities are SI. Nothing here is a physical constant.
 
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import itertools
 import math
@@ -438,7 +447,9 @@ from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     RegionModulus,
+    VolumeAttribution,
     _region_moduli,
+    attribute_volume,
     volume_deviation_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -453,6 +464,7 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall_range,
     wall_resolution_check,
 )
+from mrfoundry.mesh.surface_attribution import SurfaceAttribution
 from mrfoundry.mesh.surface_distance import nearest_triangle
 
 __all__ = [
@@ -463,6 +475,7 @@ __all__ = [
     "HOT_SPOT_UNDECIDED_ZONES_QUANTITY",
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
+    "MAX_NAMED_ZONES",
     "MAX_SEPARATE_ZONE_WARNINGS",
     "UNDECIDED_PASS_DIAGONALS",
     "UNDECIDED_VOLUME_FRACTION",
@@ -471,6 +484,7 @@ __all__ = [
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
+    "difference_rounding_m",
     "find_hot_spots",
     "zone_moduli",
 ]
@@ -478,7 +492,7 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "4"
+HOT_SPOT_METHOD_VERSION: Final = "5"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
@@ -487,6 +501,11 @@ DEFAULT_MIN_PROMINENCE_DIAGONALS: Final = 1.0
 tolerance: the bound of the overestimate of the distance field of a bare grid, and more than
 twice the largest spurious prominence measured on it; not a physical constant (module docstring,
 "Threshold")."""
+
+_POSITION_TIE_FRACTION: Final = 1e-9
+"""Distances to a centroid that differ by less than this fraction of a voxel edge are equal. A
+numerical tolerance far above the rounding of double-precision voxel indices (below 1e-11 for
+grids of 10 000 voxels along an axis), not a physical constant."""
 
 UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
 """A maximum whose prominence is larger than this fraction of ``min_prominence_m``, but not
@@ -531,8 +550,9 @@ MAX_SEPARATE_ZONE_WARNINGS: Final = 4
 casting lists one warning for all of them, so that many equal bosses do not hide the other
 warnings. Every zone keeps its own. A choice for reading, not a limit of the method."""
 
-_NAMED_ZONES: Final = 8
-"""Most zones that the warning about undecided metal names; it counts the rest."""
+MAX_NAMED_ZONES: Final = 8
+"""Most zones that a warning about several zones names; it counts the rest. A choice for reading,
+not a limit of the method."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
 _OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
@@ -595,13 +615,16 @@ class HotSpot:
             the core when the core is curved, and far from the hot spot when the core
             follows the mid-planes of plates that meet at a junction).
         zone_voxel_count: Number of voxels in the feeding zone.
-        zone_volume_m3: Voxel volume of the feeding zone.
+        zone_volume_m3: Number of voxels of the feeding zone times the voxel volume. The
+            volume of the zone modulus is more exact (:func:`zone_moduli`).
         unresolved_saddle_m: Highest saddle of an unresolved maximum of the zone (module
             docstring, "Warnings"): the core keeps only the voxels above it (module
             docstring, "Core and position"), which changes the core only when it lies
             within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
             unresolved maximum.
         warnings: Warnings (rule 11).
+        undecided_with: Labels of the zones that the undecided metal of this zone could as well
+            belong to, when it warns about it (module docstring, "Warnings"); else empty.
     """
 
     zone: int
@@ -616,6 +639,7 @@ class HotSpot:
     zone_volume_m3: float
     unresolved_saddle_m: float | None = None
     warnings: tuple[RuleWarning, ...] = ()
+    undecided_with: tuple[int, ...] = ()
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the hot spot."""
@@ -704,6 +728,9 @@ class HotSpotAnalysis:
             :data:`MAX_SEPARATE_ZONE_WARNINGS` zones have one, then the warning that the
             thinnest wall of the casting has too few voxels across, if it does (rule 11; module
             docstring, "Warnings").
+        ascent: Read-only uint8 array with one value per voxel inside the solid, in the order of
+            the grid: the steepest ascent of step 1, an index of the 26 neighbors. One byte per
+            voxel, kept for :mod:`.zone_block`; ``None`` when not known.
     """
 
     field: DistanceField
@@ -713,6 +740,7 @@ class HotSpotAnalysis:
     min_prominence_m: float
     regional_maxima: int
     warnings: tuple[RuleWarning, ...] = ()
+    ascent: NDArray[np.uint8] | None = dataclasses.field(default=None, repr=False, compare=False)
 
     @property
     def has_warnings(self) -> bool:
@@ -1207,14 +1235,20 @@ def _plateau_labels(
     return np.asarray(labels, dtype=np.int32) + 1, int(count)
 
 
+def difference_rounding_m(field: DistanceField, larger_m: float) -> float:
+    """Bound on the rounding error of the difference of two distances of ``field``, of which
+    ``larger_m`` is the larger one."""
+    return 2.0 * field.rounding_rtol(larger_m) * larger_m
+
+
 def _zone_centroids(
-    centers: NDArray[np.float64], zone: NDArray[np.integer[Any]], zone_count: int
+    index: NDArray[np.int64], zone: NDArray[np.integer[Any]], zone_count: int
 ) -> NDArray[np.float64]:
-    """Centroid of the voxel centers of every zone, shape ``(zone_count, 3)``; every zone
-    must hold at least one voxel."""
+    """Mean voxel index of every zone, shape ``(zone_count, 3)``; every zone must hold at least
+    one voxel."""
     count = np.bincount(zone, minlength=zone_count)
     sums = np.stack(
-        [np.bincount(zone, weights=centers[:, axis], minlength=zone_count) for axis in range(3)],
+        [np.bincount(zone, weights=index[:, axis], minlength=zone_count) for axis in range(3)],
         axis=1,
     )
     centroid: NDArray[np.float64] = sums / count[:, None]
@@ -1263,9 +1297,9 @@ def _too_few_voxels_texts(count: float) -> tuple[str, str]:
 
 
 def zone_list_text(zones: Sequence[int]) -> str:
-    """The first :data:`_NAMED_ZONES` labels of ``zones`` and how many more there are."""
-    names = ", ".join(str(zone) for zone in zones[:_NAMED_ZONES])
-    more = len(zones) - _NAMED_ZONES
+    """The first :data:`MAX_NAMED_ZONES` labels of ``zones`` and how many more there are."""
+    names = ", ".join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
+    more = len(zones) - MAX_NAMED_ZONES
     return f"{names} and {more} more" if more > 0 else names
 
 
@@ -1496,7 +1530,7 @@ def find_hot_spots(
     ]
     pointer: NDArray[np.integer[Any]] = lookup[inside + step[code]]
     pointer[code == _FLAT] = -1
-    del code
+    code.flags.writeable = False
     flat = pointer < 0
 
     # Plateaus that drain: every plateau voxel points one step closer (breadth-first) to the
@@ -1585,12 +1619,21 @@ def find_hot_spots(
         top[ra] = elder
 
     # 3. Hot spots, and the maxima below the threshold that may still be real.
-    hot = [p is None or p > min_prominence_m for p in prominence]
+    def exceeds(b: int, limit_m: float) -> bool:
+        """Whether basin ``b`` has a prominence above the limit, by more than the rounding of
+        the field: one that equals the limit does not exceed it on any grid. A threshold
+        of 0 asks for every maximum."""
+        p = prominence[b]
+        if p is None or min_prominence_m == 0.0:
+            return True
+        return p > limit_m and p - difference_rounding_m(field, float(peaks[b])) > limit_m
+
+    hot = [exceeds(b, min_prominence_m) for b in range(basin_count)]
     unresolved_above = UNRESOLVED_PROMINENCE_FRACTION * min_prominence_m
     absorbed = [
         (b, p)
         for b, p in enumerate(prominence)
-        if p is not None and unresolved_above < p <= min_prominence_m
+        if p is not None and not hot[b] and exceeds(b, unresolved_above)
     ]
 
     # 4. Feeding zones: flood the basins from the hot spots (watershed from markers).
@@ -1642,6 +1685,8 @@ def find_hot_spots(
     # threshold of the peak and above the saddle of every unresolved maximum of the zone.
     zone_peak = peaks[hot_basins]
     floor = zone_peak - min_prominence_m
+    rounding = np.array([difference_rounding_m(field, float(peak)) for peak in zone_peak])
+    floor -= rounding
     cut = np.full(zone_count, -np.inf)
     for b, _ in absorbed:
         z = int(basin_zone[b])
@@ -1650,7 +1695,9 @@ def find_hot_spots(
     candidate_zone = zone[candidates]
     candidate_values = values[candidates]
     candidates = candidates[
-        (candidate_values >= floor[candidate_zone]) & (candidate_values > cut[candidate_zone])
+        (candidate_values >= floor[candidate_zone])
+        # A voxel that equals the saddle is not above it.
+        & (candidate_values > cut[candidate_zone] + rounding[candidate_zone])
     ]
     del candidate_zone, candidate_values
     peak_voxel = roots[hot_basins]
@@ -1686,21 +1733,24 @@ def find_hot_spots(
         return np.asarray(padded, dtype=np.int64) - 1
 
     core_index = index_of(core_ids)
-    centers = origin + (core_index + 0.5) * spacing
     core_zone = zone[core_ids]
     core_count = np.bincount(core_zone, minlength=zone_count)
-    centroid = _zone_centroids(centers, core_zone, zone_count)
+    # Centroids from the voxel indices: world coordinates carry the rounding of the origin.
+    centroid = origin + (_zone_centroids(core_index, core_zone, zone_count) + 0.5) * spacing
 
     # Position: the kept candidate nearest to the centroid of the kept candidates.
     summit_index = index_of(summit_ids)
-    summit_centers = origin + (summit_index + 0.5) * spacing
-    summit_centroid = _zone_centroids(summit_centers, summit_zone, zone_count)
-    distance = np.linalg.norm(summit_centers - summit_centroid[summit_zone], axis=1)
-    order = np.lexsort((summit_ids, distance, summit_zone))
+    summit_centroid = _zone_centroids(summit_index, summit_zone, zone_count)
+    distance = np.linalg.norm((summit_index - summit_centroid[summit_zone]) * spacing, axis=1)
+    nearest = np.full(zone_count, np.inf)
+    np.minimum.at(nearest, summit_zone, distance)
+    tied = distance <= nearest[summit_zone] + _POSITION_TIE_FRACTION * grid.max_spacing_m
+    summit_ids, summit_zone, summit_index = summit_ids[tied], summit_zone[tied], summit_index[tied]
+    order = np.lexsort((summit_ids, summit_zone))
     first = order[np.flatnonzero(np.r_[True, summit_zone[order][1:] != summit_zone[order][:-1]])]
     position_index = summit_index[first]
-    position = summit_centers[first]
-    del summit_ids, summit_zone, summit_index, summit_centers
+    position = origin + (position_index + 0.5) * spacing
+    del summit_ids, summit_zone, summit_index, distance, tied
     peak_index = index_of(peak_voxel)
     absorbed_index = index_of(roots[[b for b, _ in absorbed]])
 
@@ -1764,8 +1814,10 @@ def find_hot_spots(
                 )
             )
         share = undecided_voxels[z] / int(zone_count_voxels[z])
+        share_with: list[int] = []
         if share > UNDECIDED_VOLUME_FRACTION:
-            warnings.append(_undecided_warning(z + 1, share, _zone_numbers(undecided_with[z])))
+            share_with = _zone_numbers(undecided_with[z])
+            warnings.append(_undecided_warning(z + 1, share, share_with))
             undecided_shares[z + 1] = share
         all_warnings.extend(warnings)
         hot_spots.append(
@@ -1788,6 +1840,7 @@ def find_hot_spots(
                 ),
                 unresolved_saddle_m=float(cut[z]) if math.isfinite(cut[z]) else None,
                 warnings=tuple(warnings),
+                undecided_with=tuple(other + 1 for other in share_with),
             )
         )
 
@@ -1823,6 +1876,7 @@ def find_hot_spots(
             ),
             *wall_warnings,
         ),
+        ascent=code,
     )
 
 
@@ -1831,6 +1885,8 @@ def zone_moduli(
     surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
+    attribution: SurfaceAttribution | None = None,
+    volumes: VolumeAttribution | None = None,
 ) -> tuple[RegionModulus, ...]:
     """Modulus ``V/A`` of every feeding zone (ADR 0005, option 1).
 
@@ -1841,14 +1897,14 @@ def zone_moduli(
     :func:`~mrfoundry.analysis.modulus.region_modulus` of the zone.
 
     A zone has no reference volume of its own, but the zones together fill the casting: when
-    the voxel volume of all zones together deviates from ``reference_volume_m3`` by more
+    the volume of all zones together deviates from ``reference_volume_m3`` by more
     than :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`, every zone
     modulus carries the warning
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY` (rule 11), the same
     check, with the same value, as that of
-    :func:`~mrfoundry.analysis.modulus.casting_modulus` on the same grid. The voxel-volume
-    error is not spread evenly over the zones, so the error of one zone modulus can be
-    larger or smaller than the deviation of the whole.
+    :func:`~mrfoundry.analysis.modulus.casting_modulus` on the same grid. Where the volume is
+    counted in voxels, its error is not spread evenly over the zones, so the error of one zone
+    modulus can be larger or smaller than the deviation of the whole.
 
     Args:
         analysis: Result of :func:`find_hot_spots`.
@@ -1856,9 +1912,13 @@ def zone_moduli(
             :func:`~mrfoundry.analysis.modulus.region_modulus`.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check
             (where bodies overlap, that of
-            :func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); ``None`` skips
+            :func:`~mrfoundry.analysis.modulus.region_reference_volume_m3`); ``None`` skips
             it. The ``reference_volume_m3`` of every returned modulus stays
             ``None``: it would compare one zone with the whole casting.
+        attribution: The surface attributed to :attr:`HotSpotAnalysis.zones`, when the caller
+            has it; ``None`` finds it here.
+        volumes: A precomputed :func:`~mrfoundry.analysis.modulus.attribute_volume` of the grid,
+            the zone labels and the surface.
 
     Returns:
         One modulus per zone, in the order of the zone labels.
@@ -1869,13 +1929,12 @@ def zone_moduli(
             finite (issue #1600).
     """
     grid = analysis.field.grid
+    if volumes is None:
+        volumes = attribute_volume(grid, analysis.zones, surface)
     deviation_warning: RuleWarning | None = None
     if reference_volume_m3 is not None:
-        voxel_volume_m3 = checked_total_volume_m3(
-            int(np.count_nonzero(analysis.zones)), grid.voxel_volume_m3, "voxel_volume_m3"
-        )
         deviation_warning = volume_deviation_warning(
-            voxel_volume_m3,
+            volumes.attributed_volume_m3,
             reference_volume_m3,
             subject=(
                 "the zone moduli are unreliable: the voxel volume of all feeding zones together"
@@ -1887,7 +1946,12 @@ def zone_moduli(
             ),
         )
     moduli = _region_moduli(
-        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], surface
+        grid,
+        analysis.zones,
+        [spot.zone for spot in analysis.hot_spots],
+        surface,
+        attribution,
+        volumes,
     )
     if deviation_warning is None:
         return moduli

@@ -22,6 +22,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
@@ -30,7 +31,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
@@ -48,8 +49,20 @@ FLOAT32_RTOL = 2.0**-24
 H = 0.0025
 """Grid spacing of the dumbbell tests, in meters."""
 
+COUNTED_QUANTITY = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS]
+"""Quantity of the warning of a volume counted because two surfaces cross in a voxel."""
+
 VOXELS_PER_INSCRIBED_RADIUS = 10
 """Grid spacing of the shape-factor tests: the inscribed radius over this many voxels."""
+
+
+@pytest.fixture
+def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every volume counted in voxels, as for a model without usable volume fractions."""
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
 
 
 def _boxes(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]) -> SurfaceMesh:
@@ -257,24 +270,97 @@ def test_hot_spot_warnings_are_propagated() -> None:
     ]
 
 
-def test_modulus_warnings_are_propagated_once() -> None:
+def test_modulus_warnings_are_propagated() -> None:
     result = analyze_hot_spots(analyze_casting_model(DUMBBELL_WITH_FIN, H), DUMBBELL_WITH_FIN)
 
     assert len(result.zones) == 2
-    # The surface of the fin is attributed to no zone: both zone moduli warn, and the
-    # result lists the shared warning once.
-    (warning,) = result.warnings
-    assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
-    for zone in result.zones:
+    # The surface of the fin is attributed to no zone and could belong to either: both zone
+    # moduli warn, each with the share of its own cooling area.
+    assert len(result.warnings) == 2
+    unattributed_m2 = result.moduli[0].unattributed_area_m2
+    assert unattributed_m2 > 0.0
+    for zone, warning in zip(result.zones, result.warnings, strict=True):
         assert zone.warnings == (warning,)
+        assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+        possible_m2 = zone.cooling_area_m2 + unattributed_m2
+        assert warning.value == pytest.approx(unattributed_m2 / possible_m2)
+        assert f"region {zone.zone}" in warning.message
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
-    assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+    assert record["zones"][0]["warnings"] == [result.warnings[0].model_dump(mode="json")]
+
+
+def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> None:
+    # A 60 mm boss with a 4 mm fin, joined to a large plate. On the 10 mm grid no voxel center
+    # lies in the fin. Its surface is less than 1 % of that of the casting, and the modulus of
+    # the boss is more than 10 % too large.
+    neck_m = 0.02
+    fin = (0.004, 0.04, 0.055)
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.4, 0.4, 0.06)),
+        ((0.4, 0.18, 0.02), (0.44, 0.2, 0.04)),
+        ((0.44, 0.16, 0.0), (0.5, 0.22, 0.06)),
+        ((0.466, 0.17, 0.06), (0.466 + fin[0], 0.17 + fin[1], 0.06 + fin[2])),
+    )
+    casting = analyze_casting_model(mesh, 0.01)
+    result = analyze_hot_spots(casting, mesh)
+    assert result.volumes.fallback is None
+    assert casting.modulus.unattributed_area_m2 < 0.01 * casting.modulus.surface_area_m2
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in {w.quantity for w in casting.warnings}
+
+    boss = max(result.zones, key=lambda zone: zone.position_m[0])
+    assert boss.modulus_m is not None
+    (warning,) = (w for w in boss.warnings if w.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    assert "the modulus lies between V/(A+U)" in warning.message
+    # The boss with half of the neck.
+    volume_m3 = 0.06**3 + neck_m**2 * 0.02 + fin[0] * fin[1] * fin[2]
+    area_m2 = 6 * 0.06**2 - neck_m**2 + 4 * neck_m * 0.02 + 2 * (fin[0] + fin[1]) * fin[2]
+    exact_m = volume_m3 / area_m2
+    assert boss.modulus_m > 1.1 * exact_m
+    assert warning.value is not None
+    low_m = boss.modulus_m * (1.0 - warning.value)
+    assert low_m <= exact_m * (1.0 + CUBE_PAIR_RTOL)
+    assert exact_m < boss.modulus_m
+
+
+@pytest.mark.parametrize("spacing_m", [None, 0.004, 0.0025])
+def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float | None) -> None:
+    # The cubes of issue #2481 with the bar 3 mm into each of them: the volume is counted.
+    mesh = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.057, 0.018, 0.018), (0.143, 0.042, 0.042)),
+        ((0.14, 0.0, 0.0), (0.201, 0.061, 0.061)),
+    )
+    casting = analyze_casting_model(mesh, spacing_m)
+    result = analyze_hot_spots(casting, mesh)
+    assert casting.modulus.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
+    (stored,) = (w for w in casting.warnings if w.quantity == COUNTED_QUANTITY)
+    assert stored.code == "low_confidence"
+    assert "join the bodies into one in the CAD program" in stored.message
+    assert result.warnings.count(stored) == 1
+    assert len(result.zones) == 2
+    for zone in result.zones:
+        assert stored in zone.warnings
 
 
 @pytest.mark.parametrize("from_field", [False, True])
+def test_the_volume_fractions_need_no_warning_about_the_voxel_volume(from_field: bool) -> None:
+    # The sphere at 6 voxels across, whose voxel count is 20.5 % too large (next test).
+    solid = SHAPE_SOLIDS["sphere"]
+    casting = analyze_casting_model(solid.mesh, 0.1 / 6)
+    result = analyze_hot_spots(casting.analysis.field if from_field else casting, solid.mesh)
+    assert result.volumes.fallback is None
+    assert result.warnings == ()
+    assert result.voxel_volume_m3 == pytest.approx(solid.mesh.volume_m3, rel=1e-9)
+    assert result.volume_deviation == pytest.approx(0.0, abs=1e-9)
+    (zone,) = result.zones
+    assert zone.modulus_m == pytest.approx(solid.mesh.volume_m3 / solid.mesh.area_m2, rel=1e-9)
+
+
+@pytest.mark.usefixtures("counted_volume")
+@pytest.mark.parametrize("from_field", [False, True])
 def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
-    # The sphere at 6 voxels across: the voxel volume is 20.5 % too large, and the zone
-    # modulus carries the error (regression: the step gave no warning).
+    # The sphere at 6 voxels across, counted in voxels: the voxel volume is 20.5 % too large,
+    # and the zone modulus carries the error (regression: the step gave no warning).
     solid = SHAPE_SOLIDS["sphere"]
     casting = analyze_casting_model(solid.mesh, 0.1 / 6)
     source = casting.analysis.field if from_field else casting
@@ -283,14 +369,18 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
     expected = casting.modulus.volume_deviation
     assert expected is not None
     assert expected > MODULUS_VOLUME_DEVIATION_RTOL
-    (warning,) = result.warnings
+    counted, warning = result.warnings
+    assert counted.quantity == COUNTED_QUANTITY
     assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
     assert warning.value == pytest.approx(expected, rel=1e-9)
     # One check, made by zone_moduli and carried by every zone modulus (review #241
     # finding 4): the step does not add a second warning for the same cause.
     assert "zone moduli are unreliable" in warning.message
     (modulus,) = result.moduli
-    assert [w.quantity for w in modulus.warnings] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+    assert [w.quantity for w in modulus.warnings] == [
+        COUNTED_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+    ]
     assert (warning.valid_min, warning.valid_max) == (
         -MODULUS_VOLUME_DEVIATION_RTOL,
         MODULUS_VOLUME_DEVIATION_RTOL,
@@ -299,18 +389,20 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
     assert result.voxel_volume_m3 == pytest.approx(casting.modulus.volume_m3)
     assert result.reference_volume_m3 == solid.mesh.volume_m3
     (zone,) = result.zones
-    assert zone.warnings == (warning,)
+    assert zone.warnings == (counted, warning)
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
-    assert record["warnings"] == [warning.model_dump(mode="json")]
-    assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+    both = [counted.model_dump(mode="json"), warning.model_dump(mode="json")]
+    assert record["warnings"] == both
+    assert record["zones"][0]["warnings"] == both
     assert record["voxel_volume_m3"] == result.voxel_volume_m3
     assert record["reference_volume_m3"] == result.reference_volume_m3
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
-    # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small. The small block has a
-    # prominence of 19.5 mm, just below the default threshold of one voxel diagonal (19.7 mm),
-    # so by default it is only named in a warning (next test).
+    # The dumbbell at 12 mm voxels, counted: the voxel volume is 9.2 % too small. The small
+    # block has a prominence of 19.5 mm, just below the default threshold of one voxel
+    # diagonal (19.7 mm), so by default it is only named in a warning (next test).
     casting = analyze_casting_model(DUMBBELL, 0.012)
     result = analyze_hot_spots(casting, DUMBBELL, min_prominence_m=0.015)
 
@@ -370,8 +462,10 @@ def test_a_larger_mesh_warns_about_the_voxel_volume() -> None:
 
     quantities = {w.quantity for w in result.warnings}
     assert MODULUS_VOLUME_DEVIATION_QUANTITY in quantities
+    # The fractions of another solid are not those of the zones, so the voxels are counted.
+    assert result.volumes.fallback is VolumeFallback.OTHER_SOLID
     assert result.volume_deviation == pytest.approx(
-        casting.modulus.volume_m3 / large.volume_m3 - 1.0
+        casting.analysis.grid.volume_m3 / large.volume_m3 - 1.0
     )
 
 
@@ -405,12 +499,13 @@ def test_an_open_mesh_cannot_be_checked_and_warns() -> None:
 
     result = analyze_hot_spots(casting, opened)
 
-    (warning,) = result.warnings
+    counted, warning = result.warnings
+    assert counted.quantity == MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OPEN_SURFACE]
     assert warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY
     assert "not watertight" in warning.message
     assert result.reference_volume_m3 is None
     assert result.volume_deviation is None
-    assert result.zones[0].warnings == (warning,)
+    assert result.zones[0].warnings == (counted, warning)
 
 
 @pytest.mark.parametrize("shape", ["sphere", "cylinder"])
@@ -583,20 +678,32 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
 
 def test_overlapping_bodies_on_the_default_grid_give_no_false_warning() -> None:
     # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+    # The surfaces of the bodies cross inside voxels, so this is a voxel count.
     result = _checked_the_same(OVERLAP, None)
+    assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+    assert record["volume_method"] == "voxel_count"
+    assert record["volume_fallback"] == "undetermined_cells"
     assert result.voxel_volume_m3 / OVERLAP_UNION_M3 - 1.0 == pytest.approx(-0.034, abs=0.001)
     assert result.volume_deviation is not None
     assert -MODULUS_VOLUME_DEVIATION_RTOL < result.volume_deviation < 0.0
     assert _volume_quantities(result) == []
 
 
-def test_an_overlap_does_not_hide_a_real_volume_error() -> None:
-    # At 25 mm the 80 mm riser is 4 voxels wide, 100 mm: the voxel volume is 13.6 % above the
-    # union. The overlap counted twice brought the deviation down to +1.4 %, without a warning.
+def test_an_overlap_does_not_hide_a_real_volume_error(request: pytest.FixtureRequest) -> None:
+    # At 25 mm the 80 mm riser is 4 voxels wide, 100 mm: counted, the voxel volume is 13.6 %
+    # above the union. The overlap counted twice brought the deviation down to +1.4 %, without a
+    # warning.
     riser = _separate_bodies(
         ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.01, 0.01, 0.075), (0.09, 0.09, 0.15))
     )
     union_m3 = 0.1**3 + 0.08**2 * 0.05
+    exact = _checked_the_same(riser, 0.025)
+    assert exact.voxel_volume_m3 == pytest.approx(union_m3, rel=1e-9)
+    assert exact.volume_deviation == pytest.approx(0.0, abs=1e-9)
+    assert _volume_quantities(exact) == []
+
+    request.getfixturevalue("counted_volume")
     result = _checked_the_same(riser, 0.025)
     assert result.voxel_volume_m3 / union_m3 - 1.0 == pytest.approx(0.136, abs=0.001)
     assert abs(result.voxel_volume_m3 / riser.volume_m3 - 1.0) < MODULUS_VOLUME_DEVIATION_RTOL
@@ -618,14 +725,24 @@ def test_voids_and_bodies_apart_keep_the_enclosed_volume_as_reference() -> None:
         assert _volume_quantities(result) == []
 
 
-def test_a_body_inside_another_can_still_warn_on_a_coarse_grid() -> None:
-    # The known limit of the reference: it takes the overlap as the grid counts it. The outer
-    # cube is exact on both grids, so the true deviation is 0. The body inside it is filled
-    # with 0.64 dm3 instead of 0.48 dm3 at 10 mm, and that error counts. A finer grid clears it.
+def test_a_body_inside_another_can_still_warn_on_a_coarse_grid(
+    request: pytest.FixtureRequest,
+) -> None:
+    # The known limit of the reference of a voxel count: it takes the overlap as the grid
+    # counts it. The outer cube is exact on both grids, so the true deviation is 0. The body
+    # inside it is filled with 0.64 dm3 instead of 0.48 dm3 at 10 mm, and that error counts. A
+    # finer grid clears it.
     inside = _separate_bodies(
         ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.014, 0.014, 0.004), (0.086, 0.086, 0.096))
     )
     body_m3 = 0.072 * 0.072 * 0.092
+    # The volume fractions know the overlap exactly.
+    exact = _checked_the_same(inside, 0.01)
+    assert exact.voxel_volume_m3 == pytest.approx(1e-3, rel=1e-9)
+    assert exact.reference_volume_m3 == pytest.approx(1e-3, rel=1e-9)
+    assert _volume_quantities(exact) == []
+
+    request.getfixturevalue("counted_volume")
     coarse = _checked_the_same(inside, 0.01)
     assert coarse.voxel_volume_m3 == pytest.approx(1e-3)
     assert coarse.reference_volume_m3 == pytest.approx(1e-3 + body_m3 - 6.4e-4)
@@ -764,3 +881,78 @@ def test_more_than_four_zones_with_a_thick_part_give_the_casting_one_warning(cou
     pairs = zip(thick_m, result.zones, strict=True)
     assert warning.value == pytest.approx(max(m / (z.modulus_m or 0.0) for m, z in pairs) - 1.0)
     assert "the moduli of 5 zones (1, 2, 3, 4, 5)" in warning.message
+
+
+# Issue #2481: two cubes joined by a bar of 24 mm x 24 mm, all flush at y = 0 except the bar.
+# Counted in voxels, the smaller cube had the larger modulus on most of these grids, without a
+# warning, and the riser of a feeding path is chosen by that order.
+CUBE_PAIRS = [
+    (0.060, 0.062, 0.0825, None),
+    (0.060, 0.062, 0.0791, None),
+    *((0.060, 0.061, 0.080, mm / 1e3 if mm else None) for mm in (None, 4, 3.5, 3, 2.5, 2, 1.5)),
+]
+"""Edges of the cubes, length of the bar and spacing, in meters (``None``: automatic)."""
+
+CUBE_PAIR_RTOL = 0.01
+"""Largest relative error of a zone modulus of :data:`CUBE_PAIRS` against ``V/A`` of a cube with
+half the bar. Measured: 0.53 %, from the place of the zone border in the bar. A numerical
+acceptance criterion, not a physical constant; the two cubes differ by 1.7 % to 3.3 %."""
+
+
+def _cube_with_half_the_bar_m(edge_m: float, bar_m: float) -> float:
+    bar_edge_m = 0.024
+    volume_m3 = edge_m**3 + bar_edge_m**2 * bar_m / 2
+    area_m2 = 6 * edge_m**2 - bar_edge_m**2 + 4 * bar_edge_m * bar_m / 2
+    return volume_m3 / area_m2
+
+
+@pytest.mark.parametrize(("small_m", "large_m", "bar_m", "spacing_m"), CUBE_PAIRS)
+def test_the_larger_of_two_cubes_has_the_larger_modulus(
+    small_m: float, large_m: float, bar_m: float, spacing_m: float | None
+) -> None:
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (small_m, small_m, small_m)),
+        ((small_m, 0.018, 0.018), (small_m + bar_m, 0.042, 0.042)),
+        ((small_m + bar_m, 0.0, 0.0), (small_m + bar_m + large_m, large_m, large_m)),
+    )
+    casting = analyze_casting_model(mesh, spacing_m)
+    result = analyze_hot_spots(casting, mesh)
+
+    # The casting as a whole is exact, and the zones add up to it.
+    volume_m3 = small_m**3 + large_m**3 + 0.024**2 * bar_m
+    assert casting.modulus.volume_fallback is None
+    assert casting.modulus.volume_m3 == pytest.approx(volume_m3, rel=1e-9)
+    assert math.fsum(zone.volume_m3 for zone in result.zones) == pytest.approx(volume_m3, rel=1e-9)
+    assert result.voxel_volume_m3 == pytest.approx(volume_m3, rel=1e-9)
+
+    small, large = sorted(result.zones, key=lambda zone: zone.position_m[0])
+    assert small.modulus_m is not None
+    assert large.modulus_m is not None
+    assert small.modulus_m < large.modulus_m
+    for zone, edge_m in ((small, small_m), (large, large_m)):
+        exact_m = _cube_with_half_the_bar_m(edge_m, bar_m)
+        assert zone.modulus_m == pytest.approx(exact_m, rel=CUBE_PAIR_RTOL)
+    assert result.warnings == ()
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+    assert record["volume_method"] == "cut_cell_fractions"
+    assert record["volume_fallback"] is None
+
+
+def test_the_zones_of_a_turned_casting_add_up_to_its_volume() -> None:
+    # No face lies on voxel faces, and a void shell adds a second body that is no metal.
+    void = _separate_bodies(*_DUMBBELL_BOXES[:1], ((0.03, 0.03, 0.03), (0.07, 0.07, 0.07)))
+    faces = np.vstack([DUMBBELL.faces, void.faces[12:, ::-1] - 8 + len(DUMBBELL.vertices_m)])
+    vertices = np.vstack([DUMBBELL.vertices_m, void.vertices_m[8:]])
+    c, s = math.cos(0.4), math.sin(0.4)
+    turn = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ np.array(
+        [[1, 0, 0], [0, c, -s], [0, s, c]]
+    )
+    mesh = SurfaceMesh.from_arrays(vertices @ turn.T, faces, merge_vertices=False)
+    volume_m3 = 0.1**3 + 0.06**3 + 0.02**2 * 0.1 - 0.04**3
+    casting = analyze_casting_model(mesh, 0.004)
+    result = analyze_hot_spots(casting, mesh)
+    assert len(result.zones) > 1
+    assert result.volumes.fallback is None
+    assert casting.modulus.volume_m3 == pytest.approx(volume_m3, rel=1e-9)
+    assert math.fsum(zone.volume_m3 for zone in result.zones) == pytest.approx(volume_m3, rel=1e-9)
+    assert abs(casting.analysis.grid.volume_m3 / volume_m3 - 1.0) > 1e-4

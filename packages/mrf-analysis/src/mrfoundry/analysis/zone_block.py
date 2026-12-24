@@ -24,15 +24,21 @@ The block
    an edge with the angle ``a`` the field rises with the slope ``sin(a / 2)``, so an edge
    sharper than about 29 degrees counts as a thin wall.
 
-The numbers are our own choices for a numerical definition, not physical constants. Solids
-without a thin part (a cube, plates, bars, cylinders, a sphere, a prism with angles of 60 degrees,
-turned against the grid) got no warning: their block had the modulus of the zone within 0.2 %, the
-prism within 2.1 %. On a block of 40 mm on a plate of 120 x 120 mm it was 1.56 to 1.63 times that
-of the zone for a plate of 8 mm, 1.18 to 1.24 for 16 mm.
+The surface and the volume are split like those of the zones, with the rest of the solid as a
+region of its own (:func:`attribute_zones_and_blocks`).
 
-Compared with our solidification solver on 15 made-up castings that warn, each with a poor and a
-good conductor of heat (2 mm cells), the modulus of the block was 9 % below to 23 % above the
-solver. That of the zone was 6 to 34 % below it.
+The numbers are our own choices for a numerical definition, not physical constants. Solids
+without a thin part (a cube, a plate, a disk, bars, cylinders, a prism with angles of 60 degrees,
+turned against the grid) got no warning: their block had the modulus of the zone, that of the
+prism up to 4.1 % more. A block of 40 mm on a plate of 8 mm has 7.69 mm by hand, without the
+strip where the plate joins it, and 7.64 to 7.69 mm here with 2 mm voxels in 6 poses. That is 1.73
+to 1.75 times the modulus of the zone when the plate has 120 x 120 mm, and 1.34 to 1.36 times for
+a plate of 16 mm.
+
+Compared with our solidification solver on 16 made-up castings that warn, each with a poor and a
+good conductor of heat (2 mm cells), the modulus of the block was 7 % below to 18 % above the
+solver for the poor one and up to 35 % above it for the good one: the solver also counts the heat
+that flows into the thin wall, the block does not. That of the zone was 3 to 34 % below the solver.
 
 Limits
 ------
@@ -42,10 +48,11 @@ Limits
   own in this sense. There is no warning then, although the modulus can be too low: by up to 32 %
   against our solver (a pad of 60 x 60 x 18 mm on a plate of 10 mm), 31 % for crossing ribs of 12
   mm on a plate of 12 mm, 22 % for a T of plates of 16 mm.
-* Near the limit the warning depends on the voxel size and on the pose. With 4 mm voxels, 4 across
-  the wall, the block of 40 mm on a plate of 16 mm warned in 2 of 10 poses, with 2 and 3 mm in all.
+* Near the limit the warning depends on the voxel size and on the pose. The block of 40 mm on a
+  plate of 20 mm warned in 4 to 6 of 10 poses, with 2, 3 and 4 mm voxels.
 * The block is still a geometric estimate. Heat that flows from the block into a thin wall is
-  not in it, so for a metal that conducts heat well the true value lies below it.
+  not in it, so the true value lies mostly below it, most for a metal that conducts heat well. A
+  riser sized from it is then larger than needed.
 * Only the modulus is that of the thick part. The volume that the riser feeds stays that of the
   whole zone.
 * No warning is no proof that the modulus of the zone fits its thick part.
@@ -56,16 +63,19 @@ All quantities are SI.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Final
 
 import edt
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.hot_spots import (
     _FLAT,
     _OFFSETS,
     _STRUCTURE_26,
+    HotSpot,
     HotSpotAnalysis,
     _body_grid,
     _steepest_ascent_codes,
@@ -76,16 +86,22 @@ from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.resolution import EDT_THREADS
+from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_label_arrays
+from mrfoundry.mesh.volume_attribution import VolumeAttribution, attribute_volumes
 
 __all__ = [
     "MAX_BLOCK_MODULUS_RATIO",
     "ZONE_BLOCK_MODULUS_QUANTITY",
     "ZONE_BLOCK_ZONES_QUANTITY",
+    "ZonesAndBlocks",
+    "attribute_zones_and_blocks",
     "block_moduli",
     "block_modulus_warning",
     "blocks_modulus_warning",
     "zone_blocks",
 ]
+
+_Box = tuple[slice, ...]
 
 CORE_LEVEL: Final = 0.5
 """Where the core ends, as a fraction of the way from the largest neck radius to the radius of
@@ -102,9 +118,8 @@ Step 3 adds what they miss: 12 radii changed the moduli by up to 0.2 %."""
 
 MAX_BLOCK_MODULUS_RATIO: Final = 1.1
 """Largest modulus of the block, as a multiple of the modulus of the zone, without a warning.
-Our own choice, about the error of the modulus of a block against our solidification solver in a
-poor conductor (9 %; module docstring), and well above the 2 % that plain solids reach; not a
-physical constant."""
+Our own choice, well above the 4.1 % that plain solids reach (module docstring); not a physical
+constant."""
 
 ZONE_BLOCK_ZONES_QUANTITY: Final = "zone_block_zones"
 """Quantity of the one warning for the thick parts of many zones
@@ -133,77 +148,186 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
         for zone in (neck.zone_a, neck.zone_b):
             necks_m[zone] = max(necks_m.get(zone, 0.0), neck.neck_radius_m)
 
+    # The core of each zone with the cells around it that a sphere can reach.
+    cores: list[tuple[HotSpot, float, _Box, NDArray[np.bool_]]] = []
     covered = np.zeros(grid.shape, dtype=bool)
     boxes = ndimage.find_objects(analysis.zones)
     for spot in analysis.hot_spots:
         box = boxes[spot.zone - 1]
-        inside = analysis.zones[box] == spot.zone
-        values = field.values_m[box]
         radius = spot.inscribed_radius_m
         neck_m = necks_m.get(spot.zone, 0.0)
         level = neck_m + CORE_LEVEL * (radius - neck_m)
-        parts, _ = ndimage.label(inside & (values >= level), structure=_STRUCTURE_26)
+        parts, _ = ndimage.label(
+            (analysis.zones[box] == spot.zone) & (field.values_m[box] >= level),
+            structure=_STRUCTURE_26,
+        )
         peak = tuple(i - along.start for i, along in zip(spot.peak_index, box, strict=True))
         core = parts == parts[peak]
-        # Only the cells that a sphere of the core can reach.
-        margin = [int((radius + reach_m) / h) + 1 for h in grid.spacing_m]
-        near = tuple(
-            slice(max(0, along.start - more), along.stop + more)
-            for along, more in zip(
-                ndimage.find_objects(core.view(np.uint8))[0], margin, strict=True
-            )
+        near = _widened(_bounds(core), radius + reach_m, spacing, core.shape)
+        core = core[near]
+        place = _inside(box, near)
+        cores.append((spot, level, place, core))
+        covered[place] |= _within(core, level + reach_m, grid.spacing_m) & (
+            analysis.zones[place] == spot.zone
         )
-        core, values = core[near], values[near]
-        spheres = np.zeros(core.shape, dtype=bool)
-        for sphere_m in np.linspace(level, radius, SPHERE_LEVELS):
+
+    # The other spheres matter only for the voxels that do not climb to the first ones: when all
+    # voxels of a zone do, its block is the whole zone. Every voxel on the way of such a voxel
+    # is one too, so the others need no second look.
+    ascent = analysis.ascent
+    if ascent is None:
+        ascent = _steepest_ascent_codes(field, _body_grid(field))[grid.mask]
+    solid = grid.mask.ravel()
+    cells = np.flatnonzero(solid & ~covered.ravel())
+    codes = ascent[~covered[grid.mask]]
+    out = _not_climbing(field, cells, codes, covered)
+    cells, codes = cells[out], codes[out]
+    left = np.zeros(grid.shape, dtype=bool)
+    left.ravel()[cells] = True
+    for spot, level, place, core in cores:
+        rest = left[place] & (analysis.zones[place] == spot.zone)
+        if not rest.any():
+            continue
+        radius = spot.inscribed_radius_m
+        values = field.values_m[place]
+        for sphere_m in np.linspace(level, radius, SPHERE_LEVELS)[1:]:
+            reach = sphere_m + reach_m
             centers = core & (values >= sphere_m)
-            if not centers.any():  # the last radius, rounded above the peak
+            if not centers.any():  # the last radius, when it is rounded above the peak
                 continue
-            distance = edt.edt(
-                np.ascontiguousarray(~centers),
-                anisotropy=grid.spacing_m,
-                black_border=False,
-                parallel=EDT_THREADS,
-            )
-            spheres |= distance <= sphere_m + reach_m
-        covered[box][near] |= spheres & inside[near]
+            # Only the voxels that a sphere can reach, and only the centers that reach them.
+            near = _widened(_bounds(centers), reach, spacing, core.shape)
+            if not rest[near].any():
+                continue
+            near = _inside(near, _bounds(rest[near]))
+            wide = _widened(near, reach, spacing, core.shape)
+            covered[place][wide] |= rest[wide] & _within(centers[wide], reach, grid.spacing_m)
 
-    return np.where(_climbs_to(analysis, covered), analysis.zones, 0).astype(np.int32)
+    out = _not_climbing(field, cells, codes, covered)
+    blocks = np.where(grid.mask, analysis.zones, 0).astype(np.int32)
+    blocks.ravel()[cells[out]] = 0
+    return blocks
 
 
-def _climbs_to(analysis: HotSpotAnalysis, covered: NDArray[np.bool_]) -> NDArray[np.bool_]:
-    """Whether the steepest ascent from a voxel meets ``covered`` before the middle of a wall.
+def _bounds(cells: NDArray[np.bool_]) -> _Box:
+    """The smallest box around the true cells."""
+    box: list[slice] = []
+    for axis in range(cells.ndim):
+        held = np.flatnonzero(cells.any(axis=tuple(i for i in range(cells.ndim) if i != axis)))
+        box.append(slice(int(held[0]), int(held[-1]) + 1))
+    return tuple(box)
 
-    The ascent never leaves the zone: it stays in one basin of the watershed.
+
+def _inside(outer: _Box, inner: _Box) -> _Box:
+    """The box ``inner``, given in the cells of the box ``outer``, in the cells around it."""
+    return tuple(
+        slice(o.start + i.start, o.start + i.stop) for o, i in zip(outer, inner, strict=True)
+    )
+
+
+def _widened(box: _Box, by_m: float, spacing: NDArray[np.float64], shape: tuple[int, ...]) -> _Box:
+    """``box`` with all cells up to ``by_m`` around it, inside ``shape``."""
+    more = [int(by_m / h) + 1 for h in spacing]
+    return tuple(
+        slice(max(0, along.start - m), min(size, along.stop + m))
+        for along, m, size in zip(box, more, shape, strict=True)
+    )
+
+
+def _within(
+    centers: NDArray[np.bool_], reach_m: float, spacing_m: tuple[float, float, float]
+) -> NDArray[np.bool_]:
+    """The cells at most ``reach_m`` from one of ``centers``."""
+    # Compared as float64: a plain float would be rounded to the float32 of the distances.
+    distance = edt.edt(
+        np.ascontiguousarray(~centers),
+        anisotropy=spacing_m,
+        black_border=False,
+        parallel=EDT_THREADS,
+    )
+    within: NDArray[np.bool_] = np.asarray(distance <= np.float64(reach_m))
+    return within
+
+
+def _not_climbing(
+    field: DistanceField,
+    cells: NDArray[np.int64],
+    codes: NDArray[np.uint8],
+    covered: NDArray[np.bool_],
+) -> NDArray[np.bool_]:
+    """Which of ``cells`` do not meet ``covered`` on their steepest ascent before the middle of
+    a wall.
+
+    ``cells`` are flat grid indices in ascending order with their ``codes`` of the ascent. The
+    way of each stays in ``cells`` until it meets ``covered`` or stops. It never leaves the
+    zone: it stays in one basin of the watershed.
     """
-    field = analysis.field
     shape = field.grid.shape
-    solid = np.flatnonzero(analysis.zones)
-    code = _steepest_ascent_codes(field, _body_grid(field)).ravel()[solid]
+    if not cells.size:
+        return np.zeros(0, dtype=bool)
+    index_dtype = np.int32 if covered.size < np.iinfo(np.int32).max else np.int64
     offsets = np.array([*_OFFSETS, (0, 0, 0)], dtype=np.int64)
     lengths = np.linalg.norm(offsets * np.asarray(field.grid.spacing_m), axis=1)
     lengths[-1] = np.inf  # no higher neighbor: slope 0
-    strides = np.array([shape[1] * shape[2], shape[2], 1], dtype=np.int64)
-    code = np.where(code == _FLAT, len(_OFFSETS), code)
-    target = solid + (offsets @ strides)[code]
-    values = field.values_m.ravel()
-    slope = (values[target] - values[solid]) / lengths[code]
-    hit = covered.ravel()[solid]
-    stop = hit | (slope < WALL_SLOPE)
-    # Positions in ``solid``; a stopped voxel points to itself.
-    pointer = np.where(stop, np.arange(solid.size), np.searchsorted(solid, target))
+    steps = offsets @ np.array([shape[1] * shape[2], shape[2], 1], dtype=np.int64)
+    code = np.where(codes == _FLAT, len(_OFFSETS), codes)
+    values, taken = field.values_m.ravel(), covered.ravel()
+    hit = taken[cells]
+    target = cells + steps[code]
+    climbs = ~hit & ((values[target] - values[cells]) / lengths[code] >= WALL_SLOPE)
+    met = climbs & taken[target]
+    climbs &= ~met
+    hit |= met
+    # Positions in ``cells``; a voxel that stops or has met a sphere points to itself.
+    pointer = np.arange(cells.size, dtype=index_dtype)
+    position = np.zeros(covered.size, dtype=index_dtype)
+    position[cells] = pointer
+    pointer[climbs] = position[target[climbs]]
+    del target, position
     while True:
         following = pointer[pointer]
         if np.array_equal(following, pointer):
-            break
+            missed: NDArray[np.bool_] = ~hit[pointer]
+            return missed
         pointer = following
-    result = np.zeros(values.size, dtype=bool)
-    result[solid] = hit[pointer]
-    return result.reshape(shape)
+
+
+@dataclass(frozen=True)
+class ZonesAndBlocks:
+    """The surface and the volume of the casting split among the zones, and among their blocks."""
+
+    block_labels: NDArray[np.int32]
+    """The label of its zone in the block of a zone, a label above all zones in the rest of the
+    solid."""
+    zone_surface: SurfaceAttribution
+    block_surface: SurfaceAttribution
+    zone_volumes: VolumeAttribution
+    block_volumes: VolumeAttribution
+
+
+def attribute_zones_and_blocks(
+    analysis: HotSpotAnalysis, surface: SurfaceMesh | ArrayLike
+) -> ZonesAndBlocks:
+    """Split the surface and the volume among the zones and among the blocks, each in one pass.
+
+    The metal around the blocks has a label of its own, so a block gets no surface and no volume
+    from the skin of the wall next to it. The volumes of the zones and of the blocks are always
+    taken the same way.
+    """
+    grid = analysis.field.grid
+    blocks = zone_blocks(analysis)
+    rest = max((spot.zone for spot in analysis.hot_spots), default=0) + 1
+    blocks[(blocks == 0) & (analysis.zones != 0)] = rest
+    labels = (analysis.zones, blocks)
+    zone_surface, block_surface = attribute_label_arrays(grid, labels, surface)
+    zone_volumes, block_volumes = attribute_volumes(grid, labels, surface)
+    return ZonesAndBlocks(blocks, zone_surface, block_surface, zone_volumes, block_volumes)
 
 
 def block_moduli(
-    analysis: HotSpotAnalysis, surface: SurfaceMesh | ArrayLike
+    analysis: HotSpotAnalysis,
+    surface: SurfaceMesh | ArrayLike,
+    parts: ZonesAndBlocks | None = None,
 ) -> tuple[RegionModulus, ...]:
     """Modulus ``V/A`` of the block of every zone, in the order of the zone labels.
 
@@ -213,9 +337,18 @@ def block_moduli(
     Args:
         analysis: Result of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
         surface: The closed surface mesh of the casting, or its triangles.
+        parts: A precomputed :func:`attribute_zones_and_blocks` of both.
     """
-    zones = [spot.zone for spot in analysis.hot_spots]
-    return _region_moduli(analysis.field.grid, zone_blocks(analysis), zones, surface)
+    if parts is None:
+        parts = attribute_zones_and_blocks(analysis, surface)
+    return _region_moduli(
+        analysis.field.grid,
+        parts.block_labels,
+        [spot.zone for spot in analysis.hot_spots],
+        surface,
+        parts.block_surface,
+        parts.block_volumes,
+    )
 
 
 def block_modulus_warning(

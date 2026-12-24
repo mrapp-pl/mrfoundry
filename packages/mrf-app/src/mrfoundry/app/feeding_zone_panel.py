@@ -62,10 +62,12 @@ from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    MAX_NAMED_ZONES,
+    HotSpotAnalysis,
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
@@ -124,13 +126,10 @@ _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
 }
 """The one warning for many zones, and the warning that each of these zones keeps."""
 
-_NAMED_ZONES = 8
-"""Most zones named in front of a warning about many zones."""
-
 _CASTING_QUANTITIES = frozenset(
     {
         MODULUS_REFERENCE_VOLUME_QUANTITY,
-        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         SURFACE_BODIES_QUANTITY,
         SURFACE_BORDER_WIDTH_QUANTITY,
@@ -550,16 +549,23 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def summary_text(self) -> str:
-        """Return the number of zones, the prominence threshold and the time."""
+        """Return the number of zones, the prominence threshold, how the volumes were taken and
+        the time."""
         analysis = self._analysis
         if analysis is None:
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
+        if analysis.volumes.fallback is None:
+            volumes = self.tr("The volumes of the zones are exact.")
+        else:
+            volumes = self.tr(
+                "The volumes of the zones are counted in whole voxels (see the warnings)."
+            )
         return self.tr(
             "Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. "
-            "Computed in {seconds} s."
-        ).format(count=len(analysis.zones), threshold=threshold, seconds=seconds)
+            "{volumes} Computed in {seconds} s."
+        ).format(count=len(analysis.zones), threshold=threshold, volumes=volumes, seconds=seconds)
 
     def necks_text(self) -> str:
         """Return the heading of the neck table, or a note that there are no necks."""
@@ -606,8 +612,14 @@ class FeedingZonePanel(QDockWidget):
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone or zones ``warning`` is about; ``None`` for the whole casting."""
+        """The zone or zones ``warning`` is about; ``None`` for the whole casting.
+
+        A warning stored with the analysis is about the whole casting: a casting of one zone has
+        the same warning for both, and it is listed once.
+        """
         if warning.quantity in _CASTING_QUANTITIES:
+            return None
+        if any(warning.message == stored.message for stored in self._stored_warnings):
             return None
         single = _ONE_FOR_ALL_QUANTITIES.get(warning.quantity)
         if single is not None:
@@ -616,11 +628,11 @@ class FeedingZonePanel(QDockWidget):
                 for zone in analysis.zones
                 if any(own.quantity == single for own in zone.warnings)
             ]
-            first = ", ".join(str(zone) for zone in zones[:_NAMED_ZONES])
-            if len(zones) <= _NAMED_ZONES:
+            first = _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
+            if len(zones) <= MAX_NAMED_ZONES:
                 return self.tr("Zones {zones}").format(zones=first)
             return self.tr("Zones {zones} and {more} more").format(
-                zones=first, more=len(zones) - _NAMED_ZONES
+                zones=first, more=len(zones) - MAX_NAMED_ZONES
             )
         for zone in analysis.zones:
             if warning in zone.warnings:
@@ -650,7 +662,7 @@ class FeedingZonePanel(QDockWidget):
         ):
             # Warnings about the whole casting on one grid; those of a hot spot follow.
             for warning in (*study.warnings, *analysis.warnings):
-                subjects[id(warning)] = self.tr("Grid at {grid}").format(grid=grid)
+                subjects[id(warning)] = self._grid_subject(warning, analysis, grid)
             spacing_m = analysis.field.grid.spacing_m
             about = [(s.zone, s.position_m, s.warnings) for s in analysis.hot_spots]
             about += [(u.zone, u.position_m, (u.warning,)) for u in unmatched]
@@ -672,6 +684,23 @@ class FeedingZonePanel(QDockWidget):
                     fine_zone=match.fine_zone,
                 )
         return subjects
+
+    def _grid_subject(self, warning: RuleWarning, analysis: HotSpotAnalysis, grid: str) -> str:
+        """The grid, or for one warning about many hot spots these and the grid."""
+        single = _ONE_FOR_ALL_QUANTITIES.get(warning.quantity)
+        if single is None:
+            return self.tr("Grid at {grid}").format(grid=grid)
+        zones = [
+            spot.zone
+            for spot in analysis.hot_spots
+            if any(own.quantity == single for own in spot.warnings)
+        ]
+        first = _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
+        if len(zones) <= MAX_NAMED_ZONES:
+            return self.tr("Hot spots {zones} at {grid}").format(zones=first, grid=grid)
+        return self.tr("Hot spots {zones} and {more} more at {grid}").format(
+            zones=first, more=len(zones) - MAX_NAMED_ZONES, grid=grid
+        )
 
     def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """The zone of ``route`` and, for a fed zone, the neck with the largest deficit."""
@@ -973,7 +1002,7 @@ class FeedingZonePanel(QDockWidget):
                 self.tr("Inversion (mm)"),
                 self.tr(
                     "How much thicker a zone farther from the riser is than a zone nearer to "
-                    "it; empty when the hot spots grow toward the riser"
+                    "it; empty when there is none, or when it is too small for the grid to tell"
                 ),
             ),
         ]
@@ -1028,13 +1057,13 @@ class FeedingZonePanel(QDockWidget):
                 )
                 item.setTextAlignment(alignment)
                 if column == last and analysis is not None:
-                    warnings = analysis.zones[row].warnings
-                    # Escaped, since Qt reads a tooltip with a tag as rich text; the tag wraps it.
-                    item.setToolTip(
-                        html.escape(
-                            "\n".join(self._warning_line(w, None) for w in warnings), quote=False
-                        ).replace("\n", "<br>")
-                    )
+                    lines = [self._warning_line(w, None) for w in analysis.zones[row].warnings]
+                    if lines:
+                        # Rich text, so that Qt wraps the long lines.
+                        escaped = "<br>".join(html.escape(line, quote=False) for line in lines)
+                        item.setToolTip(f"<qt>{escaped}</qt>")
+                        # The same for a screen reader, after the number itself.
+                        item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, "\n".join(lines))
                 if column == 0:
                     red, green, blue = zone_color_rgb(int(zone_row.zone))
                     item.setData(

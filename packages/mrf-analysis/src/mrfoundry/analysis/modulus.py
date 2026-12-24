@@ -6,7 +6,13 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
    a label array on the grid: the whole casting in M0, a feeding zone once the zones are
    segmented (M1). :func:`region_modulus` computes
 
-   * ``V``: the number of voxels of the region times the voxel volume;
+   * ``V``: the sum of the volume fractions of the voxels of the region times the voxel
+     volume (:func:`mrfoundry.mesh.volume_attribution.attribute_volume`). A voxel that the
+     surface cuts counts with the part of it that is metal; one whose center lies outside the
+     metal belongs to the region of the nearest voxel inside. So ``V`` is the volume of the
+     model and not of a voxel staircase, wherever the grid lies. For a model whose fractions
+     are not known, ``V`` is the number of voxels times the voxel volume, for all regions
+     alike (see "Volume" below). Both are called the *voxel volume* of the region;
    * ``A``: the **cooling surface** of the region, the part of the casting surface that
      belongs to the region. It is taken from the surface mesh, not counted from voxel
      faces: the faces of a voxel staircase overestimate the area of an oblique or curved
@@ -36,6 +42,32 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
    ``V/A = (pi r^2 L) / (2 pi r L) = r / 2``; a sphere of radius ``r`` has
    ``V/A = (4/3 pi r^3) / (4 pi r^2) = r / 3``.
 
+Volume
+------
+
+:mod:`mrfoundry.mesh.volume_attribution` describes how the volume is split among the regions,
+that the regions add up to the casting, and when the volume is counted in whole voxels
+instead. The result says which was used (``RegionModulus.volume_method``) and why
+(``volume_fallback``), and so do its provenance and a warning on every region. The case that
+matters in practice: **a model drawn as several bodies that overlap, with surfaces that pass
+through the same voxel** (a riser that reaches into the casting, a neck that ends in the round
+of a cylinder). The fraction to use in such a voxel is not decided (issue #1070), so the whole
+calculation keeps the voxel count, with the accuracy described under "Accuracy". This is common
+for such models, whatever the file format and the orientation; bodies whose contact faces
+coincide are the exception (:mod:`mrfoundry.mesh.volume_attribution`, "When the fractions cannot
+be used"). Bodies joined into one in the CAD program do not have it.
+
+What the exact volume leaves is the place of the border between two regions. Measured on two
+cubes joined by a bar (issue #2481; 60 and 62 mm, 60 and 61 mm, automatic spacing and six others
+from 4 to 1.5 mm), with the bar along a grid axis: the modulus of a zone is within 0.53 % of
+``V/A`` of the geometry with the bar halved, where the voxel count was up to 6.7 % off and gave
+the smaller cube the larger modulus on six of the nine grids. Turned against the grid (two random
+orientations, 4, 3 and 2 mm voxels), the same cubes still had their zone border up to 39 mm from
+the middle of the 82.5 mm bar, because the distance field is the same all along a bar and does not
+say where to cut it (issue #2209). The volumes are those of the two parts it was cut into, but a
+zone modulus was then up to 6.6 % from the halved bar, and the order of the two moduli could be
+reversed.
+
 Surface attribution
 -------------------
 
@@ -61,15 +93,21 @@ surface".
 Warnings (rule 11)
 ------------------
 
-* The voxel volume of the region deviates from a given reference volume (for the whole
+* The volume of the region deviates from a given reference volume (for the whole
   casting: the volume enclosed by the surface mesh, see "Reference volume of overlapping
   bodies" below) by more than the modulus tolerance :data:`MODULUS_VOLUME_DEVIATION_RTOL`
   (see "Accuracy" below).
 * There is no reference volume to compare with (:func:`reference_volume_warning`, given by
-  the caller that looked for one), so a wrong voxel volume would not be noticed.
-* More of the casting surface than the fill-check tolerance
-  :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` has no labeled voxel near
-  it, so cooling surface may be missing from the regions.
+  the caller that looked for one), so a wrong volume would not be noticed.
+* The volume is counted in whole voxels (:data:`MODULUS_VOLUME_COUNTED_QUANTITIES`), with the
+  reason and what to do about it.
+* Casting surface that has no labeled voxel near it (``unattributed_area_m2``, ``U``) is
+  missing from the cooling areas, and it could matter for this region. Nothing says how much of
+  ``U`` belongs to the region, so its modulus lies between ``V/(A + U)`` and ``V/A``, and the
+  warning gives both ends when ``V`` comes from the volume fractions. It is given when the lower
+  end is more than :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` below the
+  upper one, that is when ``U/(A + U)`` exceeds it. For the whole casting that is the share of
+  the casting surface; for a small zone it is much larger than that share.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -81,50 +119,55 @@ Warnings (rule 11)
 Reference volume of overlapping bodies
 --------------------------------------
 
-The voxel volume of the casting is the volume of the *union* of its bodies. The volume
-enclosed by a surface mesh whose bodies overlap counts the overlap once per body, so the two
-are not the same quantity (issue #1941: a grid that was exactly right got a deviation of
--10.1 %, and a grid that was too full could stay below the tolerance).
-:func:`union_reference_volume_m3` takes the overlap off the enclosed volume, as the grid
-counts it: the stacked voxel volume (every voxel once per body that covers it) minus the
-voxel volume of the union. With ``V`` the enclosed volume, ``S`` the stacked and ``U`` the
-union voxel volume the reference is ``V - (S - U)``, so the deviation is
-``(S - V) / (V - (S - U))``: the volume error of the bodies on the grid, over the volume of
-the casting.
+The volume of the casting is the volume of the *union* of its bodies. The volume enclosed by a
+surface mesh whose bodies overlap counts the overlap once per body, so the two are not the same
+quantity (issue #1941). The reference is the enclosed volume minus the overlap, and the overlap
+is taken as the volume itself was (:func:`region_reference_volume_m3`):
 
-The overlap is known only as well as the grid resolves it. Its own error goes into the
-reference, so the deviation differs from the true deviation of the union by about the error
-of the overlap over the volume of the casting: an error of the overlap alone is not seen,
-and where bodies lie largely inside each other the error of each of them counts. That
-difference shrinks with the voxel size. Without an overlap the reference is ``V`` itself.
+* from the volume fractions, it is exact like the volume. The reference then equals the volume
+  for every surface that lies on the grid, up to rounding;
+* counted in voxels (:func:`union_reference_volume_m3`), it is the stacked voxel volume (every
+  voxel once per body that covers it) minus the voxel volume of the union. With ``V`` the
+  enclosed volume, ``S`` the stacked and ``U`` the union voxel volume the reference is
+  ``V - (S - U)``, so the deviation is ``(S - V) / (V - (S - U))``: the volume error of the
+  bodies on the grid, over the volume of the casting. The overlap is known only as well as the
+  grid resolves it. Its own error goes into the reference, so the deviation differs from the
+  true deviation of the union by about the error of the overlap over the volume of the casting:
+  an error of the overlap alone is not seen, and where bodies lie largely inside each other the
+  error of each of them counts. That difference shrinks with the voxel size. So a false warning
+  is still possible on a coarse grid.
 
-So a false warning is still possible on a coarse grid, mainly when one body lies inside
-another. A 72 mm x 72 mm x 92 mm body inside a 100 mm cube gives +19.5 % at 10 mm, although
-the voxel volume of the cube is exactly right, and no warning at 5 mm (a test of the workflow
-step pins both).
+Without an overlap the reference is ``V`` itself.
 
 Accuracy
 --------
 
 The cooling area is the area of the surface mesh, so for the whole casting, with the whole
-surface attributed, ``M / (V_mesh / A_mesh) - 1 = V_voxels / V_mesh - 1``: the relative
-error of the modulus is the relative deviation of the voxel volume, sign included. The
-modulus carries the full voxel-volume error, so its own tolerance
-:data:`MODULUS_VOLUME_DEVIATION_RTOL` bounds that deviation; the looser fill-check tolerance
-(:data:`mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`, 30 %) only tells whether a wall is
-missing from the grid. Measured on the T0 solids of ``tests/test_modulus.py`` (100 mm
-cube, cylinder and sphere; 20 mm plate and L, T and X junctions) with the default
-(bounding-box) alignment, modulus error against ``V/A`` of the surface mesh and voxel
-volume deviation, in percent:
+surface attributed, the relative error of the modulus against ``V/A`` of the mesh is the
+relative deviation of the volume, sign included:
 
-* explicit spacing 16.67 mm (6 voxels across 100 mm): sphere +20.51 and +20.51, cylinder
-  +13.19 and +13.19, T junction +23.46 and +23.46, X junction +54.32 and +54.32;
-* explicit spacing 6.25 mm: T junction +8.51 and +8.51, X junction +21.53 and +21.53;
-* every spacing from 25 mm to 2.5 mm where the whole surface is attributed: the two agree to
-  the floating-point summation of the cooling area (largest difference 1.5e-11);
-* the default grids (automatic spacing) and half their spacing, which the M0 acceptance
-  requires without warnings: at most 6.29 % (the L, T and X junctions at the default
-  spacing; cylinder -3.85 %, sphere -0.12 %, cube and plate 0.00 %).
+* **From the volume fractions** both vanish up to rounding, at every spacing. Measured on the T0
+  solids of ``tests/test_modulus.py`` (100 mm cube, cylinder and sphere; 20 mm plate and L, T
+  and X junctions) from 25 mm to 2.5 mm voxels and on the default grids:
+  modulus error at most 2e-12 wherever the whole surface was attributed. A coarse grid leaves
+  an error only through surface that no region owns: ``A`` misses it, while ``V`` has all the
+  metal. For the whole casting ``V/(A + U)`` is then the modulus of the model, up to rounding,
+  and a warning gives it above a tolerance. Measured on the T junction
+  at 25 mm voxels, wider than its 20 mm walls: 35 % of the surface unattributed, modulus +54 %,
+  with that warning. Where most walls are lost the error is larger than with a voxel count,
+  which misses their metal too: a housing with 6 mm walls and a solid boss at 15 mm voxels, 84 %
+  of the surface unattributed, gives 31.2 mm against 4.93 mm, and 13.4 mm counted.
+* **Counted in voxels** the modulus carries the full voxel-volume error. Measured on the same
+  solids with the default (bounding-box) alignment, modulus error in percent: at 16.67 mm (6
+  voxels across 100 mm) sphere +20.51, cylinder +13.19, T junction +23.46, X junction +54.32; at
+  6.25 mm T junction +8.51, X junction +21.53; on the default grids and half their spacing at
+  most 6.29 (the L, T and X junctions at the default spacing).
+
+:data:`MODULUS_VOLUME_DEVIATION_RTOL` bounds the deviation for both, and its value comes from
+the voxel count. For the fractions it can only catch a surface that is not the one of the grid
+or reaches beyond it. A tighter value for them is not set here. The looser fill-check tolerance
+(:data:`mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`, 30 %) only tells whether a wall is
+missing from the grid; that check stays on the voxel count.
 
 Memory
 ------
@@ -145,6 +188,9 @@ tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a p
 300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 13 MB; the same plate as two touching bodies of
 150 x 300 x 4 voxels, so that the internal-surface test runs: 14 MB.
 
+The volume takes the memory of some arrays of about a million cells, whatever the size of the
+grid (:mod:`mrfoundry.mesh.volume_attribution`, "Memory").
+
 The moduli of several regions of one label array (the feeding zones of
 :func:`mrfoundry.analysis.hot_spots.zone_moduli`) check the labels once and count the
 voxels and contact faces of all regions in one pass over the label array, ``_SLAB_CELLS``
@@ -158,7 +204,7 @@ named and marked as such.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -167,9 +213,10 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.limit_text import percent_above_limit_text
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, checked_total_volume_m3
+from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.surface_attribution import (
     MAX_SURFACE_SAMPLES,
@@ -181,6 +228,12 @@ from mrfoundry.mesh.surface_attribution import (
     coarse_samples_warning,
     unknown_bodies_warning,
 )
+from mrfoundry.mesh.volume_attribution import (
+    VolumeAttribution,
+    VolumeFallback,
+    VolumeMethod,
+    attribute_volume,
+)
 
 __all__ = [
     "CASTING_REGION",
@@ -190,6 +243,7 @@ __all__ = [
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
+    "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
     "MODULUS_VOLUME_QUANTITY",
@@ -198,10 +252,15 @@ __all__ = [
     "RegionModulus",
     "Shape",
     "SurfaceAttribution",
+    "VolumeAttribution",
+    "VolumeFallback",
+    "VolumeMethod",
     "attribute_surface",
+    "attribute_volume",
     "casting_modulus",
     "reference_volume_warning",
     "region_modulus",
+    "region_reference_volume_m3",
     "shape_factor_modulus_m",
     "union_reference_volume_m3",
     "volume_deviation_warning",
@@ -210,14 +269,16 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "7"
+MODULUS_METHOD_VERSION: Final = "8"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
 outer faces of overlapping bodies once; version 4 counts the surface of a void as cooling
 surface when all normals of the model are inverted; version 5 samples long, thin triangles
 of the surface by their area; version 6 keeps bodies that share a complete edge apart; version 7
-gives the right area for more bodies that were joined and separated the wrong way round."""
+gives the right area for more bodies that were joined and separated the wrong way round;
+version 8 takes the volume from the exact volume fractions of the voxels instead of their number
+(module docstring, "Volume")."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -230,24 +291,62 @@ SHAPE_FACTORS: Final[dict[Shape, int]] = {"plate": 1, "cylinder": 2, "sphere": 3
 literature constants."""
 
 MODULUS_VOLUME_DEVIATION_RTOL: Final = 0.08
-"""Largest relative deviation of the region's voxel volume from its reference volume
+"""Largest relative deviation of the region's volume from its reference volume
 without a warning; for the whole casting this is the relative error of the modulus itself
-(module docstring, "Accuracy"). The largest deviation measured on the default grids of the
+(module docstring, "Accuracy"). The value was set for volumes counted in voxels, which are
+still used for some models: the largest deviation measured on the default grids of the
 T0 solids and on half their spacing is 6.29 %; the tolerance leaves a margin of about a
 quarter above it, so the default path of the T0 solids stays without a warning while a
-coarser explicit spacing (the sphere at 6 voxels across, +20.5 %) warns. A numerical
+coarser explicit spacing (the sphere at 6 voxels across, +20.5 %) warns. With the volume
+fractions the deviation is at the rounding level there. A numerical
 acceptance criterion, not a physical constant."""
 
 MODULUS_VOLUME_DEVIATION_QUANTITY: Final = "modulus_voxel_volume_deviation"
-"""Quantity of the warning that the region's voxel volume deviates from its reference by
+"""Quantity of the warning that the region's volume deviates from its reference by
 more than :data:`MODULUS_VOLUME_DEVIATION_RTOL`."""
 
 MODULUS_REFERENCE_VOLUME_QUANTITY: Final = "modulus_reference_volume"
-"""Quantity of the warning that the voxel volume cannot be checked, because the surface mesh
+"""Quantity of the warning that the volume cannot be checked, because the surface mesh
 gives no reference volume (:func:`reference_volume_warning`)."""
 
 MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: Final = "modulus_unattributed_surface_fraction"
-"""Quantity of the warning that part of the casting surface has no labeled voxel near it."""
+"""Quantity of the warning that casting surface without a labeled voxel near it may be missing
+from the cooling area of the region. Its value is the largest share of that area that can be
+missing, ``U/(A + U)`` (module docstring, "Warnings"); where the modulus is undefined, the share
+of the casting surface."""
+
+MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
+    VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
+    VolumeFallback.UNKNOWN_ORIENTATION: "modulus_volume_counted_unknown_orientation",
+    VolumeFallback.UNDETERMINED_CELLS: "modulus_volume_counted_undetermined_cells",
+    VolumeFallback.COUNT_OUT_OF_RANGE: "modulus_volume_counted_count_out_of_range",
+    VolumeFallback.OTHER_SOLID: "modulus_volume_counted_other_solid",
+}
+"""Quantity, per reason, of the warning that the volume is counted in whole voxels. One for each
+reason, so that a stored warning tells the reason without its text."""
+
+_COUNTED_REASONS: Final[Mapping[VolumeFallback, str]] = {
+    VolumeFallback.UNDETERMINED_CELLS: (
+        "the surfaces of two bodies of the model pass through the same voxel, and how much metal "
+        "it holds is not known; join the bodies into one in the CAD program"
+    ),
+    VolumeFallback.COUNT_OUT_OF_RANGE: (
+        "a body of the model encloses part of the space twice or inside out; join the bodies into "
+        "one in the CAD program, or repair a body that crosses itself"
+    ),
+    VolumeFallback.OPEN_SURFACE: (
+        "the surface of the model is not closed, or bodies that share edges cannot be told "
+        "apart; repair the model, or join the bodies into one in the CAD program"
+    ),
+    VolumeFallback.UNKNOWN_ORIENTATION: (
+        "the triangles of the model are not consistently oriented; repair the model"
+    ),
+    VolumeFallback.OTHER_SOLID: (
+        "the surface mesh is not the one the voxel grid was made from; run the analysis again "
+        "on this model"
+    ),
+}
+"""The reason and the advice of that warning."""
 
 MODULUS_SURFACE_QUANTITY: Final = "modulus_cooling_area"
 """Quantity of the warning that the region touches no casting surface."""
@@ -276,7 +375,7 @@ class RegionModulus:
         region: Label of the region.
         modulus_m: ``volume_m3 / cooling_area_m2``; ``None`` when the region has no voxel
             or touches no casting surface (a warning says which).
-        volume_m3: Voxel count of the region times the voxel volume.
+        volume_m3: Volume of the region (module docstring, "Volume").
         cooling_area_m2: Area of the casting surface attributed to the region.
         contact_area_m2: Area of the voxel faces shared with other labeled regions
             (excluded from the cooling area; staircase count, for information).
@@ -288,6 +387,8 @@ class RegionModulus:
         internal_area_m2: Area of the surface mesh that is not casting surface: faces
             where separate bodies touch or overlap, and the second copy of a face that two
             overlapping bodies share (module docstring, "Internal surface").
+        volume_method: Whether ``volume_m3`` is the sum of the volume fractions or a voxel count.
+        volume_fallback: Why it is a voxel count; ``None`` when it is not.
         warnings: Warnings (rule 11).
     """
 
@@ -301,11 +402,13 @@ class RegionModulus:
     unattributed_area_m2: float
     surface_area_m2: float
     internal_area_m2: float = 0.0
+    volume_method: VolumeMethod = VolumeMethod.CUT_CELL_FRACTIONS
+    volume_fallback: VolumeFallback | None = None
     warnings: tuple[RuleWarning, ...] = ()
 
     @property
     def volume_deviation(self) -> float | None:
-        """``(V_voxels - V_reference) / V_reference``, or ``None`` without a reference."""
+        """``(V - V_reference) / V_reference``, or ``None`` without a reference."""
         if self.reference_volume_m3 is None:
             return None
         return (self.volume_m3 - self.reference_volume_m3) / self.reference_volume_m3
@@ -326,6 +429,8 @@ class RegionModulus:
             "unattributed_area_m2": self.unattributed_area_m2,
             "surface_area_m2": self.surface_area_m2,
             "internal_area_m2": self.internal_area_m2,
+            "volume_method": self.volume_method.value,
+            "volume_fallback": None if self.volume_fallback is None else self.volume_fallback.value,
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
@@ -376,6 +481,7 @@ def region_modulus(
     *,
     reference_volume_m3: float | None = None,
     attribution: SurfaceAttribution | None = None,
+    volumes: VolumeAttribution | None = None,
 ) -> RegionModulus:
     """Modulus ``V/A`` of one region of the voxel grid (ADR 0005, option 1).
 
@@ -388,12 +494,13 @@ def region_modulus(
         surface: The closed surface mesh of the casting, or its triangles, shape
             ``(n, 3, 3)``, in meters. A mesh keeps its bodies apart
             (:func:`~mrfoundry.mesh.surface_attribution.attribute_surface`).
-        reference_volume_m3: Volume the voxel volume of the region should match (for the
+        reference_volume_m3: Volume the volume of the region should match (for the
             whole casting, the volume enclosed by the surface mesh, where bodies overlap
-            that of :func:`union_reference_volume_m3`); a deviation beyond
+            that of :func:`region_reference_volume_m3`); a deviation beyond
             :data:`MODULUS_VOLUME_DEVIATION_RTOL` gives a warning.
         attribution: A precomputed :func:`attribute_surface` of the same grid, labels and
             surface, to share between the regions of one label array.
+        volumes: A precomputed :func:`attribute_volume` of the same three, likewise.
 
     Returns:
         The modulus with its volume, cooling area, contact area and warnings.
@@ -407,9 +514,11 @@ def region_modulus(
     label_array = checked_labels(grid, labels)
     if attribution is None:
         attribution = attribute_labels(grid, label_array, surface)
+    if volumes is None:
+        volumes = attribute_volume(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
     contact = _contact_area_m2(grid, label_array, region)
-    return _region_result(grid, region, count, contact, attribution, reference_volume_m3)
+    return _region_result(region, count, contact, attribution, volumes, reference_volume_m3)
 
 
 def _region_number(region: int) -> int:
@@ -427,13 +536,16 @@ def _region_moduli(
     labels: ArrayLike,
     regions: Iterable[int],
     surface: SurfaceMesh | ArrayLike,
+    attribution: SurfaceAttribution | None = None,
+    volumes: VolumeAttribution | None = None,
 ) -> tuple[RegionModulus, ...]:
     """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
 
-    The results equal those of :func:`region_modulus` with a shared attribution, but the
+    The results equal those of :func:`region_modulus` with shared attributions, but the
     labels are checked once and the voxels and contact faces of all regions are counted in
     one pass over the label array (module docstring, "Memory"), so the time does not grow
-    with the number of regions times the grid cells. The counts take one bin per label up
+    with the number of regions times the grid cells. ``attribution`` is that of ``labels``,
+    when the caller has it. The counts take one bin per label up
     to the largest region asked for, so the regions should be small labels, as the feeding
     zones (1 to the number of zones) are; for a large region number (say ``2**31``) the
     bins alone would not fit in memory, where :func:`region_modulus` still works.
@@ -444,9 +556,12 @@ def _region_moduli(
     """
     numbers = [_region_number(region) for region in regions]
     label_array = checked_labels(grid, labels)
-    attribution = attribute_labels(grid, label_array, surface)
+    if attribution is None:
+        attribution = attribute_labels(grid, label_array, surface)
     if not numbers:
         return ()
+    if volumes is None:
+        volumes = attribute_volume(grid, label_array, surface)
     counts, faces = _region_counts(label_array, max(numbers))
     sx, sy, sz = grid.spacing_m
     face_areas = (sy * sz, sx * sz, sx * sy)
@@ -457,7 +572,7 @@ def _region_moduli(
         for axis, face in enumerate(face_areas):
             contact += int(faces[axis, region]) * face
         results.append(
-            _region_result(grid, region, int(counts[region]), contact, attribution, None)
+            _region_result(region, int(counts[region]), contact, attribution, volumes, None)
         )
     return tuple(results)
 
@@ -505,11 +620,11 @@ def _region_counts(
 
 
 def _region_result(
-    grid: VoxelGrid,
     region: int,
     count: int,
     contact: float,
     attribution: SurfaceAttribution,
+    volumes: VolumeAttribution,
     reference_volume_m3: float | None,
 ) -> RegionModulus:
     """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings.
@@ -517,7 +632,7 @@ def _region_result(
     Raises:
         ValueError: If the volume of the region is not finite (issue #1600).
     """
-    volume = checked_total_volume_m3(count, grid.voxel_volume_m3)
+    volume = volumes.region_volume_m3(region)
     cooling = attribution.area_by_label_m2.get(region, 0.0)
 
     warnings: list[RuleWarning] = []
@@ -560,23 +675,11 @@ def _region_result(
     for warning in (coarse_samples_warning(attribution), unknown_bodies_warning(attribution)):
         if warning is not None:
             warnings.append(warning)
-    share = attribution.unattributed_fraction
-    if share > UNRESOLVED_SURFACE_TOLERANCE:
-        share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
-        warnings.append(
-            RuleWarning(
-                code=WarningCode.OUT_OF_RANGE,
-                quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
-                value=share,
-                valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
-                message=(
-                    f"the modulus may be too large: {share_text} of the casting surface has "
-                    f"no voxel of a region within one voxel (at most "
-                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so its cooling area is "
-                    f"not counted; give a finer voxel spacing"
-                ),
-            )
-        )
+    if volumes.fallback is not None:
+        warnings.append(_counted_volume_warning(volumes.fallback))
+    surface_warning = _unattributed_surface_warning(region, modulus, cooling, attribution, volumes)
+    if surface_warning is not None:
+        warnings.append(surface_warning)
     return RegionModulus(
         region=region,
         modulus_m=modulus,
@@ -588,7 +691,64 @@ def _region_result(
         unattributed_area_m2=attribution.unattributed_area_m2,
         surface_area_m2=attribution.total_area_m2,
         internal_area_m2=attribution.internal_area_m2,
+        volume_method=volumes.method,
+        volume_fallback=volumes.fallback,
         warnings=tuple(warnings),
+    )
+
+
+def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
+    """The warning that the volumes are counted in whole voxels, the same for every region."""
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_VOLUME_COUNTED_QUANTITIES[reason],
+        message=(
+            f"the volume V of the modulus V/A is counted in whole voxels, so the modulus of a "
+            f"feeding zone can be several percent too large or too small: "
+            f"{_COUNTED_REASONS[reason]}"
+        ),
+    )
+
+
+def _unattributed_surface_warning(
+    region: int,
+    modulus_m: float | None,
+    cooling_area_m2: float,
+    attribution: SurfaceAttribution,
+    volumes: VolumeAttribution,
+) -> RuleWarning | None:
+    """The warning that cooling surface of the region may be missing (module docstring,
+    "Warnings"), or ``None``."""
+    unattributed = attribution.unattributed_area_m2
+    share = attribution.unattributed_fraction
+    if modulus_m is not None:
+        share = unattributed / (cooling_area_m2 + unattributed)
+    if share <= UNRESOLVED_SURFACE_TOLERANCE:
+        return None
+    share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
+    allowed = f"(at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed)"
+    if modulus_m is None:
+        text = (
+            f"the modulus may be too large: {share_text} of the casting surface has no voxel of "
+            f"a region within one voxel {allowed}, so its cooling area is not counted"
+        )
+    else:
+        text = (
+            f"the modulus may be too large: up to {share_text} of the cooling surface of region "
+            f"{region} has no voxel of a region within one voxel {allowed} and is not counted"
+        )
+        if volumes.method is VolumeMethod.CUT_CELL_FRACTIONS:
+            low, high = (
+                format_significant(m_to_mm(value), 4)
+                for value in (modulus_m * (1.0 - share), modulus_m)
+            )
+            text += f", so the modulus lies between V/(A+U) = {low} mm and V/A = {high} mm"
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        value=share,
+        valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+        message=f"{text}; give a finer voxel spacing",
     )
 
 
@@ -605,6 +765,8 @@ def union_reference_volume_m3(
     enclosed_volume_m3: float, stacked_volume_m3: float, grid: VoxelGrid
 ) -> float:
     """The volume the inside voxels of ``grid`` should have, each part of the solid once.
+
+    For a volume counted in voxels (:func:`region_reference_volume_m3` otherwise).
 
     The enclosed volume minus the overlap of the bodies as the grid counts it (module
     docstring, "Reference volume of overlapping bodies").
@@ -628,10 +790,31 @@ def union_reference_volume_m3(
     return enclosed_volume_m3 - overlap_voxels * grid.voxel_volume_m3
 
 
+def region_reference_volume_m3(
+    enclosed_volume_m3: float, volumes: VolumeAttribution
+) -> float | None:
+    """The volume that all regions together should have, each part of the solid once.
+
+    The enclosed volume minus the overlap of the bodies (module docstring, "Reference volume of
+    overlapping bodies").
+
+    Args:
+        enclosed_volume_m3: Volume enclosed by the surface mesh, overlaps counted once per
+            body (:attr:`mrfoundry.geometry.shells.ShellStructure.material_volume_m3`).
+        volumes: The volume of the casting (:func:`attribute_volume`).
+
+    Returns:
+        The reference volume; ``None`` for a voxel count, which does not tell the overlap
+        (:func:`union_reference_volume_m3` then).
+    """
+    overlap_m3 = volumes.overlap_volume_m3
+    return None if overlap_m3 is None else enclosed_volume_m3 - overlap_m3
+
+
 def reference_volume_warning(
     *, subject: str, reason: str, value_m3: float | None = None
 ) -> RuleWarning:
-    """The warning that a voxel volume has no reference volume to be compared with (rule 11).
+    """The warning that a volume has no reference volume to be compared with (rule 11).
 
     Args:
         subject: What cannot be checked, e.g. ``"the modulus"``.
@@ -657,12 +840,12 @@ def volume_deviation_warning(
     subject: str,
     consequence: str,
 ) -> RuleWarning | None:
-    """The warning that a voxel volume deviates from its reference volume (rule 11).
+    """The warning that a volume deviates from its reference volume (rule 11).
 
     Args:
-        volume_m3: The voxel volume of a region, or of several regions together.
+        volume_m3: The volume of a region, or of several regions together.
         reference_volume_m3: The volume it should match: the volume enclosed by the surface
-            mesh, overlaps of bodies counted once (:func:`union_reference_volume_m3`).
+            mesh, overlaps of bodies counted once (:func:`region_reference_volume_m3`).
         subject: Start of the message up to the volume, e.g. ``"the modulus is unreliable:
             the voxel volume of region 2"``.
         consequence: What the deviation does to the result, e.g. ``"the modulus V/A carries
@@ -701,15 +884,17 @@ def casting_modulus(
     surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
+    volumes: VolumeAttribution | None = None,
 ) -> RegionModulus:
-    """Modulus of the whole casting as one region (M0): ``V`` of all inside voxels over
-    the area of the casting surface.
+    """Modulus of the whole casting as one region (M0): its volume over the area of the
+    casting surface.
 
     Args:
         grid: The voxel grid of the casting.
         surface: Its closed surface mesh, or the triangles, as for :func:`region_modulus`.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
-            where bodies overlap, that of :func:`union_reference_volume_m3`.
+            where bodies overlap, that of :func:`region_reference_volume_m3`.
+        volumes: A precomputed :func:`attribute_volume` of the grid, its mask and the surface.
 
     Raises:
         ValueError: As :func:`region_modulus`.
@@ -717,5 +902,10 @@ def casting_modulus(
     # The mask is the label array itself, without a copy: True is label 1, CASTING_REGION.
     labels = grid.mask
     return region_modulus(
-        grid, labels, CASTING_REGION, surface, reference_volume_m3=reference_volume_m3
+        grid,
+        labels,
+        CASTING_REGION,
+        surface,
+        reference_volume_m3=reference_volume_m3,
+        volumes=volumes,
     )

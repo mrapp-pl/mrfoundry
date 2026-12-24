@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -16,12 +16,14 @@ from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
@@ -967,7 +969,7 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
     [
         MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
-        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
         SURFACE_BODIES_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     ],
@@ -984,6 +986,39 @@ def test_a_warning_about_the_whole_casting_names_no_zone(
     panel.set_analysis(replace(result, zones=zones, warnings=(warning,)))
     (item,) = _warning_items(panel.warnings_label.text())
     assert not item.startswith("Zone")
+
+
+def test_missing_cooling_surface_names_its_zone(analyzed: MainWindow) -> None:
+    # The share is that of the zone, unless the casting is one zone and the analysis said it.
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    warning = _shared_warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    zones = (replace(result.zones[0], warnings=(warning,)), *result.zones[1:])
+    changed = replace(result, zones=zones, warnings=(warning,))
+    panel.set_analysis(changed)
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert item.startswith("Zone 1: ")
+    assert "up to 20.0 % of its cooling surface" in item
+    panel.set_analysis(changed, stored_warnings=(warning,))
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert not item.startswith("Zone")
+
+
+def test_the_summary_says_how_the_volumes_were_taken(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    assert "The volumes of the zones are exact." in panel.summary_text()
+    counted = replace(
+        result.volumes,
+        method=VolumeMethod.VOXEL_COUNT,
+        fallback=VolumeFallback.UNDETERMINED_CELLS,
+    )
+    panel.set_analysis(replace(result, volumes=counted))
+    assert "are counted in whole voxels" in panel.summary_text()
 
 
 # Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
@@ -1091,7 +1126,14 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
-def test_stored_warnings_come_first_and_the_same_text_once(window: MainWindow) -> None:
+def test_stored_warnings_come_first_and_the_same_text_once(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The volume counted in voxels, as for a model without usable volume fractions.
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     panel = _zones_of(window, _ANGLE, 9.0)
     shown, analysis = window.shown_analysis, panel.analysis
     assert shown is not None
@@ -1638,6 +1680,8 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
 def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
     window: MainWindow,
 ) -> None:
+    from PySide6 import QtCore
+
     lefts = [0.01 + 0.05 * n for n in range(5)]
     bosses = tuple(((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts)
     boxes: _Boxes = (((0.0, 0.0, 0.0), (0.25, 0.05, 0.006)), *bosses)
@@ -1649,4 +1693,99 @@ def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
     for row in range(5):
         item = panel.zone_table.item(row, last)
         assert item is not None
-        assert "the thick part alone has a modulus of about" in item.toolTip()
+        tip = item.toolTip()
+        assert tip.startswith("<qt>• ")  # rich text: Qt wraps it
+        assert "the thick part alone has a modulus of about" in tip
+        spoken = item.data(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
+        assert "the thick part alone has a modulus of about" in spoken
+        assert "<" not in spoken
+
+
+def _own_warning(quantity: str, value: float) -> Any:
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    return RuleWarning(code=WarningCode.OUT_OF_RANGE, message="raw", quantity=quantity, value=value)
+
+
+def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: MainWindow) -> None:
+    """Hundreds of zones do not fit into one line; h and h/2 number them differently."""
+    from types import SimpleNamespace
+
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    )
+
+    panel = _panel(window)
+    own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
+    one = _own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3)
+    for warned, english, polish in (
+        ([2, 3, 5, 7, 9], "2, 3, 5, 7, 9", "2, 3, 5, 7, 9"),
+        (
+            [*range(1, 13)],
+            "1, 2, 3, 4, 5, 6, 7, 8 and 4 more",
+            "1, 2, 3, 4, 5, 6, 7, 8 i jeszcze 4",
+        ),
+    ):
+        zones = tuple(
+            SimpleNamespace(zone=n, warnings=(own,) if n in warned else ()) for n in range(1, 15)
+        )
+        analysis: Any = SimpleNamespace(zones=zones, hot_spots=zones)
+        for language, names, zone_word, spot_word, at in (
+            ("en", english, "Zones", "Hot spots", "at"),
+            ("pl", polish, "Strefy", "Gorące węzły", "przy"),
+        ):
+            window.set_language(language)
+            assert panel._zone_subject(analysis, one) == f"{zone_word} {names}"
+            assert panel._grid_subject(one, analysis, "h/2") == f"{spot_word} {names} {at} h/2"
+        window.set_language("en")
+
+
+def test_two_warnings_of_a_zone_are_two_lines_of_the_tooltip(window: MainWindow) -> None:
+    from PySide6 import QtCore
+
+    from mrfoundry.project import AnalysisWarning
+
+    panel = _zones_of(window, _TWO_CUBES, 4.5)
+    analysis = panel.analysis
+    assert analysis is not None
+    pair = tuple(AnalysisWarning(code="out_of_range", message=m) for m in ("a < b", "second"))
+    zone = replace(analysis.zones[0], warnings=pair)
+    panel._analysis = replace(analysis, zones=(zone, *analysis.zones[1:]))
+    panel._fill_tables()
+    item = panel.zone_table.item(0, panel.zone_table.columnCount() - 1)
+    assert item is not None
+    assert item.toolTip() == "<qt>• a &lt; b<br>• second</qt>"
+    assert item.data(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole) == "• a < b\n• second"
+
+
+def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_QUANTITY,
+        FEEDING_FED_ON_ONE_GRID_QUANTITY,
+        FEEDING_ROUTES_UNCHECKED_QUANTITY,
+    )
+    from mrfoundry.project import AnalysisWarning
+
+    warnings = [
+        AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
+            (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
+        )
+    ]
+    message = analyzed.field_panel.warning_message
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "feeding route of a zone changes by 12.5 mm, more than" in changed
+    assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
+    assert "was not checked (zones: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
+    assert "(strefy: 3)" in unchecked

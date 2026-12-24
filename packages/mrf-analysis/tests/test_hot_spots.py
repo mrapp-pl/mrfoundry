@@ -35,6 +35,7 @@ from mrfoundry.analysis.hot_spots import (
     zone_moduli,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     casting_modulus,
@@ -43,8 +44,15 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid, surface_attribution
+from mrfoundry.mesh import (
+    VolumeAttribution,
+    VolumeFallback,
+    VoxelGrid,
+    generate_voxel_grid,
+    surface_attribution,
+)
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.volume_attribution import count_volume
 
 H = 0.0025
 """Grid spacing of most tests, in meters."""
@@ -683,6 +691,45 @@ def test_no_warning_below_half_the_threshold() -> None:
     assert find_hot_spots(field, min_prominence_m=0.0049).has_warnings
 
 
+@pytest.mark.parametrize("exact", [True, False], ids=["surface", "voxel_centers"])
+@pytest.mark.parametrize("spacing_m", [0.005, 0.0025, 0.00125])
+def test_a_prominence_equal_to_a_limit_does_not_exceed_it(spacing_m: float, exact: bool) -> None:
+    # Issue #2193: cubes of 60 and 50 mm and a bar of 40 mm, all faces on voxel faces, so the
+    # prominence of the second cube is 25 - 20 = 5 mm on every grid, give or take its rounding.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.01, 0.01), (0.12, 0.05, 0.05)),
+        ((0.12, 0.005, 0.005), (0.17, 0.055, 0.055)),
+    )
+    generated = generate_voxel_grid(mesh, spacing_m)
+    field = distance_field_m(generated if exact else generated.grid)
+    at_the_threshold = find_hot_spots(field, min_prominence_m=0.005)
+    assert len(at_the_threshold.hot_spots) == 1
+    quantities = [w.quantity for w in at_the_threshold.hot_spots[0].warnings]
+    assert quantities == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    at_its_half = find_hot_spots(field, min_prominence_m=0.01)
+    assert len(at_its_half.hot_spots) == 1
+    assert at_its_half.hot_spots[0].warnings == ()
+    assert len(find_hot_spots(field, min_prominence_m=0.0049).hot_spots) == 2
+
+
+@pytest.mark.parametrize("shape", ["frame", "block"])
+def test_the_position_does_not_change_when_the_grid_moves(shape: str) -> None:
+    # Issue #2195: several voxels are equally near to the centroid; the lowest index counts.
+    if shape == "frame":
+        mask = np.ones((26, 26, 7), dtype=bool)
+        mask[7:19, 7:19] = False
+    else:
+        mask = np.ones((8, 10, 12), dtype=bool)
+    rng = np.random.default_rng(2195)
+    positions = set()
+    for origin in [np.zeros(3), *rng.uniform(-0.5, 0.5, (30, 3))]:
+        grid = VoxelGrid(mask=mask, origin_m=tuple(origin.tolist()), spacing_m=(H, H, H))
+        spot = find_hot_spots(distance_field_m(grid)).hot_spots[0]
+        positions.add(spot.index)
+    assert positions == {(4, 4, 3) if shape == "frame" else (3, 4, 5)}
+
+
 def test_peak_memory_per_inside_voxel() -> None:
     # Regression test for the memory of the method (module docstring "Memory and time"):
     # well below the 180 bytes per inside voxel of the first version.
@@ -973,24 +1020,47 @@ SPHERE_COARSE_H = 0.1 / 6
 ``modulus.py`` (voxel volume +20.5 %)."""
 
 
+COUNTED_QUANTITY = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS]
+
+
+def _counted(analysis: HotSpotAnalysis) -> VolumeAttribution:
+    """The volume of the zones counted in voxels."""
+    return count_volume(analysis.field.grid, analysis.zones, VolumeFallback.UNDETERMINED_CELLS)
+
+
 def test_zone_moduli_warn_about_the_voxel_volume() -> None:
     # Review #241 finding 4: the zone modulus of the sphere at 6 voxels across was 20.5 %
-    # too large without a warning, while casting_modulus warned for the same grid.
+    # too large without a warning, while casting_modulus warned for the same grid. That is a
+    # volume counted in voxels; the volume fractions are exact and need no warning.
     sphere = T0_SOLIDS["sphere"]
     grid = generate_voxel_grid(sphere.mesh, SPHERE_COARSE_H).grid
     analysis = find_hot_spots(distance_field_m(grid))
+    (exact,) = zone_moduli(
+        analysis, sphere.mesh.triangles_m, reference_volume_m3=sphere.mesh.volume_m3
+    )
+    assert exact.volume_m3 == pytest.approx(sphere.mesh.volume_m3, rel=1e-9)
+    assert not exact.warnings
+
+    volumes = _counted(analysis)
     casting = casting_modulus(
-        grid, sphere.mesh.triangles_m, reference_volume_m3=sphere.mesh.volume_m3
+        grid,
+        sphere.mesh.triangles_m,
+        reference_volume_m3=sphere.mesh.volume_m3,
+        volumes=volumes,
     )
     expected = casting.volume_deviation
     assert expected is not None
     assert expected > MODULUS_VOLUME_DEVIATION_RTOL
 
     (zone,) = zone_moduli(
-        analysis, sphere.mesh.triangles_m, reference_volume_m3=sphere.mesh.volume_m3
+        analysis,
+        sphere.mesh.triangles_m,
+        reference_volume_m3=sphere.mesh.volume_m3,
+        volumes=volumes,
     )
     assert zone.modulus_m == pytest.approx(casting.modulus_m)
-    (warning,) = zone.warnings
+    counted, warning = zone.warnings
+    assert counted.quantity == COUNTED_QUANTITY
     assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
     assert warning.value == pytest.approx(expected, rel=1e-12)
     assert warning.valid_range is not None
@@ -1002,33 +1072,45 @@ def test_zone_moduli_warn_about_the_voxel_volume() -> None:
     # The reference is the whole casting, not the zone.
     assert zone.reference_volume_m3 is None
     record = json.loads(json.dumps(zone.to_provenance(), allow_nan=False))
-    assert [w["quantity"] for w in record["warnings"]] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+    assert [w["quantity"] for w in record["warnings"]] == [
+        COUNTED_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+    ]
     # Without a reference volume nothing is checked.
-    (unchecked,) = zone_moduli(analysis, sphere.mesh.triangles_m)
-    assert not unchecked.warnings
+    (unchecked,) = zone_moduli(analysis, sphere.mesh.triangles_m, volumes=volumes)
+    assert unchecked.warnings == (counted,)
     for bad in (0.0, -1.0, math.nan, math.inf):
         with pytest.raises(ValueError, match="reference volume"):
             zone_moduli(analysis, sphere.mesh.triangles_m, reference_volume_m3=bad)
 
 
 def test_every_zone_gets_the_voxel_volume_warning() -> None:
-    # The dumbbell at 12 mm voxels: the voxel volume of the zones together is 9.2 % too
-    # small; on a fine grid no zone warns.
+    # The dumbbell at 12 mm voxels, counted: the voxel volume of the zones together is 9.2 %
+    # too small; on a fine grid no zone warns.
     coarse = _analyze(DUMBBELL, 0.012)
-    moduli = zone_moduli(coarse, DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3)
+    moduli = zone_moduli(
+        coarse,
+        DUMBBELL.triangles_m,
+        reference_volume_m3=DUMBBELL.volume_m3,
+        volumes=_counted(coarse),
+    )
     assert len(moduli) == 2
     total = sum(m.volume_m3 for m in moduli)
     deviation = total / DUMBBELL.volume_m3 - 1.0
     assert abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL
     warnings = {w for m in moduli for w in m.warnings}
-    (warning,) = warnings
-    assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    (warning,) = (w for w in warnings if w.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY)
     assert warning.value == pytest.approx(deviation)
+    # The other one says that the volume is counted; it is the same for both zones.
+    assert {w.quantity for w in warnings - {warning}} == {COUNTED_QUANTITY}
+    assert len(warnings) == 2
 
-    fine = zone_moduli(
-        _analyze(DUMBBELL), DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3
-    )
-    assert not any(m.warnings for m in fine)
+    fine = _analyze(DUMBBELL)
+    for volumes, quantities in ((None, []), (_counted(fine), [COUNTED_QUANTITY])):
+        moduli = zone_moduli(
+            fine, DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3, volumes=volumes
+        )
+        assert all([w.quantity for w in m.warnings] == quantities for m in moduli)
 
 
 def _block_field(spacing_m: float) -> DistanceField:

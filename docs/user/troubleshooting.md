@@ -540,7 +540,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   entered in "Analysis resolution" is larger than the smallest dimension of the model.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
-- "The solidification modulus may be too large: ..." Give a finer spacing.
+- "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
+  casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
+  be up to N % lower than the value shown. Give a finer spacing.
+- "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
+  casting and above all those of its feeding zones are less certain. The warning gives the reason.
+  Mostly the model is drawn as several bodies: join them into one in the CAD program. See
+  [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
 - "The bodies of the surface mesh cannot be told apart. ..." Join the bodies of the model into one
   in the CAD program, or repair the orientation of the triangles.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone

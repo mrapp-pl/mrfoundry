@@ -3,6 +3,7 @@
 import argparse
 import dataclasses
 import io
+import itertools
 import os
 import re
 import subprocess
@@ -10,9 +11,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.app import cli
@@ -20,19 +24,20 @@ from mrfoundry.app.cli_hot_spots import (
     _neck_comparison_line,
     _print_convergence,
     _print_convergence_cost,
+    _print_route_comparison,
     _spacing,
     _uncertainty,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
-from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, zone_rows
+from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, undecided_percent_text, zone_rows
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh import CellLimitError, generate_voxel_grid
+from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -41,6 +46,8 @@ from mrfoundry.workflow import (
 )
 
 CLI_TIMEOUT_S = 120
+_Point = tuple[float, float, float]
+_Boxes = list[tuple[_Point, _Point]]
 # Two 40 mm cubes joined by a 10 mm bar, in meters.
 DUMBBELL = [
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -126,12 +133,13 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         f"hot spots of {dumbbell} (analysis 1, geometric method)",
         "min prominence: 6.928 mm",
         "zones: 2",
-        "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
-        "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
+        "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, "
+        "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
+        "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, "
+        "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
         "necks: 1",
         f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
+        "volumes: exact, from the part of every voxel that is metal",
         "k = r / M is a number for comparison only, not a classification",
         "warnings: 1",
     ]
@@ -171,8 +179,13 @@ def test_stored_warning_about_a_closed_gap_is_printed(
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The volume counted in voxels, as for a model without usable volume fractions.
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
@@ -544,6 +557,78 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     assert captured.out.replace(str(dumbbell), "").isascii()  # the folder can have any name
 
 
+def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["hot-spots", str(dumbbell), "--convergence", "--riser-zone", "1"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    # the values of the example in docs/cli.md
+    assert captured.out.splitlines()[-4:] == [
+        "unfed zones: none",
+        "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
+        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
+        "route result: converged: every zone is fed on both grids or on none, and no largest "
+        "deficit changes by more than its limit",
+    ]
+
+
+def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    risers = ["--riser-zone", "1", "--riser-zone", "2"]
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence", *risers]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "route result: no zone without a riser, so there is no route to compare"
+    )
+
+
+def test_a_route_that_depends_on_the_grid_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The plate of issue #2491: at h the route of zone 4 takes the way past the largest block.
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.13, 0.13, 0.0084)),
+        ((0.0, 0.0, 0.0), (0.053, 0.053, 0.053)),
+        ((0.0, 0.098, 0.0), (0.032, 0.13, 0.032)),
+        ((0.096, 0.0, 0.0), (0.13, 0.034, 0.034)),
+        ((0.101, 0.101, 0.0), (0.13, 0.13, 0.029)),
+    ]
+    mesh = boxes_union_mesh(boxes)
+    mesh.vertices = Rotation.random(random_state=np.random.default_rng(13)).apply(mesh.vertices)
+    stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
+    mesh.export(stl, file_type="stl")
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4.5"]) == cli.EXIT_OK
+    capsys.readouterr()
+    args = ["hot-spots", str(project), "--convergence", "--riser-zone", "3"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    out = captured.out.splitlines()
+    assert any(line.startswith("result: converged") for line in out)
+    assert any("route 4 -> 1 -> 3 at h, 4 -> 3 at h/2 (zone numbers at h)" in line for line in out)
+    assert out[-1] == "route result: not converged: the feeding depends on the grid (zones: 4)"
+    last = _warning_lines(captured.err)[-1]
+    assert "zone 4: largest deficit " in last
+    assert _warning_total(captured.out) == len(_warning_lines(captured.err))
+
+
+def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixture[str]) -> None:
+    result = FeedingRouteComparison(
+        riser_zones=(3,), fine=None, routes=(), unmatched_zones=(), not_compared="reason"
+    )
+    _print_route_comparison(result, sys.stdout)
+    assert capsys.readouterr().out == "route result: not compared: reason\n"
+    result = dataclasses.replace(
+        result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
+    )
+    _print_route_comparison(result, sys.stdout)
+    assert capsys.readouterr().out.splitlines() == [
+        "unmatched route: zone 2 at h has no counterpart at h/2",
+        "unmatched route: zone 5 at h/2 has no counterpart at h",
+        "route result: not fully checked: see the lines above",
+    ]
+
+
 def test_both_riser_zones_leave_no_route(
     dumbbell: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -673,6 +758,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
     result = SimpleNamespace(
         comparison=comparison,
         study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
+        fine=SimpleNamespace(warnings=()),
         warnings=(),
     )
     out = io.StringIO()
@@ -685,7 +771,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
 
 def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
     study = SimpleNamespace(coarse=coarse, fine=fine)
-    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study)
+    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study, fine=fine)
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
     return [line for line in out.getvalue().splitlines() if "neck" in line]
@@ -760,3 +846,50 @@ def test_many_zones_with_a_thick_part_print_one_warning_and_a_value_each(
     assert all(", M thick part = " in line for line in zones)
     assert err.count("the thick part alone") == 1
     assert "the moduli of 5 zones (1, 2, 3, 4, 5) include" in err
+    # The cube of 24 mm without the strip where the plate joins it, by hand.
+    exact_mm = 24**3 / (6 * 24**2 - 4 * 24 * 6)
+    values = [float(line.split("M thick part = ")[1].split(" mm")[0]) for line in zones]
+    assert values == pytest.approx([exact_mm] * 5, rel=0.02)
+
+
+def _trays(count: int) -> _Boxes:
+    """Separate trays of 160 mm with four equal bosses each: the walls go to one of them."""
+    boxes: _Boxes = []
+    for x in (0.165 * n for n in range(count)):
+        boxes += [
+            ((x, 0.0, 0.0), (x + 0.16, 0.16, 0.006)),
+            ((x, 0.0, 0.0), (x + 0.006, 0.16, 0.05)),
+            ((x + 0.154, 0.0, 0.0), (x + 0.16, 0.16, 0.05)),
+            ((x, 0.0, 0.0), (x + 0.16, 0.006, 0.05)),
+            ((x, 0.154, 0.0), (x + 0.16, 0.16, 0.05)),
+        ]
+        for u, v in itertools.product((0.02, 0.12), repeat=2):
+            boxes.append(((x + u, v, 0.0), (x + u + 0.02, v + 0.02, 0.036)))
+    return boxes
+
+
+def test_many_zones_with_undecided_metal_print_the_share_and_the_other_zones(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, _trays(5), "trays", spacing_mm="3")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    pattern = r"zone (\d+)\D.*V undecided = (\d+) % \(could be in: ([\d, ]+)\), A cooling"
+    at_h = [m for line in out.splitlines() if (m := re.match(pattern, line))]
+    pattern = r"undecided: zone (\d+) at h/2: (\d+) % of V \(could be in: ([\d, ]+)\)"
+    at_h_half = [m for line in out.splitlines() if (m := re.fullmatch(pattern, line))]
+    for found in (at_h, at_h_half):
+        assert len(found) == 5
+        for match in found:
+            assert 50 < int(match[2]) < 100
+            others = match[3].split(", ")
+            assert len(others) == 3
+            assert match[1] not in others
+    # One warning at h and one at h/2, not five each.
+    assert err.count("could as well belong to") == 2
+
+
+def test_an_undecided_share_just_above_the_limit_does_not_read_as_the_limit() -> None:
+    assert undecided_percent_text(0.104) == "10.4"
+    assert undecided_percent_text(0.243) == "24"

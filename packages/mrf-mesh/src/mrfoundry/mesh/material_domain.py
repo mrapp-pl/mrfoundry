@@ -25,7 +25,8 @@ The box
 -------
 
 The domain is the box of all metal cells, enlarged by the sand thickness on each side. The
-thickness is a required input without a default. It is rounded up to whole cells and counted
+thickness is a required input without a default; 0 means that the model is cut on that side
+("Cut faces" below). It is rounded up to whole cells and counted
 from the outermost metal *cells*, so between those cells and the end of the box it is never
 less than asked for. The metal surface itself can reach beyond the outermost cells: by up to
 half a voxel where it is flat along the grid, by more at a sharp tip or another part the grid
@@ -58,6 +59,31 @@ no other metal beside the shaft.
 :class:`OpenTop` gives the area of the voxel faces and of the top itself. A run lets the heat
 out through the voxel faces. The open top is no surface towards the mold, so
 :class:`MetalInterface` does not count it.
+
+Cut faces
+---------
+
+Half a casting can stand for the whole at a plane of symmetry. A sand thickness of 0 on a side of
+the box says that the model is cut there: the box ends at the outermost metal cells, without mold
+beside them. Every metal body with a cell in that last layer must end there with a flat face
+across the axis, by the rule of an open top; otherwise it is an error, because a round or sloping
+end is no cut. That includes two bodies that overlap in that layer, and a body whose sides widen
+from the plane by more than about one cell per cell: the cells there can lie too far beside the
+face, and it looks like the narrow facet of a round body that is not cut. A metal body that ends
+before that layer has mold between it and the plane, and a
+warning when that is at most :data:`CUT_GAP_LAYERS` layers of cells. This also holds for a chill, a
+sleeve and a separate part of a body, such as one of two feet; a step in one face is not found. A
+whole casting beside a riser that is cut looks like a casting that is cut at its own end. A warning
+comes when it is the only metal that ends there, and the flat end of another metal body lies at its
+middle and its centroid; a half casting can look the same by chance. Chills,
+sleeves and sand bodies that reach past the side are cut there without a warning. The box ends at
+the outermost metal, so a metal body that is not cut moves the side away from the others;
+:attr:`GeneratedMaterialDomain.cut_faces` says which bodies are cut. An open top cannot point to a
+cut side, and at least one side must have sand.
+
+:class:`CutFace` gives the area of each cut face. It is no surface towards the mold, so
+:class:`MetalInterface` does not count it. The run must give such a side a condition without heat
+flow, a plane of symmetry; the domain cannot check that.
 
 Overlapping bodies
 ------------------
@@ -113,8 +139,8 @@ Warnings (rule 11)
   :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across them: the checks of
   :mod:`mrfoundry.mesh.fill_check`, taken for every body before the overlaps are decided.
 * A body has no cell in the domain.
-* The domain cuts off part of a chill or a sleeve. Sand is cut without a warning, because the
-  sand thickness states where the mold ends.
+* The domain cuts off part of a chill or a sleeve, other than at a cut side. Sand is cut
+  without a warning, because the sand thickness states where the mold ends.
 * Bodies of the same priority with different materials overlap.
 * The triangles of a body are not consistently oriented, so the parity rule fills it. For a
   metal body the surface areas and ratios are then not known (see above).
@@ -129,6 +155,11 @@ Warnings (rule 11)
   faces on grid planes has no staircase, so what is left of the difference is the uncertainty
   itself and no warning is given.
 * The voxel faces of an open top differ in area from its flat face by more than rounding.
+* A body other than sand, or a separate part of it, ends one or two layers of cells before the
+  plane where metal is cut, with sand between them.
+* A body other than sand reaches that plane but is too thin for a cell there. A part of a body that
+  is too thin is not found.
+* A metal body ends flat at the middle of the only one that counts as cut, which can be a whole one.
 * The bodies lie so far from the origin that float32 rounding may change their cells.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`~mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
@@ -153,7 +184,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
@@ -207,6 +238,9 @@ __all__ = [
     "CATEGORY_PRIORITY",
     "CONTACT_BORDER_VOXELS",
     "CUT_BODY_QUANTITY",
+    "CUT_GAP_LAYERS",
+    "CUT_GAP_QUANTITY",
+    "CUT_PLANE_TOLERANCE_VOXELS",
     "DISPUTED_CELLS_QUANTITY",
     "DOMAIN_GENERATOR_NAME",
     "DOMAIN_GENERATOR_VERSION",
@@ -216,7 +250,10 @@ __all__ = [
     "MAX_MATERIAL_ID",
     "OPEN_TOP_AREA_RATIO_QUANTITY",
     "OUTSIDE_DOMAIN_ID",
+    "THIN_CUT_END_QUANTITY",
+    "WHOLE_BODY_QUANTITY",
     "BodyCells",
+    "CutFace",
     "DomainBody",
     "GeneratedMaterialDomain",
     "MaterialCategory",
@@ -284,6 +321,22 @@ with all faces on grid planes, 0.55 with the pair turned and 1.05 with faces alo
 but off its planes; that was the only one of the 1800 values above 1, on a casting of 6 to 13
 cells, where the corners of the border count most. In every group of 100 pairs, 99 % of the
 values were below 0.86."""
+
+CUT_GAP_QUANTITY: Final = "cut_face_gap"
+"""Quantity of the warning that a body ends just short of the plane where metal is cut."""
+
+THIN_CUT_END_QUANTITY: Final = "thin_end_at_cut_side"
+"""Quantity of the warning that a body reaches a cut side but is too thin for a cell there."""
+
+WHOLE_BODY_QUANTITY: Final = "whole_body_at_cut_side"
+"""Quantity of the warning that one metal body is cut where another one has its middle."""
+
+CUT_GAP_LAYERS: Final = 2
+"""Layers of sand cells between a body and a cut side up to which a run warns. A numerical
+parameter: a gap this narrow is more often a cut that missed the plane than a gap that is meant."""
+
+CUT_PLANE_TOLERANCE_VOXELS: Final = 0.01
+"""Distance along the axis within which two faces lie in one plane. A numerical tolerance."""
 
 OPEN_TOP_AREA_RATIO_QUANTITY: Final = "voxel_open_top_area_ratio"
 """Quantity of the warning that the voxel faces of an open top differ in area from it."""
@@ -833,6 +886,41 @@ class OpenTop:
 
 
 @dataclass(frozen=True)
+class CutFace:
+    """The face of a metal body on a side of the box without sand (module docstring, "Cut faces").
+
+    Attributes:
+        name: Name of the body.
+        material_id: Material ID of its cells.
+        axis: Axis across the face (0 = x, 1 = y, 2 = z).
+        at_maximum: Whether it is on the maximum side of that axis.
+        voxel_area_m2: Area of its cell faces on the side of the box.
+        surface_area_m2: Area of the face on the surface mesh.
+    """
+
+    name: str
+    material_id: int
+    axis: int
+    at_maximum: bool
+    voxel_area_m2: float
+    surface_area_m2: float
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record."""
+        return {
+            "name": self.name,
+            "material_id": self.material_id,
+            "side": _side_name(self.axis, self.at_maximum),
+            "voxel_area_m2": self.voxel_area_m2,
+            "surface_area_m2": self.surface_area_m2,
+        }
+
+
+def _side_name(axis: int, at_maximum: bool) -> str:
+    return f"{AXES[axis]}_{'max' if at_maximum else 'min'}"
+
+
+@dataclass(frozen=True)
 class GeneratedMaterialDomain:
     """A generated domain with its input, its interface areas and its warnings.
 
@@ -851,6 +939,7 @@ class GeneratedMaterialDomain:
         max_cells: Cell limit used.
         warnings: Warnings (rule 11, module docstring).
         open_tops: The open tops, in the order of the bodies.
+        cut_faces: The faces of the metal on the sides without sand, in the order of the bodies.
     """
 
     domain: MaterialDomain
@@ -863,6 +952,7 @@ class GeneratedMaterialDomain:
     max_cells: int
     warnings: tuple[RuleWarning, ...] = ()
     open_tops: tuple[OpenTop, ...] = ()
+    cut_faces: tuple[CutFace, ...] = ()
 
     @property
     def has_warnings(self) -> bool:
@@ -881,6 +971,7 @@ class GeneratedMaterialDomain:
             "interfaces": [interface.to_provenance() for interface in self.interfaces],
             "unattributed_area_m2": self.unattributed_area_m2,
             "open_tops": [top.to_provenance() for top in self.open_tops],
+            "cut_faces": [face.to_provenance() for face in self.cut_faces],
             "warnings": [
                 {
                     "code": w.code.value,
@@ -903,8 +994,13 @@ def _sand_thickness(value: ArrayLike) -> SidePairs:
             f"each of the axes {', '.join(AXES)}; got the shape {array.shape}"
         )
     sides = [_real_as_float(v, "sand_thickness_m") for v in np.broadcast_to(array, (3, 2)).flat]
-    if not all(math.isfinite(side) and side > 0.0 for side in sides):
-        raise ValueError(f"sand_thickness_m must be positive and finite, got {value!r}")
+    if not all(math.isfinite(side) and side >= 0.0 for side in sides):
+        raise ValueError(f"sand_thickness_m must be finite and not negative, got {value!r}")
+    if not any(sides):
+        raise ValueError(
+            "sand_thickness_m is 0 on every side, but there must be a mold; 0 is only for a side "
+            "where the model is cut at a plane of symmetry"
+        )
     return (sides[0], sides[1]), (sides[2], sides[3]), (sides[4], sides[5])
 
 
@@ -1027,14 +1123,45 @@ def _cells_text(count: int) -> str:
     return f"{count} cell" if count == 1 else f"{count} cells"
 
 
-def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[RuleWarning]:
-    """The warnings of one body (module docstring, "Warnings")."""
+def _cut_by_the_box(
+    fill: _Fill,
+    cells: BodyCells,
+    low: NDArray[np.int64],
+    shape: Sequence[int],
+    cut_sides: Sequence[tuple[int, bool]],
+) -> int:
+    """Cells of the body outside the box, without those behind a cut side: they belong to the
+    other part of the model."""
+    if not cut_sides or not cells.outside_count:
+        return cells.outside_count
+    first = np.zeros(3, dtype=np.int64)
+    last = np.array(fill.mask.shape, dtype=np.int64)
+    for axis, at_maximum in cut_sides:
+        if at_maximum:
+            last[axis] = np.clip(low[axis] + shape[axis] - fill.low[axis], 0, last[axis])
+        else:
+            first[axis] = np.clip(low[axis] - fill.low[axis], 0, last[axis])
+    kept = fill.mask[tuple(slice(int(a), int(b)) for a, b in zip(first, last, strict=True))]
+    return int(np.count_nonzero(kept)) - (cells.voxel_count - cells.outside_count)
+
+
+def _body_warnings(
+    body: DomainBody, fill: _Fill, cells: BodyCells, cut_off: int
+) -> list[RuleWarning]:
+    """The warnings of one body (module docstring, "Warnings").
+
+    ``cut_off`` is the number of its cells that the mold box cuts off (:func:`_cut_by_the_box`).
+    """
     name = f"body {body.name!r}"
     warnings: list[RuleWarning] = []
     if cells.voxel_count == 0:
         reason = "no voxel center lies inside it; the spacing is too coarse"
     elif cells.outside_count == cells.voxel_count:
-        reason = "it lies outside the box of the metal and the sand thickness"
+        reason = (
+            "it lies outside the box of the metal and the sand thickness"
+            if cut_off
+            else "it lies behind the plane where the model is cut"
+        )
     else:
         reason = "the bodies that come before it cover it"
     if cells.cell_count == 0:
@@ -1048,9 +1175,9 @@ def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[Rule
                 message=text,
             )
         )
-    elif cells.outside_count and body.category is not MaterialCategory.SAND:
+    elif cut_off and body.category is not MaterialCategory.SAND:
         text = (
-            f"the domain cuts off {_cells_text(cells.outside_count)} of the {cells.voxel_count} "
+            f"the domain cuts off {_cells_text(cut_off)} of the {cells.voxel_count} "
             f"cells of {name}, a {body.category.value}; give a larger sand thickness on that "
             "side"
         )
@@ -1058,7 +1185,7 @@ def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[Rule
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=CUT_BODY_QUANTITY,
-                value=float(cells.outside_count),
+                value=float(cut_off),
                 valid_range=_numbers(0.0, 0.0),
                 message=text,
             )
@@ -1136,6 +1263,7 @@ def generate_material_domain(
             cells; the bodies may reach beyond it.
         sand_thickness_m: Sand on each side of the box of all metal cells: one value, or a pair
             (minimum side, maximum side) for each of x, y and z. Required; there is no default.
+            0 on a side means that the model is cut there at a plane of symmetry.
         sand_material: The ``id`` text of the material of the filling sand.
         open_tops: Names of the metal bodies whose top is open to the air.
         up: The direction that is up, along an axis of the grid, of any length. Required with
@@ -1152,7 +1280,8 @@ def generate_material_domain(
         CellLimitError: If the domain, or the box of one body, exceeds ``max_cells``.
         ValueError: If there is no metal body, no metal cell, a name used twice, more than one
             alloy, more materials than IDs, or a thickness or a lattice that is not valid; or if
-            an open top cannot be one (module docstring, "Open tops").
+            an open top or a cut face cannot be one (module docstring, "Open tops" and "Cut
+            faces").
     """
     given = tuple(bodies)
     names = [body.name for body in given]
@@ -1166,6 +1295,17 @@ def generate_material_domain(
     grid = _checked_lattice(lattice)
     opened = _checked_open_tops(given, open_tops)
     direction = _up_axis(up) if opened else None
+    cut_sides = [
+        (axis, at_maximum)
+        for axis, pair in enumerate(thickness)
+        for at_maximum, side in zip((False, True), pair, strict=True)
+        if side == 0.0
+    ]
+    if direction in cut_sides:
+        raise ValueError(
+            f"the open top points to {_side_name(*direction)}, where the sand thickness is 0: a "
+            "liquid surface is no plane of symmetry"
+        )
     table = MaterialTable.of(
         [(body.category, body.material) for body in given]
         + [(MaterialCategory.SAND, sand_material)]
@@ -1182,10 +1322,10 @@ def generate_material_domain(
         raise ValueError(
             "no voxel center lies inside the metal; the spacing is too coarse for its bodies"
         )
-    metal_low = np.min([fill.low for fill in with_cells], axis=0)
-    metal_high = np.max([fill.high for fill in with_cells], axis=0)
+    metal_low = np.stack([fill.low for fill in with_cells]).min(axis=0)
+    metal_high = np.stack([fill.high for fill in with_cells]).max(axis=0)
     sand = [
-        [_cells_to_cover(side, h, 0.0) for side in pair]
+        [_cells_to_cover(side, h, 0.0) if side else 0 for side in pair]
         for pair, h in zip(thickness, grid.spacing_m, strict=True)
     ]
     # Python integers: the product of the shape cannot overflow before it is checked.
@@ -1200,11 +1340,6 @@ def generate_material_domain(
     ids = np.zeros(layout.shape, dtype=np.uint8)
     cells: dict[int, BodyCells] = {}
     warnings: dict[int, list[RuleWarning]] = {}
-    # The metal with one layer of mold around it: the interface needs no more of the domain.
-    box = tuple(
-        slice(int(a) - o - 1, int(b) - o + 1)
-        for a, b, o in zip(metal_low, metal_high, low, strict=True)
-    )
     # Only consistently oriented triangles tell the surface towards the mold from the faces
     # where bodies, or the shells of one body, touch.
     surface = _joined_surface([(given[index].surface_mesh, metal[index].faces) for index in metal])
@@ -1217,10 +1352,13 @@ def generate_material_domain(
     }
     tags: NDArray[np.unsignedinteger[Any]] | None = None
     if len(metal) > 1:
-        tags = np.zeros(ids[box].shape, dtype=np.min_scalar_type(len(metal)))
+        tags = np.zeros(metal_high - metal_low + 2, dtype=np.min_scalar_type(len(metal)))
     tag_of = {index: tag for tag, index in enumerate(metal, start=1)}
     # The body that comes first takes its cells first; the others get what is left.
     tops: dict[int, _Top] = {}
+    cuts: list[tuple[int, _Top]] = []
+    reached: set[tuple[int, tuple[int, bool]]] = set()
+    short_ends: dict[int, list[_ShortEnd]] = {}
     order = sorted(range(len(given)), key=lambda index: CATEGORY_PRIORITY[given[index].category])
     for index in order:
         body = given[index]
@@ -1232,10 +1370,24 @@ def generate_material_domain(
             at = fill.low - (metal_low - 1)
             region = tuple(slice(int(a), int(a) + n) for a, n in zip(at, free.shape, strict=True))
             tags[region][free] = tag_of[index]
-        warnings[index] = _body_warnings(body, fill, cells[index])
+        cut_off = _cut_by_the_box(fill, cells[index], np.array(low), shape, cut_sides)
+        warnings[index] = _body_warnings(body, fill, cells[index], cut_off)
         if index in opened:
             assert direction is not None
-            tops[index] = _Top.of(body, fill, free, direction, grid)
+            tops[index] = _Top.of(body, fill, free, direction, grid, _OPEN_TOP)
+        reached |= {
+            (index, side) for side in cut_sides if _reaches(fill, side, metal_low, metal_high)
+        }
+        if body.category is not MaterialCategory.SAND:
+            short_ends[index] = [
+                end for side in cut_sides for end in _short_ends(fill, side, metal_low, metal_high)
+            ]
+        if index in tag_of and fill.mask.size:
+            cuts += [
+                (index, _Top.of(body, fill, free, side, grid, _cut_texts(*side)))
+                for side in cut_sides
+                if (index, side) in reached
+            ]
     corner = np.array(low, dtype=np.int64)
     for top in tops.values():
         top.check_uncovered(ids, corner)
@@ -1243,6 +1395,23 @@ def generate_material_domain(
     for start, stop in _slabs(layout.shape):
         slab = ids[start:stop]
         slab[slab == OUTSIDE_DOMAIN_ID] = filling
+    sand_ids = {
+        filling,
+        *(
+            cells[index].material_id
+            for index, body in enumerate(given)
+            if body.category is MaterialCategory.SAND
+        ),
+    }
+    for index, warning in _short_of_the_cut(
+        given,
+        reached,
+        short_ends,
+        lambda end: end.beside_sand(ids, corner, sand_ids),
+        cut_sides,
+        grid,
+    ):
+        warnings[index].append(warning)
     for top in tops.values():
         top.open(ids, corner)
     ids.flags.writeable = False
@@ -1252,18 +1421,23 @@ def generate_material_domain(
         tops[index].record(cells[index].material_id, grid.spacing_m) for index in sorted(tops)
     )
     _check_no_other_open_metal(domain, tops.values())
+    cut_faces = tuple(
+        cut.record_cut(cells[index].material_id, grid.spacing_m)
+        for index, cut in sorted(cuts, key=lambda item: item[0])
+    )
 
-    border = _MetalBorder.of(ids[box], tags, table.metal_ids, layout.spacing_m)
+    around_metal = _with_one_layer(ids, metal_low - corner, metal_high - corner)
+    border = _MetalBorder.of(around_metal, tags, table.metal_ids, layout.spacing_m)
     del tags
     attribution: SurfaceAttribution | None = None
     if surface_known:
         attribution = _attribute_metal(
-            ids[box],
+            around_metal,
             table,
-            grid.layout([int(a) - 1 for a in metal_low], ids[box].shape),
+            grid.layout([int(a) - 1 for a in metal_low], around_metal.shape),
             surface,
         )
-        attribution = _without_open_tops(attribution, open_faces)
+        attribution = _without_faces(attribution, (*open_faces, *cut_faces))
     interfaces = _metal_interfaces(domain, attribution, border)
     domain_warnings = _interface_warnings(interfaces, attribution, border, stepped)
     domain_warnings += [
@@ -1293,7 +1467,209 @@ def generate_material_domain(
             *domain_warnings,
         ),
         open_tops=open_faces,
+        cut_faces=cut_faces,
     )
+
+
+def _with_one_layer(
+    ids: NDArray[np.uint8], low: NDArray[np.int64], high: NDArray[np.int64]
+) -> NDArray[np.uint8]:
+    """The cells from ``low`` to ``high`` with one layer around them: the interface needs no more.
+
+    A view, or on a side of the box without mold a copy with a layer of
+    :data:`OUTSIDE_DOMAIN_ID`. The border of two metal bodies on a cut face then counts as border
+    too, as it must: the split of the cut face between them is as uncertain there.
+    """
+    shape = np.array(ids.shape, dtype=np.int64)
+    start, stop = np.maximum(low - 1, 0), np.minimum(high + 1, shape)
+    view = ids[tuple(slice(int(a), int(b)) for a, b in zip(start, stop, strict=True))]
+    missing = np.stack([start - (low - 1), high + 1 - stop], axis=1)
+    if not missing.any():
+        return view
+    return np.pad(view, missing, constant_values=OUTSIDE_DOMAIN_ID)
+
+
+def _reaches(
+    fill: _Fill, side: tuple[int, bool], low: NDArray[np.int64], high: NDArray[np.int64]
+) -> bool:
+    """Whether the body has a cell in the last layer of metal cells on this side."""
+    axis, at_maximum = side
+    last = int(high[axis]) - 1 if at_maximum else int(low[axis])
+    if not fill.mask.size or not fill.low[axis] <= last < fill.high[axis]:
+        return False
+    return bool(np.take(fill.mask, last - int(fill.low[axis]), axis=axis).any())
+
+
+@dataclass(frozen=True, eq=False)
+class _ShortEnd:
+    """Where parts of a body end some layers of cells before a cut side."""
+
+    side: tuple[int, bool]
+    layers: int
+    cells: NDArray[np.int64]
+    """Lattice indices (n, 3) of the cells in the layer where the parts end."""
+
+    def beside_sand(
+        self, ids: NDArray[np.uint8], corner: NDArray[np.int64], sand_ids: Collection[int]
+    ) -> bool:
+        """Whether a column of cells from an end to the side holds nothing but sand."""
+        axis, at_maximum = self.side
+        cells = self.cells - corner
+        cells = cells[np.all((cells >= 0) & (cells < ids.shape), axis=1)]
+        only_sand = np.ones(len(cells), dtype=np.bool_)
+        for _ in range(self.layers):
+            cells[:, axis] += 1 if at_maximum else -1
+            only_sand &= np.isin(ids[cells[:, 0], cells[:, 1], cells[:, 2]], list(sand_ids))
+        return bool(only_sand.any())
+
+
+def _short_ends(
+    fill: _Fill, side: tuple[int, bool], low: NDArray[np.int64], high: NDArray[np.int64]
+) -> list[_ShortEnd]:
+    """The ends of parts of the body at most :data:`CUT_GAP_LAYERS` layers before a cut side.
+
+    A part is what hangs together across the axis in one layer. It ends there when the next layer
+    has no cell of the body beside it, so one of two feet counts, but not a step in one face.
+    """
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    axis, at_maximum = side
+    last = int(high[axis]) - 1 if at_maximum else int(low[axis])
+    around = np.ones((3, 3))
+
+    def layer(short_by: int) -> tuple[int, NDArray[np.bool_]] | None:
+        index = last - short_by if at_maximum else last + short_by
+        if not fill.mask.size or not fill.low[axis] <= index < fill.high[axis]:
+            return None
+        return index, np.take(fill.mask, index - int(fill.low[axis]), axis=axis)
+
+    ends: list[_ShortEnd] = []
+    for short_by in range(1, CUT_GAP_LAYERS + 1):
+        here, beyond = layer(short_by), layer(short_by - 1)
+        if here is None:
+            continue
+        index, mask = here
+        parts, _ = ndimage.label(mask, around)
+        ended = mask
+        if beyond is not None:
+            # One cell wider, because a thin foot can lean by its thickness from layer to layer.
+            beside = ndimage.binary_dilation(beyond[1], around)
+            ended = mask & ~np.isin(parts, np.unique(parts[beside & mask]))
+        if ended.any():
+            across = np.argwhere(ended) + np.delete(fill.low, axis)
+            ends.append(_ShortEnd(side, short_by, np.insert(across, axis, index, axis=1)))
+    return ends
+
+
+def _short_of_the_cut(
+    bodies: Sequence[DomainBody],
+    reached: Collection[tuple[int, tuple[int, bool]]],
+    ends: Mapping[int, Sequence[_ShortEnd]],
+    beside_sand: Callable[[_ShortEnd], bool],
+    sides: Sequence[tuple[int, bool]],
+    lattice: _Lattice,
+) -> Iterator[tuple[int, RuleWarning]]:
+    """The warnings about bodies that seem to be cut, or not cut, at another plane than the rest.
+
+    ``reached`` names the bodies with a cell in the last layer of a side.
+    """
+    for side in sides:
+        axis, at_maximum = side
+        sign = 1.0 if at_maximum else -1.0
+        heights = [sign * body.surface_mesh.vertices_m[:, axis] for body in bodies]
+        cut = [
+            i for i, body in enumerate(bodies) if body.category.is_metal and (i, side) in reached
+        ]
+        plane_m = max(float(heights[index].max()) for index in cut)
+        where = _side_name(axis, at_maximum)
+        for index, body in enumerate(bodies):
+            if body.category is MaterialCategory.SAND:
+                continue
+            short = [end for end in ends[index] if end.side == side]
+            layers = min((end.layers for end in short if beside_sand(end)), default=0)
+            if layers:
+                yield index, _cut_gap_warning(body.name, layers, where)
+            end_m = float(heights[index].max())
+            if (index, side) in reached:
+                continue
+            # Not a chill of the other half that touches the plane.
+            tolerance_m = CUT_PLANE_TOLERANCE_VOXELS * lattice.spacing_m[axis]
+            begins_before = float(heights[index].min()) < plane_m - tolerance_m
+            if not short and begins_before and plane_m - end_m < lattice.spacing_m[axis]:
+                yield index, _thin_end_warning(body.name, where)
+            # A whole body is cut nowhere, so it is the only one that ends at the side.
+            if (
+                body.category.is_metal
+                and len(cut) == 1
+                and _has_flat_end(body, heights[index], lattice, axis)
+                and _can_be_whole(bodies[cut[0]], sign * end_m, lattice, axis)
+            ):
+                yield index, _whole_body_warning(body.name, bodies[cut[0]].name, where)
+
+
+def _cut_gap_warning(name: str, layers: int, where: str) -> RuleWarning:
+    count = "one layer" if layers == 1 else f"{layers} layers"
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=CUT_GAP_QUANTITY,
+        value=float(layers),
+        valid_range=_numbers(CUT_GAP_LAYERS + 1.0, math.inf),
+        message=(
+            f"body {name!r}, or a part of it, ends {count} of cells before the cut on {where}, "
+            "with mold between them. If it is cut at the same plane as the other bodies, make the "
+            "faces of the cut lie in one plane"
+        ),
+    )
+
+
+def _thin_end_warning(name: str, where: str) -> RuleWarning:
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=THIN_CUT_END_QUANTITY,
+        message=(
+            f"body {name!r} is too thin for the grid at the cut on {where}: it has no cell there. "
+            "Use a finer grid"
+        ),
+    )
+
+
+def _whole_body_warning(name: str, whole: str, where: str) -> RuleWarning:
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=WHOLE_BODY_QUANTITY,
+        message=(
+            f"the sand thickness on {where} is 0, where body {whole!r} ends, but body {name!r} "
+            f"ends with a flat face at the middle of {whole!r}. If that face is the plane of "
+            f"symmetry, the calculated times are wrong: cut {whole!r} there too. If it is not, "
+            "ignore this warning"
+        ),
+    )
+
+
+def _has_flat_end(
+    body: DomainBody, heights: NDArray[np.float64], lattice: _Lattice, axis: int
+) -> bool:
+    """Whether the body ends with a face across the axis, and not with an edge or a point."""
+    tolerance_m = CUT_PLANE_TOLERANCE_VOXELS * lattice.spacing_m[axis]
+    at_end = heights >= float(heights.max()) - tolerance_m
+    faces = body.surface_mesh.faces
+    corners = body.surface_mesh.vertices_m[faces[at_end[faces].all(axis=1)]]
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, axis]
+    return bool(np.any(across != 0.0))
+
+
+def _can_be_whole(body: DomainBody, plane_m: float, lattice: _Lattice, axis: int) -> bool:
+    """Whether the body can be its own mirror image: the middle and the centroid at the plane."""
+    tolerance_m = CUT_PLANE_TOLERANCE_VOXELS * lattice.spacing_m[axis]
+    low_m, high_m = body.surface_mesh.bounds_m[:, axis]
+    if abs(0.5 * (low_m + high_m) - plane_m) > tolerance_m:
+        return False
+    # The body as tetrahedra between its triangles and its middle.
+    corners = body.surface_mesh.vertices_m - body.surface_mesh.bounds_m.mean(axis=0)
+    a, b, c = np.moveaxis(corners[body.surface_mesh.faces], 1, 0)
+    volumes = np.einsum("ij,ij->i", a, np.cross(b, c))
+    moment = float(volumes @ (a + b + c)[:, axis]) / 4.0
+    return abs(moment) <= tolerance_m * abs(float(volumes.sum()))
 
 
 def _checked_open_tops(bodies: Sequence[DomainBody], names: Collection[str]) -> frozenset[int]:
@@ -1333,8 +1709,39 @@ def _up_axis(up: ArrayLike | None) -> tuple[int, bool]:
 
 
 @dataclass(frozen=True)
+class _FaceTexts:
+    """What the errors call a flat face at the end of a body, and what to do about it."""
+
+    face: str
+    not_flat: str
+    remedy: str
+
+
+_OPEN_TOP: Final = _FaceTexts(
+    face="open top",
+    not_flat="is not flat across the up direction, so it cannot be the open surface of a liquid",
+    remedy="cut the body at the level of the metal",
+)
+
+
+def _cut_texts(axis: int, at_maximum: bool) -> _FaceTexts:
+    side = _side_name(axis, at_maximum)
+    return _FaceTexts(
+        face=f"cut face on {side}",
+        not_flat=(
+            f"is not flat across {AXES[axis]}, so the model is not cut there, but the sand "
+            f"thickness on {side} is 0; or the body widens too steeply from that face for this grid"
+        ),
+        remedy="cut all metal bodies at the plane of symmetry, or give that side sand",
+    )
+
+
+@dataclass(frozen=True)
 class _Top:
-    """The highest layer of cells of a body with an open top."""
+    """The last layer of cells of a body towards its open top, or towards a cut side.
+
+    "Up" is then the direction out of the box.
+    """
 
     name: str
     axis: int
@@ -1355,12 +1762,13 @@ class _Top:
         free: NDArray[np.bool_],
         direction: tuple[int, bool],
         lattice: _Lattice,
+        texts: _FaceTexts,
     ) -> _Top:
         """``free`` marks the cells the body got, in the box of its fill."""
         axis, upwards = direction
         if not fill.mask.size:
             raise ValueError(
-                f"body {body.name!r} has no cell, so it can have no open top; the grid is too "
+                f"body {body.name!r} has no cell, so it can have no {texts.face}; the grid is too "
                 "coarse for it"
             )
         last = fill.mask.shape[axis] - 1 if upwards else 0
@@ -1368,11 +1776,11 @@ class _Top:
         columns = fill.mask[at]
         if np.any(columns & ~free[at]):
             raise ValueError(
-                f"another metal body holds part of the open top of {body.name!r}; join the two "
-                "into one body, or cut away the part where they overlap"
+                f"another metal body holds part of the {texts.face} of {body.name!r}; join the "
+                "two into one body, or cut away the part where they overlap"
             )
         layer = int(fill.low[axis]) + last
-        area = _top_area_m2(body, fill, columns, layer, direction, lattice)
+        area = _top_area_m2(body, fill, columns, layer, direction, lattice, texts)
         return cls(body.name, axis, upwards, layer, fill.low, columns, area)
 
     def layers(self, ids: NDArray[np.uint8], low: NDArray[np.int64]) -> Iterator[NDArray[np.uint8]]:
@@ -1400,14 +1808,27 @@ class _Top:
         for cells in self.layers(ids, low):
             cells[self.columns] = OUTSIDE_DOMAIN_ID
 
-    def record(self, material_id: int, spacing_m: tuple[float, float, float]) -> OpenTop:
+    def _voxel_area_m2(self, spacing_m: tuple[float, float, float]) -> float:
         face_m2 = math.prod(h for a, h in enumerate(spacing_m) if a != self.axis)
+        return int(np.count_nonzero(self.columns)) * face_m2
+
+    def record(self, material_id: int, spacing_m: tuple[float, float, float]) -> OpenTop:
         return OpenTop(
             name=self.name,
             material_id=material_id,
             axis=self.axis,
             upwards=self.upwards,
-            voxel_area_m2=int(np.count_nonzero(self.columns)) * face_m2,
+            voxel_area_m2=self._voxel_area_m2(spacing_m),
+            surface_area_m2=self.surface_area_m2,
+        )
+
+    def record_cut(self, material_id: int, spacing_m: tuple[float, float, float]) -> CutFace:
+        return CutFace(
+            name=self.name,
+            material_id=material_id,
+            axis=self.axis,
+            at_maximum=self.upwards,
+            voxel_area_m2=self._voxel_area_m2(spacing_m),
             surface_area_m2=self.surface_area_m2,
         )
 
@@ -1419,6 +1840,7 @@ def _top_area_m2(
     layer: int,
     direction: tuple[int, bool],
     lattice: _Lattice,
+    texts: _FaceTexts,
 ) -> float:
     """Area of the top on the surface mesh, seen from above, after the check that it is one
     (module docstring).
@@ -1437,8 +1859,8 @@ def _top_area_m2(
     center = sign * (origin[axis] + (layer + 0.5) * spacing[axis])
     if highest > center + (1.0 + OPEN_TOP_DEPTH_VOXELS) * spacing[axis]:
         raise ValueError(
-            f"the highest part of body {body.name!r} is too thin for the grid, so its open top "
-            "cannot be found; use a finer grid, or cut the body at the level of the metal"
+            f"the outermost part of body {body.name!r} is too thin for the grid, so its "
+            f"{texts.face} cannot be found; use a finer grid, or {texts.remedy}"
         )
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     upright = sign * normals[:, axis]
@@ -1457,10 +1879,7 @@ def _top_area_m2(
     beside = ndimage.binary_dilation(opened & (under > 0), np.ones((3, 3), dtype=bool))
     voxel_area_m2 = np.count_nonzero(opened) * float(np.prod(spacing[across]))
     if np.any(opened & ~beside) or area_m2 < OPEN_TOP_MIN_AREA_SHARE * voxel_area_m2:
-        raise ValueError(
-            f"the top of body {body.name!r} is not flat across the up direction, so it cannot be "
-            "the open surface of a liquid; cut the body at the level of the metal"
-        )
+        raise ValueError(f"the {texts.face} of body {body.name!r} {texts.not_flat}; {texts.remedy}")
     # A center on the edge between two triangles is strictly inside neither.
     covered = (inside > 0) | (under > 1)
     below = layer - int(fill.low[axis]) + (-1 if upwards else 1)
@@ -1468,13 +1887,14 @@ def _top_area_m2(
         covered & ~opened & np.take(fill.mask, below, axis=axis)
     ):
         raise ValueError(
-            f"the open top of body {body.name!r} lies so close to a plane of cell centers that "
-            "only part of its cells reach it; change the voxel spacing a little"
+            f"the {texts.face} of body {body.name!r} lies so close to a plane of cell centers, "
+            "or the body changes so steeply behind it, that only part of its cells reach "
+            "it; change the voxel spacing a little"
         )
     if np.any((inside > 1) | ((inside > 0) & (under > 1))):
         raise ValueError(
-            f"parts of body {body.name!r} overlap at its open top, so its area would count twice; "
-            "join them into one solid"
+            f"parts of body {body.name!r} overlap at its {texts.face}, so its area would count "
+            "twice; join them into one solid"
         )
     return area_m2
 
@@ -1550,15 +1970,15 @@ def _check_no_other_open_metal(domain: MaterialDomain, tops: Collection[_Top]) -
         )
 
 
-def _without_open_tops(
-    attribution: SurfaceAttribution, tops: Sequence[OpenTop]
+def _without_faces(
+    attribution: SurfaceAttribution, faces: Sequence[OpenTop | CutFace]
 ) -> SurfaceAttribution:
-    """The surface towards the mold: that of the metal without its open tops."""
+    """The surface towards the mold: that of the metal without its open tops and cut faces."""
     areas = dict(attribution.area_by_label_m2)
-    for top in tops:
-        # Not below zero: near a contact, part of the top can go to the neighboring region.
-        areas[top.material_id] = max(areas.get(top.material_id, 0.0) - top.surface_area_m2, 0.0)
-    open_m2 = math.fsum(top.surface_area_m2 for top in tops)
+    for face in faces:
+        # Not below zero: near a contact, part of the face can go to the neighboring region.
+        areas[face.material_id] = max(areas.get(face.material_id, 0.0) - face.surface_area_m2, 0.0)
+    open_m2 = math.fsum(face.surface_area_m2 for face in faces)
     return replace(
         attribution,
         area_by_label_m2=areas,
