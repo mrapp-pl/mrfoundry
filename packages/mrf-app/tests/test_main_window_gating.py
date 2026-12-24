@@ -457,20 +457,35 @@ def test_the_tabs_show_their_full_titles_at_the_default_size(
     assert _cut_off_tabs(bar) == {}
 
 
-def test_the_tabs_of_other_panels_do_not_widen_their_dock_area(session: _Session) -> None:
+def test_the_width_for_the_tabs_is_there_as_soon_as_the_panel_is_shown(session: _Session) -> None:
+    """Otherwise the window would decide on a too wide 3D view whether to close a panel."""
     window = session.start(language="pl")
+    session.new_project()
+    window.gating_result_panel.show()
+    window.gating_inputs_action.trigger()
+    assert _cut_off_tabs(_tab_bar(window, window.gating_input_panel)) == {}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_another_panel_among_the_tabs_does_not_widen_the_dock_area(
+    session: _Session, language: str
+) -> None:
+    window = session.start(language=language)
     session.new_project()
     window.gating_inputs_action.trigger()
     session.load()
     session.calculate()
-    whole_px = _tab_bar(window, window.gating_result_panel).minimumSizeHint().width()
+    before_px = window.gating_result_panel.width()
 
-    window.tabifyDockWidget(window.gating_result_panel, window.workflow_steps_panel)
-    window.workflow_steps_panel.show()
-    session.settle()
-    bar = _tab_bar(window, window.workflow_steps_panel)
-    assert bar.count() == 4
-    assert bar.minimumSizeHint().width() < whole_px
+    window.tabifyDockWidget(window.gating_result_panel, window.field_panel)
+    for _ in range(2):
+        window.field_panel.show()
+        session.settle()
+        assert _tab_bar(window, window.field_panel).count() == 4
+        assert window.gating_result_panel.width() == before_px
+        _assert_usable_view(window)
+        window.field_panel.hide()
+        session.settle()
 
 
 def _tabs_with_the_model_panel(session: _Session) -> set[str]:

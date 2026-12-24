@@ -20,7 +20,7 @@ Room for the 3D view
 
 The panels are tabs of the Casting model panel, so they only widen the right side: to the width of
 the wider panel, or to that of the three tabs with their full titles, which is more in Polish
-(:class:`_TabTitleKeeper`). Left to itself, Qt gives the tabs no width of their own and shortens
+(:class:`_TabWidthKeeper`). Left to itself, Qt gives the tabs no width of their own and shortens
 the titles.
 
 The Workflow steps panel is so wide that in a window of the default size little would be left
@@ -82,7 +82,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QLineEdit,
-    QStyle,
     QTabBar,
     QWidget,
 )
@@ -185,7 +184,7 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
     _stack_panels(window)
-    _TabTitleKeeper(window)
+    _TabWidthKeeper(window)
     _FocusKeeper(window)
     window.gating_result_panel.warning_text = window.field_panel.warning_message
     window.gating_inputs_action = QAction(window)
@@ -199,8 +198,8 @@ def add_gating_panels(window: MainWindow) -> None:
     )
 
 
-class _TabTitleKeeper(QObject):
-    """Calls :func:`_keep_tab_titles_whole` whenever a panel was shown, hidden or covered.
+class _TabWidthKeeper(QObject):
+    """Calls :func:`_fit_width_to_tabs` whenever the tabs may have changed.
 
     Create it once the window has all its panels.
     """
@@ -214,14 +213,15 @@ class _TabTitleKeeper(QObject):
         self._timer.setInterval(0)
         self._timer.timeout.connect(self._on_panels_changed)
         for panel in window.findChildren(QDockWidget):
-            panel.visibilityChanged.connect(self._on_visibility_changed)
+            panel.visibilityChanged.connect(self._on_change)
+            panel.windowTitleChanged.connect(self._on_change)
 
-    def _on_visibility_changed(self, _visible: bool) -> None:
+    def _on_change(self, _new: bool | str) -> None:
         self._timer.start()
 
     def _on_panels_changed(self) -> None:
         if not self._window._closed:
-            _keep_tab_titles_whole(self._window)
+            _fit_width_to_tabs(self._window)
 
 
 class _FocusKeeper(QObject):
@@ -297,25 +297,28 @@ def _stack_panels(window: MainWindow) -> None:
         before = panel
 
 
-def _keep_tab_titles_whole(window: MainWindow) -> None:
-    """Make the dock area of the gating panels at least as wide as its tabs with full titles.
+def _fit_width_to_tabs(window: MainWindow) -> None:
+    """Make the gating panels at least as wide as the tabs below them with their full titles.
 
-    A tab bar that neither shortens its titles nor scrolls asks the dock layout for the width of
-    all its tabs. That holds only for tabs of the gating panels and the Casting model panel. With
-    another panel among them, the tabs could take too much of the 3D view, so they are shortened
-    as usual. Qt keeps an unused tab bar for the next tabs, so that one is set back as well.
+    That holds only while no other panel is among the tabs of the gating panels and the Casting
+    model panel: more tabs could take too much of the 3D view, so Qt shortens them as usual. The
+    width is a minimum of the panels and not of the tab bar, because a tab bar with a minimum
+    would widen the dock area for another panel before this function runs again.
     """
-    stacked = (window.model_panel, window.gating_input_panel, window.gating_result_panel)
+    panels = (window.gating_input_panel, window.gating_result_panel)
     others = {
-        panel.windowTitle() for panel in window.findChildren(QDockWidget) if panel not in stacked
+        panel.windowTitle()
+        for panel in window.findChildren(QDockWidget)
+        if panel not in (window.model_panel, *panels)
     }
+    widths_px: dict[str, int] = {}
     # The tab bars of the dock areas are children of the window itself.
     for bar in window.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):
         titles = {bar.tabText(index) for index in range(bar.count())}
-        whole = bool(titles) and titles.isdisjoint(others)
-        no_arrows = bar.style().styleHint(QStyle.StyleHint.SH_TabBar_PreferNoArrows, None, bar)
-        bar.setElideMode(Qt.TextElideMode.ElideNone if whole else Qt.TextElideMode.ElideRight)
-        bar.setUsesScrollButtons(not whole and not no_arrows)
+        if len(titles) > 1 and titles.isdisjoint(others):
+            widths_px |= dict.fromkeys(titles, bar.sizeHint().width())
+    for panel in panels:
+        panel.setMinimumWidth(widths_px.get(panel.windowTitle(), 0))
 
 
 def place_panels_after_restore(window: MainWindow, settings: QSettings) -> None:
@@ -401,7 +404,7 @@ def _make_room_for_the_view(window: MainWindow) -> str:
     layout, view, steps = window.layout(), window.centralWidget(), window.workflow_steps_panel
     if layout is None or view is None or not window.isVisible():
         return ""
-    _keep_tab_titles_whole(window)
+    _fit_width_to_tabs(window)
     layout.activate()  # the widths are those from before the show until then
     if view.width() >= _MIN_VIEW_WIDTH_PX or steps.isHidden() or steps.isFloating():
         return ""
