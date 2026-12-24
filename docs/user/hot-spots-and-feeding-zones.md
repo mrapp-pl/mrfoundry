@@ -216,12 +216,20 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can
-  only be fed through necks thinner than the hot spot behind them, here by up to N mm of
-  inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers
-  criterion). Give the zone its own riser, pad the necks by that much, or put a chill on
-  it." This warning is given for every fed zone, because two touching zones are always two
-  hot spots whose neck is thinner than the lower one. It is not a pass/fail test; its number
-  is how much padding the weakest neck would need.
+  only be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
+  radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone
+  its own riser, pad the necks by that much, or put a chill on it." This warning is given for
+  every fed zone, because two touching zones are always two hot spots whose neck is thinner than
+  the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
+  need. The app adds: "Because of the voxel grid the deficit on this route can be larger, by at
+  most N mm." The deficit is that number. The radii are read at voxel centers, so the hot spot can
+  be a little thicker, and a very short neck a little thinner, than reported. N lies between half
+  a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
+  the table. When two routes have necks of nearly the same radius, the grid can also change which
+  one is chosen, and N does not cover that; compare the routes on a finer grid to find out. The
+  sentence is left out when the distances were not measured to the surface (see [the shape
+  factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
+  then.
 
 ## In the desktop app
 

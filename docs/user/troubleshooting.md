@@ -541,6 +541,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.
+- "The bodies of the surface mesh cannot be told apart. ..." Join the bodies of the model into one
+  in the CAD program, or repair the orientation of the triangles.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
   and its modulus are less certain. A finer spacing does not help; a coarser one
   removes the warning, but the borders are then as coarse as its voxels.
