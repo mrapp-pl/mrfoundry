@@ -1002,8 +1002,16 @@
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
         <source>Unsaved changes</source>
         <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>Discard them?</source>
+        <translation>Czy je odrzucić?</translation>
     </message>
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
