@@ -86,7 +86,10 @@ from mrfoundry.app.side_panel import (
     name_after_panel,
 )
 from mrfoundry.core.validity import RuleWarning
-from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
@@ -114,6 +117,7 @@ _CASTING_QUANTITIES = frozenset(
         MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
+        SURFACE_BODIES_QUANTITY,
         SURFACE_BORDER_WIDTH_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     }

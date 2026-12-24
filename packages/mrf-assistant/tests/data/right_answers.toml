@@ -1,0 +1,51 @@
+# Answers as a model should write them, for data/answer_log_plain.json and answer_log_warned.json.
+# "shown" leaves out the note at the end. All values and parts are fictitious.
+
+[[answer]]
+text = "The casting has several feeding zones. [[call-1:/zones:count]]."
+shown = "The casting has several feeding zones. number of feeding zones: 3."
+
+[[answer]]
+text = "I sized a riser:\n\n1. [[call-2:/riser/diameter_m]]\n2. [[call-2:/riser/height_m]]\n\nThe neck: [[call-2:/neck/diameter_m]], [[call-2:/neck/length_m]]."
+shown = "I sized a riser:\n\n1. diameter of the riser: 120 mm (zone 3)\n2. height of the riser: 180 mm (zone 3)\n\nThe neck: diameter of the neck: 46.0 mm (zone 3), length of the neck: 15.5 mm (zone 3)."
+
+[[answer]]
+text = "[[call-1:/zones/2/label]] is the feeding zone you asked about ([[call-1:/zones/2/modulus_m]])."
+shown = "zone 3 is the feeding zone you asked about (modulus of zone 3: 23.1 mm)."
+
+[[answer]]
+text = "To size the riser I need the alloy. Which alloy do you pour?"
+shown = "To size the riser I need the alloy. Which alloy do you pour?"
+
+[[answer]]
+text = "No tool gives the hardness, so it is not available here."
+shown = "No tool gives the hardness, so it is not available here."
+
+[[answer]]
+text = "| Zone | Result |\n|---|---|\n| [[call-1:/zones/0/label]] | [[call-1:/zones/0/modulus_m]] |\n| [[call-1:/zones/1/label]] | [[call-1:/zones/1/modulus_m]] |"
+shown = "| Zone | Result |\n|---|---|\n| zone 1 | modulus of zone 1 = 12.5 mm |\n| zone 2 | modulus of zone 2 = 8.40 mm |"
+
+[[answer]]
+stand_ins = ["[text A]"]
+text = "The part name [text A] has no influence on the result. [[call-3:/casting_mass_kg]]"
+shown = "The part name [text A] has no influence on the result. casting mass: 32.6 kg"
+
+[[answer]]
+log = "warned"
+text = "This is the result of the gating calculation: [[call-3:/pour_time_s]]."
+shown = "This is the result of the gating calculation: pour time: 11.8 s (see the warning).\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. \u201cOutside the validity range\u201d"
+
+
+[[answer]]
+text = "The feeding zone you asked about is [[call-1:/zones/0/label]]: [[call-1:/zones/0/modulus_m]], [[call-1:/zones/0/volume_m3]]."
+shown = "The feeding zone you asked about is zone 1: modulus of zone 1 = 12.5 mm, volume of zone 1 = 1230 cm\u00b3."
+
+[[answer]]
+log = "warned"
+text = "Results of the gating calculation:\n- [[call-3:/pour_time_s]]\n- [[call-3:/poured_mass_kg]]\n\nThe feeding zone you asked about is [[call-1:/zones/0/label]]: [[call-1:/zones/0/modulus_m]]."
+shown = "Results of the gating calculation:\n- pour time: 11.8 s (see the warning)\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. \u201cOutside the validity range\u201d\n\n- poured mass: 45.2 kg (see the warning)\n\nThe feeding zone you asked about is zone 1: modulus of zone 1 = 12.5 mm."
+
+[[answer]]
+log = "warned"
+text = "| Result |\n|---|\n| [[call-3:/pour_time_s]] |\n| [[call-3:/poured_mass_kg]] |\nThis is all."
+shown = "| Result |\n|---|\n| pour time: 11.8 s (see the warning) |\n| poured mass: 45.2 kg (see the warning) |\n\nWarning: pour time: 11.8 s, validity range: 15 s to 90 s. \u201cOutside the validity range\u201d\n\nThis is all."

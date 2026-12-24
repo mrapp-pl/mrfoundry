@@ -1,0 +1,82 @@
+"""What the program needs to know about a language to write and to check an answer.
+
+A :class:`Wording` is the only place with words of a language. The rest of the package gets it
+as an argument. :func:`wording_for` gives the wording of a language that has one; an answer in
+any other language would be checked with the wrong words, so there is none.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class PartName:
+    """A part of a casting, e.g. a feeding zone."""
+
+    name: str
+    """Before its number: ``zone``."""
+    of: str
+    """The part after a quantity: ``of zone`` in "modulus of zone 1". Empty for a part that is
+    not worth a name."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Wording:
+    """The words of one language. Two of them are equal only when they are the same object."""
+
+    # Phrases that the program writes. A missing quantity, part, count or tool is shown by its key.
+    decimal_mark: str
+    has_space_before_percent: bool
+    quantities: Mapping[str, str]
+    """The names of the keys of a tool output, without the unit suffix."""
+    parts: Mapping[str, PartName]
+    """The parts by the key of their list or mapping."""
+    of_unknown_part: str
+    """Any other part after a quantity, with ``{}`` for the words of its key."""
+    count: str
+    """The name of the length of a list: ``number of {}``."""
+    counted: Mapping[str, str]
+    """The lists by their keys, as they follow :attr:`count`."""
+    tools: Mapping[str, str]
+    """The names of the tools, by their names in the log."""
+    of_tool: Mapping[str, str]
+    """What the values of a tool belong to when they stand in no part."""
+    yes: str
+    no: str
+    entered: str
+    """The mark of a value that a person entered in the application."""
+    lower_limit: str
+    upper_limit: str
+    see_warning: str
+    outside_range: str
+    warning: str
+    is_outside: str
+    """On a value outside its range, with ``{name}``, ``{value}`` and ``{range}``."""
+    at_least: str
+    at_most: str
+    between: str
+    message: str
+    """The message of a warning, with ``{}`` for it: in quotes, as it can hold any sentence."""
+    quote: str
+    """The user's own words, with ``{}`` for them."""
+    run: str
+    """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
+    other_text: str
+    """An input text that is not that of the first calculation, with ``{}`` for its name."""
+    note: str
+    """The last line of every answer: what was checked and what was not."""
+
+    # The check of the text of the model. Each ``_words`` field is a regular expression of
+    # alternatives, for whole words in lower case.
+    letters: str
+    """The letters of the language, as a range for a regular expression."""
+    suffixes: str
+    """What an apostrophe can add to a word and is no word of its own, e.g. ``s``."""
+    known_words: str
+    """Frequent words that hardly any other language has. Text without them is foreign."""
+    number_words: str
+    unit_words: str
+    judging_words: str
+    """Words that compare, limit or calculate: only a tool may do that."""
+    warning_words: str
+    """Words on warnings, which the program writes itself."""

@@ -376,6 +376,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
@@ -1410,7 +1411,7 @@ def find_hot_spots(
 
 def zone_moduli(
     analysis: HotSpotAnalysis,
-    triangles_m: ArrayLike,
+    surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
 ) -> tuple[RegionModulus, ...]:
@@ -1434,8 +1435,8 @@ def zone_moduli(
 
     Args:
         analysis: Result of :func:`find_hot_spots`.
-        triangles_m: Triangles of the closed surface mesh of the casting, shape
-            ``(n, 3, 3)``, in meters.
+        surface: The closed surface mesh of the casting, or its triangles, as for
+            :func:`~mrfoundry.analysis.modulus.region_modulus`.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check
             (where bodies overlap, that of
             :func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); ``None`` skips
@@ -1469,7 +1470,7 @@ def zone_moduli(
             ),
         )
     moduli = _region_moduli(
-        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], triangles_m
+        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], surface
     )
     if deviation_warning is None:
         return moduli
