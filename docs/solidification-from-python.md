@@ -330,7 +330,7 @@ riser: solid after 238 s
 
 The riser freezes last, and the last metal of the casting is right below it. The riser is therefore still liquid while the casting freezes, as it should be. This alone does not prove that the casting is sound: feeding and shrinkage are not calculated.
 
-The plate is only four cells thick here, to keep the example fast. Repeat a real run with a finer `spacing_m` and see how much the times change.
+The plate is only four cells thick here, to keep the example fast. On such a grid the calculated freezing times of plates in sand were 3 to 11 % too long (issue #2409). Repeat a real run with a finer `spacing_m` and see how much the times change.
 
 `last_solidification_time_s` is `None` if part of the metal is still liquid at `end_time_s`. The place is the center of one cell; several cells can freeze last at almost the same time.
 
