@@ -32,7 +32,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 # The union of _TRACKED_DISTRIBUTIONS and _STEP_DISTRIBUTIONS in mrfoundry.workflow.model_import
-# and _TRACKED_DISTRIBUTIONS in mrfoundry.workflow.distance_analysis
+# and _TRACKED_DISTRIBUTIONS in mrfoundry.workflow.distance_analysis and
+# mrfoundry.workflow.solidification
 # (tools/tests/test_check_bundle_tool_versions.py checks that no name of those is missing here).
 # The STEP names are recorded only for a model read by the STEP reader, but the bundle has
 # that reader, so it needs their metadata too.
@@ -43,6 +44,7 @@ TRACKED_DISTRIBUTIONS: tuple[str, ...] = (
     "mrf-workflow",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-solid",
     "trimesh",
     "edt",
     "numpy",
