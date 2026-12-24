@@ -155,7 +155,7 @@ source = { bibtex_key = "Fictitious2000", page = "1" }
 property = "thermal_conductivity_w_per_m_k"
 unit = "W/(m*K)"
 temperature_k = [200.0, 2500.0]
-values = [40.0, 40.0]
+values = [20.0, 20.0]
 description = "Fictitious."
 confidence = "medium"
 origin = "literature"
@@ -212,7 +212,7 @@ source = { bibtex_key = "Fictitious2000", page = "1" }
 
 ## 2. The casting
 
-You normally have a project already: `mrf import part.step -o part.mrcast` makes one from a STEP or STL file. The example makes its own model, a plate of 120 × 60 × 20 mm, and imports it.
+You normally have a project already: `mrf import part.step -o part.mrcast` makes one from a STEP or STL file. Like every command that makes a project, the code below refuses to replace a file, so delete `plate.mrcast` before you run it again. The example makes its own model, a plate of 120 × 55 × 20 mm, and imports it.
 
 ```python
 from pathlib import Path
@@ -223,7 +223,7 @@ from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.workflow import create_project_from_import, import_casting_model
 
 readers = ReaderRegistry([StlReader()])
-plate = trimesh.creation.box(bounds=[(0, 0, 0), (120, 60, 20)])  # an STL file has no unit
+plate = trimesh.creation.box(bounds=[(0, 0, 0), (120, 55, 20)])  # an STL file has no unit
 plate.export("plate.stl")
 create_project_from_import(
     import_casting_model(Path("plate.stl"), "mm", registry=readers), Path("plate.mrcast")
@@ -255,25 +255,25 @@ inputs = SolidificationInputs(
     materials=load_materials(Path("materials")),
     pour_temperature_k=SourcedValue(1800.0, source),
     mold_temperature_k=SourcedValue(300.0, source),
-    sand_thickness_m=0.04,
+    sand_thickness_m=0.06,
     spacing_m=0.005,
     bodies=[
         MoldAssemblyBody(
             "riser",
             BodyRole.RISER,
-            box_m((0.0, 0.01, 0.02), (0.04, 0.05, 0.07)),
+            box_m((0.0, 0.01, 0.02), (0.04, 0.045, 0.07)),
             open_top=True,
         ),
         MoldAssemblyBody(
             "chill",
             BodyRole.CHILL,
-            box_m((0.09, 0.0, -0.02), (0.12, 0.06, 0.0)),
+            box_m((0.09, 0.0, -0.02), (0.12, 0.055, 0.0)),
             material="fictitious_chill",
         ),
     ],
     up=(0.0, 0.0, 1.0),
     outer=OuterConditions(open_metal=Convection(20.0, 300.0, "Fictitious2000")),
-    settings=RunSettings(end_time_s=3600.0, stop_when_solid=True),
+    settings=RunSettings(end_time_s=1200.0, stop_when_solid=True),
 )
 ```
 
@@ -297,7 +297,10 @@ print(f"{estimate.cells} cells, at most {estimate.time_steps} steps of {estimate
 print(f"{estimate.memory_bytes / 1e6:.0f} MB")
 ```
 
-@OUT1@
+```text
+63840 cells, at most 3527 steps of 0.34 s
+8 MB
+```
 
 `estimate.duration_s` is the expected time in seconds for all these steps. Because the run stops when the metal is solid, it is usually much shorter.
 
@@ -316,7 +319,12 @@ for region in run.regions:
     print("  last at x = {:.1f}, y = {:.1f}, z = {:.1f} mm".format(*place_mm))
 ```
 
-@OUT2@
+```text
+casting: solid after 214 s
+  last at x = 27.5, y = 27.5, z = 17.5 mm
+riser: solid after 238 s
+  last at x = 22.5, y = 27.5, z = 32.5 mm
+```
 
 @COMMENT@
 
@@ -331,6 +339,10 @@ for warning in run.warnings:
     print(f"{warning.quantity}: {warning.message}")
 ```
 
-@OUT3@
+```text
+fictitious_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k: fictitious_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
+fictitious_alloy_on_chill.heat_transfer_coefficient_w_per_m2_k: fictitious_alloy_on_chill.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
+open_metal_surface_area_m2: 0.0014 m2 of metal surface is open; insulating and exothermic covers are not modeled, only the condition given for the surface. Radiation is not modeled either, and it takes much of the heat that hot open metal loses: unless the given condition includes it, the metal freezes sooner than calculated
+```
 
 `run.provenance` holds all inputs, sources and versions of the run, ready to be saved as JSON.
