@@ -2017,6 +2017,40 @@ def test_a_less_specific_entry_names_those_left_out_for_the_missing_mass(
         assert all(w.quantity == quantity for w in found)
 
 
+def test_an_entry_that_is_not_more_specific_is_not_named_for_the_missing_mass(
+    tmp_path: Path,
+) -> None:
+    """The chosen entry has a key that ``heavy`` lacks, so only ``heavy_gravity``, with that key
+    and the mass range, is more specific than it (#2219)."""
+    directory = less_specific_profile(tmp_path).directory
+    path = directory / "process" / "test_less_specific.toml"
+    text = path.read_text(encoding="utf-8")
+    general = 'applies_to = { alloy_family = "cast_steel" }\n'
+    assert text.count(general) == 2
+    text = text.replace(
+        general, 'applies_to = { alloy_family = "cast_steel", system = "unpressurized" }\n'
+    )
+    # Without the light entries, which would conflict with the general ones.
+    blocks = re.split(r"(?m)^(?=\[\[)", text)
+    kept = [block for block in blocks if "light" not in block]
+    assert len(blocks) - len(kept) == 2
+    path.write_text("".join(kept), encoding="utf-8")
+    profile = load(directory)
+    resolver = ProfileResolver(profile)
+    for entries in (profile.parameters, profile.tables):
+        assert not applies_to_conflicts(entries, resolver.implications)
+
+    query = ProfileQuery(alloy_family=STEEL, system="unpressurized", inputs={"h_eff_m": 0.2})
+    for resolved, prefix in (
+        (resolver.parameter("test_margin", query, unit="1"), ""),
+        (resolver.table_value("test_table", query, unit="s"), "table_"),
+    ):
+        assert resolved is not None
+        assert resolved.result.value == 1.2
+        (warning,) = [w for w in resolved.result.warnings if "more specific" in w.message]
+        assert f"more specific entries for it ({prefix}heavy_gravity) that" in warning.message
+
+
 def test_no_missing_mass_warning_for_an_override_or_a_contradicting_key(tmp_path: Path) -> None:
     override = ProjectOverride(
         parameter_id="test_margin",
