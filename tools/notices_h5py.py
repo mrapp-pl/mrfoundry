@@ -145,8 +145,8 @@ SOURCES: dict[str, SourceText] = {
         blob_sha1="1b94e5d52561fb644f66e4645e8516f16594b5de",
         text_sha256="66924e663d6e156dc45fe5aba993f5dcb131a8a5400b5580d956877c2c77c717",
         remark="the build of the wheel took the same tag from https://gitlab.dkrz.de/k202009/"
-        "libaec, which was not read; h5py's build script names the GitHub repository since its "
-        "commit ff378a3",
+        "libaec, which was not read; install_libaec.sh in https://github.com/h5py/hdf5-manylinux "
+        "names the GitHub repository since commit ff378a3",
     ),
     "h5py/lzf/lzf/lzf_c.c": SourceText(
         repository="https://github.com/h5py/h5py",
@@ -183,7 +183,7 @@ LIBRARIES: tuple[BundledLibrary, ...] = (
         home_page="https://troydhanson.github.io/uthash/",
         text="hdf5/src/uthash.h",
         compiled_into=f"{_WINDOWS_HDF5}|{_LINUX_HDF5}",
-        evidence="source only: src/H5Cpkg.h of HDF5 2.0.0 includes uthash.h, and src/H5C.c, "
+        evidence="source only: src/H5private.h of HDF5 2.0.0 includes uthash.h, and src/H5C.c, "
         "src/H5Ctag.c and others use its macros",
     ),
     BundledLibrary(
