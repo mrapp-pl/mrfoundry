@@ -16,6 +16,7 @@ shells, the warning about the surface says so.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
@@ -380,18 +381,47 @@ def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
 def _overlap_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
     """Warning that closed shells overlap, for a watertight, consistently oriented mesh."""
     # Imported here: the shells module builds on SurfaceMesh.
-    from mrfoundry.geometry.shells import overlapping_shells
+    from mrfoundry.geometry.shells import enclosed_bodies, overlapping_shells
 
     overlapping = overlapping_shells(mesh, structure)
     if not overlapping:
         return None
-    return ImportWarning(
-        ImportWarningCode.OVERLAPPING_SHELLS,
-        f"{len(overlapping)} of the {len(structure.shells)} closed shells of the surface "
-        "(separate bodies) intersect or lie inside one another; the analysis uses their "
-        f"union, but the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) counts "
-        "the overlap more than once; merge the bodies in CAD if they form one casting",
+    count = len(structure.shells)
+    enclosed = enclosed_bodies(mesh, structure)
+    volume = f"the volume enclosed by the surface ({mesh.volume_m3:.6g} m3)"
+    one = len(enclosed) == 1
+    advice = (
+        f"if {'it is' if one else 'one is'} a void or the space of a core, reverse its normals so "
+        "that they point into the void, and do not merge it, which would delete it; if it is a "
+        "body of the casting, merge it with the one around it"
     )
+    others = dataclasses.replace(
+        structure, shells=tuple(s for k, s in enumerate(structure.shells) if k not in enclosed)
+    )
+    if enclosed and not overlapping_shells(mesh, others):
+        message = (
+            f"{len(enclosed)} of the {count} closed shells of the surface "
+            f"{'lies' if one else 'lie'} completely inside another one, with normals that point "
+            f"outwards as those of a body; the analysis takes {'it' if one else 'them'} for "
+            f"metal, so a void there is filled with metal, and {volume} counts "
+            f"{'it' if one else 'them'} more than once; {advice}"
+        )
+    else:
+        message = (
+            f"{len(overlapping)} of the {count} closed shells of the surface (separate bodies) "
+            f"intersect or lie inside one another; the analysis uses their union, but {volume} "
+            "counts the overlap more than once; "
+        )
+        if enclosed:
+            # First: merging deletes a void.
+            message += (
+                f"{len(enclosed)} of them {'lies' if one else 'lie'} completely inside another "
+                f"one and {'is' if one else 'are'} filled with metal: {advice}; merge the other "
+                "bodies in CAD if they form one casting"
+            )
+        else:
+            message += "merge the bodies in CAD if they form one casting"
+    return ImportWarning(ImportWarningCode.OVERLAPPING_SHELLS, message)
 
 
 def _validate_arrays(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> None:

@@ -500,9 +500,10 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "orientation in CAD."
         ),
         "overlapping_shells": (
-            "Separate bodies of the model overlap; the analysis uses their union, but the "
-            "volume of the surface counts the overlap more than once. Merge the bodies in "
-            "CAD if they form one casting."
+            "Separate bodies of the model overlap; the analysis uses their union, but the volume "
+            "of the surface counts the overlap more than once. If a body lies inside another one "
+            "and is meant as a void, reverse its normals and do not merge it: it is filled with "
+            "metal now. Merge the other bodies in CAD if they form one casting."
         ),
         "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
         "unit_unknown": (
