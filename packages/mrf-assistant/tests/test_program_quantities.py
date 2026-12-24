@@ -4,8 +4,8 @@ The model sees only the names in ``PROGRAM_QUANTITIES``: any other one can be a 
 file, so it is left out. A new warning whose quantity is missing there loses its name without an
 error. This test finds the quantities in the source of all packages below the assistant: the
 constants ``*_QUANTITY``, the mappings ``*_QUANTITIES`` and the names written into a call. A call
-that gives its quantity in another way fails too. Only a name that is passed on through a helper
-without the keyword ``quantity`` stays unseen.
+that gives its quantity in another way fails too. These stay unseen: a name that is passed on
+through a helper without the keyword ``quantity``, and a constant in a class or under an ``if``.
 """
 
 import ast
@@ -111,6 +111,8 @@ def _quantities(module_name: str, path: Path) -> set[str]:
     found = set(_written_names(tree))
     for name in _constant_names(tree):
         value = getattr(importlib.import_module(module_name), name)
+        if name.endswith("_QUANTITY"):
+            assert isinstance(value, str), f"{module_name}.{name} is not the name of a quantity"
         names = {value} if isinstance(value, str) else set(_values(value))
         assert all(isinstance(one, str) for one in names), f"{module_name}.{name} holds no names"
         found |= names
@@ -150,7 +152,8 @@ def test_every_quantity_can_be_read_from_the_source() -> None:
 
 
 def test_no_tool_uses_a_module_of_an_exception() -> None:
-    """It covers what the assistant imports itself, not what those functions call."""
+    """It covers what the assistant imports itself, not what those functions call. A name that a
+    package passes on, such as one from ``mrfoundry.workflow``, is seen in ``read_tools`` only."""
     used = set()
     for path in sorted(Path(read_tools.__file__).parent.glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
