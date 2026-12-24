@@ -1,5 +1,8 @@
 """Export of a STEP solid stored in the ``cad/`` folder of a project (``mrf export-step``).
 
+When the solid is the one made from the STEP casting model, the model under ``input/`` is read
+first: a model that is refused today stops the export, because an older version may have stored
+an incomplete solid from it (#2305).
 The solid is read from the project with :func:`mrfoundry.cad.read_cad_solid`, checked with
 OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 :func:`mrfoundry.cad.write_step`, which reads the new file back and compares it with the solid
@@ -20,7 +23,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.cad import (
     STEP_SUFFIXES,
     InvalidShapeError,
@@ -31,9 +36,11 @@ from mrfoundry.cad import (
     casting_model_to_cad,
     is_valid,
     read_cad_solid,
+    shape_from_step_bytes,
     volume_m3,
     write_step,
 )
+from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 
 __all__ = [
@@ -98,14 +105,43 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
     return name
 
 
+def _require_readable_model(loaded: LoadedProject, name: str) -> None:
+    """Raise a :class:`StepError` if ``name`` was made from a STEP model that is refused today.
+
+    ``mrf import`` stores the solid of ``input/<file>`` as ``cad/<file>``. A reader that did not
+    refuse the model yet may have left out a part of it, and the solid in ``cad/`` is then a
+    sound STEP file of the wrong part, which no check of the solid alone can notice. A solid
+    with another name was not made from the model, so the model is not read for it.
+    """
+    model = loaded.project.casting_model
+    if model is None or name != f"{CAD_DIR}{PurePosixPath(model.path).name}":
+        return
+    # The same unit rule as ``casting_model_to_cad``, which made the solid.
+    assumed = model.original_units if model.original_units in LENGTH_UNITS else None
+    try:
+        shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed, source=model.path)
+    except StepError as exc:
+        # The same type: the window picks its text by type.
+        raise type(exc)(
+            f"cannot read the casting model {model.path!r}, so the solid {name!r} made from it "
+            f"may be incomplete: {exc}; nothing was written; export the model again from CAD "
+            "and make a new project from it"
+        ) from exc
+
+
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
-    """Check the paths of an export (the first three errors of :func:`export_project_solid`)."""
+    """Check the paths of an export (the first errors of :func:`export_project_solid`)."""
     if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
         path_exists(output) and os.path.samefile(output, project)
     ):
         raise ValueError(f"the STEP file must differ from the project file: {output}")
+    # Before the check for an existing file, whose message suggests --force.
+    if file_suffix(output).lower() not in STEP_SUFFIXES:
+        raise ValueError(f"unknown STEP file suffix (use .step or .stp): {output}")
+    if writes_to_project_name(output):
+        raise ValueError(f"the STEP file is a link to a project file: {output}")
     if path_exists(output) and not overwrite:
         raise FileExistsError(f"STEP file already exists: {output} (use --force)")
 
@@ -130,6 +166,7 @@ def export_loaded_solid(
     name = _select_solid(
         _step_solids(loaded.cad_files), solid, model.path if model is not None else None
     )
+    _require_readable_model(loaded, name)
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
@@ -166,11 +203,13 @@ def export_project_solid(
     Raises:
         FileNotFoundError: ``project`` does not exist.
         FileExistsError: ``output`` exists and ``overwrite`` is false.
-        ValueError: ``output`` is the project file, or the project has no (or no such, or
-            several) solid.
+        ValueError: ``output`` is the project file or does not end in ``.step`` or ``.stp``
+            (in any case), it is a link to a ``.mrcast`` file, or
+            the project has no (or no such, or several) solid.
         ProjectFileError: ``project`` cannot be read.
         InvalidShapeError: the solid fails the OCCT validity check (nothing is written).
-        StepError: the stored solid cannot be read or written (a subclass such as
+        StepError: the STEP casting model the solid was made from cannot be read, so the solid
+            may be incomplete; or the stored solid cannot be read or written (a subclass such as
             :class:`NotClosedSolidError` is kept, with the solid's name in the message), or
             the file written differs from the solid when read back
             (:class:`~mrfoundry.cad.StepVerificationError`). The file is checked before it is
@@ -178,9 +217,9 @@ def export_project_solid(
             (``overwrite``) is left unchanged.
         OSError: ``project`` cannot be read, ``output`` cannot be written (for example no
             permission or a full disk; the error names ``output``, which is left as it was, see
-            :func:`mrfoundry.cad.write_step`), or the temporary file the solid is read through
-            cannot be written (the message names the solid, and the folder for temporary files
-            if that is the cause, see :func:`mrfoundry.cad.read_cad_solid`).
+            :func:`mrfoundry.cad.write_step`), or the temporary file the model or the solid is
+            read through cannot be written (the message names that file, and the folder for
+            temporary files if that is the cause, see :func:`mrfoundry.cad.read_cad_solid`).
     """
     check_step_arguments(project, output, overwrite=overwrite)
     return export_loaded_solid(load_project(project), output, schema, solid)

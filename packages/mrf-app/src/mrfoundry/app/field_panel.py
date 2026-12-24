@@ -89,6 +89,7 @@ from mrfoundry.mesh.resolution import (
 )
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
@@ -769,5 +770,12 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "With the entered ingate areas the smallest element of the gating system is not "
                 "the calculated choke, so the pour does not take the requested pour time."
+            )
+        if warning.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
+            return self.tr(
+                "The entered areas of all ingates together are larger than the whole surface of "
+                "the casting. Ingates of this size cannot exist: check the unit in which the "
+                "areas were entered. An ingate velocity calculated from a wrong area, and its "
+                "velocity check, have no meaning until the areas are corrected."
             )
         return warning.message

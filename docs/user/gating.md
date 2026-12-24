@@ -198,6 +198,27 @@ out, and a warning names it:
 Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
 the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
+### Entered ingate areas that do not fit on the casting
+
+The metal enters the casting through its surface, so the ingates together cannot be larger than the
+whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
+of all ingates together, 50000 cm², are larger than the whole surface of the casting, 600 cm². Ingates
+of this size cannot exist: check the unit in which the areas were entered".
+
+The usual reason is a wrong unit. The panel takes ingate areas in cm², the input file in m²: 5 cm² is
+`area_m2 = 0.0005` in the file, not `area_m2 = 5.0`. The calculation still uses the areas as entered.
+The velocity can then be far too low, and the column "Velocity check" can read "within the limit" although
+the velocity in the real ingates is above it. Correct the areas and calculate again. If the
+areas are right, check the size of the casting model: it may have been read in the wrong unit.
+
+- The areas of all ingates count, also of an ingate that is left out because the metal does not reach
+  it.
+- The warning finds only areas that are impossible. An area that is ten times too large usually still
+  fits on the casting, so compare the areas in the table of ingates with your drawing.
+- Without entered areas the calculation takes them from the gating ratio and does not compare them
+  with the surface.
+- Without a pour time the areas are not used, so they are not checked either.
+
 ### Limits of the model
 
 The panels do not show this list. Keep it in mind when you use a result:
@@ -219,6 +240,9 @@ The panels do not show this list. Keep it in mind when you use a result:
   is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
   are not adjusted: the left-out ingate keeps its share of the total ingate area.
+- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
+  when they are together larger than it. An area that is wrong but still fits on the casting is not
+  found, and areas from the gating ratio are not compared with the surface.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 
