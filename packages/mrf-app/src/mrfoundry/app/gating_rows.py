@@ -30,7 +30,6 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from itertools import combinations
 from typing import Final
 
 from mrfoundry.app.feeding_zone_rows import MISSING
@@ -43,6 +42,7 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.report.digits import level_digits
 from mrfoundry.workflow import GatingCalculation, GatingSizing, PourTimeMethod
 
 __all__ = [
@@ -62,10 +62,6 @@ _SIGNIFICANT_DIGITS: Final = 4
 
 _EXACT_DIGITS: Final = 17
 """Significant digits that tell any two different floats apart."""
-
-_STEP_RTOL: Final = 1e-6
-"""Relative tolerance of a difference of one step of the casting height, for the float residue
-of two levels far from the origin."""
 
 
 class GatingRowGroup(StrEnum):
@@ -235,14 +231,6 @@ def _percent(fraction: float) -> float:
     return 100.0 * fraction
 
 
-def _decimal_exponent(value: float, digits: int) -> int:
-    """The power of ten of the first digit of ``value`` rounded to ``digits`` significant digits;
-    0 for zero and for a value that is not finite."""
-    if not math.isfinite(value):
-        return 0
-    return int(f"{value:.{digits - 1}e}".partition("e")[2])
-
-
 @dataclass(frozen=True)
 class _Unit:
     """An SI unit with the unit it is shown in; a magnitude below ``zero_below`` (SI) is 0."""
@@ -281,29 +269,16 @@ class _Cells:
         return GatingCell(value, unit.si, text, unit.shown)
 
     def levels(self, values: tuple[float, ...], height: float) -> tuple[GatingCell, ...]:
-        """Levels in model coordinates, each at least as fine as the usual digits of ``height``.
-
-        Two levels that differ by a step of the last digit of ``height`` or more never read the
-        same: where rounding would write them so, all levels get one more digit.
-        """
-        height_exponent = _decimal_exponent(height, _SIGNIFICANT_DIGITS)
-        digits = [
-            _SIGNIFICANT_DIGITS + max(0, _decimal_exponent(value, _EXACT_DIGITS) - height_exponent)
-            for value in values
-        ]
-        cells = self._level_cells(values, digits)
-        step = 10.0 ** (height_exponent - _SIGNIFICANT_DIGITS + 1) * (1.0 - _STEP_RTOL)
-        if any(
-            first.text == second.text and abs(value - other) >= step
-            for (value, first), (other, second) in combinations(zip(values, cells, strict=True), 2)
-        ):
-            cells = self._level_cells(values, [count + 1 for count in digits])
-        return cells
-
-    def _level_cells(self, values: tuple[float, ...], digits: list[int]) -> tuple[GatingCell, ...]:
+        """Levels in model coordinates, each at least as fine as the usual digits of ``height``
+        (:func:`~mrfoundry.report.digits.level_digits`)."""
+        digits = level_digits(
+            [_LENGTH.convert(display_zero(value, _LENGTH.zero_below)) for value in values],
+            _LENGTH.convert(height),
+            height_digits=_SIGNIFICANT_DIGITS,
+            min_digits=_SIGNIFICANT_DIGITS,
+        )
         return tuple(
-            self.cell(value, _LENGTH, min(count, _EXACT_DIGITS))
-            for value, count in zip(values, digits, strict=True)
+            self.cell(value, _LENGTH, count) for value, count in zip(values, digits, strict=True)
         )
 
     def pair(self, value: float, limit: float, unit: _Unit) -> tuple[GatingCell, GatingCell]:
