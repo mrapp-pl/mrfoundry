@@ -771,6 +771,7 @@ def _assert_shows(watch: SessionWatch, expected: "GatingCalculation", warnings: 
     values = [row[1:] for row in _table(panel.value_table)]
     assert [text(m2_to_cm2(sizing.choke_area_m2)), "cm²"] in values
     assert [text(sizing.pour_time_s), "s"] in values
+    assert sizing.velocities is not None
     velocities = [text(ingate.velocity_m_per_s) for ingate in sizing.velocities.ingates]
     rows = _table(panel.ingate_table)
     assert [row[4] for row in rows] == velocities

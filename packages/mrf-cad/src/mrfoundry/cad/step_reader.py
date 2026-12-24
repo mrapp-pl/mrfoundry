@@ -155,12 +155,18 @@ class StepReader:
             )
         else:
             if unit.partly_declared:
+                assumed = (
+                    "the parts without one were not converted (their numbers were read as "
+                    "meters, so they may be 1000 times too large)"
+                    if unit.partly_in_meters
+                    else "any numbers of the model without one, such as the positions of parts, "
+                    "were read in the unit of other parts"
+                )
                 found.append(
                     ImportWarning(
                         ImportWarningCode.UNIT_UNKNOWN,
-                        f"{path.name} declares a length unit for some parts only; the parts "
-                        "without one were not converted (their numbers were read as meters, "
-                        f"so they may be 1000 times too large), '{unit.name}' is reported",
+                        f"{path.name} declares a length unit for some parts only; {assumed}, "
+                        f"'{unit.name}' is reported",
                     )
                 )
             if not unit.consistent:
