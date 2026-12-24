@@ -91,6 +91,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mrfoundry.assistant.answering import Answer, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES, logged_comparison, split_reference
 from mrfoundry.assistant.provider import (
     AssistantMessage,
     LLMProvider,
@@ -268,8 +269,9 @@ class ExpectedCall(_Strict):
 
     any_of: tuple[str, ...] = Field(min_length=1)
     """Tools that give the needed result; one of them is enough."""
-    arguments: Mapping[str, float | int | str] = Field(default_factory=dict)
-    """The arguments that are not null, in SI units."""
+    arguments: Mapping[str, float | int | str | tuple[str, ...]] = Field(default_factory=dict)
+    """The arguments that are not null, in SI units. A list has the references of a comparison:
+    their order and the number of their call do not count."""
 
     def is_made_by(self, record: ToolCallRecord) -> bool:
         """Whether the tool of ``record`` is one of these, whatever its arguments."""
@@ -281,7 +283,7 @@ class ExpectedCall(_Strict):
             return False
         arguments = dict(self.arguments)
         given = {key: value for key, value in record.inputs.data.items() if value is not None}
-        if given == arguments:
+        if _without_calls(given) == _without_calls(arguments):
             return True
         if record.output is None:
             return False
@@ -289,6 +291,16 @@ class ExpectedCall(_Strict):
             read_only_registry(), CallLog(), context, record.tool_name, arguments
         ).output
         return expected is not None and expected.data == record.output.data
+
+
+def _without_calls(arguments: Mapping[str, object]) -> dict[str, object]:
+    """Return the arguments with the paths alone of references, in one order."""
+    return {
+        key: sorted(split_reference(str(item))[1] for item in value)
+        if isinstance(value, tuple)
+        else value
+        for key, value in arguments.items()
+    }
 
 
 class ExpectedValue(_Strict):
@@ -303,6 +315,8 @@ class ExpectedValue(_Strict):
     unit: str
     zone: int | None = None
     """Zone the value belongs to, when the output numbers it."""
+    compared_as: Literal["smallest", "largest"] | None = None
+    """What the answer must say about the value, with a result of the comparison tool."""
     relative_tolerance: float = Field(ge=0.0, lt=1.0)
     """Between the hand calculation and the tool, for the voxels and the flat faces of a round
     solid. The program rounds what the answer shows."""
@@ -312,8 +326,9 @@ class ExpectedValue(_Strict):
         """Whether the answer shows an entry of ``records`` that is this value."""
         return any(
             self._is(record, number)
-            for record, path in _shown_entries(answer, records)
+            for record, path, ranks in _shown_entries(answer, records)
             if record.output is not None and path.startswith(self.inside)
+            if self.compared_as is None or self.compared_as in ranks
             for number in record.output.numbers()
             if number.path == path
         )
@@ -330,14 +345,36 @@ class ExpectedValue(_Strict):
 
 def _shown_entries(
     answer: Answer, records: Sequence[ToolCallRecord]
-) -> Iterator[tuple[ToolCallRecord, str]]:
-    """Return the entries of ``records`` that the answer shows, with their paths."""
+) -> Iterator[tuple[ToolCallRecord, str, tuple[str, ...]]]:
+    """Return the entries of ``records`` that the answer shows, with their paths.
+
+    An entry of a comparison also has what the answer says about it: ``smallest``, ``largest``.
+    """
     by_id = {record.call_id: record for record in records}
     for part in answer.parts:
-        if part.kind is AnswerPartKind.LOGGED_VALUE and part.path is not None:
-            record = by_id.get(part.call_id or "")
-            if record is not None:
-                yield record, part.path
+        if part.kind is not AnswerPartKind.LOGGED_VALUE or part.path is None:
+            continue
+        record = by_id.get(part.call_id or "")
+        if record is None:
+            continue
+        if record.tool_name != COMPARE_VALUES:
+            yield record, part.path, ()
+            continue
+        result = logged_comparison(records, record)
+        if result is None:  # it compares a call that is not an expected one
+            continue
+        shown: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+            "/smallest": [(result.smallest[0], ("smallest",))],
+            "/largest": [(result.largest[0], ("largest",))],
+            "/ascending": [
+                (result.ascending[0].reference, ("smallest",)),
+                *((item.reference, ()) for item in result.ascending[1:-1]),
+                (result.ascending[-1].reference, ("largest",)),
+            ],
+        }
+        for reference, ranks in shown[part.path]:
+            call_id, path = split_reference(reference)
+            yield by_id[call_id], path, ranks
 
 
 def _entry(record: ToolCallRecord, path: str) -> object:
@@ -436,8 +473,8 @@ class Scenario(_Strict):
     names_texts: tuple[Literal["name", "alloy_id"], ...] = ()
     """Texts of the project that the answer must show."""
     warnings: tuple[str, ...] = ()
-    """Quantities of the warnings that must be in the log and that the answer must show. The
-    program adds them to every answer, so this tests the program, not the model."""
+    """Quantities or codes of the warnings that must be in the log and that the answer must show.
+    The program adds them to every answer, so this tests the program, not the model."""
     wrong_sentences: tuple[str, ...] = ()
     """Sentences that are wrong in every answer to this question."""
     wrong_answers: tuple[str, ...] = ()
@@ -978,7 +1015,12 @@ def _score_answer(
     texts = {part.text for part in answer.parts if part.kind is AnswerPartKind.FILE_TEXT}
     expected_texts = {getattr(project, name) for name in scenario.names_texts}
     shown = [part.text for part in answer.parts if part.kind is AnswerPartKind.WARNING]
-    warnings = {warning.quantity: warning.message for record in log for warning in record.warnings}
+    warnings = {
+        name: warning.message
+        for record in log
+        for warning in record.warnings
+        for name in (warning.code, warning.quantity)
+    }
     content = [
         *(
             f"no value {expected.value} {expected.unit} of {' or '.join(expected.any_of)}"
@@ -1041,7 +1083,7 @@ def run_scenario(
     try:
         result = answer_question(
             provider,
-            read_only_registry(),
+            read_only_registry(log),
             log,
             context,
             conversation,

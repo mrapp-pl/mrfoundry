@@ -39,6 +39,7 @@ from typing import Final
 
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES
 from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.logged_phrase import CallView
 from mrfoundry.assistant.provider import (
@@ -277,6 +278,7 @@ def answer_question(
                 *_riser_selections(accepted, log),
             ],
             {definition["name"] for definition in registry.definitions()},
+            wording,
         ),
     )
 
@@ -372,7 +374,10 @@ class _Warnings:
     warning with it that is not stored in the same way.
     """
 
-    def __init__(self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning]) -> None:
+    def __init__(
+        self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning], wording: Wording
+    ) -> None:
+        self._wording = wording
         self._times: Counter[str] = Counter()
         self._own: set[str] = set()
         for record in calls:  # two calls often have the same warning, which is not a second one
@@ -401,15 +406,16 @@ class _Warnings:
         if text not in self._listed:
             self.left_out += times
             return None
-        source = "from the program"
+        line = self._wording.program_warning
         if text not in self._own:
-            source = "stored in the project"
+            line = self._wording.stored_warning
             text = _file_text(warning.message)
-        count = f", {times} times" if times > 1 else ""
+        count = self._wording.times.format(times) if times > 1 else ""
         # In quotes and without its quantity: a stored warning comes from the project, and both
         # can hold any sentence.
-        quoted = f"\u201c{text}\u201d" if text else "it has no text"
-        return AnswerPart(AnswerPartKind.WARNING, f"Warning {source}{count}: {quoted}", call_id)
+        message = self._wording.message.format(text) if text else self._wording.no_message
+        shown = line.format(times=count, message=message)
+        return AnswerPart(AnswerPartKind.WARNING, shown, call_id)
 
 
 def _shown(
@@ -419,11 +425,12 @@ def _shown(
     stored: Container[LoggedWarning],
     remarks: Sequence[AnswerPart],
     tool_names: Container[str],
+    wording: Wording,
 ) -> Answer:
     """Return the parts of an answer; ``stored`` has the warnings of the project."""
     *segments, note = resolved.segments
     parts: list[AnswerPart | None] = []
-    warnings = _Warnings(calls, stored)
+    warnings = _Warnings(calls, stored, wording)
     for segment in segments:
         if segment.warning is not None:
             parts.append(warnings.part(segment.warning, segment.call_id))
@@ -443,18 +450,30 @@ def _shown(
         warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
     )
     if warnings.left_out:
-        text = f"Warnings stored in the project that are not listed here: {warnings.left_out}"
+        text = wording.not_listed.format(warnings.left_out)
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
     failed = {record.tool_name: record.call_id for record in calls if record.output is None}
     for tool_name, call_id in failed.items():
-        if tool_name not in worked:
+        # A comparison that was refused leaves no result out: its values are there.
+        if tool_name not in worked and tool_name != COMPARE_VALUES:
             # The model can ask for a tool with any name, also with a number in it.
-            name = tool_name if tool_name in tool_names else "a tool that does not exist"
-            text = f"Warning from the program: {name} gave no result"
+            name = tool_name if tool_name in tool_names else wording.unknown_tool
+            message = wording.no_result.format(name)
+            text = wording.program_warning.format(times="", message=message)
             parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
     parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
     return Answer(tuple(part for part in parts if part is not None))
+
+
+def _entries(resolved: ResolvedAnswer) -> list[tuple[str | None, str]]:
+    """Return the call and the path of every value in an answer, also of the compared ones."""
+    return [
+        (call_id, path)
+        for segment in resolved.segments
+        for call_id, path in ((segment.call_id, segment.path), *segment.compared)
+        if path is not None
+    ]
 
 
 def _moved_points(
@@ -465,13 +484,13 @@ def _moved_points(
     The calculation gives no warning for a large distance, so the answer has to show it.
     """
     paths = dict.fromkeys(
-        (segment.call_id, f"/ingates/{match['index']}/snap_distance_m")
-        for segment in resolved.segments
-        if segment.path is not None and (match := _INGATE_RE.match(segment.path))
+        (call_id, f"/ingates/{match['index']}/snap_distance_m")
+        for call_id, path in _entries(resolved)
+        if (match := _INGATE_RE.match(path))
     )
     shown = {(segment.call_id, segment.path) for segment in resolved.segments}
     return [
-        _remark("Entered point moved to the casting: {}", call_id, path, log, wording, user_texts)
+        _remark(wording.moved_point, call_id, path, log, wording, user_texts)
         for call_id, path in paths
         if (call_id, path) not in shown
     ]
@@ -485,11 +504,7 @@ def _radius_errors(
     The analysis knows the distance to the surface only at the voxel centers and gives no warning
     for that.
     """
-    call_ids = {
-        segment.call_id
-        for segment in resolved.segments
-        if segment.path is not None and _INSCRIBED_RADIUS_RE.match(segment.path)
-    }
+    call_ids = {call_id for call_id, path in _entries(resolved) if _INSCRIBED_RADIUS_RE.match(path)}
     parts = []
     for record in log.records:
         if record.call_id not in call_ids or record.output is None:
@@ -522,9 +537,9 @@ def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
         "bound for that is given."
     )
     return [
-        AnswerPart(AnswerPartKind.REMARK, text, segment.call_id, segment.path)
-        for segment in resolved.segments
-        if segment.path is not None and _NECK_RADIUS_RE.match(segment.path)
+        AnswerPart(AnswerPartKind.REMARK, text, call_id, path)
+        for call_id, path in _entries(resolved)
+        if _NECK_RADIUS_RE.match(path)
     ][:1]
 
 
@@ -534,9 +549,9 @@ def _deficit_errors(
     """Say for every deficit of a feeding route in an answer how far off it can be."""
     records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
     paths = dict.fromkeys(
-        (segment.call_id, f"{match[1]}_error_m")
-        for segment in resolved.segments
-        if segment.path is not None and (match := _DEFICIT_RE.match(segment.path))
+        (call_id, f"{match[1]}_error_m")
+        for call_id, path in _entries(resolved)
+        if (match := _DEFICIT_RE.match(path))
     )
     parts = []
     for call_id, path in paths:
@@ -561,7 +576,7 @@ def _riser_selections(resolved: ResolvedAnswer, log: CallLog) -> list[AnswerPart
 
     The remark on a deficit says it already.
     """
-    shown = [(one.call_id, one.path) for one in resolved.segments if one.path is not None]
+    shown = _entries(resolved)
     named = {call_id for call_id, path in shown if _DEFICIT_RE.match(path)}
     call_ids = {call_id for call_id, path in shown if path.startswith("/routes/")} - named
     texts = {

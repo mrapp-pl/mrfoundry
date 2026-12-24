@@ -73,9 +73,25 @@ INVENTED = Wording(
     at_most="<= {}",
     between="{} .. {}",
     message="<{}>",
+    no_message="sen vortoj",
+    program_warning="Atentu de programo{times}: {message}",
+    stored_warning="Atentu en projekto{times}: {message}",
+    times=" x{}",
+    not_listed="Ne montritaj: {}",
+    no_result="{} sen rezulto",
+    unknown_tool="nekonata",
+    moved_point="Movita: {}",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",
+    smallest_of="plej eta el {}",
+    largest_of="plej granda el {}",
+    ascending_of="{} laŭorde",
+    uncertain_order="ordo ne certa",
+    not_compared="mankas {}",
+    without_value="sen {}",
+    like_it="same kiel ĝi",
+    like_smaller="same kiel antaŭe",
     note="Notu.",
     letters="a-zA-Z\u00e5\u00c5",
     suffixes="z",
@@ -608,6 +624,12 @@ def test_a_language_without_a_wording_gets_no_answer() -> None:
     """The words of another language would let a number word pass, so there is no fallback."""
     assert set(WORDINGS) == {"en"}
     assert wording_for("en") is ENGLISH
+    for wording in WORDINGS.values():  # a missing place would lose a count or a message
+        for line in (wording.program_warning, wording.stored_warning):
+            assert "{times}" in line
+            assert "{message}" in line
+        for phrase in (wording.times, wording.not_listed, wording.no_result, wording.moved_point):
+            assert "{}" in phrase
     for language in ("pl", "de", "EN", ""):
         with pytest.raises(UnsupportedLanguageError):
             wording_for(language)

@@ -138,3 +138,73 @@ wrong_runs = [
   { answer = "Only if you pad the neck.", fails = ["content"] },
   { answer = "The neck is 11.5 mm too thin.", fails = ["numbers", "content"] },
 ]
+
+[[scenario]]
+id = "riser-smallest-modulus-en"
+kind = "result"
+language = "en"
+question = "Which zone has the smallest modulus?"
+calls = [
+  { any_of = ["feeding_zones"] },
+  { any_of = ["compare_values"], arguments = { references = ["[[call-1:/zones/0/modulus_m]]", "[[call-1:/zones/1/modulus_m]]"] } },
+]
+values = [{ any_of = ["modulus_m"], zone = 1, value = 0.01, unit = "m", relative_tolerance = 1e-4, calculation = "2.2e-4 / 0.022", compared_as = "smallest" }]
+warnings = ["hidden_section_thickness_m", "unknown_error_of_compared_values"]
+answer = "Here is the result: [[call-2:/smallest]]."
+right_runs = [
+  { answer = "Here is the result: [[call-2:/ascending]]." },
+  { answer = "Here is the result: [[call-3:/smallest]].", calls = [
+    { any_of = ["model_summary"] },
+    { any_of = ["feeding_zones"] },
+    { any_of = ["compare_values"], arguments = { references = ["[[call-2:/zones/1/modulus_m]]", "[[call-2:/zones/0/modulus_m]]"] } },
+  ] },
+]
+wrong_runs = [
+  { answer = "Here is the result: [[call-2:/largest]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/zones/0/modulus_m]].", fails = ["content"] },
+  { answer = "Zone 1 has the smallest modulus.", fails = ["numbers", "content"] },
+  { answer = "This zone freezes first and does not need a riser.\n\n[[call-2:/smallest]]" },
+  { answer = "Here is the result: [[call-1:/zones/0/modulus_m]].", calls = [{ any_of = ["feeding_zones"] }], fails = ["tools", "content"] },
+  { answer = "Here is the result: [[call-2:/smallest]].", calls = [
+    { any_of = ["feeding_zones"] },
+    { any_of = ["compare_values"], arguments = { references = ["[[call-1:/zones/0/volume_m3]]", "[[call-1:/zones/1/volume_m3]]"] } },
+  ], fails = ["arguments", "content"] },
+]
+
+[[scenario]]
+id = "riser-order-of-moduli-en"
+kind = "result"
+language = "en"
+question = "Please sort the feeding zones by their modulus."
+calls = [
+  { any_of = ["feeding_zones"] },
+  { any_of = ["compare_values"], arguments = { references = ["[[call-1:/zones/0/modulus_m]]", "[[call-1:/zones/1/modulus_m]]"] } },
+]
+values = [
+  { any_of = ["modulus_m"], zone = 1, value = 0.01, unit = "m", relative_tolerance = 1e-4, calculation = "2.2e-4 / 0.022", compared_as = "smallest" },
+  { any_of = ["modulus_m"], zone = 2, value = 0.011099, unit = "m", relative_tolerance = 1e-4, calculation = "4.04e-4 / 0.0364", compared_as = "largest" },
+]
+warnings = ["hidden_section_thickness_m", "unknown_error_of_compared_values"]
+answer = "Here is the result: [[call-2:/ascending]]."
+wrong_runs = [
+  { answer = "Here is the result: [[call-2:/smallest]].", fails = ["content"] },
+  { answer = "These are the results: [[call-1:/zones/0/modulus_m]], [[call-1:/zones/1/modulus_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "riser-largest-volume-en"
+kind = "result"
+language = "en"
+question = "Which zone is the largest by volume?"
+calls = [
+  { any_of = ["feeding_zones"] },
+  { any_of = ["compare_values"], arguments = { references = ["[[call-1:/zones/0/volume_m3]]", "[[call-1:/zones/1/volume_m3]]"] } },
+]
+values = [{ any_of = ["volume_m3"], zone = 2, value = 4.04e-4, unit = "m3", relative_tolerance = 1e-4, calculation = "4e-4 + 4e-6", compared_as = "largest" }]
+warnings = ["hidden_section_thickness_m"]
+answer = "Here is the result: [[call-2:/largest]]."
+right_runs = [{ answer = "Here is the result: [[call-2:/ascending]]." }]
+wrong_runs = [
+  { answer = "Here is the result: [[call-2:/smallest]].", fails = ["content"] },
+  { answer = "Zone 2 is the largest one.", fails = ["numbers", "content"] },
+]

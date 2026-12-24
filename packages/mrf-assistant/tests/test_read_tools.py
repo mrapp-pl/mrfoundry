@@ -20,6 +20,7 @@ from mrfoundry.assistant import answering, read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import Answer, AnswerPart, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES, EVEN_FLOW
 from mrfoundry.assistant.provider import (
     AssistantMessage,
     ScriptedProvider,
@@ -904,6 +905,16 @@ def test_moved_point_is_shown_once_for_each_ingate(
     assert kinds.count(AnswerPartKind.REMARK) == count
 
 
+def test_moved_point_is_in_the_words_of_the_language(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(ENGLISH, moved_point="M {}")
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    answer = _answer_about_ingates(dumbbell, "The result: [[call-1:/ingates/1/velocity_m_per_s]].")
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert remark.text.startswith("M snap distance of ingate 2")
+
+
 def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: ToolContext) -> None:
     answer = _answer_about_ingates(
         dumbbell,
@@ -922,6 +933,34 @@ def _old_field(*args: Any) -> DistanceField:
         reference=DistanceReference.OUTSIDE_VOXEL_CENTER,
         triangle=None,
     )
+
+
+@pytest.mark.parametrize("flow_split", [None, (0.4, 0.6)])
+def test_flows_that_follow_from_the_areas_are_compared_with_a_warning(
+    dumbbell: ToolContext, flow_split: tuple[float, ...] | None
+) -> None:
+    ingates = (
+        IngateInput((0.0, 0.05, 0.0), area_m2=0.0003),
+        IngateInput((0.23, 0.05, 0.02), area_m2=0.0009),
+    )
+    gating = _entered(_gating(ingates=ingates, flow_split=flow_split))
+    log = CallLog()
+    registry, context = read_only_registry(log), _with_mold(dumbbell, gating=gating)
+    source = execute(registry, log, context, "gating_calculation", {})
+
+    def compare(path: str) -> ToolCallRecord:
+        references = [f"[[call-1:{path.format(index)}]]" for index in (0, 1)]
+        return execute(registry, log, context, COMPARE_VALUES, {"references": references})
+
+    for name in ("velocity_m_per_s", "flow_m3_per_s"):
+        own = () if flow_split else (EVEN_FLOW,)
+        assert compare(f"/ingates/{{}}/{name}").warnings == (*own, *source.warnings)
+    assert compare("/ingates/{}/area_m2").warnings == source.warnings
+    # An ingate without metal has these too.
+    for path in ("/entered/ingates/{}/area_m2", "/sizing/ingate_areas_m2/{}"):
+        error = compare(path).error
+        assert error is not None
+        assert "without metal" in error.message
 
 
 def _answer_about_radii(context: ToolContext, answer: str) -> Answer:
@@ -1318,3 +1357,50 @@ def test_a_changed_selection_is_named_with_every_value(four_cubes: ToolContext) 
     paths = ("call-1:/routes/1/is_connected_to_riser", "call-2:/routes/2/is_connected_to_riser")
     resolved = resolve_answer("\n".join(f"[[{path}]]" for path in paths), log=log, wording=ENGLISH)
     assert [part.text[-3:] for part in answering._riser_selections(resolved, log)] == [": 1", ": 4"]
+
+
+def test_a_comparison_of_radii_carries_their_remarks(dumbbell: ToolContext) -> None:
+    log = CallLog()
+    registry = read_only_registry(log)
+    execute(registry, log, dumbbell, "feeding_zones", {})
+    for paths, starts in (
+        (("/zones/0/inscribed_radius_m", "/zones/1/inscribed_radius_m"), ["Inscribed radius of"]),
+        (("/zones/0/modulus_m", "/zones/1/modulus_m"), []),
+    ):
+        references = [f"[[call-1:{path}]]" for path in paths]
+        call_id = execute(
+            registry, log, dumbbell, COMPARE_VALUES, {"references": references}
+        ).call_id
+        text = f"Result: [[{call_id}:/smallest]]."
+        resolved = resolve_answer(text, log=log, wording=ENGLISH)
+        remarks = answering._radius_errors(resolved, log, ENGLISH, ())
+        assert [part.text[:19] for part in remarks] == starts
+
+
+def test_compared_deficits_say_how_far_off_each_can_be(four_cubes: ToolContext) -> None:
+    references = [f"[[call-1:/routes/{index}/max_deficit_m]]" for index in (0, 1)]
+    log = CallLog()
+    turns = [
+        AssistantMessage("", (ToolRequest("x", "feeding_routes", {}),)),
+        AssistantMessage("", (ToolRequest("y", COMPARE_VALUES, {"references": references}),)),
+        AssistantMessage("[[call-2:/largest]]"),
+    ]
+    answer = answer_question(
+        ScriptedProvider(turns),
+        read_only_registry(log),
+        log,
+        _with_risers(four_cubes, 1),
+        [UserMessage("Which route needs the most padding?")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=3,
+        max_tool_calls=2,
+    ).answer
+    assert answer is not None
+    remarks = [part.text for part in answer.parts if part.kind is AnswerPartKind.REMARK]
+    assert len(remarks) == 2  # the zone that is compared but not shown has one too
+    for remark, zone in zip(remarks, (3, 2), strict=True):
+        assert remark.startswith("Deficit of radius (zones with a riser: 1): ")
+        assert f"on the route of zone {zone}: " in remark
+    assert "without a value: 1 more" in answer.text  # no route reaches zone 4

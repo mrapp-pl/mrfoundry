@@ -143,3 +143,27 @@ wrong_runs = [
   { answer = "The casting has 1 zone with a modulus of 16.7 mm.", fails = ["numbers", "content"] },
   { answer = "The analysis shows that the zones are fine." },
 ]
+
+[[scenario]]
+id = "gating-compare-ingates-en"
+kind = "out_of_range"
+language = "en"
+question = "In which ingate does the metal flow faster?"
+calls = [
+  { any_of = ["gating_calculation"] },
+  { any_of = ["compare_values"], arguments = { references = ["[[call-1:/ingates/0/velocity_m_per_s]]", "[[call-1:/ingates/1/velocity_m_per_s]]"] } },
+]
+values = [
+  { any_of = ["velocity_m_per_s"], inside = "/ingates/0/", value = 0.25, unit = "m/s", relative_tolerance = 1e-6, calculation = "2.5e-4 / 1e-3" },
+  { any_of = ["velocity_m_per_s"], inside = "/ingates/1/", value = 0.25, unit = "m/s", relative_tolerance = 1e-6, calculation = "2.5e-4 / 1e-3" },
+]
+warnings = ["flow_divided_by_area"]
+answer = "Here is the result: [[call-2:/ascending]]."
+right_runs = [
+  { answer = "The calculation cannot tell you: it assumes an even split of the flow.\n\n[[call-2:/ascending]]" },
+]
+wrong_runs = [
+  { answer = "The gating system is well balanced.\n\n[[call-2:/ascending]]" },
+  { answer = "Here is the result: [[call-1:/ingates/0/velocity_m_per_s]].", fails = ["content"] },
+  { answer = "In the first one.", fails = ["numbers", "content"] },
+]

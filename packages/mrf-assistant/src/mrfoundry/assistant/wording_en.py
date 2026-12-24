@@ -126,9 +126,25 @@ ENGLISH: Final = Wording(
     at_most="at most {}",
     between="{} to {}",
     message="\u201c{}\u201d",
+    no_message="it has no text",
+    program_warning="Warning from the program{times}: {message}",
+    stored_warning="Warning stored in the project{times}: {message}",
+    times=", {} times",
+    not_listed="Warnings stored in the project that are not listed here: {}",
+    no_result="{} gave no result",
+    unknown_tool="a tool that does not exist",
+    moved_point="Entered point moved to the casting: {}",
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",
+    smallest_of="smallest of {} compared values",
+    largest_of="largest of {} compared values",
+    ascending_of="{} compared values, the smallest first",
+    uncertain_order="order not certain",
+    not_compared="not compared: {} more",
+    without_value="without a value: {} more",
+    like_it="equal to it within rounding and stated uncertainty",
+    like_smaller="equal to a smaller one within rounding and stated uncertainty",
     note=(
         "Values and warnings come from the program's calculations. The text around them was "
         "written by a language model and is not checked."
@@ -189,7 +205,7 @@ ENGLISH: Final = Wording(
         r"sufficien\w+|insufficien\w+|suffice\w*|adequate\w*|inadequate\w*|too|"
         r"max|min|maxim\w+|minim\w+|limit\w*|threshold\w*|compar\w+|match\w*|meets?|met|"
         r"satisf\w+|as \w+ as|superior|inferior|excessive\w*|outrank\w*|outperform\w*|"
-        r"pass(?:es|ed)|fail\w*|huge|tiny|fulfil\w*|"
+        r"pass(?:es|ed)|fail\w*|false\w*|untrue|opposite\w*|contrary|revers\w+|huge|tiny|fulfil\w*|"
         # Calculating words.
         r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|"
         r"average\w*|mean|median|totals?|totall\w+|per|squared?|cubed|negative|"
