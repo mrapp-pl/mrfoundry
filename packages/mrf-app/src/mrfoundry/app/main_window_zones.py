@@ -112,7 +112,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failed = False
-    window.feeding_zone_panel.set_analysis(result)
+    window.feeding_zone_panel.set_analysis(result, shown.warnings)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()

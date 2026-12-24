@@ -27,6 +27,10 @@ the warnings of the hot spots, pairs and unmatched hot spots of the convergence 
 :attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
 about the whole casting stands without a name, or with its grid in the convergence check.
 
+The warnings stored with the analysis the zones come from (its import and its grid) are listed
+before those of the hot spot step: a gap closed by the grid, for example, joins two zones, and
+the hot spot step cannot see it. A line that would repeat an earlier one is left out.
+
 Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 """
 
@@ -66,6 +70,7 @@ from mrfoundry.app.feeding_zone_rows import (
     length_mm_text,
     neck_rows,
     position_mm_texts,
+    without_repeated_wall,
     zone_rows,
 )
 from mrfoundry.app.field_panel import format_spacing_mm
@@ -214,6 +219,7 @@ class FeedingZonePanel(QDockWidget):
             | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._analysis: FeedingZoneAnalysis | None = None
+        self._stored_warnings: tuple[AnalysisWarning, ...] = ()
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._busy = False
@@ -342,12 +348,19 @@ class FeedingZonePanel(QDockWidget):
         """The feeding routes shown, or ``None``."""
         return self._routes
 
-    def set_analysis(self, analysis: FeedingZoneAnalysis | None) -> None:
+    def set_analysis(
+        self,
+        analysis: FeedingZoneAnalysis | None,
+        stored_warnings: Iterable[AnalysisWarning] = (),
+    ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
+        ``stored_warnings`` are those of the distance-field analysis ``analysis`` was
+        computed from; they are listed before its own.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
+        self._stored_warnings = tuple(stored_warnings)
         self._convergence = None
         self._routes = None
         self.zone_table.clearSelection()
@@ -536,16 +549,23 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def warnings_text(self) -> str:
-        """Return the warnings of the analysis, or a note that there are none."""
+        """Return the stored warnings and those of the zones, or a note that there are none."""
         analysis = self._analysis
         if analysis is None:
             return ""
+        stored = without_repeated_wall(self._stored_warnings, analysis.warnings)
         return self._warning_lines(
-            (warning, self._zone_subject(analysis, warning)) for warning in analysis.warnings
+            [
+                *((warning, None) for warning in stored),
+                *((w, self._zone_subject(analysis, w)) for w in analysis.warnings),
+            ]
         )
 
     def _warning_lines(self, warnings: Iterable[tuple[AnalysisWarning, str | None]]) -> str:
-        """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``)."""
+        """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``).
+
+        The same line is listed once.
+        """
         lines = []
         for warning, subject in warnings:
             text = self.warning_text(warning) if self.warning_text is not None else None
@@ -553,7 +573,7 @@ class FeedingZonePanel(QDockWidget):
             lines.append(f"• {subject}: {sentence}" if subject else f"• {sentence}")
         if not lines:
             return self.tr("No warnings.")
-        return "\n".join([self.tr("Warnings:"), *lines])
+        return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
         """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
