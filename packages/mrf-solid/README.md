@@ -29,6 +29,13 @@ What is here today:
   one temperature (`melting_temperature_k`).
 - `mrfoundry.solid.solid_fraction`: conversion of a solid fraction between the volume and the
   mass basis.
+- `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
+  HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The reader
+  checks everything a file declares before it reads the data, and refuses a file above a byte
+  limit. Both need `h5py`, the extra `results` of this package; without it everything else works
+  and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
+  with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
+  has been checked (#2435).
 
 ```python
 result = simulate_solidification(
@@ -39,6 +46,7 @@ result = simulate_solidification(
 )
 result.solidification_time_s  # one value per cell; NaN outside the metal
 result.warnings  # must be shown with the result (rule 11)
+save_solidification_result(result, "results.h5")
 ```
 
 The regions come from an observer passed to the same call:
@@ -116,6 +124,7 @@ Limits of the solver:
   its axis means is not settled (`TODO(source)`, issue #720).
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
   and 8 more for the solid fraction. Ask for few output times on a large grid.
+  The results file is as large: float64 without compression, until ADR 0014 settles both.
 - The solution is not yet compared with an analytic solution of freezing: that needs a page of
   a handbook (`TODO(source)`). The tests use hand calculations and conservation laws.
 
