@@ -32,9 +32,9 @@ outer mold cell has changed by more than :data:`BOX_HEATING_TOLERANCE` of the di
 pouring and mold temperature before all metal is solid:
 
 * **The box is too small** when the change goes beyond every temperature given for an outer face.
-  Only the heat of the metal can do that.
+  Only the metal can do that. It does no harm where the side is a real surface of the mold.
 * **The given temperatures act on the mold** when the change stays between the mold temperature and
-  those given. It can come from them, but heat of the metal can hide in it.
+  those given. It can come from them, but an effect of the metal can hide in it.
 
 A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
 get hot.
@@ -354,6 +354,7 @@ class _Run:
         self._probes = probes
         self._settings = settings
         self._mold_start_k = initial.mold_temperature_k
+        self._pour_k = initial.pour_temperature_k
         self._step_s = step_s
         self._observers = observers
         self._old = ThermalState(
@@ -401,8 +402,22 @@ class _Run:
 
     @property
     def given_outer_temperatures_k(self) -> tuple[float, ...]:
-        """The temperatures given for outer faces, open metal included, in rising order."""
-        return tuple(sorted({faces.temperature_k for faces in self._problem.outer_faces}))
+        """The temperatures given for outer faces that can change the mold, in rising order.
+
+        A temperature given for open metal counts only outside the range from the mold to the
+        pouring temperature: within it, it only takes the metal closer to the mold.
+        """
+        low_k, high_k = sorted((self._mold_start_k, self._pour_k))
+        return tuple(
+            sorted(
+                {
+                    faces.temperature_k
+                    for faces in self._problem.outer_faces
+                    if not low_k <= faces.temperature_k <= high_k
+                    or not np.isin(faces.cells[0], self.metal_cells)
+                }
+            )
+        )
 
     @property
     def is_solid(self) -> bool:
@@ -576,8 +591,9 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
     found = []
     if by_metal:
         text = (
-            "the mold box is too small, so its outer sides change the result; if the box ends at "
-            "a plane of symmetry, give that side as a SymmetryPlane"
+            "the mold box is too small, so its outer sides change the result, unless they are real "
+            "surfaces of the mold; if the box ends at a plane of symmetry, give that side as a "
+            "SymmetryPlane"
         )
         if any(warning.quantity == OPEN_METAL_QUANTITY for warning in run.setup_warnings):
             text += "; next to an open metal surface the sand changes in a box of any size"
@@ -586,7 +602,7 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
         given = ", ".join(f"{at_k:.6g} K" for at_k in given_k)
         text = (
             f"the conditions of the outer faces ({given}; the mold starts at {mold_k:.6g} K) can "
-            "cause this and are then part of the input, but heat of the metal can hide in it; "
+            "cause this and are then part of the input, but an effect of the metal can hide in it; "
             "whether the box is large enough shows only in a run with a larger one"
         )
         found.append((max(by_given, key=abs), text))

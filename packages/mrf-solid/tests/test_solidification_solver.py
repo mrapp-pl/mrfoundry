@@ -1713,15 +1713,40 @@ def test_a_cold_side_and_a_small_box_give_a_warning_each() -> None:
     assert "part of the input" in cold.message
 
 
-def test_sand_next_to_open_metal_warms_in_a_box_of_any_size() -> None:
+@pytest.mark.parametrize(
+    "open_metal", [PrescribedTemperature(MOLD_K), PrescribedTemperature(700.0)]
+)
+def test_sand_next_to_open_metal_warms_in_a_box_of_any_size(
+    open_metal: PrescribedTemperature,
+) -> None:
+    # Neither can warm the sand: both are colder than the metal.
     whole = box((4, 4, 4), 5)
     result = simulate_solidification(
         grid(whole.material_ids[7:]),
         cube_materials(),
         initial=FILL,
         settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
-        outer=OuterConditions(open_metal=PrescribedTemperature(MOLD_K)),
+        outer=OuterConditions(open_metal=open_metal),
     )
     [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
     assert "too small" in warning.message
     assert "in a box of any size" in warning.message
+
+
+def test_open_metal_colder_than_a_hot_mold_can_cool_the_sand() -> None:
+    whole = box((4, 4, 4), 5)
+    result = simulate_solidification(
+        grid(whole.material_ids[7:]),
+        cube_materials(),
+        initial=InstantFill(POUR_K, 700.0),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=PrescribedTemperature(300.0)),
+    )
+    cooled = [
+        w
+        for w in result.warnings
+        if w.quantity == "outer_mold_temperature_rise_k" and w.value is not None and w.value < 0.0
+    ]
+    assert len(cooled) == 1
+    assert "(300 K; the mold starts at 700 K)" in cooled[0].message
+    assert "too small" not in cooled[0].message
