@@ -116,15 +116,20 @@ Limits of the solver:
 - The solidification time of a cell is the time at which the whole cell is solid, so on a flat
   front it belongs to the far side of the cell and not to its center.
 - **Coarse grids make the times too long.** The heated layer of the sand is at first thinner than a
-  voxel, so the first sand voxels take up heat too slowly. The run warns (`heated_mold_layer_voxels`)
-  when that layer is thinner than 4 voxels at the last solidification time, with the largest error
-  that was measured for such a layer and a voxel size to try. The number of voxels across the wall
-  does not show this error.
+  voxel, so the first sand voxels take up heat too slowly. The run warns
+  (`heated_mold_layer_voxels`) when that layer is thinner than 4 voxels at the last solidification
+  time, with the largest error that was measured for such a layer and a voxel size to try. The
+  number of voxels across the wall does not show this error. Four voxels across the wall, the
+  minimum of the project, gave 3 to 11 % too long on plates and 29 to 66 % on a cube; eight gave 1
+  to 3 % and 9 to 22 %, with fictitious materials and walls of a whole number of voxels. With other
+  walls the error can be larger, in both directions
+  ([measurements](../../docs/measurements/solid-convergence.md)).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. On curved or oblique walls the times can be too
-  short (issue #2408). When the mold conducts much better near the pouring temperature than below it,
-  the times can be 15 % too long without a warning (issue #2492). Next to a chill they can be too short or too long, because the metal itself
-  needs more voxels (issue #2473). A run that ends before all metal is solid is not checked.
+  short (issue #2408). When the mold conducts much better near the pouring temperature than below
+  it, the times can be 15 % too long without a warning (issue #2492). Next to a chill they can be
+  too short or too long, because the metal itself needs more voxels (issue #2473). A run that ends
+  before all metal is solid is not checked.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
