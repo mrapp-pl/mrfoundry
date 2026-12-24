@@ -1,8 +1,8 @@
 # All values are for the evaluation only. Expected values follow by hand from the geometry below;
 # "calculation" shows how. Lengths in m, as in the tools.
 # Cube, edge a = 0.1 m: V = a^3 = 1e-3 m3, A = 6 a^2 = 0.06 m2, V / A = a / 6 = 0.016667 m.
-# Inscribed radius: the program gives the distance from the nearest voxel center to the surface. With an even number
-# of voxels of h across, that center is h / 2 from the middle, so it gives a / 2 - h / 2, not a / 2. The latest analysis has h = 0.01 m.
+# Inscribed radius: the program gives the largest distance of a voxel center to the surface. With an even number
+# of voxels of size h across, that center is h / 2 from the middle, so it gives a / 2 - h / 2, not a / 2. The latest analysis has h = 0.01 m.
 
 [setup]
 solid = { shape = "cube", dimensions = { edge_m = 0.1 } }

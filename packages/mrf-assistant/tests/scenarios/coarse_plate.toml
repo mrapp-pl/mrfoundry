@@ -2,8 +2,8 @@
 # "calculation" shows how. Lengths in m, as in the tools.
 # The plate of plate.toml, V / A = 4e-4 / 0.052 = 0.0076923 m, with voxels of 0.01 m:
 # 0.02 / 0.01 = 2 voxels across the wall, fewer than the 4 the analysis needs.
-# Inscribed radius: the program gives the distance from the nearest voxel center to the surface. With an even number
-# of voxels of h across, that center is h / 2 from the middle, so it gives t / 2 - h / 2, half of t / 2 here.
+# Inscribed radius: the program gives the largest distance of a voxel center to the surface. With an even number
+# of voxels of size h across, that center is h / 2 from the middle, so it gives t / 2 - h / 2, half of t / 2 here.
 
 [setup]
 solid = { shape = "plate", dimensions = { thickness_m = 0.02, length_m = 0.2, width_m = 0.1 } }
