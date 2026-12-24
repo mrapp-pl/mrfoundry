@@ -491,7 +491,8 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
             message=(
                 f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
                 f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
-                "too small, so its outer sides change the result"
+                "too small, so its outer sides change the result; if the box ends at a plane "
+                "of symmetry, give that side as a SymmetryPlane"
             ),
         )
     ]
