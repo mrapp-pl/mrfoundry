@@ -524,7 +524,8 @@ def effective_head_m(
       the casting and there is nothing to calculate: that is an error.
     * **Close to the top of the casting**, ``0 < P`` and ``H / P`` below
       :data:`MIN_HEAD_RATIO`: the formula makes the choke of a casting with a constant
-      cross-section too small, so the real pour takes longer than the requested pour time.
+      cross-section too small. This need not make the pour longer than requested: a casting
+      that fills only in part takes less metal.
       ``H / P`` uses the given ``P`` too, and is compared without a rounding tolerance.
       The accuracy at this limit is stated for ``0 < P <= C`` only. With the gate below the
       casting the formula can overestimate the head much more, without this warning.
@@ -639,8 +640,7 @@ def effective_head_m(
                     f"the metal head over the casting height above the gate level, H / P = "
                     f"{ratio}, is below {MIN_HEAD_RATIO}: with a metal level this low the "
                     "effective head formula makes the choke of a casting with a constant "
-                    "cross-section too small, so the pour takes longer than the requested "
-                    "pour time"
+                    "cross-section too small"
                 ),
             )
         )

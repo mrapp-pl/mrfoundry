@@ -284,7 +284,10 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     assert stated is not None
     assert float(stated.group(1)) == pytest.approx(filled_m, rel=1e-14)
     # The low-head warning uses the given P, and so does the one about the gate level.
-    assert warning_on(result, HEAD_RATIO_QUANTITY).value == head_m / above_m
+    low_head = warning_on(result, HEAD_RATIO_QUANTITY)
+    assert low_head.value == head_m / above_m
+    # It draws no conclusion on the pour time: only a part of the metal is poured (issue #2336).
+    assert low_head.message.endswith("a constant cross-section too small")
     quantities = {HEAD_QUANTITY, HEAD_RATIO_QUANTITY}
     if above_m > height_m:
         quantities.add(CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
