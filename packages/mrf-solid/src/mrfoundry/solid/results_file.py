@@ -897,6 +897,7 @@ def load_solidification_result(
         UnsupportedResultsVersionError: the format version is 1, unknown or, as the subclass
             :class:`NewerResultsVersionError`, newer than this version of mrFOUNDRY.
     """
+    _require_h5py()
     _check_limit(max_uncompressed_bytes)
     return _read_file(path, lambda reader, size: reader.read(size, max_uncompressed_bytes))
 

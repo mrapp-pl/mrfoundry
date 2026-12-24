@@ -29,11 +29,12 @@ __all__ = ["XDMF_SUFFIX", "save_xdmf_description"]
 XDMF_SUFFIX: Final = ".xdmf"
 """Added to the whole name of the results file: ``results.h5`` gets ``results.h5.xdmf``."""
 
-# With other names the XDMF reader of VTK (9.7.2, and that of ParaView 5.11.2) does not find the
-# results file, and then shows wrong values without an error. Seen with a colon, which ends the
-# file name in a reference, and with letters outside ASCII. The folder can have any name.
-_SAFE_NAME_RE: Final = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_. ()+-]*[A-Za-z0-9_)])?")
-_HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
+# With some other names the XDMF reader of VTK (9.7.2, and that of ParaView 5.11.2) does not find
+# the results file, and then shows wrong values without an error. Seen with a colon, which ends the
+# file name in a reference, with letters outside ASCII, with a space at the start and with the bare
+# names ``core``, ``file`` and ``gass``, in any case.
+_SAFE_NAME_RE: Final = re.compile(r"[A-Za-z0-9_.()+-][A-Za-z0-9_. ()+-]*\.h5")
+_START: Final = b"<?xml version='1.0' encoding='utf-8'?>\n<Xdmf "
 _NUMBER_TYPES: Final = {"<f8": ("Float", "8"), "|u1": ("UChar", "1")}
 
 
@@ -42,26 +43,43 @@ def save_xdmf_description(results_path: str | os.PathLike[str]) -> Path:
 
     An older description is replaced as a whole or not at all. The description refers to the
     results file by its name only, so both can be moved together, but not renamed. Write it again
-    after the results file has been replaced.
+    after the results file has been replaced: with the old one a viewer shows wrong values, often
+    without an error.
+
+    No field is read, so damage inside one is not found here, and a viewer would not find it
+    either: only :func:`~mrfoundry.solid.load_solidification_result` checks the fields.
 
     Raises:
-        ValueError: viewers would not find a results file with this name and would show wrong
-            values. Nothing is written.
-        FileExistsError: a results file, or anything else that is no ordinary file, has the name
-            of the description. It is not replaced.
-        ImportError, ResultsFileError, OSError: the results file cannot be read, as for
-            :func:`~mrfoundry.solid.load_solidification_result`; or the description cannot be
-            written.
+        ValueError: viewers may not find a results file with this name, or in this folder, and
+            would show wrong values. Nothing is written.
+        FileExistsError: something else has the name of the description, such as a results file.
+            It is not replaced.
+        ImportError, ResultsFileError: h5py is missing, or the file is not a results file that
+            :func:`~mrfoundry.solid.load_solidification_result` would open.
+        OSError: the results file cannot be read or the description cannot be written.
+            ``filename`` is the path of that file, never of the temporary one, which is removed.
     """
     results = Path(results_path)
     if _SAFE_NAME_RE.fullmatch(results.name) is None:
         raise ValueError(
-            f"viewers cannot open the results file {results.name!r}: rename it so that it has "
-            "only the letters A to Z and a to z, digits, spaces and _ . ( ) + -"
+            f"viewers may not find the results file {results.name!r}: rename it so that it ends "
+            "with .h5, has only the letters A to Z and a to z, digits, spaces and _ . ( ) + -, "
+            "and does not start with a space"
         )
+    if os.name != "nt" and "\\" in os.path.abspath(results):
+        raise ValueError(f"viewers do not find a file in a folder with a backslash: {results}")
     content = _description(results.name, read_results_layout(results))
     target = results.with_name(results.name + XDMF_SUFFIX)
     _check_target(target)
+    try:
+        _replace(target, content)
+    except OSError as error:
+        reason = f"cannot save the XDMF description: {error.strerror or error}"
+        raise type(error)(error.errno, reason, str(target)) from error
+    return target
+
+
+def _replace(target: Path, content: bytes) -> None:
     fd, temp_name = create_temp_file(target.parent, prefix=".", suffix=".tmp")
     try:
         with open(fd, "wb") as handle:
@@ -71,7 +89,6 @@ def save_xdmf_description(results_path: str | os.PathLike[str]) -> Path:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
-    return target
 
 
 def _check_target(target: Path) -> None:
@@ -80,8 +97,8 @@ def _check_target(target: Path) -> None:
     if target.is_symlink() or not target.is_file():
         raise FileExistsError(f"{target} exists and is not an ordinary file")
     with open(target, "rb") as handle:
-        if handle.read(len(_HDF5_SIGNATURE)) == _HDF5_SIGNATURE:
-            raise FileExistsError(f"{target} is an HDF5 file, not an XDMF description")
+        if handle.read(len(_START)) != _START:
+            raise FileExistsError(f"{target} exists and is not a description of mrFOUNDRY")
 
 
 def _description(results_name: str, layout: ResultsLayout) -> bytes:

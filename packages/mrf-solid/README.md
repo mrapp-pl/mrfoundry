@@ -36,6 +36,9 @@ What is here today:
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
   with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
   has been checked (#2435).
+- `mrfoundry.solid.save_xdmf_description`: a small XDMF file next to a results file, so that
+  ParaView can open it. It also needs `h5py`. Only results files with plain names can have one
+  (the same page says which).
 
 ```python
 result = simulate_solidification(
