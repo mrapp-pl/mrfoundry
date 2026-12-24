@@ -26,6 +26,7 @@ ROUND_TRIPS: list[tuple[Callable[[float], float], Callable[[float], float]]] = [
     (units.min_to_s, units.s_to_min),
     (units.h_to_s, units.s_to_h),
     (units.temperature_difference_degc_to_k, units.temperature_difference_k_to_degc),
+    (units.niyama_per_mm_to_per_m, units.niyama_per_m_to_per_mm),
 ]
 
 
@@ -70,6 +71,9 @@ def test_temperature_round_trip(temperature_k: float) -> None:
         (units.s_to_min, 90.0, 1.5),
         (units.h_to_s, 1.0, 3600.0),
         (units.s_to_h, 7200.0, 2.0),
+        # 2 K/mm at 4 K/s: 2 / sqrt(4) = 1 per mm; in SI 2000 K/m, so 1000 per m.
+        (units.niyama_per_mm_to_per_m, 1.0, 1000.0),
+        (units.niyama_per_m_to_per_mm, 1000.0, 1.0),
     ],
 )
 def test_known_values(function: Callable[[float], float], value: float, expected: float) -> None:
@@ -118,6 +122,8 @@ EXACT_INTEGER_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
     (units.s_to_min, Fraction(1, 60)),
     (units.h_to_s, Fraction(3600)),
     (units.s_to_h, Fraction(1, 3600)),
+    (units.niyama_per_m_to_per_mm, Fraction(1, 10**3)),
+    (units.niyama_per_mm_to_per_m, Fraction(10**3)),
 ]
 # 1 in = 0.0254 m = 254/10000 m exactly; 0.0254 itself is not exact as a float.
 INCH_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
