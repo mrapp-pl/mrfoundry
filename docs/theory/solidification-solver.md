@@ -13,11 +13,11 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 > **What this means for your run**
 >
 > - **Voxels.** Four voxels across a wall are coarse. In sand the last solidification time was 3 to
->   12 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
+>   11 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
 >   22 % too long at eight. The more compact the body, the finer the grid it needs. These values
->   need a wall that is a whole number of voxels thick; any other wall is a layer too thick or too
->   thin on the grid, and at four to five voxels its time was between 14 % too short and 34 % too
->   long.
+>   need a wall that is a whole number of voxels thick; any other wall is up to a layer too thick
+>   or too thin on the grid. At 3.5 to 4.5 voxels the time of a plate was between 29 % too short and
+>   62 % too long.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
 >   the time too short, by up to 14 % in the cases measured. Finer voxels do not help. The two
 >   errors can hide each other.
@@ -363,12 +363,13 @@ and contacts from `h` = 300 W/(m2 K) to perfect:
 
 | Voxels across | Plate | Cube of 40 mm |
 |---:|---:|---:|
-| 4 | +3 to +12 % | +29 to +66 % |
+| 4 | +3 to +11 % | +29 to +66 % |
 | 8 | +1 to +3 % | +9 to +22 % |
 
-A wall that does not fit the grid becomes one layer thicker or thinner, depending on where it lies.
-A plate of 4.5 voxels had 4 or 5 layers, and its time was 12 to 14 % too short or 23 to 34 % too
-long.
+A wall that does not fit the grid becomes up to one layer thicker or thinner, depending on where it
+lies. A plate of 4.5 voxels had 4 or 5 layers, and its time was 12 to 14 % too short or 23 to 34 %
+too long. Just beside a whole number it can be worse: a plate of 4.1 voxels with 5 layers froze 44
+to 62 % too slowly.
 
 In practice the error falls more slowly than the square. The observed order was 1.7 to 1.9 for the
 plate and 1.5 to 1.75 for the cube: halving the voxel divides the error by 2 to that power. The
