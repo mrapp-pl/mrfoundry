@@ -119,7 +119,9 @@ kelvin up to about 60 % too low or 45 % too high in single cells.
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
 How the method works, why the step has a limit and how large the errors are:
-[docs/theory/solidification-solver.md](../../docs/theory/solidification-solver.md).
+[docs/theory/solidification-solver.md](../../docs/theory/solidification-solver.md). The measured
+accuracy of the solidification times, with a table of voxels per wall:
+[docs/measurements/solid-convergence.md](../../docs/measurements/solid-convergence.md).
 
 Limits of the solver:
 
