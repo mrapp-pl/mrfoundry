@@ -978,6 +978,30 @@
         <translation>Zastąp plik</translation>
     </message>
     <message>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was loaded or saved here. Saving replaces those changes with the inputs in the panel.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu wczytany lub zapisany. Zapis zastąpi te zmiany danymi z panelu.</translation>
+    </message>
+    <message>
+        <source>{name} has comments. Saving removes them, because the panel writes only the inputs.</source>
+        <translation>Plik {name} zawiera komentarze. Zapis je usunie, ponieważ panel zapisuje tylko dane.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the inputs in the panel.</source>
+        <translation>Przycisk Anuluj niczego nie zapisuje i zachowuje dane w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
         <source>{name} already exists. Do you want to replace it?</source>
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
