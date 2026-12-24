@@ -30,11 +30,10 @@ the material. A triangle that is on the boundary elsewhere but buried at that po
 out.
 
 **Fewer boundary tests.** On a finely divided curved body most triangles are contacts, and
-that boundary test would take most of the time. The rate does not need all of them. The hull
-point nearest to the origin lies on a face of the hull with a few contacts as corners. If these
-are on the boundary, leaving out any other contact cannot change it: a hull of fewer vectors
-is not nearer to the origin, and this point is still in it. So only these few are tested. If
-one of them is not on the boundary, all contacts are tested and the buried ones left out.
+that boundary test would take most of the time. The generator only asks whether the rate is
+above a limit, and fewer vectors never have a hull nearer to the origin. So the rate of some
+contacts that are on the boundary is an upper bound, and the rate of all contacts, buried
+ones included, a lower bound. Every contact is tested only when neither bound decides.
 """
 
 from __future__ import annotations
@@ -70,19 +69,20 @@ _FIRST_TESTED = 64
 """Contacts tested at once for lying on the boundary of the material while the nearest one is
 looked for; every next batch is 16 times as large. For speed only."""
 
+_SAMPLE = 4096
+"""Largest number of contacts of the upper bound of the growth rate. For speed only."""
+
+_BOUND_MARGIN = 1e-9
+"""Distance from the limit at which a bound of the growth rate decides: far above the rounding
+error of a rate (~1e-16). A numerical tolerance, not a physical constant."""
+
 
 def growth_rate(directions: NDArray[np.float64]) -> float:
-    """Distance from the origin to the convex hull of unit vectors, shape ``(n, 3)``."""
-    return _nearest_hull_point(directions)[0]
-
-
-def _nearest_hull_point(directions: NDArray[np.float64]) -> tuple[float, NDArray[np.int64]]:
-    """Distance from the origin to the hull of unit vectors, and the vectors that span the point.
+    """Distance from the origin to the convex hull of unit vectors, shape ``(n, 3)``.
 
     With ``U`` the matrix of the vectors, ``|U^T w|^2 + (sum(w) - 1)^2`` is smallest over
     the weights ``w >= 0`` when ``w`` is a multiple of the weights of the hull point nearest
-    to the origin, so one non-negative least-squares problem gives the point exactly. The
-    vectors that span it are those with a weight above zero, given by their indices.
+    to the origin, so one non-negative least-squares problem gives the point exactly.
     """
     from scipy.optimize import nnls  # heavy: keep it off the import path of the CLI
 
@@ -91,8 +91,7 @@ def _nearest_hull_point(directions: NDArray[np.float64]) -> tuple[float, NDArray
     directions = directions[first]
     system = np.vstack([directions.T, np.ones(len(directions))])
     weights, _ = nnls(system, np.array([0.0, 0.0, 0.0, 1.0]))
-    distance = float(np.linalg.norm(directions.T @ weights) / weights.sum())
-    return distance, first[weights > 0.0]
+    return float(np.linalg.norm(directions.T @ weights) / weights.sum())
 
 
 def _closest_points(
@@ -264,14 +263,30 @@ class SurfaceContacts:
             the boundary of the material.
         """
         contacts = self._contacts(point_m, voxel_m)
-        if contacts is None:
-            return None
-        rate, spanning = _nearest_hull_point(contacts.direction)
-        asked = spanning[~contacts.tested[spanning]]
-        if self.on_boundary is None or len(asked) == 0:
-            return rate
-        if len(contacts.buried(asked, self.on_boundary)) == 0:
-            return rate
-        # A buried contact is seldom alone: test all the others at once.
+        return None if contacts is None else self._rate(contacts)
+
+    def _rate(self, contacts: _Contacts) -> float:
+        if self.on_boundary is None:
+            return growth_rate(contacts.direction)
         contacts.buried(np.flatnonzero(~contacts.tested), self.on_boundary)
         return growth_rate(contacts.direction[contacts.tested])
+
+    def grows_faster(self, point_m: NDArray[np.float64], voxel_m: float, limit: float) -> bool:
+        """Whether :meth:`growth_rate` is above a limit; ``False`` without a contact.
+
+        Takes less time than the rate on a finely divided surface of several bodies ("Fewer
+        boundary tests" in the module docstring).
+        """
+        contacts = self._contacts(point_m, voxel_m)
+        if contacts is None:
+            return False
+        count = len(contacts.triangle)
+        if self.on_boundary is not None and count > _SAMPLE:
+            # Evenly spread over the contacts, from the nearest boxes to the farthest.
+            sample = np.linspace(0, count - 1, _SAMPLE).astype(np.int64)
+            contacts.buried(sample[~contacts.tested[sample]], self.on_boundary)
+            if growth_rate(contacts.direction[contacts.tested]) < limit - _BOUND_MARGIN:
+                return False
+            if growth_rate(contacts.direction) > limit + _BOUND_MARGIN:
+                return True
+        return self._rate(contacts) > limit

@@ -13,7 +13,12 @@ import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import SurfaceMesh, t0
-from mrfoundry.mesh import GeneratedVoxelGrid, estimate_thinnest_wall, generate_voxel_grid
+from mrfoundry.mesh import (
+    GeneratedVoxelGrid,
+    estimate_thinnest_wall,
+    generate_voxel_grid,
+    medial_growth,
+)
 from mrfoundry.mesh.generate import _FillSource
 from mrfoundry.mesh.medial_growth import SurfaceContacts, _closest_points, growth_rate
 from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE
@@ -396,7 +401,10 @@ def _spheres(offset_m: float) -> SurfaceMesh:
     [_spheres(0.06), _turned(_plate_through_block(), 2)],
     ids=["spheres", "plate-through-block"],
 )
-def test_growth_rate_equals_the_rate_with_every_contact_tested(mesh: SurfaceMesh) -> None:
+def test_growth_rate_equals_the_rate_with_every_contact_tested(
+    monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh
+) -> None:
+    monkeypatch.setattr(medial_growth, "_SAMPLE", 5)
     source = _FillSource.of(mesh)
     assert source.on_boundary is not None
     assert source.inward_normals is not None
@@ -416,12 +424,16 @@ def test_growth_rate_equals_the_rate_with_every_contact_tested(mesh: SurfaceMesh
         rate = contacts.growth_rate(point, voxel)
         assert rate is not None
         assert rate == pytest.approx(rates[0], abs=1e-9)
+        # The bounds that save boundary tests decide as the rate does, on either side of it.
+        for limit in (EDGE_GROWTH_RATE, 0.5 * rate, 0.5 * (1.0 + rate), rate):
+            assert contacts.grows_faster(point, voxel, limit) == (rate > limit)
         different += rates[0] != pytest.approx(rates[1], abs=1e-9)
     assert different > 0  # buried contacts do change the rate of some of these points
 
 
-def test_few_contacts_are_tested_where_none_is_buried() -> None:
+def test_few_contacts_are_tested_where_none_is_buried(monkeypatch: pytest.MonkeyPatch) -> None:
     # Issue #2329: every triangle of the sphere is a contact of a point near its center.
+    monkeypatch.setattr(medial_growth, "_SAMPLE", 200)
     source = _FillSource.of(_spheres(0.2))
     on_boundary = source.on_boundary
     assert on_boundary is not None
@@ -434,5 +446,6 @@ def test_few_contacts_are_tested_where_none_is_buried() -> None:
         return on_boundary(points, index)
 
     contacts = SurfaceContacts(source.triangles_m, source.inward_normals, counted)
-    assert contacts.growth_rate(np.array([0.0003, 0.0002, 0.0001]), 0.004) is not None
+    center = np.array([0.0003, 0.0002, 0.0001])
+    assert not contacts.grows_faster(center, 0.004, EDGE_GROWTH_RATE)
     assert 0 < asked < len(source.triangles_m) / 10
