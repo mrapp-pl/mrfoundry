@@ -117,10 +117,10 @@ def heated_layer_warnings(
             valid_range=ValidityRange(min=MIN_HEATED_LAYER_VOXELS, max=math.inf, unit="1"),
             message=(
                 f"the grid is coarse for the heat that {thinnest.material} takes up: its heated "
-                f"layer was about {voxels:.2g} voxels thick when the last metal became solid, and at least "
-                f"{MIN_HEATED_LAYER_VOXELS:g} are needed. In test cases with fictitious materials "
-                f"the last solidification time was then {error}. Regions that are solid earlier "
-                f"are less exact. Try voxels of about {layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or "
+                f"layer was about {voxels:.2g} voxels thick when the last metal became solid, and at "
+                f"least {MIN_HEATED_LAYER_VOXELS:g} are needed. In test cases with fictitious "
+                f"materials the last solidification time was then {error}. Regions that are solid "
+                f"earlier are less exact. Try voxels of about {layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or "
                 "smaller, and see whether this warning is gone"
             ),
         )
