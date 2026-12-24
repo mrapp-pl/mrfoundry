@@ -2,14 +2,16 @@
 
 Usage::
 
-    uv run python tools/measure_niyama.py              # both parts, about two minutes
+    uv run python tools/measure_niyama.py              # both parts, about a minute
     uv run python tools/measure_niyama.py flat
     uv run python tools/measure_niyama.py cylinder
 
 ``flat`` cools a half-infinite casting from one face held at a temperature. Its temperature
 depends on ``z = x / sqrt(t)`` alone, so the exact Niyama value follows from an ordinary
 differential equation. It is the same at every depth. The error of every cell is given with the
-ratio ``cell_step_over_freezing_width`` of :mod:`mrfoundry.solid.niyama`.
+ratio ``cell_step_over_freezing_width`` of :mod:`mrfoundry.solid.niyama`, and by case, there with
+the cells of ``mixed_rate`` apart. A face just below the end of freezing gives the small
+gradients of a sand mold.
 
 ``cylinder`` freezes a long cylinder in sand, whose wall is a staircase on the grid. All cells at
 one distance from the axis should have one value. The tool gives how far each cell is from the mean
@@ -24,6 +26,7 @@ import argparse
 import itertools
 import math
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +52,7 @@ from mrfoundry.solid import (
 from mrfoundry.solid.niyama import MAX_CELL_STEP_OVER_FREEZING_WIDTH
 
 type Array = NDArray[np.float64]
+type FlatCase = tuple[dict[float, float], float] | tuple[dict[float, float], float, float, float]
 
 # Fictitious materials: every number here is made up.
 METAL, SAND = 1, 2
@@ -60,6 +64,7 @@ SAND_CONDUCTIVITY_W_PER_M_K = 1.0
 CONTACT_W_PER_M2_K = 1000.0
 LIQUIDUS_K = 800.0
 POUR_K, FACE_K = 1000.0, 400.0
+LOW_POUR_K = 805.0
 SOURCE = "fictitious"
 
 CELL_M = 0.005
@@ -80,8 +85,31 @@ STEEP_CASES = (
     ({600.0: 1.0, 700.0: 0.3, 800.0: 0.0}, 0.5),
 )
 """The same for alloys that release much of their heat in a small part of the range."""
-END_CASES = tuple(({800.0 - r: 1.0, 800.0: 0.0}, 1.0) for r in (200.0, 100.0, 50.0))
-"""At the very end of freezing, where the cooling rate mixes freezing with the cooling after it."""
+CORNER_CASES = (
+    *(({800.0 - range_k: 1.0, 800.0: 0.0}, 1.0) for range_k in (200.0, 100.0, 50.0)),
+    *(({600.0: 1.0, 700.0: 0.95, 800.0: 0.0}, at) for at in (0.95, 0.951, 0.955, 0.96, 0.97)),
+    *(({600.0: 1.0, 700.0: 0.8, 800.0: 0.0}, at) for at in (0.8, 0.82, 0.85)),
+    ({600.0: 1.0, 700.0: 0.6, 800.0: 0.0}, 0.6),
+    ({600.0: 1.0, 700.0: 0.4, 800.0: 0.0}, 0.4),
+    ({600.0: 1.0, 700.0: 0.3, 800.0: 0.0}, 0.3),
+    ({600.0: 1.0, 620.0: 0.8, 800.0: 0.0}, 0.8),
+    ({700.0: 1.0, 710.0: 0.6, 800.0: 0.0}, 0.6),
+)
+"""At or just below a corner of the curve, or at the end of freezing, where the cooling rate mixes
+two parts of the curve."""
+OTHER_CONDITIONS = tuple(
+    (freezing, at, face_k, pour_k)
+    for freezing, at in (
+        ({750.0: 1.0, 800.0: 0.0}, 0.1),
+        ({700.0: 1.0, 800.0: 0.0}, 0.1),
+        ({700.0: 1.0, 800.0: 0.0}, 0.5),
+        ({700.0: 1.0, 800.0: 0.0}, 0.9),
+        ({700.0: 1.0, 710.0: 0.8, 800.0: 0.0}, 0.9),
+        ({600.0: 1.0, 700.0: 0.95, 800.0: 0.0}, 0.96),
+    )
+    for face_k, pour_k in ((400.0, LOW_POUR_K), (min(freezing) - 10.0, POUR_K))
+)
+"""The same with little superheat, and with a face just below the end of freezing."""
 FLAT_DEPTH_M, FLAT_END_S = 0.24, 80.0
 RATIO_BINS = (0.0, 0.25, 0.5, 0.75, 1.0, 2.0, 4.0, 10.0, math.inf)
 
@@ -192,7 +220,12 @@ def _run(
     return observer.result
 
 
-def exact_flat_value(freezing: dict[float, float], at_solid_fraction: float) -> float:
+def exact_flat_value(
+    freezing: dict[float, float],
+    at_solid_fraction: float,
+    face_k: float = FACE_K,
+    pour_k: float = POUR_K,
+) -> float:
     """The exact Niyama value of ``flat`` in K^0.5*s^0.5/m.
 
     With ``z = x / sqrt(t)`` the heat equation ``C dT/dt = k d2T/dx2`` becomes
@@ -203,7 +236,7 @@ def exact_flat_value(freezing: dict[float, float], at_solid_fraction: float) -> 
     """
     points_k, fractions = list(freezing), list(freezing.values())
     at_k = float(np.interp(-at_solid_fraction, [-f for f in fractions], points_k))
-    corners_k = sorted({FACE_K, at_k, *points_k, POUR_K - 1e-3})  # the pouring temperature is far
+    corners_k = sorted({face_k, at_k, *points_k, pour_k - 1e-3})  # the pouring temperature is far
     latent_j_per_m3 = DENSITY_KG_PER_M3 * LATENT_HEAT_J_PER_KG
 
     def shoot(slope: float) -> tuple[float, float]:
@@ -237,36 +270,52 @@ def exact_flat_value(freezing: dict[float, float], at_solid_fraction: float) -> 
     return shoot(high)[1]
 
 
-def _flat_table(cases: tuple[tuple[dict[float, float], float], ...]) -> list[str]:
-    ratios, errors, outermost = [], [], []
-    for freezing, at in cases:
+def _span(errors: Array) -> str:
+    if not errors.size:
+        return "none"
+    if errors.size == 1:
+        return f"{errors[0]:+.0%}"
+    return f"{errors.min():+.0%} to {errors.max():+.0%}"
+
+
+def _flat_table(cases: Iterable[FlatCase], *, by_ratio: bool = True) -> list[str]:
+    ratios, errors, by_case = [], [], []
+    for freezing, at, *conditions in cases:
+        face_k, pour_k = conditions or (FACE_K, POUR_K)
         ids = np.full((round(FLAT_DEPTH_M / CELL_M), 2, 2), METAL, dtype=np.uint8)
-        result = _run(ids, CELL_M, freezing, at, POUR_K, {Side.X_MIN: FACE_K}, FLAT_END_S)
+        result = _run(ids, CELL_M, freezing, at, pour_k, {Side.X_MIN: face_k}, FLAT_END_S)
         value = result.niyama_sqrt_k_sqrt_s_per_m[:, 0, 0]
         known = np.isfinite(value)
-        error = value[known] / exact_flat_value(freezing, at) - 1.0
+        error = value[known] / exact_flat_value(freezing, at, face_k, pour_k) - 1.0
         ratio = result.cell_step_over_freezing_width[:, 0, 0][known]
-        accepted = error[1:][ratio[1:] <= MAX_CELL_STEP_OVER_FREEZING_WIDTH]
-        span = f"{accepted.min():+.0%} to {accepted.max():+.0%}" if accepted.size else "none"
+        mixed = result.mixed_rate[:, 0, 0][known]
+        inner = np.arange(error.size) > 0
+        silent = inner & ~mixed & (ratio <= MAX_CELL_STEP_OVER_FREEZING_WIDTH)
         curve = ", ".join(f"{temperature:g} K: {f:g}" for temperature, f in freezing.items())
-        outermost.append(
-            f"| {curve} | {at:g} | {result.freezing_width_k:.3g} | {span} | {error[0]:+.0%} |"
+        by_case.append(
+            f"| {curve} | {at:g} | {face_k:g} | {pour_k:g} | {result.freezing_width_k:.3g} | "
+            f"{_span(error[silent])} | {_span(error[inner & mixed])} | {error[0]:+.0%} |"
         )
-        ratios.append(ratio[1:])
-        errors.append(error[1:])
+        ratios.append(ratio[inner])
+        errors.append(error[inner])
     ratio, error = np.concatenate(ratios), np.concatenate(errors)
-    lines = ["| ratio | cells | lowest error | highest error |", "|---|---|---|---|"]
-    for low, high in itertools.pairwise(RATIO_BINS):
-        inside = error[(ratio > low) & (ratio <= high)]
-        name = f"above {low:g}" if math.isinf(high) else f"{low:g} to {high:g}"
-        if inside.size:
-            lines.append(f"| {name} | {inside.size} | {inside.min():+.0%} | {inside.max():+.0%} |")
+    lines = []
+    if by_ratio:
+        lines += ["| ratio | cells | lowest error | highest error |", "|---|---|---|---|"]
+        for low, high in itertools.pairwise(RATIO_BINS):
+            inside = error[(ratio > low) & (ratio <= high)]
+            name = f"above {low:g}" if math.isinf(high) else f"{low:g} to {high:g}"
+            if inside.size:
+                lines.append(
+                    f"| {name} | {inside.size} | {inside.min():+.0%} | {inside.max():+.0%} |"
+                )
+        lines.append("")
     lines += [
-        "",
-        "| solid fraction | point | width (K) | error without a warning | outermost cell |",
-        "|---|---|---|---|---|",
+        "| solid fraction | point | face (K) | poured (K) | width (K) | no warning | mixed rate | "
+        "outermost cell |",
+        "|---|---|---|---|---|---|---|---|",
     ]
-    return lines + outermost
+    return lines + by_case
 
 
 def flat() -> list[str]:
@@ -280,9 +329,13 @@ def flat() -> list[str]:
         "",
         *_flat_table(STEEP_CASES),
         "",
-        "At the end of freezing (the run warns about the cooling rate of every cell):",
+        "Little superheat, or a face just below the end of freezing:",
         "",
-        *_flat_table(END_CASES),
+        *_flat_table(OTHER_CONDITIONS, by_ratio=False),
+        "",
+        "At the end of freezing, and at or just below a corner of the curve:",
+        "",
+        *_flat_table(CORNER_CASES, by_ratio=False),
     ]
 
 
