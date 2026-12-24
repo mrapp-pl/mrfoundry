@@ -3,7 +3,9 @@
 A message that rounds the value onto its limit contradicts itself: "only 4.00 voxels; at
 least 4 are needed" (issues #965 and #1765). The functions here write a value with the usual
 number of digits and add digits only where the usual ones would write it as the limit or on
-its other side. They only make texts: the caller decides whether the limit is exceeded.
+its other side. A voxel count far below its limit has the same problem at zero: "only 0.00
+voxels" for 0.0002 (issue #1997). They only make texts: the caller decides whether the limit
+is exceeded.
 """
 
 from __future__ import annotations
@@ -13,10 +15,15 @@ import re
 from decimal import Decimal
 from typing import Final, Literal
 
+from mrfoundry.core.units import format_significant
+
 __all__ = ["outside_limit_texts", "percent_above_limit_text"]
 
 _SPEC: Final = re.compile(r"\.(\d+)([fg])")
 """The format specs the functions can extend: a precision and the type ``f`` or ``g``."""
+
+_SMALL_VALUE_DIGITS: Final = 3
+"""Significant digits of a value that its usual decimals would write as zero."""
 
 
 def _with_digits(number: float, spec: str, extra: int) -> str:
@@ -42,6 +49,10 @@ def outside_limit_texts(
     limit. Otherwise the value gets more digits: 3.996 below 4 with two decimals reads
     ``3.996``, not ``4.00``. The limit gets more digits only where its usual ones put it at
     the value or beyond it, so that no number of digits of the value could help.
+
+    A value that is not zero is never written as zero either: where its usual decimals would
+    do so and zero is outside the limit too, it has three significant digits (0.0002 below 4
+    reads ``0.0002``, not ``0.00``), or more where three would not read outside the limit.
 
     Args:
         value: The value, e.g. a voxel count.
@@ -71,6 +82,15 @@ def outside_limit_texts(
         # the loop over the digits of the value ends.
         return sign * Decimal(value_text) > sign * Decimal(limit_text)
 
+    # Zero is outside this limit too, so the loop below would keep a value written as zero.
+    small = value != 0.0 and Decimal(value_text) == 0 and sign * limit < 0.0
+
+    def value_with(extra: int) -> str:
+        if small:
+            return format_significant(value, _SMALL_VALUE_DIGITS + extra)
+        return _with_digits(value, value_spec, extra)
+
+    value_text = value_with(0)
     extra = 0
     while not reads_outside() and sign * value <= sign * float(limit_text):
         extra += 1
@@ -78,7 +98,7 @@ def outside_limit_texts(
     extra = 0
     while not reads_outside():
         extra += 1
-        value_text = _with_digits(value, value_spec, extra)
+        value_text = value_with(extra)
     return value_text, limit_text
 
 

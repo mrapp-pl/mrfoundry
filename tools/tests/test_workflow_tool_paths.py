@@ -330,6 +330,7 @@ def test_build_windows_paths_cover_the_tests_it_runs() -> None:
         "packages/mrf-native/src/native.cpp",
         "pyproject.toml",
         # tools/third_party_licenses.py loads the notices modules by file path.
+        "tools/notices_h5py.py",
         "tools/notices_native.py",
         "tools/notices_ocp.py",
         "tools/notices_qt.py",
@@ -535,10 +536,11 @@ def test_uncovered_imports(tmp_path: Path) -> None:
 def test_main_release_yml_missed_the_notices_modules() -> None:
     """The paths filter of release.yml before #832 misses the modules sbom_native imports."""
     before = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    for module in ("notices_native", "notices_ocp", "notices_qt", "notices_vtk"):
+    for module in ("notices_h5py", "notices_native", "notices_ocp", "notices_qt", "notices_vtk"):
         before = before.replace(f"      - 'tools/{module}.py'\n", "")
     assert "notices_" not in before.split("permissions:", 1)[0]
     assert uncovered_imports(before, {"tools/check_release_version.py"}) == {
+        "tools/notices_h5py.py",
         "tools/notices_native.py",
         "tools/notices_ocp.py",
         "tools/notices_qt.py",

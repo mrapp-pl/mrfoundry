@@ -553,8 +553,8 @@ def test_no_temperature_leaves_the_range_at_the_step_limit(
 
 
 def test_a_step_above_the_limit_leaves_the_range() -> None:
-    # The limit is sharp: one hot cell among cold ones, all of one material. With 1.2 times
-    # the limit it gives away 1.2 times its excess heat and ends 140 K below its neighbors.
+    # The limit is sharp: one hot cell among cold ones, all of one material. With 1.1 times
+    # the limit it gives away 1.1 times its excess heat and ends 70 K below its neighbors.
     ids = np.full((3, 3, 3), SAND)
     problem = ConductionProblem(
         material_ids=ids.astype(np.uint8),

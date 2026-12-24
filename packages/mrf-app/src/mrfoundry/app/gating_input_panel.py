@@ -117,6 +117,7 @@ from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.project_panel import mold_top_label
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     WrapAnywhereLabel,
     fit_width_to_body,
     plain_tool_tip,
@@ -376,12 +377,18 @@ class _Entry(QWidget):
         """What the user should know about an accepted input, or an empty text."""
         return self.note_label.text()
 
-    def set_messages(self, problem: str, note: str) -> None:
-        """Show ``problem`` and ``note`` below the input, and give both to a screen reader."""
+    def set_messages(self, problem: str, note: str, beside: Sequence[str] = ()) -> None:
+        """Show ``problem`` and ``note`` below the input, and give both to a screen reader.
+
+        ``beside`` are the texts about the input that labels of the panel show: the screen reader
+        gets them too.
+        """
         if (problem, note) != (self.problem, self.note):
             self.problem_label.setText(problem)
             self.note_label.setText(note)
-            self.editor.setAccessibleDescription(" ".join(filter(None, (problem, note))))
+        description = " ".join(filter(None, (problem, note, *beside)))
+        if description != self.editor.accessibleDescription():
+            self.editor.setAccessibleDescription(description)
         self.problem_label.setVisible(bool(problem))
         self.note_label.setVisible(bool(note))
 
@@ -816,16 +823,16 @@ class GatingInputPanel(QDockWidget):
         self.save_button = QPushButton(body)
         self._body_layout.addWidget(self.load_button)
         self._body_layout.addWidget(self.save_button)
-        self.status_label = self._wrapped_label(body)
+        self.status_label = self._selectable_label(body)
         self.calculate_button = QPushButton(body)
         self.calculate_button.setEnabled(False)
         self._body_layout.addWidget(self.calculate_button)
-        self.calculate_label = self._wrapped_label(body)
+        self.calculate_label = self._selectable_label(body)
         self.calculate_label.hide()
 
         self.levels_heading = self._section(body)
-        self.levels_note = self._wrapped_label(body)
-        self.levels_check_label = self._wrapped_label(body)
+        self.levels_note = self._selectable_label(body)
+        self.levels_check_label = self._selectable_label(body)
         font = self.levels_check_label.font()
         font.setBold(True)
         self.levels_check_label.setFont(font)
@@ -949,7 +956,13 @@ class GatingInputPanel(QDockWidget):
         return box
 
     def _wrapped_label(self, body: QWidget) -> QLabel:
-        label = QLabel(body)
+        return self._add_text(QLabel(body))
+
+    def _selectable_label(self, body: QWidget) -> SelectableLabel:
+        """A text that can be selected, and that Tab reaches while it shows something."""
+        return self._add_text(SelectableLabel(body))
+
+    def _add_text[LabelT: QLabel](self, label: LabelT) -> LabelT:
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         self._body_layout.addWidget(label)
@@ -1046,11 +1059,14 @@ class GatingInputPanel(QDockWidget):
         self._focus_timer.start()
 
     def _set_tab_order(self) -> None:
-        """Let Tab follow the fields down the panel: Qt puts a new row after everything else."""
+        """Let Tab follow the panel down: Qt puts a new row after everything else.
+
+        A selectable text that is empty now gets its place too, for when it shows something.
+        """
         stops = [
             widget
             for widget in _in_layout_order(self._body_layout)
-            if widget.focusPolicy() & Qt.FocusPolicy.TabFocus
+            if widget.focusPolicy() & Qt.FocusPolicy.TabFocus or isinstance(widget, SelectableLabel)
         ]
         for before, after in itertools.pairwise(stops):
             QWidget.setTabOrder(before, after)
@@ -1116,6 +1132,7 @@ class GatingInputPanel(QDockWidget):
         self.confirm_levels_button.setVisible(self.levels_need_check)
         self.gate_level_note.setText(self.gate_level_note_text())
         self.gate_level_note.setVisible(self.takes_offered_gate_level)
+        self.confirm_levels_button.setAccessibleDescription(self.levels_check_text())
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._profile_picker.refresh()
@@ -1133,7 +1150,16 @@ class GatingInputPanel(QDockWidget):
         unused = self._unused_entries()
         for entry in (*self._fixed_entries(), *self._row_entries()):
             note = "" if entry in unused else self._reading_note(entry)
-            entry.set_messages(problems.get(entry, ""), note)
+            entry.set_messages(problems.get(entry, ""), note, self._texts_beside(entry))
+
+    def _texts_beside(self, entry: _Entry) -> tuple[str, ...]:
+        """The texts about ``entry`` that labels of the panel show now, the nearest one first."""
+        if entry is self.gate_level:
+            offered = self.gate_level_note_text() if self.takes_offered_gate_level else ""
+            return offered, self.levels_check_text()
+        if entry is self.metal_level:
+            return (self.levels_check_text(),)
+        return ()
 
     def _reading_note(self, entry: _Entry) -> str:
         """What a typed number was read as, if it could have a thousands separator."""
@@ -1431,6 +1457,12 @@ class GatingInputPanel(QDockWidget):
         self.place_button.setVisible(available)
         self.place_button.setChecked(active)
         self.place_note.setVisible(available and active)
+        self._describe_place_button()
+
+    def _describe_place_button(self) -> None:
+        """Give the note about the placing to a screen reader while it is shown."""
+        note = "" if self.place_note.isHidden() else self.place_note.text()
+        self.place_button.setAccessibleDescription(note)
 
     # -- ingate points -----------------------------------------------------------------
 
@@ -2102,6 +2134,7 @@ class GatingInputPanel(QDockWidget):
                 "marker and press Delete to remove the ingate. Esc ends the placing."
             )
         )
+        self._describe_place_button()
         self.ingates.add_button.setText(self.tr("Add an ingate"))
         self.risers_heading.setText(self.tr("Risers"))
         self.risers.add_button.setText(self.tr("Add a riser"))

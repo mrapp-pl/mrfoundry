@@ -160,7 +160,7 @@ def test_unknown_unit_is_named_by_its_scale_when_the_file_names_cannot_be_read(
         tmp_path, "kilo.step", "#346 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.METRE.) );"
     )
     # In this process: the patched module does not reach the separate reader process (#830).
-    _, unit = _read_step_in_process(path, None)
+    _, unit, _ = _read_step_in_process(path, None)
     assert unit.name == "1000 m"
     assert unit.scale_to_m == pytest.approx(1000.0)
 

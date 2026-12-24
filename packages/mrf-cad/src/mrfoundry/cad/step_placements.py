@@ -7,6 +7,7 @@ parsed model: a scale, a mirroring, or a placement OCCT does not resolve.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 
 from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
 from OCP.StepGeom import (
@@ -19,7 +20,9 @@ from OCP.StepGeom import (
 from OCP.StepRepr import (
     StepRepr_ItemDefinedTransformation,
     StepRepr_MappedItem,
+    StepRepr_PropertyDefinitionRepresentation,
     StepRepr_Representation,
+    StepRepr_RepresentationRelationship,
     StepRepr_RepresentationRelationshipWithTransformation,
     StepRepr_ShapeRepresentationRelationshipWithTransformation,
 )
@@ -31,8 +34,10 @@ from OCP.StepShape import (
     StepShape_SolidModel,
     StepShape_TopologicalRepresentationItem,
 )
+from OCP.StepVisual import StepVisual_StyledItem
 
-from mrfoundry.cad.step_entities import _entity_name, _mapped_items
+from mrfoundry.cad.step_entities import _entity_name, _mapped_items, _type_names
+from mrfoundry.cad.step_shape_graph import _AUXILIARY_REPRESENTATIONS
 from mrfoundry.cad.step_units import _UNIT_CONTEXT_TYPES
 
 # Relative tolerance for the scale of a transformation operator to count as 1 (no scaling). The
@@ -61,6 +66,10 @@ _SOLID_ITEM_TYPES = (
     StepShape_TopologicalRepresentationItem,
 )
 
+# The STEP names of the entities that tie a representation to a product or to another
+# representation, for one OCCT does not resolve; see :func:`_shape_placing_items`.
+_TIE_NAMES = frozenset({"PROPERTY_DEFINITION_REPRESENTATION", "REPRESENTATION_RELATIONSHIP"})
+
 
 def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
     """Placements of ``model`` whose transformation OCCT reads wrong (#1335, #1866, #1896).
@@ -75,7 +84,7 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
       mirrors, or whose origin is not a 3D point (:func:`_operator_problems`);
     - OCCT does not resolve the target of the mapped item (it is ``None``), for example an
       operator written as a complex entity: OCCT leaves the whole transformation out;
-    - the target of a mapped item that places a shape is of another type, or its origin is not
+    - the target of a mapped item that places a 3D shape is of another type, or its origin is not
       one OCCT reads (:func:`_mapped_shape_problems`);
     - the operator of the relationship is something else than a
       ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` or an ``ITEM_DEFINED_TRANSFORMATION`` between
@@ -84,10 +93,11 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
     - the relationship that places a component is itself not in the form OCCT reads
       (:func:`_component_problems`).
 
-    Every placement of the file is checked, also one no shape uses, for example in a drawing
-    next to the model. A mapped item with another resolved target is reported only if it
-    places a 3D shape (:func:`_shape_placing_items`): a 2D operator, for example, is
-    valid in a drawing. The transformation is not corrected, because OCCT builds the shape.
+    A mapped item is checked only if it can place a shape (:func:`_shape_placing_items`): a
+    drawing next to the model can show a view or a symbol at a scale (#2290). A target that is
+    resolved and is no 3D operator is reported only for a 3D shape (:func:`_is_3d`), because a 2D
+    operator is valid in a 2D one. Every assembly placement is checked, also one no shape uses.
+    The transformation is not corrected, because OCCT builds the shape.
     """
     problems: list[str] = []
     placing = _shape_placing_items(model)
@@ -96,6 +106,8 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
         entity = model.Value(index)
         found: list[str] = []
         if isinstance(entity, StepRepr_MappedItem):
+            if id(entity) not in placing:
+                continue
             target = entity.MappingTarget()
             if target is None:
                 found = [
@@ -104,7 +116,7 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
                 ]
             elif isinstance(target, StepGeom_CartesianTransformationOperator3d):
                 found = _operator_problems(target)
-            elif id(entity) in placing:
+            elif _maps_3d_shape(entity):
                 found = _mapped_shape_problems(entity)
         elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
             found = _relationship_problems(entity)
@@ -115,25 +127,98 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
 
 
 def _shape_placing_items(model: StepData_StepModel) -> dict[int, StepRepr_MappedItem]:
-    """The mapped items of ``model`` that place a 3D shape, by the ``id`` of the Python object.
+    """The mapped items of ``model`` that can place a shape, by the ``id`` of the Python object.
 
     OCCT builds a shape only from a mapped item in a shape representation that maps another
-    shape representation. One in a drawing (``DRAUGHTING_MODEL``) or in a presentation view is
-    left out, and so is one that maps a 2D drawing (:func:`_is_3d`), which may use a 2D
-    operator. Whether a product of the file uses the representation is not checked.
+    shape representation, and only when the first one is used: a definition
+    (``SHAPE_DEFINITION_REPRESENTATION``) or a relationship names it, or a mapped item that
+    places a shape maps it. An item in a drawing (``DRAUGHTING_MODEL``) or in a presentation
+    view is left out, and so is one in a symbol that only a drawing uses.
 
-    OCP returns the same Python object for the same OCCT entity while it is alive; the values
-    of the result keep the items alive.
+    More is returned than OCCT builds, because a shape it leaves out without a message must not
+    pass as a drawing. A definition or a relationship counts whatever it belongs to and also when
+    OCCT does not resolve it, and in a used representation every mapped item counts: one that is
+    styled, and one that maps something OCCT does not follow.
+
+    OCP returns the same Python object for the same OCCT entity while it is alive; ``entities``
+    keeps them alive here, and the values of the result keep the items alive.
     """
-    placing: dict[int, StepRepr_MappedItem] = {}
-    for index in range(1, model.NbEntities() + 1):
-        entity = model.Value(index)
-        if not isinstance(entity, StepShape_ShapeRepresentation):
+    entities = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
+    pending: list[StepRepr_Representation] = []
+    items: list[StepRepr_MappedItem] = []
+    for entity in entities:
+        if isinstance(entity, StepRepr_PropertyDefinitionRepresentation):
+            used = [entity.UsedRepresentation()]
+        elif isinstance(entity, StepRepr_RepresentationRelationship):
+            used = [entity.Rep1(), entity.Rep2()]
+        elif isinstance(entity, StepData_UndefinedEntity):
+            names = set(_type_names(entity))
+            if not names.isdisjoint(_AUXILIARY_REPRESENTATIONS):
+                continue
+            references = list(_undefined_references(entity))
+            if any("SHAPE_REPRESENTATION" in name for name in names):
+                items.extend(item for item in references if isinstance(item, StepRepr_MappedItem))
+            if names.isdisjoint(_TIE_NAMES):
+                continue
+            used = [other for other in references if isinstance(other, StepRepr_Representation)]
+        else:
             continue
-        for item, mapped in _mapped_items(entity):
-            if isinstance(mapped, StepShape_ShapeRepresentation) and _is_3d(mapped):
-                placing[id(item)] = item
+        pending.extend(
+            representation
+            for representation in used
+            if isinstance(representation, StepShape_ShapeRepresentation)
+            or type(representation) is StepRepr_Representation
+        )
+    placing: dict[int, StepRepr_MappedItem] = {}
+    seen: set[int] = set()
+    while pending or items:
+        while items:
+            item = items.pop()
+            placing[id(item)] = item
+            source = item.MappingSource()
+            mapped = source.MappedRepresentation() if source is not None else None
+            if mapped is not None:
+                pending.append(mapped)
+        if pending:
+            representation = pending.pop()
+            if id(representation) not in seen:
+                seen.add(id(representation))
+                items.extend(_placed_items(representation))
     return placing
+
+
+def _placed_items(representation: StepRepr_Representation) -> Iterator[StepRepr_MappedItem]:
+    """The mapped items of ``representation``, also those in a ``STYLED_ITEM``."""
+    for number in range(1, representation.NbItems() + 1):
+        item = representation.ItemsValue(number)
+        if isinstance(item, StepVisual_StyledItem):
+            item = item.Item()
+        if isinstance(item, StepRepr_MappedItem):
+            yield item
+
+
+def _undefined_references(entity: StepData_UndefinedEntity) -> Iterator[object]:
+    """The entities that an entity OCCT does not resolve references, also those in its lists."""
+    part: StepData_UndefinedEntity | None = entity
+    while part is not None:
+        content = part.UndefinedContent()
+        for number in range(1, content.NbParams() + 1):
+            if not content.IsParamEntity(number):
+                continue
+            reference = content.ParamEntity(number)
+            # OCCT keeps a list of parameters as an entity of its own.
+            if isinstance(reference, StepData_UndefinedEntity) and reference.IsSub():
+                yield from _undefined_references(reference)
+            else:
+                yield reference
+        part = part.Next()
+
+
+def _maps_3d_shape(item: StepRepr_MappedItem) -> bool:
+    """Whether a mapped item places a shape representation with 3D geometry (:func:`_is_3d`)."""
+    source = item.MappingSource()
+    mapped = source.MappedRepresentation() if source is not None else None
+    return isinstance(mapped, StepShape_ShapeRepresentation) and _is_3d(mapped)
 
 
 def _is_3d(representation: StepRepr_Representation) -> bool:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import errno
 import stat
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from OCP.IFSelect import IFSelect_RetDone
@@ -20,8 +20,14 @@ from OCP.TopoDS import TopoDS_Shape
 from mrfoundry.cad.step_damage import _reject_damaged_files
 from mrfoundry.cad.step_dropped_solids import _dropped_solids, _transfer_losses, _transfer_results
 from mrfoundry.cad.step_errors import StepError
+from mrfoundry.cad.step_face_sides import transfer_on_right_side
+from mrfoundry.cad.step_hidden_bodies import hidden_body_count
 from mrfoundry.cad.step_missing_bodies import external_components, lost_solids
 from mrfoundry.cad.step_occt import _occt_messages_silenced, _read_by_name_or_stream
+from mrfoundry.cad.step_repeated_shapes import (
+    overlapping_representations,
+    without_repeated_shapes,
+)
 from mrfoundry.cad.step_shape_graph import _ShapeGraph
 from mrfoundry.cad.step_units import (
     _SHAPE_UNIT_MM,
@@ -39,6 +45,18 @@ from mrfoundry.core.units import length_unit_scale_to_m
 # The Windows codes are ERROR_NOT_READY, ERROR_INVALID_NAME and ERROR_CANT_RESOLVE_FILENAME.
 _STAT_NOT_FOUND_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
 _STAT_NOT_FOUND_WINERRORS = frozenset({21, 123, 1921})
+
+
+@dataclass(frozen=True)
+class StepFindings:
+    """What the user should know about a STEP file that was read."""
+
+    hidden_bodies: int = 0
+    """The number of bodies in the shape that are hidden in CAD
+    (:func:`~mrfoundry.cad.step_hidden_bodies.hidden_body_count`)."""
+    overlapping_representations: tuple[str, ...] = ()
+    """Pairs of representations that may show the same part
+    (:func:`~mrfoundry.cad.step_repeated_shapes.overlapping_representations`)."""
 
 
 def _existing_step_file(path: str | Path) -> Path:
@@ -100,12 +118,12 @@ def _permission_error(error: PermissionError, file_path: Path) -> PermissionErro
 
 def _read_step_in_process(
     path: str | Path, assumed_unit: str | None
-) -> tuple[TopoDS_Shape, StepLengthUnit]:
+) -> tuple[TopoDS_Shape, StepLengthUnit, StepFindings]:
     """Read a STEP file with OCCT in this process, without a time limit.
 
     The body of :func:`~mrfoundry.cad.step_io.read_step_with_unit`, run in its reader process
-    (:func:`~mrfoundry.cad.step_read_process._serve_step_reads`); the arguments, return value and
-    errors are the same.
+    (:func:`~mrfoundry.cad.step_read_process._serve_step_reads`); the arguments and errors are the
+    same. The return value has the findings for the user as a third part.
     """
     file_path = _existing_step_file(path)
     reader = STEPControl_Reader()
@@ -140,6 +158,11 @@ def _read_step_in_process(
             f"STEP file has geometry OCCT could not transfer ({len(losses)} reported, "
             f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
         )
+    # Also holds the readers that are no longer used, until this function returns.
+    checked = transfer_on_right_side(reader, _SHAPE_UNIT_MM, file_path)
+    if checked.reader is not reader:
+        reader = checked.reader
+        shape = reader.OneShape()
     entities, built = _transfer_results(reader)
     if unit.partly_declared and _some_numbers_in_meters(entities, built):
         unit = replace(unit, partly_in_meters=True)
@@ -163,6 +186,8 @@ def _read_step_in_process(
             f"STEP file has solids behind entities OCCT does not follow ({len(lost)} found, "
             f"first: {lost[0]}); the geometry would be incomplete: {file_path}"
         )
+    shape = without_repeated_shapes(reader, graph, shape)
+    findings = StepFindings(hidden_body_count(graph), overlapping_representations(reader, graph))
     if not unit.declared:
         if assumed_unit is not None:
             unit = StepLengthUnit(
@@ -173,4 +198,4 @@ def _read_step_in_process(
         # OCCT scales only declared units, so the coordinates come back unchanged: they are
         # in the assumed unit and must be converted to meters here.
         shape = _scaled(shape, unit.scale_to_m)
-    return shape, unit
+    return shape, unit, findings

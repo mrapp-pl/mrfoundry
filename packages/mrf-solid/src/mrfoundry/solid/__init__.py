@@ -21,6 +21,18 @@ from mrfoundry.solid.conditions import (
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
 from mrfoundry.solid.native_step import NativeUpdateStep
+from mrfoundry.solid.niyama import (
+    EvaluationSolidFraction,
+    EvaluationTemperature,
+    Niyama,
+    NiyamaResult,
+)
+from mrfoundry.solid.observers import (
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
+    StepObserver,
+)
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -46,9 +58,16 @@ __all__ = [
     "ConductionProblem",
     "Convection",
     "EnthalpyTable",
+    "EvaluationSolidFraction",
+    "EvaluationTemperature",
     "InstantFill",
     "NativeUpdateStep",
+    "Niyama",
+    "NiyamaResult",
     "NumpyUpdateStep",
+    "ObservedRun",
+    "ObservedStep",
+    "ObserverReport",
     "OuterCondition",
     "OuterConditions",
     "OutputState",
@@ -56,6 +75,7 @@ __all__ = [
     "RunSettings",
     "Side",
     "SolidificationResult",
+    "StepObserver",
     "ThermalState",
     "Thermocouple",
     "ThermocoupleRecord",
