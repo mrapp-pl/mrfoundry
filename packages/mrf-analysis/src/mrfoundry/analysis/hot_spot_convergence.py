@@ -843,7 +843,8 @@ def hot_spot_convergence(
             used and recorded as the ``float`` it converts to.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.convergence.convergence_study`).
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads of the exact distance to the surface, at least 1. The
+            distance transform does not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
 
     Returns:
         The study with the comparison of the hot spots.

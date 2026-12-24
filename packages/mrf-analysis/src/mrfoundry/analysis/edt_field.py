@@ -44,6 +44,7 @@ from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid
 from mrfoundry.mesh.resolution import (
     EDT_MAX_SQUARED_EXTENT_M2,
     EDT_MIN_SQUARED_SPACING_M2,
+    EDT_THREADS,
     check_edt_float32_range,
 )
 from mrfoundry.mesh.surface_distance import surface_distance
@@ -186,7 +187,9 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
             its surface mesh; or a bare voxel grid (or a generated grid without its surface
             mesh), for the distance to the nearest outside voxel center. Anisotropic spacing
             is supported.
-        parallel: Number of threads. It does not change the values.
+        parallel: Number of threads of the exact distance, at least 1. It does not change the
+            values. The transform of the ``edt`` package does not use it: it runs on
+            :data:`~mrfoundry.mesh.resolution.EDT_THREADS`.
 
     Returns:
         The distance field with its grid.
@@ -229,7 +232,7 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
         data,
         anisotropy=grid.spacing_m,
         black_border=True,
-        parallel=threads,
+        parallel=EDT_THREADS,
     )
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False

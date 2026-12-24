@@ -200,18 +200,18 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 $ mrf analyze block.mrcast
 analyzed block.mrcast
 analysis: mrfoundry.analysis.distance_field v5
-created: 2026-12-05T20:31:53.362745+00:00
-grid: 21 x 15 x 9 voxels
-spacing: 6.316 x 6.154 x 5.714 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
+created: 2026-12-23T22:36:19.097712+00:00
+grid: 20 x 14 x 8 voxels
+spacing: 6.667 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 20 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
 shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-timings: model_import 0.041 s, grid_generation 0.367 s, distance_field 0.015 s, modulus 0.003 s, results_file 0.000 s
-total time: 0.428 s
+timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
+total time: 0.416 s
 ```
 
 Spacing, wall thickness and distances are printed in millimeters. The solidification modulus
@@ -233,6 +233,13 @@ saving the results in the project...
 
 These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
 left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
+
+Right before saving, `mrf analyze` reads the project file again and adds only the new analysis to
+it, as [`mrf set-mold`](#mrf-set-mold) does with its own change. An analysis, a mold top, a parting
+plane or an alloy that another command or the desktop app stored during the calculation is kept. If
+the file then holds another casting model, cannot be read or no longer exists, the command stops
+with `error:` (exit 1), leaves the file as it is, and the result is lost. There is no file lock: a
+change written between that second read and the end of the save is still lost.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
@@ -295,17 +302,17 @@ $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
 analysis: mrfoundry.analysis.distance_field v5
-created: 2026-12-05T20:58:23.278141+00:00
-grid: 21 x 15 x 9 voxels
-spacing: 6.316 x 6.154 x 5.714 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
+created: 2026-12-23T22:36:20.744587+00:00
+grid: 20 x 14 x 8 voxels
+spacing: 6.667 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 20 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
 shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-total time: 0.092 s
+total time: 0.403 s
 ```
 
 Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`. The
@@ -314,8 +321,8 @@ stages are named on stderr as with `mrf analyze`, only when stderr is a terminal
 ### `mrf mesh`
 
 Generates the voxel grid of the project's model and prints its figures, to see the grid an
-analysis would use before running one. It takes the grid options of `mrf analyze` and uses
-the same number of threads, and it stores nothing: the project file is not changed.
+analysis would use before running one. It takes the grid options of `mrf analyze`, and it stores
+nothing: the project file is not changed.
 
 ```text
 $ mrf mesh --help
@@ -445,8 +452,8 @@ workflow step 4 alloy_and_mold: not_set (alloy_not_set)
 workflow step 5 mesh: not_tracked (mesh_not_stored)
 workflow step 6 modulus_analysis: not_set
 workflow step 7 risers: not_available_yet (needs_riser_rules)
-workflow step 8 gating: not_available_yet (needs_gating_rules)
-workflow step 9 yield: not_available_yet (needs_risers_and_gating)
+workflow step 8 gating: not_tracked (gating_not_stored)
+workflow step 9 yield: not_tracked (yield_not_stored)
 workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
@@ -470,15 +477,18 @@ reason. The words are fixed identifiers, not translated:
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
   program cannot do the step in a project yet) or `not_tracked` (the project file does not store
-  the step, so its state is unknown). Steps 7, 8 and 9 are always `not_available_yet`:
-  `mrf size-riser` and `mrf gating` calculate, but the program does not design risers or a gating
-  system in a project yet, and the project file stores neither them nor a yield.
+  the step, so its state is unknown). Step 7 is always `not_available_yet`: `mrf size-riser`
+  calculates a riser from the numbers you enter, but the program does not size the risers of a
+  project yet. Steps 5, 8, 9 and 11 are always `not_tracked`: the program can make a mesh, a
+  gating calculation with its yield, and a report, but the project file stores none of them.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
   stored, but each ran on another model than the project's or has no modulus of the current
-  method version), `needs_riser_rules`, `needs_gating_rules`,
-  `needs_risers_and_gating` (steps 7, 8 and 9), `model_not_step` (step 10: the casting model
+  method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
+  the gating calculation, for the gating mass and the riser volumes entered there, and is not
+  stored either), `model_not_step` (step 10: the casting model
   is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
   (step 10: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
   (step 11: a report is made on demand and not stored in the project).
@@ -672,7 +682,8 @@ zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M 
 necks: 1
 neck: zones 1-2, radius 3 mm
 k = r / M is a number for comparison only, not a classification
-total time: 0.016 s
+warnings: 1
+total time: 0.012 s
 warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
@@ -726,10 +737,17 @@ shape factor `k` and the number of warnings of the zone. A value that is missing
 `-`: zone 1 above has no prominence, and the same
 holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
 only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
-Warnings of the analysis are printed on stderr as
-`warning: ...` and do not change the exit code. The coarse spacing of the example is for
-speed: both the analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels
-cross the thinnest wall, so use a finer `--spacing-mm` for real work.
+
+Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
+warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
+on the grid or an unlikely length unit), then those of reading the model again, then those of the
+hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
+the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
+its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
+end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings
+about the whole casting or its grid. The coarse spacing of the example is for speed: both the
+analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels cross the thinnest
+wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -979,6 +997,15 @@ plane of the project is used, and the line `reference gate level from:` says so.
 command stops and names both ways to give it. No other input has a default, and the program does
 not suggest any value.
 
+`gate_level_m` and `metal_level_m` are heights along the mold top. The optional key `mold_top` of the
+input file is the direction they were entered for, as a unit vector in model coordinates:
+`mold_top = [0.0, 0.0, 1.0]` is +Z. The app writes it when it saves the inputs and a mold top is
+chosen. When the project has another mold top, the same numbers mean other heights in the casting:
+the command then stops with an `error:` line that names both directions (exit code 1). Correct the
+levels and the key; the program never converts a level. Directions that differ only by rounding are
+the same. A file without the key is calculated with the mold top of the project, and nothing is
+compared.
+
 All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
 in the coordinates of the model. The module docstring of
 [`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
@@ -1113,7 +1140,10 @@ warning: the volume profile covers the casting alone: the risers fill together w
   With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
   with its area.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
-  them, with those of reading the casting model.
+  them, with those of reading the casting model. When several warnings have the same text, each of
+  these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
+  example, the warning about the choke formula is printed as `warning: out_of_range: ...` and as
+  `warning: low_confidence: ...`.
 - When the pour time chart does not cover the mass, the result is incomplete: a chart is never
   extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
   the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
@@ -1540,7 +1570,8 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and `mrf gating --json` refuse to overwrite an existing output
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and
+`mrf gating` with `--json`, `--html` or `--pdf` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.

@@ -588,7 +588,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="grid paths to benchmark: fixed spacing per --voxel-mm, and/or the automatic "
         "generate_voxel_grid once per input",
     )
-    parser.add_argument("--threads", type=int, default=1, help="threads for the distance field")
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=1,
+        help="threads for the exact distance to the surface; the edt package always runs on one",
+    )
     parser.add_argument(
         "--distance",
         choices=DISTANCES,

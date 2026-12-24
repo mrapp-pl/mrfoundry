@@ -424,6 +424,118 @@ def _exact_row(fragment: str, label: str) -> list[str]:
     return parsed.exact_rows[index]
 
 
+_LEVEL_LABELS = (
+    "Lowest level of the casting",
+    "Highest level of the casting",
+    "Reference gate level",
+    "Metal level in the pouring basin",
+)
+
+
+def _box_at(
+    offset_m: float, gate_above_bottom_m: float = 0.003
+) -> tuple[GatingInputs, Result[GatingCalculation]]:
+    """:data:`BOX` moved by ``offset_m`` along every axis."""
+    low, high = (offset_m,) * 3, (offset_m + 0.2, offset_m + 0.1, offset_m + 0.1)
+    mesh = boxes_union_mesh([(low, high)])
+    gate_m = offset_m + gate_above_bottom_m
+    inputs = _inputs(
+        gate_level_m=gate_m,
+        metal_level_m=offset_m + 0.2,
+        ingates=(
+            IngateInput((offset_m, offset_m + 0.05, gate_m)),
+            IngateInput((offset_m + 0.203, offset_m + 0.05, gate_m)),
+        ),
+    )
+    box = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    return inputs, calculate_gating(box, (0.0, 0.0, 1.0), inputs, layer_count=50)
+
+
+def _level_texts(fragment: str) -> list[str]:
+    return [_row(fragment, label)[0] for label in _LEVEL_LABELS]
+
+
+def _ingate_points(fragment: str) -> list[list[str]]:
+    """The given point and the point on the casting of every ingate."""
+    rows = _parsed(fragment).rows
+    header = next(i for i, row in enumerate(rows) if row[1:2] == ["Given point (x, y, z)"])
+    return [row[1:3] for row in rows[header + 1 : header + 3]]
+
+
+def test_the_levels_far_from_the_origin_are_as_fine_as_the_casting_height() -> None:
+    inputs, result = _box_at(1234.5678)
+    out = render_gating_section(inputs, result)
+    assert _row(out, "Casting height") == ["100 mm"]
+    assert _level_texts(out) == ["1234567.8 mm", "1234667.8 mm", "1234570.8 mm", "1234767.8 mm"]
+    heights = result.value.heights
+    exact = (
+        heights.bottom_level_m,
+        heights.top_level_m,
+        inputs.gate_level_m,
+        inputs.metal_level_m,
+    )
+    for label, level in zip(_LEVEL_LABELS, exact, strict=True):
+        assert _exact_row(out, label) == [f"{level!r} m"]
+
+
+def test_the_ingate_points_far_from_the_origin_are_as_fine_as_the_casting_height() -> None:
+    out = render_gating_section(*_box_at(1234.5678))
+    y_z = "1234617.8 mm, 1234570.8 mm"
+    assert _ingate_points(out) == [
+        [f"1234567.8 mm, {y_z}"] * 2,
+        [f"1234770.8 mm, {y_z}", f"1234767.8 mm, {y_z}"],
+    ]
+
+
+def test_print_shows_the_levels_far_from_the_origin_with_their_exact_values() -> None:
+    inputs, result = _box_at(1234.5678)
+    token = report_html._FOR_PRINT.set(True)
+    try:
+        out = render_gating_section(inputs, result)
+    finally:
+        report_html._FOR_PRINT.reset(token)
+    heights = result.value.heights
+    assert _level_texts(out) == [
+        f"1234567.8 mm ({heights.bottom_level_m!r} m)",
+        f"1234667.8 mm ({heights.top_level_m!r} m)",
+        f"1234570.8 mm ({inputs.gate_level_m!r} m)",
+        f"1234767.8 mm ({inputs.metal_level_m!r} m)",
+    ]
+
+
+def test_levels_and_points_one_step_of_the_casting_height_apart_do_not_read_the_same() -> None:
+    # The casting height, 100 mm, counts in steps of 0.1 mm. Rounding to that step, which is that
+    # of six digits here, writes some of these pairs the same, so they need one more digit.
+    needed = 0
+    for tie in range(10):
+        bottom_m = 12.0 + 1e-4 * tie + 5e-5
+        gate_m = bottom_m + 1e-4
+        needed += f"{bottom_m * 1000:.6g}" == f"{gate_m * 1000:.6g}"
+        inputs, result = _box_at(bottom_m, gate_above_bottom_m=1e-4)
+        first, second = result.value.ingates
+        # As if the first point had been moved down to the bottom of the casting.
+        point = (*first.snapped.given_point_m[:2], bottom_m)
+        snapped = first.snapped.model_copy(update={"snapped_point_m": point})
+        ingates = (dataclasses.replace(first, snapped=snapped), second)
+        value = dataclasses.replace(result.value, ingates=ingates)
+        out = render_gating_section(inputs, result.model_copy(update={"value": value}))
+        bottom, _, gate, _ = _level_texts(out)
+        assert bottom != gate, bottom_m
+        given, on_casting = _ingate_points(out)[0]
+        assert given != on_casting, bottom_m
+    assert needed > 0
+
+
+def test_the_levels_and_points_near_the_origin_keep_six_digits() -> None:
+    out = render_gating_section(*_box_at(0.31234567))
+    assert _level_texts(out) == ["312.346 mm", "412.346 mm", "315.346 mm", "512.346 mm"]
+    y_z = "362.346 mm, 315.346 mm"
+    assert _ingate_points(out) == [
+        [f"312.346 mm, {y_z}"] * 2,
+        [f"515.346 mm, {y_z}", f"512.346 mm, {y_z}"],
+    ]
+
+
 @pytest.mark.parametrize("gate_level_m", [-0.05, 0.02], ids=["gate_below", "gate_inside"])
 @pytest.mark.parametrize("capacity", [1000.0, 100_000.0], ids=["by_capacity", "by_choke"])
 def test_every_result_stands_at_its_label_with_its_unit(
@@ -572,6 +684,28 @@ def test_no_warnings() -> None:
     assert '<p class="ok">No warnings.</p>' in _render(_inputs(riser_volumes_m3=()))
 
 
+def test_no_warnings_says_which_when_the_document_has_others() -> None:
+    inputs = _inputs(riser_volumes_m3=())
+    out = render_gating_section(inputs, _calculate(inputs), has_other_warnings=True)
+    assert '<p class="ok">No warnings of the calculation.</p>' in out
+    assert "No warnings." not in out
+
+
+def test_the_warnings_of_the_result_do_not_depend_on_others() -> None:
+    inputs = _inputs()
+    warning = RuleWarning(
+        code=WarningCode.NON_FINITE,
+        quantity="fictitious_m",
+        value=float("nan"),
+        valid_range=ValidityRange(min=0.5, max=1.0, unit="m"),
+        message="fictitious",
+    )
+    result = _calculate(inputs).with_warnings(warning)
+    out = render_gating_section(inputs, result, has_other_warnings=True)
+    assert out == render_gating_section(inputs, result)
+    assert "No warnings" not in out
+
+
 _DOCSTRING_LIMITS = (
     "``mu`` and the metal level in the pouring basin are constant during the pour;",
     "freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and "
@@ -639,7 +773,10 @@ def test_the_chart_mass_quantity_is_that_of_the_rules() -> None:
 
 # --- escaping, determinism, matching inputs -----------------------------------------------
 
-HOSTILE_KEY = f"<img/src=x/onerror=alert`1`>&\"'{RLO}2000"
+HOSTILE_KEY = "<img/src=x/onerror=alert`1`>&\"'2000"
+# The rules refuse a key with a format character, but the section also shows keys that no
+# rule has checked.
+HOSTILE_UNCHECKED_KEY = f"{HOSTILE_KEY}{RLO}"
 HOSTILE_NAME = f"</td><script>alert('x')</script>{RLO}"
 
 
@@ -651,9 +788,9 @@ def _assert_harmless(out: str, plain: str) -> None:
     assert out.count(RLO) == out.count(PDF)
 
 
-def test_hostile_source_keys_are_escaped() -> None:
-    key = (HOSTILE_KEY,)
-    inputs = _inputs(
+def _inputs_with_key(source_key: str) -> GatingInputs:
+    key = (source_key,)
+    return _inputs(
         density_liquid_kg_per_m3=SourcedValue(7000.0, key),
         density_solid_kg_per_m3=SourcedValue(8000.0, key),
         loss_coefficient=LossCoefficientInput(value=0.5, source_keys=key),
@@ -674,21 +811,32 @@ def test_hostile_source_keys_are_escaped() -> None:
             filter_to_choke_ratio=SourcedValue(4.0, key),
         ),
     )
-    result = _calculate(inputs)
+
+
+def test_hostile_source_keys_are_escaped() -> None:
+    result = _calculate(_inputs_with_key(HOSTILE_KEY))
     assert any(HOSTILE_KEY in warning.message for warning in result.warnings)
-    out = render_gating_section(inputs, result)
+    out = render_gating_section(_inputs_with_key(HOSTILE_KEY), result)
+    assert not re.search(r"<(script|img)", out)
+    assert f"<code>{html.escape(HOSTILE_KEY)}</code>" in out
+    # A result that was not checked by today's rules may hold a format character in a key.
+    unchecked = result.model_copy(update={"source_keys": (HOSTILE_UNCHECKED_KEY,)})
+    out = render_gating_section(_inputs_with_key(HOSTILE_UNCHECKED_KEY), unchecked)
     _assert_harmless(out, _render(_inputs()))
-    assert f"<code>{html.escape(HOSTILE_KEY)}{PDF}</code>" in out
+    assert f"<code>{html.escape(HOSTILE_UNCHECKED_KEY)}{PDF}</code>" in out
 
 
 def test_hostile_names_are_escaped() -> None:
-    # Without a pour time the names are not checked, so any text reaches the section.
+    # Without a pour time the names and the key of the gating ratio are not checked, so any
+    # text reaches the section.
     chart = dataclasses.replace(_chart(30.0, 40.0), source_keys=(HOSTILE_KEY,))
     inputs = _inputs(
         pour_time=chart,
         mold_class=HOSTILE_NAME,
         gating_ratio=GatingRatioInput(
-            ratio=(1.0, 2.0, 2.0), system_type=HOSTILE_NAME, source_keys=(HOSTILE_KEY,)
+            ratio=(1.0, 2.0, 2.0),
+            system_type=HOSTILE_NAME,
+            source_keys=(HOSTILE_UNCHECKED_KEY,),
         ),
     )
     out = _render(inputs)

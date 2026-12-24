@@ -354,6 +354,7 @@ class MainWindow(QMainWindow):
         self._settings = settings
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
+        self._project_panels_appeared = False
         # Built by the first job that reads a model, in its thread (it loads OCP).
         self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
@@ -499,6 +500,8 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
+        # First: setting the texts of the panel puts the last confirmed height into the field.
+        self.parting_plane_panel.commit_pending_input()
         try:
             self._switcher.set_language(language)
         except FileNotFoundError as error:
@@ -526,6 +529,8 @@ class MainWindow(QMainWindow):
         self.gating_input_panel.retranslate_ui()
         self.gating_result_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
+        # Last, because longer texts make the panels wider and the 3D view narrower.
+        main_window_camera.refit_untouched_view(self)
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -1191,7 +1196,8 @@ class MainWindow(QMainWindow):
         self._loaded_project = loaded
         self._saved_project = loaded
         self._modified = False
-        panels_appear = loaded is not None and self._left_panel_heights.any_hidden()
+        # _show_import sets their heights, once the model of the project is known.
+        self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.forget_controls_range()
@@ -1200,10 +1206,15 @@ class MainWindow(QMainWindow):
         self.workflow_steps_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
         self._update_actions()
-        if panels_appear:  # after the note of the Parting plane panel is up to date
-            self._left_panel_heights.panels_shown()
 
     def _show_import(self, result: ImportResult) -> None:
+        if self._project_panels_appeared:
+            # The note of the Parting plane panel must be about this model, not the one before.
+            # All three panels must be shown: model_replaced may close the Workflow steps.
+            self._project_panels_appeared = False
+            self._surface_mesh = result.mesh
+            self._update_parting_plane_panel()
+            self._left_panel_heights.panels_shown()
         main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
@@ -1547,14 +1558,17 @@ class MainWindow(QMainWindow):
                 else self.tr("Open a project to choose the mold top.")
             )
         self._update_view_actions()
+        self._update_parting_plane_panel()
+        self._update_gating()
+
+    def _update_parting_plane_panel(self) -> None:
         plane = self.parting_plane
         self.parting_plane_panel.set_state(
             self.parting_plane_range_m(),
             plane.offset_m if plane is not None else None,
-            has_orientation=orientation is not None,
-            editable=idle,
+            has_orientation=self.mold_orientation is not None,
+            editable=not self.is_busy,
         )
-        self._update_gating()
 
     def _panel_has_content(self, panel: QDockWidget) -> bool:
         """Return whether ``panel`` has something to show (see :meth:`_update_view_actions`)."""

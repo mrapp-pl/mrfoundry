@@ -57,8 +57,8 @@ computer allows, the analysis uses the available threads; the dialog says so, an
 a warning.
 
 **What it covers.** The choice applies to **Analysis > Analyze** only, not to **Find hot spots**,
-**Check convergence (h/2)** or **Feeding routes**. Within the analysis, only the distance
-fields use this number of threads, so do not expect half the time from twice the threads.
+**Check convergence (h/2)** or **Feeding routes**. Within the analysis, only the
+distance field uses this number of threads, so do not expect half the time from twice the threads.
 
 **The command line.** `mrf analyze`, `mrf run` and `mrf mesh` always use all available threads.
 They have no option for the number and do not read the choice made in the app. If you run `mrf`

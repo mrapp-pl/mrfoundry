@@ -186,10 +186,10 @@ def test_attribute_values_are_not_shown_numbers(block_project: Path) -> None:
     numbers = tool.audit_html(report)
     # The data-si value has many digits; in the spacing row (the grid provenance shows the
     # stored spacing exactly) only the converted value is shown.
-    assert 'data-si="0.0036363636363636364 m"' in report
+    assert 'data-si="0.0033333333333333335 m"' in report
     shown = {n.text for n in numbers if n.context == "Voxel spacing (x, y, z)"}
-    assert "0.0036363636363636364" not in shown
-    assert "3.63636" in shown
+    assert "0.0033333333333333335" not in shown
+    assert "3.33333" in shown
 
 
 def test_a_rendered_html_file_gives_the_same_result(block_project: Path, tmp_path: Path) -> None:
