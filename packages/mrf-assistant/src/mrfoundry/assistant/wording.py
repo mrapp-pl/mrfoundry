@@ -96,7 +96,7 @@ class Wording:
     ``{shortfall}`` and too large by at most the ``{excess}``; both have their names."""
     neck_without_bound: str
     """The radius of a neck was taken from the voxel grid. It can be too small or too large, and
-    no bound for that is known."""
+    no bound for that is known. ``{value}`` is the radius with its name."""
     neck_not_shown: str
     """The voxel grid does not show that metal connects the two zones of a neck at all.
     ``{value}`` names the neck, e.g. ``radius of neck 1 (zones 1 and 3): 2.00 mm``."""

@@ -8,11 +8,14 @@ Only values that mean the same are compared: the same field of the items of one 
 modulus of every zone, in one call. The total flow is no flow of an ingate, and two calls can differ
 in their inputs or their method, and nothing states how much that matters.
 
-Two values are not distinguishable when they differ by no more than one step of the last
-significant digit shown, or by no more than their stated uncertainties together (a field
-``<quantity>_uncertainty`` next to the value; an empty one states nothing). That does not carry
-over: the first of three can be like the second and the second like the third, while the first and
-the third differ. So every statement is about two values only.
+Two values are not distinguishable when they differ by no more than one step of the last significant
+digit shown, or by no more than their stated uncertainties together (a field
+``<quantity>_uncertainty`` next to the value; an empty one states nothing). With a field
+``<quantity>_uncertainty_above`` beside it, the first only says how much smaller the true value can
+be, and this one how much larger; then the smaller value counts with how much larger it can be, and
+the larger one with how much smaller. That does not carry over: the first of three can be like the
+second and the second like the third, while the first and the third differ. So every statement is
+about two values only.
 
 The voxel grid has an error that no result states for a single zone, and it is not the same in all
 zones: two equal cubes can get different moduli (#2481). So a comparison of values from the grid has

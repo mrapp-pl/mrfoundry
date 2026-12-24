@@ -36,7 +36,7 @@ from mrfoundry.assistant.read_tools import (
     _warnings,
     read_only_registry,
 )
-from mrfoundry.assistant.tool_data import logged_warning
+from mrfoundry.assistant.tool_data import ToolOutput, logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, reply_content
 from mrfoundry.assistant.tools import EnteredGating, SelectedRisers, ToolContext, execute
 from mrfoundry.assistant.wording import Wording
@@ -1309,12 +1309,18 @@ def _answer_about_routes(context: ToolContext, answer: str) -> Answer:
         (
             "/routes/0/necks/1/neck_radius_m",
             "radius of neck 1 (zones 1 and 3) on the route of zone 2: 7.50 mm",
-            "Radius of a neck: ",
+            "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
+            "most this: largest shortfall of the radius of neck 1 (zones 1 and 3) on the route of "
+            "zone 2: 4.33 mm (see the warning); largest excess of the radius of neck 1 (zones 1 "
+            "and 3) on the route of zone 2: 1.38 mm (see the warning)",
         ),
         (
             "/routes/1/bottleneck_radius_m",
             "radius of the narrowest neck on the route of zone 3: 7.50 mm",
-            "Radius of a neck: ",
+            "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
+            "most this: largest shortfall of the radius of the narrowest neck on the route of "
+            "zone 3: 4.33 mm (see the warning); largest excess of the radius of the narrowest "
+            "neck on the route of zone 3: 1.38 mm (see the warning)",
         ),
         (
             "/routes/0/necks/0/far_peak_radius_m",
@@ -1341,7 +1347,9 @@ def test_the_radius_of_a_neck_without_a_bound_says_so(
 ) -> None:
     monkeypatch.setattr(read_tools, "load_distance_field", _old_field)
     answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:/{path}]].")
-    assert _remarks(answer)[0].text == ENGLISH.neck_without_bound
+    text = _remarks(answer)[0].text
+    assert "It can be too small or too large, and no bound for that is known: radius of " in text
+    assert "neck 2 (zones 2 and 3)" in text or "the narrowest neck on the route of zone 2" in text
 
 
 _NOT_SHOWN = "The voxel grid does not show that metal connects the two zones at all: "
@@ -1409,6 +1417,77 @@ def test_a_neck_of_the_zones_that_may_be_a_gap_is_named(
     assert _NOT_SHOWN in _remarks(answer)[1].text
     answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks:count]].")
     assert _NOT_SHOWN in _remarks(answer)[0].text
+
+
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        (read_tools.NeckOutput, "neck_radius"),
+        (read_tools.RouteNeckOutput, "neck_radius"),
+        (read_tools.FeedingRouteOutput, "bottleneck_radius"),
+    ],
+)
+def test_the_model_reads_the_right_direction_of_a_bound(model: type[ToolOutput], name: str) -> None:
+    below = model.model_fields[f"{name}_uncertainty_m"].description or ""
+    above = model.model_fields[f"{name}_uncertainty_above_m"].description or ""
+    assert below.startswith("How much smaller the true radius can be")
+    assert above.startswith("How much larger the true radius can be")
+
+
+def _answer_about_compared_necks(context: ToolContext) -> Answer:
+    log = CallLog()
+    references = [f"[[call-1:/necks/{index}/neck_radius_m]]" for index in (0, 1)]
+    turns = [
+        AssistantMessage("", (ToolRequest("a", "feeding_zones", {}),)),
+        AssistantMessage("", (ToolRequest("b", COMPARE_VALUES, {"references": references}),)),
+        AssistantMessage("[[call-2:/ascending]]"),
+    ]
+    result = answer_question(
+        ScriptedProvider(turns),
+        read_only_registry(log),
+        log,
+        context,
+        [UserMessage("Order the necks.")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=3,
+        max_tool_calls=2,
+    )
+    assert result.answer is not None
+    return result.answer
+
+
+def test_every_compared_neck_carries_its_error(
+    four_cubes: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    texts = [part.text for part in _remarks(_answer_about_compared_necks(four_cubes))]
+    assert len(texts) == 2
+    for neck in ("neck 1 (zones 1 and 3)", "neck 2 (zones 2 and 3)"):
+        assert any(f"largest shortfall of the radius of {neck}: " in text for text in texts)
+    _neck_that_may_be_a_gap(monkeypatch)
+    texts = [part.text for part in _remarks(_answer_about_compared_necks(four_cubes))]
+    (gap,) = [text for text in texts if text.startswith(_NOT_SHOWN)]
+    assert "neck 1 (zones 1 and 3)" in gap
+
+
+def test_a_neck_of_an_older_log_has_no_known_bound(dumbbell: ToolContext) -> None:
+    log = CallLog()
+    execute(read_only_registry(), log, dumbbell, "feeding_zones", {})
+    old = json.loads(log.to_json())
+    output = old["records"][0]["output"]
+    specs = output["number_specs"]
+    output["number_specs"] = [spec for spec in specs if "_uncertainty" not in spec["path"]]
+    (neck,) = output["data"]["necks"]
+    for key in ("neck_radius_uncertainty_m", "neck_radius_uncertainty_above_m"):
+        del neck[key]
+    del neck["is_connection_shown"]
+    old_log = CallLog.from_json(json.dumps(old))
+    text = "[[call-1:/necks/0/neck_radius_m]]"
+    resolved = resolve_answer(text, log=old_log, wording=ENGLISH)
+    (remark,) = answering._neck_errors(resolved, old_log, ENGLISH, [])
+    assert "no bound for that is known: radius of neck 1 (zones 1 and 2): " in remark.text
+    assert answering._necks_not_shown(resolved, old_log, ENGLISH, []) == []
 
 
 def test_the_radii_of_necks_are_compared_with_their_uncertainties(

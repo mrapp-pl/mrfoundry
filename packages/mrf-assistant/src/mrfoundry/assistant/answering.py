@@ -535,20 +535,27 @@ def _radius_errors(
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
+def _views(resolved: ResolvedAnswer, log: CallLog) -> dict[str | None, CallView]:
+    """Return the calls with a value in an answer."""
+    call_ids = {call_id for call_id, _ in _entries(resolved)}
+    return {one.call_id: CallView(one) for one in log.records if one.call_id in call_ids}
+
+
 def _neck_errors(
     resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
 ) -> list[AnswerPart]:
     """Say for every radius of a neck in an answer how far off it can be."""
-    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
+    views = _views(resolved, log)
     parts = []
     for call_id, path in _entries(resolved):
         if (match := _NECK_RADIUS_RE.match(path)) is None:
             continue
-        view = CallView(records[call_id])
+        view = views[call_id]
         bounds = [f"{match[1]}_uncertainty_above_m", f"{match[1]}_uncertainty_m"]
         # A log of an earlier version of the tools has no such entries.
         if any((entry := view.entry(one)) is None or entry.value is None for one in bounds):
-            text = wording.neck_without_bound
+            value = _logged(call_id, path, log, wording, user_texts)
+            text = wording.neck_without_bound.format(value=value)
         else:
             shortfall, excess = (_logged(call_id, x, log, wording, user_texts) for x in bounds)
             text = wording.neck_bound.format(shortfall=shortfall, excess=excess)
@@ -575,10 +582,10 @@ def _necks_not_shown(
 
     Every value of a feeding route rests on all necks of the route.
     """
-    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
+    views = _views(resolved, log)
     parts = []
     for call_id, path in _entries(resolved):
-        view = CallView(records[call_id])
+        view = views[call_id]
         for neck in _necks_behind(view, path):
             shown = view.entry(f"{neck}/is_connection_shown")
             if shown is None or shown.value is True:

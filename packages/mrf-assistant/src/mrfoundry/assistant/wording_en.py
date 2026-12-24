@@ -160,7 +160,7 @@ ENGLISH: Final = Wording(
     ),
     neck_without_bound=(
         "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
-        "bound for that is known."
+        "bound for that is known: {value}"
     ),
     neck_not_shown=(
         "The voxel grid does not show that metal connects the two zones at all: {value}"
