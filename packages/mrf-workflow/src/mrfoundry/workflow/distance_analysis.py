@@ -226,9 +226,7 @@ def analyze_casting_model(
         report_stage(STAGE_MODULUS)
     start = time.perf_counter()
     reference_volume_m3, reference_warnings = _reference_volume(generated, mesh)
-    modulus = casting_modulus(
-        generated.grid, mesh.triangles_m, reference_volume_m3=reference_volume_m3
-    )
+    modulus = casting_modulus(generated.grid, mesh, reference_volume_m3=reference_volume_m3)
     if reference_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
     timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
