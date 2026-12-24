@@ -1894,6 +1894,29 @@ def test_only_sand_between_a_body_and_the_plane_is_a_gap() -> None:
     assert gap not in quantities(low, short_core)
 
 
+def test_a_gap_of_two_layers_holds_sand_in_both() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    riser = _body("riser", RISER, _box((2, 0, 4), (6, 4, 8)))
+
+    def layers(*others: DomainBody) -> list[float | None]:
+        warnings = _cut(casting, riser, *others).warnings
+        return [w.value for w in warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+
+    assert layers() == [2]
+    # A chill in the layer at the plane, then in the layer at the riser; sand is in the other one.
+    assert layers(_body("chill", CHILL, _box((0, 0, 4), (1, 4, 8)), CHILL_METAL)) == []
+    assert layers(_body("chill", CHILL, _box((1, 0, 4), (2, 4, 8)), CHILL_METAL)) == [1]
+
+
+def test_a_chill_of_the_other_half_gives_no_warning() -> None:
+    # The plane lies where the rounding of the coordinates differs between the bodies.
+    for at in range(-30, 31):
+        casting = _body("casting", CASTING, _box((at, 0, 0), (at + 8, 8, 4)))
+        chill = _body("chill", CHILL, _box((at - 4, 0, 4), (at + 1e-9, 4, 8)), CHILL_METAL)
+        found = {w.quantity for w in _cut(casting, chill).warnings}
+        assert material_domain.THIN_CUT_END_QUANTITY not in found
+
+
 def test_a_thin_leaning_foot_is_not_a_gap() -> None:
     casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
     # A foot 2 cells thick that leans by 2 cells for each cell away from the plane.
@@ -1977,6 +2000,9 @@ def test_a_half_casting_that_cannot_be_a_whole_one_gives_no_warning() -> None:
     )
     bracket = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
     assert not warned(_body("casting", CASTING, bracket), riser)
+    # A chill at the side does not change that the casting is the only metal there.
+    chill = _body("chill", CHILL, _box((-4, 0, 4), (4, 4, 8)), CHILL_METAL)
+    assert warned(_body("casting", CASTING, _box((0, 0, 0), (16, 8, 4))), riser, chill)
     # Another metal body is cut at the side as well.
     gate = _body("gate", GATING, _box((0, 0, 4), (4, 4, 8)))
     assert not warned(_body("casting", CASTING, _box((0, 0, 0), (16, 8, 4))), riser, gate)
