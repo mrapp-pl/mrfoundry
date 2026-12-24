@@ -32,8 +32,9 @@ Material > Alloy sets the alloy of the project (workflow step 4) from the alloys
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
-Analysis > Computation settings chooses how many threads the analysis uses
-(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``.
+Analysis > Computation settings chooses a number of threads
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. No step of
+the analysis uses the number at present.
 
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
@@ -612,7 +613,9 @@ class MainWindow(QMainWindow):
         main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
-            self.tr("Choose how many processor threads the analysis uses")
+            self.tr(
+                "Choose a number of processor threads; it has no effect on the analysis at present"
+            )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))

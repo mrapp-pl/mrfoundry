@@ -18,6 +18,7 @@ from pathlib import Path
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
@@ -96,7 +97,8 @@ def write_project_report(
     temporary file in the same directory and moved into place, so a failure leaves an
     existing ``output`` unchanged. Raises ``FileNotFoundError`` for a missing project,
     :class:`OutputIsProjectFileError` (a ``ValueError``) when ``output`` is the project
-    file itself, ``FileExistsError`` when
+    file itself, ``ValueError`` when ``output`` ends in ``.mrcast`` or is a link to
+    such a file (it would replace another project), ``FileExistsError`` when
     ``output`` exists and ``overwrite`` is false, ``ProjectFileError`` for an unreadable
     project and ``OSError`` when reading the project (it names ``project``, see
     :func:`read_project_once`) or writing fails. A PDF raises :class:`PdfQtMissingError`
@@ -158,6 +160,12 @@ def check_report_arguments(
     ):
         raise OutputIsProjectFileError(
             f"the report file must differ from the project file: {output}"
+        )
+    # Before the check for an existing file, whose message suggests --force.
+    if writes_to_project_name(output):
+        raise ValueError(
+            f"a report file cannot end in .mrcast, the suffix of a project (nor be a link to such "
+            f"a file): {output}"
         )
     if path_exists(output) and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
