@@ -13,15 +13,28 @@ it is valid; a number without a unit is refused. :meth:`LoggedData.numbers` list
 numbers with their units. A number inside a text or a key is not listed: a text may come
 from a CAD file or a user, so it is never a source of numbers.
 
-``inputs`` holds what the caller of the tool asked for. When the caller is a language
-model, a number there is the model's own and is no evidence for an answer. An output may
-repeat an input, so an equal number in the output is no evidence either when it is only
-such a copy.
+Every number also has an origin, set by the code around the tool (:data:`NumberOrigin`):
 
-A number in a :class:`LoggedWarning` has a unit only when the warning states one, and warnings
-are not listed by :meth:`LoggedData.numbers`: they qualify an answer and are no evidence for
-a number in it. The log does not check that a value outside its range has a warning (rule 11
-in AGENTS.md); that is up to the function behind the tool.
+- ``computed``: the tool calculated it or read it from the model, the project or a stored
+  result.
+- ``entered``: the engineer gave it to the application. It is evidence for "given by the
+  engineer", not for a calculated result.
+- ``argument``: it repeats what the caller of the tool passed. When the caller is a language
+  model, that is the model's own number and no evidence for anything. All numbers in
+  ``inputs`` have this origin.
+
+The log cannot check an origin in ``output``. A wrapper that calls a repeated argument
+``computed`` lets a model pass its own number off as a result.
+
+Limits and warnings
+-------------------
+
+The limits of ``valid_range`` of a number in an output, and ``value`` and ``valid_range`` of a
+:class:`LoggedWarning`, are not listed by :meth:`LoggedData.numbers`. They are evidence for an
+answer that names that limit or repeats that warning, and for nothing else: the value in a
+warning may be an argument of the call. A number in a warning has a unit only when the
+warning states one. The log does not check that a value outside its range has a warning (rule
+11 in AGENTS.md); that is up to the function behind the tool.
 :attr:`LoggedNumber.in_valid_range` tells.
 
 All text in a record (values, keys, warning and error messages) is data. It must never be
@@ -40,10 +53,14 @@ data cannot be pickled or deep-copied.
 between ``1`` and ``1.0``, and the sign of ``-0.0``. JSON has no NaN and no infinities:
 they are written as the strings ``"NaN"``, ``"Infinity"`` and ``"-Infinity"``, as in
 :mod:`mrfoundry.core.validity`, and read back as floats only where a :class:`NumberSpec`
-says that the value is a number. The log is a record, not a protection against forgery: a
-changed file is detected only when it breaks the rules above or the order of the ids.
+says that the value is a number. A stored log is a file that anybody can edit, so reading it
+applies every check of :meth:`CallLog.append`, and also refuses unknown fields, a key given
+twice, a number too large for a float and a text that is too long. This is no protection
+against forgery: a changed file is detected only when it breaks one of these rules or the
+order of the ids.
 """
 
+import json
 import math
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
@@ -73,11 +90,13 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange
 __all__ = [
     "CALL_LOG_FORMAT",
     "CALL_LOG_SCHEMA_VERSION",
+    "MAX_LOG_CHARACTERS",
     "MAX_NESTING",
     "CallLog",
     "LoggedData",
     "LoggedNumber",
     "LoggedWarning",
+    "NumberOrigin",
     "NumberSpec",
     "ToolCallRecord",
     "ToolError",
@@ -92,6 +111,13 @@ CALL_LOG_SCHEMA_VERSION: Final = 1
 MAX_NESTING: Final = 32
 """Largest depth of lists and mappings inside :attr:`LoggedData.data`. A limit of the file
 format, not a physical constant: it keeps every record readable by the JSON parser."""
+
+MAX_LOG_CHARACTERS: Final = 64 * 1024 * 1024
+"""Longest JSON document that :meth:`CallLog.from_json` reads by default. A limit against a
+damaged or hostile file, not a physical constant."""
+
+NumberOrigin = Literal["computed", "entered", "argument"]
+"""Where a number comes from (module docstring, "Numbers")."""
 
 _CALL_ID_PREFIX: Final = "call-"
 
@@ -188,12 +214,14 @@ class _FrozenModel(BaseModel):
 
 
 class NumberSpec(_FrozenModel):
-    """Unit and validity range of one number in :attr:`LoggedData.data`."""
+    """Unit, origin and validity range of one number in :attr:`LoggedData.data`."""
 
     path: str
     """Place of the number as a JSON Pointer (RFC 6901), e.g. ``/zones/0/modulus_m``."""
     unit: _SiUnit
     """SI unit, ``"1"`` for a count or a ratio."""
+    origin: NumberOrigin
+    """Where the number comes from. It has no default, so that nobody forgets it."""
     valid_range: _Range | None = None
     """Range where the value is valid, ``None`` when the tool states none."""
 
@@ -209,11 +237,12 @@ class NumberSpec(_FrozenModel):
 
 @dataclass(frozen=True, slots=True)
 class LoggedNumber:
-    """One number of a record with its unit."""
+    """One number of a record with its unit and origin."""
 
     path: str
     value: float | int
     unit: str
+    origin: NumberOrigin
     valid_range: ValidityRange | None
 
     @property
@@ -340,7 +369,9 @@ class LoggedData(_FrozenModel):
         values = _Freezer(frozenset(), from_json=False)
         values.freeze(self.data, "", 1)
         return tuple(
-            LoggedNumber(spec.path, values.numbers[spec.path], spec.unit, spec.valid_range)
+            LoggedNumber(
+                spec.path, values.numbers[spec.path], spec.unit, spec.origin, spec.valid_range
+            )
             for spec in self.number_specs
         )
 
@@ -426,6 +457,10 @@ class ToolCallRecord(_FrozenModel):
             raise ValueError("a record with an output needs the inputs")
         if self.inputs is not None and self.tool_version is None:
             raise ValueError("validated inputs need the version of the tool")
+        if self.inputs is not None and any(
+            spec.origin != "argument" for spec in self.inputs.number_specs
+        ):
+            raise ValueError("every number in the inputs has the origin 'argument'")
         return self
 
 
@@ -511,14 +546,23 @@ class CallLog:
         ).model_dump_json()
 
     @classmethod
-    def from_json(cls, text: str) -> Self:
+    def from_json(cls, text: str, *, max_characters: int = MAX_LOG_CHARACTERS) -> Self:
         """Read a log written by :meth:`to_json`. More records can be appended to it.
 
+        Args:
+            text: The JSON document.
+            max_characters: Longest text to read. :meth:`to_json` has no limit.
+
         Raises:
-            ValueError: if the text is not such a log, a record is not valid, or the ids are
-                not ``call-1``, ``call-2`` and so on without a gap.
+            ValueError: if the text is too long or not such a log, a record is not valid, or
+                the ids are not ``call-1``, ``call-2`` and so on without a gap.
         """
+        if len(text) > max_characters:
+            raise ValueError(f"the call log is longer than {max_characters} characters")
         records = _LogDocument.model_validate_json(text).records
+        # Pydantic keeps the last of two equal keys and turns 1e999 into infinity. This runs
+        # second, because the parser of Pydantic has a limit on the depth.
+        json.loads(text, object_pairs_hook=_unique_keys, parse_float=_finite)
         for index, record in enumerate(records):
             if record.call_id != _call_id(index):
                 raise ValueError(
@@ -532,3 +576,14 @@ class CallLog:
 
 def _call_id(index: int) -> str:
     return f"{_CALL_ID_PREFIX}{index + 1}"
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> None:
+    repeated = [key for key, count in Counter(key for key, _ in pairs).items() if count > 1]
+    if repeated:
+        raise ValueError(f"the call log has the keys {repeated} twice in one object")
+
+
+def _finite(text: str) -> None:
+    if not math.isfinite(float(text)):
+        raise ValueError(f"the number {text} is too large for a float")
