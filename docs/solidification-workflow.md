@@ -98,6 +98,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | --- | --- | --- | --- |
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
 | Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
+| Grid too coarse for the metal next to a chill when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_metal_layer_voxels` | in the solver: `test_the_layer_of_the_metal_counts_next_to_a_chill` in `packages/mrf-solid/tests/test_solidification_solver.py` |
 | Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
 | Thermocouple on the contact of two materials | `mrfoundry.solid.probes` | `thermocouple_on_contact` | `test_thermocouples_at_the_surface_of_the_casting_reach_the_result` |
 | Thermocouple too near to another material to interpolate: it shows its voxel, in the sand up to hundreds of kelvin too low | `mrfoundry.solid.probes` | `thermocouple_near_contact` | `test_thermocouples_at_the_surface_of_the_casting_reach_the_result` |
