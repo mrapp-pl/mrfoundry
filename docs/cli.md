@@ -1560,7 +1560,8 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and `mrf gating --json` refuse to overwrite an existing output
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and
+`mrf gating` with `--json`, `--html` or `--pdf` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.
