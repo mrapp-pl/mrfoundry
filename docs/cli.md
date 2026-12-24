@@ -1147,7 +1147,7 @@ warning: the volume profile covers the casting alone: the risers fill together w
   with its area.
 - The entered areas of all ingates together cannot be larger than the whole surface of the casting.
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
-  mm2. The numbers do not change, so the velocity is then far too low and can read `within the
+  mm2. The numbers do not change, so the velocity can then be far too low and read `within the
   limit`. The areas of ingates that are left out count too. A smaller mistake, with areas that still
   fit on the casting, gives no such warning, and areas from the gating ratio are not checked this way.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts

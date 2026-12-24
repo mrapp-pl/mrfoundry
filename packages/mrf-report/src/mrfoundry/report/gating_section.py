@@ -479,10 +479,15 @@ def _inputs_table(
             "not used or checked, and a missing source of one of them gave no warning.</p>"
         )
     elif not velocities_used:
+        compared = (
+            " The entered ingate areas were still compared with the surface of the casting."
+            if _areas_entered(inputs)
+            else ""
+        )
         note = (
             '<p class="note">The inputs marked "not used" count only for an ingate below the '
             "metal level, and there is none. A missing source of the velocity limit gave no "
-            "warning.</p>"
+            f"warning.{compared}</p>"
         )
     elif _areas_entered(inputs) and any(left_out):
         note = (
