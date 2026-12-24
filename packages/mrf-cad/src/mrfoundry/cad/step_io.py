@@ -883,7 +883,7 @@ def _dropped_solids(entities: list[object], built: set[int], file_path: Path) ->
     the file.
 
     Not found: a solid behind an entity OCCT does not resolve or does not follow, B-rep solids
-    included. :class:`_ShapeGraph` finds those. ``entities`` and ``built`` are the result of
+    included. :class:`_ShapeGraph` looks for those. ``entities`` and ``built`` are the result of
     :func:`_transfer_results`.
     """
     position = {id(entity): index for index, entity in enumerate(entities, start=1)}
@@ -992,6 +992,14 @@ _DEFINITION_PATH = (
     "PRODUCT_DEFINITION",
 )
 
+_COMPONENT_USE = "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+
+# A node of the graph in :meth:`_ShapeGraph._built_copies`: a kind and an entity.
+type _Node = tuple[Literal["product", "shape", "items", "solid"], int]
+
+# Numbers of copies stop growing here: with nested assemblies they can double at each level.
+_MAX_COPIES = 2**62
+
 
 class _ShapeGraph:
     """How the products of a STEP file lead to their solids, read from the text of the file (#2277).
@@ -1000,6 +1008,10 @@ class _ShapeGraph:
     not follow, B-rep solids too. Its own entities do not show that way: they return ``None`` for
     what is not resolved. The references in the text do. Entities are named here by their
     position in the file (1 for the first one).
+
+    Not found, because the file does not say that the solid is a part of the product: one behind a
+    second relationship in a row, a plain ``REPRESENTATION_RELATIONSHIP`` or a plain
+    ``PROPERTY_DEFINITION_REPRESENTATION``. OCCT leaves these out too.
 
     ``entities`` and ``built`` are the result of :func:`_transfer_results`. No step searches the
     file or a list of items again for each entity, so the time grows with the size of the file.
@@ -1030,6 +1042,7 @@ class _ShapeGraph:
         self._items = self._of_kind(StepRepr_MappedItem, "MAPPED_ITEM")
         self._maps = self._of_kind(StepRepr_RepresentationMap, "REPRESENTATION_MAP")
         self._products = self._of_kind(StepBasic_ProductDefinition, "PRODUCT_DEFINITION")
+        self._solids = self._of_kind(_SOLID_TYPES, *_SOLID_NAMES)
         self._with_solid = self._representations_with_solid()
         self._definitions = self._shape_definitions()
         self._related = self._relationships()
@@ -1056,11 +1069,10 @@ class _ShapeGraph:
 
     def _representations_with_solid(self) -> set[int]:
         """The representations that hold a solid of any type, also through mapped items."""
-        solids = self._of_kind(_SOLID_TYPES, *_SOLID_NAMES)
         direct: list[int] = []
         placed_in: dict[int, list[int]] = {}
         for representation in self._representations:
-            if self._targets(representation, solids):
+            if self._targets(representation, self._solids):
                 direct.append(representation)
             for item in self._targets(representation, self._items):
                 for mapped in self._mapped(item):
@@ -1195,53 +1207,160 @@ class _ShapeGraph:
         return representation in self._with_solid and representation not in self._built
 
     def _lost_components(self) -> dict[int, str]:
-        """The components of an assembly that hold a solid and that OCCT did not place.
+        """The uses of a component (``NEXT_ASSEMBLY_USAGE_OCCURRENCE``) whose solids are missing.
 
-        OCCT places a component only with a ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`` and drops
-        one without it. An assembly can place its components with mapped items instead. A
-        component then has as many mapped items as it has uses, and nothing is missing.
+        OCCT places a component only with a ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`` it resolves,
+        and drops the use otherwise. The use can still be complete, as an entry of a parts list:
+        the assembly can hold the solids itself, or place them with mapped items. So the number of
+        copies of each solid that OCCT built is compared with the number the uses ask for.
         """
-        copies: dict[int, int] = {}  # of a representation, placed by mapped items
-        for item in self._items & self._built:
-            for mapped in self._mapped(item):
-                copies[mapped] = copies.get(mapped, 0) + 1
-        # Whether a representation, with those related to it, has a solid, and its copies.
-        solid_copies: dict[int, tuple[bool, int]] = {}
-        mapped_uses: dict[int, int] = {}  # of each product with a solid of its own
-        for (_definition, _shape, product), representation in self._definitions:
-            if representation not in solid_copies:
-                shapes = {representation} | {
-                    other
-                    for relationship, other in self._related.get(representation, ())
-                    if not self._with_transformation(relationship)
-                }
-                solid_copies[representation] = (
-                    not shapes.isdisjoint(self._with_solid),
-                    sum(copies.get(shape, 0) for shape in shapes),
-                )
-            has_solid, count = solid_copies[representation]
-            if has_solid:
-                mapped_uses[product] = mapped_uses.get(product, 0) + count
-        used_in: dict[int, list[int]] = {}
-        missing: dict[int, list[int]] = {}
-        for use in sorted(self._of_kind(StepRepr_NextAssemblyUsageOccurrence)):
-            products = self._targets(use, self._products)
-            if len(products) != 2:
-                continue
-            assembly, component = products
-            used_in.setdefault(component, []).append(assembly)
-            if use not in self._built:
-                missing.setdefault(component, []).append(use)
-        # A subassembly holds the solids of its components, unless mapped items place those.
-        incomplete = _closure([part for part, uses in mapped_uses.items() if not uses], used_in)
+        uses = {
+            use: (ends[0], ends[1])
+            for use in sorted(self._of_kind(StepRepr_NextAssemblyUsageOccurrence, _COMPONENT_USE))
+            if len(ends := self._targets(use, self._products)) == 2
+        }
+        if self._built.issuperset(uses):
+            return {}
+        built, order, graph = self._built_copies(uses)
+        wanted = self._wanted_copies(uses)
+        uses_of: dict[int, list[int]] = {}
+        for use, (_assembly, component) in uses.items():
+            uses_of.setdefault(component, []).append(use)
+        # The copies OCCT built of the rarest solid behind each node.
+        rarest: dict[_Node, float] = {}
+        for node in reversed(order):
+            behind = [
+                rarest.get(target, math.inf)
+                for target in graph.get(node, ())
+                if target[0] != "product"
+            ]
+            rarest[node] = built[node] if node[0] == "solid" else min(behind, default=math.inf)
+        short = [
+            product
+            for product, count in wanted.items()
+            if product in uses_of and rarest.get(("product", product), math.inf) < max(count, 1)
+        ]
+        sharing = set(self._short_of_shared_solids(uses, wanted, built, graph)).difference(short)
+        short.extend(sharing)
         lost: dict[int, str] = {}
-        for component, uses in missing.items():
-            if component not in incomplete:
-                uses = uses[mapped_uses[component] :] if component in mapped_uses else []
-            for use in uses:
-                use_type = _step_name(self._entities[use - 1])
-                lost[use] = f"{self._description(use, use_type)}, a component without a placement"
+        seen: set[int] = set()
+        while short:
+            product = short.pop()
+            if product in seen:
+                continue
+            seen.add(product)
+            unplaced: list[int] = []
+            placed = 0
+            for use in uses_of.get(product, ()):
+                assembly = uses[use][0]
+                copies = built.get(("product", assembly), 0)
+                if copies < max(wanted.get(assembly, 0), 1):
+                    short.append(assembly)  # its own uses are missing, and this one with them
+                if use in self._built:
+                    placed += copies
+                elif copies and (wanted.get(assembly, 0) or not wanted.get(product, 0)):
+                    unplaced.append(use)
+            # Copies that came another way, for example with mapped items, stand for some uses.
+            # With a shared solid they can be those of the other component.
+            found = rarest.get(("product", product), math.inf)
+            other = 0 if found == math.inf or product in sharing else int(found) - placed
+            for use in unplaced[max(other, 0) :]:
+                lost[use] = (
+                    f"{self._description(use, _COMPONENT_USE)}, a component OCCT does not place"
+                )
         return lost
+
+    def _built_copies(
+        self, uses: dict[int, tuple[int, int]]
+    ) -> tuple[dict[_Node, int], list[_Node], dict[_Node, list[_Node]]]:
+        """How often OCCT built each product, representation and solid, with the graph of them.
+
+        A representation has two nodes: ``"shape"`` with the representations related to it, and
+        ``"items"`` without, because OCCT takes only one step along the relationships.
+        """
+        graph: dict[_Node, list[_Node]] = {}
+        nodes: set[_Node] = {("product", product) for product in self._products}
+        for product, representation in {(path[2], shape) for path, shape in self._definitions}:
+            graph.setdefault(("product", product), []).append(("shape", representation))
+        for representation in self._representations:
+            related = {
+                other
+                for relationship, other in self._related.get(representation, ())
+                if not self._with_transformation(relationship)
+            }
+            graph["shape", representation] = [
+                ("items", shape) for shape in sorted({representation} | related)
+            ]
+            graph["items", representation] = [
+                *(("solid", solid) for solid in self._targets(representation, self._solids)),
+                *(
+                    ("shape", mapped)
+                    for item in self._targets(representation, self._items)
+                    for mapped in self._mapped(item)
+                ),
+            ]
+        # OCCT starts from the products no use it resolves has as a component.
+        components: set[int] = set()
+        for use, (assembly, component) in uses.items():
+            if use not in self._names:
+                components.add(component)
+            if use in self._built:
+                graph.setdefault(("product", assembly), []).append(("product", component))
+        nodes.update(graph)
+        nodes.update(target for targets in graph.values() for target in targets)
+        start: dict[_Node, int] = {
+            ("product", product): 1 for product in self._products - components
+        }
+        counts, order = _path_counts(nodes, graph, start)
+        return counts, order, graph
+
+    def _wanted_copies(self, uses: dict[int, tuple[int, int]]) -> dict[int, int]:
+        """How often each product of an assembly is asked for, through all levels of the assembly.
+
+        An assembly that has no shape and places nothing, such as another view of one that does,
+        asks for no copies of its own.
+        """
+        graph: dict[int, list[int]] = {}
+        for assembly, component in uses.values():
+            graph.setdefault(assembly, []).append(component)
+        with_shape = {path[2] for path, _representation in self._definitions}
+        with_shape.update(uses[use][0] for use in uses if use in self._built)
+        components = {component for _assembly, component in uses.values()}
+        start = dict.fromkeys(with_shape - components, 1)
+        counts, order = _path_counts(components | set(graph), graph, start)
+        return {product: counts[product] for product in order}
+
+    def _short_of_shared_solids(
+        self,
+        uses: dict[int, tuple[int, int]],
+        wanted: dict[int, int],
+        built: dict[_Node, int],
+        graph: dict[_Node, list[_Node]],
+    ) -> list[int]:
+        """The components that share a solid with another one, when OCCT built too few copies.
+
+        Only components without components: a subassembly can repeat the solids of its parts.
+        """
+        assemblies = {assembly for assembly, _component in uses.values()}
+        parts: list[_Node] = [("product", part) for part in wanted if part not in assemblies]
+        asked: dict[_Node, int] = {part: max(wanted[part[1]], 1) for part in parts}
+        layers = [parts]
+        for _layer in ("shape", "items", "solid"):
+            following: dict[_Node, None] = {}
+            for node in layers[-1]:
+                for target in graph.get(node, ()):
+                    if target[0] == _layer:
+                        asked[target] = asked.get(target, 0) + asked[node]
+                        following[target] = None
+            layers.append(list(following))
+        short = {solid for solid in layers[-1] if built.get(solid, 0) < asked[solid]}
+        for layer in reversed(layers[:-1]):
+            short |= {node for node in layer if not short.isdisjoint(graph.get(node, ()))}
+        return [
+            part[1]
+            for part in parts
+            if part in short and built.get(part, 0) < max(wanted[part[1]], 1)
+        ]
 
     def _representation_type(self, representation: int) -> str:
         """The STEP type of a representation; the most specific one of a complex entity."""
@@ -1265,6 +1384,29 @@ def _closure(start: list[int], following: dict[int, list[int]]) -> set[int]:
                 found.add(index)
                 pending.append(index)
     return found
+
+
+def _path_counts[Node](
+    nodes: set[Node], graph: dict[Node, list[Node]], start: dict[Node, int]
+) -> tuple[dict[Node, int], list[Node]]:
+    """The number of paths from ``start`` to each node, and the nodes with each before its targets.
+
+    Nodes on a cycle or behind one are not in the order, and their counts mean nothing.
+    """
+    counts = dict.fromkeys(nodes, 0)
+    counts.update(start)
+    open_edges = dict.fromkeys(nodes, 0)
+    for targets in graph.values():
+        for target in targets:
+            open_edges[target] += 1
+    order = [node for node, count in open_edges.items() if not count]
+    for node in order:  # grows while it runs
+        for target in graph.get(node, ()):
+            counts[target] = min(counts[target] + counts[node], _MAX_COPIES)
+            open_edges[target] -= 1
+            if not open_edges[target]:
+                order.append(target)
+    return counts, order
 
 
 def _step_name(entity: object) -> str:

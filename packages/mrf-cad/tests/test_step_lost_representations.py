@@ -156,7 +156,7 @@ def _assert_rejected(text: _Text, kind: str, count: int = 1, note: str = "") -> 
 
 
 def _assert_component_rejected(text: _Text, count: int = 1) -> None:
-    _assert_rejected(text, USE, count, ", a component without a placement")
+    _assert_rejected(text, USE, count, ", a component OCCT does not place")
 
 
 def _assert_reads(text: _Text, boxes: int) -> None:
@@ -331,16 +331,105 @@ def test_a_second_use_of_a_component_without_a_placement_is_rejected(assembly: _
     _assert_component_rejected(assembly)
 
 
-def test_a_second_use_of_a_subassembly_without_a_placement_is_rejected(assembly: _Text) -> None:
-    # The product of the assembly has no solid of its own, only those of its components.
+def _product_like(assembly: _Text, number: int, product: str) -> str:
+    """A new product definition with the attributes of ``product`` and no shape."""
+    attributes = assembly.match(rf"{product} = PRODUCT_DEFINITION\(([^;]*)\);")[1]
+    return f"#{number} = PRODUCT_DEFINITION({attributes});"
+
+
+@pytest.mark.parametrize("with_shape", [False, True])
+def test_a_subassembly_without_a_placement_is_named_itself(
+    assembly: _Text, with_shape: bool
+) -> None:
+    # OCCT does not build its components either, but those have a placement.
     top, _component = _subassembly(assembly)
-    product = assembly.match(rf"{top} = PRODUCT_DEFINITION\(([^;]*)\);")[1]
-    assembly.add(
-        f"#9601 = PRODUCT_DEFINITION({product});", f"#9600 = {USE}('3','','',#9601,{top},$);"
+    assembly.add(_product_like(assembly, 9601, top), f"#9600 = {USE}('3','','',#9601,{top},$);")
+    if with_shape:
+        assembly.add(
+            "#9602 = PRODUCT_DEFINITION_SHAPE('','',#9601);",
+            assembly.representation(9603, "SHAPE_REPRESENTATION", "#9000"),
+            "#9604 = SHAPE_DEFINITION_REPRESENTATION(#9602,#9603);",
+        )
+    path = assembly.write()
+    names = re.findall(r"^(#\d+) = ", path.read_text("latin-1"), re.MULTILINE)
+    position = names.index("#9600") + 1
+    with pytest.raises(StepError, match=rf"\(1 found, first: {USE} \(entity {position} in"):
+        read_step(path)
+
+
+def _complex_use(number: str, assembly: str, component: str) -> str:
+    return (
+        f"{number} = (ASSEMBLY_COMPONENT_USAGE($){USE}()"
+        f"PRODUCT_DEFINITION_RELATIONSHIP('3','','',{assembly},{component})"
+        "PRODUCT_DEFINITION_USAGE());"
     )
-    path_text = assembly.write()
-    with pytest.raises(StepError, match=rf"{USE} \(entity \d+ in the file\), a component without"):
-        read_step(path_text)
+
+
+def test_a_second_use_written_as_a_complex_entity_is_rejected(assembly: _Text) -> None:
+    assembly.add(_complex_use("#9600", *_subassembly(assembly)))
+    _assert_component_rejected(assembly)
+
+
+def test_the_only_use_written_as_a_complex_entity_reads(assembly: _Text) -> None:
+    # OCCT takes the component for a product of its own and builds it.
+    use = assembly.name(USE)
+    products = _subassembly(assembly)
+    assembly.replace(rf"{use} = {USE}\([^;]*;", _complex_use(use, *products))
+    _assert_reads(assembly, 3)
+
+
+def _solids(assembly: _Text) -> str:
+    return ",".join(
+        re.findall(r"(#\d+) = MANIFOLD_SOLID_BREP\(", assembly.write().read_text("latin-1"))
+    )
+
+
+@pytest.mark.parametrize("way", ["items", "related", "mapped"])
+def test_an_assembly_that_holds_the_solids_itself_reads(assembly: _Text, way: str) -> None:
+    # The uses of the components are only a parts list.
+    solids = _solids(assembly)
+    top = assembly.name("SHAPE_REPRESENTATION")
+    assembly.replace(_PLACEMENT, "", count=0)
+    assembly.add(assembly.representation(9200, BREP, f"#9000,{solids}"))
+    if way == "related":
+        assembly.add(_related(top, "#9200"))
+    else:
+        item = solids if way == "items" else "#9400"
+        assembly.replace(r" = SHAPE_REPRESENTATION\('',\(", rf"\g<0>{item},")
+        assembly.add(_mapped("#9200"))
+    _assert_reads(assembly, 3)
+
+
+def test_a_component_mapped_through_a_group_reads(assembly: _Text) -> None:
+    # Two uses of the first component: one mapped item in a group that is mapped twice.
+    first = assembly.name(BREP)
+    top, component = _subassembly(assembly)
+    assembly.replace(_PLACEMENT, "")
+    assembly.replace(r" = SHAPE_REPRESENTATION\('',\(", r"\g<0>#9402,#9404,")
+    assembly.add(
+        assembly.representation(9200, "SHAPE_REPRESENTATION", "#9000,#9400"),
+        _mapped(first),
+        _mapped("#9200", 9402),
+        _mapped("#9200", 9404),
+        f"#9600 = {USE}('3','','',{top},{component},$);",
+    )
+    _assert_reads(assembly, 4)
+
+
+def test_another_view_of_the_assembly_without_a_shape_reads(assembly: _Text) -> None:
+    top, component = _subassembly(assembly)
+    assembly.add(
+        _product_like(assembly, 9601, top), f"#9600 = {USE}('3','','',#9601,{component},$);"
+    )
+    _assert_reads(assembly, 3)
+
+
+def test_a_component_that_shares_its_solid_with_a_placed_one_is_rejected(assembly: _Text) -> None:
+    first = assembly.name(BREP)
+    solids = _solids(assembly).split(",")
+    assembly.replace(_PLACEMENT, "")
+    assembly.replace(rf"({first} = {BREP}\('',\([^)]*){solids[0]}\)", rf"\g<1>{solids[1]})")
+    _assert_component_rejected(assembly)
 
 
 def test_a_component_of_a_type_not_followed_is_rejected_once(assembly: _Text) -> None:
@@ -370,9 +459,8 @@ def test_a_mapped_component_with_one_use_too_many_is_rejected(assembly: _Text) -
 
 def test_a_component_without_geometry_needs_no_placement(assembly: _Text) -> None:
     top, component = _subassembly(assembly)
-    product = assembly.match(rf"{component} = PRODUCT_DEFINITION\(([^;]*)\);")[1]
     assembly.add(
-        f"#9601 = PRODUCT_DEFINITION({product});", f"#9600 = {USE}('3','','',{top},#9601,$);"
+        _product_like(assembly, 9601, component), f"#9600 = {USE}('3','','',{top},#9601,$);"
     )
     _assert_reads(assembly, 3)
 
