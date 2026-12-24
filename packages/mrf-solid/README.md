@@ -140,9 +140,10 @@ Limits of the solver:
   ([measurements](../../docs/measurements/solid-convergence.md)).
 - **Next to a chill coarse grids can make the times too short or too long**, because the metal itself
   needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that the
-  heat crosses until the last solidification time is thinner than 2.5 voxels. In a separate set of
-  test cases, plates and square bars, the times without this warning were between 4 % too short and
-  7 % too long, as long as the chill gave no warning either (issue #2473).
+  heat crosses until the last solidification time is thinner than 2.5 voxels. In test cases
+  with fictitious materials the times without a warning were up to 7 % too short or too long for
+  plates and square bars, and between 7 % too short and 14 % too long for cylinders. With the
+  warning they were up to 42 % too short (issue #2473).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. A wall that is not a whole number of voxels becomes
   too thick or too thin on the grid, which the check does not see: a plate of 5.5 voxels came out 18

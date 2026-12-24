@@ -31,8 +31,11 @@ fictitious materials: plates between two chills, plates between a chill and sand
 It was then tried on 54 new cases of the same kinds, all with at least 4 voxels in the chill: the 37
 without this warning were between 4 % too short and 7 % too long, and the 17 with it between 13 %
 too short and 13 % too long. Many of the warnings are needless: 11 of these 17 errors were below
-5 %. In sand this layer is always thicker than the one in the sand, so only castings that touch a
-chill are checked.
+5 %. These numbers are no bounds. Plates of 2 voxels between chills, with little latent heat and a
+narrow freezing range, came out up to 42 % too short with this warning alone, so it names no size
+of the error. Plates of 4 voxels with a freezing range of 5 K were up to 7 % too short without a
+warning. Only castings that touch a chill are checked: in the measured cases in sand the layer in
+the metal was never the thinner one.
 
 **What it does not show.** No warning is no proof of a small error:
 
@@ -75,7 +78,6 @@ __all__ = [
     "HEATED_LAYER_QUANTITY",
     "HEATED_METAL_LAYER_QUANTITY",
     "LARGEST_ERROR_NEXT_TO_A_CHILL",
-    "LARGEST_ERROR_WITH_A_THIN_METAL_LAYER",
     "LARGEST_MEASURED_ERRORS",
     "MIN_HEATED_LAYER_VOXELS",
     "MIN_HEATED_METAL_LAYER_VOXELS",
@@ -99,11 +101,6 @@ materials (module docstring)."""
 MIN_HEATED_METAL_LAYER_VOXELS: Final = 2.5
 """The same for the metal next to a chill, with the diffusivity of the metal. A numerical parameter
 as well (module docstring)."""
-
-LARGEST_ERROR_WITH_A_THIN_METAL_LAYER: Final = 0.2
-"""Largest error of the last solidification time, too short or too long, as a share of it, with a
-thinner layer in the metal and at least :data:`MIN_HEATED_LAYER_VOXELS` in the chill. A numerical
-result for fictitious materials, rounded up."""
 
 HEATED_LAYER_QUANTITY: Final = "heated_mold_layer_voxels"
 """Quantity of the warning that the grid is too coarse for the heated layer of the mold."""
@@ -215,9 +212,8 @@ def _metal_warnings(
             message=(
                 f"the grid is coarse for {metal.material} next to a chill: the layer of metal that "
                 f"heat crosses in the time to the last solidification was about {shown:g} voxels "
-                f"thick, and at least {MIN_HEATED_METAL_LAYER_VOXELS:g} are needed. In test cases "
-                "with fictitious materials the last solidification time was then wrong by up to "
-                f"{100.0 * LARGEST_ERROR_WITH_A_THIN_METAL_LAYER:.0f} %, too short or too long. "
+                f"thick, and at least {MIN_HEATED_METAL_LAYER_VOXELS:g} are needed. The last "
+                "solidification time can be clearly too short or too long. "
                 "Try voxels of about "
                 f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g} m or smaller. A run without "
                 "this warning can still be inexact: compare the times of two voxel sizes"

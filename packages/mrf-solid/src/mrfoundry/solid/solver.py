@@ -29,8 +29,8 @@ Size of the voxels
 ------------------
 
 After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
-layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
-times.
+layer of the mold with the voxel size, and next to a chill also the layer of metal that the heat
+crosses. It warns when the grid was too coarse for the solidification times.
 
 Size of the mold box
 --------------------
