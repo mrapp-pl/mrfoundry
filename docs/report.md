@@ -163,7 +163,9 @@ stored description of the grid as a table with one row per stored value, named b
 path (for example `generation.estimate_passes[0].fill_check.mesh_volume_m3`), in SI units: the
 generator name and version, the shape, spacing and origin, the number of inside cells, the
 SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
-grid pass with its fill check), the voxels required across the wall, and the grid warnings.
+grid pass with its fill check), the voxels required across the wall, the voxel spacing that the
+thin-section warning proposes and whether it was confirmed (`null` without a proposal), and the
+grid warnings.
 Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
@@ -300,6 +302,10 @@ HTML report; the look is plainer. Known limitations:
 - The contextual alternates of the font (OpenType feature `calt`) are off. With them, a font such
   as Inter puts private-use characters into the text of the PDF, so that "SHA-256" or "(0.04 m)"
   cannot be searched or copied.
+- The standard ligatures of the font (OpenType feature `liga`) are off too. With them, a font such
+  as Lato or Carlito joins "ti" and "tt" into one glyph, which is a control character in the text
+  of the PDF, so that "casting" or "gating" cannot be searched or copied. This also stops
+  "fi" and "fl" from being joined on the page.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
   the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
