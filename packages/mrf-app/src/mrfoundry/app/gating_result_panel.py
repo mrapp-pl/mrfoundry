@@ -66,6 +66,7 @@ from mrfoundry.workflow import GatingCalculation, PourTimeMethod
 from mrfoundry.workflow.gating import (
     DENSITY_LIQUID_QUANTITY,
     DENSITY_SOLID_QUANTITY,
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
 )
@@ -700,6 +701,15 @@ class GatingResultPanel(QDockWidget):
                 "The loss coefficient of {value} is outside the validity range stated with it, "
                 "{low} to {high}."
             ).format(value=shown, low=low, high=high)
+        if warning.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY and value > valid.max:
+            total, surface = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            return self.tr(
+                "The entered areas of all ingates together, {total} cm², are larger than the whole "
+                "surface of the casting, {surface} cm². Ingates of this size cannot exist: check "
+                "the unit in which the areas were entered (cm² in the input panel, m² in the input "
+                "file). An ingate velocity calculated from a wrong area, and its velocity check, "
+                "have no meaning until the areas are corrected."
+            ).format(total=total, surface=surface)
         # The total is compared as the calculation did: below the range the smallest element is
         # narrower than the choke, above it wider. Its own area is only in the English message.
         # The total has only the ingates that are not left out.
