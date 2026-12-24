@@ -155,11 +155,17 @@ def _chart_too_small() -> Result[GatingCalculation]:
     )
 
 
+def _areas_too_large() -> Result[GatingCalculation]:
+    """Entered ingates that are together larger than the whole surface of the box."""
+    return _result(ingates=(IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0)))
+
+
 _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _result,
     _without_sources,
     _low_metal,
     _chart_too_small,
+    _areas_too_large,
 )
 
 
@@ -517,6 +523,49 @@ def test_entered_ingates_without_a_direction_keep_the_general_sentence(
     )
 
 
+_ABOVE_SURFACE = {
+    "en": (
+        "• The entered areas of all ingates together, {total} cm², are larger than the whole "
+        "surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit "
+        "in which the areas were entered (cm² in the input panel, m² in the input file). An "
+        "ingate velocity calculated from a wrong area, and its velocity check, have no meaning "
+        "until the areas are corrected."
+    ),
+    "pl": (
+        "• Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są "
+        "większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości "
+        "nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych "
+        "układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z "
+        "błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione."
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_entered_areas_larger_than_the_casting_are_shown_with_both_areas(
+    shown: _Window, language: str
+) -> None:
+    """The box has 2 (20 * 10 + 20 * 10 + 10 * 10) = 1000 cm2; 5 and 6 m2 are 110000 cm2."""
+    ingates = (IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0))
+    shown.set_language(language)
+    shown.panel.set_result(_result(ingates=ingates))
+    assert _ABOVE_SURFACE[language].format(total="110000", surface="1000") in _warning_lines(
+        shown.panel
+    )
+
+
+def test_areas_too_large_for_the_casting_and_the_choke_give_both_sentences(
+    panel: GatingResultPanel,
+) -> None:
+    ingates = (IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0))
+    panel.set_result(_result(gating_ratio=_INGATE_CHOKE, ingates=ingates))
+    lines = _warning_lines(panel)
+    surface = lines.index(_ABOVE_SURFACE["en"].format(total="110000", surface="1000"))
+    assert lines[surface + 1].startswith("• With the entered ingate areas, 110000 cm² in total, ")
+    # The line below the choke is about the choke alone.
+    assert "whole surface" not in panel.summary_label.text()
+
+
 def test_without_a_sizing_the_rows_that_exist_and_the_reason(panel: GatingResultPanel) -> None:
     panel.set_result(_result(pour_time=_CHART_TOO_SMALL))
     summary = panel.summary_label.text()
@@ -837,7 +886,10 @@ def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:
     panel = shown.panel
     panel.set_result(_result())
     shown.show(640, 400)
+    # Another window may be active. The panel scrolls to the current cell only while the table
+    # has the focus, and that needs the active window.
     shown.window.activateWindow()
+    assert QTest.qWaitForWindowActive(shown.window), "the keys need an active window"
     table = panel.value_table
     table.setFocus()
     shown.settle()
