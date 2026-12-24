@@ -88,6 +88,7 @@ from mrfoundry.mesh.resolution import (
 )
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
@@ -126,6 +127,9 @@ _WALL_SIGNIFICANT_DIGITS = 4
 # Upper bound of those digits, against a loop over float noise: ten reach the relative
 # tolerance (1e-9) of the mesh check on a given wall.
 _WALL_MAX_SIGNIFICANT_DIGITS = 12
+# Significant digits of the voxel spacing proposed by the thin-section warning: all of those the
+# mesh check gives. It is an upper limit that was rounded down, so it must not be rounded up here.
+_PROPOSED_SPACING_SIGNIFICANT_DIGITS = 6
 _EN_DASH = "\u2013"
 
 
@@ -523,6 +527,23 @@ class FieldPanel(QDockWidget):
         lines += [f"• {self.warning_message(warning)}" for warning in warnings]
         return "\n".join(lines)
 
+    def _thin_section_advice(self) -> str:
+        """Return the advice of the thin-section warning, with the voxel spacing it proposes."""
+        if self._result is None or self._result.denser_spacing_m is None:
+            return self.tr("Give a finer voxel spacing or the thinnest wall thickness.")
+        spacing_mm = m_to_mm(self._result.denser_spacing_m)
+        spacing = self.number(
+            _strip_zeros(_fixed_significant(spacing_mm, _PROPOSED_SPACING_SIGNIFICANT_DIGITS))
+        )
+        if self._result.denser_spacing_confirmed:
+            return self.tr(
+                "Give a voxel spacing of at most {spacing} mm or the thinnest wall thickness."
+            ).format(spacing=spacing)
+        return self.tr(
+            "Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or "
+            "the thinnest wall thickness."
+        ).format(spacing=spacing)
+
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
@@ -591,11 +612,12 @@ class FieldPanel(QDockWidget):
                 "spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
-            return self.tr(
+            text = self.tr(
                 "{share} % of the surface lies on sections with fewer voxels across them than "
                 "required, so the distance field there and the thinnest-wall estimate are "
-                "unreliable. Give a finer voxel spacing or the thinnest wall thickness."
+                "unreliable."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+            return f"{text} {self._thin_section_advice()}"
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
@@ -724,8 +746,8 @@ class FieldPanel(QDockWidget):
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(
                 "The fill profile does not resolve all the flat or nearly flat parts of the "
-                "casting, so an effective head computed from it can be too high by up to "
-                "{percent} %, and the choke too small."
+                "casting, so an effective head computed from it can be too high or too "
+                "low by up to {percent} %, and the choke too small or too large."
             ).format(percent=self.number(format_significant(100.0 * warning.value, 2)))
         if warning.quantity == RISER_VOLUME_QUANTITY:
             return self.tr(
@@ -747,7 +769,9 @@ class FieldPanel(QDockWidget):
         if warning.quantity == INGATE_ABOVE_METAL_QUANTITY:
             return self.tr(
                 "An ingate lies at the metal level or above it, so no metal flows through it. "
-                "The flow and the ingate velocities are calculated as if it did."
+                "It is left out and has no velocity; a calculated flow is divided among the "
+                "ingates below the metal level, if there are any. The pour time, the choke and "
+                "the element areas from the gating ratio do not take this into account."
             )
         if warning.quantity == LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY:
             return self.tr(
@@ -759,5 +783,12 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "With the entered ingate areas the smallest element of the gating system is not "
                 "the calculated choke, so the pour does not take the requested pour time."
+            )
+        if warning.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
+            return self.tr(
+                "The entered areas of all ingates together are larger than the whole surface of "
+                "the casting. Ingates of this size cannot exist: check the unit in which the "
+                "areas were entered. An ingate velocity calculated from a wrong area, and its "
+                "velocity check, have no meaning until the areas are corrected."
             )
         return warning.message

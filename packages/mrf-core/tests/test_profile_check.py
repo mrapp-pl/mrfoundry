@@ -2040,6 +2040,27 @@ def test_a_coefficient_s_needs_a_method_with_a_mass_basis(tmp_path: Path) -> Non
     ]
 
 
+@pytest.mark.parametrize("mass_basis", ["", 'mass_basis = "gross_poured"\n'])
+def test_a_coefficient_s_in_another_spelling_of_its_unit_is_refused(
+    tmp_path: Path, mass_basis: str
+) -> None:
+    # The checks of s look for the text 's/kg^0.5': without this error, 's*kg^-0.5' with no
+    # mass basis and a chart method passed them all (issue #2218).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(path, 'id = "pour_time_coefficient_s_per_kg0_5"', 'id = "my_s"')
+    edit(
+        path,
+        'mass_basis = "gross_poured"\npour_time_definition = "a_sqrt_mass_stopper_to_riser"',
+        f'{mass_basis}pour_time_definition = "a_chart_stopper_to_riser"',
+    )
+    edit(path, 'unit = "s/kg^0.5"\n', 'unit = "s*kg^-0.5"\n')
+    edit(path, 'unit = "s/kg^0.5" }', 'unit = "s*kg^-0.5" }')
+    # The file does not load, so entries that name its records get errors of their own.
+    (error,) = [error for error in check(profile) if error.startswith(f"{path}: ")]
+    assert "unit 's*kg^-0.5' is 's/kg^0.5' in another spelling; write it as 's/kg^0.5'" in error
+
+
 # ---------------------------------------------------------------------------
 # The mass basis of mass ranges and mass input domains (issue #719)
 # ---------------------------------------------------------------------------

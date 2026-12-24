@@ -97,6 +97,10 @@ A pure metal or a eutectic freezes at one temperature, so its solid fraction jum
 - A `liquidus_temperature_k` or `solidus_temperature_k` next to it must have the same value; it may also be left out.
 - An alloy with a freezing range followed by a eutectic plateau is not covered: neither form describes it exactly.
 
+### Temperatures a `cp_latent` alloy covers
+
+Nothing is extrapolated, so an alloy is described only at the temperatures that both its `specific_heat_j_per_kg_k` table and its `solid_fraction` table cover. A `solid_fraction` table that holds only the freezing range cuts the alloy to that range. Give it a point with 1 at the lowest temperature of a run and a point with 0 at the highest one, next to those at the solidus and the liquidus. The error for a temperature outside names the table that ends the range.
+
 ### Solidification shrinkage
 
 `solidification_shrinkage` is the relative volume change on solidification, written with the solid density ρ_s and the liquid density ρ_l. It is positive for contraction. The `definition` qualifier names the formula:
