@@ -61,8 +61,9 @@ triangles, or a mesh that is not closed vertex by vertex, are joined into a surf
 :mod:`mrfoundry.geometry.mesh_cleanup`). Two overlapping bodies that share a complete edge or
 a whole triangle cannot always be told apart after that, so a caller that has the mesh gives
 the mesh, not its triangles. Where the bodies stay unknown, all of the surface counts as
-casting surface, ``SurfaceAttribution.bodies_known`` is false, and
-:func:`unknown_bodies_warning` gives a warning.
+casting surface. If two of them can then have surface inside each other,
+``SurfaceAttribution.bodies_known`` is false, and :func:`unknown_bodies_warning` gives a
+warning. All of this needs a closed surface; an open one is not detected here.
 
 A surface with one shell has no internal surface, and only the sample points of triangles
 near another shell are tested. Example: a 100 mm cube with a riser of the same footprint,
@@ -211,7 +212,8 @@ class SurfaceAttribution:
             one region is the whole casting and no two bodies are near each other, because
             then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
-            "Internal surface"). If not, the internal surface is part of the areas above.
+            "Internal surface"). If not, the internal surface is part of the areas above. Also
+            true for bodies that are apart from each other, which have no internal surface.
     """
 
     area_by_label_m2: dict[int, float]
@@ -268,7 +270,8 @@ def unknown_bodies_warning(attribution: SurfaceAttribution) -> RuleWarning | Non
             "the bodies of the surface mesh cannot be told apart, because their triangles are "
             "not consistently oriented or share edges; where bodies touch or overlap, the "
             "faces inside the casting count as casting surface, so the cooling area can be too "
-            "large and the modulus too small; join the bodies into one in the CAD program"
+            "large and the modulus too small; join the bodies into one in the CAD program, or "
+            "repair the orientation of the triangles"
         ),
     )
 
@@ -672,10 +675,8 @@ class _MaterialBoundary:
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
-        if weights is None:
-            return None, len(shells) == 1 and not _has_shared_edge(mesh.faces)
         if len(shells) < 2:
-            return None, True
+            return None, weights is not None or not _has_shared_edge(mesh.faces)
         corners = mesh.triangles_m
         reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
         boxes = np.array(
@@ -693,6 +694,9 @@ class _MaterialBoundary:
             axis=2,
         )
         np.fill_diagonal(meeting, False)
+        if weights is None:
+            # Bodies apart from each other have no surface inside the casting.
+            return None, not meeting.any() and not _has_shared_edge(mesh.faces)
         face_map = np.full(face_count, -1, dtype=np.int64)
         face_map[np.flatnonzero(kept)] = np.arange(len(corners))
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])

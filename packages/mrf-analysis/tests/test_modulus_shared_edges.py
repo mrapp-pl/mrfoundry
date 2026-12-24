@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 import trimesh
 
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spots import find_hot_spots, zone_moduli
 from mrfoundry.analysis.modulus import casting_modulus
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
@@ -104,3 +106,32 @@ def test_one_body_with_a_turned_triangle_needs_no_warning() -> None:
     mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
     grid = generate_voxel_grid(mesh, SPACING_M).grid
     assert casting_modulus(grid, triangles).warnings == ()
+
+
+def _with_a_turned_triangle(mesh: SurfaceMesh) -> SurfaceMesh:
+    faces = np.array(mesh.faces)
+    faces[0] = faces[0][::-1]
+    return SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
+
+
+def test_a_turned_triangle_gives_the_warning_only_when_bodies_can_meet() -> None:
+    apart = _bodies((((0, 0, 0), (60, 60, 60)), ((100, 0, 0), (160, 60, 60))), merged=False)
+    grid = generate_voxel_grid(apart, SPACING_M).grid
+    result = casting_modulus(grid, _with_a_turned_triangle(apart))
+    assert result.cooling_area_m2 == pytest.approx(2 * 6 * 3600 * MM**2)
+    assert result.warnings == ()
+
+    boxes, _ = CASES["l_of_equal_height"]
+    overlapping = _bodies(boxes, merged=False)
+    grid = generate_voxel_grid(overlapping, SPACING_M).grid
+    (warning,) = casting_modulus(grid, _with_a_turned_triangle(overlapping)).warnings
+    assert warning.quantity == SURFACE_BODIES_QUANTITY
+
+
+def test_zone_moduli_keep_the_bodies_apart() -> None:
+    boxes, area_mm2 = CASES["l_of_equal_height"]
+    mesh = _bodies(boxes, merged=False)
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, SPACING_M).grid))
+    moduli = zone_moduli(analysis, mesh)
+    area_m2 = sum(modulus.cooling_area_m2 for modulus in moduli)
+    assert area_m2 == pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL)

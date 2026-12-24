@@ -681,7 +681,7 @@ class FieldPanel(QDockWidget):
                 "The bodies of the surface mesh cannot be told apart. Where they touch or "
                 "overlap, faces inside the casting count as casting surface, so the cooling "
                 "area can be too large and the solidification modulus too small. Join the "
-                "bodies into one in the CAD program."
+                "bodies into one in the CAD program, or repair the orientation of the triangles."
             )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(

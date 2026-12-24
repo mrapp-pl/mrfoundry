@@ -666,3 +666,21 @@ def _checked_the_unavailable(
         assert MODULUS_REFERENCE_VOLUME_QUANTITY in {w.quantity for w in zone.warnings}
     json.dumps(result.to_provenance(), allow_nan=False)
     return result
+
+
+def test_overlapping_bodies_that_share_an_edge_are_kept_apart() -> None:
+    # An L of two boxes, 60 mm legs with 20 mm walls, 40 mm high (issue #2192).
+    parts = [
+        _boxes(((0.0, 0.0, 0.0), (0.06, 0.02, 0.04))),
+        _boxes(((0.0, 0.0, 0.0), (0.02, 0.06, 0.04))),
+    ]
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([part.vertices_m for part in parts]),
+        np.concatenate([parts[0].faces, parts[1].faces + len(parts[0].vertices_m)]),
+        merge_vertices=False,
+    )
+    exact_m2 = 0.24 * 0.04 + 2 * 0.002
+    casting = analyze_casting_model(mesh, thinnest_wall_m=0.02)
+    assert casting.modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=0.02)
+    zones = analyze_hot_spots(casting, mesh).zones
+    assert sum(zone.cooling_area_m2 for zone in zones) == pytest.approx(exact_m2, rel=0.02)
