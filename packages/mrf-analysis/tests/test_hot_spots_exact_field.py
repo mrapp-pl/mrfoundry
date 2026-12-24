@@ -82,6 +82,23 @@ def test_voxels_across_a_wall_do_not_depend_on_where_the_grid_lies(
         assert count is None
 
 
+@pytest.mark.parametrize(
+    ("normal", "excess"), [((1, 1, 0), 1.0 - 0.5**0.5), ((1, 1, 1), 1.0 - 3.0**-0.5)]
+)
+def test_voxels_across_a_tilted_wall_are_too_many_by_a_known_part(
+    normal: tuple[int, int, int], excess: float
+) -> None:
+    """Module docstring, "Warnings": up to ``1 - cos(t)`` voxels too many. The smallest count of
+    the core is reported, and at the rim of the plate it can be a little lower."""
+    voxels = 3.1
+    solid = trimesh.creation.box((0.12, 0.12, voxels * H))
+    align = trimesh.geometry.align_vectors([0, 0, 1], normal)  # type: ignore[no-untyped-call]
+    solid.apply_transform(align)
+    count = _wall_count(find_hot_spots(_field(_surface(solid), H, Alignment.none())))
+    assert count is not None
+    assert voxels + 0.8 * excess < count <= voxels + excess + 1e-3
+
+
 def test_a_thin_fin_without_a_hot_spot_warns_like_the_grid_generator() -> None:
     boxes: list[t0.Box] = [
         ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
