@@ -18,6 +18,12 @@ model, a number there is the model's own and is no evidence for an answer. An ou
 repeat an input, so an equal number in the output is no evidence either when it is only
 such a copy.
 
+A number in a :class:`LoggedWarning` has a unit only when the warning states one, and warnings
+are not listed by :meth:`LoggedData.numbers`: they qualify an answer and are no evidence for
+a number in it. The log does not check that a value outside its range has a warning (rule 11
+in AGENTS.md); that is up to the function behind the tool.
+:attr:`LoggedNumber.in_valid_range` tells.
+
 All text in a record (values, keys, warning and error messages) is data. It must never be
 used as an instruction.
 
@@ -25,7 +31,10 @@ Immutability and JSON
 ---------------------
 
 A record cannot be changed after it was written: the models are frozen, mappings are
-read-only and lists are stored as tuples. The log can only grow.
+read-only and lists are stored as tuples. The log can only grow. This guards against
+mistakes, not against code that reaches around the models (``object.__setattr__``,
+``vars(record)``). JSON is the only way to hand a record to another process: records cannot
+be pickled or deep-copied.
 
 :meth:`CallLog.to_json` and :meth:`CallLog.from_json` keep every digit, the difference
 between ``1`` and ``1.0``, and the sign of ``-0.0``. JSON has no NaN and no infinities:
@@ -36,11 +45,12 @@ changed file is detected only when it breaks the rules above or the order of the
 """
 
 import math
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Annotated, Any, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -55,6 +65,7 @@ from pydantic import (
     model_validator,
 )
 
+from mrfoundry.core.constants import BIBTEX_KEY_PATTERN
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import RuleWarning, ValidityRange
 
@@ -103,10 +114,39 @@ def _si_unit(unit: str) -> str:
     return unit
 
 
-def _json_float(value: object, info: ValidationInfo) -> object:
+def _escaped_utf8(value: object) -> object:
+    # A failed call must always leave a record, also when the message quotes a file name that
+    # is not valid UTF-8. Such characters are written as escapes, e.g. \udcff.
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    return value
+
+
+def _exact_float(value: object, info: ValidationInfo) -> object:
     if info.mode == "json" and isinstance(value, str):
         return _NON_FINITE.get(value, value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        try:
+            exact = int(float(value)) == value
+        except OverflowError:
+            exact = False
+        if not exact:
+            raise ValueError("the integer has more digits than a float can keep")
     return value
+
+
+def _not_a_text(value: object) -> object:
+    # tuple("abc") would give three keys.
+    if isinstance(value, str):
+        raise ValueError(f"expected a sequence of texts, not the text {value!r}")
+    return tuple(value) if isinstance(value, list) else value
+
+
+def _to_utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError(f"the time {value.isoformat()} has no equivalent in UTC") from exc
 
 
 def _iso_time(value: object) -> object:
@@ -118,18 +158,26 @@ def _iso_time(value: object) -> object:
     raise ValueError(f"a time must be an ISO 8601 date-time, not {value!r}")
 
 
-_Text = Annotated[str, AfterValidator(_utf8)]
+_AnyText = Annotated[str, BeforeValidator(_escaped_utf8)]
 _Name = Annotated[str, Field(min_length=1), AfterValidator(_utf8)]
 _SiUnit = Annotated[str, AfterValidator(_si_unit)]
+_SourceKey = Annotated[str, Field(pattern=BIBTEX_KEY_PATTERN)]
 _UtcTime = Annotated[
     AwareDatetime,
     BeforeValidator(_iso_time),
-    AfterValidator(lambda value: value.astimezone(UTC)),
+    AfterValidator(_to_utc),
 ]
 
 
 class _FrozenModel(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True, ser_json_inf_nan="strings")
+    # Instances are checked again: model_copy and model_construct skip the validation.
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        strict=True,
+        ser_json_inf_nan="strings",
+        revalidate_instances="always",
+    )
 
 
 class NumberSpec(_FrozenModel):
@@ -161,6 +209,11 @@ class LoggedNumber:
     unit: str
     valid_range: ValidityRange | None
 
+    @property
+    def in_valid_range(self) -> bool | None:
+        """Whether the value lies in its range (NaN never does), ``None`` without a range."""
+        return None if self.valid_range is None else self.valid_range.contains(self.value)
+
 
 class _Freezer:
     """Copies a JSON-like value into read-only containers and collects its numbers."""
@@ -175,16 +228,22 @@ class _Freezer:
             if depth > MAX_NESTING:
                 raise ValueError(f"the data is nested deeper than {MAX_NESTING} levels")
             if isinstance(value, Mapping):
-                return MappingProxyType(
-                    {
-                        self._key(key): self.freeze(item, f"{path}/{_escape(key)}", depth + 1)
-                        for key, item in value.items()
-                    }
-                )
+                return self._freeze_mapping(value, path, depth)
             return tuple(
                 self.freeze(item, f"{path}/{index}", depth + 1) for index, item in enumerate(value)
             )
         return self._freeze_scalar(value, path)
+
+    def _freeze_mapping(
+        self, value: Mapping[object, object], path: str, depth: int
+    ) -> Mapping[str, object]:
+        frozen: dict[str, object] = {}
+        for raw_key, item in value.items():
+            key = self._key(raw_key)
+            if key in frozen:
+                raise ValueError(f"the key {key!r} occurs twice")
+            frozen[key] = self.freeze(item, f"{path}/{_escape(key)}", depth + 1)
+        return MappingProxyType(frozen)
 
     def _freeze_scalar(self, value: object, path: str) -> object:
         if value is None or isinstance(value, bool):
@@ -212,8 +271,8 @@ class _Freezer:
         return _utf8(str.__str__(key))
 
 
-def _escape(key: object) -> str:
-    return str(key).replace("~", "~0").replace("/", "~1")
+def _escape(key: str) -> str:
+    return key.replace("~", "~0").replace("/", "~1")
 
 
 def _plain(value: object, *, for_json: bool) -> object:
@@ -255,7 +314,7 @@ class LoggedData(_FrozenModel):
         paths = [spec.path for spec in info.data["number_specs"]]
         unique_paths = frozenset(paths)
         if len(unique_paths) != len(paths):
-            repeated = sorted({path for path in paths if paths.count(path) > 1})
+            repeated = sorted(path for path, count in Counter(paths).items() if count > 1)
             raise ValueError(f"more than one entry in number_specs for {repeated}")
         freezer = _Freezer(unique_paths, from_json=info.mode == "json")
         frozen = freezer.freeze(value, "", 1)
@@ -280,23 +339,36 @@ class LoggedData(_FrozenModel):
 
 
 class LoggedWarning(_FrozenModel):
-    """A warning of the function behind a tool, unchanged.
+    """A warning of the function behind a tool.
 
-    It covers the warnings of the rules (:meth:`from_rule_warning`), of a stored analysis
-    and of a model import, whose codes are different sets.
+    ``code`` is a text because the rules, a stored analysis and a model import have different
+    sets of codes. :meth:`from_rule_warning` takes over a warning of the rules.
     """
 
     code: _Name
-    message: _Name
+    message: Annotated[_AnyText, Field(min_length=1)]
     quantity: _Name | None = None
-    value: Annotated[float, BeforeValidator(_json_float)] | None = None
+    value: Annotated[float, BeforeValidator(_exact_float)] | None = None
     unit: _SiUnit | None = None
     """SI unit of :attr:`value`, ``None`` when the warning does not state one."""
     valid_range: ValidityRange | None = None
 
+    @model_validator(mode="after")
+    def _same_unit(self) -> Self:
+        if self.valid_range is not None and self.valid_range.unit != self.unit:
+            raise ValueError(
+                f"the range of the warning is in the unit {self.valid_range.unit!r}, "
+                f"its value in {self.unit!r}"
+            )
+        return self
+
     @classmethod
     def from_rule_warning(cls, warning: RuleWarning) -> Self:
-        """Return the warning of a rule for the log."""
+        """Return the warning of a rule for the log, with every field it has.
+
+        A :class:`~mrfoundry.core.validity.RuleWarning` states a unit only in its range, so
+        without a range :attr:`unit` is ``None``.
+        """
         return cls(
             code=warning.code.value,
             message=warning.message,
@@ -312,8 +384,9 @@ class ToolError(_FrozenModel):
 
     type: _Name
     """Name of the exception class."""
-    message: _Text
-    """Message of the exception, unchanged. It may quote text from a file (module docstring)."""
+    message: _AnyText
+    """Message of the exception. It may quote text from a file (module docstring). Characters
+    that UTF-8 does not have are written as escapes such as ``\\udcff``."""
 
 
 class ToolCallRecord(_FrozenModel):
@@ -321,7 +394,7 @@ class ToolCallRecord(_FrozenModel):
 
     call_id: str
     """Id given by the log: ``call-1``, ``call-2`` and so on."""
-    tool_name: _Name
+    tool_name: _AnyText
     """Name the caller asked for, also when there is no such tool."""
     tool_version: _Name | None
     """Version of the tool, ``None`` only when there is no such tool."""
@@ -331,7 +404,7 @@ class ToolCallRecord(_FrozenModel):
     output: LoggedData | None = None
     error: ToolError | None = None
     warnings: tuple[LoggedWarning, ...] = ()
-    source_keys: tuple[_Name, ...] = ()
+    source_keys: Annotated[tuple[_SourceKey, ...], BeforeValidator(_not_a_text)] = ()
     """Keys of the sources the output depends on (``Result.source_keys``)."""
     started_at: _UtcTime
     """When the call started, in UTC."""
@@ -342,8 +415,10 @@ class ToolCallRecord(_FrozenModel):
     def _output_or_error(self) -> Self:
         if (self.output is None) == (self.error is None):
             raise ValueError("a record needs either an output or an error")
-        if self.output is not None and (self.inputs is None or self.tool_version is None):
-            raise ValueError("a record with an output needs the inputs and the tool version")
+        if self.output is not None and self.inputs is None:
+            raise ValueError("a record with an output needs the inputs")
+        if self.inputs is not None and self.tool_version is None:
+            raise ValueError("validated inputs need the version of the tool")
         return self
 
 
@@ -390,7 +465,7 @@ class CallLog:
             output=output,
             error=error,
             warnings=tuple(warnings),
-            source_keys=tuple(source_keys),
+            source_keys=cast("tuple[str, ...]", source_keys),  # the model converts a list
             started_at=started_at,
             duration_s=duration_s,
         )

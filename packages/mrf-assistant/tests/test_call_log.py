@@ -3,7 +3,7 @@
 import json
 import math
 from datetime import UTC, datetime, timedelta, timezone
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Any
 
 import numpy as np
@@ -124,11 +124,58 @@ def test_range_in_another_unit_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    "value", [np.float32(0.1), np.int64(1), np.array([1.0]), object(), {1: "a"}, {"a"}, b"a", 1j]
+    "value", [np.float32(0.1), np.int64(1), np.array([1.0]), object(), {"a"}, b"a", 1j]
 )
 def test_value_that_json_would_change_is_refused(value: object) -> None:
+    with pytest.raises(ValidationError, match="which JSON cannot keep"):
+        LoggedData(number_specs=(NumberSpec(path="/a", unit="m"),), data={"a": value})
+
+
+def test_key_that_is_not_a_text_is_refused() -> None:
+    with pytest.raises(ValidationError, match="a key must be a text"):
+        LoggedData(data={"a": {1: "x"}})
+
+
+def test_integer_too_long_to_be_written_is_refused() -> None:
+    with pytest.raises(ValidationError, match="digits"):
+        LoggedData(number_specs=(NumberSpec(path="/a", unit="1"),), data={"a": 10**5000})
+
+
+def test_text_nan_is_a_number_only_in_json() -> None:
+    with pytest.raises(ValidationError, match="no number"):
+        LoggedData(number_specs=(NumberSpec(path="/a", unit="m"),), data={"a": "NaN"})
     with pytest.raises(ValidationError):
-        LoggedData(data={"a": value})
+        LoggedWarning(code="c", message="m", value="NaN")  # type: ignore[arg-type]
+
+
+def test_key_of_a_text_enum_has_the_path_of_its_text() -> None:
+    class Key(str, Enum):  # noqa: UP042 - str() of a StrEnum member is its text already
+        MODULUS = "modulus_m"
+
+    logged = LoggedData(
+        number_specs=(NumberSpec(path="/modulus_m", unit="m"),), data={Key.MODULUS: 1.0}
+    )
+    assert logged.numbers()[0].value == 1.0
+
+
+def test_key_given_twice_is_refused() -> None:
+    class Twice(dict[str, object]):
+        def items(self) -> Any:
+            return [("a", 1.0), ("a", "80")]
+
+    with pytest.raises(ValidationError, match="twice"):
+        LoggedData(number_specs=(NumberSpec(path="/a", unit="m"),), data=Twice())
+
+
+@pytest.mark.parametrize(("value", "inside"), [(0.5, True), (0.6, False), (math.nan, False)])
+def test_number_tells_whether_it_is_in_its_range(value: float, inside: bool) -> None:
+    spec = NumberSpec(path="/a", unit="m", valid_range=MODULUS_RANGE)
+    assert LoggedData(number_specs=(spec,), data={"a": value}).numbers()[0].in_valid_range is inside
+
+
+def test_number_without_a_range_is_neither_in_nor_out() -> None:
+    spec = NumberSpec(path="/a", unit="m")
+    assert LoggedData(number_specs=(spec,), data={"a": 1.0}).numbers()[0].in_valid_range is None
 
 
 def test_subclasses_are_stored_as_the_plain_types() -> None:
@@ -195,6 +242,30 @@ def test_record_does_not_follow_the_callers_objects() -> None:
     assert logged.numbers()[0].value == 1.0
 
 
+def test_data_that_skipped_the_validation_is_checked_by_the_log() -> None:
+    log = CallLog()
+    with pytest.raises(ValidationError, match="no unit"):
+        _append(log, output=LoggedData(data={}).model_copy(update={"data": {"x": 80.0}}))
+    with pytest.raises(ValidationError, match="not an SI unit"):
+        _append(
+            log,
+            output=LoggedData.model_construct(
+                number_specs=(NumberSpec.model_construct(path="/x", unit="mm", valid_range=None),),
+                data={"x": 80.0},
+            ),
+        )
+    data = {"x": 1.0}
+    record = _append(
+        log,
+        output=LoggedData.model_construct(
+            number_specs=(NumberSpec(path="/x", unit="m"),), data=data
+        ),
+    )
+    data["x"] = 2.0
+    assert record.output is not None
+    assert record.output.numbers()[0].value == 1.0
+
+
 def test_log_only_grows() -> None:
     log = CallLog()
     first = _append(log)
@@ -239,6 +310,8 @@ def test_failed_call_keeps_the_message_and_the_warnings() -> None:
         {"error": ToolError(type="ValueError", message="x")},
         {"inputs": None},
         {"tool_version": None},
+        {"tool_version": ""},
+        {"tool_version": None, "output": None, "error": ToolError(type="E", message="x")},
     ],
 )
 def test_record_has_an_output_or_an_error(changes: dict[str, Any]) -> None:
@@ -260,6 +333,33 @@ def test_refused_call_is_logged_without_inputs() -> None:
     assert record.inputs is None
 
 
+@pytest.mark.parametrize("name", ["", "bad\udcff"])
+def test_failed_call_is_logged_whatever_its_texts_hold(name: str) -> None:
+    log = CallLog()
+    record = _append(
+        log,
+        tool_name=name,
+        tool_version=None,
+        inputs=None,
+        output=None,
+        error=ToolError(type="E", message="cannot read bad\udcff.mrcast"),
+    )
+    assert record.error is not None
+    assert record.error.message == r"cannot read bad\udcff.mrcast"
+    assert CallLog.from_json(log.to_json()).records == log.records
+
+
+@pytest.mark.parametrize("keys", [("TODO(source)",), ("a b",), ("",), "abc2020", (1,)])
+def test_only_source_keys_that_a_result_accepts(keys: Any) -> None:
+    with pytest.raises(ValidationError):
+        _append(CallLog(), source_keys=keys)
+
+
+def test_source_keys_are_kept_in_order() -> None:
+    record = _append(CallLog(), source_keys=["b2020", "a2020"])
+    assert record.source_keys == ("b2020", "a2020")
+
+
 def test_time_is_stored_in_utc() -> None:
     local = STARTED_AT.astimezone(timezone(timedelta(hours=1, seconds=1)))
     record = _append(CallLog(), started_at=local)
@@ -271,6 +371,12 @@ def test_time_is_stored_in_utc() -> None:
 def test_time_without_a_zone_is_refused(started_at: object) -> None:
     with pytest.raises(ValidationError):
         _append(CallLog(), started_at=started_at)
+
+
+@pytest.mark.parametrize("text", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_time_that_utc_cannot_hold_is_refused(text: str) -> None:
+    with pytest.raises(ValidationError, match="UTC"):
+        _append(CallLog(), started_at=datetime.fromisoformat(text))
 
 
 @pytest.mark.parametrize("duration_s", [-1.0, math.nan, math.inf, True, "1"])
@@ -298,6 +404,26 @@ def test_warning_without_a_range_has_no_unit() -> None:
     assert logged.unit is None
     assert logged.value is not None
     assert math.isnan(logged.value)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"unit": "s", "valid_range": MODULUS_RANGE},
+        {"unit": None, "valid_range": MODULUS_RANGE},
+        {"unit": "mm"},
+        {"value": 2**53 + 1},
+        {"value": 10**400},
+        {"value": True},
+        {"code": ""},
+        {"code": "\udcff"},
+        {"message": ""},
+    ],
+)
+def test_wrong_warning_is_refused(fields: dict[str, Any]) -> None:
+    arguments: dict[str, Any] = {"code": "c", "message": "m", "value": 1.0}
+    with pytest.raises(ValidationError):
+        LoggedWarning(**(arguments | fields))
 
 
 # --- JSON ---------------------------------------------------------------------------------
