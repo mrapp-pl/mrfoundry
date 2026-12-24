@@ -37,9 +37,9 @@ ENGLISH: Final = Wording(
         "hot_spot_voxels_across": "voxels across the hot spot",
         "ingate_velocity": "mean velocity in the ingates",
         "loss_coefficient": "loss coefficient",
-        "reference_level": "reference gate level",
+        "reference_level": "reference gate level in use",
         "velocity_limit_verified": "velocity limit marked as verified by the engineer",
-        "gate_level": "level of the gate",
+        "gate_level": "reference gate level",
         "left_out": "lack of metal flow",
         "loss_coefficient_max": "largest valid loss coefficient",
         "loss_coefficient_min": "smallest valid loss coefficient",
@@ -109,6 +109,7 @@ ENGLISH: Final = Wording(
     message="\u201c{}\u201d",
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
+    other_text="other {}",
     note=(
         "Values and warnings come from the program's calculations. The text around them was "
         "written by a language model and is not checked."
@@ -130,9 +131,10 @@ ENGLISH: Final = Wording(
         r"thir(?:d|t)\w*|fort(?:y|ies|ieth)\w*|\w+teen\w*|hundred\w*|thousand\w*|"
         r"\w*(?:m|b|tr)illion\w*|"
         r"dozens?|scores?|couple|pairs?|half|halves|halv\w+|quarter\w*|doubl\w+|twice|thrice|"
-        r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|sole|lone|solitary|dual|twin\w*|"
+        r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|"
+        r"brace of|gross of|eigth|hunderd|sole|lone|solitary|dual|twin\w*|"
         r"trio|triad|trinity|duo|deuce|quartet|quintet|sextet|septet|octet|grand|unity|handful\w*|"
-        r"nothing|none|neither|zilch|null|void|tenths?|\w+uple[ds]?|"
+        r"nothing|none|neither|zilch|null|void|tenths?|(?!\w*mocouple)\w+uple[ds]?|"
         # A count of zero.
         r"(?:no|any|without|free of) (?:\w+ )?(?:zones?|spots?|necks?|ingates?|risers?|feeders?|"
         r"chills?|filters?)"
@@ -161,14 +163,15 @@ ENGLISH: Final = Wording(
         r"hot(?:ter|test)|cold(?:er|est)|warm(?:er|est)|cool(?:er|est)|fast(?:er|est)|"
         r"slow(?:er|est)|wid(?:er|est)|narrow(?:er|est)|deep(?:er|est)|tall(?:er|est)|"
         r"strong(?:er|est)|weak(?:er|est)|clos(?:er|est)|near(?:er|est)|better|best|worse|worst|"
-        r"earlier|earliest|sooner|later|most|least|than|above|below|over|under|beyond|within|"
+        r"earlier|earliest|sooner|later|most|least|than|above|"
+        r"(?<!shown )(?<!listed )(?<!table )below|over|under|beyond|within|"
         r"outside|exceed\w*|surpass\w*|equals?|equal\w+|same|identical\w*|similar\w*|enough|"
         r"sufficien\w+|insufficien\w+|suffice\w*|adequate\w*|inadequate\w*|too|"
         r"max|min|maxim\w+|minim\w+|limit\w*|threshold\w*|compar\w+|match\w*|meets?|met|"
         r"satisf\w+|as \w+ as|superior|inferior|excessive\w*|outrank\w*|outperform\w*|"
         r"pass(?:es|ed)|fail\w*|huge|tiny|fulfil\w*|"
         # Calculating words.
-        r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|ratios?|"
+        r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|"
         r"average\w*|mean|median|totals?|totall\w+|per|squared?|cubed|negative|"
         r"inside|enlarg\w+|shorten\w*|beats?|(?:un)?acceptabl\w+|(?:und|ov)er\w+|drops?|"
         r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
