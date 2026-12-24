@@ -48,6 +48,7 @@ from mrfoundry.solid import (
     RunSettings,
     Side,
     SolidificationResult,
+    SymmetryPlane,
     ThermalState,
     Thermocouple,
     build_enthalpy_table,
@@ -976,6 +977,7 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
     [warning] = [w for w in tight.warnings if w.quantity == quantity]
     assert warning.valid_range is not None
     assert warning.valid_range.max == pytest.approx(0.01 * (POUR_K - MOLD_K))
+    assert "SymmetryPlane" in warning.message
     outer = np.nanmax(tight.outputs[-1].temperature_k[0]) - MOLD_K
     assert warning.value == pytest.approx(outer)
     assert quantity not in quantities(accepted) | quantities(large)
@@ -1025,6 +1027,91 @@ def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box(axis: int, upwards
             outer=OuterConditions(open_metal=Adiabatic()),
         )
         assert "outer_mold_temperature_rise_k" in quantities(result)
+
+
+def test_an_open_top_may_be_cut_by_a_symmetry_plane() -> None:
+    whole = box((4, 4, 4), 5)
+    ids = whole.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    open_metal = Convection(50.0, MOLD_K, "fictitious")
+
+    def run(ids: NDArray[np.uint8], sides: dict[Side, SymmetryPlane]) -> SolidificationResult:
+        return simulate_solidification(
+            grid(ids),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, time_step_s=0.01, stop_when_solid=True),
+            outer=OuterConditions(sides, open_metal=open_metal),
+        )
+
+    result, half = run(ids, {}), run(ids[7:], {Side.X_MIN: SymmetryPlane()})
+    np.testing.assert_allclose(
+        half.solidification_time_s, result.solidification_time_s[7:], rtol=1e-9
+    )
+    assert half.outputs[-1].outer_heat_j == pytest.approx(0.5 * result.outputs[-1].outer_heat_j)
+    [area] = [w.value for w in half.warnings if w.quantity == "open_metal_surface_area_m2"]
+    [both] = [w.value for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert area is not None
+    assert both is not None
+    assert area == pytest.approx(0.5 * both)
+    assert quantities(half) == quantities(result)
+    assert "outer_mold_temperature_rise_k" not in quantities(half)
+
+
+@pytest.mark.parametrize("side", [side for side in Side if side is not Side.OUTSIDE])
+def test_the_box_may_end_at_a_symmetry_plane(side: Side) -> None:
+    whole = box((4, 4, 4), 5)
+    axis = "xyz".index(side.value[0])
+    kept = slice(7, None) if side.value.endswith("min") else slice(None, 7)
+    cut = tuple(kept if a == axis else slice(None) for a in range(3))
+
+    def run(domain: MaterialDomain, outer: OuterConditions) -> SolidificationResult:
+        return simulate_solidification(
+            domain,
+            cube_materials(),
+            initial=FILL,
+            # The same step for all, because the limit of the half box is not that of the whole.
+            settings=RunSettings(end_time_s=300.0, time_step_s=0.01, stop_when_solid=True),
+            outer=outer,
+        )
+
+    # The open metal elsewhere would have this condition; the cut through the metal has not.
+    outer = OuterConditions({side: SymmetryPlane()}, open_metal=PrescribedTemperature(MOLD_K))
+    half = run(grid(whole.material_ids[cut]), outer)
+    result = run(whole, OuterConditions())
+    np.testing.assert_allclose(
+        half.solidification_time_s, result.solidification_time_s[cut], rtol=1e-9
+    )
+    assert half.outputs[-1].outer_heat_j == 0.0
+    assert outer.to_provenance()["sides"] == {side.value: {"kind": "symmetry_plane"}}
+    assert quantities(half) == quantities(result)
+    # The same cut as an end of the mold: the sand there is hot, and the metal is open.
+    ended = run(grid(whole.material_ids[cut]), OuterConditions({side: Adiabatic()}))
+    np.testing.assert_array_equal(ended.solidification_time_s, half.solidification_time_s)
+    assert quantities(ended) - quantities(half) == {
+        "outer_mold_temperature_rise_k",
+        "open_metal_surface_area_m2",
+    }
+
+
+def test_a_symmetry_plane_hides_no_other_side_that_is_too_close() -> None:
+    whole = box((4, 4, 4), 2)
+    result = simulate_solidification(
+        grid(whole.material_ids[4:]),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions({Side.X_MIN: SymmetryPlane()}),
+    )
+    assert "outer_mold_temperature_rise_k" in quantities(result)
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"sides": {Side.OUTSIDE: SymmetryPlane()}}, {"open_metal": SymmetryPlane()}]
+)
+def test_only_a_side_of_the_box_can_be_a_symmetry_plane(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="only a side of the box"):
+        OuterConditions(**arguments)
 
 
 def test_the_sides_of_the_mold_may_warm_once_all_metal_is_solid() -> None:
@@ -1322,7 +1409,11 @@ def test_stop_when_solid_must_be_a_bool(value: Any) -> None:
     [
         OuterConditions(),
         OuterConditions(
-            {Side.X_MIN: Convection(5.0, 300.0, "fictitious"), Side.Z_MAX: Adiabatic()},
+            {
+                Side.X_MIN: Convection(5.0, 300.0, "fictitious"),
+                Side.Y_MIN: SymmetryPlane(),
+                Side.Z_MAX: Adiabatic(),
+            },
             open_metal=PrescribedTemperature(400.0),
         ),
         FILL,

@@ -43,6 +43,7 @@ from mrfoundry.solid.conditions import (
     OuterConditions,
     PrescribedTemperature,
     Side,
+    SymmetryPlane,
 )
 from mrfoundry.solid.conduction import (
     AXES,
@@ -98,8 +99,8 @@ class RunSetup:
         initial_enthalpy_j_per_m3: enthalpy per material ID at time zero.
         initial_temperature_k: temperature per material ID at time zero.
         materials: the materials used, by id, interfaces included.
-        outer_mold_cells: flat indices of the mold cells on the sides of the box. Mold next to
-            a cell that is not in the domain ends there in reality, so it does not count.
+        outer_mold_cells: flat indices of the mold cells with an outer face, other than one on
+            a symmetry plane or toward the shaft above an open metal surface.
         warnings: warnings of the inputs.
         source_keys: BibTeX keys of the properties used.
     """
@@ -384,6 +385,8 @@ def _outer_faces(
                     f"the metal has an open surface on the side {side.value!r}; give a condition "
                     "for it (open_metal or that side), there is no default"
                 )
+            if isinstance(condition, SymmetryPlane):
+                continue  # neither an end of the mold box nor an open metal surface
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
             elif side is not Side.OUTSIDE:
