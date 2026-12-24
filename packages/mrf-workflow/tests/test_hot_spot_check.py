@@ -13,6 +13,7 @@ import itertools
 import json
 import math
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -20,6 +21,7 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spot_convergence import position_reach_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.mesh import (
     MaterialCategory,
@@ -34,7 +36,7 @@ from mrfoundry.solid.result import TimeStepRecord
 from mrfoundry.workflow import Circumstance, HotSpotCheckResult, check_hot_spots
 from mrfoundry.workflow import hot_spot_check as module
 
-CASTING, SAND, CHILL, RISER, GATING = 1, 2, 3, 4, 5
+CASTING, SAND, CHILL, RISER, GATING, SLEEVE = 1, 2, 3, 4, 5, 6
 TABLE = MaterialTable(
     (
         MaterialEntry(CASTING, "alloy", MaterialCategory.CASTING),
@@ -42,6 +44,7 @@ TABLE = MaterialTable(
         MaterialEntry(CHILL, "chill", MaterialCategory.CHILL),
         MaterialEntry(RISER, "alloy", MaterialCategory.RISER),
         MaterialEntry(GATING, "alloy", MaterialCategory.GATING),
+        MaterialEntry(SLEEVE, "sleeve", MaterialCategory.SLEEVE),
     )
 )
 CELL_M = 0.01
@@ -197,13 +200,85 @@ def test_a_small_hot_spot_has_the_tolerance_of_the_grids() -> None:
 
 
 def test_grids_with_other_cells() -> None:
-    # The hot spots on cells of 5 mm: 18 across, so the hot spot lies half a cell off the middle.
+    # The hot spots on cells of 5 mm: 18 across, so 8 cells share the middle, and the reported
+    # position is one of them. The distance is that to the middle.
     ids = cube()
     fine = np.repeat(np.repeat(np.repeat(ids, 2, 0), 2, 1), 2, 2)
     domain = domain_of(ids)
     given = liquid(domain, ([(7, 7, 7)], 50.0, 51.0))
     (only,) = check_hot_spots(hot_spots(fine, 0.005), run_of(domain, given), [given]).checks
-    assert only.pairs[0].distance_m == pytest.approx(0.0025 * math.sqrt(3.0))
+    assert only.pairs[0].distance_m == pytest.approx(0.0, abs=1e-12)
+
+
+def test_a_mirrored_casting_gives_the_same_result() -> None:
+    # A cube of 10 cells; the middle lies between two cells of 10 mm.
+    ids = sand(16, 16, 16)
+    ids[block((3, 3, 3), 10)] = CASTING
+    for last, mirrored in (((9, 7, 8), (6, 7, 8)), ((10, 7, 8), (5, 7, 8))):
+        (one,), (other,) = (check(ids, ([cell], 50.0, 51.0)).checks for cell in (last, mirrored))
+        assert one.sensitivity == other.sensitivity
+        assert one.agrees == other.agrees == (last[0] == 9)
+        if one.pairs:
+            assert one.pairs[0].distance_m == pytest.approx(0.01 * math.sqrt(1.5**2 + 0.5))
+            assert one.pairs[0].distance_m == pytest.approx(other.pairs[0].distance_m)
+
+
+def test_only_the_cells_that_were_solid_last_count() -> None:
+    # Labeled once, the region still had 81 cells; one at the surface was solid last.
+    domain = domain_of(cube())
+    slab = [(i, j, 7) for i in range(3, 12) for j in range(3, 12)]
+    given = liquid(domain, (slab, 10.0, 90.0))
+    run = run_of(domain, given)
+    time_s = run.solidification_time_s.copy()
+    time_s[11, 11, 7] = 60.0
+    time_s[11, 10, 7] = 59.95  # less than a time step earlier: it may be the same time
+    late = replace(run, solidification_time_s=time_s)
+    (only,) = check_hot_spots(hot_spots(cube()), late, [given]).checks
+    assert only.pairs == ()
+    assert only.unmatched_regions[0].nearest_distance_m == pytest.approx(0.05)
+    (even,) = check_hot_spots(hot_spots(cube()), run, [given]).checks
+    assert even.pairs[0].distance_m == pytest.approx(0.0, abs=1e-12)
+    assert even.pairs[0].farthest_m == pytest.approx(0.04 * math.sqrt(2.0))
+
+
+@pytest.mark.parametrize(("shift", "limited"), [(0, False), (1, True), (2, True)])
+def test_a_pair_that_the_grids_decide_says_so(shift: int, limited: bool) -> None:
+    # The tolerance is 25 mm and the grids leave 17.3 mm open: only below 7.7 mm is it clear.
+    (only,) = check(cube(), ([(7 + shift, 7, 7)], 50.0, 51.0)).checks
+    assert only.pairs[0].limited_by_grid is limited
+
+
+@pytest.mark.parametrize("size", range(2, 13))
+@pytest.mark.parametrize("cells_m", [(0.01, 0.01, 0.01), (0.01, 0.02, 0.03)])
+def test_a_cube_is_a_point_and_a_bar_is_not(size: int, cells_m: tuple[float, ...]) -> None:
+    # Of the same outer size on both grids, so that only the cells differ.
+    shape = [max(1, round(size * 0.03 / step)) for step in cells_m]
+    for longer, extended in ((1, False), (6, True)):
+        mask = np.pad(np.ones((shape[0] * longer, *shape[1:]), dtype=bool), 1)
+        x, y, z = cells_m
+        analysis = find_hot_spots(distance_field_m(VoxelGrid(mask, ORIGIN_M, (x, y, z))))
+        assert len(analysis.hot_spots) == 1
+        reach_m = position_reach_m(analysis)[0]
+        compact_m = module.CUBE_REACH_DIAGONALS * math.hypot(*cells_m)
+        assert (reach_m > max(compact_m, analysis.hot_spots[0].inscribed_radius_m)) is extended
+
+
+def test_a_plate_has_a_whole_middle_plane() -> None:
+    # 11 cells thick: the inscribed radius is 60 mm and the tolerance 30 mm. The position region is
+    # the middle plane with one layer on each side: 5 cells deep, a diagonal of 1.7 below 6.
+    ids = sand(41, 41, 17)
+    ids[3:38, 3:38, 3:14] = CASTING
+    (inside,) = check(ids, ([(12, 28, 8)], 50.0, 51.0), ([(28, 12, 8)], 50.0, 51.0)).checks
+    (pair,), (left,) = inside.pairs, inside.unmatched_regions
+    assert pair.extended
+    assert not pair.limited_by_grid
+    assert pair.distance_m == pytest.approx(0.0, abs=1e-12)
+    assert left.circumstances == (Circumstance.EXTENDED, Circumstance.PARTNER_TAKEN)
+    (skin,) = check(ids, ([(12, 28, 13)], 50.0, 51.0)).checks
+    assert skin.unmatched_regions[0].nearest_distance_m == pytest.approx(0.04)
+    named = (Circumstance.RESOLUTION, Circumstance.EXTENDED)
+    assert skin.unmatched_hot_spots[0].circumstances == named
+    assert skin.unmatched_regions[0].circumstances == named
 
 
 def test_the_pairs_are_as_many_as_possible_and_then_the_nearest() -> None:
@@ -294,6 +369,7 @@ def test_a_miss_by_less_than_the_grids_resolve() -> None:
     ("material_id", "name", "area"),
     [
         (CHILL, "chill", "chill_area_m2"),
+        (SLEEVE, "sleeve", "sleeve_area_m2"),
         (RISER, "riser", "riser_area_m2"),
         (GATING, "gating", "gating_area_m2"),
     ],
@@ -328,26 +404,111 @@ def test_thin_sand_between_two_bodies(gap: int, thin: bool) -> None:
         assert around.sand_gap_m == pytest.approx(gap * CELL_M)
 
 
-def test_the_thinnest_sand_against_a_walk_along_every_line() -> None:
+UNEVEN_M = (0.01, 0.02, 0.05)
+
+
+def test_what_touches_a_zone_against_a_walk_from_every_cell() -> None:
     random = np.random.default_rng(3)
-    for _ in range(20):
-        ids = random.choice([CASTING, SAND, CHILL, RISER], p=[0.2, 0.6, 0.1, 0.1], size=(6, 5, 7))
+    gaps: set[int] = set()
+    for _ in range(40):
+        ids = random.choice(
+            [CASTING, SAND, CHILL, RISER, GATING], p=[0.06, 0.8, 0.06, 0.04, 0.04], size=(9, 8, 10)
+        ).astype(np.uint8)
         zones = np.where(ids == CASTING, random.integers(0, 4, size=ids.shape), 0).astype(np.int32)
-        expected: dict[int, int] = {}
+        gap_m: dict[int, float] = {}
+        area_m2 = {(zone, other): 0.0 for zone in (1, 2, 3) for other in (CHILL, RISER, GATING)}
         for start in np.argwhere(zones > 0):
-            for step in (*np.eye(3, dtype=int), *-np.eye(3, dtype=int)):
+            zone = int(zones[tuple(start)])
+            for axis, sign in itertools.product(range(3), (1, -1)):
+                step = sign * np.eye(3, dtype=int)[axis]
                 at, gap = start + step, 0
                 while all(at >= 0) and all(at < ids.shape) and ids[tuple(at)] == SAND:
                     at, gap = at + step, gap + 1
-                inside = all(at >= 0) and all(at < ids.shape)
-                if gap and inside and ids[tuple(at)] in (CASTING, RISER):
-                    zone = int(zones[tuple(start)])
-                    expected[zone] = min(gap, expected.get(zone, gap))
-        around = module._surroundings(domain_of(ids.astype(np.uint8)), zones, 3)
-        assert [a.sand_gap_m for a in around] == [
-            pytest.approx(expected[zone] * CELL_M) if zone in expected else None
-            for zone in (1, 2, 3)
-        ]
+                if not (all(at >= 0) and all(at < ids.shape)):
+                    continue
+                other = int(ids[tuple(at)])
+                if gap == 0 and other != CASTING:
+                    area_m2[zone, other] += math.prod(UNEVEN_M) / UNEVEN_M[axis]
+                if gap and other in (CASTING, RISER, GATING):
+                    gaps.add(gap)
+                    gap_m[zone] = min(gap * UNEVEN_M[axis], gap_m.get(zone, math.inf))
+        domain = MaterialDomain(ids, ORIGIN_M, UNEVEN_M, TABLE)
+        for zone, around in enumerate(module._surroundings(domain, zones, 3), start=1):
+            assert around.sand_gap_m == (pytest.approx(gap_m[zone]) if zone in gap_m else None)
+            assert around.chill_area_m2 == pytest.approx(area_m2[zone, CHILL])
+            assert around.riser_area_m2 == pytest.approx(area_m2[zone, RISER])
+            assert around.gating_area_m2 == pytest.approx(area_m2[zone, GATING])
+    assert {1, 2, 3, 4} <= gaps
+
+
+def test_the_values_of_another_grid_against_a_lookup_of_every_cell() -> None:
+    random = np.random.default_rng(7)
+    for _ in range(50):
+        own, other = (
+            VoxelGrid(
+                np.ones(tuple(random.integers(2, 7, size=3)), dtype=bool),
+                tuple(random.uniform(-0.05, 0.05, size=3).tolist()),
+                tuple(random.uniform(0.01, 0.04, size=3).tolist()),
+            )
+            for _ in range(2)
+        )
+        values = random.integers(1, 100, size=other.shape)
+        found = module._values_at(own, other, values)
+        for cell in itertools.product(*(range(n) for n in own.shape)):
+            at = []
+            for axis in range(3):
+                center = own.origin_m[axis] + (cell[axis] + 0.5) * own.spacing_m[axis]
+                at.append(math.floor((center - other.origin_m[axis]) / other.spacing_m[axis]))
+            inside = all(0 <= i < n for i, n in zip(at, other.shape, strict=True))
+            assert found[cell] == (values[tuple(at)] if inside else 0)
+
+
+@pytest.mark.parametrize("shift_m", [-0.006, -0.003, 0.0, 0.003, 0.006])
+@pytest.mark.parametrize("cell_m", [0.01, 0.015, 0.02])
+def test_a_chill_is_found_on_grids_that_do_not_line_up(shift_m: float, cell_m: float) -> None:
+    # The whole face of the cube, 9 x 9 cells of 1 cm2, touches the chill on the grid of the run.
+    ids = cube()
+    ids[1:3, 3:12, 3:12] = CHILL
+    domain = domain_of(ids)
+    count = math.ceil(0.17 / cell_m)
+    centers = [o - 0.01 + shift_m + (np.arange(count) + 0.5) * cell_m for o in ORIGIN_M]
+    axes = [(c > o + 0.03) & (c < o + 0.12) for c, o in zip(centers, ORIGIN_M, strict=True)]
+    mask = axes[0][:, None, None] & axes[1][None, :, None] & axes[2][None, None, :]
+    x, y, z = (o - 0.01 + shift_m for o in ORIGIN_M)
+    analysis = find_hot_spots(distance_field_m(VoxelGrid(mask, (x, y, z), (cell_m,) * 3)))
+    given = liquid(domain, ([(11, 11, 11)], 50.0, 51.0))
+    (only,) = check_hot_spots(analysis, run_of(domain, given), [given]).checks
+    (left,) = only.unmatched_regions
+    assert left.zone == 1
+    assert left.surroundings is not None
+    assert left.surroundings.chill_area_m2 == pytest.approx(81e-4)
+    assert Circumstance.CHILL in left.circumstances
+
+
+def bored(radius: int) -> NDArray[np.uint8]:
+    """A block of 8 cells around a round hole along z."""
+    size = 2 * radius + 16
+    ids = sand(size + 4, size + 4, 6)
+    ids[2:-2, 2:-2, 1:-1] = CASTING
+    x = np.arange(size + 4) - (size + 3) / 2.0
+    ids[(x[:, None] ** 2 + x[None, :] ** 2 < radius**2)] = SAND
+    return ids
+
+
+def test_a_line_through_the_edge_of_a_round_hole_is_no_thin_sand() -> None:
+    # The outermost line across a hole of 24 cells is 6 to 8 cells long. The gap is the hole.
+    ids = bored(12)
+    zones = np.where(ids == CASTING, 1, 0).astype(np.int32)
+    chords = [int(n) for n in np.sum(ids[:, :, 2] == SAND, axis=0) - 4 if n > 0]
+    assert min(chords) < 9
+    (around,) = module._surroundings(domain_of(ids), zones, 1)
+    assert around.sand_gap_m is not None
+    assert 0.2 < around.sand_gap_m <= 0.24
+    slot = cube()
+    slot[7, 3:12, 3:12] = SAND  # but a slot is, also between metal of one zone
+    zones = np.where(slot == CASTING, 1, 0).astype(np.int32)
+    (around,) = module._surroundings(domain_of(slot), zones, 1)
+    assert around.sand_gap_m == pytest.approx(0.01)
 
 
 def test_a_region_in_a_riser_that_the_hot_spots_do_not_know() -> None:
@@ -370,7 +531,45 @@ def test_a_hot_spot_whose_metal_froze_with_that_of_its_neighbor() -> None:
     (only,) = check(two_cubes(5), ([(7, 7, 7)], 50.0, 51.0)).checks
     (left,) = only.unmatched_hot_spots
     assert left.zone == 2
-    assert left.circumstances == (Circumstance.FROZE_WITH_NEIGHBOR,)
+    assert left.circumstances == (Circumstance.NONE_IN_ZONE,)
+
+
+@pytest.mark.parametrize("last_cells_there", [False, True])
+def test_a_region_that_reaches_into_the_zone_of_a_hot_spot(last_cells_there: bool) -> None:
+    # Most of the region is in zone 1; one cell in zone 2, beyond its tolerance, is enough.
+    cells = [(7, 7, 7), (7, 7, 8), (7, 7, 6)] + [(30, 3, 3)] * last_cells_there
+    (only,) = check(two_cubes(9), (cells, 50.0, 51.0)).checks
+    (left,) = only.unmatched_hot_spots
+    assert (left.zone, left.nearest_region) == (2, 0)
+    froze = () if last_cells_there else (Circumstance.NONE_IN_ZONE,)
+    assert left.circumstances == froze
+
+
+def test_the_second_zone_is_reported_with_its_own_numbers() -> None:
+    ids = two_cubes(7)
+    ids[28:30, 4:6, 4:6] = CHILL
+    far_corner: Last = ([(36, 9, 9), (36, 9, 8), (29, 13, 13)], 50.0, 51.0)
+    (only,) = check(ids, ([(7, 7, 7)], 60.0, 61.0), None, far_corner).checks
+    (spot,), (left,) = only.unmatched_hot_spots, only.unmatched_regions
+    assert (spot.zone, spot.nearest_region) == (2, 2)
+    assert spot.inscribed_radius_m == pytest.approx(0.04)
+    assert (left.region, left.zone, left.nearest_zone) == (2, 2, 2)
+    assert left.surroundings == spot.surroundings
+    assert spot.surroundings.chill_area_m2 == pytest.approx(4e-4)
+
+
+def test_two_hot_spots_at_one_region() -> None:
+    # Two cubes of 9 cells, 1 cell apart, and one region between them within neither tolerance;
+    # then twice the tolerance reaches it from both, but only one can have it.
+    ids = sand(25, 15, 15)
+    ids[block((3, 3, 3), 9)] = CASTING
+    ids[block((13, 3, 3), 9)] = CASTING
+    (only,) = check(ids, ([(11, 7, 7)], 50.0, 51.0)).checks
+    assert [(o.pairs, o.hot_spots_left, o.regions_left) for o in only.sensitivity] == [
+        (0, 2, 1),
+        (0, 2, 1),
+        (1, 1, 0),
+    ]
 
 
 def test_metal_that_is_not_solid_at_the_end() -> None:
@@ -385,6 +584,48 @@ def test_metal_that_is_not_solid_at_the_end() -> None:
         "hot_spots_without_last_to_freeze_region",
         "hot_spot_check_regions_not_solid",
     ]
+
+
+def test_a_region_that_is_not_solid_beside_one_that_is() -> None:
+    (only,) = check(cube(), FAR, None).checks
+    (spot,), (left,) = only.unmatched_hot_spots, only.unmatched_regions
+    assert spot.circumstances == left.circumstances == (Circumstance.NOT_SOLID_AT_END,)
+    assert not check(cube(), ([(7, 7, 7)], 50.0, 51.0), None).checks[0].agrees
+
+
+@pytest.mark.parametrize("late_s", [90.0, math.nan])
+def test_metal_that_melted_again_after_its_region_was_solid(late_s: float) -> None:
+    domain = domain_of(cube())
+    given = liquid(domain, ([(7, 7, 7), (7, 7, 8)], 50.0, 51.0))
+    run = run_of(domain, given)
+    time_s = run.solidification_time_s.copy()
+    time_s[7, 7, 8] = late_s
+    later = replace(run, solidification_time_s=time_s, remelted_cells=1)
+    (only,) = check_hot_spots(hot_spots(cube()), later, [given]).checks
+    assert (len(only.pairs), only.pairs[0].solid_by_s) == (1, 51.0)
+    with pytest.raises(ValueError, match="1 last cells were solid later than their regions"):
+        check_hot_spots(hot_spots(cube()), replace(later, remelted_cells=0), [given])
+    # The same metal in a later region: one of the two is left over.
+    twice = liquid(
+        domain, ([(7, 7, 7), (7, 7, 8)], 50.0, 51.0), ([(7, 7, 8)], late_s - 0.5, late_s + 0.5)
+    )
+    if not math.isnan(late_s):
+        (only,) = check_hot_spots(hot_spots(cube()), later, [twice]).checks
+        (left,) = only.unmatched_regions
+        assert left.region == 1
+        assert left.circumstances == (Circumstance.PARTNER_TAKEN,)
+        assert not only.agrees
+
+
+def test_a_left_over_region_that_melted_again_says_so() -> None:
+    domain = domain_of(cube())
+    given = liquid(domain, FAR)
+    run = run_of(domain, given)
+    time_s = run.solidification_time_s.copy()
+    time_s[11, 11, 7] = 90.0
+    later = replace(run, solidification_time_s=time_s, remelted_cells=1)
+    (only,) = check_hot_spots(hot_spots(cube()), later, [given]).checks
+    assert only.unmatched_regions[0].circumstances == (Circumstance.MELTED_AGAIN,)
 
 
 # --- connectivity ---------------------------------------------------------------------------
@@ -404,34 +645,61 @@ def test_both_connectivities(differ: bool) -> None:
     assert found.connectivity_matters is differ
     assert ("hot_spot_check_connectivity" in quantities(found)) is differ
     assert found.provenance["connectivity"] == [6, 26]
-    assert json.loads(json.dumps(found.provenance)) == found.provenance
+    record = found.to_provenance()
+    assert json.loads(json.dumps(record, allow_nan=False)) == record
+    assert record["min_prominence_m"] == hot_spots(cube()).min_prominence_m
+    assert [one["agrees"] for one in record["checks"]] == [not differ, True]
+    assert record["checks"][1]["pairs"][0]["region"] == 1
+    assert len(record["warnings"]) == len(found.warnings)
+
+
+def test_one_last_cell_more_is_no_difference_between_the_connectivities() -> None:
+    domain = domain_of(cube())
+    faces = liquid(domain, ([(7, 7, 7)], 50.0, 51.0))
+    corners = liquid(domain, ([(7, 7, 7), (8, 8, 7)], 50.0, 51.0), connectivity=26)
+    found = check_hot_spots(hot_spots(cube()), run_of(domain, faces, corners), [faces, corners])
+    assert found.connectivity_matters is False
 
 
 # --- refused --------------------------------------------------------------------------------
 
 
-def moved(cells: int) -> NDArray[np.uint8]:
-    return np.roll(cube(), cells, axis=0)
+def moved(cells: int, origin_m: float) -> HotSpotAnalysis:
+    """The cube ``cells`` further along x, on a grid that begins ``origin_m`` further."""
+    x, y, z = ORIGIN_M
+    mask = np.roll(cube(), cells, axis=0) == CASTING
+    return find_hot_spots(distance_field_m(VoxelGrid(mask, (x + origin_m, y, z), (CELL_M,) * 3)))
 
 
-@pytest.mark.parametrize("cells", [-3, 3])
-def test_a_shift_that_the_grids_can_explain_is_accepted(cells: int) -> None:
-    # The difference is 3 cells thick: a radius of 2 cells, and the diagonals are 3.5 cells.
+@pytest.mark.parametrize("cells", [-3, -2, 2, 3])
+def test_how_much_of_a_shift_the_grids_can_explain(cells: int) -> None:
+    # 3 layers hold a radius of 2 cells. One diagonal is 1.7 cells, that of both grids 3.5.
     domain = domain_of(cube())
     given = liquid(domain, ([(7, 7, 7)], 50.0, 51.0))
-    check_hot_spots(hot_spots(moved(cells)), run_of(domain, given), [given])
+    run = run_of(domain, given)
+    check_hot_spots(moved(cells, 0.004), run, [given])
+    if abs(cells) == 2:
+        check_hot_spots(moved(cells, 0.0), run, [given])
+    else:
+        with pytest.raises(ValueError, match="not of the same casting"):
+            check_hot_spots(moved(cells, 0.0), run, [given])
 
 
 def test_another_casting_is_refused() -> None:
     domain = domain_of(cube())
     given = liquid(domain, ([(7, 7, 7)], 50.0, 51.0))
     run = run_of(domain, given)
-    half = cube()
-    half[3:7] = SAND  # 5 of 9 cells are left: the other 4 are a slab with a radius of 2 cells
-    check_hot_spots(hot_spots(half), run, [given])
+    thin, beside = sand(30, 15, 15), sand(30, 15, 15)
+    thin[5:8, 3:12, 3:12] = CASTING  # too thin for the sphere, but no cell is shared
+    beside[20:23, 3:12, 3:12] = CASTING
+    wall = domain_of(thin)
+    in_wall = liquid(wall, ([(6, 7, 7)], 50.0, 51.0))
+    with pytest.raises(ValueError, match="share no metal"):
+        check_hot_spots(hot_spots(beside), run_of(wall, in_wall), [in_wall])
     far = sand(60, 15, 15)
+    far[7, 7, 7] = CASTING  # so that they share a cell
     far[block((40, 3, 3), 9)] = CASTING
-    for other in (hot_spots(far), hot_spots(cube(), 10.0)):  # elsewhere, and in millimeters
+    for other in (hot_spots(far), hot_spots(cube(), 10.0)):  # another cube, and millimeters
         with pytest.raises(ValueError, match="not of the same casting"):
             check_hot_spots(other, run, [given])
 
@@ -454,9 +722,17 @@ def test_regions_of_another_run_are_refused() -> None:
     spots, run = hot_spots(cube()), run_of(domain, given)
     longer = LiquidRegionsResult(given.regions, (), END_S + 1.0, 6, 1)
     larger = liquid(domain_of(sand(40, 40, 40)), ([(39, 39, 39)], 50.0, 51.0))
-    for other in (liquid(domain, ([(7, 7, 7)], 60.0, 61.0)), longer, larger):
-        with pytest.raises(ValueError, match="not those of the run"):
+    # The cell was solid at 50.5 s. The times are good to one time step, 0.1 s.
+    for other, reason in (
+        (liquid(domain, ([(7, 7, 7)], 50.7, 51.7)), "region 0 was not solid at 50.7 s"),
+        (liquid(domain, ([(7, 7, 7)], 49.3, 50.3)), "solid later than their regions"),
+        (longer, "they end at 101 s"),
+        (larger, "outside of its grid"),
+    ):
+        with pytest.raises(ValueError, match=f"not those of the run: .*{reason}"):
             check_hot_spots(spots, run, [other])
+    for near in ((50.55, 51.0), (50.0, 50.45)):
+        check_hot_spots(spots, run, [liquid(domain, ([(7, 7, 7)], *near))])
 
 
 def test_arguments_that_make_no_sense() -> None:
@@ -466,6 +742,7 @@ def test_arguments_that_make_no_sense() -> None:
     refused: list[tuple[Any, Any, Any, type[Exception]]] = [
         (spots, run, [], ValueError),
         (spots, run, [given, given], ValueError),
+        (spots, run, [given, replace(given, connectivity=26, every_steps=2)], ValueError),
         (spots, run, [None], TypeError),
         (spots, None, [given], TypeError),
         (None, run, [given], TypeError),

@@ -2,10 +2,10 @@
 
 Usage::
 
-    uv run python tools/measure_hot_spot_check.py                # the table, about a minute
-    uv run python tools/measure_hot_spot_check.py --cell-mm 2.5  # finer, about 20 minutes
+    uv run python tools/measure_hot_spot_check.py                # the table, about 3 minutes
+    uv run python tools/measure_hot_spot_check.py --cell-mm 2.5  # finer, much longer
 
-Every case of :data:`SHAPES` is a casting of boxes in sand. Its hot spots
+Every case of :data:`SHAPES` is a casting in sand. Its hot spots
 (:mod:`mrfoundry.analysis.hot_spots`) are compared with a run of the reference solver
 (:mod:`mrfoundry.workflow.hot_spot_check`), for each sand of :data:`SANDS`.
 
@@ -15,14 +15,17 @@ All materials are fictitious. The results are in ``docs/measurements/hot-spot-ch
 from __future__ import annotations
 
 import argparse
+import itertools
 import math
 import os
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots
@@ -42,26 +45,51 @@ from mrfoundry.workflow.hot_spot_check import HotSpotCheckResult, check_hot_spot
 type Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 """Lower and upper corner in millimeters."""
 
-SHAPES: dict[str, tuple[list[Box], list[Box]]] = {
-    "cube": ([((0, 0, 0), (60, 60, 60))], []),
-    "plate": ([((0, 0, 0), (120, 120, 20))], []),
-    "stepped plate": (
-        [((0, 0, 0), (60, 60, 60)), ((60, 0, 0), (120, 60, 40)), ((120, 0, 0), (180, 60, 20))],
-        [],
+
+@dataclass(frozen=True)
+class Shape:
+    """A casting: boxes of metal and of chill, as a whole turned about x, then y, then z."""
+
+    metal: tuple[Box, ...]
+    chill: tuple[Box, ...] = ()
+    turn_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    bore_mm: tuple[float, float, float] | None = None
+    """Center in x and y and radius of a round hole along z, filled with sand."""
+    chill_contact_w_per_m2_k: float = 1000.0
+
+
+CUBE: Box = ((0, 0, 0), (60, 60, 60))
+CHILL_LOW: Box = ((-20, 0, 0), (0, 60, 60))
+CHILL_HIGH: Box = ((60, 0, 0), (80, 60, 60))
+STRONG_CONTACT_W_PER_M2_K = 5000.0
+"""Contact of the strong chill; the weak one has that of the sand."""
+BAR: Box = ((0, 0, 0), (150, 30, 30))
+PLATE: Box = ((0, 0, 0), (120, 120, 20))
+TURN_DEG = (33.0, -12.0, 7.0)
+
+SHAPES: dict[str, Shape] = {
+    "cube": Shape((CUBE,)),
+    "plate": Shape((PLATE,)),
+    "plate, tilted": Shape((PLATE,), turn_deg=TURN_DEG),
+    "bar": Shape((BAR,)),
+    "bar, tilted": Shape((BAR,), turn_deg=TURN_DEG),
+    "square block, round bore": Shape((((0, 0, 0), (180, 180, 60)),), bore_mm=(90, 90, 60)),
+    "stepped plate": Shape((CUBE, ((60, 0, 0), (120, 60, 40)), ((120, 0, 0), (180, 60, 20)))),
+    "dumbbell": Shape((CUBE, ((60, 20, 20), (120, 40, 40)), ((120, 10, 10), (160, 50, 50)))),
+    "T junction": Shape((((0, 0, 0), (120, 60, 20)), ((50, 0, 20), (70, 60, 80)))),
+    "cube, weak chill": Shape((CUBE,), (CHILL_LOW,)),
+    "cube, strong chill": Shape(
+        (CUBE,), (CHILL_LOW,), chill_contact_w_per_m2_k=STRONG_CONTACT_W_PER_M2_K
     ),
-    "dumbbell": (
-        [((0, 0, 0), (50, 50, 50)), ((50, 15, 15), (110, 35, 35)), ((110, 5, 5), (150, 45, 45))],
-        [],
+    "cube, strong chill, mirrored": Shape(
+        (CUBE,), (CHILL_HIGH,), chill_contact_w_per_m2_k=STRONG_CONTACT_W_PER_M2_K
     ),
-    "T junction": ([((0, 0, 0), (120, 60, 20)), ((50, 0, 20), (70, 60, 80))], []),
-    "cube, weak chill": ([((0, 0, 0), (60, 60, 60))], [((-20, 0, 0), (0, 60, 60))]),
-    "cube, strong chill": ([((0, 0, 0), (60, 60, 60))], [((-20, 0, 0), (0, 60, 60))]),
-    "two cubes, 10 mm sand": ([((0, 0, 0), (50, 50, 50)), ((60, 0, 0), (110, 50, 50))], []),
-    "two cubes, 50 mm sand": ([((0, 0, 0), (50, 50, 50)), ((100, 0, 0), (150, 50, 50))], []),
+    "two cubes, 10 mm sand": Shape((((0, 0, 0), (50, 50, 50)), ((60, 0, 0), (110, 50, 50)))),
+    "two cubes, 50 mm sand": Shape((((0, 0, 0), (50, 50, 50)), ((100, 0, 0), (150, 50, 50)))),
 }
-"""Boxes of metal and of chill."""
 
 SAND_AROUND_MM = 30.0
+CORNERS = tuple(itertools.product((0, 1), repeat=3))
 
 # Fictitious materials: every number here is made up.
 METAL, SAND, CHILL = 1, 2, 3
@@ -71,10 +99,9 @@ LATENT_HEAT_J_PER_KG = 50000.0
 METAL_CONDUCTIVITY_W_PER_M_K = 10.0
 CHILL_CONDUCTIVITY_W_PER_M_K = 50.0
 CONTACT_W_PER_M2_K = 1000.0
-STRONG_CHILL_CONTACT_W_PER_M2_K = 5000.0
-"""Contact of the strong chill; the weak one has that of the sand."""
-SANDS = {"conductive": 1.0, "insulating": 0.2}
-"""Sand conductivity in W/(m*K): 10 and 50 times less than the metal."""
+SANDS = {"conductive": 1.0, "medium": 0.2, "insulating": 0.05}
+"""Sand conductivity in W/(m*K). With the same density and specific heat in both, the metal has 3, 7
+and 14 times the thermal effusivity ``sqrt(k * rho * c)`` of the sand."""
 FREEZING = {700.0: 1.0, 800.0: 0.0}
 POUR_K, MOLD_K, END_S = 900.0, 300.0, 20000.0
 SOURCE = "fictitious"
@@ -162,22 +189,37 @@ def _materials(
     return {material.id: material for material in found}
 
 
-def _domain(shape: str, cell_mm: float) -> MaterialDomain:
-    metal, chill = SHAPES[shape]
-    corners = np.array(metal + chill, dtype=np.float64)
-    low = corners[:, 0].min(axis=0) - SAND_AROUND_MM
-    high = corners[:, 1].max(axis=0) + SAND_AROUND_MM
-    counts = np.round((high - low) / cell_mm).astype(int)
+def _turn(degrees: tuple[float, float, float]) -> NDArray[np.float64]:
+    x, y, z = (math.radians(angle) for angle in degrees)
+    about_x = [[1, 0, 0], [0, math.cos(x), -math.sin(x)], [0, math.sin(x), math.cos(x)]]
+    about_y = [[math.cos(y), 0, math.sin(y)], [0, 1, 0], [-math.sin(y), 0, math.cos(y)]]
+    about_z = [[math.cos(z), -math.sin(z), 0], [math.sin(z), math.cos(z), 0], [0, 0, 1]]
+    return np.array(about_z) @ np.array(about_y) @ np.array(about_x)
+
+
+def domain_of(shape: Shape, cell_mm: float) -> MaterialDomain:
+    """``shape`` in sand; a cell belongs to the body that holds its center."""
+    boxes = np.array(shape.metal + shape.chill, dtype=np.float64)
+    turn = _turn(shape.turn_deg)
+    corners = np.array([[box[i, a] for a, i in enumerate(c)] for box in boxes for c in CORNERS])
+    corners = corners @ turn.T
+    low = np.floor((corners.min(axis=0) - SAND_AROUND_MM) / cell_mm) * cell_mm
+    high = corners.max(axis=0) + SAND_AROUND_MM
+    counts = tuple(math.ceil(n) for n in ((high - low) / cell_mm - 1e-9).tolist())
+    centers = np.stack(np.indices(counts), axis=-1) * cell_mm + low + cell_mm / 2.0
+    at = centers @ turn  # turned back: the inverse of a rotation is its transpose
     ids = np.full(counts, SAND, dtype=np.uint8)
-    for boxes, material_id in ((chill, CHILL), (metal, METAL)):
-        for box in boxes:
-            first, last = (np.round((np.array(c) - low) / cell_mm).astype(int) for c in box)
-            ids[tuple(slice(a, b) for a, b in zip(first, last, strict=True))] = material_id
+    for number, box in enumerate(boxes):
+        inside = np.all((at >= box[0]) & (at < box[1]), axis=-1)
+        ids[inside] = METAL if number < len(shape.metal) else CHILL
+    if shape.bore_mm is not None:
+        x, y, radius = shape.bore_mm
+        ids[(at[..., 0] - x) ** 2 + (at[..., 1] - y) ** 2 < radius**2] = SAND
     entries = [
         MaterialEntry(METAL, "alloy", MaterialCategory.CASTING),
         MaterialEntry(SAND, "sand", MaterialCategory.SAND),
     ]
-    if chill:
+    if shape.chill:
         entries.append(MaterialEntry(CHILL, "chill", MaterialCategory.CHILL))
     x, y, z = (float(v) / 1000.0 for v in low)
     return MaterialDomain(ids, (x, y, z), (cell_mm / 1000.0,) * 3, MaterialTable(tuple(entries)))
@@ -185,13 +227,13 @@ def _domain(shape: str, cell_mm: float) -> MaterialDomain:
 
 def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
     """Compare both methods on one case."""
-    domain = _domain(shape, cell_mm)
-    strong = shape == "cube, strong chill"
+    given = SHAPES[shape]
+    domain = domain_of(given, cell_mm)
     faces = LiquidRegions()
     corners = LiquidRegions(connectivity=26, name="liquid_regions_26")
     run = simulate_solidification(
         domain,
-        _materials(SANDS[sand], STRONG_CHILL_CONTACT_W_PER_M2_K if strong else CONTACT_W_PER_M2_K),
+        _materials(SANDS[sand], given.chill_contact_w_per_m2_k),
         initial=InstantFill(POUR_K, MOLD_K),
         settings=RunSettings(end_time_s=END_S, stop_when_solid=True),
         outer=OuterConditions({side: Adiabatic() for side in Side}),
@@ -204,51 +246,57 @@ def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
 def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
     check = found.checks[0]
     shares = [
-        (left.nearest_distance_m or 0.0) / left.inscribed_radius_m
+        f"{pair.distance_m / pair.inscribed_radius_m:.2f}" + "*" * pair.limited_by_grid
+        for pair in check.pairs
+    ]
+    missed = [
+        "-"
+        if left.nearest_distance_m is None
+        else f"{left.nearest_distance_m / left.inscribed_radius_m:.2f}"
         for left in check.unmatched_hot_spots
-    ] + [pair.distance_m / pair.inscribed_radius_m for pair in check.pairs]
+    ]
     seen = {c.value for left in check.unmatched_hot_spots for c in left.circumstances}
     seen |= {c.value for left in check.unmatched_regions for c in left.circumstances}
-    spots = len(check.pairs) + len(check.unmatched_hot_spots)
+    order = (check.order_agreements, len(check.order_conflicts), check.order_undecided)
     cells = [
         shape,
         sand,
-        f"{len(check.pairs)} of {spots}",
+        f"{len(check.pairs)} of {len(check.pairs) + len(check.unmatched_hot_spots)}",
+        ", ".join(shares) or "-",
+        ", ".join(missed) or "-",
         str(len(check.unmatched_regions)),
-        " / ".join(f"{share:.2f}" for share in sorted(shares)),
         " / ".join(str(other.pairs) for other in check.sensitivity),
-        str(len(check.order_conflicts)),
+        " / ".join(map(str, order)) if sum(order) else "-",
         "yes" if found.connectivity_matters else "no",
         ", ".join(sorted(seen)) or "-",
     ]
     return "| " + " | ".join(cells) + " |"
 
 
-def table(cell_mm: float) -> list[str]:
+def table(cell_mm: float, sands: Sequence[str] = tuple(SANDS)) -> list[str]:
     """All cases as a Markdown table."""
-    cases = [(shape, sand) for shape in SHAPES for sand in SANDS]
+    cases = [(shape, sand) for shape in SHAPES for sand in sands]
     with ProcessPoolExecutor(os.cpu_count()) as pool:
         jobs = [pool.submit(measure, shape, sand, cell_mm) for shape, sand in cases]
         found = [job.result() for job in jobs]
-    checks = [result.checks[0] for result in found]
-    pairs = sum(len(check.pairs) for check in checks)
-    spots = pairs + sum(len(check.unmatched_hot_spots) for check in checks)
     return [
-        "| case | sand | hot spots with a region | regions left | distance / R "
-        "| pairs at 0.5 / 1 / 2 x tolerance | order conflicts | 6 and 26 differ | found there |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| case | sand | hot spots with a region | distance / R of these | of the others "
+        "| regions left | pairs at 0.5 / 1 / 2 x tolerance | order right / wrong / undecided "
+        "| 6 and 26 differ | circumstances of what is left |",
+        "|" + "---|" * 10,
         *(_row(*case, result) for case, result in zip(cases, found, strict=True)),
         "",
-        f"{pairs} of {spots} hot spots have a region; "
-        f"{sum(check.agrees for check in checks)} of {len(cases)} cases agree completely.",
+        "`*`: the size of the cells decides that it is a pair.",
     ]
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
     """Print the table."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--cell-mm", type=float, default=5.0, help="cell size, a divisor of 5")
-    print("\n".join(table(parser.parse_args(arguments).cell_mm)))
+    parser.add_argument("--cell-mm", type=float, default=5.0, help="cell size, a divisor of 10")
+    parser.add_argument("--sand", choices=SANDS, nargs="+", default=list(SANDS))
+    given = parser.parse_args(arguments)
+    print("\n".join(table(given.cell_mm, given.sand)))
 
 
 if __name__ == "__main__":

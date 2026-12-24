@@ -18,27 +18,44 @@ The same casting
 The two grids may differ, but both must be in the coordinates of the model, in meters. Results of
 different castings are refused: the cells that are solid on one grid and not on the other must
 not form a body thicker than the grids leave open, that is, one that holds a sphere with a radius
-of the sum of the two voxel diagonals. A smaller difference between two castings is not noticed.
-Metal of risers and gating that the hot-spot grid does not have is allowed.
+of the sum of the two voxel diagonals, or of one diagonal when the cells of the two grids
+coincide. Castings that share no cell are refused too. Any other difference is not noticed: on two
+grids, walls of up to about six cells can be missing in one of them. Metal of risers and gating
+that the hot-spot grid does not have is allowed.
 
 The same place
 --------------
 
-The distance of a hot spot and a region is that from the reported position of the hot spot to
-the nearest center of a last-to-freeze cell. They can be a pair when it is at most the
-**tolerance**: the larger of
+**Where the hot spot is.** The geometry gives a point or, in a plate or a bar, a whole middle plane
+or axis on which it prefers no place. A hot spot is *extended* when its reach
+(:func:`~mrfoundry.analysis.hot_spot_convergence.position_reach_m`) goes beyond its inscribed
+sphere and beyond :data:`CUBE_REACH_DIAGONALS`, the reach of a compact body. Its place is then
+its position region (:func:`~mrfoundry.analysis.hot_spot_convergence.position_regions_m`).
+Otherwise it is the middle of the cells that share the highest value. The reported position is
+only one of them, and in a cube with an even number of cells it lies half a cell to one side.
 
-* :data:`RADIUS_SHARE` = half of the inscribed radius ``R`` of the hot spot. A point at a distance
-  ``d <= R / 2`` from the center of the inscribed sphere is at least ``R - d >= d`` away from the
-  surface: it is not nearer to the surface than to the hot spot. So the metal there belongs to
-  the middle of the section and not to its skin.
+**Where metal froze last.** Of the last cells of a region, those that were solid last by
+``solidification_time_s``, to within one time step. So it does not matter how many cells were left
+at the last labeling.
+
+The distance is that between the nearest two points of the two. They can be a pair when it is at
+most the **tolerance**: the larger of
+
+* :data:`RADIUS_SHARE` = half of the inscribed radius ``R`` of the hot spot. In a plate that is
+  halfway from the middle plane to the surface.
 * half the sum of the two voxel diagonals. Each position is a voxel center, and the true place can
   be half a diagonal away from it.
 
 This is a choice of the comparison and not a physical limit. :attr:`HotSpotCheck.sensitivity`
 gives the numbers of pairs for half and for twice the tolerance too, and every distance is in the
-result. Each hot spot and each region is in one pair at most: as many pairs as possible, and
-among those the smallest sum of distances.
+result. Where the grids and not the half radius decide, the result says so: for a pair with
+:attr:`HotSpotPair.limited_by_grid`, for a miss with :attr:`Circumstance.RESOLUTION`. In a wall of
+fewer than about seven cells every pair is such a pair, and then no cell of the wall can miss.
+
+Each hot spot and each region is in one pair at most: as many pairs as possible, and among those
+the smallest sum of distances. On an extended hot spot metal often freezes last at several places;
+all but one of them are left over, with :attr:`Circumstance.EXTENDED` and
+:attr:`Circumstance.PARTNER_TAKEN`.
 
 Order
 -----
@@ -54,14 +71,24 @@ What is left over
 Every hot spot and every region without a partner is in the result, however small, with the
 nearest candidate and the **circumstances** found there (:class:`Circumstance`). These are facts
 about the feeding zone of the hot spot, or the zone that holds the region. They can explain a
-disagreement, but nothing shows that they caused it, and there may be none.
+disagreement, but nothing shows that they caused it. The list can be empty for a real disagreement:
+that a thick section heats the thin one next to it, for example, is not in it.
 
 Connectivity
 ------------
 
 ADR 0014 leaves open whether the liquid is connected over faces (6) or corners too (26). Give the
-regions with both, and the comparison is made with each; :attr:`HotSpotCheck.connectivity_matters`
-says whether it differs.
+regions with both, and the comparison is made with each.
+:attr:`HotSpotCheckResult.connectivity_matters` says whether the findings differ: which hot spots
+have a partner, what is left over and where, the order, and the numbers for the other tolerances.
+Another distance alone is no difference.
+
+Metal that melted again
+-----------------------
+
+A region that froze and later melted again, in part or as a whole, is compared like every other
+one, with the times at which it first was solid. The metal has a later region too, so at least one
+of the two can be left over (:attr:`Circumstance.MELTED_AGAIN`).
 """
 
 from __future__ import annotations
@@ -69,7 +96,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Any, Final
 
@@ -77,7 +104,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.edt_field import distance_field_m
-from mrfoundry.analysis.hot_spots import HotSpot, HotSpotAnalysis
+from mrfoundry.analysis.hot_spot_convergence import position_reach_m, position_regions_m
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_METHOD,
+    HOT_SPOT_METHOD_VERSION,
+    HotSpotAnalysis,
+)
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialCategory, MaterialDomain, VoxelGrid
 from mrfoundry.solid import LiquidRegion, LiquidRegionsResult, SolidificationResult
@@ -95,6 +127,17 @@ RADIUS_SHARE: Final = 0.5
 
 CELL_REACH_DIAGONALS: Final = 0.5
 """Largest distance from a voxel center to a point of its voxel, in voxel diagonals."""
+
+CUBE_REACH_DIAGONALS: Final = 1.0 + math.sqrt(3.0)
+"""Largest reach of the hot spot of a cube, in voxel diagonals of its grid.
+
+The position region goes down one diagonal below the peak. Toward an edge or a corner of a cube the
+distance to the surface falls slowest, by ``1 / sqrt(3)`` of the way to the corner, so the region
+ends ``sqrt(3)`` diagonals from the middle. The reported cell is up to half a diagonal from the
+middle, and the reach includes half a diagonal for the size of a cell."""
+
+SAME_GRID_RTOL: Final = 1e-6
+"""Largest difference of two grids with the same cells, as a share of a cell: rounding only."""
 
 TOLERANCE_SCALES: Final = (0.5, 1.0, 2.0)
 """Multiples of the tolerance for which the numbers of pairs are given."""
@@ -114,15 +157,22 @@ class Circumstance(StrEnum):
     THIN_SAND = "thin_sand"
     """Sand between the zone and metal opposite is thinner than the inscribed diameter of the
     zone, so both heat it. The comparison with the diameter is a scale, not a physical limit."""
+    SLEEVE = "sleeve"
+    """The zone touches a sleeve."""
     RISER = "riser"
     """The zone touches a riser, or the region holds riser cells."""
     GATING = "gating"
     """The zone touches gating, or the region holds gating cells."""
     RESOLUTION = "resolution"
-    """The nearest candidate misses the tolerance by no more than the grids can tell apart."""
-    FROZE_WITH_NEIGHBOR = "froze_with_neighbor"
-    """No region froze last in the zone of the hot spot: its metal was solid before that of a
-    neighboring zone, without being cut off."""
+    """A candidate misses the tolerance by no more than the grids can tell apart."""
+    EXTENDED = "extended"
+    """The hot spot, or the nearest one to the region, is a middle plane or an axis and not a
+    point (module docstring, "The same place")."""
+    NONE_IN_ZONE = "none_in_zone"
+    """No last cell of any region is in the zone of the hot spot: its metal was solid before that
+    of other places."""
+    MELTED_AGAIN = "melted_again"
+    """Last cells of the region melted again later."""
     PARTNER_TAKEN = "partner_taken"
     """A candidate within the tolerance is paired with another hot spot or region."""
     NOT_SOLID_AT_END = "not_solid_at_end"
@@ -135,13 +185,16 @@ class ZoneSurroundings:
 
     Attributes:
         chill_area_m2: area of the cell faces between the zone and chills.
+        sleeve_area_m2: the same for sleeves.
         riser_area_m2: the same for risers.
         gating_area_m2: the same for gating.
-        sand_gap_m: thinnest sand between the zone and other metal straight across it along a
-            grid axis; ``None`` if there is none.
+        sand_gap_m: thinnest sand between the zone and metal straight across it along a grid axis,
+            of another body or of the same one (a slot, a core); ``None`` if there is none. A line
+            that only cuts the edge of a round hole does not count (:func:`_sand_gaps`).
     """
 
     chill_area_m2: float
+    sleeve_area_m2: float
     riser_area_m2: float
     gating_area_m2: float
     sand_gap_m: float | None
@@ -154,20 +207,28 @@ class HotSpotPair:
     Attributes:
         zone: label of the hot spot.
         region: number of the region in its :class:`~mrfoundry.solid.LiquidRegionsResult`.
-        distance_m: from the hot spot to the nearest last cell of the region.
+        distance_m: distance of the two (module docstring, "The same place").
+        farthest_m: from the hot spot to the farthest of the last cells of the region. Far beyond
+            the tolerance, the region is much larger than the place it shares with the hot spot.
         tolerance_m: the largest distance of a pair with this hot spot.
         inscribed_radius_m: size of the hot spot.
         seen_s: the last time the region was seen not solid.
         solid_by_s: the time by which it was solid.
+        extended: whether the hot spot is a plane or an axis and not a point.
+        limited_by_grid: whether these two are a pair only because of the size of the cells: the
+            tolerance is that of the grids, or the distance is below it by less than that.
     """
 
     zone: int
     region: int
     distance_m: float
+    farthest_m: float
     tolerance_m: float
     inscribed_radius_m: float
     seen_s: float
     solid_by_s: float
+    extended: bool
+    limited_by_grid: bool
 
 
 @dataclass(frozen=True)
@@ -302,6 +363,32 @@ class HotSpotCheckResult:
         """Whether there is at least one warning."""
         return bool(self.warnings)
 
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the method, the inputs and the results."""
+        return {
+            **self.provenance,
+            "checks": [{**_plain(asdict(check)), "agrees": check.agrees} for check in self.checks],
+            "connectivity_matters": self.connectivity_matters,
+            "warnings": [
+                {
+                    "code": warning.code.value,
+                    "quantity": warning.quantity,
+                    "value": warning.value,
+                    "message": warning.message,
+                }
+                for warning in self.warnings
+            ],
+        }
+
+
+def _plain(value: Any) -> Any:
+    """``value`` as strict JSON has it: lists for tuples and text for enumerations."""
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, tuple | list):
+        return [_plain(item) for item in value]
+    return value.value if isinstance(value, StrEnum) else value
+
 
 @dataclass(frozen=True, eq=False)
 class _Case:
@@ -309,11 +396,17 @@ class _Case:
 
     analysis: HotSpotAnalysis
     domain: MaterialDomain
-    positions_m: _Floats
+    places_m: list[_Floats]
+    """The points of each hot spot (module docstring, "The same place")."""
+    extended: _Bools
     tolerance_m: _Floats
     grid_limit_m: float
     zones: NDArray[np.int32]
-    """Feeding zone of every cell of the run, 0 where the hot-spot grid has no metal."""
+    """Feeding zone of every cell of the run, 0 where there is none (:func:`_zones_on`)."""
+    solid_s: _Floats
+    """When each cell of the run was solid for good, NaN for never."""
+    slack_s: float
+    """One time step: the times of the cells are rounded."""
     surroundings: tuple[ZoneSurroundings, ...]
 
 
@@ -332,7 +425,7 @@ def check_hot_spots(
     Raises:
         TypeError: for an argument of another type.
         ValueError: when the two are not of the same casting, ``regions`` is empty, holds one
-            connectivity twice or is not of ``run``.
+            connectivity twice, was labeled at different steps or is not of ``run``.
     """
     if not isinstance(analysis, HotSpotAnalysis):
         raise TypeError(f"analysis must be a HotSpotAnalysis, not {type(analysis).__name__}")
@@ -348,19 +441,23 @@ def check_hot_spots(
     radii = np.array([spot.inscribed_radius_m for spot in analysis.hot_spots])
     # A distance equal to the tolerance is within it, whatever the rounding of the radius.
     rounding = np.array([analysis.field.rounding_rtol(radius) for radius in radii.tolist()])
-    zones = _zones_on(run.domain, analysis)
+    zones = _zones_on(run.domain, analysis, grid_limit_m)
+    compact_m = np.maximum(radii, CUBE_REACH_DIAGONALS * _diagonal_m(grid.spacing_m))
+    extended = np.array(position_reach_m(analysis)) > compact_m
     case = _Case(
         analysis=analysis,
         domain=run.domain,
-        positions_m=np.array([spot.position_m for spot in analysis.hot_spots]),
+        places_m=_places_m(analysis, extended),
+        extended=extended,
         tolerance_m=(1.0 + rounding) * np.maximum(RADIUS_SHARE * radii, grid_limit_m),
         grid_limit_m=grid_limit_m,
         zones=zones,
         surroundings=_surroundings(run.domain, zones, len(analysis.hot_spots)),
+        solid_s=run.solidification_time_s.reshape(-1),
+        slack_s=run.time_step.time_step_s,
     )
     checks = tuple(_compare(case, given) for given in regions)
-    outcomes = {_outcome(check, given) for check, given in zip(checks, regions, strict=True)}
-    matters = None if len(checks) == 1 else len(outcomes) > 1
+    matters = None if len(checks) == 1 else len({_outcome(check) for check in checks}) > 1
     return HotSpotCheckResult(
         checks=checks,
         connectivity_matters=matters,
@@ -370,13 +467,36 @@ def check_hot_spots(
             "version": HOT_SPOT_CHECK_VERSION,
             "radius_share": RADIUS_SHARE,
             "cell_reach_diagonals": CELL_REACH_DIAGONALS,
+            "cube_reach_diagonals": CUBE_REACH_DIAGONALS,
+            "same_grid_rtol": SAME_GRID_RTOL,
             "tolerance_scales": list(TOLERANCE_SCALES),
             "connectivity": [given.connectivity for given in regions],
             "every_steps": [given.every_steps for given in regions],
+            "hot_spot_method": HOT_SPOT_METHOD,
+            "hot_spot_method_version": HOT_SPOT_METHOD_VERSION,
+            "min_prominence_m": analysis.min_prominence_m,
             "hot_spot_grid_mask_sha256": grid.mask_sha256,
             "run_material_ids_sha256": run.domain.material_ids_sha256,
         },
     )
+
+
+def _places_m(analysis: HotSpotAnalysis, extended: _Bools) -> list[_Floats]:
+    """The points of each hot spot: its position region, or the middle of its highest cells."""
+    grid = analysis.field.grid
+    places = []
+    for spot, centers_m, whole in zip(
+        analysis.hot_spots, position_regions_m(analysis), extended.tolist(), strict=True
+    ):
+        if whole:
+            places.append(centers_m)
+            continue
+        index = np.floor((centers_m - np.asarray(grid.origin_m)) / np.asarray(grid.spacing_m))
+        values_m = analysis.field.values_m[tuple(index.astype(np.int64).T)]
+        radius_m = spot.inscribed_radius_m
+        highest = values_m >= radius_m * (1.0 - analysis.field.rounding_rtol(radius_m))
+        places.append(centers_m[highest].mean(axis=0, keepdims=True))
+    return places
 
 
 def _diagonal_m(spacing_m: tuple[float, float, float]) -> float:
@@ -392,25 +512,51 @@ def _check_regions(run: SolidificationResult, regions: Sequence[LiquidRegionsRes
     found = [given.connectivity for given in regions]
     if len(set(found)) != len(found):
         raise ValueError(f"every connectivity must be given once, got {found}")
-    solid_s = run.solidification_time_s.reshape(-1)
+    if len({given.every_steps for given in regions}) > 1:
+        raise ValueError(
+            "the liquid regions must be labeled at the same steps, or they differ for that reason "
+            f"too: every_steps is {[given.every_steps for given in regions]}"
+        )
     for given in regions:
-        same = given.end_time_s == run.end_time_s
-        for region in _solid_regions(given):
-            last = region.last_to_freeze
-            assert last is not None
-            if not same or int(last.cells[-1]) >= solid_s.size:
-                same = False
-                break
-            times = solid_s[last.cells]
-            slack_s = run.time_step.time_step_s  # the times of the cells are rounded
-            same = bool(
-                np.all((times >= last.seen_s - slack_s) & (times <= last.solid_by_s + slack_s))
-            )
-        if not same:
+        reason = _why_of_another_run(run, given)
+        if reason is not None:
             raise ValueError(
                 f"the liquid regions with connectivity {given.connectivity} are not those of the "
-                "run: their times do not fit"
+                f"run: {reason}"
             )
+
+
+def _why_of_another_run(run: SolidificationResult, given: LiquidRegionsResult) -> str | None:
+    """What of ``given`` cannot be from ``run``, ``None`` if nothing is."""
+    if given.end_time_s != run.end_time_s:
+        return f"they end at {given.end_time_s:g} s and the run at {run.end_time_s:g} s"
+    solid_s = run.solidification_time_s.reshape(-1)
+    slack_s = run.time_step.time_step_s  # the times of the cells are rounded
+    late: list[_Ints] = []
+    for region in _solid_regions(given):
+        last = region.last_to_freeze
+        assert last is not None
+        if int(last.cells[-1]) >= solid_s.size:
+            return f"region {region.number} has cells outside of its grid"
+        times = solid_s[last.cells]
+        if np.any(times < last.seen_s - slack_s):
+            return (
+                f"region {region.number} was not solid at {last.seen_s:g} s, but one of its last "
+                f"cells was solid for good at {np.nanmin(times):g} s"
+            )
+        late.append(last.cells[_melted_again(times, last.solid_by_s + slack_s)])
+    count = np.unique(np.concatenate(late)).size if late else 0
+    if count > run.remelted_cells:
+        return (
+            f"{count} last cells were solid later than their regions, and only "
+            f"{run.remelted_cells} cells of the run melted again"
+        )
+    return None
+
+
+def _melted_again(solid_s: _Floats, solid_by_s: float) -> _Bools:
+    """Which of these cells were solid for good after ``solid_by_s``, or never."""
+    return ~(solid_s <= solid_by_s)
 
 
 def _solid_regions(given: LiquidRegionsResult) -> list[LiquidRegion]:
@@ -423,9 +569,17 @@ def _check_same_casting(analysis: HotSpotAnalysis, domain: MaterialDomain) -> No
     casting = domain.mask_of(MaterialCategory.CASTING)
     if not casting.any():
         raise ValueError("the run has no cells of a casting")
-    limit_m = _diagonal_m(grid.spacing_m) + _diagonal_m(domain.spacing_m)
+    limit_m = _diagonal_m(domain.spacing_m)
+    if not _cells_coincide(grid, domain):
+        limit_m += _diagonal_m(grid.spacing_m)
+    shared = _values_at(domain, grid, grid.mask)
+    if not np.any(casting & shared):
+        raise ValueError(
+            "the hot spots and the run are not of the same casting in the same coordinates in "
+            "meters: they share no metal"
+        )
     only_here = grid.mask & ~_values_at(grid, domain, metal)
-    only_there = casting & ~_values_at(domain, grid, grid.mask)
+    only_there = casting & ~shared
     for own, only, where in (
         (grid, only_here, "the hot spots and not in the run"),
         (domain, only_there, "the run and not in the grid of the hot spots"),
@@ -441,6 +595,14 @@ def _check_same_casting(analysis: HotSpotAnalysis, domain: MaterialDomain) -> No
                 f"meters: metal that is in {where} holds a sphere with a radius of {thick_m:.3g} "
                 f"m, and the two grids explain no more than {limit_m:.3g} m"
             )
+
+
+def _cells_coincide(one: VoxelGrid | MaterialDomain, other: VoxelGrid | MaterialDomain) -> bool:
+    """Whether the cells of both are the same boxes, where both have cells."""
+    if not np.allclose(one.spacing_m, other.spacing_m, rtol=SAME_GRID_RTOL, atol=0.0):
+        return False
+    offset = (np.asarray(one.origin_m) - np.asarray(other.origin_m)) / np.asarray(one.spacing_m)
+    return bool(np.all(np.abs(offset - np.round(offset)) <= SAME_GRID_RTOL))
 
 
 def _cells_at(
@@ -468,10 +630,29 @@ def _values_at[T: np.generic](
     return found
 
 
-def _zones_on(domain: MaterialDomain, analysis: HotSpotAnalysis) -> NDArray[np.int32]:
-    """The feeding zone of every metal cell of the run."""
+def _zones_on(
+    domain: MaterialDomain, analysis: HotSpotAnalysis, limit_m: float
+) -> NDArray[np.int32]:
+    """The feeding zone of every metal cell of the run.
+
+    A casting cell whose center is just outside of the metal of the hot-spot grid has the zone of
+    the nearest cell that has one, within ``limit_m``. Such cells are the skin of the casting on
+    two grids that do not line up, and it is the skin that touches the mold.
+    """
     zones = _values_at(domain, analysis.field.grid, analysis.zones)
     zones[~domain.mask_of(*(c for c in MaterialCategory if c.is_metal))] = 0
+    casting = domain.mask_of(MaterialCategory.CASTING)
+    if not np.any(casting & (zones == 0)):
+        return zones
+    from scipy import ndimage  # heavy: keep it off the import path
+
+    box = ndimage.find_objects(casting.astype(np.uint8))[0]
+    inner = zones[box]
+    away_m, nearest = ndimage.distance_transform_edt(
+        ~(casting[box] & (inner > 0)), sampling=domain.spacing_m, return_indices=True
+    )
+    skin = casting[box] & (inner == 0) & (away_m <= limit_m)
+    inner[skin] = inner[tuple(axis[skin] for axis in nearest)]
     return zones
 
 
@@ -481,12 +662,20 @@ def _surroundings(
     """What touches each zone, by the faces of the cells of the run."""
     touching = {
         category: domain.mask_of(category)
-        for category in (MaterialCategory.CHILL, MaterialCategory.RISER, MaterialCategory.GATING)
+        for category in (
+            MaterialCategory.CHILL,
+            MaterialCategory.SLEEVE,
+            MaterialCategory.RISER,
+            MaterialCategory.GATING,
+        )
     }
     area_m2 = {category: np.zeros(count + 1) for category in touching}
     sand = domain.mask_of(MaterialCategory.SAND)
     metal = domain.mask_of(*(c for c in MaterialCategory if c.is_metal))
     gap_m = np.full(count + 1, math.inf)
+    from scipy import ndimage  # heavy: keep it off the import path
+
+    to_metal_m = ndimage.distance_transform_edt(~metal, sampling=domain.spacing_m)
     for axis in range(3):
         face_m2 = math.prod(domain.spacing_m) / domain.spacing_m[axis]
         for flip in (False, True):
@@ -501,12 +690,15 @@ def _surroundings(
                 zone,
                 np.moveaxis(sand, axis, 0)[way],
                 np.moveaxis(metal, axis, 0)[way],
+                np.moveaxis(to_metal_m, axis, 0)[way],
                 domain.spacing_m[axis],
+                _diagonal_m(domain.spacing_m),
                 gap_m,
             )
     return tuple(
         ZoneSurroundings(
             chill_area_m2=float(area_m2[MaterialCategory.CHILL][label]),
+            sleeve_area_m2=float(area_m2[MaterialCategory.SLEEVE][label]),
             riser_area_m2=float(area_m2[MaterialCategory.RISER][label]),
             gating_area_m2=float(area_m2[MaterialCategory.GATING][label]),
             sand_gap_m=float(gap_m[label]) if math.isfinite(gap_m[label]) else None,
@@ -516,31 +708,59 @@ def _surroundings(
 
 
 def _sand_gaps(
-    zone: NDArray[np.int32], sand: _Bools, metal: _Bools, step_m: float, gap_m: _Floats
+    zone: NDArray[np.int32],
+    sand: _Bools,
+    metal: _Bools,
+    to_metal_m: _Floats,
+    step_m: float,
+    diagonal_m: float,
+    gap_m: _Floats,
 ) -> None:
-    """Lower ``gap_m`` of each zone to the thinnest sand that metal follows along axis 0."""
+    """Lower ``gap_m`` of each zone to the thinnest sand that metal follows along axis 0.
+
+    In the middle of sand of thickness ``t`` between two walls the nearest metal is ``t / 2``
+    away. Where it is nearer by more than a voxel diagonal, the line does not go across the sand:
+    near the edge of a round hole it is a short chord, however wide the hole is.
+    """
     left = zone[0].copy()  # zone of the last metal passed on each line, 0 when sand cannot count
     thick = np.zeros(left.shape, dtype=np.int64)
     for layer in range(1, zone.shape[0]):
-        closed = metal[layer] & (thick > 0) & (left > 0)
-        np.minimum.at(gap_m, left[closed], thick[closed] * step_m)
+        lines = np.nonzero(metal[layer] & (thick > 0) & (left > 0))
+        if lines[0].size:
+            across_m = thick[lines] * step_m
+            middle_m = to_metal_m[(layer - (thick[lines] + 1) // 2, *lines)]
+            straight = middle_m >= across_m / 2.0 - diagonal_m
+            np.minimum.at(gap_m, left[lines][straight], across_m[straight])
         thick = np.where(sand[layer], thick + 1, 0)
         left = np.where(metal[layer], zone[layer], np.where(sand[layer], left, 0))
 
 
-def _distances_m(case: _Case, solid: list[LiquidRegion]) -> _Floats:
-    """From each hot spot (row) to the nearest last cell of each region (column)."""
+def _last_cells(case: _Case, region: LiquidRegion) -> _Ints:
+    """The cells of ``region`` that were solid last, to within a time step."""
+    last = region.last_to_freeze
+    assert last is not None
+    times = case.solid_s[last.cells]
+    # The first freezing of a cell that melted again is not known.
+    known = ~_melted_again(times, last.solid_by_s + case.slack_s)
+    if not known.any():
+        return last.cells
+    return last.cells[known & (times >= times[known].max() - case.slack_s)]
+
+
+def _distances_m(case: _Case, solid: list[LiquidRegion]) -> tuple[_Floats, _Floats]:
+    """From each hot spot (row) to the nearest and the farthest last cell of each region."""
     if not solid:
-        return np.empty((len(case.positions_m), 0))
-    cells = [region.last_to_freeze.cells for region in solid if region.last_to_freeze is not None]
+        return np.empty((len(case.places_m), 0)), np.empty((len(case.places_m), 0))
+    from scipy.spatial import cKDTree  # heavy: keep it off the import path
+
+    cells = [_last_cells(case, region) for region in solid]
     index = np.stack(np.unravel_index(np.concatenate(cells), case.domain.shape), axis=1)
     centers_m = np.asarray(case.domain.origin_m) + (index + 0.5) * np.asarray(case.domain.spacing_m)
     first = np.cumsum([0, *(c.size for c in cells[:-1])])
-    return np.array(
-        [
-            np.minimum.reduceat(np.linalg.norm(centers_m - at, axis=1), first)
-            for at in case.positions_m
-        ]
+    away_m = [cKDTree(place_m).query(centers_m)[0] for place_m in case.places_m]
+    return (
+        np.array([np.minimum.reduceat(one, first) for one in away_m]),
+        np.array([np.maximum.reduceat(one, first) for one in away_m]),
     )
 
 
@@ -561,16 +781,21 @@ def _match(distance_m: _Floats, tolerance_m: _Floats) -> list[tuple[int, int]]:
 def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
     solid = _solid_regions(given)
     open_count = sum(region.end is None for region in given.regions)
-    distance_m = _distances_m(case, solid)
+    distance_m, farthest_m = _distances_m(case, solid)
     spots = case.analysis.hot_spots
     found = _match(distance_m, case.tolerance_m)
     pairs = tuple(
-        _pair(spots[i], solid[j], float(distance_m[i, j]), float(case.tolerance_m[i]))
-        for i, j in found
+        _pair(case, i, solid[j], float(distance_m[i, j]), float(farthest_m[i, j])) for i, j in found
     )
     spots_left = sorted(set(range(len(spots))) - {i for i, _ in found})
     regions_left = sorted(set(range(len(solid))) - {j for _, j in found})
     zone_of = [_zone_of(case, region) for region in solid]
+    held = {
+        int(zone)
+        for region in solid
+        if region.last_to_freeze is not None
+        for zone in np.unique(case.zones.reshape(-1)[region.last_to_freeze.cells])
+    }
     conflicts, agreements, undecided = _order(
         pairs, _diagonal_m(case.analysis.field.grid.spacing_m)
     )
@@ -578,7 +803,7 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
         connectivity=given.connectivity,
         pairs=pairs,
         unmatched_hot_spots=tuple(
-            _unmatched_hot_spot(case, i, solid, distance_m[i], zone_of, open_count > 0)
+            _unmatched_hot_spot(case, i, solid, distance_m[i], held, open_count > 0)
             for i in spots_left
         ),
         unmatched_regions=tuple(
@@ -598,18 +823,24 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
 
 
 def _pair(
-    spot: HotSpot, region: LiquidRegion, distance_m: float, tolerance_m: float
+    case: _Case, index: int, region: LiquidRegion, distance_m: float, farthest_m: float
 ) -> HotSpotPair:
+    spot = case.analysis.hot_spots[index]
+    tolerance_m = float(case.tolerance_m[index])
     last = region.last_to_freeze
     assert last is not None
     return HotSpotPair(
         zone=spot.zone,
         region=region.number,
         distance_m=distance_m,
+        farthest_m=farthest_m,
         tolerance_m=tolerance_m,
         inscribed_radius_m=spot.inscribed_radius_m,
         seen_s=last.seen_s,
         solid_by_s=last.solid_by_s,
+        extended=bool(case.extended[index]),
+        limited_by_grid=RADIUS_SHARE * spot.inscribed_radius_m <= case.grid_limit_m
+        or distance_m > tolerance_m - case.grid_limit_m,
     )
 
 
@@ -653,6 +884,7 @@ def _around(case: _Case, zone: int) -> list[Circumstance]:
                 Circumstance.THIN_SAND,
                 around.sand_gap_m is not None and around.sand_gap_m < diameter_m,
             ),
+            (Circumstance.SLEEVE, around.sleeve_area_m2 > 0.0),
             (Circumstance.RISER, around.riser_area_m2 > 0.0),
             (Circumstance.GATING, around.gating_area_m2 > 0.0),
         )
@@ -660,10 +892,10 @@ def _around(case: _Case, zone: int) -> list[Circumstance]:
     ]
 
 
-def _limited_by_grid(case: _Case, spot: int, distance_m: float) -> bool:
-    """Whether the voxels decide that these two are no pair."""
-    tolerance_m = float(case.tolerance_m[spot])
-    return tolerance_m < distance_m <= tolerance_m + case.grid_limit_m
+def _near_miss(case: _Case, tolerance_m: _Floats, distance_m: _Floats) -> bool:
+    """Whether the voxels decide that some of these are no pair."""
+    beyond_m = distance_m - tolerance_m
+    return bool(np.any((beyond_m > 0.0) & (beyond_m <= case.grid_limit_m)))
 
 
 def _unmatched_hot_spot(
@@ -671,7 +903,7 @@ def _unmatched_hot_spot(
     index: int,
     solid: list[LiquidRegion],
     distance_m: _Floats,
-    zone_of: list[int | None],
+    held: set[int],
     metal_left: bool,
 ) -> UnmatchedHotSpot:
     spot = case.analysis.hot_spots[index]
@@ -679,12 +911,14 @@ def _unmatched_hot_spot(
     nearest = int(np.argmin(distance_m)) if solid else None
     nearest_m = math.inf if nearest is None else float(distance_m[nearest])
     circumstances = _around(case, spot.zone)
-    if _limited_by_grid(case, index, nearest_m):
+    if _near_miss(case, case.tolerance_m[index], distance_m):
         circumstances.append(Circumstance.RESOLUTION)
+    if case.extended[index]:
+        circumstances.append(Circumstance.EXTENDED)
     if metal_left:
         circumstances.append(Circumstance.NOT_SOLID_AT_END)
-    elif spot.zone not in zone_of:
-        circumstances.append(Circumstance.FROZE_WITH_NEIGHBOR)
+    elif spot.zone not in held:
+        circumstances.append(Circumstance.NONE_IN_ZONE)
     if nearest_m <= tolerance_m:
         circumstances.append(Circumstance.PARTNER_TAKEN)
     return UnmatchedHotSpot(
@@ -714,8 +948,12 @@ def _unmatched_region(
         ids = [e.material_id for e in case.domain.table.entries if e.category is category]
         if circumstance not in circumstances and np.isin(held, ids).any():
             circumstances.append(circumstance)
-    if _limited_by_grid(case, nearest, float(distance_m[nearest])):
+    if _near_miss(case, case.tolerance_m, distance_m):
         circumstances.append(Circumstance.RESOLUTION)
+    if case.extended[nearest]:
+        circumstances.append(Circumstance.EXTENDED)
+    if np.any(_melted_again(case.solid_s[last.cells], last.solid_by_s + case.slack_s)):
+        circumstances.append(Circumstance.MELTED_AGAIN)
     if np.any(distance_m <= case.tolerance_m):
         circumstances.append(Circumstance.PARTNER_TAKEN)
     if metal_left:
@@ -734,17 +972,15 @@ def _unmatched_region(
     )
 
 
-def _outcome(check: HotSpotCheck, given: LiquidRegionsResult) -> tuple[Any, ...]:
-    """What the comparison found, without the numbers of the regions, which depend on the
-    connectivity: their last cells name them."""
-    cells = {
-        region.number: region.last_to_freeze.cells.tobytes()
-        for region in given.regions
-        if region.last_to_freeze is not None
-    }
+def _outcome(check: HotSpotCheck) -> tuple[Any, ...]:
+    """What the comparison found, without the numbers of the regions and the distances (module
+    docstring, "Connectivity")."""
     return (
-        tuple((pair.zone, cells[pair.region]) for pair in check.pairs),
-        frozenset(cells[left.region] for left in check.unmatched_regions),
+        tuple(pair.zone for pair in check.pairs),
+        tuple(sorted((left.zone or 0, left.nearest_zone) for left in check.unmatched_regions)),
+        check.order_conflicts,
+        check.order_agreements,
+        check.sensitivity,
         check.regions_not_solid,
     )
 

@@ -52,3 +52,46 @@ def test_cases_where_the_geometry_must_be_wrong(
     else:
         assert 0.025 < x_m[0] < 0.05  # the sand is at 50 to 60 mm, the middles at 25 and 85 mm
         assert 0.06 < x_m[1] < 0.085
+
+
+def test_a_mirrored_chill_gives_a_mirrored_result(tool: ModuleType) -> None:
+    low, high = (
+        tool.measure(shape, "conductive", 5.0).checks[0]
+        for shape in ("cube, strong chill", "cube, strong chill, mirrored")
+    )
+    assert low.sensitivity == high.sensitivity
+    (one,), (other,) = low.unmatched_regions, high.unmatched_regions
+    assert one.nearest_distance_m == pytest.approx(other.nearest_distance_m)
+    assert one.centroid_m[0] - 0.03 == pytest.approx(0.03 - other.centroid_m[0])
+    assert one.solid_by_s == pytest.approx(other.solid_by_s)
+
+
+def test_a_tilted_bar_freezes_last_on_its_axis(tool: ModuleType) -> None:
+    # The geometry prefers no place on the axis, so any place on it agrees.
+    check = tool.measure("bar, tilted", "conductive", 5.0).checks[0]
+    (pair,) = check.pairs
+    assert pair.extended
+    assert all(Circumstance.PARTNER_TAKEN in left.circumstances for left in check.unmatched_regions)
+
+
+def test_a_dumbbell_freezes_last_in_both_ends_and_the_large_one_later(tool: ModuleType) -> None:
+    check = tool.measure("dumbbell", "conductive", 5.0).checks[0]
+    assert check.agrees
+    large, small = check.pairs
+    assert large.inscribed_radius_m > small.inscribed_radius_m
+    assert large.seen_s > small.solid_by_s
+    assert check.order_agreements == 1
+
+
+def test_a_t_junction_freezes_last_where_the_walls_meet(tool: ModuleType) -> None:
+    assert tool.measure("T junction", "conductive", 5.0).checks[0].agrees
+
+
+def test_thick_metal_beside_a_thin_section_draws_the_last_metal_to_the_step(
+    tool: ModuleType,
+) -> None:
+    # The 40 mm section heats the 60 mm cube from +x and sand cools it on all other sides.
+    check = tool.measure("stepped plate", "conductive", 5.0).checks[0]
+    (left,) = check.unmatched_regions
+    assert left.centroid_m[0] > 0.045  # the middle of the cube is at 30 mm, the step at 60 mm
+    assert left.nearest_zone == 1
