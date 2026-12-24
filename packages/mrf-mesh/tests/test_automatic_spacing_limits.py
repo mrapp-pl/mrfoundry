@@ -3,6 +3,7 @@
 Issues #2246, #2248 and #2249.
 """
 
+import itertools
 import math
 
 import numpy as np
@@ -17,7 +18,7 @@ from mrfoundry.mesh import (
     ReferencePlane,
     generate_voxel_grid,
 )
-from mrfoundry.mesh.alignment import _aligned_spacing, layout_voxel_grid
+from mrfoundry.mesh.alignment import AXES, _aligned_spacing, layout_voxel_grid
 from mrfoundry.mesh.generate import MIN_REFINEMENT_RATIO, _fit_cell_limit
 
 _CORNERS = np.array(
@@ -90,7 +91,7 @@ def test_a_limit_below_the_coarsest_grid_is_a_cell_limit_error() -> None:
     # A plane inside the model needs two cells along x, so (2 + 2 * 1) * 3 * 3 = 36 in all.
     mesh = _box(CUBE_M, CUBE_M, CUBE_M)
     alignment = Alignment.reference_planes(ReferencePlane("p", "x", 0.05))
-    with pytest.raises(CellLimitError, match="even the coarsest grid has 36 cells"):
+    with pytest.raises(CellLimitError, match="no grid of at most max_cells=30 cells was found"):
         generate_voxel_grid(mesh, alignment=alignment, max_cells=30)
 
 
@@ -149,14 +150,18 @@ def test_the_plane_never_lets_a_grid_confirm_itself() -> None:
 
 def test_a_plane_that_no_grid_within_the_limit_can_take_is_an_error() -> None:
     # 1009 is prime, so x = 100 mm / 1009 needs 1009 cells along x.
-    with pytest.raises(CellLimitError, match=r"plane 'p' .* max_cells=1000000 cells"):
+    with pytest.raises(
+        CellLimitError, match="no grid of at most max_cells=1000000 cells was found"
+    ):
         generate_voxel_grid(
             _box(CUBE_M, CUBE_M, CUBE_M), alignment=_plane_x(CUBE_M / 1009), max_cells=1_000_000
         )
 
 
 @pytest.mark.parametrize("placement", list(PlanePlacement))
-def test_aligned_spacing_is_the_coarsest_one_the_layout_takes(placement: PlanePlacement) -> None:
+def test_aligned_spacing_takes_the_fewest_cells_along_the_axis_of_the_plane(
+    placement: PlanePlacement,
+) -> None:
     bounds = np.array([[0.0, 0.0, 0.0], [0.1, 0.07, 0.05]])
     # A plane at 1 / part of the box passes through voxel centers only for an even part.
     step = 2 if placement is PlanePlacement.VOXEL_CENTERS else 1
@@ -164,6 +169,7 @@ def test_aligned_spacing_is_the_coarsest_one_the_layout_takes(placement: PlanePl
         plane = ReferencePlane("p", "x", 0.1 / part, placement)
         alignment = Alignment.with_bounding_box(plane)
         aligned = _aligned_spacing(bounds, 0.02, alignment, 10**9)
+        assert aligned is not None
         layout_voxel_grid(bounds, aligned, alignment)  # takes the plane
         # Every whole cell count along x with a coarser spacing fails.
         for cells in range(5, round(0.1 / aligned)):
@@ -180,3 +186,71 @@ def test_aligned_spacing_keeps_a_spacing_that_already_works() -> None:
         _plane_x(0.05),
     ):
         assert _aligned_spacing(bounds, 0.0137, alignment, 10**9) == 0.0137
+
+
+# --- several planes, and a limit that no finer grid meets -----------------------------------
+
+_CENTERS = PlanePlacement.VOXEL_CENTERS
+_CUBE = _box(CUBE_M, CUBE_M, CUBE_M)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_several_planes_are_taken_in_any_order(order: int) -> None:
+    planes = (ReferencePlane("a", "x", 0.0025, _CENTERS), ReferencePlane("b", "y", 0.001, _CENTERS))
+    generated = generate_voxel_grid(_CUBE, alignment=Alignment.with_bounding_box(*planes[::order]))
+    assert generated.estimate_stable
+    for axis, plane in enumerate(planes):
+        voxels = (plane.coordinate_m - generated.grid.origin_m[axis]) / generated.grid.spacing_m[
+            axis
+        ]
+        assert voxels % 1.0 == pytest.approx(0.5, abs=1e-6)
+
+
+def test_the_layout_takes_every_aligned_spacing() -> None:
+    rng = np.random.default_rng(2249)
+    for _ in range(200):
+        extents = rng.uniform(0.02, 0.3, 3)
+        planes = tuple(
+            ReferencePlane(
+                AXES[axis],
+                AXES[axis],
+                float(extent * rng.integers(1, 12) / (2 * rng.integers(6, 15))),
+                list(PlanePlacement)[int(rng.integers(2))],
+            )
+            for axis, extent in enumerate(extents[:2])
+        )
+        alignment = Alignment.with_bounding_box(*planes)
+        bounds = np.array([np.zeros(3), extents])
+        requested = float(rng.uniform(0.005, 0.05))
+        aligned = _aligned_spacing(bounds, requested, alignment, 10**8)
+        if aligned is not None:
+            assert aligned <= requested
+            layout_voxel_grid(bounds, aligned, alignment)
+
+
+@pytest.mark.parametrize(
+    ("mesh", "wall_m", "max_cells"),
+    [(_hollow_cube(), None, 20_000), (_CUBE, 0.4 / 22.0, 25_000)],
+    ids=["estimated", "given"],
+)
+def test_a_coarser_grid_is_taken_when_no_finer_one_fits(
+    mesh: SurfaceMesh, wall_m: float | None, max_cells: int
+) -> None:
+    # Only 20, 60, 100, ... cells along x put this plane on voxel centers.
+    alignment = Alignment.with_bounding_box(ReferencePlane("p", "x", 0.0025, _CENTERS))
+    generated = generate_voxel_grid(
+        mesh, alignment=alignment, thinnest_wall_m=wall_m, max_cells=max_cells
+    )
+    assert generated.grid.shape[0] == 22
+    assert math.prod(generated.grid.shape) <= max_cells
+    assert any(w.quantity == "spacing_m" for w in generated.warnings)
+
+
+@pytest.mark.parametrize("part", [9, 10, 11])
+def test_planes_on_every_axis_never_repeat_the_grid(part: int) -> None:
+    planes = [ReferencePlane(axis, axis, CUBE_M / part) for axis in AXES]
+    generated = generate_voxel_grid(_CUBE, alignment=Alignment.with_bounding_box(*planes))
+    shapes = [record.shape for record in generated.estimate_passes]
+    assert all(a != b for a, b in itertools.pairwise(shapes))
+    assert generated.estimate_stable
+    assert generated.thinnest_wall_m == pytest.approx(CUBE_M, abs=generated.grid.max_spacing_m)

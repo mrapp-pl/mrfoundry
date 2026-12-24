@@ -21,7 +21,8 @@ Alignment options:
   one plane per axis. Planes can be combined with the bounding-box alignment; the number of
   cells on that axis is then the smallest one (from the requested spacing up to half of
   it) that satisfies both, and an impossible combination is an error. The automatic spacing
-  (:mod:`mrfoundry.mesh.generate`) takes a finer spacing instead, down to the cell limit.
+  (:mod:`mrfoundry.mesh.generate`) takes another spacing instead, a finer
+  one where the cell limit allows it.
 
 Every grid gets ``padding_voxels`` empty voxel layers on each side, outside the bounding
 box, so the solid never touches the grid border.
@@ -51,8 +52,6 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-
-from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = [
     "AXES",
@@ -409,44 +408,42 @@ def _layout_axis(
 
 def _aligned_spacing(
     bounds: NDArray[np.float64], spacing_m: float, alignment: Alignment, max_cells: int
-) -> float:
-    """The coarsest isotropic spacing up to ``spacing_m`` at which the planes can be laid out.
+) -> float | None:
+    """An isotropic spacing, ``spacing_m`` or finer, at which the planes can be laid out.
 
     A plane combined with the bounding-box alignment needs a cell count that puts it on the
     grid, and :func:`layout_voxel_grid` looks for one from the ``n`` cells of the spacing up
-    to ``2 n + 1``. Where there is none, the next count ``m`` that does is reached first by
-    the spacing of ``ceil((m - 1) / 2)`` cells.
+    to ``2 n + 1``. Where there is none, the next count ``m`` that does is first reached from
+    ``ceil((m - 1) / 2)`` cells, and the spacing becomes the extent over that number. A finer
+    spacing for one plane can put another one out of reach (through voxel centers only odd
+    multiples of a count do), so the planes are searched until none changes the spacing.
 
-    Raises:
-        CellLimitError: If the grid would have more than ``max_cells`` cells first.
+    Returns:
+        The spacing, or ``None`` when the grid would have more than ``max_cells`` cells first.
     """
     if not alignment.bounding_box:
         return spacing_m
-    extents = bounds[1] - bounds[0]
+    extents = [float(e) for e in bounds[1] - bounds[0]]
     largest = max_abs_coordinate_m(bounds)
-    for plane in alignment.planes:
-        axis = plane.axis_index
-        extent = float(extents[axis])
-        distance = plane.coordinate_m - float(bounds[0, axis])
-        offset = _plane_offset(plane)
-        band = float(coordinate_band_voxels(largest, spacing_m)[axis])
-        first = _cells_to_cover(extent, spacing_m, band)
-        for cells in itertools.count(first):
-            if cells > _MAX_REFINEMENT_FACTOR * first + 1:
-                # Out of reach from the current spacing: go to the first one that reaches it.
-                first = math.ceil((cells - 1) / _MAX_REFINEMENT_FACTOR)
-                spacing_m = extent / first
-                if math.prod(math.floor(float(e) / spacing_m) or 1 for e in extents) > max_cells:
-                    raise CellLimitError(
-                        f"reference plane {plane.name!r} at {plane.axis} = {plane.coordinate_m} m "
-                        f"cannot lie on voxel {plane.placement.value.removeprefix('voxel_')} "
-                        "together with the bounding-box faces on any grid of at most "
-                        f"max_cells={max_cells} cells; drop one of the two alignments"
-                    )
-                band = float(coordinate_band_voxels(largest, spacing_m)[axis])
-            position = _in_voxels(distance, extent / cells, "reference plane distance")
-            if _is_whole(position - offset, band):
-                break
+    settled = False
+    while not settled:
+        settled = True
+        for plane in alignment.planes:
+            extent = extents[plane.axis_index]
+            distance = plane.coordinate_m - float(bounds[0, plane.axis_index])
+            band = float(coordinate_band_voxels(largest, spacing_m)[plane.axis_index])
+            first = _cells_to_cover(extent, spacing_m, band)
+            for cells in itertools.count(first):
+                if cells > _MAX_REFINEMENT_FACTOR * first + 1:
+                    first = math.ceil((cells - 1) / _MAX_REFINEMENT_FACTOR)
+                    spacing_m = extent / first
+                    settled = False
+                    if math.prod(max(math.floor(e / spacing_m), 1) for e in extents) > max_cells:
+                        return None
+                    band = float(coordinate_band_voxels(largest, spacing_m)[plane.axis_index])
+                position = _in_voxels(distance, extent / cells, "reference plane distance")
+                if _is_whole(position - _plane_offset(plane), band):
+                    break
     return spacing_m
 
 
