@@ -75,7 +75,10 @@ Method
    deficit is larger than the reported one by at most ``g / 2 + k - sqrt(k^2 - g^2 / 4)``
    (:attr:`NeckCheck.deficit_error_m`; the last term is ``k`` for ``k < g / 2``). The deficit
    itself is not changed. The field of a bare grid has no such bound (``None``): it can be high
-   by more where the solid has narrow gaps ("Threshold" in :mod:`.hot_spots`).
+   by more where the solid has narrow gaps ("Threshold" in :mod:`.hot_spots`). The bound holds
+   for the necks of the reported route. The grid can also change which route is the widest when
+   two routes have necks of nearly the same radius, and the other route can pass a much larger
+   hot spot; the bound does not cover that.
 6. **Neck position.** Every neck on a route is located on the grid: the pair of
    neighboring voxels (26-connected), one in each zone, whose smaller distance value is
    the neck radius. Among several such pairs, the one with the lowest voxel index in the
@@ -251,8 +254,8 @@ class FeedingRoute:
         max_deficit_m: Largest deficit of the necks (0 when unfed): the padding the route
             would need to satisfy the Heuvers criterion.
         max_deficit_error_m: How much larger than ``max_deficit_m`` the true largest deficit
-            can be at most, because of the voxel grid (module docstring, step 5); ``None`` when
-            unfed or on the field of a bare grid.
+            on this route can be at most, because of the voxel grid (module docstring, step 5);
+            ``None`` when unfed or on the field of a bare grid.
         inversion: ``(farther, nearer)``: the pair of zones on the route where a zone
             farther from the riser has the largest excess of inscribed radius over a zone
             nearer to it, beyond the inversion tolerance; ``None`` when the radii grow
@@ -742,8 +745,8 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             )
             if max_deficit_error_m is not None:
                 message += (
-                    f" (because of the voxel grid the missing radius can be larger, by at most "
-                    f"{deficit_error_mm(max_deficit_error_m):.2f} mm)"
+                    f" (because of the voxel grid the deficit on this route can be larger, by at "
+                    f"most {deficit_error_mm(max_deficit_error_m):.2f} mm)"
                 )
             warnings.append(
                 RuleWarning(

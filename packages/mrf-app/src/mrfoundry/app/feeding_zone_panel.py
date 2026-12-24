@@ -766,7 +766,8 @@ class FeedingZonePanel(QDockWidget):
             return ""
         error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
         return self.tr(
-            "Because of the voxel grid the missing radius can be larger, by at most {error} mm."
+            "Because of the voxel grid the deficit on this route can be larger, by at most "
+            "{error} mm."
         ).format(error=self.number(error))
 
     def cost_warning_title(self) -> str:
