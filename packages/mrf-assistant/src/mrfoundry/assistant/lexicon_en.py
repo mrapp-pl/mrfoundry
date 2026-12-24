@@ -332,6 +332,7 @@ LEXICON: Final = Lexicon(
     ),
     within=r"within|between|in the range(?: of| from)?|inside",
     warning=r"warnings?|warns?|caution|attention|unverified|low confidence",
+    conditions=r"when|whenever|if|unless|until",
     flaws=(
         r"too|coarse|few|thin|thick|small|large|low|high|fast|slow|thinner|estimated|grid|"
         r"allows|exceeded|unreliable|uncertain|inaccurate"
