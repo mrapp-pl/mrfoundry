@@ -324,11 +324,13 @@ def test_a_cell_that_only_reaches_the_point_has_passed_it() -> None:
 def test_a_cell_that_creeps_through_the_point_has_no_value() -> None:
     # The enthalpy falls by one unit in the last place, too little to change the temperature.
     stage = Stage(np.full((2, 2, 2), METAL), alloy(HOT_FREEZING), AT_800)
-    new = stage._state(800.0)
+    # The next cell is 20 K hotter, so there is a gradient and the value would be infinite.
+    new = stage._state(along_x([800.0, 820.0]))
     old = ThermalState(np.nextafter(new.enthalpy_j_per_m3, np.inf), new.temperature_k)
     stage.observe(ObservedStep(0.0, 1.0, 1.0, old, new))
     result = stage.close()
-    np.testing.assert_array_equal(result.cooling_rate_k_per_s, 0.0)
+    np.testing.assert_array_equal(result.cooling_rate_k_per_s[0], 0.0)
+    np.testing.assert_allclose(result.gradient_k_per_m[0], 2000.0, rtol=1e-9)
     assert np.all(np.isnan(result.niyama_sqrt_k_sqrt_s_per_m))
     assert "niyama_unresolved_volume_m3" in quantities(stage.report.warnings)
 
