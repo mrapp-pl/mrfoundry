@@ -22,6 +22,9 @@ ingate from the mass balance and the energy balance with losses, from the sprue 
 - **An unpressurized system is where the model is weakest.** Without a loss at the sprue base the
   pressure at the sprue bottom is below that of the air, so the metal does not fill the section and a
   network that runs full does not hold there.
+- **"The last ingate is the fastest" is true only sometimes.** For equal ingates on a one-sided runner the ratio of the
+  junction loss to the loss of one part of the runner decides, together with the number of ingates. The area of the
+  runner decides only how large the difference is.
 - **When all ingates discharge at one level, the split needs no flow, no pour time and no `g`.** It
   could be added to the present calculation without changing the choke, the flow or the pour time.
 
@@ -136,16 +139,19 @@ goes with the square of that ratio, which the gating ratio already states.
 
 ### Ingates at several levels: one solution, always in a bracket
 
-Let `e(h, F)` be the flow that is left over at the far end of a branch when `F` flows in at the head `h`
-and every ingate takes what the head in front of it drives through it.
+*The proof below holds for this form of the losses: constant coefficients that are not negative, one by the own
+velocity of the segment and one by the velocity in the feeding segment.* The next section widens it.
 
-*Claim: `e` rises strictly with `F` and does not rise with `h`.* For one ingate,
-`e = F - sqrt(max(0, h - z) / C)`. For a segment with branches behind it, the head in front of each branch,
-`h - (K + lambda L / D) F^2 / (2 g A^2) - k_j F^2`, does not rise with `F`, because no coefficient is
-negative. The flow `d_j` that a branch draws is the zero of its own `e_j` in `F`. By the claim for the
-smaller branch there is exactly one, and it does not fall when the head rises. So what is left for the
-last branch, `F - sum(d_j)`, rises strictly with `F`, its head does not rise, and `e` is the `e_j` of
-that branch. The claim follows by induction. With `h` it is the same in the other direction.
+Let `e(h, F)` be the flow that is left over at the far end of a branch when `F` flows in at the head `h` and every
+ingate takes what the head in front of it drives through it. For `F < 0` define `e(h, F) = F + e(h, 0)`.
+
+*Claim: `e` is continuous, rises strictly with `F` and does not rise with `h`.* For one ingate,
+`e = F - sqrt(max(0, h - z) / C)`. For a segment with branches behind it and `F >= 0`, the head in front of a branch,
+`h_j = h - (K + lambda L / D) F^2 / (2 g A^2) - k_j F^2`, does not rise with `F`, because no coefficient is
+negative. The flow `d_j` that a branch draws is the zero of its own `e_j` in `F`; by the claim for the smaller branch
+there is exactly one, and it does not fall when `h_j` rises. So what is left for the last branch, `F - sum(d_j)`,
+rises strictly with `F`, its head does not rise, and `e` is the `e_j` of that branch. With `h` it is the same in the
+other direction. The claim follows by induction.
 
 Therefore:
 
@@ -153,13 +159,39 @@ Therefore:
 - **It is bracketed.** No flow is below 0, and none is above what the whole head would drive through the
   ingates without losses in front of them. A given flow `Q` needs at most the head that would drive all of
   `Q` along the cheapest path.
-- **The search ends.** Every step keeps the solution between the two ends; at least once in every three
-  steps the bracket is halved unless the secant steps did as well.
-- The two monotone behaviors carry over: the flow rises with the metal level in the basin and falls with
-  every loss and with the metal level in the casting.
+- **The search ends.** Every step keeps the solution between the two ends, and in any three steps that do not halve
+  the bracket by the secant, one step halves it.
+- The flow rises with the metal level in the basin and falls with every loss and with the metal level in the casting.
 
-A **negative** coefficient breaks the claim. Measured coefficients of the straight way through a junction
-can be negative by their definition, so this is a real limit; the code refuses them.
+The bracket is one of exact arithmetic. In floating point the code recalculates the energy balance from its result and
+gives an error, not a result, when it is off by more than `1e-6` of the driving head. Searches are nested where several
+branches of a junction have ingates at different levels, so the time grows fast with the depth of such a tree: 50
+ingates at 50 levels on one runner take 0.03 s, but a binary tree with 32 ingates at 32 levels is refused.
+
+### A junction loss that depends on the ratio of the flows
+
+Let the junction loss of branch `j` be any function `phi_j(Q_j, Q_f)` of its own flow and that of the feeding segment,
+in meters. **One solution remains when both conditions hold:**
+
+1. `phi_j` does not fall when `Q_f` rises at a fixed `Q_j`;
+2. the own loss, plus `phi_j`, plus the head that everything behind it needs, rises strictly with `Q_j` at a fixed `Q_f`.
+
+*Proof.* Let `H_j(d)` be the head that the part of the tree behind branch `j` needs for the flow `d`. It rises strictly.
+At a head `h'` in front of the junction, branch `j` takes the `d_j` with `own_j(d_j) + phi_j(d_j, F) + H_j(d_j) = h'`, or
+nothing if `h'` is too low. By 2 there is one such `d_j`, and it does not fall with `h'`; by 1 it does not rise with `F`.
+So `sum(d_j) = F` has one solution `F` at a given `h'`, and the `h'` it needs rises strictly with `F`. The rest is
+induction. With the constant coefficients of the code both conditions hold.
+
+For `phi = k(q) Q_f^2` with `q = Q_j / Q_f`, and `a Q_j^2` for all that goes with the own flow behind the junction,
+condition 1 says that `k(q) / q^2` does not rise and condition 2 that `k(q) + a q^2` rises. Both can be checked at the
+points of a table before it is used. They are sufficient, not necessary. Outside them there can be several solutions:
+
+- **A negative coefficient**, such as a recovery of pressure in the straight way. Head 1 in front of a junction; one
+  branch takes 1 at the level 0; the other discharges at 1.6, takes `sqrt(h - 1.6)` and has `k = -0.5`. Then
+  `F = 1`, `F = 2 - sqrt(0.8)` and `F = 2 + sqrt(0.8)` all solve the network (`g = 0.5`, flows without a unit). An
+  example with `k = -0.064` was found too. All ingates must lie at one level for a negative constant to be harmless.
+- **Positive coefficients that violate condition 2.** Two identical branches with `k(q) = 0.4 (1 - q)^2` and
+  `a = 0.25` can divide a flow as 0 : 1, 1/2 : 1/2 or 1 : 0. A symmetric system would have an asymmetric solution.
 
 ### Filling
 
@@ -167,7 +199,8 @@ At each level of the fill volume profile the network is solved as a steady flow.
 with the level in the casting, so a layer of the volume `V` between two levels fills in a time between
 `V / Q_lower` and `V / Q_upper`. The result has both sums. The time itself uses `2 V / (Q_lower + Q_upper)`,
 which is exact where `Q^2` falls linearly with the level and the cross-section is constant: `Q` then falls
-linearly with time. For one ingate this is the integral behind the effective head of today.
+linearly with time. The flow has a kink where the metal reaches an ingate, so these levels are added to the profile;
+the largest velocity of an ingate is often there. The volumes through each ingate use the same mean and have no bracket. For one ingate this is the integral behind the effective head of today.
 
 ## When the model does not hold
 
@@ -177,13 +210,15 @@ linearly with time. For one ingate this is the integral behind the effective hea
 | The head does not reach the level of an ingate | Air is drawn in, or metal flows back | Flow 0 and an `out_of_range` warning |
 | The runner fills for the first time | The first metal may run past the near ingates to the far end | Not modeled |
 | Change of the flow in time | The inertia of the metal in the runner | Not modeled: steady flow at each level |
-| Coefficients of a junction | They depend on the ratio of the flows and on the angle | Constant inputs. With coefficients as functions of the ratio, one solution is no longer proved |
+| Coefficients of a junction | They depend on the ratio of the flows and on the angle | Constant inputs; see the conditions for one solution above |
 | Friction at a low Reynolds number | `lambda` depends on the velocity and the viscosity | Constant input; the Reynolds number is not checked, because the viscosity is not an input |
 | Filter | Its resistance rises as it clogs | A constant `K` |
 | Freezing, gas pressure in the mold | Less flow | Not modeled |
+| An ingate that is partly covered | The level of its exit changes over its height | One level per ingate |
+| A sharp entry | The stream contracts behind it, with a lower pressure than calculated | The pressure is that of the full section |
 | Several castings, or a casting whose parts fill at different levels | Every cavity has its own back pressure | One metal level for all ingates |
 | Ring runners, two sprues | A loop, or two sources | Refused: the network is a tree |
-| A tapered segment | The pressure can be lowest inside it, and the friction follows the local area | Pressure at both ends; friction with the area at the end |
+| A tapered segment | Friction follows the local area | Friction with the area at the end; pressure at both ends, which is where it is lowest for a straight taper |
 
 ## How far the equal split is off
 
@@ -194,12 +229,41 @@ junction in {0, 0.25, 0.5} and `lambda` of the runner in {0, 0.03, 0.06}: 108 ch
 examples, not limits of what is possible.** A deviation is that of the velocity from the one the program
 gives today.
 
-@@SCAN@@
+| System | First ingate | Last ingate | Fastest, worst case | Slowest, worst case |
+|---|---|---|---|---|
+| A one-sided, 4:8:8 | -26 % to +17 % | -9 % to +21 % | +21 % | -26 % |
+| B one-sided, 4:8:4 | -7 % to +5 % | -3 % to +5 % | +5 % | -7 % |
+| C one-sided, 4:8:2 | -2 % to +1 % | -1 % to +1 % | +1 % | -2 % |
+| D as A, runner 8-6-4-2 | 0 % to +35 % | -36 % to 0 % | +35 % | -36 % |
+| E central, 4:8:8, arms of 4 | -17 % to +5 % | -5 % to +17 % | +17 % | -17 % |
+| F one-sided, 4:8:8, 2 ingates | -17 % to +4 % | -4 % to +17 % | +17 % | -17 % |
+| G as A, 8 ingates | -31 % to +39 % | -18 % to +21 % | +39 % | -31 % |
 
 One coefficient at a time shows that the two groups work against each other, so that the middle of the scan
 looks harmless while the corners do not. An average result would hide this.
 
-@@ONE@@
+| Coefficient | Value | Gate 1 | Gate 2 | Gate 3 | Gate 4 |
+|---|---|---|---|---|---|
+| gate | 0.5 | 0 % | 0 % | 0 % | 0 % |
+| gate | 2.0 | 0 % | 0 % | 0 % | 0 % |
+| gate_feeding | 0.5 | -13 % | -3 % | +5 % | +10 % |
+| gate_feeding | 1.0 | -26 % | -6 % | +10 % | +21 % |
+| run | 0.25 | +7 % | 0 % | -3 % | -4 % |
+| run | 0.5 | +12 % | 0 % | -6 % | -7 % |
+| friction | 0.03 | +3 % | 0 % | -1 % | -2 % |
+| friction | 0.06 | +6 % | 0 % | -3 % | -3 % |
+
+In the middle of the scan (`K` 1 and 0.25, `K_f` 0.5, `lambda` 0.03):
+
+| System | First ingate | Last ingate |
+|---|---|---|
+| A one-sided, 4:8:8 | -2 % | +2 % |
+| B one-sided, 4:8:4 | 0 % | +1 % |
+| C one-sided, 4:8:2 | 0 % | 0 % |
+| D as A, runner 8-6-4-2 | +11 % | -12 % |
+| E central, 4:8:8, arms of 4 | -3 % | +3 % |
+| F one-sided, 4:8:8, 2 ingates | -3 % | +3 % |
+| G as A, 8 ingates | +6 % | -1 % |
 
 The step from 108 choices to a range is not proved. In each of these systems 3000 random choices inside
 the ranges gave no velocity outside those of the corners of the scan.
@@ -224,7 +288,14 @@ equal, `u_i` goes with `n + 1 - i`, and the sums of squares give
 K_f / R > n (2 n - 1) / (6 (n + 1))
 ```
 
-@@THRESHOLD@@
+| Ingates | n (2 n - 1) / (6 (n + 1)) | Runner / ingates = 1 | Runner / ingates = 2 | Runner / ingates = 4 |
+|---|---|---|---|---|
+| 2 | 0.33 | 0.33 | 0.33 | 0.33 |
+| 3 | 0.62 | 0.62 | 0.62 | 0.62 |
+| 4 | 0.93 | 0.93 | 0.93 | 0.93 |
+| 6 | 1.57 | 1.57 | 1.57 | 1.57 |
+| 8 | 2.22 | 2.22 | 2.22 | 2.22 |
+| 12 | 3.54 | 3.54 | 3.54 | 3.54 |
 
 So **the ratio of `K_f` to the loss of one part of the runner and the number of ingates decide the sign; the area
 of the runner decides only the size.** More ingates favor the first one: the limit rises nearly as `n / 3`, because
@@ -232,7 +303,23 @@ the losses add up along the runner and the recovery does not. A `K_f` for the st
 ingate at the far end that takes the whole flow without a turn has another coefficient than the others; both move
 the limit.
 
-@@LONG@@
+`K` of the ingates is 1. Each column gives the loss of a runner part and `K_f`; each cell the velocity of the first
+and the last ingate against the mean.
+
+| Ingates | Runner / ingates (area) | Runner loss 0.2, K_f 0 | 0.2, 0.2 | 0.2, 1 |
+|---|---|---|---|---|
+| 2 | 0.5 | +2 %, -2 % (fastest: 1) | -5 %, +5 % (fastest: 2) | -26 %, +26 % (fastest: 2) |
+| 2 | 1.0 | +1 %, -1 % (fastest: 1) | -1 %, +1 % (fastest: 2) | -8 %, +8 % (fastest: 2) |
+| 2 | 2.0 | 0 %, 0 % (fastest: 1) | 0 %, 0 % (fastest: 2) | -2 %, +2 % (fastest: 2) |
+| 2 | 4.0 | 0 %, 0 % (fastest: 1) | 0 %, 0 % (fastest: 2) | -1 %, +1 % (fastest: 2) |
+| 4 | 0.5 | +10 %, -6 % (fastest: 1) | +1 %, +2 % (fastest: 4) | -33 %, +32 % (fastest: 4) |
+| 4 | 1.0 | +3 %, -2 % (fastest: 1) | 0 %, 0 % (fastest: 4) | -10 %, +9 % (fastest: 4) |
+| 4 | 2.0 | +1 %, 0 % (fastest: 1) | 0 %, 0 % (fastest: 4) | -3 %, +2 % (fastest: 4) |
+| 4 | 4.0 | 0 %, 0 % (fastest: 1) | 0 %, 0 % (fastest: 4) | -1 %, +1 % (fastest: 4) |
+| 8 | 0.5 | +25 %, -11 % (fastest: 1) | +15 %, -5 % (fastest: 1) | -21 %, +24 % (fastest: 8) |
+| 8 | 1.0 | +7 %, -3 % (fastest: 1) | +4 %, -1 % (fastest: 1) | -7 %, +6 % (fastest: 8) |
+| 8 | 2.0 | +2 %, -1 % (fastest: 1) | +1 %, 0 % (fastest: 1) | -2 %, +2 % (fastest: 8) |
+| 8 | 4.0 | 0 %, 0 % (fastest: 1) | 0 %, 0 % (fastest: 1) | 0 %, 0 % (fastest: 8) |
 
 The statement "the last ingate is the fastest" is therefore true in the model for a short, smooth runner with few
 ingates and a clear junction loss, and false for a long or rough runner with many ingates. Between the two, the
@@ -246,7 +333,15 @@ full, needs less head than that, the difference must be lost at the sprue base; 
 the sprue bottom is below that of the air. The table gives this loss as a `K_f` by the velocity in the sprue
 bottom.
 
-@@FULL@@
+| System | Without losses behind the sprue | Over the scan |
+|---|---|---|
+| A one-sided, 4:8:8 | 0.75 | 0.00 to 0.75 |
+| B one-sided, 4:8:4 | 0.00 | 0.00 to 0.00 |
+| C one-sided, 4:8:2 | 0.00 | 0.00 to 0.00 |
+| D as A, runner 8-6-4-2 | 0.75 | 0.00 to 0.75 |
+| E central, 4:8:8, arms of 4 | 0.75 | 0.00 to 0.75 |
+| F one-sided, 4:8:8, 2 ingates | 0.75 | 0.01 to 0.75 |
+| G as A, 8 ingates | 0.75 | 0.00 to 0.75 |
 
 For 4:8:8 without other losses it is `1 - (4 / 8)^2 = 0.75`. This loss does not change the *split*, because
 it lies before the first junction.
@@ -257,7 +352,13 @@ A casting 0.2 m high with a constant cross-section, basin level 0.3 m, two ingat
 wide sprue. The deviation is that of the largest velocity during the pour from the mean velocity that the
 split by area gives for the same fill time.
 
-@@LEVELS@@
+| Upper ingate (mm) | Share of the lower one at the start | Share of the lower one in the volume | Peak velocity, lower | Peak velocity, upper |
+|---|---|---|---|---|
+| 0 | 50.0 % | 50.0 % | +27 % | +27 % |
+| 20 | 50.9 % | 50.0 % | +27 % | +23 % |
+| 50 | 52.3 % | 50.3 % | +27 % | +16 % |
+| 100 | 55.1 % | 51.4 % | +30 % | +6 % |
+| 150 | 58.6 % | 53.6 % | +35 % | -5 % |
 
 The first row is the peak that today's `peak_to_mean_flow_ratio` already describes. The other rows show what the
 levels add: the lower ingate carries more, and only until the upper one is submerged.
@@ -266,7 +367,12 @@ levels add: the lower ingate carries more, and only until the upper one is subme
 
 The coefficients are those of the middle of the scan (`K` 1 and 0.25, `K_f` 0.5, `lambda` 0.03), only as an example.
 
-@@DURING@@
+| System | Metal at 0 mm | Metal at 50 mm | Metal at 100 mm | Metal at 150 mm | Metal at 200 mm |
+|---|---|---|---|---|---|
+| Two ingates at 0 and 100 mm | 54 / 46 % | 52 / 48 % | 48 / 52 % | 48 / 52 % | 48 / 52 % |
+| Four on the runner of A, all at 0 | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % |
+| Four on the runner of A, the last at 100 mm | 26 / 26 / 27 / 21 % | 25 / 26 / 26 / 23 % | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % |
+| Four on the runner of A, at 0, 50, 100, 150 mm | 29 / 27 / 24 / 20 % | 27 / 28 / 24 / 21 % | 26 / 26 / 26 / 22 % | 25 / 25 / 25 / 26 % | 25 / 25 / 25 / 26 % |
 
 - With all ingates at one level the split is the same at every level of the metal, as proved above; only the flow
   falls.
@@ -277,7 +383,7 @@ The coefficients are those of the middle of the scan (`K` 1 and 0.25, `K_f` 0.5,
 
 | Input | Does the program have it? |
 |---|---|
-| Points of the ingates, their levels | Yes (moved to the surface of the casting) |
+| Points of the ingates, their levels | Yes (the points are moved to the surface of the casting) |
 | Areas of the ingates | Yes, entered or from the gating ratio |
 | Metal level, reference gate level, fill volume profile | Yes |
 | Total flow | Yes, from the mass and the pour time |
@@ -305,7 +411,7 @@ optional field in `GatingInputs` and in the input file, no change of a number. *
 
 **Step 2: an optional split from the network.** The engineer describes the runner and gives the
 coefficients with their sources, each as a range `min` to `max`. The program keeps `Q`, the choke and the
-pour time, calls `network_split_of_flow` for the corners of the ranges, and shows for each ingate the
+pour time, calls `network_split_of_flow` for the corners of the ranges (not proved to be the extremes, see above), and shows for each ingate the
 smallest and the largest velocity next to the one of today. The limit is checked against the largest.
 *Contract:* an optional `runner` table (segments as in `NetworkSegment`); a result beside `velocities`, not
 in its place; not together with `flow_split`. *Warnings:* `missing_source` for the losses, `out_of_range` for
@@ -327,7 +433,8 @@ pours first.
 2. Which source gives the coefficients of junctions, bends, sprue base and filters for metal in sand? Without
    one, may the program accept the engineer's own ranges with a `missing_source` warning, as it does for `mu`?
 3. Should a junction coefficient be a constant or a table over the ratio of the flows? A table is closer to
-   measurements, but one solution is then no longer proved, and negative values must be allowed.
+   measurements. It keeps one solution only under the two conditions above, and measured negative values can break
+   them: should such a table be refused, or used with a warning?
 4. What should happen where a segment does not run full: a warning beside the result, no result, or a second
    model with a free surface?
 5. In step 2, may the network change only the split while `mu` sets the flow (no double counting, but two
