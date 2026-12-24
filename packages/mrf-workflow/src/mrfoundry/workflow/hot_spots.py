@@ -445,10 +445,10 @@ def _reference_volume(
                 ),
             ),
         )
-    if not mesh.to_trimesh().is_winding_consistent:
-        return None, (unknown_overlap_warning("the zone moduli"),)
     structure = find_shells(mesh) if count_shells(mesh) > 1 else None
     if structure is not None:
+        if structure.face_weights is None:
+            return None, (unknown_overlap_warning("the zone moduli"),)
         # The volume of the bodies whichever way each faces, as the voxel fill takes them: the
         # signed volume of the mesh subtracts an inverted body.
         volume = structure.material_volume_m3

@@ -12,7 +12,6 @@ from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.workflow.distance_analysis import CastingModelAnalysis, analyze_casting_model
-from mrfoundry.workflow.hot_spots import analyze_hot_spots
 
 SPACING_M = 2e-3
 
@@ -74,13 +73,6 @@ def test_a_block_with_half_of_its_triangles_turned_is_analyzed(
     assert SURFACE_ORIENTATION_QUANTITY in quantities
     assert MODULUS_REFERENCE_VOLUME_QUANTITY in quantities
     assert VOLUME_DEVIATION_QUANTITY not in quantities
-    # The zones name the same reason, not an open or inverted surface.
-    if spacing_m is not None:
-        for zone in analyze_hot_spots(casting, mesh).zones:
-            (reason,) = (w for w in zone.warnings if "cannot be checked" in w.message)
-            assert "the triangles of the surface mesh are not consistently oriented" in (
-                reason.message
-            )
 
 
 @pytest.mark.parametrize("inner", ["cavity", "core", "body"])
