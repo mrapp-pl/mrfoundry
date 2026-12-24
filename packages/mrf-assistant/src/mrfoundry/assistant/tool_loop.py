@@ -87,6 +87,11 @@ TOOL_RESULT_NOTICE: Final = (
 NOT_RUN: Final = "NotRunError"
 """``ToolError.type`` of a request that the loop did not run."""
 
+_NOT_STARTED: Final = "not run: the program was interrupted before this call"
+_MAY_HAVE_RUN: Final = (
+    "the program was interrupted during this call: it may have run; do not repeat a call that "
+    "changes something before the engineer has checked"
+)
 _PROGRAM_ERRORS: Final = frozenset({ToolRefusedError.__name__, ConfirmationRequiredError.__name__})
 _STAND_IN_RE: Final = re.compile(r"(\[text [A-Z]+\])")
 
@@ -118,8 +123,9 @@ class StandIns:
         """Return the stand-in for ``text``, the same one every time."""
         if text not in self._stand_ins:
             stand_in = f"[text {_letters(len(self._stand_ins))}]"
-            self._stand_ins[text] = stand_in
+            # In this order an interrupt in between cannot leave a stand-in without its text.
             self._texts[stand_in] = text
+            self._stand_ins[text] = stand_in
         return self._stand_ins[text]
 
     def segments(self, answer: str) -> tuple[Segment, ...]:
@@ -255,13 +261,15 @@ def run_tool_loop(
         provider: The language model.
         registry: The tools it may call.
         log: The call log. Every request gets a record, also when it failed or was not run,
-            unless this function raises before it comes to that request.
+            unless this function raises before it comes to that request or a second interrupt
+            hits the writing of the record. The reply then still says that it may have run.
         context: What the application gives to the tools.
         conversation: The conversation so far; the last message is normally that of the
             engineer. The turns and the replies are added to this list. A turn is added
             together with a reply to each of its tool requests, which says that the request
             was not run until it was. So the same list can be used to go on whenever this
-            function raises, for example after a network error or an interrupt.
+            function raises, for example after a network error or an interrupt. Nothing else
+            may change the list while this function runs.
         stand_ins: The stand-ins of this conversation.
         instructions: Instructions of the application. :data:`TOOL_RESULT_NOTICE` is added.
         max_turns: Largest number of turns of the model, at least 1. No tool runs in the
@@ -289,7 +297,7 @@ def run_tool_loop(
             duration_s=0.0,
         )
 
-    def reply_to_all(turn: AssistantMessage, allowed: int, why_not_the_rest: str) -> None:
+    def run_requests(turn: AssistantMessage, allowed: int, why_not_the_rest: str) -> None:
         # The placeholders of the turn are the last message of the conversation.
         for index, request in enumerate(turn.tool_requests):
             if index < allowed:
@@ -318,25 +326,18 @@ def run_tool_loop(
         conversation += added  # in one step, so that no interrupt comes in between
 
         if turn.end is not TurnEnd.COMPLETE:
-            reply_to_all(turn, 0, "the turn of the model is not complete")
+            run_requests(turn, 0, "the turn of the model is not complete")
             return LoopResult(StopReason(turn.end.value), None)
         if not requests:
             return LoopResult(StopReason.ANSWERED, turn.text)
         if turns_left == 0:
-            reply_to_all(turn, 0, "the limit of turns was reached")
-            break
-        reply_to_all(turn, calls_left, "the limit of tool calls was reached")
+            run_requests(turn, 0, "the limit of turns was reached")
+            return LoopResult(StopReason.TURN_LIMIT, None)
+        run_requests(turn, calls_left, "the limit of tool calls was reached")
         if len(requests) > calls_left:
             return LoopResult(StopReason.CALL_LIMIT, None)
         calls_left -= len(requests)
-    return LoopResult(StopReason.TURN_LIMIT, None)
-
-
-_NOT_STARTED: Final = "not run: the program was interrupted before this call"
-_MAY_HAVE_RUN: Final = (
-    "the program was interrupted during this call: it may have run; do not repeat a call that "
-    "changes something before the engineer has checked"
-)
+    raise AssertionError("the last turn returns")
 
 
 def _placeholder(request: ToolRequest, message: str) -> ToolReply:
