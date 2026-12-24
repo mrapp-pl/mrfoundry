@@ -726,6 +726,18 @@ neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
 
+The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
+command then prints everything it found at h (the zones, the necks, the warnings and, with
+`--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
+exit code 1:
+
+```text
+error: the convergence check needs a finer grid (h/2), which would exceed the cell limit: the grid would have N cells, more than max_cells=100000000; the results at h are printed on stdout; for the check, run a coarser analysis first (mrf analyze --spacing-mm), or run without --convergence
+```
+
+The limit cannot be changed. To check the convergence, run `mrf analyze` with a larger
+`--spacing-mm` and then `mrf hot-spots --convergence` on that new analysis.
+
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
 four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
 of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded

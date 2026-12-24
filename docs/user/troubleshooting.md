@@ -459,6 +459,10 @@ cell-limit messages: they keep the text before the first `;` and replace the hin
 `; try giving the voxel spacing with --spacing-mm` when it was not
 (`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
 `error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
+`mrf hot-spots --convergence` has a text of its own for the finer grid of the check (h/2): it
+prints the results at h, then an `error:` line that asks for a coarser analysis or a run without
+`--convergence` (`cli_hot_spots.py`, `_convergence_cell_limit_text`; see
+[cli.md](../cli.md#mrf-hot-spots)).
 When the field was computed but the project could not be written, the dialog is "Analysis could not
 be stored" instead; see
 [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
@@ -653,6 +657,17 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
   shapes), and the time of the whole command including loading the project.
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
   error.
+
+### The convergence check exceeds the cell limit
+
+- **You see:** the results at h, then `error: the convergence check needs a finer grid (h/2), which
+  would exceed the cell limit: ...` and exit code 1.
+- **Cause:** `--convergence` builds a second grid at half the voxel spacing, about eight times as
+  many cells, so it can exceed the limit of 100 million cells when the analysis did not.
+- **What to do:** the printed results at h are complete. To check the convergence, run
+  `mrf analyze` with a larger `--spacing-mm` and then `mrf hot-spots --convergence` on that new
+  analysis.
+- **Code:** `cli_hot_spots.py` (`_convergence_cell_limit_text`).
 
 ## STEP and the command line
 
