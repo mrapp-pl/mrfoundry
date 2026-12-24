@@ -169,7 +169,7 @@ Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0
 | `version` | str, non-empty | n/a | Version of the modulus method. |
 | `region` | `"whole_casting"` | n/a | The region the modulus is computed for. Default `"whole_casting"`. |
 | `modulus_m` | float, > 0, or null | m | `V/A`; null when the region has no voxel or no cooling surface. |
-| `volume_m3` | float, >= 0 | m^3 | Voxel volume of the region. |
+| `volume_m3` | float, >= 0 | m^3 | Volume of the region, from the exact volume fractions of its voxels or, for some models and up to method version 7, the number of its voxels times the voxel volume. From version 8 on, the parameters `modulus_volume_method` (`cut_cell_fractions` or `voxel_count`) and `modulus_volume_fallback` (why it is a voxel count, or null) of the `analysis` provenance step say which. |
 | `cooling_area_m2` | float, >= 0 | m^2 | Area of the casting surface attributed to the region. |
 | `contact_area_m2` | float, >= 0 | m^2 | Contact area with neighboring regions (not cooling). Default 0. |
 | `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area with no region voxel near it. Default 0. |

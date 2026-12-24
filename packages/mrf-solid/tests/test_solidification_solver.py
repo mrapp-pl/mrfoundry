@@ -1519,6 +1519,28 @@ def test_a_thermocouple_never_mixes_metal_and_sand() -> None:
     assert records["inside"].temperature_k[-1] == pytest.approx(expected, rel=1e-12)
 
 
+def test_a_thermocouple_on_a_contact_shows_the_metal_and_warns() -> None:
+    # Where exactly such a point lies must not depend on rounding: tests/test_probes.py (#2493).
+    def run(*x_m: float) -> SolidificationResult:
+        return simulate_solidification(
+            bar([METAL, METAL, SAND, SAND]),
+            by_id(alloy(), mold(), interface(100.0)),
+            initial=FILL,
+            settings=RunSettings(end_time_s=2.0),
+            outer=held(),
+            thermocouples=[Thermocouple(f"at {x}", (x, 0.005, 0.005)) for x in x_m],
+        )
+
+    result = run(0.01, 0.02)
+    [warning] = [w for w in result.warnings if w.quantity == "thermocouple_on_contact"]
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert "'at 0.02' shows fictitious_alloy, not fictitious_sand" in warning.message
+    assert "'at 0.01'" not in warning.message
+    centers = result.outputs[-1].temperature_k[:, 0, 0]
+    assert result.thermocouples[1].temperature_k[-1] == centers[1]
+    assert "thermocouple_on_contact" not in quantities(run(0.019, 0.021))
+
+
 def test_a_thermocouple_must_lie_in_the_domain_and_have_its_own_name() -> None:
     ids = [METAL, 0]
 

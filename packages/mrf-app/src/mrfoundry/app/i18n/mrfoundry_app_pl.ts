@@ -352,8 +352,16 @@
         <translation>Brak gorących węzłów. Użyj Analiza &gt; Znajdź gorące węzły.</translation>
     </message>
     <message>
-        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. Computed in {seconds} s.</source>
-        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. Obliczono w {seconds} s.</translation>
+        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. {volumes} Computed in {seconds} s.</source>
+        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. {volumes} Obliczono w {seconds} s.</translation>
+    </message>
+    <message>
+        <source>The volumes of the zones are exact.</source>
+        <translation>Objętości stref są dokładne.</translation>
+    </message>
+    <message>
+        <source>The volumes of the zones are counted in whole voxels (see the warnings).</source>
+        <translation>Objętości stref są liczone w całych wokselach (patrz ostrzeżenia).</translation>
     </message>
     <message>
         <source>Necks: no two zones touch.</source>
@@ -703,6 +711,18 @@
         <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
     <message>
+        <source>Volume V: exact, from the part of every voxel that is metal</source>
+        <translation>Objętość V: dokładna, z części każdego woksela wypełnionej metalem</translation>
+    </message>
+    <message>
+        <source>The modulus lies between {low} mm and {high} mm: {share} % of the casting surface has no voxel near it and is missing from A</source>
+        <translation>Moduł leży między {low} mm a {high} mm: {share} % powierzchni odlewu nie ma w pobliżu woksela i brakuje go w A</translation>
+    </message>
+    <message>
+        <source>Volume V: counted in whole voxels</source>
+        <translation>Objętość V: liczona w całych wokselach</translation>
+    </message>
+    <message>
         <source>Voxel volume vs model volume: {deviation} % (the modulus carries this error; tolerance {limit} %)</source>
         <translation>Objętość wokseli względem objętości modelu: {deviation} % (moduł ma ten sam błąd; tolerancja {limit} %)</translation>
     </message>
@@ -721,6 +741,30 @@
     <message>
         <source>Warnings:</source>
         <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>The volume of the solidification modulus is counted in whole voxels, so the modulus of a feeding zone can be several percent too large or too small.</source>
+        <translation>Objętość do modułu krzepnięcia jest liczona w całych wokselach, więc moduł strefy zasilania może być o kilka procent za duży albo za mały.</translation>
+    </message>
+    <message>
+        <source>The surfaces of two bodies of the model pass through the same voxel, and how much metal it holds is not known. Join the bodies into one in the CAD program.</source>
+        <translation>Powierzchnie dwóch brył modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz bryły w jedną w programie CAD.</translation>
+    </message>
+    <message>
+        <source>A body of the model encloses part of the space twice or inside out. Join the bodies into one in the CAD program, or repair a body that crosses itself.</source>
+        <translation>Bryła modelu obejmuje część przestrzeni dwukrotnie albo jest wywrócona na drugą stronę. Połącz bryły w jedną w programie CAD albo napraw bryłę, która przecina samą siebie.</translation>
+    </message>
+    <message>
+        <source>The surface of the model is not closed, or bodies that share edges cannot be told apart. Repair the model, or join the bodies into one in the CAD program.</source>
+        <translation>Powierzchnia modelu nie jest zamknięta albo nie można rozdzielić brył o wspólnych krawędziach. Napraw model albo połącz bryły w jedną w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The triangles of the model are not consistently oriented. Repair the model.</source>
+        <translation>Trójkąty modelu nie mają zgodnej orientacji. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The surface mesh is not the one the voxel grid was made from. Run the analysis again on this model.</source>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli. Uruchom analizę ponownie dla tego modelu.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
@@ -803,10 +847,6 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
-        <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
-    </message>
-    <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
         <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
     </message>
@@ -829,6 +869,10 @@
     <message>
         <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, the calculated times are wrong: cut all metal bodies there. If it is not, ignore this warning.</source>
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
+        <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
@@ -911,8 +955,8 @@
         <translation>Bryła nie ma żadnego woksela w siatce wokselowej odlewu z formą: rozmiar woksela jest dla niej zbyt duży, zakrywają ją inne bryły albo leży poza grubością masy.</translation>
     </message>
     <message>
-        <source>The voxel grid of the casting and the mold cuts off part of a chill or a sleeve (voxels: {count}). Give a larger sand thickness on that side.</source>
-        <translation>Siatka wokselowa odlewu z formą obcina część ochładzalnika lub otuliny (liczba wokseli: {count}). Podaj większą grubość masy z tej strony.</translation>
+        <source>The voxel grid of the casting and the mold cuts off part of a chill or a sleeve (voxels: {count}). Give a larger sand thickness on that side, or a higher mold above the open top.</source>
+        <translation>Siatka wokselowa odlewu z formą obcina część ochładzalnika lub otuliny (liczba wokseli: {count}). Podaj większą grubość masy z tej strony albo wyższą formę nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
         <source>Bodies of different mold materials overlap, and no rule says which one comes first (voxels: {count}). The body given first keeps them. Make the bodies not overlap.</source>
@@ -997,6 +1041,10 @@
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>

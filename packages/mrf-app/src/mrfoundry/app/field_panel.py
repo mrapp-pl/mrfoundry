@@ -54,6 +54,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
+    VolumeFallback,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -63,6 +64,8 @@ from mrfoundry.app.modulus_text import (
     deviation_percent,
     modulus_texts,
     outdated_modulus_version,
+    volume_count_reason,
+    volume_is_counted,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
@@ -138,6 +141,7 @@ from mrfoundry.workflow.hot_spot_check import (
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
+    MOLD_HEIGHT_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
@@ -476,9 +480,7 @@ class FieldPanel(QDockWidget):
                     "run the analysis again."
                 ).format(stored=stored, current=current_modulus_version())
             )
-        deviation = self.deviation_text(analysis)
-        if deviation is not None:
-            lines.append(deviation)
+        lines += self.volume_texts(analysis)
         lines.append(self.comparison_text(analysis))
         lines.append(
             self.tr("Computed in {seconds} s").format(
@@ -508,20 +510,43 @@ class FieldPanel(QDockWidget):
             area=self.number(texts.area_cm2),
         )
 
-    def deviation_text(self, analysis: ShownAnalysis) -> str | None:
-        """Return the voxel volume deviation the modulus carries, shown next to it.
+    def volume_texts(self, analysis: ShownAnalysis) -> list[str]:
+        """Return how the volume of the modulus was taken and the error it can have, one per line.
 
-        ``None`` when there is no modulus or it has no reference volume.
+        For an exact volume the interval of the modulus, where cooling surface is missing; for
+        one counted in whole voxels its deviation, where there is a reference volume. Nothing
+        without a modulus.
         """
         if analysis.modulus is None:
-            return None
-        deviation = modulus_texts(analysis.modulus).volume_deviation_percent
-        if deviation is None:
-            return None
-        return self.tr(
-            "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
-            "tolerance {limit} %)"
-        ).format(deviation=self.number(deviation), limit=self.number(DEVIATION_LIMIT_PERCENT))
+            return []
+        counted = volume_is_counted(analysis.modulus, analysis.warnings)
+        texts = modulus_texts(analysis.modulus, counted=counted)
+        if not counted:
+            lines = [self.tr("Volume V: exact, from the part of every voxel that is metal")]
+            if texts.interval is not None:
+                lines.append(
+                    self.tr(
+                        "The modulus lies between {low} mm and {high} mm: {share} % of the "
+                        "casting surface has no voxel near it and is missing from A"
+                    ).format(
+                        low=self.number(texts.interval.low_mm),
+                        high=self.number(texts.interval.high_mm),
+                        share=self.number(texts.interval.missing_percent),
+                    )
+                )
+            return lines
+        lines = [self.tr("Volume V: counted in whole voxels")]
+        if texts.volume_deviation_percent is not None:
+            lines.append(
+                self.tr(
+                    "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
+                    "tolerance {limit} %)"
+                ).format(
+                    deviation=self.number(texts.volume_deviation_percent),
+                    limit=self.number(DEVIATION_LIMIT_PERCENT),
+                )
+            )
+        return lines
 
     def comparison_text(self, analysis: ShownAnalysis) -> str:
         """Return the shape-factor comparison r/k (ADR 0005, option 2), not the modulus."""
@@ -588,6 +613,35 @@ class FieldPanel(QDockWidget):
             "Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or "
             "the thinnest wall thickness."
         ).format(spacing=spacing)
+
+    def _counted_volume_text(self, reason: VolumeFallback) -> str:
+        """The warning that the volume of the modulus is counted in whole voxels."""
+        first = self.tr(
+            "The volume of the solidification modulus is counted in whole voxels, so the modulus "
+            "of a feeding zone can be several percent too large or too small."
+        )
+        advice = {
+            VolumeFallback.UNDETERMINED_CELLS: self.tr(
+                "The surfaces of two bodies of the model pass through the same voxel, and how "
+                "much metal it holds is not known. Join the bodies into one in the CAD program."
+            ),
+            VolumeFallback.COUNT_OUT_OF_RANGE: self.tr(
+                "A body of the model encloses part of the space twice or inside out. Join the "
+                "bodies into one in the CAD program, or repair a body that crosses itself."
+            ),
+            VolumeFallback.OPEN_SURFACE: self.tr(
+                "The surface of the model is not closed, or bodies that share edges cannot be "
+                "told apart. Repair the model, or join the bodies into one in the CAD program."
+            ),
+            VolumeFallback.UNKNOWN_ORIENTATION: self.tr(
+                "The triangles of the model are not consistently oriented. Repair the model."
+            ),
+            VolumeFallback.OTHER_SOLID: self.tr(
+                "The surface mesh is not the one the voxel grid was made from. Run the analysis "
+                "again on this model."
+            ),
+        }
+        return f"{first} {advice[reason]}"
 
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
@@ -719,10 +773,13 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
-                "The solidification modulus may be too large: {share} % of the casting surface "
-                "has no voxel of the casting nearby, so its cooling area is not counted. Give "
-                "a finer voxel spacing."
+                "The solidification modulus may be too large: up to {share} % of its cooling "
+                "surface has no voxel of the casting nearby and is not counted, so the modulus "
+                "can be up to {share} % lower. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        counted = volume_count_reason((warning,))
+        if counted is not None:
+            return self._counted_volume_text(counted)
         if warning.quantity == SURFACE_BORDER_WIDTH_QUANTITY and warning.value is not None:
             width, _ = outside_limit_texts(warning.value, 1.0, side="above", value_spec=".3g")
             return self.tr(
@@ -743,6 +800,13 @@ class FieldPanel(QDockWidget):
                 "much too short: give that side a sand thickness of 0. The plane is right only "
                 "where the mold holds the mirror image of the casting on the other side of it."
             )
+        if warning.quantity == MOLD_HEIGHT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The height of the mold above the open top was not given, so the sand thickness "
+                "sets it: {height} mm above the highest open top. If the open top is level with "
+                "the mold, the metal freezes sooner in the calculation than in reality. Give the "
+                "real height of the mold above the open top."
+            ).format(height=self.mm(warning.value))
         if warning.quantity == UNCUT_CASTING_QUANTITY:
             return self.tr(
                 "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "
@@ -876,7 +940,8 @@ class FieldPanel(QDockWidget):
         if warning.quantity == CUT_BODY_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel grid of the casting and the mold cuts off part of a chill or a sleeve "
-                "(voxels: {count}). Give a larger sand thickness on that side."
+                "(voxels: {count}). Give a larger sand thickness on that side, or a higher mold "
+                "above the open top."
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == CUT_GAP_QUANTITY:
             return self.tr(
