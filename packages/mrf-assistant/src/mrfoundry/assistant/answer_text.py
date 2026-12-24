@@ -46,6 +46,7 @@ class TextProblem(StrEnum):
     UNIT = "unit"
     JUDGMENT = "judgment"
     WARNING = "warning"
+    IMITATION = "imitation"
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +109,14 @@ class _Patterns:
             TextProblem.JUDGMENT: _whole(wording.judging_words),
             TextProblem.WARNING: _whole(wording.warning_words),
         }
+        # "Watertight: no" and "you wrote: ..." would look like phrases of the program.
+        answers = "|".join(map(re.escape, (wording.yes, wording.no)))
+        quoting = r"\W+".join(map(re.escape, self.word.findall(wording.quote)))
+        self.imitation = re.compile(
+            rf"[:=|] *(?:{answers}) *(?=[.,;|)(\n]|\Z)|"
+            rf"(?<!\w){quoting}[ :]*[\"'\u2018\u201c\u201e]",
+            re.IGNORECASE,
+        )
 
 
 def _whole(words: str) -> re.Pattern[str]:
@@ -187,6 +196,10 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
         for plain in (patterns.suffix.sub("", source),)
         for reading in (_MARKUP_RE.sub(" ", plain), re.sub(r"-\s*", "", plain))
     }
+    found += [
+        TextFinding(TextProblem.IMITATION, match[0].strip())
+        for match in patterns.imitation.finditer(re.sub(r"[*_#]+", "", text))
+    ]
     for reading in sorted(readings):
         for problem, words in patterns.lists.items():
             found += [TextFinding(problem, match[0]) for match in words.finditer(reading)]

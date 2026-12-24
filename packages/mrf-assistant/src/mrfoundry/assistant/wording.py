@@ -61,6 +61,8 @@ class Wording:
     """The user's own words, with ``{}`` for them."""
     run: str
     """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
+    other_text: str
+    """An input text that is not that of the first calculation, with ``{}`` for its name."""
     note: str
     """The last line of every answer: what was checked and what was not."""
 

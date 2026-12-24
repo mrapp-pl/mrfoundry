@@ -54,6 +54,8 @@ def test_no_digit_of_any_script_passes() -> None:
         "in the forties",
         "The radius is xlii.",
         "The answer isfive.",
+        "The pour time is aroundtwelve.",
+        "The pour time is elevn.",
         "No risers are needed.",
         "It does not have any large risers.",
         "The modulus is twel ve.",
@@ -104,7 +106,7 @@ def test_other_typed_claims_are_rejected(text: str, problem: TextProblem) -> Non
         "The casting has several feeding zones. This means that it needs a riser.",
         "Which alloy do you pour? I can't size the riser without it.",
         "Steps:\n\n1. Choose an alloy.\n2. Check the model.",
-        "The mold often has a mix of mild sand. I can dim the lid.",
+        "The mold often has a mix of mild sand. I can dim the lid. You need a thermocouple.",
         "1) \x00\n2) \x00",
         "1. Choose an alloy.\n   It is up to you.\n\n2. Check the model.",
         "The alloy is open ... tell me which.\n\n---\n\n**Then** I size the riser.",
@@ -156,3 +158,29 @@ def test_case_and_neighbors_do_not_hide_a_word(
 ) -> None:
     found = text_findings(f"It is{neighbor}{change(word)}{neighbor}here", ENGLISH)
     assert {finding.problem for finding in found} - {TextProblem.LANGUAGE}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "watertight of the model: no",
+        "**Watertight:** No.",
+        "| Watertight | yes |",
+        "Is it fed = yes (entered)",
+        "you wrote: \u201cThe alloy is fine.\u201d",
+    ],
+)
+def test_the_model_cannot_write_like_the_program(text: str) -> None:
+    assert TextProblem.IMITATION in {finding.problem for finding in text_findings(text, ENGLISH)}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No. The alloy is open.",
+        "Yes, it is: no doubt about it.",
+        "You wrote about a wall: \x00. Please check it.",
+    ],
+)
+def test_only_the_form_of_the_program_is_an_imitation(text: str) -> None:
+    assert text_findings(text, ENGLISH) == ()
