@@ -314,6 +314,8 @@ class Lexicon:
     """Words that announce a warning."""
     flaws: str
     """Words for what is wrong. They are known only in a sentence that warns."""
+    conditions: str
+    """Words that say when a tool would warn, not that it did."""
     outside: str
     """Phrases that say that a value is outside a range or has no source. They warn as well."""
     inside: str
