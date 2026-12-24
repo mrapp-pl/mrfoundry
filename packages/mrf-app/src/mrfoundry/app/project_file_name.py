@@ -26,11 +26,35 @@ def project_output_path(target: Path) -> Path:
 def writes_to_project_name(output: Path) -> bool:
     """Whether a file written to ``output`` would get the name of a project (``.mrcast``).
 
-    The suffix is compared without regard to case. A symbolic link counts when its target has
-    such a name, because the exports write to the target. Dots and spaces at the end of the name
-    are ignored: Windows removes them, so ``part.mrcast.`` is the file ``part.mrcast`` there.
+    The suffix is compared without regard to case. A symbolic link counts when its target or any
+    link on the way to it has such a name: the exports write to the target, and a project may be
+    a link itself. Dots and spaces at the end of the name are ignored: Windows removes them, so
+    ``part.mrcast.`` is the file ``part.mrcast`` there.
     """
     return any(
         path.name.rstrip(". ").lower().endswith(PROJECT_SUFFIX)
-        for path in (output, output.resolve())
+        # The resolved path too: on Windows it has the long form of a short name (PART~1.MRC).
+        for path in (*_link_chain(output), output.resolve())
     )
+
+
+def _link_chain(path: Path) -> list[Path]:
+    """``path`` and, when it is a symbolic link, every path it leads to, one link at a time.
+
+    The chain ends at a path that is not a link (it need not exist), at a link that cannot be
+    read, or where a loop of links starts again.
+    """
+    chain: list[Path] = []
+    while True:
+        # A relative link starts at the real folder that holds it. Resolving that folder also
+        # gives every link one spelling, so a loop is always found.
+        path = path.parent.resolve() / path.name
+        if path in chain:
+            return chain
+        chain.append(path)
+        try:
+            path = path.parent / path.readlink()
+        except (OSError, ValueError):
+            # Not a link, or no such file. Windows raises ValueError for a file with another kind
+            # of reparse point, for example a deduplicated one.
+            return chain
