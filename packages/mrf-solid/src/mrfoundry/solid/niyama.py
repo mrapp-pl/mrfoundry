@@ -565,7 +565,8 @@ class Niyama:
                     f"{float(np.max(ratio[unusable])):.3g} times the freezing width of {alloy.id} "
                     f"({width_k:.4g} K), and the grid resolves the freezing zone only up to "
                     f"{MAX_CELL_STEP_OVER_FREEZING_WIDTH:g} times. Measured errors: about 25 % at "
-                    "1 times for smooth curves, 125 % at 4, 200 % at 10 and 380 % at 40. Use smaller cells"
+                    "1 times for smooth curves, 125 % at 4, 200 % at 10 and 380 % at 40. Use "
+                    "smaller cells"
                 )
             else:
                 text += (
