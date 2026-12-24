@@ -6,6 +6,7 @@ The two materials are fictitious, with round values, and must not be copied into
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -96,7 +97,12 @@ def materials() -> dict[str, ResolvedMaterial]:
     return {m.id: m for m in given}
 
 
-def run(*observers: Any, end_time_s: float = 5.0, **settings: Any) -> SolidificationResult:
+def run(
+    *observers: Any,
+    end_time_s: float = 5.0,
+    stop_requested: Callable[[], bool] | None = None,
+    **settings: Any,
+) -> SolidificationResult:
     ids = np.full((7, 6, 5), SAND, dtype=np.uint8)
     ids[2:5, 2:4, 2:3] = METAL
     return simulate_solidification(
@@ -105,6 +111,7 @@ def run(*observers: Any, end_time_s: float = 5.0, **settings: Any) -> Solidifica
         initial=InstantFill(1000.0, 300.0),
         settings=RunSettings(end_time_s=end_time_s, **settings),
         observers=observers,
+        stop_requested=stop_requested,
     )
 
 
@@ -180,11 +187,11 @@ def test_the_report_of_an_observer_reaches_the_result() -> None:
     assert run().provenance["observers"] == {}
 
 
-@pytest.mark.parametrize("settings", [{"end_time_s": 1.0}, {"end_time_s": 1e4}])
-def test_a_run_finishes_its_observers_however_it_ends(settings: dict[str, float]) -> None:
+@pytest.mark.parametrize("end_time_s", [1.0, 1e4])
+def test_a_run_finishes_its_observers_however_it_ends(end_time_s: float) -> None:
     # Cut off with liquid metal left, or stopped when all metal is solid.
     seen = Recorder()
-    result = run(seen, stop_when_solid=True, **settings)
+    result = run(seen, stop_when_solid=True, end_time_s=end_time_s)
     assert (result.end_time_s == 1.0) == bool(np.isnan(result.solidification_time_s[3, 2, 2]))
     assert seen.calls.count("finish") == 1
 
@@ -271,3 +278,75 @@ def test_a_name_that_changes_during_the_run_loses_no_report() -> None:
 
     result = run(Renamed("a"), Recorder("b"))
     assert list(result.provenance["observers"]) == ["a", "b"]
+
+
+# --- stopping ------------------------------------------------------------------------------
+
+
+def _after(steps: int) -> Callable[[], bool]:
+    """Asks to stop after that many steps."""
+    asked: list[None] = []
+
+    def stop_requested() -> bool:
+        asked.append(None)
+        return len(asked) == steps
+
+    return stop_requested
+
+
+def test_a_stopped_run_is_the_run_up_to_that_step() -> None:
+    stopped = run(stop_requested=_after(3), time_step_s=0.1, output_times_s=(0.1, 4.0))
+    whole = run(end_time_s=0.3, time_step_s=0.1, output_times_s=(0.1,))
+    assert stopped.time_step.step_count == 3
+    assert stopped.end_time_s == pytest.approx(0.3)
+    assert [state.time_s for state in stopped.outputs] == pytest.approx([0.1, 0.3])
+    for one, other in zip(stopped.outputs, whole.outputs, strict=True):
+        np.testing.assert_allclose(one.temperature_k, other.temperature_k, rtol=1e-12)
+    np.testing.assert_allclose(stopped.solidification_time_s, whole.solidification_time_s)
+
+    assert stopped.stopped_by_caller
+    assert stopped.provenance["stopped_by_caller"] is True
+    [warning] = [w for w in stopped.warnings if w.quantity == "stopped_at_s"]
+    assert warning.value == stopped.end_time_s
+    assert "before its end time of 5 s" in warning.message
+    assert "metal_not_solid_volume_m3" in {w.quantity for w in stopped.warnings}
+    assert not whole.stopped_by_caller
+    assert whole.provenance["stopped_by_caller"] is False
+
+
+def test_the_observers_of_a_stopped_run_finish() -> None:
+    class Counter:
+        name = "counter"
+        steps = 0
+        finished = 0
+
+        def start(self, run: ObservedRun) -> None: ...
+
+        def observe(self, step: ObservedStep) -> None:
+            self.steps += 1
+
+        def finish(self) -> ObserverReport:
+            self.finished += 1
+            return ObserverReport(provenance={"steps": self.steps})
+
+    counter = Counter()
+    result = run(counter, stop_requested=_after(2))
+    assert (counter.steps, counter.finished) == (2, 1)
+    assert result.provenance["observers"] == {"counter": {"steps": 2}}
+
+
+def test_a_run_that_ends_by_itself_was_not_stopped() -> None:
+    whole = run(end_time_s=0.3, time_step_s=0.1)
+    # The end time is reached in the step after which the caller would ask to stop.
+    late = run(end_time_s=0.3, time_step_s=0.1, stop_requested=_after(whole.time_step.step_count))
+    assert not late.stopped_by_caller
+    solid = run(end_time_s=1000.0, stop_when_solid=True)
+    assert solid.end_time_s < 1000.0
+    same = run(
+        end_time_s=1000.0,
+        stop_when_solid=True,
+        stop_requested=_after(solid.time_step.step_count),
+    )
+    assert same.end_time_s == solid.end_time_s
+    assert not same.stopped_by_caller
+    assert not solid.stopped_by_caller

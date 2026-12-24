@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,9 +11,18 @@ from numpy.typing import NDArray
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import MaterialDomain
 
-__all__ = ["OutputState", "SolidificationResult", "ThermocoupleRecord", "TimeStepRecord"]
+__all__ = [
+    "STOPPED_QUANTITY",
+    "OutputState",
+    "SolidificationResult",
+    "ThermocoupleRecord",
+    "TimeStepRecord",
+]
 
 type FloatArray = NDArray[np.float64]
+
+STOPPED_QUANTITY: Final = "stopped_at_s"
+"""Quantity of the warning that the caller stopped the run before its end time."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -129,3 +138,8 @@ class SolidificationResult:
     def has_warnings(self) -> bool:
         """Whether the run carries at least one warning."""
         return bool(self.warnings)
+
+    @property
+    def stopped_by_caller(self) -> bool:
+        """Whether the caller stopped the run before its end time."""
+        return any(warning.quantity == STOPPED_QUANTITY for warning in self.warnings)

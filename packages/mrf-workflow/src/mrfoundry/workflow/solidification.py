@@ -48,6 +48,15 @@ Cancelling
 included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
 single stage or step is not interrupted.
 
+Progress and stopping
+---------------------
+
+``report_progress`` gets a :class:`RunProgress` after the first step, then at most once every
+:data:`PROGRESS_INTERVAL_S`, and after the last step. It does not change the result.
+``stop_requested`` is asked after every step. When it returns true, the run ends there and returns
+its result up to that time, with a warning and ``result.stopped_by_caller``. Before the first step
+there is no result, so only ``check_cancelled`` ends the preparation.
+
 Open tops
 ---------
 
@@ -101,6 +110,9 @@ from mrfoundry.solid import (
     ConductionProblem,
     InstantFill,
     NumpyUpdateStep,
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
     OuterConditions,
     RunSettings,
     Side,
@@ -148,6 +160,7 @@ __all__ = [
     "RegionTimes",
     "RunEstimate",
     "RunLimits",
+    "RunProgress",
     "RunRefusedError",
     "SolidificationInputs",
     "SolidificationRun",
@@ -203,6 +216,10 @@ _UP_ATOL: Final = 1e-6
 TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
+
+PROGRESS_INTERVAL_S: Final = 0.2
+"""Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
+the eye, long compared with counting the solid cells."""
 
 PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
@@ -362,6 +379,32 @@ class RunEstimate:
     duration_s: float | None = None
 
 
+@dataclass(frozen=True)
+class RunProgress:
+    """How far a run is.
+
+    Attributes:
+        time_s: simulated time.
+        end_time_s: simulated time at which the run ends at the latest.
+        step_count: number of steps taken.
+        max_step_count: number of steps up to ``end_time_s``.
+        solid_share: share of the metal volume that is fully solid, from 0 to 1.
+        max_remaining_s: wall-clock time for the rest of the steps, at the mean speed so far. With
+            ``stop_when_solid`` the run usually ends earlier.
+    """
+
+    time_s: float
+    end_time_s: float
+    step_count: int
+    max_step_count: int
+    solid_share: float
+    max_remaining_s: float
+
+
+type ProgressReporter = Callable[[RunProgress], None]
+type StopRequest = Callable[[], bool]
+
+
 class MissingInputsError(ValueError):
     """Inputs of a run are missing.
 
@@ -494,15 +537,24 @@ class PreparedSolidification:
         *,
         check_cancelled: CancelCheck | None = None,
         report_stage: StageReporter | None = None,
+        report_progress: ProgressReporter | None = None,
+        stop_requested: StopRequest | None = None,
     ) -> SolidificationRun:
         """Simulate the solidification.
 
         Args:
             check_cancelled: called before the run and before every time step; raises to stop.
             report_stage: called with :data:`STAGE_SOLIDIFICATION`.
+            report_progress: called with the progress (module docstring).
+            stop_requested: asked after every step whether to end the run with the result so far.
         """
         stages = _Stages(check_cancelled, report_stage, dict(self._timings_s))
         stages.start(STAGE_SOLIDIFICATION)
+        progress = None
+        if report_progress is not None:
+            assert self.estimate.time_steps is not None  # known for a run that was not refused
+            end_time_s = self._inputs.settings.end_time_s
+            progress = _Progress(report_progress, end_time_s, self.estimate.time_steps)
         result = _simulate(
             self.domain,
             self._inputs,
@@ -510,6 +562,8 @@ class PreparedSolidification:
             self._pour,
             self._mold,
             lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
+            progress,
+            stop_requested,
         )
         stages.stop()
         warnings = _unique([*self._warnings, *(_rule_warning(w) for w in result.warnings)])
@@ -540,11 +594,14 @@ def run_solidification(
     update_step: UpdateStepFactory = NumpyUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
+    report_progress: ProgressReporter | None = None,
+    stop_requested: StopRequest | None = None,
     now: datetime | None = None,
 ) -> SolidificationRun:
     """Simulate how the casting freezes in its mold (module docstring).
 
-    The arguments and errors are those of :func:`prepare_solidification`.
+    The arguments and errors are those of :func:`prepare_solidification` and
+    :meth:`PreparedSolidification.run`.
     """
     prepared = prepare_solidification(
         model,
@@ -557,7 +614,12 @@ def run_solidification(
         report_stage=report_stage,
         now=now,
     )
-    return prepared.run(check_cancelled=check_cancelled, report_stage=report_stage)
+    return prepared.run(
+        check_cancelled=check_cancelled,
+        report_stage=report_stage,
+        report_progress=report_progress,
+        stop_requested=stop_requested,
+    )
 
 
 def prepare_solidification(
@@ -1053,16 +1115,70 @@ def _simulate(
     pour: _Temperature,
     mold: _Temperature,
     update_step: UpdateStepFactory,
+    progress: _Progress | None = None,
+    stop_requested: StopRequest | None = None,
 ) -> SolidificationResult:
-    return simulate_solidification(
+    result = simulate_solidification(
         domain,
         materials,
         initial=InstantFill(pour_temperature_k=pour.value_k, mold_temperature_k=mold.value_k),
         settings=inputs.settings,
         outer=inputs.outer,
         thermocouples=inputs.thermocouples,
+        observers=() if progress is None else (progress,),
         update_step=update_step,
+        stop_requested=stop_requested,
     )
+    # Watching a run changes nothing in it, so its record does not mention it.
+    result.provenance["observers"].pop(_Progress.name, None)
+    return result
+
+
+class _Progress:
+    """Observer that reports how far the run is."""
+
+    name: Final = "progress"
+
+    def __init__(self, report: ProgressReporter, end_time_s: float, max_step_count: int) -> None:
+        self._report = report
+        self._end_time_s = end_time_s
+        self._max_step_count = max_step_count
+
+    def start(self, run: ObservedRun) -> None:
+        solid_j_per_m3 = run.metal_table.fully_solid_enthalpy_j_per_m3
+        assert solid_j_per_m3 is not None  # the solver refuses an alloy without it
+        self._solid_j_per_m3 = solid_j_per_m3
+        self._metal_cells = run.metal_cells
+        self._step_count = 0
+        self._started_s = time.perf_counter()
+        self._reported_s = -math.inf
+        self._waiting: RunProgress | None = None
+
+    def observe(self, step: ObservedStep) -> None:
+        self._step_count += 1
+        enthalpy = step.new.enthalpy_j_per_m3.reshape(-1)[self._metal_cells]
+        now_s = time.perf_counter()
+        per_step_s = (now_s - self._started_s) / self._step_count
+        self._waiting = RunProgress(
+            time_s=step.end_s,
+            end_time_s=self._end_time_s,
+            step_count=self._step_count,
+            max_step_count=self._max_step_count,
+            solid_share=np.count_nonzero(enthalpy <= self._solid_j_per_m3) / enthalpy.size,
+            max_remaining_s=per_step_s * (self._max_step_count - self._step_count),
+        )
+        if now_s - self._reported_s >= PROGRESS_INTERVAL_S:
+            self._report_waiting()
+            self._reported_s = now_s
+
+    def finish(self) -> ObserverReport:
+        self._report_waiting()
+        return ObserverReport()
+
+    def _report_waiting(self) -> None:
+        waiting, self._waiting = self._waiting, None
+        if waiting is not None:
+            self._report(waiting)
 
 
 class _CheckedStep:

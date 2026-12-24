@@ -8,9 +8,11 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 """
 
 import hashlib
+import itertools
 import json
 import math
 import shutil
+import time
 import tracemalloc
 from collections.abc import Iterable
 from dataclasses import replace
@@ -72,6 +74,7 @@ from mrfoundry.workflow import (
     MissingInputsError,
     MoldAssemblyBody,
     RunLimits,
+    RunProgress,
     RunRefusedError,
     SolidificationInputs,
     SolidificationRun,
@@ -1467,3 +1470,75 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert provenance["tool_versions"]["mrf-solid"]
     assert len(provenance["warnings"]) == len(run.warnings)
     assert set(run.source_keys) == {"FakePour2000", "FakeMold2000", "Fixture2000"}
+
+
+# --- progress and stopping -----------------------------------------------------------------
+
+
+def test_the_progress_goes_from_the_first_step_to_the_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 0.0)
+    given = inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True))
+    seen: list[RunProgress] = []
+    run = run_solidification(CUBE.mesh, given, report_progress=seen.append)
+    steps = run.result.time_step.step_count
+    assert [progress.step_count for progress in seen] == list(range(1, steps + 1))
+    assert {progress.max_step_count for progress in seen} == {run.estimate.time_steps}
+    assert {progress.end_time_s for progress in seen} == {1000.0}
+    assert seen[0].time_s == run.result.time_step.time_step_s
+    assert seen[-1].time_s == run.result.end_time_s
+    assert (seen[0].solid_share, seen[-1].solid_share) == (0.0, 1.0)
+    # Half way through the last cells to freeze, the share is that of the solidification times.
+    metal_s = run.result.solidification_time_s
+    metal_s = metal_s[~np.isnan(metal_s)]
+    for progress in seen:
+        assert progress.solid_share == np.count_nonzero(metal_s <= progress.time_s) / metal_s.size
+        assert progress.max_remaining_s > 0.0
+
+
+def test_the_progress_is_not_reported_after_every_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter(0.0625 * n for n in itertools.count())
+    monkeypatch.setattr(time, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 0.25)
+    seen: list[RunProgress] = []
+    # The clock is read once at the start and once in each of the steps: 0.25 s are four of them.
+    prepared = prepare_solidification(
+        CUBE.mesh, inputs(settings=RunSettings(end_time_s=1.0, time_step_s=0.1))
+    )
+    prepared.run(report_progress=seen.append)
+    assert [progress.step_count for progress in seen] == [1, 5, 9, 10]
+    # 0.0625 s for each step, and 9, 5, 1 and 0 steps to go.
+    assert [p.max_remaining_s for p in seen] == [0.5625, 0.3125, 0.0625, 0.0]
+
+
+def test_watching_a_run_does_not_change_its_result() -> None:
+    watched = run_solidification(CUBE.mesh, inputs(), report_progress=lambda _: None, now=NOW)
+    plain = run_solidification(CUBE.mesh, inputs(), now=NOW)
+    np.testing.assert_array_equal(
+        watched.result.solidification_time_s, plain.result.solidification_time_s
+    )
+    assert watched.result.provenance == plain.result.provenance
+    assert watched.warnings == plain.warnings
+
+
+def test_a_stopped_run_returns_what_it_has() -> None:
+    seen: list[RunProgress] = []
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True)),
+        report_progress=seen.append,
+        stop_requested=lambda: True,
+    )
+    assert run.result.stopped_by_caller
+    assert run.result.time_step.step_count == 1
+    assert seen[-1].step_count == 1
+    assert [region.last_solidification_time_s for region in run.regions] == [None]
+    assert "stopped_at_s" in quantities(run)
+    assert run.provenance["simulation"]["stopped_by_caller"] is True
+
+
+def test_an_error_of_the_progress_report_reaches_the_caller() -> None:
+    def fail(_: RunProgress) -> None:
+        raise Cancelled
+
+    with pytest.raises(Cancelled):
+        run_solidification(CUBE.mesh, inputs(), report_progress=fail)
