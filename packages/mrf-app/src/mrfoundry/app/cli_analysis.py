@@ -115,19 +115,20 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def print_progress(message: str, err: TextIO | None) -> None:
+def print_progress(message: str, err: TextIO | None, *, end: str = "\n") -> None:
     """Print ``message`` on stderr at once, if stderr is a terminal.
 
     Logs and scripts that capture stderr get no progress lines. The terminal is checked for
     every line, because it can go away during a long run. A line that cannot be written is
     dropped: unlike a warning, it carries no result, so it does not stop the command.
-    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``).
+    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``). ``end`` is that of
+    :func:`print`.
     """
     if err is None:
         return
     try:
         if err.isatty():
-            print(message, file=err, flush=True)
+            print(message, end=end, file=err, flush=True)
     except (OSError, ValueError):  # a closed or broken stderr
         with contextlib.suppress(OSError, ValueError):  # no file descriptor: nothing to drop
             _drop_unwritten(err)
