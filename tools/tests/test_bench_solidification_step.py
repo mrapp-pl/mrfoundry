@@ -72,15 +72,30 @@ def test_both_cores_do_the_same_work(tool: ModuleType) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the peak can be reset on Linux only")
-def test_the_memory_is_that_of_the_phase(tool: ModuleType) -> None:
-    np.ones(4_000_000)  # an earlier, higher peak: 32 MB
-    memory = tool.PeakMemory()
-    memory.start()
-    np.ones(2_000_000)
-    kept = np.ones(1_000_000)
-    assert memory.growth_bytes() == pytest.approx(16e6, rel=0.1)
-    memory.restart_peak()
-    assert memory.growth_bytes() == pytest.approx(kept.nbytes, rel=0.1)
+def test_the_memory_is_that_of_the_phase() -> None:
+    code = """
+import numpy as np
+from bench_solidification_step import PeakMemory
+
+np.ones(4_000_000)  # an earlier, higher peak: 32 MB
+memory = PeakMemory()
+memory.start()
+np.ones(2_000_000)
+kept = np.ones(1_000_000)
+print(memory.growth_bytes())
+memory.restart_peak()
+print(memory.growth_bytes(), kept.nbytes)
+"""
+    # In a process of its own, like the cases of the tool: memory that earlier tests have freed
+    # changes where the C library puts an array, and with it the peak.
+    command = [sys.executable, "-c", code]
+    result = subprocess.run(
+        command, capture_output=True, text=True, timeout=300, check=False, cwd=TOOL.parent
+    )
+    assert result.returncode == 0, result.stderr
+    both, second, kept = map(int, result.stdout.split())
+    assert both == pytest.approx(16e6, rel=0.1)
+    assert second == pytest.approx(kept, rel=0.1)
 
 
 def test_the_tool_prints_tables_and_writes_json(tmp_path: Path) -> None:
