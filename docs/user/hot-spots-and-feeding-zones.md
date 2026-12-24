@@ -267,16 +267,16 @@ as well and compares them zone by zone. The app does not do this yet. A warning 
   two ways to a riser are nearly equally wide: a small change then turns the route to the other way,
   which can pass a much larger hot spot. The warning names both routes and both deficits. In it,
   `past hot spot N` means that the larger deficit comes from the hot spot of zone N on the way, so a
-  riser on zone N is an alternative. Plan for at least the larger deficit, or check on a finer grid.
+  riser on zone N can be an alternative. Plan for at least the larger deficit, or check on a finer grid.
 
 A finer grid does not always settle it. At a joint of plates, where several zones meet, a finer grid
 can still change the route. Then plan for at least the larger deficit.
 
 When the route goes through the same zones on both grids, the change may be as large as the errors
 of both grids together. When it goes through other zones, the larger deficit must not exceed the
-smaller one by more than the limit N that the warning for the smaller one gives (see above). Within
-that, another route is shown, but it is no warning: where several zones meet around a point, the
-position of the grid decides which of them touch.
+smaller one by more than the grid error of the smaller one allows. The `route limit:` line gives the
+limit in both cases. Within it, another route is shown, but it is no warning: where several zones
+meet around a point, the position of the grid decides which of them touch.
 
 When a riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. Any
 other zone that exists on one grid only is listed, and the result is then `not fully checked`. When

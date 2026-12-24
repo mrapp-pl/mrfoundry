@@ -205,7 +205,9 @@ class FeedingRouteComparison:
         fine: The routes at h/2; ``None`` when they were not compared.
         routes: The zones without a riser that have a match at h/2, in the order of their labels
             at h; empty when they were not compared.
-        unmatched_zones: The zones without a riser at h that have no match at h/2.
+        unmatched_zones: The zones at h that have no match at h/2, without the riser zones. When the
+            check found other zones than the analysis, the riser labels mean nothing there and no
+            zone is left out.
         unmatched_fine_zones: The zones at h/2 that have no match at h, in the labels at h/2.
         not_compared: Why no route was compared, or ``None``.
         warnings: Warnings (rule 11): one per zone on which the grids disagree, then the number of
