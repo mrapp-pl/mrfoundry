@@ -39,7 +39,7 @@ this field; the shape-factor values r/k there use its maximum for comparison onl
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -135,6 +135,9 @@ class DistanceField:
             surface: row in ``SurfaceMesh.faces`` of the triangle nearest to each inside voxel
             center, -1 outside. ``None`` when it is not known (a field of a bare grid, or one
             read from a file).
+        surface_mesh: The surface mesh the grid was generated from, for the analyses that need
+            it (:mod:`.hot_spots`, "Bodies"). ``None`` when it is not known: a bare grid, or a
+            field read from a file whose reader did not add it.
     """
 
     grid: VoxelGrid
@@ -142,6 +145,7 @@ class DistanceField:
     computed_dtype: np.dtype[Any] = _FLOAT64
     reference: DistanceReference = DistanceReference.OUTSIDE_VOXEL_CENTER
     triangle: NDArray[np.int32] | None = None
+    surface_mesh: SurfaceMesh | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.values_m.shape != self.grid.shape:
@@ -270,15 +274,21 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
                 computed_dtype=np.dtype(np.float32),
                 reference=DistanceReference.SURFACE,
                 triangle=exact.triangle,
+                surface_mesh=surface_mesh,
             )
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
-    field = edt.edt(
+    distance = edt.edt(
         data,
         anisotropy=grid.spacing_m,
         black_border=True,
         parallel=EDT_THREADS,
     )
-    values = np.asarray(field, dtype=np.float64)
+    values = np.asarray(distance, dtype=np.float64)
     values.flags.writeable = False
-    return DistanceField(grid=grid, values_m=values, computed_dtype=np.dtype(field.dtype))
+    return DistanceField(
+        grid=grid,
+        values_m=values,
+        computed_dtype=np.dtype(distance.dtype),
+        surface_mesh=surface_mesh,
+    )

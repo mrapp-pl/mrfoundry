@@ -73,6 +73,18 @@ INVENTED = Wording(
     at_most="<= {}",
     between="{} .. {}",
     message="<{}>",
+    no_message="sen vortoj",
+    program_warning="Atentu de programo{times}: {message}",
+    stored_warning="Atentu en projekto{times}: {message}",
+    times=" x{}",
+    not_listed="Ne montritaj: {}",
+    no_result="{} sen rezulto",
+    unknown_tool="nekonata",
+    moved_point="Movita: {}",
+    radius_bound="Radiuso {analysis}: {value}",
+    radius_to_voxels="Radiuso {analysis} al voksoloj",
+    radius_without_bound="Radiuso {analysis}",
+    neck_without_bound="Radiuso de kolo",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",
@@ -608,6 +620,15 @@ def test_a_language_without_a_wording_gets_no_answer() -> None:
     """The words of another language would let a number word pass, so there is no fallback."""
     assert set(WORDINGS) == {"en"}
     assert wording_for("en") is ENGLISH
+    for wording in WORDINGS.values():  # a missing place would lose a count or a message
+        for line in (wording.program_warning, wording.stored_warning):
+            assert "{times}" in line
+            assert "{message}" in line
+        for phrase in (wording.times, wording.not_listed, wording.no_result, wording.moved_point):
+            assert "{}" in phrase
+        assert "{value}" in wording.radius_bound
+        for text in (wording.radius_bound, wording.radius_to_voxels, wording.radius_without_bound):
+            assert "{analysis}" in text
     for language in ("pl", "de", "EN", ""):
         with pytest.raises(UnsupportedLanguageError):
             wording_for(language)
