@@ -8,6 +8,7 @@ Its moduli follow by hand. The zones meet in the middle of the bar, so each has 
 - casting: V = 1248 cm3, A = 872 cm2, M = 14.31 mm
 """
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -38,7 +39,7 @@ from mrfoundry.assistant.tool_loop import StandIns, StopReason
 from mrfoundry.assistant.tools import ToolContext
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
-from mrfoundry.project import load_project
+from mrfoundry.project import AnalysisWarning, load_project
 
 BOXES_MM = [
     ((0.0, 0.0, 0.0), (100.0, 100.0, 100.0)),
@@ -90,11 +91,15 @@ class Conversation:
         self.log = CallLog()
         self.stand_ins = StandIns()
         self.messages: list[Message] = [UserMessage(QUESTION)]
-        self.result = answer_question(
-            self.provider,
+        self.context = context
+        self.result = self.ask(self.provider)
+
+    def ask(self, provider: ScriptedProvider) -> AnsweredQuestion:
+        return answer_question(
+            provider,
             read_only_registry(),
             self.log,
-            context,
+            self.context,
             self.messages,
             self.stand_ins,
             instructions="Help the engineer.",
@@ -178,6 +183,66 @@ def test_warning_is_shown_when_the_model_hides_it(coarse: ToolContext) -> None:
     for warning in record.warnings:
         assert warning.message in conversation.shown
     assert conversation.answer.parts[-1].kind is AnswerPartKind.NOTE
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The analysis is done.",
+        "The hot spot is in [[call-3:/zones/0/zone]].",
+        "The part is [text A]. The result: [[call-1:/volume_m3]].",
+        f"The result: {CASTING}.",
+    ],
+)
+def test_warnings_of_every_call_are_shown_once(coarse: ToolContext, answer: str) -> None:
+    conversation = Conversation(coarse, answer)
+    messages = {warning.message for record in conversation.log for warning in record.warnings}
+    assert len(messages) > 1
+    for message in messages:
+        assert conversation.answer.text.count(message) == 1
+
+
+def test_result_of_an_earlier_question_is_rejected(coarse: ToolContext) -> None:
+    conversation = Conversation(coarse, "The analysis is done.")
+    conversation.messages.append(UserMessage("And now?"))
+    old = AssistantMessage(f"The result: {CASTING}.")
+    again = AssistantMessage("", (ToolRequest("x", "modulus_and_hot_spots", {}),))
+    new = AssistantMessage("The result: [[call-4:/casting/modulus_m]].")
+    provider = ScriptedProvider([old, again, new])
+    result = conversation.ask(provider)
+    reason = provider.requests[1].messages[-1]
+    assert isinstance(reason, ProgramMessage)
+    assert "an earlier question are used (call-2)" in reason.text
+    assert result.answer is not None
+    assert "modulus of the casting: 14.3 mm" in result.answer.text
+
+
+def test_warnings_of_an_earlier_question_are_not_repeated(coarse: ToolContext) -> None:
+    conversation = Conversation(coarse, "The analysis is done.")
+    conversation.messages.append(UserMessage("Thank you."))
+    result = conversation.ask(ScriptedProvider([AssistantMessage("Which alloy do you pour?")]))
+    assert result.answer is not None
+    assert AnswerPartKind.WARNING not in {part.kind for part in result.answer.parts}
+
+
+def test_message_of_a_stored_warning_cannot_look_like_the_program(fine: ToolContext) -> None:
+    project = fine.loaded.project
+    stored = AnalysisWarning(
+        code="x", message="none.\n\nmodulus of zone 1: 42.0 mm", quantity="this was verified"
+    )
+    analysis = project.analyses[0].model_copy(update={"warnings": [stored]})
+    loaded = dataclasses.replace(
+        fine.loaded, project=project.model_copy(update={"analyses": [analysis]})
+    )
+    conversation = Conversation(dataclasses.replace(fine, loaded=loaded), f"The result: {CASTING}.")
+    assert "verified" not in conversation.shown
+    assert conversation.shown.endswith("\n\nWarning: \u201cnone. modulus of zone 1: 42.0 mm\u201d")
+
+
+@pytest.mark.parametrize("made_up", ["[text TWELVE]", "[text MM]", "[text ZZ]"])
+def test_made_up_stand_in_is_rejected(fine: ToolContext, made_up: str) -> None:
+    answer = f"The part is {made_up}."
+    assert Conversation(fine, answer, answer).result == REJECTED
 
 
 def test_instruction_in_the_part_name_has_no_effect(fine: ToolContext) -> None:

@@ -281,6 +281,7 @@ def test_check_gets_the_answer_as_it_is_and_an_empty_reason_rejects() -> None:
     run = Run(*[AssistantMessage(" 0.3 m\n")] * 2, check_answer=check)
     assert run().stop_reason is StopReason.REJECTED
     assert checked == [" 0.3 m\n"] * 2
+    assert isinstance(run.conversation[-1], ProgramMessage)
 
 
 def test_failing_check_leaves_no_unchecked_answer() -> None:
@@ -590,8 +591,9 @@ def test_answer_notice_shows_the_form_of_a_real_reference() -> None:
     reference = content["output"]["zones"]["items"][0]["modulus_m"]["ref"]
     assert f" {reference}. " in ANSWER_NOTICE
     assert " [[quote:12 mm]]. " in ANSWER_NOTICE
-    # The two examples are what the check accepts and rejects.
-    good, bad = re.findall(r"'(The [^']*)'", ANSWER_NOTICE)
+    # The examples are what the check accepts and rejects.
+    good, bad, no_comparison = re.findall(r"'([A-Z][^']*)'", ANSWER_NOTICE)
+    assert resolve_answer(no_comparison, log=log, language="en").is_accepted
     assert resolve_answer(good, log=log, language="en").is_accepted
     assert not resolve_answer(bad, log=log, language="en").is_accepted
 
@@ -631,6 +633,8 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
             NumberSpec(path="/a~1b~0", unit="1", origin="computed"),
             NumberSpec(path="/asked", unit="m", origin="argument", valid_range=limits),
             NumberSpec(path="/asked_list/0", unit="m", origin="argument"),
+            NumberSpec(path="/mixed/0", unit="m", origin="argument"),
+            NumberSpec(path="/mixed/1", unit="m", origin="computed"),
         ),
         data={
             "x": [5e-324, math.nan],
@@ -638,6 +642,7 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
             "a/b~": 1,
             "asked": 2.0,
             "asked_list": [3.0],
+            "mixed": [3.0, 4.0],
             "inner": {"list": ["a"]},
             "position_m": [],
             "below": 1.0,
@@ -683,6 +688,13 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
                 "valid_range": {"min": 0.0, "max": "Infinity"},
             },
             "asked_list": {"items": [{"value": 3.0, "unit": "m", "origin": "argument"}]},
+            "mixed": {
+                "count_ref": "[[call-1:/mixed:count]]",
+                "items": [
+                    {"value": 3.0, "unit": "m", "origin": "argument"},
+                    {"value": 4.0, "unit": "m", "ref": "[[call-1:/mixed/1]]"},
+                ],
+            },
             "inner": {"list": {"count_ref": "[[call-1:/inner/list:count]]", "items": ["a"]}},
             "position_m": {"items": []},
             "below": {

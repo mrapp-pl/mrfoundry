@@ -3,7 +3,13 @@
 :func:`answer_question` is what an application calls. It runs
 :func:`~mrfoundry.assistant.tool_loop.run_tool_loop` with the check of
 :mod:`mrfoundry.assistant.answer_references` and returns the finished answer in parts, each with
-its origin (:class:`AnswerPartKind`). The last part is always :data:`ANSWER_NOTE`, a line of the
+its origin (:class:`AnswerPartKind`).
+
+An answer uses only results of calls made for its question: the engineer may have changed the
+project or an input since an earlier one, and the log does not show that. The warnings of all
+these calls follow the text, also when the answer names no value of a call (rule 11 in AGENTS.md).
+
+The last part is always :data:`ANSWER_NOTE`, a line of the
 program that says what was checked. No text of the model can stand in its place: an answer that
 repeats it is rejected, and so is one with so many lines that nobody would read down to it.
 
@@ -11,13 +17,13 @@ Answers are in English only.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
-from mrfoundry.assistant.call_log import CallLog
+from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.provider import LLMProvider, Message, UserMessage
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
@@ -56,7 +62,8 @@ class AnswerPartKind(StrEnum):
     """Written by the program from the call log."""
     USER_QUOTE = "user_quote"
     WARNING = "warning"
-    """Written by the program. The message of a stored warning comes from the project."""
+    """Written by the program, with the message of the warning in quotes: that of a stored
+    analysis comes from the project."""
     NOTE = "note"
     """:data:`ANSWER_NOTE`. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -126,15 +133,25 @@ def answer_question(
     the engineer in the conversation.
     """
     user_texts = [message.text for message in conversation if isinstance(message, UserMessage)]
+    calls_before = len(log)
     accepted: ResolvedAnswer | None = None
 
     def check(answer: str) -> str | None:
         nonlocal accepted
         if problem := _problem_with_the_note(answer):
             return problem
+        if unknown := stand_ins.unknown(answer):
+            return f"{', '.join(unknown)}: no text has this stand-in"
         resolved = resolve_answer(answer, log=log, language="en", user_texts=user_texts)
         if not resolved.is_accepted:
             return resolved.explanation()
+        current = {record.call_id for record in log.records[calls_before:]}
+        old = {part.call_id for part in resolved.segments} - current - {None}
+        if old:
+            return (
+                f"results of an earlier question are used ({', '.join(sorted(map(str, old)))}); "
+                "the project may have changed since, so call the tool again"
+            )
         accepted = resolved
         return None
 
@@ -153,7 +170,9 @@ def answer_question(
     )
     if result.answer is None or accepted is None:
         return AnsweredQuestion(result.stop_reason, None)
-    return AnsweredQuestion(result.stop_reason, _shown(accepted, stand_ins))
+    return AnsweredQuestion(
+        result.stop_reason, _shown(accepted, log.records[calls_before:], stand_ins)
+    )
 
 
 def _words(text: str) -> str:
@@ -177,9 +196,13 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _shown(resolved: ResolvedAnswer, stand_ins: StandIns) -> Answer:
+def _shown(
+    resolved: ResolvedAnswer, calls: Sequence[ToolCallRecord], stand_ins: StandIns
+) -> Answer:
     parts: list[AnswerPart] = []
     for segment in resolved.segments:
+        if segment.warning is not None:
+            continue  # with those of all calls below
         if segment.kind is SegmentKind.MODEL_TEXT:
             # The texts from files come back last: nothing in them is read as a reference.
             parts += (
@@ -190,6 +213,13 @@ def _shown(resolved: ResolvedAnswer, stand_ins: StandIns) -> Answer:
             )
         else:
             kind = AnswerPartKind(segment.kind.value)
-            text = _one_line(segment.text) if kind is AnswerPartKind.WARNING else segment.text
-            parts.append(AnswerPart(kind, text, segment.call_id, segment.path))
+            parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
+    warned: list[LoggedWarning] = []  # two calls often have the same warning
+    for record in calls:
+        for warning in record.warnings:
+            if warning not in warned:
+                warned.append(warning)
+                # In quotes: a stored warning comes from the project and can hold any sentence.
+                text = f"Warning: \u201c{_one_line(warning.message)}\u201d"
+                parts.append(AnswerPart(AnswerPartKind.WARNING, text, record.call_id))
     return Answer((*parts, AnswerPart(AnswerPartKind.NOTE, ANSWER_NOTE)))
