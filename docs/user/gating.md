@@ -153,6 +153,25 @@ out, and a warning names it:
 Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
 the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
+### Entered ingate areas that do not fit on the casting
+
+The metal enters the casting through its surface, so the ingates together cannot be larger than the
+whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
+of all ingates together, 50000 cm², are larger than the whole surface of the casting, 600 cm²."
+
+The usual reason is a wrong unit. The panel takes ingate areas in cm², the input file in m²: 5 cm² is
+`area_m2 = 0.0005` in the file, not `area_m2 = 5.0`. The calculation still uses the areas as entered.
+The velocity is then far too low, and the column "Velocity check" can read "within the limit" although
+the velocity in the real ingates is above it. Correct the areas and calculate again. If the
+areas are right, check the size of the casting model: it may have been read in the wrong unit.
+
+- The areas of all ingates count, also of an ingate that is left out because the metal does not reach
+  it.
+- The warning finds only areas that are impossible. An area that is ten times too large usually still
+  fits on the casting, so compare the areas in the table of ingates with your drawing.
+- Without entered areas the calculation takes them from the gating ratio and does not compare them
+  with the surface.
+
 ### What removes a result
 
 A result never stands next to inputs that it does not belong to. It is removed as soon as one of

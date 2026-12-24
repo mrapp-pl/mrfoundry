@@ -34,6 +34,7 @@ from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
 from mrfoundry.workflow import (
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     GatingCalculation,
     GatingInputs,
@@ -1742,3 +1743,28 @@ def test_the_docs_example_prints_what_the_command_prints(
     code, out, err = _main(capsys, *shlex.split(command)[1:])
     assert code == cli.EXIT_OK
     assert shown == out + err
+
+
+def test_entered_areas_larger_than_the_casting_are_in_every_output(
+    project: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    # 5 cm2 entered as 5 m2; the block has 2 (12 * 8 + 12 * 4 + 8 * 4) = 352 cm2.
+    inputs = _write(project, _changed((POINT, POINT + "area_m2 = 5.0\n")))
+    output, page = project.with_name("out.json"), project.with_name("out.html")
+    argv = ["gating", project, "--inputs", inputs, "--json", output, "--html", page]
+    code, out, err = _main(capsys, *argv, "--pdf", project.with_name("out.pdf"))
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["warnings"] == "1"
+    assert "area 50000 cm2" in _lines(out)["ingate 1"]
+    (line,) = [line for line in err.splitlines() if line.startswith("warning: ")]
+    message = line.removeprefix("warning: ")
+    assert "5 m2 (50000 cm2)" in message
+    assert "0.0352 m2 (352 cm2)" in message
+    (warning,) = json.loads(output.read_text("utf-8"))["warnings"]
+    assert warning["message"] == message
+    assert warning["quantity"] == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY
+    assert (warning["code"], warning["value"]) == ("out_of_range", 5.0)
+    assert warning["valid_range"] == {"min": 0.0, "max": pytest.approx(0.0352), "unit": "m2"}
+    (printed,) = pages  # the PDF is made from it
+    for text in (page.read_text("utf-8"), printed):
+        assert html.escape(message) in text

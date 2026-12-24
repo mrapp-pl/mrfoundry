@@ -30,6 +30,7 @@ from mrfoundry.rules.fill_profile import effective_head_from_fill_profile
 from mrfoundry.workflow import (
     DENSITY_LIQUID_QUANTITY,
     DENSITY_SOLID_QUANTITY,
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
@@ -988,6 +989,162 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     assert f"is {side} than the calculated choke" in warning.message
     time = "more" if side == "narrower" else "less"
     assert f"the pour takes {time} time than the requested pour time" in warning.message
+
+
+# ---------------------------------------------------------------------------
+# Entered ingate areas against the surface of the casting
+# ---------------------------------------------------------------------------
+
+
+def _above_surface(result: Result[GatingCalculation]) -> list[RuleWarning]:
+    return [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY]
+
+
+def _cube(area_m2: float | None) -> Result[GatingCalculation]:
+    """The steps of issue #2107: a cube of 0.1 m around the origin, one ingate, 4 s."""
+    return calculate_gating(
+        _box((-0.05, -0.05, -0.05), (0.05, 0.05, 0.05)),
+        UP_Z,
+        _inputs(
+            metal_level_m=0.3,
+            gating_mass_kg=1.0,
+            pour_time=ManualPourTime(pour_time_s=4.0),
+            ingates=(IngateInput((0.05, 0.0, 0.0), area_m2),),
+            riser_volumes_m3=(),
+            filters=None,
+        ),
+    )
+
+
+def test_an_area_in_cm2_entered_as_m2_does_not_fit_on_the_casting() -> None:
+    # 5 cm2 entered as 5 m2; the six faces of the cube have 6 * 0.1^2 = 0.06 m2.
+    result = _cube(5.0)
+    (warning,) = result.warnings
+    assert (warning.code, warning.quantity) == (
+        WarningCode.OUT_OF_RANGE,
+        ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
+    )
+    assert warning.value == 5.0
+    assert warning.valid_range is not None
+    assert (warning.valid_range.min, warning.valid_range.unit) == (0.0, "m2")
+    assert warning.valid_range.max == pytest.approx(0.06)
+    assert warning.message == (
+        "the entered ingate areas, 5 m2 (50000 cm2) for all ingates together, are larger than "
+        "the whole surface of the casting, 0.06 m2 (600 cm2): ingates of this size cannot exist, "
+        "so check the unit in which the areas were entered; an ingate velocity calculated from "
+        "them, and its comparison with the velocity limit, have no meaning until the areas are "
+        "corrected"
+    )
+    # The numbers are still those of the entered area: 9 kg / (7000 kg/m3 * 4 s) over 5 m2.
+    (ingate,) = _velocities(result).ingates
+    assert ingate.area_m2 == 5.0
+    assert ingate.flow_m3_per_s == pytest.approx(3.2142857e-4)
+    assert ingate.velocity_m_per_s == pytest.approx(6.4285714e-5)
+    assert not ingate.exceeds_limit
+
+
+def test_the_area_that_was_meant_gives_only_the_velocity_warning() -> None:
+    result = _cube(5e-4)
+    assert _found(result) == [
+        (WarningCode.INGATE_VELOCITY_EXCEEDED, rules.INGATE_VELOCITY_QUANTITY)
+    ]
+    (ingate,) = _velocities(result).ingates
+    assert ingate.velocity_m_per_s == pytest.approx(0.64285714)
+
+
+@pytest.mark.parametrize(
+    ("first_m2", "second_m2", "warns"),
+    [
+        (0.06, 0.03, False),
+        (0.06, 0.04, False),  # the whole surface: 2 (0.2 * 0.1 + 0.2 * 0.1 + 0.1 * 0.1) = 0.1 m2
+        (0.06, 0.04 + 1e-12, False),  # rounding
+        (0.06, 0.05, True),  # each one alone would fit
+        (0.11, 1e-4, True),
+    ],
+)
+def test_all_entered_areas_together_must_fit_on_the_casting(
+    first_m2: float, second_m2: float, warns: bool
+) -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(first_m2, second_m2)))
+    assert [w.value for w in _above_surface(result)] == (
+        [pytest.approx(first_m2 + second_m2)] if warns else []
+    )
+
+
+def test_two_areas_that_are_nearly_equal_do_not_read_the_same() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(0.05, 0.05 + 1e-8)))
+    (warning,) = _above_surface(result)
+    assert "0.10000001 m2 (1000.0001 cm2) for all ingates" in warning.message
+    assert "casting, 0.1 m2 (1000 cm2):" in warning.message
+
+
+@pytest.mark.parametrize("second_is_dry", [False, True])
+def test_the_area_of_an_ingate_that_is_left_out_counts_too(second_is_dry: bool) -> None:
+    # The surface has 0.1 m2: the first ingate, which the metal flows through, would fit alone.
+    result = _with_dry_ingates((0.06, False), (0.06, second_is_dry))
+    (warning,) = _above_surface(result)
+    assert warning.value == pytest.approx(0.12)
+
+
+def test_entered_areas_are_checked_also_when_every_ingate_is_left_out() -> None:
+    result = _with_dry_ingates((5.0, True), (6e-4, True))
+    assert _sizing(result).velocities is None
+    assert [w.value for w in _above_surface(result)] == [pytest.approx(5.0006)]
+
+
+def test_the_warning_about_the_surface_stands_before_that_about_the_choke() -> None:
+    # With the choke at the ingates, areas that are too large also move the choke to the runner.
+    ratio = GatingRatioInput(
+        ratio=(2.0, 1.5, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+    )
+    result = calculate_gating(BOX, UP_Z, _inputs(gating_ratio=ratio, ingates=_entered(5.0, 6.0)))
+    entered = [w for w in result.warnings if w.value == 11.0]
+    assert [w.quantity for w in entered] == [
+        ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
+        ENTERED_INGATE_AREA_QUANTITY,
+    ]
+
+
+def _joined(*meshes: SurfaceMesh) -> SurfaceMesh:
+    """The triangles of all ``meshes`` as one surface."""
+    offsets = np.cumsum([0, *(len(mesh.vertices_m) for mesh in meshes[:-1])])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([mesh.vertices_m for mesh in meshes]),
+        np.concatenate([mesh.faces + offset for mesh, offset in zip(meshes, offsets, strict=True)]),
+    )
+
+
+def _cavity() -> SurfaceMesh:
+    """A cube of 0.1 m with a closed cubic cavity of 0.05 m: 0.06 + 0.015 = 0.075 m2."""
+    void = _box((0.025, 0.025, 0.025), (0.075, 0.075, 0.075))
+    void = SurfaceMesh.from_arrays(void.vertices_m, void.faces[:, ::-1])
+    return _joined(_box((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), void)
+
+
+def _two_cubes() -> SurfaceMesh:
+    """Two separate cubes of 0.1 m: 0.12 m2."""
+    return _joined(_box((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), _box((0.2, 0.0, 0.0), (0.3, 0.1, 0.1)))
+
+
+@pytest.mark.parametrize(
+    ("mesh", "surface_m2"), [(_cavity(), 0.075), (_two_cubes(), 0.12)], ids=["cavity", "two bodies"]
+)
+def test_the_surface_of_every_body_and_cavity_counts(mesh: SurfaceMesh, surface_m2: float) -> None:
+    def warnings(area_m2: float) -> list[RuleWarning]:
+        ingates = (IngateInput((0.0, 0.05, 0.0), area_m2),)
+        return _above_surface(calculate_gating(mesh, UP_Z, _inputs(ingates=ingates)))
+
+    assert not warnings(surface_m2 - 0.001)
+    (warning,) = warnings(surface_m2 + 0.001)
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == pytest.approx(surface_m2)
+
+
+def test_areas_from_the_gating_ratio_are_not_compared_with_the_surface() -> None:
+    # Nothing was entered, so there is no unit to check. A pour time of 0.01 s makes them large.
+    result = calculate_gating(BOX, UP_Z, _inputs(pour_time=ManualPourTime(pour_time_s=0.01)))
+    assert _sizing(result).areas.ingate_total_m2 > BOX.area_m2
+    assert not _above_surface(result)
 
 
 # ---------------------------------------------------------------------------
