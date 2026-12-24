@@ -622,16 +622,18 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them is too large. Give a finer voxel "
+                "closed and the distance field next to them can be too large. Give a finer voxel "
                 "spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
             return self.tr(
                 "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
-                "apart, so the distance field of the whole casting is measured to voxel centers "
+                "apart, or overlap and meet in a sharp notch, so the distance field of the whole "
+                "casting is measured to voxel centers "
                 "outside it and not to its surface: distances can be too large by up to about "
                 "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
-                "grid does not resolve. A finer voxel spacing may help. Merge the bodies in CAD "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
                 "if they form one casting."
             ).format(diagonal=self.mm(warning.valid_min))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:

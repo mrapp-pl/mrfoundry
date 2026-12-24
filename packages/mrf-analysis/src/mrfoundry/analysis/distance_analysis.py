@@ -338,11 +338,13 @@ def _body_gap_warning(diagonal_m: float) -> RuleWarning:
         valid_range=ValidityRange(min=diagonal_m, max=math.inf, unit="m"),
         message=(
             "separate bodies of the model lie less than one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m))} mm) apart, so the distance field of the "
-            "whole casting is measured to voxel centers outside it and not to its surface: "
+            f"({format_significant(m_to_mm(diagonal_m))} mm) apart, or overlap and meet in a sharp "
+            "notch, so the distance field of the whole casting is measured to voxel centers "
+            "outside it and not to its surface: "
             "distances can be too large by up to about one voxel diagonal, and by more next to "
             "gaps, holes, voids and notches that the grid does not resolve; a finer voxel spacing "
-            "may help, and bodies that form one casting should be merged in CAD"
+            "may help with a gap but not with a notch, and bodies that form one casting should be "
+            "merged in CAD"
         ),
     )
 

@@ -709,7 +709,10 @@ stderr gives the estimated size at h/2 (eight times as many voxels), the indicat
 memory, and says the figures come from one computer only. The time part has the meaning of the
 window's text: "the whole check took about L to H s on the measurement computer for 1 million
 voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
-many triangles takes longer". The convergence check rebuilds the grid at h from
+many triangles takes longer". For an analysis
+stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
+lines can differ from those in the zone table, because the check measures them again, to the
+surface. The convergence check rebuilds the grid at h from
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
