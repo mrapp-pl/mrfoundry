@@ -18,7 +18,7 @@ from mrfoundry.analysis import hot_spots
 from mrfoundry.analysis import hot_spots as hot_spots_module
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import FEEDING_UNFED_ZONE_QUANTITY, feeding_routes
-from mrfoundry.analysis.hot_spot_convergence import _position_regions_m, hot_spot_convergence
+from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence, position_regions_m
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
     HotSpot,
@@ -214,7 +214,7 @@ def test_the_position_region_keeps_a_peak_below_a_saddle_of_its_zone() -> None:
         grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.001, 0.0012, 0.0015))
         field = DistanceField(grid, values, reference=DistanceReference.SURFACE)
         analysis = find_hot_spots(field, min_prominence_m=0.0005)
-        regions = _position_regions_m(analysis)
+        regions = position_regions_m(analysis)
         for spot, region in zip(analysis.hot_spots, regions, strict=True):
             saddle_m = spot.unresolved_saddle_m
             if saddle_m is not None and saddle_m >= spot.inscribed_radius_m:

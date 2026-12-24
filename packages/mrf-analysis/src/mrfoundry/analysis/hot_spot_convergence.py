@@ -91,14 +91,14 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
-reach is the largest distance from the reported position to a voxel center of the
-position region plus half a voxel diagonal. It is a few voxel diagonals for a compact hot
-spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid-plane of a
-plate or the axis of a bar, where the position of the hot spot is not determined by the
-geometry either. The bound rests on the depth of step 4 and assumes that the
-voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
-``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a true
-maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
+reach is the largest distance from the reported position to a voxel center of the position
+region plus half a voxel diagonal (and the rounding of the voxel centers). It is a few voxel
+diagonals for a compact hot spot (2.5 diagonals for a cube whose faces lie on voxel faces)
+and spans the mid-plane of a plate or the axis of a bar, where the position of the hot spot
+is not determined by the geometry either. The bound rests on the depth of step 4 and assumes
+that the voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak
+above ``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a
+true maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
@@ -193,6 +193,7 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     _neck_uncertainties_m,
     _widest_ways_m,
+    difference_rounding_m,
     find_hot_spots,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -214,6 +215,7 @@ __all__ = [
     "NECK_RADIUS_UNCHECKED_QUANTITY",
     "NECK_UNMATCHED_QUANTITY",
     "POSITION_REGION_DEPTH_DIAGONALS",
+    "POSITION_ROUNDING_EPS64",
     "GridName",
     "HotSpotComparison",
     "HotSpotConvergence",
@@ -223,14 +225,21 @@ __all__ = [
     "compare_hot_spots",
     "hot_spot_convergence",
     "position_reach_m",
+    "position_regions_m",
 ]
 
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
 """Name of this comparison in the provenance."""
 
-HOT_SPOT_CONVERGENCE_VERSION: Final = "3"
+HOT_SPOT_CONVERGENCE_VERSION: Final = "4"
 """Version of the comparison. Bump it whenever the same two analyses would give different
 matches or warnings."""
+
+POSITION_ROUNDING_EPS64: Final = 16.0
+"""Rounding of the distance between two voxel centers, in double-precision epsilons of the
+largest coordinate of the grids. A center takes two roundings along each of the three axes and
+the origins of the grids carry a few of their own; a numerical allowance, not a physical
+constant."""
 
 CELL_REACH_DIAGONALS: Final = 0.5
 """Largest distance from a voxel center to a point of its voxel, in voxel diagonals: the
@@ -276,7 +285,7 @@ def _voxel_diagonal_m(analysis: HotSpotAnalysis) -> float:
     return math.sqrt(math.fsum(step * step for step in analysis.field.grid.spacing_m))
 
 
-def _position_regions_m(
+def position_regions_m(
     analysis: HotSpotAnalysis,
 ) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
     """Voxel centers of the position region of every hot spot (module docstring, "Match
@@ -298,13 +307,15 @@ def _position_regions_m(
         box = boxes[spot.zone - 1]
         assert box is not None  # every zone holds at least its peak voxel
         start = np.array([s.start for s in box], dtype=np.int64)
+        # The core of the hot spot carries the same allowance for the rounding of the field.
+        rounding = difference_rounding_m(analysis.field, spot.inscribed_radius_m)
         candidate = (analysis.zones[box] == spot.zone) & (
-            values[box] >= spot.inscribed_radius_m - depth
+            values[box] >= spot.inscribed_radius_m - depth - rounding
         )
         if spot.unresolved_saddle_m is not None:
             # As in the core, the peak stays in where it does not lie above the saddle.
-            candidate &= (values[box] > spot.unresolved_saddle_m) | (
-                values[box] == spot.inscribed_radius_m
+            candidate &= (values[box] > spot.unresolved_saddle_m + rounding) | (
+                values[box] >= spot.inscribed_radius_m - rounding
             )
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
@@ -316,9 +327,11 @@ def _position_regions_m(
 def _reach_m(
     analysis: HotSpotAnalysis, regions_m: list[np.ndarray[Any, np.dtype[np.float64]]]
 ) -> tuple[float, ...]:
-    half_diagonal = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis)
+    # With the rounding of the voxel centers, so that a distance that equals the match tolerance is
+    # within it.
+    margin = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis) + _position_rounding_m(analysis)
     return tuple(
-        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + half_diagonal
+        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + margin
         for spot, centers in zip(analysis.hot_spots, regions_m, strict=True)
     )
 
@@ -333,7 +346,7 @@ def position_reach_m(analysis: HotSpotAnalysis) -> tuple[float, ...]:
     Returns:
         One reach in meters per hot spot, in the order of the zone labels.
     """
-    return _reach_m(analysis, _position_regions_m(analysis))
+    return _reach_m(analysis, position_regions_m(analysis))
 
 
 @dataclass(frozen=True)
@@ -354,7 +367,8 @@ class HotSpotMatch:
             position region of the fine hot spot (module docstring, "Position
             convergence").
         offset_limit_m: The largest offset of a coarse position that agrees with the fine
-            grid: half the sum of the two voxel diagonals.
+            grid: half the sum of the two voxel diagonals, plus the rounding of the voxel
+            centers (:data:`POSITION_ROUNDING_EPS64`).
         warning: The warning about the position (rule 11) when the offset exceeds its
             limit, otherwise ``None``.
     """
@@ -752,6 +766,15 @@ def _match(
     return sorted((int(i), int(j)) for i, j in zip(rows, cols, strict=True) if admissible[i, j])
 
 
+def _position_rounding_m(analysis: HotSpotAnalysis) -> float:
+    """Bound on the rounding error of the distance between two voxel centers."""
+    grid = analysis.field.grid
+    low = np.asarray(grid.origin_m)
+    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+    largest_m = float(np.maximum(np.abs(low), np.abs(high)).max())
+    return POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) * largest_m
+
+
 def _position_warning(
     coarse_spot: HotSpot, fine_spot: HotSpot, shift_m: float, offset_m: float, limit_m: float
 ) -> RuleWarning | None:
@@ -901,8 +924,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
             of the two grids do not overlap (module docstring, "Grids").
     """
     _check_pair(coarse, fine)
-    coarse_regions = _position_regions_m(coarse)
-    fine_regions = _position_regions_m(fine)
+    coarse_regions = position_regions_m(coarse)
+    fine_regions = position_regions_m(fine)
     coarse_reach = _reach_m(coarse, coarse_regions)
     fine_reach = _reach_m(fine, fine_regions)
     coarse_positions = _positions(coarse.hot_spots)
@@ -915,6 +938,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     matched_coarse = {i for i, _ in pairs}
     matched_fine = {j for _, j in pairs}
     offset_limit = CELL_REACH_DIAGONALS * (_voxel_diagonal_m(coarse) + _voxel_diagonal_m(fine))
+    # An offset that equals the limit is within it, whatever the rounding of the coordinates.
+    offset_limit += max(_position_rounding_m(coarse), _position_rounding_m(fine))
 
     matches: list[HotSpotMatch] = []
     for i, j in pairs:
