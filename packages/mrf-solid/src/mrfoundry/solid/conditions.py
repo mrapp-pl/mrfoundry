@@ -92,7 +92,8 @@ class SymmetryPlane:
     """No heat passes, because the model goes on as its mirror image behind the face.
 
     Only for a side of the box (``Side.X_MIN`` to ``Side.Z_MAX``). The run cannot check that the
-    casting is symmetric.
+    casting is symmetric: on any other side this condition hides that the mold box is too
+    small or that metal is open.
     """
 
     def to_provenance(self) -> dict[str, Any]:

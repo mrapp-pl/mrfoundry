@@ -976,6 +976,7 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
     [warning] = [w for w in tight.warnings if w.quantity == quantity]
     assert warning.valid_range is not None
     assert warning.valid_range.max == pytest.approx(0.01 * (POUR_K - MOLD_K))
+    assert "SymmetryPlane" in warning.message
     outer = np.nanmax(tight.outputs[-1].temperature_k[0]) - MOLD_K
     assert warning.value == pytest.approx(outer)
     assert quantity not in quantities(accepted) | quantities(large)
@@ -1015,6 +1016,7 @@ def test_the_box_may_end_at_a_symmetry_plane(side: Side) -> None:
         half.solidification_time_s, result.solidification_time_s[cut], rtol=1e-9
     )
     assert half.outputs[-1].outer_heat_j == 0.0
+    assert outer.to_provenance()["sides"] == {side.value: {"kind": "symmetry_plane"}}
     assert quantities(half) == quantities(result)
     # The same cut as an end of the mold: the sand there is hot, and the metal is open.
     ended = run(grid(whole.material_ids[cut]), OuterConditions({side: Adiabatic()}))
