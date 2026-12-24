@@ -391,11 +391,12 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
   one of them.
 * Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
   the `warnings:` line, and do not change the exit code.
-* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
-  legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
-  with `--force` (else exit code 1), and the project file never. A link to a `.mrcast` file is
-  refused too, also with `--force` (exit code 1). An unknown suffix, or a path that cannot be
-  written, is one `error:` line with exit code 2. A grid with no inside voxel has no surface: the figures are printed, then an `error:` line, with exit code 1.
+* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a legacy
+  ASCII VTK file, with the vertices in millimeters. An existing file is replaced only with `--force`
+  (else exit code 1), and the project file never. A link to a `.mrcast` file is refused too, also
+  with `--force` (exit code 1). An unknown suffix, or a path that cannot be written, is one `error:`
+  line with exit code 2. A grid with no inside voxel has no surface: the figures are printed, then
+  an `error:` line, with exit code 1.
   An STL file stores its coordinates as float32. When the model lies so far from the origin,
   compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
   the surface, no STL file is written and an existing one stays unchanged: the figures are
@@ -1154,13 +1155,13 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `ingates[1].area_m2` the area of the first ingate.
 - `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
   `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
-  warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
-  of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
+  warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs of
+  the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
   with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
-  case), or a link to such a file, is refused, also with `--force`, so that the result cannot
-  replace another project. When the file cannot be written, nothing is printed but the `error:` line
-  (exit code 1).
+  case, also with a dot or a space at the end), or a link to such a file, is refused, also with
+  `--force`, so that the result cannot replace another project. When the file cannot be written,
+  nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
   as the terminal, with the project name, the inputs with their sources and validity ranges, and
@@ -1179,9 +1180,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   files. The content of every file is made before anything is written, and what is refused (an
   existing file without `--force`, a missing folder, the project or the input file, a name that ends
   in `.mrcast`, a PDF on a computer without fonts) stops the command before that. The files are
-  written in the order JSON, HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
-  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
-  not written: a file from before is then unchanged.
+  written in the order JSON, HTML, PDF. When one of them fails, the files written before it are
+  complete and stay, and the `error:` line names them (exit code 1, no result printed). The failed
+  file and those after it are not written: a file from before is then unchanged.
 
 ### `mrf report`
 
