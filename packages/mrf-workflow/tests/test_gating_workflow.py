@@ -1058,7 +1058,7 @@ def _filled_to_the_top(
     return calculate_gating(BOX, UP_Z, dataclasses.replace(inputs, **changes))
 
 
-def _too_narrow(result: Result[GatingCalculation]) -> list[str]:
+def _entered_area_warnings(result: Result[GatingCalculation]) -> list[str]:
     """The quantities of the warnings that compare ingate areas with the choke."""
     both = (OPEN_INGATE_AREA_QUANTITY, ENTERED_INGATE_AREA_QUANTITY)
     return [w.quantity for w in result.warnings if w.quantity in both]
@@ -1086,7 +1086,7 @@ def _too_narrow(result: Result[GatingCalculation]) -> list[str]:
     ],
     ids=["4:3:1", "1:2:2"],
 )
-def test_ratio_ingates_that_are_left_and_too_narrow_give_a_warning(
+def test_ratio_ingates_that_are_left_and_entered_area_warnings_give_a_warning(
     ratio: GatingRatioInput | None, dry: tuple[bool, ...], share: float, areas: str
 ) -> None:
     """The two rows of the table of issue #2312: the casting fills, and the pour time is 8 s."""
@@ -1095,7 +1095,7 @@ def test_ratio_ingates_that_are_left_and_too_narrow_give_a_warning(
     assert result.value.fill_head.filled_volume_fraction == 1.0
     assert _sizing(result).choke_area_m2 == pytest.approx(_AT_THE_TOP)
 
-    assert _too_narrow(result) == [OPEN_INGATE_AREA_QUANTITY]
+    assert _entered_area_warnings(result) == [OPEN_INGATE_AREA_QUANTITY]
     warning = _warning(result, OPEN_INGATE_AREA_QUANTITY)
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == pytest.approx(share * _AT_THE_TOP)
@@ -1130,7 +1130,7 @@ def test_ratio_ingates_that_are_wide_enough_or_absent_give_no_such_warning(
     ratio: GatingRatioInput | None, dry: tuple[bool, ...]
 ) -> None:
     changes = {} if ratio is None else {"gating_ratio": ratio}
-    assert not _too_narrow(_filled_to_the_top(*((None, out) for out in dry), **changes))
+    assert not _entered_area_warnings(_filled_to_the_top(*((None, out) for out in dry), **changes))
 
 
 def test_the_new_warning_explains_the_one_about_the_filter() -> None:
@@ -1176,7 +1176,7 @@ def test_a_partial_fill_does_not_say_that_a_narrow_ingate_makes_the_pour_longer(
     assert _sizing(result).choke_area_m2 == pytest.approx(1.5e-3)
     # Half of the casting has 8 kg, and with the 5 kg of the gating system 13 kg are poured. They
     # take 13 / (7000 * 0.5 * 0.5 * 1.2e-3) = 6.19 s through the ingate, less than the 8 s.
-    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
+    assert _entered_area_warnings(result) == [ENTERED_INGATE_AREA_QUANTITY]
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
     assert message == (
         "with the entered ingate areas, 0.0012 m2 in total, the smallest element of the gating "
@@ -1259,7 +1259,7 @@ def test_entered_ingates_change_the_flow_at_the_calculated_effective_head(
     result = _filled_to_the_top(
         (area_m2, False), (area_m2, dry), riser_volumes_m3=risers, gating_ratio=_PRESSURIZED
     )
-    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
+    assert _entered_area_warnings(result) == [ENTERED_INGATE_AREA_QUANTITY]
     message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
     assert f"{text} than the calculated choke" in message
     assert (_LESS_FLOW if text == "narrower" else _MORE_FLOW) in message
@@ -1324,7 +1324,7 @@ def test_the_partial_fill_warning_names_only_what_the_result_has() -> None:
         result = _with_dry_ingates((None, dry), pour_time=no_time)
         assert result.value.sizing is None
         assert not ending(result)
-        assert not _too_narrow(result)
+        assert not _entered_area_warnings(result)
 
 
 # ---------------------------------------------------------------------------

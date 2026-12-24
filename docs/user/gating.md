@@ -198,7 +198,7 @@ out, and a warning names it:
   the calculated flow, for which the velocities are given, does not pass through them. A warning gives
   both areas. It does not say that the pour takes longer: a casting that fills only in part needs less
   metal, the effective head leaves the risers out, and an ingate at another level than the reference
-  gate level has another head.
+  gate level can have another head.
 - When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
   no ingate velocities.
 
