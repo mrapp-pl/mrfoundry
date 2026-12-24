@@ -95,8 +95,9 @@ local maximum 8.75 mm high ...". A warning about the whole casting has no zone i
 The panel first lists the warnings of the analysis the zones come from, the same ones as in the
 Distance field panel: those of the import of the model, of the voxel grid and of the casting
 modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
-closed can join two sections into one zone, and the hot spot step cannot see that. After them come
-the warnings of the hot spot step, described below. The same text is listed once.
+closed can join two sections into one zone, and the hot spot step cannot see that. Those of the
+grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
+After them come the warnings of the hot spot step, described below. The same text is listed once.
 [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
@@ -109,11 +110,11 @@ plate that drains into a thicker section). The distance field in that wall, and 
 the necks and any hot spot a finer grid would show there, depend on the grid. "Only N voxels
 across the thinnest wall (at least 4 are needed); the distance field may be inaccurate." The
 Distance field panel can show the same warning from the voxel grid; with the same count, the
-Feeding zones panel lists it once, among the warnings of the hot spot step. When you gave the
-thinnest wall yourself, the count from the grid comes from your value and the one of this step from
-the estimate, so the two counts can differ, and the Feeding zones panel then lists both. A thin rib
-only a few voxels long on a thicker section is not recognized as a wall and gives no warning; check
-such ribs with a finer voxel spacing.
+Feeding zones panel lists it once. When you gave the thinnest wall yourself, the count from the
+grid comes from your value and the one of this step from the estimate, so the two counts can
+differ; the Feeding zones panel then lists each one that is below 4. A thin rib only a few voxels
+long on a thicker section is not recognized as a wall and gives no warning; check such ribs with a
+finer voxel spacing.
 
 **A zone holds a maximum just below the threshold.** A maximum whose prominence is above half
 of the threshold, but not above the threshold, is not a hot spot. It may still be a real one
