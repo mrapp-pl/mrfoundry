@@ -572,6 +572,28 @@ def test_no_warnings() -> None:
     assert '<p class="ok">No warnings.</p>' in _render(_inputs(riser_volumes_m3=()))
 
 
+def test_no_warnings_says_which_when_the_document_has_others() -> None:
+    inputs = _inputs(riser_volumes_m3=())
+    out = render_gating_section(inputs, _calculate(inputs), has_other_warnings=True)
+    assert '<p class="ok">No warnings of the calculation.</p>' in out
+    assert "No warnings." not in out
+
+
+def test_the_warnings_of_the_result_do_not_depend_on_others() -> None:
+    inputs = _inputs()
+    warning = RuleWarning(
+        code=WarningCode.NON_FINITE,
+        quantity="fictitious_m",
+        value=float("nan"),
+        valid_range=ValidityRange(min=0.5, max=1.0, unit="m"),
+        message="fictitious",
+    )
+    result = _calculate(inputs).with_warnings(warning)
+    out = render_gating_section(inputs, result, has_other_warnings=True)
+    assert out == render_gating_section(inputs, result)
+    assert "No warnings" not in out
+
+
 _DOCSTRING_LIMITS = (
     "``mu`` and the metal level in the pouring basin are constant during the pour;",
     "freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and "

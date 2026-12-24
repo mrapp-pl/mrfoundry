@@ -3338,12 +3338,12 @@ wall [mm]</source>
         <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
     </message>
     <message>
-        <source>The program does not design the gating system yet.</source>
-        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+        <source>A gating calculation is not saved in the project file, so its state is unknown.</source>
+        <translation>Obliczenie układu wlewowego nie jest zapisywane w projekcie, więc stan jest nieznany.</translation>
     </message>
     <message>
-        <source>The yield needs the risers and the gating system.</source>
-        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+        <source>The yield for the entered gating mass and riser volumes is not saved.</source>
+        <translation>Uzysk dla podanej masy układu wlewowego i objętości nadlewów nie jest zapisywany.</translation>
     </message>
     <message>
         <source>The model is not a STEP file, so the project has no solid to export.</source>

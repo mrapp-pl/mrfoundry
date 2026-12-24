@@ -32,7 +32,7 @@ from mrfoundry.core.validity import Result
 from mrfoundry.project import MoldOrientation, Project, load_project, save_project
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
-from mrfoundry.rules.gating import FilterCriterion, GatingElement
+from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_QUANTITY,
     GatingCalculation,
@@ -480,6 +480,41 @@ def test_the_warning_about_the_smallest_element_is_shown_with_entered_areas(
     ]
     assert f"warning: {warning.message}" in err.splitlines()
     assert "area 0.1 cm2" in _lines(out)["ingate 1"]
+
+
+def test_warnings_with_the_same_text_are_printed_with_their_code(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(
+        project,
+        _changed(
+            ('mold_class = "sand"', 'mold_class = "permanent"'),
+            ('["FakeRatio2000"]', "[]"),  # a warning with a text of its own
+        ),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK
+    warnings = _expected(project, inputs).warnings
+    mold = [warning for warning in warnings if warning.quantity == MOLD_CLASS_QUANTITY]
+    assert [warning.code.value for warning in mold] == ["out_of_range", "low_confidence"]
+    assert len({warning.message for warning in mold}) == 1
+    others = [warning for warning in warnings if warning.quantity != MOLD_CLASS_QUANTITY]
+    assert others
+    lines = err.splitlines()
+    assert lines == [
+        f"warning: {warning.code.value}: {warning.message}"
+        if warning in mold
+        else f"warning: {warning.message}"
+        for warning in warnings
+    ]
+    assert len(set(lines)) == len(lines)
+    # The count and the JSON file have every warning, with its own text.
+    assert _lines(out)["warnings"] == str(len(warnings))
+    document = json.loads(output.read_text("utf-8"))
+    assert [(w["code"], w["message"]) for w in document["warnings"]] == [
+        (warning.code.value, warning.message) for warning in warnings
+    ]
 
 
 def test_an_incomplete_result_prints_what_exists_and_the_reason(

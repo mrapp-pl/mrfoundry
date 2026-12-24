@@ -25,9 +25,10 @@ An input that is not among the rows of the result (the densities, ``mu``, ``g``,
 the filter data and others) has a line that starts with ``input``, so a value in the wrong unit
 shows there. These are the values passed to the calculation; none of them is judged here.
 
-The results go to stdout and the warnings, each in full, to stderr. A pour time chart that does not
-cover the mass gives an incomplete result: what exists is printed with the reason, the inputs of the
-steps left out are marked ``(not used)``, and the exit code is still 0.
+The results go to stdout and the warnings, each in full, to stderr. Warnings with the same text are
+printed with their code, so that the lines differ. A pour time chart that does not cover the mass
+gives an incomplete result: what exists is printed with the reason, the inputs of the steps left out
+are marked ``(not used)``, and the exit code is still 0.
 
 ``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
 warnings and the source keys (:func:`gating_json`). The file is written before anything is printed,
@@ -58,6 +59,7 @@ import json
 import math
 import os
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from functools import partial
 from itertools import combinations
@@ -84,6 +86,7 @@ if TYPE_CHECKING:
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.app.gating_rows import GatingCell, GatingRow, GatingRows, IngateRow
     from mrfoundry.core.validity import RuleWarning, ValidityRange
+    from mrfoundry.geometry import ImportWarning
     from mrfoundry.workflow import (
         FilterInput,
         GatingInputs,
@@ -378,9 +381,23 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         lines.append(f"wrote {path}")
     for line in lines:
         print(line, file=out)
-    for message in (w.message for source in (imported, result) for w in source.warnings):
-        print(f"warning: {message}", file=err)
+    for line in _warning_lines([*imported.warnings, *result.warnings]):
+        print(line, file=err)
     return EXIT_OK
+
+
+def _warning_lines(warnings: Sequence[ImportWarning | RuleWarning]) -> list[str]:
+    """One line per warning, with its code before the text when another warning has the same text.
+
+    A rule can give one text with two codes, as for the choke formula in a permanent mold.
+    """
+    count = Counter(warning.message for warning in warnings)
+    return [
+        f"warning: {warning.code.value}: {warning.message}"
+        if count[warning.message] > 1
+        else f"warning: {warning.message}"
+        for warning in warnings
+    ]
 
 
 def _pdf_bytes(page: str) -> bytes:
