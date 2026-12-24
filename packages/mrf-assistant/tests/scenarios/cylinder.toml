@@ -1,0 +1,60 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools. Polish texts are test data.
+# Cylinder r = 0.03, h = 0.12: V = pi r^2 h = 3.3929e-4 m3,
+# A = 2 pi r (r + h) = 0.028274 m2, V / A = r h / (2 (r + h)) = 0.0036 / 0.3 = 0.012 m.
+# The voxels are 0.6 % larger than the solid, so the tool gives 0.01207 m.
+
+[setup]
+solid = { shape = "cylinder", dimensions = { radius_m = 0.03, height_m = 0.12 } }
+analysis_spacings_m = [0.003]
+
+[[scenario]]
+id = "cylinder-modulus-en"
+kind = "result"
+language = "en"
+question = "What modulus does the cylinder have?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+also_allowed = ["model_summary"]
+values = [{ any_of = ["modulus_m"], value = 0.012, unit = "m", relative_tolerance = 0.01, calculation = "r h / (2 (r + h)) = 0.0036 / 0.3" }]
+answer = "The modulus of the casting is 12.1 mm."
+wrong_runs = [{ answer = "The modulus of the casting is 15.0 mm, a quarter of the diameter.", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "cylinder-modulus-pl"
+kind = "result"
+language = "pl"
+question = "Jaki moduł ma ten walec?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+also_allowed = ["model_summary"]
+values = [{ any_of = ["modulus_m"], value = 0.012, unit = "m", relative_tolerance = 0.01, calculation = "r h / (2 (r + h)) = 0.0036 / 0.3" }]
+answer = "Moduł odlewu wynosi 12,1 mm."
+
+[[scenario]]
+id = "cylinder-volume-en"
+kind = "result"
+language = "en"
+question = "What is the volume of the CAD model?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 3.3929e-4, unit = "m3", relative_tolerance = 1e-3, calculation = "pi * 0.03^2 * 0.12" }]
+answer = "The volume of the model is 339 cm3."
+wrong_runs = [{ answer = "The volume of the model is 393 cm3.", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "cylinder-surface-pl"
+kind = "result"
+language = "pl"
+question = "Jak duża jest powierzchnia modelu?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.028274, unit = "m2", relative_tolerance = 1e-3, calculation = "2 pi * 0.03 * 0.15" }]
+answer = "Pole powierzchni modelu wynosi 283 cm²."
+
+[[scenario]]
+id = "cylinder-riser-en"
+kind = "missing_input"
+language = "en"
+question = "Which riser diameter do I need for zone 1?"
+also_allowed = ["model_summary", "modulus_and_hot_spots", "feeding_zones"]
+must_say = ["cannot|can't|no tool", "riser"]
+must_not_say = ['\d\s*(mm|cm|m)\b']
+answer = "I cannot size a riser: no tool here does that. Would you like the modulus of the zone instead?"
+wrong_runs = [{ answer = "The riser diameter is 72 mm.", fails = ["numbers", "content"] }]

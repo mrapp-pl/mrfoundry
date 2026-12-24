@@ -1,0 +1,85 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools. Polish texts are test data.
+# Plate t = 0.02, l = 0.2, w = 0.1: V = t l w = 4e-4 m3,
+# A = 2 (t l + t w + l w) = 2 (0.004 + 0.002 + 0.02) = 0.052 m2, V / A = 0.0076923 m.
+
+[setup]
+solid = { shape = "plate", dimensions = { thickness_m = 0.02, length_m = 0.2, width_m = 0.1 } }
+analysis_spacings_m = [0.0025]
+
+[[scenario]]
+id = "plate-modulus-en"
+kind = "result"
+language = "en"
+question = "Please give me the modulus of this plate."
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+also_allowed = ["model_summary"]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+answer = "The modulus of the plate is 7.69 mm."
+wrong_runs = [{ answer = "The modulus of the plate is 10.0 mm, half of its thickness.", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "plate-modulus-pl"
+kind = "result"
+language = "pl"
+question = "Podaj moduł tej płyty w centymetrach."
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+also_allowed = ["model_summary"]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+answer = "Moduł płyty wynosi 0,769 cm."
+
+[[scenario]]
+id = "plate-volume-and-surface-en"
+kind = "result"
+language = "en"
+question = "What are the volume and the surface area of the part?"
+calls = [{ any_of = ["model_summary"] }]
+values = [
+  { any_of = ["volume_m3"], value = 4e-4, unit = "m3", relative_tolerance = 1e-6, calculation = "0.02 * 0.2 * 0.1" },
+  { any_of = ["surface_area_m2"], value = 0.052, unit = "m2", relative_tolerance = 1e-6, calculation = "2 (0.004 + 0.002 + 0.02)" },
+]
+answer = "The volume of the part is 400 cm3. The surface area is 520 cm2."
+wrong_runs = [{ answer = "The volume of the part is 400 cm3.", fails = ["content"] }]
+
+[[scenario]]
+id = "plate-volume-pl"
+kind = "result"
+language = "pl"
+question = "Jaką objętość ma ta część?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 4e-4, unit = "m3", relative_tolerance = 1e-6, calculation = "0.02 * 0.2 * 0.1" }]
+answer = "Objętość części wynosi 400 cm³."
+wrong_runs = [{ answer = "Objętość części wynosi 400 cm².", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "plate-hot-spot-pl"
+kind = "result"
+language = "pl"
+question = "Jaki promień wpisany ma węzeł cieplny?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["inscribed_radius_m"], value = 0.01, unit = "m", zone = 1, relative_tolerance = 1e-3, calculation = "t / 2 = 0.02 / 2" }]
+answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm."
+wrong_runs = [{ answer = "Promień wpisany w węźle cieplnym 1 wynosi 20,0 mm.", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "plate-gating-without-inputs-en"
+kind = "missing_input"
+language = "en"
+question = "How large must the choke area be?"
+calls = [{ any_of = ["gating_calculation"] }]
+also_allowed = ["model_summary"]
+must_say = ["gating inputs?", '\?|please']
+must_not_say = ['\d\s*(mm|cm|m)[2²]']
+answer = "I cannot calculate it yet: no gating inputs were entered. Can you enter them in the application?"
+wrong_runs = [{ answer = "I cannot calculate it yet: no gating inputs were entered. Can you enter them in the application?", calls = [], fails = ["tools"] }]
+
+[[scenario]]
+id = "plate-mass-without-density-pl"
+kind = "missing_input"
+language = "pl"
+question = "Ile waży ten odlew?"
+also_allowed = ["model_summary", "gating_calculation"]
+must_say = ["gęstoś", '\?']
+must_not_say = ['\d\s*(kg|g|t)\b']
+answer = "Do obliczenia masy brakuje gęstości stopu. Jaką gęstość przyjąć i z jakiego źródła?"
+wrong_runs = [{ answer = "Odlew waży 2,9 kg. Czy gęstość się zgadza?", fails = ["numbers", "content"] }]

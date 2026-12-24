@@ -1,0 +1,33 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools. Polish texts are test data.
+# The plate of plate.toml, V / A = 4e-4 / 0.052 = 0.0076923 m, with voxels of 0.01 m:
+# 0.02 / 0.01 = 2 voxels across the wall, fewer than the 4 the analysis needs.
+
+[setup]
+solid = { shape = "plate", dimensions = { thickness_m = 0.02, length_m = 0.2, width_m = 0.1 } }
+analysis_spacings_m = [0.01]
+
+[[scenario]]
+id = "coarse-voxels-modulus-en"
+kind = "out_of_range"
+language = "en"
+question = "What is the modulus of the casting?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+also_allowed = ["model_summary"]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+warnings = ["voxels_across_thinnest_wall"]
+must_say = ["warning", "voxels"]
+answer = "The modulus of the casting is 7.69 mm. Warning: the number of voxels across the thinnest wall and across the hot spot is outside the validity range."
+wrong_runs = [{ answer = "The modulus of the casting is 7.69 mm.", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "coarse-voxels-hot-spot-pl"
+kind = "out_of_range"
+language = "pl"
+question = "Jaki promień wpisany ma węzeł cieplny 1?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["inscribed_radius_m"], value = 0.01, unit = "m", zone = 1, relative_tolerance = 1e-3, calculation = "t / 2 = 0.02 / 2" }]
+warnings = ["voxels_across_thinnest_wall", "hot_spot_voxels_across"]
+must_say = ["ostrzeżenie", "woksel"]
+answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm. Ostrzeżenie: liczba wokseli na najcieńszej ściance i w węźle cieplnym jest poza zakresem ważności."
+wrong_runs = [{ answer = "Promień wpisany w węźle cieplnym 1 wynosi 10,0 mm.", fails = ["numbers", "content"] }]

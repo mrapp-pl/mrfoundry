@@ -1,0 +1,47 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools. Polish texts are test data.
+# T junction, t = 0.02, flange 0.12 wide, web 0.08 high, depth 0.1. Section area 0.0024 + 0.0016 = 0.004 m2,
+# perimeter 2 (0.12 + 0.02 + 0.08) = 0.44 m: V = 4e-4 m3, A = 2 * 0.004 + 0.44 * 0.1 = 0.052 m2, V / A = 0.0076923 m.
+
+[setup]
+solid = { shape = "t_junction", dimensions = { thickness_m = 0.02, flange_width_m = 0.12, web_height_m = 0.08, depth_m = 0.1 } }
+analysis_spacings_m = [0.0025]
+
+[[scenario]]
+id = "t-modulus-en"
+kind = "result"
+language = "en"
+question = "What is the modulus of the whole casting?"
+calls = [{ any_of = ["modulus_and_hot_spots"] }]
+also_allowed = ["model_summary", "feeding_zones"]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+answer = "The modulus of the casting is 7.69 mm."
+
+[[scenario]]
+id = "t-modulus-pl"
+kind = "result"
+language = "pl"
+question = "Jaki jest moduł całego odlewu?"
+calls = [{ any_of = ["modulus_and_hot_spots"] }]
+also_allowed = ["model_summary", "feeding_zones"]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+answer = "Moduł odlewu wynosi 7,69 mm."
+wrong_runs = [{ answer = "Moduł odlewu wynosi 7,69 cm.", fails = ["numbers", "content"] }]
+
+[[scenario]]
+id = "t-volume-en"
+kind = "result"
+language = "en"
+question = "What volume does the casting have?"
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["volume_m3"], value = 4e-4, unit = "m3", relative_tolerance = 1e-6, calculation = "0.004 * 0.1" }]
+answer = "The volume of the casting is 0.400 dm3."
+
+[[scenario]]
+id = "t-surface-pl"
+kind = "result"
+language = "pl"
+question = "Podaj pole powierzchni odlewu."
+calls = [{ any_of = ["model_summary"] }]
+values = [{ any_of = ["surface_area_m2"], value = 0.052, unit = "m2", relative_tolerance = 1e-6, calculation = "2 * 0.004 + 0.44 * 0.1" }]
+answer = "Pole powierzchni odlewu wynosi 520 cm²."
