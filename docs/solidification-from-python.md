@@ -279,6 +279,8 @@ inputs = SolidificationInputs(
 
 `end_time_s` only has to be long enough: with `stop_when_solid=True` the run ends when all metal is solid. The top of the riser loses heat through the coefficient you give and in no other way. Radiation is not modeled, so if the coefficient does not include it, the riser freezes sooner than calculated.
 
+Above the open riser there is no sand, only a shaft up to the end of the box. The sand gives off no heat to this shaft, unless you give a condition for it in `sides`. In reality some heat leaves there, so the calculated riser stays liquid slightly longer.
+
 ## 4. The estimate
 
 `prepare_solidification` checks the inputs, builds the grid and computes three steps to measure how fast this computer is. If the run would exceed one of your limits, it raises `RunRefusedError`, which says which limit and why.
@@ -326,7 +328,9 @@ riser: solid after 238 s
   last at x = 22.5, y = 27.5, z = 32.5 mm
 ```
 
-@COMMENT@
+The riser freezes last, and the last metal of the casting is right below it. The riser is therefore still liquid while the casting freezes, as it should be. This alone does not prove that the casting is sound: feeding and shrinkage are not calculated.
+
+The plate is only four cells thick here, to keep the example fast. Repeat a real run with a finer `spacing_m` and see how much the times change.
 
 `last_solidification_time_s` is `None` if part of the metal is still liquid at `end_time_s`. The place is the center of one cell; several cells can freeze last at almost the same time.
 
