@@ -16,6 +16,7 @@ from mrfoundry.solid.conditions import (
     PrescribedTemperature,
     RunSettings,
     Side,
+    SymmetryPlane,
     Thermocouple,
 )
 from mrfoundry.solid.conduction import ConductionProblem
@@ -54,6 +55,7 @@ __all__ = [
     "RunSettings",
     "Side",
     "SolidificationResult",
+    "SymmetryPlane",
     "ThermalState",
     "Thermocouple",
     "ThermocoupleRecord",

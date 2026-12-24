@@ -29,7 +29,8 @@ Size of the mold box
 The outer sides of the mold are adiabatic unless the caller says otherwise. That is no
 disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
 than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
-all metal is solid, the box is too small for the result, and the run warns.
+all metal is solid, the box is too small for the result, and the run warns. A side given as
+:class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may get hot.
 """
 
 from __future__ import annotations
