@@ -48,7 +48,6 @@ _HELPERS = """\
 """
 
 _BLOCK = "#9100 = BLOCK('',#9000,40.,40.,40.);"
-_PLAIN_BLOCK = r"StepShape_Block"
 
 
 def _box_text(tmp_path: Path) -> str:
@@ -121,21 +120,21 @@ def _assert_reads(path: Path, volume: float = BOX_VOLUME_M3) -> None:
 
 # Solids of a type OCCT has a class for. {face} and {solid} are entities of the box.
 _RESOLVED = {
-    "StepShape_Block": "BLOCK('',#9000,40.,40.,40.)",
-    "StepShape_Sphere": "SPHERE('',20.,#9001)",
-    "StepShape_Torus": "TORUS('',#9005,20.,5.)",
-    "StepShape_RightCircularCylinder": "RIGHT_CIRCULAR_CYLINDER('',#9005,20.,5.)",
-    "StepShape_RightCircularCone": "RIGHT_CIRCULAR_CONE('',#9005,20.,5.,0.1)",
-    "StepShape_RightAngularWedge": "RIGHT_ANGULAR_WEDGE('',#9000,40.,40.,40.,10.)",
-    "StepShape_ExtrudedAreaSolid": "EXTRUDED_AREA_SOLID('',#9008,#9002,40.)",
-    "StepShape_RevolvedAreaSolid": "REVOLVED_AREA_SOLID('',#9008,#9005,3.)",
-    "StepShape_ExtrudedFaceSolid": "EXTRUDED_FACE_SOLID('',{face},#9002,40.)",
-    "StepShape_RevolvedFaceSolid": "REVOLVED_FACE_SOLID('',{face},#9005,3.)",
-    "StepShape_SolidReplica": "SOLID_REPLICA('',{solid},#9101)",
-    "StepShape_HalfSpaceSolid": "HALF_SPACE_SOLID('',#9006,.T.)",
-    "StepShape_BooleanResult": "BOOLEAN_RESULT('',.UNION.,{solid},{solid})",
+    "BLOCK": "BLOCK('',#9000,40.,40.,40.)",
+    "SPHERE": "SPHERE('',20.,#9001)",
+    "TORUS": "TORUS('',#9005,20.,5.)",
+    "RIGHT_CIRCULAR_CYLINDER": "RIGHT_CIRCULAR_CYLINDER('',#9005,20.,5.)",
+    "RIGHT_CIRCULAR_CONE": "RIGHT_CIRCULAR_CONE('',#9005,20.,5.,0.1)",
+    "RIGHT_ANGULAR_WEDGE": "RIGHT_ANGULAR_WEDGE('',#9000,40.,40.,40.,10.)",
+    "EXTRUDED_AREA_SOLID": "EXTRUDED_AREA_SOLID('',#9008,#9002,40.)",
+    "REVOLVED_AREA_SOLID": "REVOLVED_AREA_SOLID('',#9008,#9005,3.)",
+    "EXTRUDED_FACE_SOLID": "EXTRUDED_FACE_SOLID('',{face},#9002,40.)",
+    "REVOLVED_FACE_SOLID": "REVOLVED_FACE_SOLID('',{face},#9005,3.)",
+    "SOLID_REPLICA": "SOLID_REPLICA('',{solid},#9101)",
+    "HALF_SPACE_SOLID": "HALF_SPACE_SOLID('',#9006,.T.)",
+    "BOOLEAN_RESULT": "BOOLEAN_RESULT('',.UNION.,{solid},{solid})",
     # A CSG_SOLID of primitives is rejected before: OCCT reports a syntax error for it.
-    "StepShape_CsgSolid": "CSG_SOLID('',#9102)",
+    "CSG_SOLID": "CSG_SOLID('',#9102)",
 }
 
 # Solids of a type OCCT has no class for, or written as a complex entity.
@@ -166,7 +165,7 @@ def test_a_solid_occt_does_not_translate_is_rejected(tmp_path: Path, kind: str, 
 def test_each_solid_is_counted_once(tmp_path: Path) -> None:
     entities = f"{_BLOCK}\n#9101 = SPHERE('',20.,#9001);"
     text = _with_item(_box_text(tmp_path), "#9100,#9101,#9100")
-    _assert_rejected(_write(tmp_path, text, entities), _PLAIN_BLOCK, count=2)
+    _assert_rejected(_write(tmp_path, text, entities), "BLOCK", count=2)
 
 
 def test_the_step_reader_reports_the_solid_as_an_import_error(tmp_path: Path) -> None:
@@ -181,7 +180,7 @@ def test_a_solid_placed_through_a_mapped_item_is_rejected(tmp_path: Path) -> Non
         f"{_BLOCK}\n{_representation(text, '#9000,#9100')}\n"
         "#9300 = MAPPED_ITEM('',#9301,#9000);\n#9301 = REPRESENTATION_MAP(#9000,#9200);"
     )
-    _assert_rejected(_write(tmp_path, _with_item(text, "#9300"), entities), _PLAIN_BLOCK)
+    _assert_rejected(_write(tmp_path, _with_item(text, "#9300"), entities), "BLOCK")
 
 
 @pytest.mark.parametrize("pair", ["{box},#9200", "#9200,{box}"])
@@ -192,7 +191,7 @@ def test_a_solid_in_a_related_representation_is_rejected(tmp_path: Path, pair: s
         f"{_BLOCK}\n{_representation(text, '#9000,#9100')}\n"
         f"#9300 = SHAPE_REPRESENTATION_RELATIONSHIP('','',{pair});"
     )
-    _assert_rejected(_write(tmp_path, text, entities), _PLAIN_BLOCK)
+    _assert_rejected(_write(tmp_path, text, entities), "BLOCK")
 
 
 @pytest.mark.parametrize("replace_solid", [False, True])
@@ -200,7 +199,35 @@ def test_a_solid_in_a_component_of_an_assembly_is_rejected(
     tmp_path: Path, replace_solid: bool
 ) -> None:
     text = _with_item(_assembly_text(tmp_path), "#9100", replace_solid=replace_solid)
-    _assert_rejected(_write(tmp_path, text, _BLOCK), _PLAIN_BLOCK)
+    _assert_rejected(_write(tmp_path, text, _BLOCK), "BLOCK")
+
+
+@pytest.mark.parametrize("solid", ["#9100", "#9101"])
+def test_a_relationship_occt_does_not_follow_does_not_reject_the_file(
+    tmp_path: Path, solid: str
+) -> None:
+    # The box is related to #9201, and only that one to the representation with the extra solid.
+    text = _box_text(tmp_path)
+    box = _instance(text, "ADVANCED_BREP_SHAPE_REPRESENTATION")
+    extra = _representation(text, f"#9000,{solid}")
+    middle = _representation(text, "#9000").replace("#9200 =", "#9201 =")
+    entities = (
+        f"{_BLOCK}\n#9101 = MANIFOLD_SOLID_BREP('',{_instance(text, 'CLOSED_SHELL')});\n"
+        f"{extra}\n{middle}\n"
+        f"#9300 = SHAPE_REPRESENTATION_RELATIONSHIP('','',{box},#9201);\n"
+        "#9301 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#9201,#9200);"
+    )
+    _assert_reads(_write(tmp_path, text, entities))
+
+
+def test_many_unresolved_items_do_not_slow_the_read_down(tmp_path: Path) -> None:
+    # 8000 such items took 47 s when each one searched the whole item list again.
+    names = [f"#{number}" for number in range(10000, 18000)]
+    entities = "\n".join(f"{name} = POINT_PATH('',$,(#9001,#9004));" for name in names)
+    path = _write(tmp_path, _with_item(_box_text(tmp_path), ",".join(names)), entities)
+    assert volume_m3(read_step(path, timeout_s=20.0)) == pytest.approx(
+        BOX_VOLUME_M3, rel=VOLUME_RTOL
+    )
 
 
 def test_an_assembly_of_solids_occt_translates_reads(tmp_path: Path) -> None:

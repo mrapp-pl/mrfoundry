@@ -83,6 +83,7 @@ from OCP.StepShape import (
     StepShape_Face,
     StepShape_FaceBasedSurfaceModel,
     StepShape_HalfSpaceSolid,
+    StepShape_ManifoldSolidBrep,
     StepShape_OrientedEdge,
     StepShape_RightAngularWedge,
     StepShape_RightCircularCone,
@@ -235,6 +236,7 @@ _SOLID_TYPES = (
 
 # The STEP names of the entities that stand for a solid body, for an entity OCCT does not
 # resolve: a type it has no class for, or a complex entity of an unregistered combination.
+# A complex B-rep solid is in the list, because OCCT does not translate it in that form.
 # These are ``solid_model`` and ``half_space_solid`` with their subtypes, ``boolean_result``
 # and the CSG primitives in the AP242 schema (ISO 10303-242,
 # ``ap242_managed_model_based_3d_engineering_mim_lf``), without the 2D ones.
@@ -836,14 +838,19 @@ def _dropped_solids(reader: STEPControl_Reader, file_path: Path) -> list[str]:
     the representations are compared with the results of the transfer. An item counts when it
     is of a type that stands for a solid (:data:`_SOLID_TYPES`, or :data:`_SOLID_NAMES` for one
     OCCT does not resolve). Curves, points, axes, annotations, surfaces and tessellated items
-    are not compared. A solid that only defines another one, such as the ``BLOCK`` in a
-    ``CSG_SOLID``, is not an item itself.
+    are not compared, and neither is a B-rep solid, a type OCCT does translate
+    (:func:`_transfer_losses` covers one it fails to build). A solid that only defines another
+    one, such as the ``BLOCK`` in a ``CSG_SOLID``, is not an item itself.
 
     The representations are those OCCT built a shape from and those that define the shape of a
     product, with everything they place or relate to (:func:`_used_representations`). OCCT adds
     up all representations of a product. When one of them only repeats the part in another form
     (a CSG model next to its B-rep), the file is still rejected, because that is not visible in
     the file.
+
+    Not found: a solid behind an entity OCCT does not resolve, for example in an
+    ``ELEMENTARY_BREP_SHAPE_REPRESENTATION``, or placed by a ``MAPPED_ITEM`` that is written as
+    a complex entity. OCCT leaves out everything in there, B-rep solids too.
     """
     model = reader.StepModel()
     entities = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
@@ -858,15 +865,19 @@ def _dropped_solids(reader: STEPControl_Reader, file_path: Path) -> list[str]:
         if binder is not None and binder.HasResult():
             built.add(id(process.Mapped(number)))
     dropped: dict[int, str] = {}
-    unresolved: list[int] = []
+    unresolved: set[int] = set()
     for representation in _used_representations(entities, built):
         for number in range(1, representation.NbItems() + 1):
             item = representation.ItemsValue(number)
             if item is None:
-                unresolved.append(position[id(representation)])
-            elif isinstance(item, _SOLID_TYPES) and id(item) not in built:
+                unresolved.add(position[id(representation)])
+            elif (
+                isinstance(item, _SOLID_TYPES)
+                and not isinstance(item, StepShape_ManifoldSolidBrep)
+                and id(item) not in built
+            ):
                 index = position[id(item)]
-                dropped[index] = _entity_name(index, item)
+                dropped[index] = f"{_step_name(item)} (entity {index} in the file)"
     if unresolved:
         dropped.update(_unresolved_solids(entities, unresolved, file_path))
     return [dropped[index] for index in sorted(dropped)]
@@ -875,14 +886,18 @@ def _dropped_solids(reader: STEPControl_Reader, file_path: Path) -> list[str]:
 def _used_representations(entities: list[object], built: set[int]) -> list[StepRepr_Representation]:
     """The representations the shape of a product is made of.
 
-    Starts from the shape representations OCCT built (their ``id`` is in ``built``) and those a
-    ``SHAPE_DEFINITION_REPRESENTATION`` gives to a product, and follows mapped items and
-    ``SHAPE_REPRESENTATION_RELATIONSHIP`` in both directions, as OCCT does. The second start is
+    These are the shape representations OCCT built (their ``id`` is in ``built``), those a
+    ``SHAPE_DEFINITION_REPRESENTATION`` gives to a product, and those a
+    ``SHAPE_REPRESENTATION_RELATIONSHIP`` ties directly to one of the latter, in either
+    direction, together with everything they place with mapped items. The ones of a product are
     needed because OCCT records nothing for a representation that holds only solids it does not
-    translate. A representation of a drawing, of construction geometry or of a feature
-    (``SHAPE_ASPECT``) is not reached unless OCCT built a shape from it.
+    translate. As in OCCT, a relationship is followed for one step only, and one with a
+    transformation is not followed: it places a component, which is a product itself. A
+    representation of a drawing, of construction geometry or of a feature (``SHAPE_ASPECT``) is
+    not reached unless OCCT built a shape from it.
     """
     pending: list[StepRepr_Representation] = []
+    defining: list[StepRepr_Representation] = []
     related: dict[int, list[StepRepr_Representation]] = {}
     for entity in entities:
         if isinstance(entity, StepShape_ShapeRepresentation) and id(entity) in built:
@@ -895,21 +910,24 @@ def _used_representations(entities: list[object], built: set[int]) -> list[StepR
                 and definition is not None
                 and isinstance(definition.Definition().Value(), StepBasic_ProductDefinition)
             ):
-                pending.append(used)
-        elif isinstance(entity, StepRepr_ShapeRepresentationRelationship):
+                defining.append(used)
+        elif isinstance(entity, StepRepr_ShapeRepresentationRelationship) and not isinstance(
+            entity, StepRepr_ShapeRepresentationRelationshipWithTransformation
+        ):
             first, second = entity.Rep1(), entity.Rep2()
             if isinstance(first, StepShape_ShapeRepresentation) and isinstance(
                 second, StepShape_ShapeRepresentation
             ):
                 related.setdefault(id(first), []).append(second)
                 related.setdefault(id(second), []).append(first)
+    for used in defining:
+        pending.extend([used, *related.get(id(used), [])])
     found: dict[int, StepRepr_Representation] = {}
     while pending:
         representation = pending.pop()
         if id(representation) in found:
             continue
         found[id(representation)] = representation
-        pending.extend(related.get(id(representation), []))
         pending.extend(
             mapped for _item, mapped in _mapped_items(representation) if mapped is not None
         )
@@ -917,7 +935,7 @@ def _used_representations(entities: list[object], built: set[int]) -> list[StepR
 
 
 def _unresolved_solids(
-    entities: list[object], representations: list[int], file_path: Path
+    entities: list[object], representations: set[int], file_path: Path
 ) -> dict[int, str]:
     """The solids OCCT does not resolve among the items of ``representations``, by position.
 
@@ -941,6 +959,12 @@ def _unresolved_solids(
             if solid is not None:
                 solids[index] = f"{solid} (entity {index} in the file)"
     return solids
+
+
+def _step_name(entity: object) -> str:
+    """The STEP type name of an entity OCCT has a class for: ``BLOCK`` for ``StepShape_Block``."""
+    name = type(entity).__name__.partition("_")[2]
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).upper()
 
 
 def _type_names(entity: StepData_UndefinedEntity) -> Iterator[str]:
