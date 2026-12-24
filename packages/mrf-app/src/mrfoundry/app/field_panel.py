@@ -91,10 +91,13 @@ from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     CUT_BODY_QUANTITY,
+    CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
     OPEN_TOP_AREA_RATIO_QUANTITY,
+    THIN_CUT_END_QUANTITY,
+    WHOLE_BODY_QUANTITY,
 )
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -121,6 +124,7 @@ from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
+    UNCUT_CASTING_QUANTITY,
 )
 
 __all__ = [
@@ -713,8 +717,14 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The symmetry plane of the solidification simulation lies in the mold, not in the "
                 "metal. If the model is a casting cut in half there, the calculated times can be "
-                "much too short. Model the whole casting. The plane is right only where the mold "
-                "holds the mirror image of the casting on the other side of it."
+                "much too short: give that side a sand thickness of 0. The plane is right only "
+                "where the mold holds the mirror image of the casting on the other side of it."
+            )
+        if warning.quantity == UNCUT_CASTING_QUANTITY:
+            return self.tr(
+                "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "
+                "not the casting. If the casting is cut in half there, cut the risers and the "
+                "gating at the same plane; otherwise the calculated times can be much too short."
             )
         if warning.quantity == SURFACE_BODIES_QUANTITY:
             return self.tr(
@@ -821,6 +831,23 @@ class FieldPanel(QDockWidget):
                 "The voxel grid of the casting and the mold cuts off part of a chill or a sleeve "
                 "(voxels: {count}). Give a larger sand thickness on that side."
             ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CUT_GAP_QUANTITY:
+            return self.tr(
+                "A body, or a part of it, ends just before the plane where metal is cut, with mold "
+                "between them. If it is cut at the same plane, make the faces of the cut lie in "
+                "one plane."
+            )
+        if warning.quantity == THIN_CUT_END_QUANTITY:
+            return self.tr(
+                "A body is too thin for the grid at the plane where metal is cut, so it has no "
+                "voxels there. Use a finer grid."
+            )
+        if warning.quantity == WHOLE_BODY_QUANTITY:
+            return self.tr(
+                "On a side with a sand thickness of 0 one metal body ends with a flat face at the "
+                "middle of another. If that face is the plane of symmetry, the calculated times "
+                "are wrong: cut all metal bodies there. If it is not, ignore this warning."
+            )
         if warning.quantity == DISPUTED_CELLS_QUANTITY and warning.value is not None:
             return self.tr(
                 "Bodies of different mold materials overlap, and no rule says which one comes "

@@ -811,8 +811,24 @@
         <translation>Materiały pochodzą z profilu odlewni, który jest wersją roboczą: jego wartości nie zostały sprawdzone i wydane.</translation>
     </message>
     <message>
-        <source>The symmetry plane of the solidification simulation lies in the mold, not in the metal. If the model is a casting cut in half there, the calculated times can be much too short. Model the whole casting. The plane is right only where the mold holds the mirror image of the casting on the other side of it.</source>
-        <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie. Zamodeluj cały odlew. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
+        <source>The symmetry plane of the solidification simulation lies in the mold, not in the metal. If the model is a casting cut in half there, the calculated times can be much too short: give that side a sand thickness of 0. The plane is right only where the mold holds the mirror image of the casting on the other side of it.</source>
+        <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie: ustaw po tej stronie grubość masy równą 0. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
+    </message>
+    <message>
+        <source>A body, or a part of it, ends just before the plane where metal is cut, with mold between them. If it is cut at the same plane, make the faces of the cut lie in one plane.</source>
+        <translation>Bryła albo jej część kończy się tuż przed płaszczyzną, w której przecięty jest metal, a między nimi jest masa formierska. Jeśli jest przecięta w tej samej płaszczyźnie, wyrównaj powierzchnie przecięcia do jednej płaszczyzny.</translation>
+    </message>
+    <message>
+        <source>A body is too thin for the grid at the plane where metal is cut, so it has no voxels there. Use a finer grid.</source>
+        <translation>Bryła jest zbyt cienka dla siatki przy płaszczyźnie, w której przecięty jest metal, więc nie ma tam wokseli. Użyj gęstszej siatki.</translation>
+    </message>
+    <message>
+        <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, the calculated times are wrong: cut all metal bodies there. If it is not, ignore this warning.</source>
+        <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
+        <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>
     <message>
         <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or repair the orientation of the triangles.</source>
