@@ -45,6 +45,7 @@ TRACKED_DISTRIBUTIONS: tuple[str, ...] = (
     "mrf-mesh",
     "mrf-analysis",
     "mrf-solid",
+    "mrf-native",
     "trimesh",
     "edt",
     "numpy",

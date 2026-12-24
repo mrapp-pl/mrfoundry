@@ -103,7 +103,7 @@ def test_the_bundle_of_run_47970751142_fails(
     err = capsys.readouterr().err
     assert (
         "no *.dist-info/METADATA in _internal for: cadquery-ocp-novtk, edt, mrf-analysis, mrf-cad, "
-        "mrf-core, mrf-geometry, mrf-project, mrf-solid, mrf-workflow, scipy"
+        "mrf-core, mrf-geometry, mrf-native, mrf-project, mrf-solid, mrf-workflow, scipy"
     ) in err
 
 

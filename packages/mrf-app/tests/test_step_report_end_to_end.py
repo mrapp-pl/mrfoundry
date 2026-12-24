@@ -253,7 +253,8 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     )
 
     _mm(rows["Largest distance"], record["max_distance_m"])
-    assert record["max_distance_m"] == pytest.approx(0.03, rel=1e-6)  # the cylinder radius
+    # The cylinder radius less half a voxel: the voxel centers lie half a voxel off its middle.
+    assert record["max_distance_m"] == pytest.approx(0.03 - 0.5 * SPACING_MM * 1e-3, rel=1e-6)
 
     # --- Modulus: V, A and the reference volume
     _mm(rows["Solidification modulus"], modulus["modulus_m"])
