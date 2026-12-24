@@ -176,7 +176,8 @@ def test_spurious_prominence_is_at_most_half_a_voxel_diagonal(kind: str) -> None
 @pytest.mark.parametrize("spacing_m", [0.0024, None, 0.0032])
 def test_a_slightly_tilted_plate_gives_no_false_alarm(spacing_m: float | None) -> None:
     # With 8, 6 and 6 whole voxels across, the field of a bare grid steps by one voxel edge
-    # and warns (issue #2381, test_hot_spots.py). The exact field does not step.
+    # and warns (issue #2381, test_hot_spots.py). The exact field has no
+    # such step: its spurious prominence is at most half a voxel diagonal.
     plate = t0.plate(0.02, 0.2, 0.2).mesh
     vertices_m = Rotation.from_euler("xyz", (1, 2, 0), degrees=True).apply(plate.vertices_m)
     mesh = SurfaceMesh.from_arrays(vertices_m, plate.faces, merge_vertices=False)

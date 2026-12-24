@@ -240,8 +240,8 @@ estimate gives no place.
 
 A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
 of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
-default threshold it is above the largest spurious prominence measured (0.45 of the
-threshold), so it may be a real hot spot that the grid does not resolve, for example a
+default threshold it is above the bound of a spurious prominence on the exact field (half a
+voxel diagonal, see "Threshold"), so it may be a real hot spot that the grid does not resolve, for example a
 thick section joined to an equally thick one by a neck only slightly thinner. The hot spot
 whose zone holds it carries a warning (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the
 largest such prominence in meters): its zone, and the zone modulus, may cover two hot
@@ -353,7 +353,8 @@ UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
 larger than ``min_prominence_m``, is not a hot spot but may be a real one that the grid does
 not resolve: the hot spot whose zone holds it carries a warning (module docstring,
 "Warnings"). A numerical tolerance: with the default threshold it is half a voxel diagonal,
-above the largest spurious prominence measured; not a physical constant."""
+the bound of a spurious prominence on a field measured to the surface; on the field of a bare grid
+a spurious one can exceed it. Not a physical constant."""
 
 HOT_SPOT_VOXELS_ACROSS_QUANTITY: Final = "hot_spot_voxels_across"
 """Quantity name of the warning about a hot spot that the grid does not resolve."""
