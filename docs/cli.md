@@ -742,16 +742,18 @@ the same route on both grids, the limit is the change with which both allow the 
 For another route it is how much more than the smaller deficit the grid with that deficit allows at
 most.
 
-The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is `not
-converged` when a zone is fed on one grid only, or when a largest deficit changes by more than its
-limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser of
-its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check on
-a finer grid. It names the cause when the grids show it: two ways that are nearly equally wide, a
-zone that exists on one grid only, or zones that touch on one grid only. Another route with a deficit
-within the limit is printed but is no difference. The routes are `not compared` when a riser zone has
-no match at h/2, or when the check finds other zones at h than the stored analysis has. They are `not
-fully checked` when another zone of either grid has no match (an `unmatched route:` line names it) or
-the distances were not measured to the surface.
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
+`not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
+its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
+of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
+on a finer grid. When the route changed and the larger deficit comes from the hot spot of another
+zone on the way, the warning names that hot spot (`past hot spot N`). It names the cause when the
+grids show it: two ways that are nearly equally wide, a zone that exists on one grid only, or zones
+that touch on one grid only. Another route with a deficit within the limit is printed but is no
+difference. The routes are `not compared` when a riser zone has no match at h/2, or when the check
+finds other zones at h than the stored analysis has. They are `not fully checked` when another zone
+of either grid has no match (an `unmatched route:` line names it) or the distances were not measured
+to the surface.
 
 For the dumbbell above (only stdout is shown; the run also prints warnings):
 

@@ -20,6 +20,7 @@ from mrfoundry.analysis.feeding_convergence import (
     FeedingRouteComparison,
     RouteComparison,
     _equal_ways,
+    _past_hot_spot,
     compare_feeding_routes,
 )
 from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison, compare_hot_spots
@@ -124,14 +125,24 @@ def _relabeled(analysis: HotSpotAnalysis, new_label: dict[int, int]) -> HotSpotA
 
 
 @pytest.mark.parametrize(
-    ("seed", "at_h", "at_half_h"),
+    ("seed", "at_h", "past_at_h", "at_half_h", "past_at_half_h"),
     [
-        (51, (4, 3), (4, 2, 1, 3)),  # both ways exist at h/2
-        (13, (4, 1, 3), (4, 3)),  # zones 1 and 3 touch at h only: both ways exist at h
+        (51, (4, 3), "", (4, 2, 1, 3), ", past hot spot 1"),  # both ways exist at h/2
+        (
+            13,
+            (4, 1, 3),
+            ", past hot spot 1",
+            (4, 3),
+            "",
+        ),  # zones 1 and 3 touch at h only: both ways exist at h
     ],
 )
 def test_a_route_that_turns_to_another_way_is_reported(
-    seed: int, at_h: tuple[int, ...], at_half_h: tuple[int, ...]
+    seed: int,
+    at_h: tuple[int, ...],
+    past_at_h: str,
+    at_half_h: tuple[int, ...],
+    past_at_half_h: str,
 ) -> None:
     result = _routes(_plate(seed), 3)
     changed = _zone(result, 4)
@@ -151,9 +162,9 @@ def test_a_route_that_turns_to_another_way_is_reported(
     assert warning.valid_range.max == changed.limit_m
     for text in (
         f"zone 4: largest deficit {changed.coarse.max_deficit_m * 1e3:.2f} mm at h "
-        f"(route {' -> '.join(map(str, at_h))}) but",
+        f"(route {' -> '.join(map(str, at_h))}{past_at_h}) but",
         f"{changed.fine.max_deficit_m * 1e3:.2f} mm at h/2 "
-        f"(route {' -> '.join(map(str, at_half_h))}), more than the grid at ",
+        f"(route {' -> '.join(map(str, at_half_h))}{past_at_half_h}), more than the grid at ",
         f"; {EQUAL_WAYS}: plan for at least the larger deficit, or check on a finer grid",
     ):
         assert text in warning.message
@@ -178,6 +189,27 @@ def test_another_route_beyond_what_one_grid_allows_is_a_difference() -> None:
     assert "more than the grid at h allows for its route" in changed.warning.message
 
 
+def test_the_hot_spot_on_the_way_has_the_zone_number_at_h() -> None:
+    comparison = _plate(51)
+    new_label = {1: 2, 2: 1, 3: 3, 4: 4}
+    turned = compare_hot_spots(comparison.coarse, _relabeled(comparison.fine, new_label))
+    warning = _zone(_routes(turned, 3), 4).warning
+    assert warning is not None
+    assert "(route 4 -> 2 -> 1 -> 3, past hot spot 1)" in warning.message
+    # Without a match it has its number at h/2.
+    lost = tuple(match for match in turned.matches if match.coarse_zone != 1)
+    warning = _zone(_routes(dataclasses.replace(turned, matches=lost), 3), 4).warning
+    assert warning is not None
+    assert "(route 4 -> 2 -> [2 at h/2] -> 3, past hot spot [2 at h/2])" in warning.message
+
+
+def test_the_hot_spot_of_the_fed_zone_itself_is_not_named() -> None:
+    result = _routes(_plate(51), 3)
+    own, other = _zone(result, 1).fine, _zone(result, 4).fine
+    assert _past_hot_spot(own, [str(zone) for zone in own.zones]) == ""
+    assert _past_hot_spot(other, [str(zone) for zone in other.zones]) == ", past hot spot 1"
+
+
 def test_an_unchanged_route_beyond_its_limit_names_the_grid_error() -> None:
     comparison = _row()
     route = _zone(_routes(comparison, 1), 2)
@@ -190,6 +222,7 @@ def test_an_unchanged_route_beyond_its_limit_names_the_grid_error() -> None:
     assert changed.agrees is False
     assert changed.cause is None
     assert changed.warning is not None
+    assert "past hot spot" not in changed.warning.message
     assert "(route 2 -> 1), more than the grid error explains: plan for at least" in (
         changed.warning.message
     )
@@ -372,6 +405,21 @@ def test_a_riser_zone_without_a_match_leaves_the_routes_unchecked(risers: tuple[
     assert warning.quantity == FEEDING_ROUTES_UNCHECKED_QUANTITY
     assert warning.value == 3 - len(risers)
     assert "the hot spot of riser zone 3 has no counterpart at h/2" in warning.message
+
+
+def test_the_unmatched_zones_of_both_grids_are_listed_without_a_comparison() -> None:
+    comparison = _row()
+    (first, second, third) = comparison.matches
+    small = compare_hot_spots(_analyze(SMALL_BLOCK, 0.005), _analyze(SMALL_BLOCK, 0.0025))
+    lost = dataclasses.replace(comparison, matches=(first,), unmatched_fine=small.unmatched_fine)
+    result = _routes(lost, third.coarse_zone)
+    assert result.not_compared is not None
+    assert result.unmatched_zones == (second.coarse_zone,)  # the reason names the riser zone
+    assert result.unmatched_fine_zones == (3,)
+    # Among other zones the label of the riser is no reason to leave a zone out.
+    other = _relabeled(comparison.coarse, {1: 2, 2: 3, 3: 1})
+    result = compare_feeding_routes(feeding_routes(other, [3]), lost)
+    assert result.unmatched_zones == (2, 3)
 
 
 def test_a_zone_without_a_match_is_listed() -> None:

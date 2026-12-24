@@ -37,8 +37,10 @@ after the zones and store nothing either:
   output.
 
 With both, :func:`~mrfoundry.analysis.feeding_convergence.compare_feeding_routes` finds the routes
-at h/2 as well: one ``route match:`` line for each zone and a ``route result:`` line, a verdict of
-its own next to that of the hot spots and necks.
+at h/2 as well. A ``route match:`` line gives both routes of a zone and their largest deficits, the
+``route limit:`` line below it the largest change that is no difference and the true deficits that
+each grid allows, an ``unmatched route:`` line a zone that exists on one grid only. The
+``route result:`` line is a verdict of its own next to that of the hot spots and necks.
 
 Every neck line says how much smaller and larger than the printed radius the true one can be
 because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.

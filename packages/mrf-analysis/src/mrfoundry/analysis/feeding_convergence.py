@@ -49,6 +49,9 @@ the grids show it:
 * *Zones that touch on one grid only.* Neither grid has both ways, so their widths cannot be
   compared.
 
+It also names the hot spot behind the larger deficit when that is not the hot spot of the fed zone:
+a riser there is an alternative to the padding.
+
 Not checked
 -----------
 
@@ -149,10 +152,14 @@ class RouteComparison:
     @property
     def fine_route_text(self) -> str:
         """The route at h/2 in the zone labels at h; a zone without a match in its own label."""
-        return " -> ".join(
+        return " -> ".join(self._fine_zone_texts)
+
+    @property
+    def _fine_zone_texts(self) -> list[str]:
+        return [
             f"[{fine} at h/2]" if zone is None else str(zone)
             for zone, fine in zip(self.fine_zones, self.fine.zones, strict=True)
-        )
+        ]
 
     @property
     def deficit_change_m(self) -> float | None:
@@ -336,6 +343,15 @@ def _cause(
     return f"zones that touch on one grid only: {', '.join(contacts)}" if contacts else None
 
 
+def _past_hot_spot(route: FeedingRoute, zone_texts: list[str]) -> str:
+    """Names the hot spot behind the largest deficit when it is not that of the fed zone: a riser
+    there is another way to avoid the padding."""
+    worst = max(route.necks, key=lambda neck: neck.deficit_m)
+    if worst.far_peak_zone == route.zone:
+        return ""
+    return f", past hot spot {zone_texts[route.zones.index(worst.far_peak_zone)]}"
+
+
 def _route_warning(route: RouteComparison) -> RuleWarning | None:
     if route.agrees is not False:
         return None
@@ -358,17 +374,21 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
         )
     assert route.deficit_change_m is not None  # fed on both grids
     assert route.limit_m is not None  # without a limit it is unchecked
+    coarse_past = fine_past = ""
     if route.same_route:
         beyond = "the grid error explains"
+    elif route.deficit_change_m > 0.0:
+        beyond = "the grid at h allows for its route"
+        fine_past = _past_hot_spot(route.fine, route._fine_zone_texts)
     else:
-        smaller = "h" if route.deficit_change_m > 0.0 else "h/2"
-        beyond = f"the grid at {smaller} allows for its route"
+        beyond = "the grid at h/2 allows for its route"
+        coarse_past = _past_hot_spot(route.coarse, [str(zone) for zone in route.coarse.zones])
     cause = "" if route.cause is None else f"; {route.cause}"
     message = (
         f"zone {zone}: largest deficit {route.coarse.max_deficit_m * 1e3:.2f} mm at h (route "
-        f"{coarse_path}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
-        f"{route.fine_route_text}), more than {beyond}{cause}: plan for at least the larger "
-        "deficit, or check on a finer grid"
+        f"{coarse_path}{coarse_past}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
+        f"{route.fine_route_text}{fine_past}), more than {beyond}{cause}: plan for at least the "
+        "larger deficit, or check on a finer grid"
     )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
@@ -442,7 +462,14 @@ def compare_feeding_routes(
     to_fine = {match.coarse_zone: match.fine_zone for match in comparison.matches}
     lost = [zone for zone in risers if zone not in to_fine]
     not_compared: str | None = None
-    if not _same_zones(routes.analysis, comparison.coarse):
+    same_zones = _same_zones(routes.analysis, comparison.coarse)
+    unmatched = tuple(
+        spot.zone
+        for spot in comparison.coarse.hot_spots
+        # The labels of the risers mean nothing among other zones.
+        if spot.zone not in to_fine and not (same_zones and spot.zone in risers)
+    )
+    if not same_zones:
         not_compared = "the convergence check finds other hot spots at h than the analysis"
     elif lost:
         names = f"zone {lost[0]}" if len(lost) == 1 else "zones " + ", ".join(map(str, lost))
@@ -462,7 +489,7 @@ def compare_feeding_routes(
             riser_zones=risers,
             fine=None,
             routes=(),
-            unmatched_zones=(),
+            unmatched_zones=unmatched,
             unmatched_fine_zones=unmatched_fine,
             not_compared=not_compared,
             warnings=(warning,) if count else (),
@@ -498,7 +525,7 @@ def compare_feeding_routes(
         riser_zones=risers,
         fine=fine,
         routes=compared,
-        unmatched_zones=tuple(r.zone for r in coarse.routes if r.zone not in to_fine),
+        unmatched_zones=unmatched,
         unmatched_fine_zones=unmatched_fine,
         warnings=tuple(warnings),
     )
