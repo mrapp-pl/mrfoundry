@@ -541,8 +541,6 @@ def _read_word_sum(
 _IS_RE: Final = re.compile(
     rf"(?<!\w)(?:{'|'.join(lexicon.gives_words for lexicon in LEXICONS.values())}) $", re.IGNORECASE
 )
-    rf"(?<!\w)(?:{'|'.join(lexicon.gives_words for lexicon in LEXICONS.values())}) $", re.IGNORECASE
-)
 _INEXACT_RE: Final = re.compile(r"-(?:odd|ish|something|plus|to|some)(?!\w)", re.IGNORECASE)
 
 
