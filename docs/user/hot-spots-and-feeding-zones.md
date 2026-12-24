@@ -45,6 +45,18 @@ here means *thickest place in the geometric sense*. Whatever you decide from it,
 label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
 carries it already (see below).
 
+**Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
+no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
+Look for such junctions yourself, or check them with a solidification simulation (neither the app
+nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
+grid can miss it; a finer voxel spacing finds it more reliably.
+
+**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
+of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
+a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
+the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
+by hand instead, and do not count the area where the wall joins it as cooling surface.
+
 ## How to read the table
 
 For each zone the step gives:
