@@ -15,7 +15,9 @@ exported as separate bodies, give their union, and a void inside a body stays em
 single body the count is 0 or 1, the same as the parity of the crossings. When the
 triangles are not consistently oriented the roles are unknown and the parity rule is used
 (a center is inside when an odd number of crossings lie below it); it removes the overlap
-of overlapping bodies, and the import reports the inconsistent orientation.
+of overlapping bodies. The import turns single triangles that face the wrong way
+(:mod:`mrfoundry.geometry.triangle_orientation`), so this is left for surfaces it cannot
+repair without a guess, which it reports, and for meshes built in code.
 
 Ties are broken by sampling every voxel center a small, fixed distance off its nominal
 position, in the +x, +y and +z directions. In x and y this moves the rays off the mesh edges

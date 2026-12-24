@@ -491,8 +491,15 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "overlaps between them were not checked."
         ),
         "inconsistent_winding": (
-            "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+            "Neighboring triangles have opposite orientation; the volume is unreliable. Where "
+            "bodies overlap, the voxel grid is empty; repair the orientation in CAD. If "
             "the model has several separate bodies, overlaps between them were not checked."
+        ),
+        "triangles_turned": (
+            "Some triangles of the surface faced the other way than their neighbors and were "
+            "turned at import. Each closed part of the surface now faces the way most of its "
+            "area does in the file. If a repaired part lies inside a body, check that a cavity "
+            "was not taken for metal, or metal for a cavity."
         ),
         "inverted": (
             "The surface, or one of the separate bodies of the model, is closed but its "

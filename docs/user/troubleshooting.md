@@ -246,9 +246,22 @@ The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
 `ImportWarningCode`; panel texts in `mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts`, source
 column):
 
-- "Neighboring triangles have opposite orientation; the volume is unreliable. If the model has
-  several separate bodies, overlaps between them were not checked." Fix the triangle orientation
-  in CAD and import the model again. The second sentence means the same as for a surface that
+- "Some triangles of the surface faced the other way than their neighbors and were turned at
+  import. ..." The analysis uses the repaired surface, the same for the volume, the voxel grid and
+  the modulus; the file is not changed. The tooltip of the warnings and the command line give the
+  number of triangles. In a closed part of the surface, neighbors fix each other's orientation, but
+  not which side is the outside: the import takes the side that most of the area has in the file.
+  For a part inside a body, this side decides between cavity and metal. Then at least two thirds of
+  the area must agree, and the tooltip and the command line give the size and the position of the
+  part and say what it was taken for: check it in CAD. The import does not turn a whole body or the
+  wall of a cavity whose normals all point the wrong way. An older version left the overlap of two
+  bodies empty in such a model, so analyze such a project again.
+- "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
+  the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
+  of a closed part of the surface faces each way, it has no inside and outside, or more than two
+  triangles meet at an edge, as where two bodies share an edge. Fix the
+  triangle orientation in CAD and import the model again. A finer voxel spacing does not fill the
+  overlap. The last sentence means the same as for a surface that
   [is not watertight](#the-surface-is-not-watertight).
 - "The surface, or one of the separate bodies of the model, is closed but its normals point
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
@@ -527,6 +540,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   finer spacing makes the error smaller but does not bring the distance to the surface back: next to
   its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
   cut to the round of a cylinder, merge them in CAD.
+- "The voxel volume was not checked against the model: the triangles of the surface mesh are not
+  consistently oriented ..." The import could not repair the orientation, see
+  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis

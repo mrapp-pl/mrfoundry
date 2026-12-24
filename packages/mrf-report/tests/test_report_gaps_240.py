@@ -184,7 +184,8 @@ def test_inconsistent_winding_says_that_overlaps_were_not_checked(tmp_path: Path
     report = _report(tmp_path, [], import_parameters={"warnings": "inconsistent_winding"})
     assert (
         "<li><strong>inconsistent_winding</strong>: Neighboring triangles have opposite "
-        "orientation; the volume is unreliable. If the model has several separate bodies, "
+        "orientation; the volume is unreliable. Where bodies overlap, the voxel grid is empty; "
+        "repair the orientation in CAD. If the model has several separate bodies, "
         "overlaps between them were not checked.</li>"
     ) in report
 
