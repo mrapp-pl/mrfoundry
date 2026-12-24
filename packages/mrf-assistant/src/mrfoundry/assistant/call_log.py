@@ -13,15 +13,28 @@ it is valid; a number without a unit is refused. :meth:`LoggedData.numbers` list
 numbers with their units. A number inside a text or a key is not listed: a text may come
 from a CAD file or a user, so it is never a source of numbers.
 
-``inputs`` holds what the caller of the tool asked for. When the caller is a language
-model, a number there is the model's own and is no evidence for an answer. An output may
-repeat an input, so an equal number in the output is no evidence either when it is only
-such a copy.
+Every number also has an origin, set by the code around the tool (:data:`NumberOrigin`):
 
-A number in a :class:`LoggedWarning` has a unit only when the warning states one, and warnings
-are not listed by :meth:`LoggedData.numbers`: they qualify an answer and are no evidence for
-a number in it. The log does not check that a value outside its range has a warning (rule 11
-in AGENTS.md); that is up to the function behind the tool.
+- ``computed``: the tool calculated it or read it from the model, the project or a stored
+  result.
+- ``entered``: the engineer gave it to the application. It is evidence for "given by the
+  engineer", not for a calculated result.
+- ``argument``: it repeats what the caller of the tool passed. When the caller is a language
+  model, that is the model's own number and no evidence for anything. All numbers in
+  ``inputs`` have this origin.
+
+The log cannot check an origin in ``output``. A wrapper that calls a repeated argument
+``computed`` lets a model pass its own number off as a result.
+
+Limits and warnings
+-------------------
+
+The limits of ``valid_range`` of a number in an output, and ``value`` and ``valid_range`` of a
+:class:`LoggedWarning`, are not listed by :meth:`LoggedData.numbers`. They are evidence for an
+answer that names that limit or repeats that warning, and for nothing else: the value in a
+warning may be an argument of the call. A number in a warning has a unit only when the
+warning states one. The log does not check that a value outside its range has a warning (rule
+11 in AGENTS.md); that is up to the function behind the tool.
 :attr:`LoggedNumber.in_valid_range` tells.
 
 All text in a record (values, keys, warning and error messages) is data. It must never be
@@ -40,10 +53,14 @@ data cannot be pickled or deep-copied.
 between ``1`` and ``1.0``, and the sign of ``-0.0``. JSON has no NaN and no infinities:
 they are written as the strings ``"NaN"``, ``"Infinity"`` and ``"-Infinity"``, as in
 :mod:`mrfoundry.core.validity`, and read back as floats only where a :class:`NumberSpec`
-says that the value is a number. The log is a record, not a protection against forgery: a
-changed file is detected only when it breaks the rules above or the order of the ids.
+says that the value is a number. A stored log is a file that anybody can edit, so reading it
+applies every check of :meth:`CallLog.append`, and also refuses unknown fields, a key given
+twice, a number too large or too small for a float and a text that is too long. This is no
+protection against forgery: a changed file is detected only when it breaks one of these rules
+or the order of the ids.
 """
 
+import json
 import math
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
@@ -73,11 +90,13 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange
 __all__ = [
     "CALL_LOG_FORMAT",
     "CALL_LOG_SCHEMA_VERSION",
+    "MAX_LOG_CHARACTERS",
     "MAX_NESTING",
     "CallLog",
     "LoggedData",
     "LoggedNumber",
     "LoggedWarning",
+    "NumberOrigin",
     "NumberSpec",
     "ToolCallRecord",
     "ToolError",
@@ -92,6 +111,13 @@ CALL_LOG_SCHEMA_VERSION: Final = 1
 MAX_NESTING: Final = 32
 """Largest depth of lists and mappings inside :attr:`LoggedData.data`. A limit of the file
 format, not a physical constant: it keeps every record readable by the JSON parser."""
+
+MAX_LOG_CHARACTERS: Final = 16 * 1024 * 1024
+"""Longest JSON document that :meth:`CallLog.from_json` reads by default. A limit against a
+damaged or hostile file, not a physical constant."""
+
+NumberOrigin = Literal["computed", "entered", "argument"]
+"""Where a number comes from (module docstring, "Numbers")."""
 
 _CALL_ID_PREFIX: Final = "call-"
 
@@ -124,9 +150,14 @@ def _escaped_utf8(value: object) -> object:
 
 
 def _exact_float(value: object, info: ValidationInfo) -> object:
+    if value is None:
+        return None
     if info.mode == "json" and isinstance(value, str):
-        return _NON_FINITE.get(value, value)
-    if isinstance(value, Integral) and not isinstance(value, bool):
+        value = _NON_FINITE.get(value, value)
+    # Pydantic would also convert a Decimal or a Fraction, and round it.
+    if not isinstance(value, float | Integral) or isinstance(value, bool):
+        raise ValueError(f"expected a number, not {value!r}")
+    if isinstance(value, Integral):
         try:
             exact = int(float(value)) == int(value)
         except OverflowError:
@@ -143,9 +174,16 @@ def _not_a_text(value: object) -> object:
     return tuple(value) if isinstance(value, Sequence) else value
 
 
-def _unchecked(value: object) -> object:
-    # A range has its own model config, so an instance would be trusted (see _FrozenModel).
-    return dict(value) if isinstance(value, ValidityRange) else value
+def _unchecked(value: object, info: ValidationInfo) -> object:
+    # A range has its own model config, so an instance would be trusted (see _FrozenModel),
+    # and an integer limit would be rounded.
+    if not isinstance(value, ValidityRange | dict):
+        return value
+    fields = dict(value)
+    for limit in fields.keys() & {"min", "max"}:
+        if isinstance(fields[limit], Integral):
+            _exact_float(fields[limit], info)
+    return fields
 
 
 def _to_utc(value: datetime) -> datetime:
@@ -163,6 +201,9 @@ def _iso_time(value: object) -> object:
         return value
     raise ValueError(f"a time must be an ISO 8601 date-time, not {value!r}")
 
+
+_FIRST_ERROR: Final = Field(fail_fast=True)
+"""Stops at the first wrong item. The errors of a million items would fill the memory."""
 
 _AnyText = Annotated[str, BeforeValidator(_escaped_utf8)]
 _Name = Annotated[str, Field(min_length=1), AfterValidator(_utf8)]
@@ -188,12 +229,14 @@ class _FrozenModel(BaseModel):
 
 
 class NumberSpec(_FrozenModel):
-    """Unit and validity range of one number in :attr:`LoggedData.data`."""
+    """Unit, origin and validity range of one number in :attr:`LoggedData.data`."""
 
     path: str
     """Place of the number as a JSON Pointer (RFC 6901), e.g. ``/zones/0/modulus_m``."""
     unit: _SiUnit
     """SI unit, ``"1"`` for a count or a ratio."""
+    origin: NumberOrigin
+    """Where the number comes from. It has no default, so that nobody forgets it."""
     valid_range: _Range | None = None
     """Range where the value is valid, ``None`` when the tool states none."""
 
@@ -209,11 +252,12 @@ class NumberSpec(_FrozenModel):
 
 @dataclass(frozen=True, slots=True)
 class LoggedNumber:
-    """One number of a record with its unit."""
+    """One number of a record with its unit and origin."""
 
     path: str
     value: float | int
     unit: str
+    origin: NumberOrigin
     valid_range: ValidityRange | None
 
     @property
@@ -223,51 +267,60 @@ class LoggedNumber:
 
 
 class _Freezer:
-    """Copies a JSON-like value into read-only containers and collects its numbers."""
+    """Copies a JSON-like value into read-only containers and collects its numbers.
+
+    A place is a tuple of keys and is only written as a path for a number that has one in
+    ``number_paths``. Otherwise a small file with a long key above many items would need a
+    huge amount of memory.
+    """
 
     def __init__(self, number_paths: frozenset[str], *, from_json: bool) -> None:
         self._number_paths = number_paths
         self._from_json = from_json
         self.numbers: dict[str, float | int] = {}
 
-    def freeze(self, value: object, path: str, depth: int) -> object:
+    def freeze(self, value: object, place: tuple[str | int, ...] = ()) -> object:
         if isinstance(value, Mapping | list | tuple):
-            if depth > MAX_NESTING:
+            if len(place) >= MAX_NESTING:
                 raise ValueError(f"the data is nested deeper than {MAX_NESTING} levels")
             if isinstance(value, Mapping):
-                return self._freeze_mapping(value, path, depth)
-            return tuple(
-                self.freeze(item, f"{path}/{index}", depth + 1) for index, item in enumerate(value)
-            )
-        return self._freeze_scalar(value, path)
+                return self._freeze_mapping(value, place)
+            return tuple(self.freeze(item, (*place, index)) for index, item in enumerate(value))
+        return self._freeze_scalar(value, place)
 
     def _freeze_mapping(
-        self, value: Mapping[object, object], path: str, depth: int
+        self, value: Mapping[object, object], place: tuple[str | int, ...]
     ) -> Mapping[str, object]:
         frozen: dict[str, object] = {}
         for raw_key, item in value.items():
             key = self._key(raw_key)
             if key in frozen:
                 raise ValueError(f"the key {key!r} occurs twice")
-            frozen[key] = self.freeze(item, f"{path}/{_escape(key)}", depth + 1)
+            frozen[key] = self.freeze(item, (*place, key))
         return MappingProxyType(frozen)
 
-    def _freeze_scalar(self, value: object, path: str) -> object:
+    def _freeze_scalar(self, value: object, place: tuple[str | int, ...]) -> object:
         if value is None or isinstance(value, bool):
             return value
         if isinstance(value, str):
-            if self._from_json and path in self._number_paths and value in _NON_FINITE:
-                self.numbers[path] = _NON_FINITE[value]
-                return self.numbers[path]
+            if self._from_json and value in _NON_FINITE and _path(place) in self._number_paths:
+                return self._number(_NON_FINITE[value], place)
             # The plain type also for a subclass such as a StrEnum member.
             return _utf8(str.__str__(value))
         if isinstance(value, int):
-            number: float | int = int.__int__(value)
+            number = int.__int__(value)
             str(number)  # ValueError for an integer too long to be written as text
-        elif isinstance(value, float):
-            number = float.__float__(value)
-        else:
-            raise ValueError(f"{path} has the type {type(value).__name__}, which JSON cannot keep")
+            return self._number(number, place)
+        if isinstance(value, float):
+            return self._number(float.__float__(value), place)
+        raise ValueError(
+            f"{_path(place)} has the type {type(value).__name__}, which JSON cannot keep"
+        )
+
+    def _number(self, number: float | int, place: tuple[str | int, ...]) -> float | int:
+        path = _path(place)
+        if path not in self._number_paths:
+            raise ValueError(f"the number at {path} has no unit in number_specs")
         self.numbers[path] = number
         return number
 
@@ -278,8 +331,8 @@ class _Freezer:
         return _utf8(str.__str__(key))
 
 
-def _escape(key: str) -> str:
-    return key.replace("~", "~0").replace("/", "~1")
+def _path(place: tuple[str | int, ...]) -> str:
+    return "".join(f"/{str(key).replace('~', '~0').replace('/', '~1')}" for key in place)
 
 
 def _plain(value: object, *, for_json: bool) -> object:
@@ -305,7 +358,7 @@ class LoggedData(_FrozenModel):
     a ``numpy.float32``. A field name should still end in the unit (``modulus_m``).
     """
 
-    number_specs: tuple[NumberSpec, ...] = ()
+    number_specs: Annotated[tuple[NumberSpec, ...], _FIRST_ERROR] = ()
     """One entry per number in :attr:`data`, no more and no fewer."""
     # Declared after number_specs: its validator needs them.
     data: Mapping[str, Any]
@@ -324,9 +377,7 @@ class LoggedData(_FrozenModel):
             repeated = sorted(path for path, count in Counter(paths).items() if count > 1)
             raise ValueError(f"more than one entry in number_specs for {repeated}")
         freezer = _Freezer(unique_paths, from_json=info.mode == "json")
-        frozen = freezer.freeze(value, "", 1)
-        if missing := sorted(freezer.numbers.keys() - unique_paths):
-            raise ValueError(f"the numbers at {missing} have no unit in number_specs")
+        frozen = freezer.freeze(value)
         if unknown := sorted(unique_paths - freezer.numbers.keys()):
             raise ValueError(f"number_specs names {unknown}, where the data has no number")
         return frozen
@@ -337,10 +388,12 @@ class LoggedData(_FrozenModel):
 
     def numbers(self) -> tuple[LoggedNumber, ...]:
         """Return every number with its unit, in the order of :attr:`number_specs`."""
-        values = _Freezer(frozenset(), from_json=False)
-        values.freeze(self.data, "", 1)
+        values = _Freezer(frozenset(spec.path for spec in self.number_specs), from_json=False)
+        values.freeze(self.data)
         return tuple(
-            LoggedNumber(spec.path, values.numbers[spec.path], spec.unit, spec.valid_range)
+            LoggedNumber(
+                spec.path, values.numbers[spec.path], spec.unit, spec.origin, spec.valid_range
+            )
             for spec in self.number_specs
         )
 
@@ -410,7 +463,7 @@ class ToolCallRecord(_FrozenModel):
     validation; :attr:`error` then says why."""
     output: LoggedData | None = None
     error: ToolError | None = None
-    warnings: tuple[LoggedWarning, ...] = ()
+    warnings: Annotated[tuple[LoggedWarning, ...], _FIRST_ERROR] = ()
     source_keys: Annotated[tuple[_SourceKey, ...], BeforeValidator(_not_a_text)] = ()
     """Keys of the sources the output depends on (``Result.source_keys``)."""
     started_at: _UtcTime
@@ -426,13 +479,17 @@ class ToolCallRecord(_FrozenModel):
             raise ValueError("a record with an output needs the inputs")
         if self.inputs is not None and self.tool_version is None:
             raise ValueError("validated inputs need the version of the tool")
+        if self.inputs is not None and any(
+            spec.origin != "argument" for spec in self.inputs.number_specs
+        ):
+            raise ValueError("every number in the inputs must have the origin 'argument'")
         return self
 
 
 class _LogDocument(_FrozenModel):
     format: Literal["mrfoundry-call-log"]
     schema_version: Literal[1]
-    records: tuple[ToolCallRecord, ...]
+    records: Annotated[tuple[ToolCallRecord, ...], _FIRST_ERROR]
 
 
 class CallLog:
@@ -511,14 +568,29 @@ class CallLog:
         ).model_dump_json()
 
     @classmethod
-    def from_json(cls, text: str) -> Self:
+    def from_json(cls, text: str, *, max_characters: int = MAX_LOG_CHARACTERS) -> Self:
         """Read a log written by :meth:`to_json`. More records can be appended to it.
 
+        Args:
+            text: The JSON document.
+            max_characters: Longest text to read. :meth:`to_json` has no limit.
+
         Raises:
-            ValueError: if the text is not such a log, a record is not valid, or the ids are
-                not ``call-1``, ``call-2`` and so on without a gap.
+            ValueError: if the text is too long or not such a log, a record is not valid, or
+                the ids are not ``call-1``, ``call-2`` and so on without a gap.
         """
+        if len(text) > max_characters:
+            raise ValueError(f"the call log is longer than {max_characters} characters")
         records = _LogDocument.model_validate_json(text).records
+        # Pydantic keeps the last of two equal keys, reads 1e999 as infinity and 1e-999 as
+        # zero, and takes a bare NaN. This runs second, because the parser of Pydantic has a
+        # limit on the depth.
+        json.loads(
+            text,
+            object_pairs_hook=_check_keys,
+            parse_float=_check_float,
+            parse_constant=_refuse_constant,
+        )
         for index, record in enumerate(records):
             if record.call_id != _call_id(index):
                 raise ValueError(
@@ -532,3 +604,20 @@ class CallLog:
 
 def _call_id(index: int) -> str:
     return f"{_CALL_ID_PREFIX}{index + 1}"
+
+
+def _check_keys(pairs: list[tuple[str, object]]) -> None:
+    repeated = [key for key, count in Counter(key for key, _ in pairs).items() if count > 1]
+    if repeated:
+        raise ValueError(f"the call log has the keys {repeated} twice in one object")
+
+
+def _check_float(text: str) -> None:
+    value = float(text)
+    mantissa = text.lower().partition("e")[0]
+    if not math.isfinite(value) or (value == 0 and mantissa.strip("-0.")):
+        raise ValueError(f"the number {text} is too large or too small for a float")
+
+
+def _refuse_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON; the log writes it as a text")

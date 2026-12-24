@@ -20,6 +20,7 @@ from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
@@ -108,6 +109,57 @@ def _output(record: ToolCallRecord) -> Mapping[str, Any]:
     assert record.error is None, record.error
     assert record.output is not None
     return record.output.data
+
+
+def _untrusted(*texts: str) -> tuple[dict[str, str], ...]:
+    return tuple({"untrusted_text": text} for text in texts)
+
+
+def _origins(record: ToolCallRecord, origin: str) -> dict[str, float]:
+    assert record.output is not None
+    return {n.path: n.value for n in record.output.numbers() if n.origin == origin}
+
+
+@pytest.fixture(scope="module")
+def warned(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    """A plate with its surface inside out: warnings of the import, the analysis and a zone."""
+    solid = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.1, 0.1, 0.01))])
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces[:, ::-1])
+    loaded = _write_project(tmp_path_factory.mktemp("warned"), mesh, analyze=True)
+    return ToolContext(loaded=loaded, readers=STL_ONLY)
+
+
+@pytest.mark.parametrize("name", ["modulus_and_hot_spots", "feeding_zones"])
+def test_warnings_of_every_step_reach_the_record(warned: ToolContext, name: str) -> None:
+    (analysis,) = warned.loaded.project.analyses
+    own = AnalysisWarning(code="stored_only", message="only in the stored analysis")
+    marked = analysis.model_copy(update={"warnings": [own]})
+    record = _run(_with_analyses(warned, marked), name)
+    imported = [logged_warning(warning) for warning in warned.imported.warnings]
+    calculated = [logged_warning(warning) for warning in _expected(warned).warnings]
+    assert imported
+    assert calculated
+    assert list(record.warnings) == [logged_warning(own), *imported, *calculated]
+
+
+def test_zone_names_its_warnings(warned: ToolContext) -> None:
+    (shown,) = _output(_run(warned, "feeding_zones"))["zones"]
+    (zone,) = _expected(warned).zones
+    assert zone.warnings
+    assert shown["zone_warnings"] == tuple(
+        {"code": warning.code, "quantity": warning.quantity} for warning in zone.warnings
+    )
+
+
+def test_gating_has_the_warnings_of_the_import(dumbbell: ToolContext) -> None:
+    context = _with_mold(dumbbell, gating=_entered())
+    warning = ImportWarning(ImportWarningCode.UNIT_IGNORED, "the file has its own unit")
+    # The cached property, as if the reader had given this warning.
+    vars(context)["imported"] = dataclasses.replace(context.imported, warnings=(warning,))
+    record = _run(context, "gating_calculation")
+    calculated = calculate_gating(context.imported.mesh, UP, _gating()).warnings
+    assert calculated
+    assert record.warnings == (logged_warning(warning), *map(logged_warning, calculated))
 
 
 def test_there_are_four_tools_and_all_are_read_only() -> None:
@@ -234,9 +286,12 @@ def test_last_analysis_with_a_field_is_the_default(dumbbell: ToolContext) -> Non
         assert asked.error is not None
 
 
-def test_analysis_of_another_model_is_refused(dumbbell: ToolContext) -> None:
+@pytest.mark.parametrize("change", [{"sha256": "0" * 64}, {"scale_to_m": 0.01}])
+def test_analysis_of_another_model_is_refused(
+    dumbbell: ToolContext, change: dict[str, Any]
+) -> None:
     (analysis,) = dumbbell.loaded.project.analyses
-    other = analysis.input_model.model_copy(update={"sha256": "0" * 64})
+    other = analysis.input_model.model_copy(update=change)
     stale = analysis.model_copy(update={"input_model": other})
     record = _run(_with_analyses(dumbbell, stale), "modulus_and_hot_spots")
     assert record.error is not None
@@ -264,13 +319,73 @@ def test_feeding_zones(dumbbell: ToolContext) -> None:
     assert data["reference_volume_m3"] == expected.reference_volume_m3
     assert len(data["zones"]) == 2
     for shown, zone in zip(data["zones"], expected.zones, strict=True):
-        numbers = {key: value for key, value in shown.items() if key != "warning_codes"}
+        numbers = {key: value for key, value in shown.items() if key != "zone_warnings"}
         assert {key: getattr(zone, key) for key in numbers} == numbers
-        assert shown["warning_codes"] == tuple(warning.code for warning in zone.warnings)
     (neck,) = expected.necks
     assert data["necks"] == (
         {"zone_a": neck.zone_a, "zone_b": neck.zone_b, "neck_radius_m": neck.neck_radius_m},
     )
+
+
+def test_repeated_arguments_are_no_results(dumbbell: ToolContext) -> None:
+    for name in ("modulus_and_hot_spots", "feeding_zones"):
+        assert _origins(_run(dumbbell, name), "argument") == {}
+        given = _run(dumbbell, name, analysis_number=1, min_prominence_m=0.0123)
+        assert _origins(given, "argument") == {"/analysis_number": 1, "/min_prominence_m": 0.0123}
+        assert 0.0123 not in _origins(given, "computed").values()
+
+
+def test_given_thinnest_wall_is_entered(dumbbell: ToolContext) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    for source, entered in (("given", {"/thinnest_wall_m": 0.02}), ("estimated", {})):
+        update = {"thinnest_wall_m": 0.02, "thinnest_wall_source": source}
+        context = _with_analyses(dumbbell, analysis.model_copy(update=update))
+        assert _origins(_run(context, "modulus_and_hot_spots"), "entered") == entered
+
+
+def test_mold_in_the_summary_is_entered(dumbbell: ToolContext) -> None:
+    assert _origins(_run(dumbbell, "model_summary"), "entered") == {}
+    assert set(_origins(_run(_with_mold(dumbbell), "model_summary"), "entered")) == {
+        "/mold_top/0",
+        "/mold_top/1",
+        "/mold_top/2",
+        "/parting_plane_offset_m",
+    }
+
+
+@pytest.mark.parametrize("wet", [True, False])
+def test_entered_gating_numbers_are_no_results(dumbbell: ToolContext, wet: bool) -> None:
+    # Odd numbers, so that a result equals one of them only when it repeats it.
+    second = (0.0987, 0.0513, 0.0011) if wet else (0.2301, 0.0513, 0.0791)
+    inputs = _gating(
+        gate_level_m=0.0031,
+        metal_level_m=0.2017 if wet else 0.0703,
+        gating_mass_kg=5.0301,
+        pour_time=ManualPourTime(pour_time_s=7.0701),
+        ingates=(IngateInput((0.0013, 0.0517, 0.0019), 0.001103), IngateInput(second, 0.002203)),
+        riser_volumes_m3=(0.000503,),
+        filters=None,
+    )
+    record = _run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation")
+    entered, computed = _origins(record, "entered"), _origins(record, "computed")
+    odd = {0.2017, 0.0703, 5.0301, 7.0701, 0.001103, 0.002203, 0.000503, *second, 0.0013, 0.0517}
+    # Snapping to a face along an axis keeps two coordinates and can move by the third.
+    repeated = {path for path, value in computed.items() if value in odd and "/snap" not in path}
+    assert not repeated
+    outside = {path for path in entered if not path.startswith(("/entered/", "/mold_top/"))}
+    points = {f"/ingates/{i}/given_point_m/{axis}" for i in range(2) for axis in range(3)}
+    areas = {"/ingates/0/area_m2"} | ({"/ingates/1/area_m2"} if wet else set())
+    assert outside == points | areas | {
+        "/metal_level_m",
+        "/gating_mass_kg",
+        "/sizing/pour_time_s",
+    }
+    assert not [path for path in computed if path.startswith(("/entered/", "/mold_top/"))]
+
+
+def test_sizing_by_rule_and_ratio_is_computed(dumbbell: ToolContext) -> None:
+    record = _run(_with_mold(dumbbell, gating=_entered()), "gating_calculation")
+    assert {"/sizing/pour_time_s", "/ingates/0/area_m2"} <= _origins(record, "computed").keys()
 
 
 def test_prominence_reaches_the_function(dumbbell: ToolContext) -> None:
@@ -417,18 +532,18 @@ def test_all_other_entered_values(dumbbell: ToolContext) -> None:
     assert entered["gate_level_m"] == 0.0
     assert entered["metal_level_m"] == 0.2
     assert entered["density_liquid_kg_per_m3"] == 7000.0
-    assert entered["density_liquid_source_keys"] == ("FakeLiquid2000",)
+    assert entered["density_liquid_source_keys"] == _untrusted("FakeLiquid2000")
     assert entered["gravity_m_per_s2"] == 10.0
-    assert entered["gravity_source_keys"] == ("FakeGravity2000",)
+    assert entered["gravity_source_keys"] == _untrusted("FakeGravity2000")
     assert entered["gating_mass_kg"] == 5.0
-    assert entered["loss_coefficient_source_keys"] == ("FakeMu2000",)
+    assert entered["loss_coefficient_source_keys"] == _untrusted("FakeMu2000")
     assert entered["loss_coefficient_head_method"] == "fill_profile"
     assert entered["pour_time_chart"] == {"mass_kg": (1.0, 90.0), "pour_time_s": (3.0, 4.0)}
     assert entered["pour_time_mass_basis"] == "casting"
-    assert entered["pour_time_source_keys"] == ("FakeC2000",)
+    assert entered["pour_time_source_keys"] == _untrusted("FakeC2000")
     assert (entered["mold_class"], entered["system_type"]) == ("sand", "unpressurized")
-    assert entered["gating_ratio_source_keys"] == ("FakeRatio2000",)
-    assert entered["velocity_limit_source_keys"] == ("FakeLimit2000",)
+    assert entered["gating_ratio_source_keys"] == _untrusted("FakeRatio2000")
+    assert entered["velocity_limit_source_keys"] == _untrusted("FakeLimit2000")
     assert entered["velocity_limit_verified"] is False
     assert entered["ingates"] == (
         {"point_m": (0.0, 0.05, 0.0), "area_m2": 0.001},
@@ -437,7 +552,7 @@ def test_all_other_entered_values(dumbbell: ToolContext) -> None:
     assert entered["riser_volumes_m3"] == (0.0005,)
     assert entered["flow_split"] == (0.25, 0.75)
     assert entered["filter_count"] == 1
-    assert entered["filter_capacity_source_keys"] == ("FakeFilter2000",)
+    assert entered["filter_capacity_source_keys"] == _untrusted("FakeFilter2000")
     assert [ingate["area_m2"] for ingate in data["ingates"]] == [0.001, 0.002]
 
 
@@ -445,7 +560,13 @@ def test_all_other_entered_values(dumbbell: ToolContext) -> None:
     "changes",
     [
         {"mold_class": INJECTION},
-        {"gravity_m_per_s2": SourcedValue(10.0, (INJECTION,))},
+        {
+            "loss_coefficient": LossCoefficientInput(
+                value=0.5,
+                source_keys=(),
+                effective_head_method=INJECTION,  # type: ignore[arg-type]
+            )
+        },
         {"gating_ratio": GatingRatioInput(ratio=(1, 2, 2), system_type=INJECTION, source_keys=())},
     ],
 )
@@ -456,6 +577,23 @@ def test_text_the_calculation_did_not_check_is_no_output(
     inputs = _gating(pour_time=chart, **changes)
     record = _run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation")
     assert record.output is None
+
+
+def test_source_key_is_untrusted_text(dumbbell: ToolContext) -> None:
+    # The calculation leaves gravity out, so it does not check this key.
+    chart = ChartPourTime(chart=CHART, mass_basis="casting", source_keys=())
+    inputs = _gating(pour_time=chart, gravity_m_per_s2=SourcedValue(10.0, (INJECTION,)))
+    data = _output(_run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation"))
+    assert data["entered"]["gravity_source_keys"] == _untrusted(INJECTION)
+
+
+def test_loss_coefficient_range_in_another_unit_is_an_error(dumbbell: ToolContext) -> None:
+    mu = LossCoefficientInput(
+        value=0.5, source_keys=(), valid_range=ValidityRange(min=0.1, max=0.9, unit="m")
+    )
+    inputs = _gating(loss_coefficient=mu)
+    record = _run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation")
+    assert record.error is not None
 
 
 def test_equal_warnings_of_one_step_are_all_kept() -> None:
@@ -473,12 +611,12 @@ def test_entered_gating_inputs_are_in_the_output(dumbbell: ToolContext) -> None:
     assert entered["loss_coefficient"] == 0.5
     assert (entered["loss_coefficient_min"], entered["loss_coefficient_max"]) == (0.6, 0.9)
     assert entered["pour_time_coefficient_s_per_sqrt_kg"] == 1.6
-    assert entered["pour_time_source_keys"] == ("FakeS2000",)
+    assert entered["pour_time_source_keys"] == _untrusted("FakeS2000")
     assert entered["gating_ratio"] == (1.0, 2.0, 2.0)
     assert entered["velocity_limit_m_per_s"] == 0.5
     assert entered["filter_capacity_kg_per_m2"] == 10_000.0
     assert entered["filter_to_choke_ratio"] == 4.0
-    assert entered["filter_to_choke_ratio_source_keys"] == ("FakeFilter2001",)
+    assert entered["filter_to_choke_ratio_source_keys"] == _untrusted("FakeFilter2001")
 
 
 def test_caller_cannot_give_gating_numbers(dumbbell: ToolContext) -> None:
@@ -502,6 +640,7 @@ def test_gating_errors_reach_the_record(dumbbell: ToolContext) -> None:
     ):
         record = _run(incomplete, "gating_calculation")
         assert record.error is not None
+        assert record.error.type == "ToolRefusedError"
         assert record.error.message.startswith(message)
 
 

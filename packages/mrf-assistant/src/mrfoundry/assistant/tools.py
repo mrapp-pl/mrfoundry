@@ -8,6 +8,13 @@ back the numbers, the warnings and the errors of the function.
 :func:`execute` runs one call and always writes one record to the call log, also when the tool
 does not exist, the inputs are wrong or the function raises.
 
+Origin of the numbers
+---------------------
+
+A tool that repeats an argument of the call, or a value the engineer entered, says so in
+:attr:`ToolResult.origins`. Otherwise a language model could pass its own number off as a
+result (:data:`~mrfoundry.assistant.call_log.NumberOrigin`).
+
 Side effects
 ------------
 
@@ -22,7 +29,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
 from typing import Any, Final, NoReturn
@@ -31,6 +38,7 @@ from mrfoundry.assistant.call_log import (
     CallLog,
     LoggedData,
     LoggedWarning,
+    NumberOrigin,
     ToolCallRecord,
     ToolError,
 )
@@ -40,17 +48,22 @@ from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import GatingInputs, ImportResult, import_casting_model_from_project
 
 __all__ = [
+    "RESULT_NOT_LOGGED",
     "Confirmation",
     "ConfirmationRequiredError",
     "EnteredGating",
     "PendingCall",
     "Tool",
     "ToolContext",
+    "ToolRefusedError",
     "ToolRegistry",
     "ToolResult",
     "UnknownToolError",
     "execute",
 ]
+
+RESULT_NOT_LOGGED: Final = "ResultNotLoggedError"
+"""``ToolError.type`` of a call whose tool ran, but whose result the log cannot keep."""
 
 _NAME_RE: Final = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -61,6 +74,13 @@ class UnknownToolError(LookupError):
 
 class ConfirmationRequiredError(PermissionError):
     """A tool with side effects was called without a valid confirmation of this call."""
+
+
+class ToolRefusedError(ValueError):
+    """A tool cannot do this call, e.g. because the project has no analysis.
+
+    Its message is written by the program and never quotes text from a file or a person.
+    """
 
 
 @dataclass(frozen=True)
@@ -101,11 +121,20 @@ class ToolContext:
 
 @dataclass(frozen=True, kw_only=True)
 class ToolResult[OutputT: ToolOutput]:
-    """What the function behind a tool returned."""
+    """What the function behind a tool returned.
+
+    Attributes:
+        output: The output.
+        warnings: Every warning of the function.
+        source_keys: Keys of the sources the output depends on.
+        origins: Where the numbers of the output come from that the tool did not compute, as
+            for :func:`~mrfoundry.assistant.tool_data.logged_data`.
+    """
 
     output: OutputT
     warnings: tuple[LoggedWarning, ...] = ()
     source_keys: tuple[str, ...] = ()
+    origins: Mapping[str, NumberOrigin] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -269,12 +298,12 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _tool_error(exc: BaseException, prefix: str = "") -> ToolError:
+def _tool_error(exc: BaseException) -> ToolError:
     try:
         message = str(exc)
     except Exception:
         message = "the error has no readable message"
-    return ToolError(type=type(exc).__name__, message=prefix + message)
+    return ToolError(type=type(exc).__name__, message=message)
 
 
 def execute(
@@ -347,17 +376,33 @@ def execute(
     except BaseException as exc:
         append(error=_tool_error(exc))
         raise
+    records_before = len(log)
     try:
         if not isinstance(result.output, tool.output_model):
             raise TypeError(f"the output is a {type(result.output).__name__}")
         return append(
-            output=logged_data(result.output),
+            output=logged_data(result.output, result.origins),
             warnings=result.warnings,
             source_keys=result.source_keys,
         )
-    except Exception as exc:
+    except BaseException as exc:
         # The tool ran, so there must be a record, above all after a side effect.
-        return append(error=_tool_error(exc, "the tool ran, but the log cannot keep its result: "))
+        if len(log) == records_before:
+            cause = _tool_error(exc)
+            error = ToolError(
+                type=RESULT_NOT_LOGGED,
+                message=(
+                    "the tool ran, but the log cannot keep its result: "
+                    f"{cause.type}: {cause.message}"
+                ),
+            )
+            try:
+                append(error=error, warnings=result.warnings)
+            except Exception:  # the warnings can be what the log refuses
+                append(error=error)
+        if isinstance(exc, Exception):
+            return log.records[-1]
+        raise
 
 
 def _aware(moment: datetime) -> datetime:
