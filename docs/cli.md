@@ -391,11 +391,12 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
   one of them.
 * Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
   the `warnings:` line, and do not change the exit code.
-* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
-  legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
-  with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
-  that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
-  has no surface: the figures are printed, then an `error:` line, with exit code 1.
+* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a legacy
+  ASCII VTK file, with the vertices in millimeters. An existing file is replaced only with `--force`
+  (else exit code 1), and the project file never. A link to a `.mrcast` file is refused too, also
+  with `--force` (exit code 1). An unknown suffix, or a path that cannot be written, is one `error:`
+  line with exit code 2. A grid with no inside voxel has no surface: the figures are printed, then
+  an `error:` line, with exit code 1.
   An STL file stores its coordinates as float32. When the model lies so far from the origin,
   compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
   the surface, no STL file is written and an existing one stays unchanged: the figures are
@@ -405,7 +406,8 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 
 ### `mrf info`
 
-Prints the project: name, schema version, units, dates, the casting model reference and its
+Prints the project: name, schema version (the one stored in the file, also when it is older than
+the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
 every stored analysis (same block as above, indented), and last the state of the eleven workflow
 steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
@@ -1142,9 +1144,17 @@ warning: the volume profile covers the casting alone: the risers fill together w
   scaled to add up to 1 again; the element areas from the gating ratio, the choke and the pour time
   are not adjusted. An entered area of such an ingate is marked `(not used)`. When every ingate is
   left out there are no ingate velocities, and the velocity limit and the flow split are marked too.
-- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
-  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
-  with its area.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio and
+  none of them is left out. When ingates are left out, the others can together be narrower than the
+  choke. They are then the smallest element, and a warning gives both areas. With a filter there is
+  also the warning that the gating system `chokes at the ingate`, even when `choke by the gating ratio`
+  names the sprue bottom. With entered ingate areas (`area_m2`) another element can be the smallest: a
+  warning then says so with its area.
+- The entered areas of all ingates together cannot be larger than the whole surface of the casting.
+  When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
+  mm2. The numbers do not change, so the velocity can then be far too low and read `within the
+  limit`. The areas of ingates that are left out count too. A smaller mistake, with areas that still
+  fit on the casting, gives no such warning, and areas from the gating ratio are not checked this way.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
   them, with those of reading the casting model. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
@@ -1164,8 +1174,10 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
-  with `--force`, and the project and the input file never. When the file cannot be written, nothing
-  is printed but the `error:` line (exit code 1).
+  with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
+  case, also with a dot or a space at the end), or a link to such a file, is refused, also with
+  `--force`, so that the result cannot replace another project. When the file cannot be written,
+  nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
   as the terminal, with the project name, the inputs with their sources and validity ranges, and
@@ -1182,11 +1194,11 @@ warning: the volume profile covers the casting alone: the risers fill together w
   it.
 - With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
   files. The content of every file is made before anything is written, and what is refused (an
-  existing file without `--force`, a missing folder, the project or the input file, a PDF on a
-  computer without fonts) stops the command before that. The files are written in the order JSON,
-  HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
-  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
-  not written: a file from before is then unchanged.
+  existing file without `--force`, a missing folder, the project or the input file, a name that ends
+  in `.mrcast`, a PDF on a computer without fonts) stops the command before that. The files are
+  written in the order JSON, HTML, PDF. When one of them fails, the files written before it are
+  complete and stay, and the `error:` line names them (exit code 1, no result printed). The failed
+  file and those after it are not written: a file from before is then unchanged.
 
 ### `mrf report`
 
@@ -1197,7 +1209,8 @@ values stored in the project; nothing is recomputed. Every section of the report
 The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
 [report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
 or `--format pdf` overrides the suffix. An existing output file is kept unless `--force` is given,
-for both formats.
+for both formats. An output that ends in `.mrcast` (in any case), or is a link to such a file, is
+refused, also with `--force` and `--format`, so that a report cannot replace another project (exit code 1).
 
 ```text
 $ mrf report --help
@@ -1246,6 +1259,12 @@ its permission bits, owner and group as far as the process may set them, by the 
 saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)); if the group cannot
 be kept, the group bits may be reduced.
 
+When the solid is the one made from the STEP model of the project (`cad/` and the file name of the
+model), the model under `input/` is read first. A model that is refused today stops the command
+(exit code 1), and nothing is written: an older version may have read that model without a part of
+it, and the solid stored then lacks that part, which the checks of the solid cannot notice. Export
+the model again from CAD and make a new project from it. This costs one more STEP parse per export.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1257,8 +1276,9 @@ OCCT validity check (BRepCheck). The new file is read back and compared with
 the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
-stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
-International Standard version of AP242.
+stored (mrf import warns then). The STEP model the solid was made from is read
+first; if it is refused, nothing is written. AP242 is written as AP242DIS, the
+Draft International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
@@ -1267,7 +1287,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  -o, --output OUTPUT   the STEP file to create
+  -o, --output OUTPUT   the STEP file to create (.step or .stp)
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
@@ -1293,7 +1313,9 @@ mrf export-step: error: give the STEP file either with -o/--output or as the sec
 `write.step.schema` value); the default is AP214. Without `--solid` the project must hold
 exactly one `.step` or `.stp` file in `cad/`; with several, the error lists their names and
 `--solid` picks one, with or without the `cad/` prefix. The output file is never the project
-file itself.
+file itself, and its name must end in `.step` or `.stp` (in any case). Another suffix, or none, is
+an error (exit code 1), also with `--force`; the suffix is not added. A link to a
+`.mrcast` file is refused too.
 
 ```text
 $ mrf export-step casting.mrcast -o out.step --schema AP242
@@ -1306,6 +1328,10 @@ volume: 0.000384 m3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
+(exit 1)
+
+$ mrf export-step casting.mrcast -o other.mrcast --force
+error: unknown STEP file suffix (use .step or .stp): other.mrcast
 (exit 1)
 ```
 

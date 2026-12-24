@@ -27,6 +27,7 @@ from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import POUR_TIME_CHART_MASS_QUANTITY
 from mrfoundry.workflow import gating
 from mrfoundry.workflow.gating import (
+    OPEN_INGATE_AREA_QUANTITY,
     ChartPourTime,
     FilterInput,
     GatingCalculation,
@@ -432,6 +433,39 @@ def test_a_left_out_ingate_keeps_its_row_without_a_flow(area: float | None) -> N
     ]
 
 
+@pytest.mark.parametrize(
+    ("area", "dry", "noted"),
+    [
+        (8e-4, (False, False), True),
+        (8e-4, (True, False), True),
+        (8e-4, (True, True), False),
+        (None, (True, False), False),
+    ],
+)
+def test_the_note_on_entered_areas_needs_an_ingate_below_the_metal(
+    area: float | None, dry: tuple[bool, bool], noted: bool
+) -> None:
+    ingates = tuple(
+        IngateInput((x, 0.05, 0.08 if out else 0.0), area)
+        for x, out in zip((0.0, 0.2), dry, strict=True)
+    )
+    out = _render(_inputs(metal_level_m=0.05, ingates=ingates))
+    assert ("The ingate areas were entered" in out) is noted
+
+
+def test_the_warning_about_too_narrow_open_ingates_is_in_the_section() -> None:
+    inputs = _inputs(
+        metal_level_m=0.05,
+        gating_ratio=GatingRatioInput(
+            ratio=(4.0, 3.0, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+        ),
+        ingates=(IngateInput((0.0, 0.05, 0.08)), IngateInput((0.2, 0.05, 0.0))),
+    )
+    result = _calculate(inputs)
+    (warning,) = [w for w in result.warnings if w.quantity == OPEN_INGATE_AREA_QUANTITY]
+    assert html.escape(warning.message) in render_gating_section(inputs, result)
+
+
 def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> None:
     out = _render(_inputs(metal_level_m=0.05, ingates=(IngateInput((0.0, 0.05, 0.08)),)))
     (row,) = [row for row in _parsed(out).rows if row[-1] == "left out"]
@@ -442,6 +476,10 @@ def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> No
     assert "count only for an ingate below the metal level, and there is none" in out
     assert _row(out, "Gravity g")[0] == "10.0 m/s2"
     assert "The mean flow is split" not in out
+    compared = "The entered ingate areas were still compared with the surface of the casting."
+    assert compared not in out
+    entered = IngateInput((0.0, 0.05, 0.08), area_m2=5e-4)
+    assert compared in _render(_inputs(metal_level_m=0.05, ingates=(entered,)))
 
 
 @pytest.mark.parametrize(
@@ -790,7 +828,11 @@ _DOCSTRING_LIMITS = (
     "the flow is divided among the other ingates, by their areas or by the engineer's fractions "
     "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
     "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
-    "ingate area;",
+    "ingate area. Another warning says when the ingates that remain are together narrower than the "
+    "calculated choke;",
+    "entered ingate areas are compared with the surface of the casting only as a whole: a warning "
+    "says when they are together larger than it. An area that is wrong but still fits on the "
+    "casting is not found, and areas from the gating ratio are not compared with the surface;",
     "the layout checks of the rules that need more than these inputs (velocity reducer, filter "
     "in free fall, one-sided runner) and the sprue taper (``G5``) are not called.",
 )

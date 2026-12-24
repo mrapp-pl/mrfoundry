@@ -13,7 +13,12 @@ from typing import Any
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY, fill_volume_profile
+from mrfoundry.analysis.fill_profile import (
+    FILL_HEAD_ERROR_QUANTITY,
+    FILL_VOLUME_QUANTITY,
+    MAX_LAYER_COUNT,
+    fill_volume_profile,
+)
 from mrfoundry.analysis.gating_inputs import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
     casting_heights,
@@ -30,10 +35,12 @@ from mrfoundry.rules.fill_profile import effective_head_from_fill_profile
 from mrfoundry.workflow import (
     DENSITY_LIQUID_QUANTITY,
     DENSITY_SOLID_QUANTITY,
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
     ChartPourTime,
@@ -52,6 +59,7 @@ from mrfoundry.workflow import (
     VelocityLimitInput,
     calculate_gating,
 )
+from mrfoundry.workflow import gating as gating_module
 
 UP_Z = (0.0, 0.0, 1.0)
 Point = tuple[float, float, float]
@@ -422,6 +430,29 @@ def test_a_low_metal_level_gives_warnings_and_a_result() -> None:
     assert "is 0.5, but the gross poured mass, 21 kg," in (
         _warning(result, POURED_MASS_QUANTITY).message
     )
+
+
+@pytest.mark.parametrize(
+    ("missing_share", "text"),
+    [(0.1, "0.9"), (1e-5, "0.99999"), (2e-8, "0.99999998"), (2.0**-53, "0.9999999999999999")],
+)
+def test_the_share_that_fills_never_reads_as_1(missing_share: float, text: str) -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, riser_volumes_m3=()))
+    fill_head = result.value.fill_head.model_copy(
+        update={"filled_volume_fraction": 1.0 - missing_share}
+    )
+    (warning,) = gating_module._mass_warnings(
+        result.value.masses, fill_head, has_pour_time=True, has_velocities=True
+    )
+    assert f"that fills is {text}, but" in warning.message
+
+
+def test_a_casting_that_almost_fills_has_no_text_that_says_it_fills() -> None:
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(metal_level_m=0.1 * (1.0 - 2e-8), riser_volumes_m3=())
+    )
+    assert 1.0 - 3e-8 < result.value.fill_head.filled_volume_fraction < 1.0
+    assert "that fills is 0.99999998, but" in _warning(result, POURED_MASS_QUANTITY).message
 
 
 def test_a_gate_level_outside_the_casting_is_reported_once() -> None:
@@ -973,11 +1004,11 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     ratio: tuple[float, float, float], system_type: str, total_share: float, side: str | None
 ) -> None:
     gating_ratio = GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=("F2000",))
-    choke = _sizing(calculate_gating(BOX, UP_Z, _inputs(gating_ratio=gating_ratio))).choke_area_m2
+    # Without risers: whether the metal level reaches their tops is not known.
+    plain = _inputs(gating_ratio=gating_ratio, riser_volumes_m3=())
+    choke = _sizing(calculate_gating(BOX, UP_Z, plain)).choke_area_m2
     area = total_share * choke / 2.0
-    result = calculate_gating(
-        BOX, UP_Z, _inputs(gating_ratio=gating_ratio, ingates=_entered(area, area))
-    )
+    result = calculate_gating(BOX, UP_Z, dataclasses.replace(plain, ingates=_entered(area, area)))
     if side is None:
         assert ENTERED_INGATE_AREA_QUANTITY not in {w.quantity for w in result.warnings}
         return
@@ -988,6 +1019,431 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     assert f"is {side} than the calculated choke" in warning.message
     time = "more" if side == "narrower" else "less"
     assert f"the pour takes {time} time than the requested pour time" in warning.message
+
+
+# ---------------------------------------------------------------------------
+# Ingates that are left, against the calculated choke
+# ---------------------------------------------------------------------------
+
+_PRESSURIZED = GatingRatioInput(
+    ratio=(4.0, 3.0, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+)
+_WIDE_INGATES = GatingRatioInput(
+    ratio=(1.0, 2.0, 3.0), system_type="unpressurized", source_keys=("FakeRatio2000",)
+)
+_LONGER = "the pour takes more time than the requested pour time"
+_LESS_FLOW = "at the calculated effective head the flow is smaller than the calculated flow"
+_AT_THE_TOP = 7.5e-4 * math.sqrt(2.0)
+"""Choke in m2 for :data:`BOX` with the metal level at its top, without risers.
+
+The poured mass is 16 + 5 = 21 kg, so Q = 21 / (7000 * 8) = 3.75e-4 m3/s. With H = C = 0.1 m,
+sqrt(H_eff) = (sqrt(0.1) + 0) / 2, so H_eff = 0.025 m and sqrt(2 g H_eff) = sqrt(0.5) m/s. The
+choke is 3.75e-4 / (0.5 sqrt(0.5)) = 7.5e-4 sqrt(2) = 1.0606602e-3 m2.
+"""
+
+
+def _filled_to_the_top(
+    *ingates: tuple[float | None, bool], **changes: Any
+) -> Result[GatingCalculation]:
+    """Ingates of (area, dry) with the metal level, and the dry ingates, at the top of the box."""
+    points = tuple(
+        IngateInput((0.0, 0.02 * number, 0.1 if dry else 0.0), area)
+        for number, (area, dry) in enumerate(ingates, start=1)
+    )
+    inputs = _inputs(
+        metal_level_m=0.1,
+        ingates=points,
+        pour_time=ManualPourTime(pour_time_s=8.0),
+        riser_volumes_m3=(),
+        filters=None,
+    )
+    return calculate_gating(BOX, UP_Z, dataclasses.replace(inputs, **changes))
+
+
+def _too_narrow(result: Result[GatingCalculation]) -> list[str]:
+    """The quantities of the warnings that compare ingate areas with the choke."""
+    both = (OPEN_INGATE_AREA_QUANTITY, ENTERED_INGATE_AREA_QUANTITY)
+    return [w.quantity for w in result.warnings if w.quantity in both]
+
+
+@pytest.mark.parametrize(
+    ("ratio", "dry", "share", "areas"),
+    [
+        # Half of 1.0606602e-3 m2.
+        (
+            _PRESSURIZED,
+            (False, True),
+            0.5,
+            "0.00053033 m2 (5.3033 cm2) in total, are narrower than the calculated choke, "
+            "0.00106066 m2 (10.6066 cm2):",
+        ),
+        # Each of three ingates has 2/3 of the choke, and one is left.
+        (
+            None,
+            (False, True, True),
+            2.0 / 3.0,
+            "0.000707107 m2 (7.07107 cm2) in total, are narrower than the calculated choke, "
+            "0.00106066 m2 (10.6066 cm2):",
+        ),
+    ],
+    ids=["4:3:1", "1:2:2"],
+)
+def test_ratio_ingates_that_are_left_and_too_narrow_give_a_warning(
+    ratio: GatingRatioInput | None, dry: tuple[bool, ...], share: float, areas: str
+) -> None:
+    """The two rows of the table of issue #2312: the casting fills, and the pour time is 8 s."""
+    changes = {} if ratio is None else {"gating_ratio": ratio}
+    result = _filled_to_the_top(*((None, out) for out in dry), **changes)
+    assert result.value.fill_head.filled_volume_fraction == 1.0
+    assert _sizing(result).choke_area_m2 == pytest.approx(_AT_THE_TOP)
+
+    assert _too_narrow(result) == [OPEN_INGATE_AREA_QUANTITY]
+    warning = _warning(result, OPEN_INGATE_AREA_QUANTITY)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == pytest.approx(share * _AT_THE_TOP)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == _sizing(result).choke_area_m2
+    assert (warning.valid_range.max, warning.valid_range.unit) == (math.inf, "m2")
+    assert warning.message == (
+        f"the ingates below the metal level, with their areas from the gating ratio {areas} they "
+        "are the smallest element of the gating system, because the choke by the gating ratio "
+        "counts all ingates, also those left out; at the calculated effective head the flow is "
+        "smaller than the calculated flow, for which the ingate velocities are given"
+    )
+    assert Result[GatingCalculation].model_validate_json(result.model_dump_json()) == result
+
+
+@pytest.mark.parametrize(
+    ("ratio", "dry"),
+    [
+        (_PRESSURIZED, (False, False)),
+        (None, (False, False, False)),
+        # Two of three ingates: 4/3 of the choke.
+        (None, (False, False, True)),
+        # Exactly the choke: one of two with 1 : 2 : 2, and one of three with 1 : 2 : 3.
+        (None, (False, True)),
+        (_WIDE_INGATES, (True, False, True)),
+        # No ingate is left, so there is no area to compare.
+        (None, (True, True)),
+        (_PRESSURIZED, (True,)),
+    ],
+)
+def test_ratio_ingates_that_are_wide_enough_or_absent_give_no_such_warning(
+    ratio: GatingRatioInput | None, dry: tuple[bool, ...]
+) -> None:
+    changes = {} if ratio is None else {"gating_ratio": ratio}
+    assert not _too_narrow(_filled_to_the_top(*((None, out) for out in dry), **changes))
+
+
+def test_the_new_warning_explains_the_one_about_the_filter() -> None:
+    filters = _inputs().filters
+    ingates = ((None, False), (None, True), (None, True))
+    with_filter = _filled_to_the_top(*ingates, filters=filters)
+    assert _sizing(with_filter).areas.choke is rules.GatingElement.SPRUE_BOTTOM
+    assert [w.quantity for w in with_filter.warnings][-2:] == [
+        OPEN_INGATE_AREA_QUANTITY,
+        rules.CHOKE_QUANTITY,
+    ]
+    assert "chokes at the ingate;" in _warning(with_filter, rules.CHOKE_QUANTITY).message
+    # The filter does not change the comparison.
+    without = _filled_to_the_top(*ingates)
+    assert with_filter.warnings[:-1] == without.warnings
+
+
+@pytest.mark.parametrize("risers", [(), (0.0005,)], ids=["no riser", "a riser"])
+@pytest.mark.parametrize("metal", [0.05, 0.1], ids=["partial fill", "filled"])
+def test_the_new_warning_says_nothing_about_a_longer_pour(
+    metal: float, risers: tuple[float, ...]
+) -> None:
+    points = (IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, 0.1)))
+    result = calculate_gating(
+        BOX,
+        UP_Z,
+        _inputs(
+            metal_level_m=metal, ingates=points, gating_ratio=_PRESSURIZED, riser_volumes_m3=risers
+        ),
+    )
+    message = _warning(result, OPEN_INGATE_AREA_QUANTITY).message
+    assert "pour takes" not in message
+    assert _LESS_FLOW in message
+
+
+def test_a_partial_fill_does_not_say_that_a_narrow_ingate_makes_the_pour_longer() -> None:
+    """The entered ingate is narrower than the choke, and the pour is still shorter than 8 s."""
+    result = _with_dry_ingates(
+        (1.2e-3, False), pour_time=ManualPourTime(pour_time_s=8.0), riser_volumes_m3=()
+    )
+    # Q = 21 / (7000 * 8) = 3.75e-4 m3/s, H_eff = 0.05 / 4 m and sqrt(2 g H_eff) = 0.5 m/s, so
+    # the choke is 3.75e-4 / 0.25 = 1.5e-3 m2.
+    assert _sizing(result).choke_area_m2 == pytest.approx(1.5e-3)
+    # Half of the casting has 8 kg, and with the 5 kg of the gating system 13 kg are poured. They
+    # take 13 / (7000 * 0.5 * 0.5 * 1.2e-3) = 6.19 s through the ingate, less than the 8 s.
+    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
+    message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
+    assert message == (
+        "with the entered ingate areas, 0.0012 m2 in total, the smallest element of the gating "
+        "system has 0.0012 m2 and is narrower than the calculated choke, 0.0015 m2: at the "
+        "calculated effective head the flow is smaller than the calculated flow, for which the "
+        "ingate velocities are given"
+    )
+
+
+def test_a_wider_ingate_in_a_casting_with_risers_does_not_make_the_pour_shorter() -> None:
+    # The effective head leaves out the risers, which fill at a lower head than the casting.
+    wide = _entered(9e-4, 9e-4)
+    pressurized = {"gating_ratio": _PRESSURIZED, "ingates": wide}
+    shorter = "the pour takes less time than the requested pour time"
+    larger = "at the calculated effective head the flow is larger than the calculated flow"
+    for risers, text in (((), shorter), ((0.0005,), larger)):
+        result = calculate_gating(BOX, UP_Z, _inputs(riser_volumes_m3=risers, **pressurized))
+        message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
+        assert "wider than the calculated choke" in message
+        assert text in message
+
+
+def test_a_wider_ingate_in_a_partial_fill_has_a_larger_flow() -> None:
+    result = _with_dry_ingates((3e-3, False), gating_ratio=_PRESSURIZED, riser_volumes_m3=())
+    message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
+    assert "the flow is larger than the calculated flow, for which" in message
+
+
+@pytest.mark.parametrize(
+    ("dry", "risers", "longer"),
+    [
+        (False, (), True),
+        (True, (), True),
+        # Whether the metal level reaches the tops of the risers is not checked.
+        (False, (0.0005,), False),
+        (True, (0.0005,), False),
+    ],
+)
+def test_entered_ingates_make_the_pour_longer_only_when_the_poured_mass_can_fill(
+    dry: bool, risers: tuple[float, ...], longer: bool
+) -> None:
+    # 2 * 3e-4 m2 are less than the choke of at least 1.06e-3 m2, with or without the second one.
+    result = _filled_to_the_top((3e-4, False), (3e-4, dry), riser_volumes_m3=risers)
+    assert _too_narrow(result) == [ENTERED_INGATE_AREA_QUANTITY]
+    message = _warning(result, ENTERED_INGATE_AREA_QUANTITY).message
+    assert (_LONGER in message) is longer
+    assert (_LESS_FLOW in message) is not longer
+    assert result.value.whole_poured_mass_can_fill is longer
+
+
+@pytest.mark.parametrize("entered", [False, True])
+def test_a_choke_that_is_nearly_equal_does_not_read_as_the_ingates(entered: bool) -> None:
+    # 1.0606602e-3 m2 and a hundred-millionth less: with six digits they read the same.
+    share = 1.0 - 1e-8
+    if entered:
+        result = _filled_to_the_top((share * _AT_THE_TOP, False))
+        quantity = ENTERED_INGATE_AREA_QUANTITY
+    else:
+        # The ingates have twice the choke by the ratio, less the small share; half is left.
+        ratio = GatingRatioInput(
+            ratio=(1.0, 2.0, 2.0 * share), system_type="unpressurized", source_keys=("F2000",)
+        )
+        result = _filled_to_the_top((None, False), (None, True), gating_ratio=ratio)
+        quantity = OPEN_INGATE_AREA_QUANTITY
+    message = _warning(result, quantity).message
+    # 7.5e-4 sqrt(2) = 0.00106066017178 and, less 1e-8 of it, 0.00106066016117: with eight digits
+    # they are 0.0010606602 both, with nine 0.00106066017 and 0.00106066016.
+    assert "0.00106066016 m2" in message
+    assert "calculated choke, 0.00106066017 m2" in message
+
+
+def test_the_new_warning_changes_no_number() -> None:
+    # The flow of 3.75e-4 m3/s goes through 0.5 * 1.0606602e-3 m2, at sqrt(0.5) m/s.
+    result = _filled_to_the_top((None, False), (None, True), gating_ratio=_PRESSURIZED)
+    sizing = _sizing(result)
+    assert sizing.pour_time_s == 8.0
+    assert sizing.flow_m3_per_s == pytest.approx(3.75e-4)
+    assert sizing.areas.ingate_total_m2 == pytest.approx(_AT_THE_TOP)
+    (ingate,) = _velocities(result).ingates
+    assert ingate.area_m2 == pytest.approx(0.5 * _AT_THE_TOP)
+    assert ingate.velocity_m_per_s == pytest.approx(math.sqrt(0.5))
+
+
+def test_the_partial_fill_warning_names_only_what_the_result_has() -> None:
+    chart = PiecewiseLinearTable(x=(1.0, 20.0), y=(5.0, 15.0), x_unit="kg", y_unit="s")
+    no_time = ChartPourTime(chart=chart, mass_basis="gross_poured", source_keys=("Fake2000",))
+
+    def ending(result: Result[GatingCalculation]) -> str:
+        message = _warning(result, POURED_MASS_QUANTITY).message
+        # Half of the casting fills; 16 + 4 + 5 = 25 kg.
+        start = (
+            "the share of the casting volume that fills is 0.5, but the gross poured mass, 25 kg, "
+            "is that of the whole casting"
+        )
+        assert message.startswith(start)
+        return message.removeprefix(start)
+
+    larger = "are larger than those that fill this part in the pour time"
+    assert ending(_with_dry_ingates((None, False), (None, True))) == (
+        f": the choke, the flow and the ingate velocities {larger}"
+    )
+    assert ending(_with_dry_ingates((None, True), (None, True))) == (
+        f": the choke and the flow {larger}"
+    )
+    for dry in (False, True):
+        result = _with_dry_ingates((None, dry), pour_time=no_time)
+        assert result.value.sizing is None
+        assert not ending(result)
+        assert not _too_narrow(result)
+
+
+# ---------------------------------------------------------------------------
+# Entered ingate areas against the surface of the casting
+# ---------------------------------------------------------------------------
+
+
+def _above_surface(result: Result[GatingCalculation]) -> list[RuleWarning]:
+    return [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY]
+
+
+def _cube(area_m2: float | None) -> Result[GatingCalculation]:
+    """The steps of issue #2107: a cube of 0.1 m around the origin, one ingate, 4 s."""
+    return calculate_gating(
+        _box((-0.05, -0.05, -0.05), (0.05, 0.05, 0.05)),
+        UP_Z,
+        _inputs(
+            metal_level_m=0.3,
+            gating_mass_kg=1.0,
+            pour_time=ManualPourTime(pour_time_s=4.0),
+            ingates=(IngateInput((0.05, 0.0, 0.0), area_m2),),
+            riser_volumes_m3=(),
+            filters=None,
+        ),
+    )
+
+
+def test_an_area_in_cm2_entered_as_m2_does_not_fit_on_the_casting() -> None:
+    # 5 cm2 entered as 5 m2; the six faces of the cube have 6 * 0.1^2 = 0.06 m2.
+    result = _cube(5.0)
+    (warning,) = result.warnings
+    assert (warning.code, warning.quantity) == (
+        WarningCode.OUT_OF_RANGE,
+        ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
+    )
+    assert warning.value == 5.0
+    assert warning.valid_range is not None
+    assert (warning.valid_range.min, warning.valid_range.unit) == (0.0, "m2")
+    assert warning.valid_range.max == pytest.approx(0.06)
+    assert warning.message == (
+        "the entered ingate areas, 5 m2 (50000 cm2) for all ingates together, are larger than "
+        "the whole surface of the casting, 0.06 m2 (600 cm2): ingates of this size cannot exist, "
+        "so check the unit in which the areas were entered; an ingate velocity calculated from "
+        "a wrong area, and its comparison with the velocity limit, have no meaning until the "
+        "areas are corrected"
+    )
+    # The numbers are still those of the entered area: 9 kg / (7000 kg/m3 * 4 s) over 5 m2.
+    (ingate,) = _velocities(result).ingates
+    assert ingate.area_m2 == 5.0
+    assert ingate.flow_m3_per_s == pytest.approx(3.2142857e-4)
+    assert ingate.velocity_m_per_s == pytest.approx(6.4285714e-5)
+    assert not ingate.exceeds_limit
+
+
+def test_the_area_that_was_meant_gives_only_the_velocity_warning() -> None:
+    result = _cube(5e-4)
+    assert _found(result) == [
+        (WarningCode.INGATE_VELOCITY_EXCEEDED, rules.INGATE_VELOCITY_QUANTITY)
+    ]
+    (ingate,) = _velocities(result).ingates
+    assert ingate.velocity_m_per_s == pytest.approx(0.64285714)
+
+
+@pytest.mark.parametrize(
+    ("first_m2", "second_m2", "warns"),
+    [
+        (0.06, 0.03, False),
+        (0.06, 0.04, False),  # the whole surface: 2 (0.2 * 0.1 + 0.2 * 0.1 + 0.1 * 0.1) = 0.1 m2
+        (0.06, 0.04 + 1e-12, False),  # rounding
+        (0.06, 0.05, True),  # each one alone would fit
+        (0.11, 1e-4, True),
+    ],
+)
+def test_all_entered_areas_together_must_fit_on_the_casting(
+    first_m2: float, second_m2: float, warns: bool
+) -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(first_m2, second_m2)))
+    assert [w.value for w in _above_surface(result)] == (
+        [pytest.approx(first_m2 + second_m2)] if warns else []
+    )
+
+
+def test_two_areas_that_are_nearly_equal_do_not_read_the_same() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(0.05, 0.05 + 1e-8)))
+    (warning,) = _above_surface(result)
+    assert "0.10000001 m2 (1000.0001 cm2) for all ingates" in warning.message
+    assert "casting, 0.1 m2 (1000 cm2):" in warning.message
+
+
+@pytest.mark.parametrize("second_is_dry", [False, True])
+def test_the_area_of_an_ingate_that_is_left_out_counts_too(second_is_dry: bool) -> None:
+    # The surface has 0.1 m2: the first ingate, which the metal flows through, would fit alone.
+    result = _with_dry_ingates((0.06, False), (0.06, second_is_dry))
+    (warning,) = _above_surface(result)
+    assert warning.value == pytest.approx(0.12)
+
+
+def test_entered_areas_are_checked_also_when_every_ingate_is_left_out() -> None:
+    result = _with_dry_ingates((5.0, True), (6e-4, True))
+    assert _sizing(result).velocities is None
+    assert [w.value for w in _above_surface(result)] == [pytest.approx(5.0006)]
+
+
+def test_the_warning_about_the_surface_stands_before_that_about_the_choke() -> None:
+    # With the choke at the ingates, areas that are too large also move the choke to the runner.
+    ratio = GatingRatioInput(
+        ratio=(2.0, 1.5, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+    )
+    result = calculate_gating(BOX, UP_Z, _inputs(gating_ratio=ratio, ingates=_entered(5.0, 6.0)))
+    entered = [w for w in result.warnings if w.value == 11.0]
+    assert [w.quantity for w in entered] == [
+        ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
+        ENTERED_INGATE_AREA_QUANTITY,
+    ]
+
+
+def _joined(*meshes: SurfaceMesh) -> SurfaceMesh:
+    """The triangles of all ``meshes`` as one surface."""
+    offsets = np.cumsum([0, *(len(mesh.vertices_m) for mesh in meshes[:-1])])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([mesh.vertices_m for mesh in meshes]),
+        np.concatenate([mesh.faces + offset for mesh, offset in zip(meshes, offsets, strict=True)]),
+    )
+
+
+def _cavity() -> SurfaceMesh:
+    """A cube of 0.1 m with a closed cubic cavity of 0.05 m: 0.06 + 0.015 = 0.075 m2."""
+    void = _box((0.025, 0.025, 0.025), (0.075, 0.075, 0.075))
+    void = SurfaceMesh.from_arrays(void.vertices_m, void.faces[:, ::-1])
+    return _joined(_box((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), void)
+
+
+def _two_cubes() -> SurfaceMesh:
+    """Two separate cubes of 0.1 m: 0.12 m2."""
+    return _joined(_box((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), _box((0.2, 0.0, 0.0), (0.3, 0.1, 0.1)))
+
+
+@pytest.mark.parametrize(
+    ("mesh", "surface_m2"), [(_cavity(), 0.075), (_two_cubes(), 0.12)], ids=["cavity", "two bodies"]
+)
+def test_the_surface_of_every_body_and_cavity_counts(mesh: SurfaceMesh, surface_m2: float) -> None:
+    def warnings(area_m2: float) -> list[RuleWarning]:
+        ingates = (IngateInput((0.0, 0.05, 0.0), area_m2),)
+        return _above_surface(calculate_gating(mesh, UP_Z, _inputs(ingates=ingates)))
+
+    assert not warnings(surface_m2 - 0.001)
+    (warning,) = warnings(surface_m2 + 0.001)
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == pytest.approx(surface_m2)
+
+
+def test_areas_from_the_gating_ratio_are_not_compared_with_the_surface() -> None:
+    # Nothing was entered, so there is no unit to check. A pour time of 0.01 s makes them large.
+    result = calculate_gating(BOX, UP_Z, _inputs(pour_time=ManualPourTime(pour_time_s=0.01)))
+    assert _sizing(result).areas.ingate_total_m2 > BOX.area_m2
+    assert not _above_surface(result)
 
 
 # ---------------------------------------------------------------------------
@@ -1091,3 +1547,42 @@ def test_overlapping_bodies_have_no_mass_so_they_are_an_error() -> None:
     assert [w.quantity for w in profile.warnings] == [FILL_VOLUME_QUANTITY]
     with pytest.raises(ValueError, match="does not enclose the casting volume"):
         calculate_gating(mesh, UP_Z, _inputs())
+
+
+def _stem_with_nearly_flat_plate() -> SurfaceMesh:
+    """A stem 0.2 m high and, in its lower half, a plate 0.1 mm thick that rises by 1e-6 m."""
+    stem = _box((-0.02, 0.0, 0.0), (-0.01, 0.01, 0.2))
+    plate = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
+    x, y, z = plate.vertices_m.T
+    vertices = np.column_stack([x, y, 0.0501 + 1e-4 * z + 1e-6 * x])
+    return SurfaceMesh.from_arrays(
+        np.vstack([stem.vertices_m, vertices]),
+        np.vstack([stem.faces, plate.faces + len(stem.vertices_m)]),
+        merge_vertices=False,
+    )
+
+
+def test_the_profile_is_checked_at_the_metal_level() -> None:
+    # Issue #1894: the metal stops 1e-6 m above the plate. As a slab the plate starts to fill
+    # half its rise higher.
+    metal, stem, plate = 0.050202, 1e-4, 1e-2
+    lower = 0.0501 + 5e-7
+    volume = stem * metal + plate * 1e-4
+    time = 2.0 * stem * math.sqrt(metal)
+    time += 2.0 * plate * (math.sqrt(metal - lower) - math.sqrt(metal - lower - 1e-4))
+    exact = (volume / time) ** 2
+    inputs = _inputs(metal_level_m=metal, ingates=(IngateInput((-0.015, 0.0, 0.0)),))
+    mesh = _stem_with_nearly_flat_plate()
+
+    result = calculate_gating(mesh, UP_Z, inputs)
+    assert result.value.head_m in result.value.volume_profile.levels_above_gate_m
+    assert result.value.fill_head.effective_head_m == pytest.approx(exact, rel=0.01)
+    assert FILL_HEAD_ERROR_QUANTITY not in [warning.quantity for warning in result.warnings]
+
+    # With no level left for the plate, one warning names the metal level.
+    result = calculate_gating(mesh, UP_Z, inputs, layer_count=MAX_LAYER_COUNT)
+    warning = _warning(result, FILL_HEAD_ERROR_QUANTITY)
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert "at the given metal level, 0.050202 m along up" in warning.message
+    assert warning.value is not None
+    assert abs(result.value.fill_head.effective_head_m / exact - 1.0) < warning.value

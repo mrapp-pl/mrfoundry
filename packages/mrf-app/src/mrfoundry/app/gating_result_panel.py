@@ -66,8 +66,11 @@ from mrfoundry.workflow import GatingCalculation, PourTimeMethod
 from mrfoundry.workflow.gating import (
     DENSITY_LIQUID_QUANTITY,
     DENSITY_SOLID_QUANTITY,
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
+    POURED_MASS_QUANTITY,
 )
 
 __all__ = ["GatingResultPanel"]
@@ -351,6 +354,11 @@ class GatingResultPanel(QDockWidget):
                 ).format(warning=self._warning_sentence(warning))
                 for warning in result.warnings
                 if warning.quantity == ENTERED_INGATE_AREA_QUANTITY
+            ]
+            lines += [
+                self._warning_sentence(warning)
+                for warning in result.warnings
+                if warning.quantity == OPEN_INGATE_AREA_QUANTITY
             ]
         if rows.governing_filter_criterion is not None:
             lines.append(
@@ -671,6 +679,8 @@ class GatingResultPanel(QDockWidget):
                 "The choke formula is stated for gravity pouring into sand molds, but the mold is "
                 "a permanent mold."
             )
+        if warning.quantity == POURED_MASS_QUANTITY:
+            return self._poured_mass_text()
         if warning.code is not WarningCode.OUT_OF_RANGE or value is None or valid is None:
             return None
         if warning.quantity == HEAD_QUANTITY:
@@ -700,12 +710,48 @@ class GatingResultPanel(QDockWidget):
                 "The loss coefficient of {value} is outside the validity range stated with it, "
                 "{low} to {high}."
             ).format(value=shown, low=low, high=high)
+        if warning.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY and value > valid.max:
+            total, surface = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            return self.tr(
+                "The entered areas of all ingates together, {total} cm², are larger than the whole "
+                "surface of the casting, {surface} cm². Ingates of this size cannot exist: check "
+                "the unit in which the areas were entered (cm² in the input panel, m² in the input "
+                "file). An ingate velocity calculated from a wrong area, and its velocity check, "
+                "have no meaning until the areas are corrected."
+            ).format(total=total, surface=surface)
+        if warning.quantity == OPEN_INGATE_AREA_QUANTITY and value < valid.min:
+            total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))
+            return self.tr(
+                "The ingates below the metal level, with their areas from the gating ratio "
+                "{total} cm² in total, are narrower than the calculated choke of {choke} cm². They "
+                "are the smallest element of the gating system, because the choke by the gating "
+                "ratio counts all ingates, also those left out. At the calculated effective head "
+                "the flow is smaller than the calculated flow, for which the ingate velocities are "
+                "given."
+            ).format(total=total, choke=choke)
         # The total is compared as the calculation did: below the range the smallest element is
         # narrower than the choke, above it wider. Its own area is only in the English message.
         # The total has only the ingates that are not left out.
         some_left_out = self._rows is not None and any(row.left_out for row in self._rows.ingates)
+        # When a part of the poured mass may stay out of the mold, the pour time is not known.
+        whole_mass_can_fill = (
+            self._result is not None and self._result.value.whole_poured_mass_can_fill
+        )
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value < valid.min:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))
+            if not whole_mass_can_fill:
+                if some_left_out:
+                    return self.tr(
+                        "With the entered areas of the ingates below the metal level, {total} cm² "
+                        "in total, the smallest element of the gating system is narrower than the "
+                        "calculated choke of {choke} cm², so at the calculated effective head the "
+                        "flow is smaller than the calculated flow."
+                    ).format(total=total, choke=choke)
+                return self.tr(
+                    "With the entered ingate areas, {total} cm² in total, the smallest element of "
+                    "the gating system is narrower than the calculated choke of {choke} cm², so at "
+                    "the calculated effective head the flow is smaller than the calculated flow."
+                ).format(total=total, choke=choke)
             if some_left_out:
                 return self.tr(
                     "With the entered areas of the ingates below the metal level, {total} cm² in "
@@ -720,6 +766,19 @@ class GatingResultPanel(QDockWidget):
             ).format(total=total, choke=choke)
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value > valid.max:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            if not whole_mass_can_fill:
+                if some_left_out:
+                    return self.tr(
+                        "With the entered areas of the ingates below the metal level, {total} cm² "
+                        "in total, the smallest element of the gating system is wider than the "
+                        "calculated choke of {choke} cm², so at the calculated effective head the "
+                        "flow is larger than the calculated flow."
+                    ).format(total=total, choke=choke)
+                return self.tr(
+                    "With the entered ingate areas, {total} cm² in total, the smallest element of "
+                    "the gating system is wider than the calculated choke of {choke} cm², so at "
+                    "the calculated effective head the flow is larger than the calculated flow."
+                ).format(total=total, choke=choke)
             if some_left_out:
                 return self.tr(
                     "With the entered areas of the ingates below the metal level, {total} cm² in "
@@ -733,6 +792,27 @@ class GatingResultPanel(QDockWidget):
                 "takes less time than the requested pour time."
             ).format(total=total, choke=choke)
         return None
+
+    def _poured_mass_text(self) -> str | None:
+        """The sentence about a casting that fills only in part, with what is too large then.
+
+        ``None`` without a pour time: there is no choke and no flow, and the sentence of the window
+        names none.
+        """
+        sizing = None if self._result is None else self._result.value.sizing
+        if sizing is None:
+            return None
+        if sizing.velocities is None:
+            return self.tr(
+                "The metal level is too low to fill the casting, but the poured mass is that of "
+                "the whole casting. The choke and the flow are larger than needed to fill the part "
+                "that fills in the pour time."
+            )
+        return self.tr(
+            "The metal level is too low to fill the casting, but the poured mass is that of "
+            "the whole casting. The choke, the flow and the ingate velocities are larger than "
+            "needed to fill the part that fills in the pour time."
+        )
 
     def parameter_text(self, quantity: str, value: float | None) -> str | None:
         """Return the name of an input parameter with its value, ``None`` for an unknown one."""

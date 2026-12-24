@@ -769,8 +769,10 @@ with `.step`, for example `part-export.step`; `.step` is added when the name has
 and writes the stored solid to it in the background; the status bar says "STEP file written:
 \<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
-Standard version of AP242 that the OCCT library offers. The solid is checked for validity
-first. The file is written to a temporary file and checked by reading it back (valid solid, the
+Standard version of AP242 that the OCCT library offers. The STEP model
+in the project is read first: when it is refused, because an older version may have stored an
+incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
 exported STEP file failed the read-back check, so it was discarded and an existing file was
@@ -788,8 +790,16 @@ The save dialogs (new project, Save as, report, STEP export and gating inputs) a
 replace an existing file. The system dialog asks about the name you typed. When the app adds a
 suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
 it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
-(preselected answer: No). A name that was not changed gets no second question. Declining writes
-nothing.
+(preselected answer: No). Declining writes nothing. A name that was not changed gets no second
+question, except for the gating inputs in the cases below.
+
+Saving the gating inputs also asks when the save would lose comments in the file, or changes that
+another program made to the file shown in the panel after it was loaded or saved there, and when
+the file cannot be read to find out. This dialog has the title "Replace file" too, and it opens
+even if you already agreed to replace the file in the system dialog. If the app added the suffix,
+both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
+the save dialog again, and Cancel (preselected) writes nothing. The texts are in
+[user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
 
 ## Closing while the app works
 

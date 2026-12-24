@@ -35,7 +35,9 @@ from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
 from mrfoundry.workflow import (
+    ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
     GatingCalculation,
     GatingInputs,
     PourTimeMethod,
@@ -537,6 +539,35 @@ def test_the_warning_about_the_smallest_element_is_shown_with_entered_areas(
     ]
     assert f"warning: {warning.message}" in err.splitlines()
     assert "area 0.1 cm2" in _lines(out)["ingate 1"]
+
+
+def test_with_a_filter_a_warning_explains_that_the_open_ingates_are_the_smallest_element(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The metal level and two of three ingates are at the top of the block, 40 mm. 4.072 kg in 4 s
+    # are 4.072 / (7000 * 4) = 1.4542857e-4 m3/s. The effective head is 0.04 / 4 = 0.01 m, so the
+    # choke is that flow over 0.5 sqrt(0.2) m/s, 6.50376e-4 m2. With 1 : 2 : 2 each ingate has 2/3.
+    top = (
+        "\n[[ingates]]\npoint_m = [0.12, 0.04, 0.04]\n\n[[ingates]]\npoint_m = [0.12, 0.06, 0.04]\n"
+    )
+    changes = (("metal_level_m = 0.17", "metal_level_m = 0.04"), (POINT, POINT + top))
+    inputs = _write(project, _changed(*changes) + FILTERS)
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["choke by the gating ratio"] == "sprue bottom"
+    (warning,) = [
+        warning
+        for warning in _expected(project, inputs).warnings
+        if warning.quantity == OPEN_INGATE_AREA_QUANTITY
+    ]
+    printed = err.splitlines()
+    index = printed.index(f"warning: {warning.message}")
+    assert (
+        "0.000433584 m2 (4.33584 cm2) in total, are narrower than the calculated choke, "
+        in (printed[index])
+    )
+    assert "0.000650376 m2 (6.50376 cm2): they are the smallest element" in printed[index]
+    assert "chokes at the ingate;" in printed[index + 1]
 
 
 def test_warnings_with_the_same_text_are_printed_with_their_code(
@@ -1768,3 +1799,28 @@ def test_the_docs_example_prints_what_the_command_prints(
     code, out, err = _main(capsys, *shlex.split(command)[1:])
     assert code == cli.EXIT_OK
     assert shown == out + err
+
+
+def test_entered_areas_larger_than_the_casting_are_in_every_output(
+    project: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    # 5 cm2 entered as 5 m2; the block has 2 (12 * 8 + 12 * 4 + 8 * 4) = 352 cm2.
+    inputs = _write(project, _changed((POINT, POINT + "area_m2 = 5.0\n")))
+    output, page = project.with_name("out.json"), project.with_name("out.html")
+    argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+    code, out, err = _main(capsys, *argv, "--html", page, "--pdf", project.with_name("out.pdf"))
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["warnings"] == "1"
+    assert "area 50000 cm2" in _lines(out)["ingate 1"]
+    (line,) = [line for line in err.splitlines() if line.startswith("warning: ")]
+    message = line.removeprefix("warning: ")
+    assert "5 m2 (50000 cm2)" in message
+    assert "0.0352 m2 (352 cm2)" in message
+    (warning,) = json.loads(output.read_text("utf-8"))["warnings"]
+    assert warning["message"] == message
+    assert warning["quantity"] == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY
+    assert (warning["code"], warning["value"]) == ("out_of_range", 5.0)
+    assert warning["valid_range"] == {"min": 0.0, "max": pytest.approx(0.0352), "unit": "m2"}
+    (printed,) = pages  # the PDF is made from it
+    for text in (page.read_text("utf-8"), printed):
+        assert html.escape(message) in text

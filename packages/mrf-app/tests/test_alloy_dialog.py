@@ -341,7 +341,8 @@ def test_the_current_alloy_stays_preselected_and_down_moves_on(qapp: "QApplicati
     dialog = _two_alloy_dialog(ALLOY_A)
     try:
         qapp.processEvents()
-        assert dialog.alloy_list.hasFocus()
+        # Not hasFocus(), which also needs the window to be active: not guaranteed on Windows CI.
+        assert dialog.focusWidget() is dialog.alloy_list
         choice = dialog.selected_choice
         assert choice is not None
         assert choice.alloy_id == ALLOY_A
