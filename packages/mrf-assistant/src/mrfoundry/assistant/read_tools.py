@@ -10,7 +10,6 @@ from typing import Final, Literal, cast
 
 from pydantic import Field
 
-from mrfoundry.analysis import feeding as analysis_feeding
 from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
@@ -51,6 +50,9 @@ from mrfoundry.geometry.surface_mesh import (
     ImportWarning,
     ImportWarningCode,
 )
+from mrfoundry.mesh import fill_check as mesh_fill_check
+from mrfoundry.mesh import generate as mesh_generate
+from mrfoundry.mesh import resolution as mesh_resolution
 from mrfoundry.project import (
     UNIT_LENGTH_TOLERANCE,
     AnalysisRecord,
@@ -70,7 +72,6 @@ from mrfoundry.workflow import (
     calculate_gating,
     load_distance_field,
 )
-from mrfoundry.workflow import distance_analysis as workflow_distance_analysis
 from mrfoundry.workflow import gating as workflow_gating
 from mrfoundry.workflow import hot_spots as workflow_hot_spots
 
@@ -97,21 +98,23 @@ PROGRAM_WARNING_CODES: Final = frozenset(
 PROGRAM_QUANTITIES: Final = frozenset(
     value
     for module in (
-        analysis_feeding,
         analysis_fill_profile,
         analysis_gating_inputs,
         analysis_hot_spots,
         analysis_modulus,
+        mesh_fill_check,
+        mesh_generate,
+        mesh_resolution,
         rules_gating,
-        workflow_distance_analysis,
         workflow_gating,
         workflow_hot_spots,
     )
     for name, value in vars(module).items()
     if name.endswith("_QUANTITY")
-) | {"import"}  # the quantity of an import warning in a stored analysis
+) | {"import", "spacing_m", "coordinate_band_voxels", "inside_cells"}
 """The names that the program gives to the quantities of its warnings: the constants
-``*_QUANTITY`` of the modules behind these tools. A stored analysis can hold any other text."""
+``*_QUANTITY`` of the modules behind these tools and the names without a constant. A stored
+analysis can hold any other text."""
 
 Point = tuple[Meters, Meters, Meters]
 Direction = tuple[Ratio, Ratio, Ratio]

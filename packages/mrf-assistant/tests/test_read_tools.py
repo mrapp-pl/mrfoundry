@@ -186,6 +186,49 @@ def test_codes_and_quantities_of_the_program_are_known(
     assert all(re.fullmatch(r"[a-z0-9_]+", name) for name in PROGRAM_QUANTITIES)
 
 
+@pytest.mark.parametrize(
+    ("spacing_m", "wall_m", "expected"),
+    [
+        (0.03, None, {"voxels_across_smallest_extent", "unresolved_surface_fraction"}),
+        (0.005, 0.5, {"given_thinnest_wall_m"}),
+    ],
+)
+def test_quantities_of_the_voxel_grid_are_known(
+    tmp_path: Path, spacing_m: float, wall_m: float | None, expected: set[str]
+) -> None:
+    solid = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+            ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+            ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+        ]
+    )
+    _write_project(tmp_path, SurfaceMesh.from_arrays(solid.vertices, solid.faces), analyze=False)
+    path = tmp_path / "part.mrcast"
+    run_distance_analysis(path, spacing_m, registry=STL_ONLY, thinnest_wall_m=wall_m)
+    context = ToolContext(loaded=load_project(path), readers=STL_ONLY)
+    warnings = _run(context, "feeding_zones").warnings
+    quantities = {warning.quantity for warning in warnings if warning.quantity is not None}
+    assert expected <= quantities <= PROGRAM_QUANTITIES
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "cumulative_volumes_m3",
+        "casting_height_above_gate_m",
+        "hot_spot_voxels_across",
+        "modulus_cooling_area",
+        "voxel_volume_deviation",
+        "hidden_section_thickness_m",
+        "thinnest_wall_estimate_change_voxels",
+        "zone_moduli_reference_volume",
+    ],
+)
+def test_quantities_of_every_step_are_known(name: str) -> None:
+    assert name in PROGRAM_QUANTITIES
+
+
 def test_there_are_four_tools_and_all_are_read_only() -> None:
     registry = read_only_registry()
     assert [tool.name for tool in registry.read_only] == [
