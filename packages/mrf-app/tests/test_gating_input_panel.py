@@ -534,6 +534,66 @@ def test_a_field_that_is_not_used_has_no_note(panel: GatingInputPanel) -> None:
     assert panel.filter_capacity.number.note == ""
 
 
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        ("Fake 2015 p. 12", "Fake 2015 p. 12"),
+        ("see handbook", "see handbook"),
+        ("own measurement", "own measurement"),
+        ("FakeA2000 FakeB2000", "FakeA2000 FakeB2000"),
+        ("FakeA2000, see handbook ,FakeB2000", "see handbook"),
+    ],
+)
+def test_a_source_typed_with_blanks_is_no_list_of_keys(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, text: str, wrong: str
+) -> None:
+    _enter_full(panel)
+    assert panel.inputs() is not None
+    panel.density_liquid.source.edit.setText(text)
+    assert panel.density_liquid.source.problem == f"{wrong} is not a valid source key."
+    assert panel.inputs() is None
+    target = tmp_path / "out.toml"
+    assert not panel.save_file(target)
+    assert dialogs.errors
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FakeA2000,FakeB2000",
+        "FakeA2000, FakeB2000",
+        "FakeA2000 , FakeB2000,",
+        " ,FakeA2000,, \tFakeB2000 ",
+    ],
+)
+def test_source_keys_are_separated_by_commas_with_or_without_blanks(
+    panel: GatingInputPanel, tmp_path: Path, text: str
+) -> None:
+    _enter_full(panel)
+    panel.density_liquid.source.edit.setText(text)
+    assert panel.density_liquid.source.problem == ""
+    target = tmp_path / "out.toml"
+    assert panel.save_file(target)
+    saved = read_gating_input_file(target).density_liquid_kg_per_m3
+    assert saved.source_keys == ("FakeA2000", "FakeB2000")
+
+
+def test_a_negative_mass_of_a_chart_point_is_named(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    assert panel.load_file(_write(tmp_path / "in.toml", _CASES["chart"]))
+    mass = panel.chart_points.rows[0].mass
+    mass.edit.setText("-10")
+    assert mass.problem == "Must not be negative."
+    assert panel.inputs() is None
+    assert not panel.save_file(tmp_path / "out.toml")
+    assert dialogs.errors
+    mass.edit.setText("0")  # a chart may start at the origin of the mass axis
+    assert mass.problem == ""
+    assert panel.inputs() is not None
+
+
 def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> None:
     _enter_full(panel)
     first, second = panel.ingates.rows
