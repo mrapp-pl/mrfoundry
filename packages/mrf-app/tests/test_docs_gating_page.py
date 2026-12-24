@@ -18,9 +18,18 @@ from pathlib import Path
 import pytest
 import trimesh
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QMenu, QTableWidget, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QTableWidget,
+    QWidget,
+)
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, gating_input_file
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
@@ -29,6 +38,7 @@ from mrfoundry.report import gating_section
 pytestmark = pytest.mark.gui
 
 PAGE = Path(__file__).resolve().parents[3] / "docs" / "user" / "gating.md"
+DESKTOP_PAGE = PAGE.parents[1] / "desktop-app.md"
 _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
@@ -327,6 +337,296 @@ def test_the_page_lists_the_limits_of_the_model() -> None:
     )
     start = _page().split("\n## ")[0]
     assert "[Limits of the model](#limits-of-the-model)" in start
+
+
+def _enter_example(session: _Session) -> None:
+    first, second = [table[1:] for table in _tables() if table[0] == _INPUT_HEADER]
+    session.window.gating_inputs_action.trigger()
+    _enter_table(session, first)
+    session.window.gating_input_panel.ingates.add_button.click()
+    session.settle()
+    _enter_table(session, second)
+
+
+def test_the_mass_basis_changes_the_pour_time_without_a_warning(session: _Session) -> None:
+    """The section about the pour time; the coefficient and the chart are invented."""
+    inputs, results = session.window.gating_input_panel, session.window.gating_result_panel
+    page = " ".join(_page().split())
+    assert (
+        "gives another pour time, and so other areas, and no warning says that the choice is wrong."
+        in page
+    )
+    _enter_example(session)
+    session.enter("All ingates in total (relative area)", "3")
+
+    def calculated(basis: str) -> list[float]:
+        shown = []
+        for mass in ("casting mass", "gross poured mass"):
+            session.enter(basis, mass)
+            session.calculate()
+            assert results.warnings_text() == "No warnings."
+            values = _shown_values(session)
+            shown.append((values["Pour time"][0], values["Choke area"][0]))
+        assert shown[0][0] != shown[1][0]
+        assert shown[0][1] != shown[1][1]
+        return [float(time_s) for time_s, _ in shown]
+
+    session.enter("Method", "from the square root of the mass")
+    session.enter("Pour time coefficient (s/√kg)", "2")
+    session.enter("Pour time coefficient (s/√kg): Source keys, separated by commas", "FakeTime2000")
+    masses = {row[0]: float(row[1]) for row in _results("Quantity") if row[3] == "kg"}
+    expected = [2 * masses[name] ** 0.5 for name in ("Casting mass", "Gross poured mass")]
+    assert calculated("Mass the coefficient is stated for") == pytest.approx(expected, abs=1e-3)
+
+    assert "A chart needs at least two points, and the mass must rise" in page
+    session.enter("Method", "from the chart of the foundry")
+    assert len(inputs.chart_points.rows) == 2
+    assert not inputs.chart_points.rows[0].remove_button.isEnabled()
+    for number, (mass, time_s) in enumerate((("5", "3"), ("1", "5")), start=1):
+        session.enter(f"Point {number}: Mass (kg)", mass)
+        session.enter(f"Point {number}: Pour time (s)", time_s)
+    session.enter("Pour time chart: Source keys, separated by commas", "FakeChart2000")
+    session.enter("Mass the chart is stated for", "casting mass")
+    assert not inputs.calculate_button.isEnabled(), "the masses do not rise"
+    session.enter("Point 1: Mass (kg)", "1")
+    session.enter("Point 2: Mass (kg)", "5")
+    calculated("Mass the chart is stated for")
+
+
+@pytest.mark.parametrize(
+    ("system_type", "ratio", "agrees"),
+    [
+        ("pressurized", "3 : 2 : 1", True),
+        ("pressurized", "2 : 1 : 1", True),
+        ("pressurized", "1 : 2 : 1", False),
+        ("pressurized", "1 : 2 : 2", False),
+        ("unpressurized", "1 : 2 : 2", True),
+        ("unpressurized", "1 : 1 : 2", False),
+        ("naturally pressurized", "1 : 1 : 1", True),
+        ("naturally pressurized", "3 : 2 : 1", False),
+    ],
+)
+def test_the_system_type_and_a_filter(
+    session: _Session,
+    monkeypatch: pytest.MonkeyPatch,
+    system_type: str,
+    ratio: str,
+    agrees: bool,
+) -> None:
+    """The sections about the system type and the filters; the filter data are invented."""
+    page = " ".join(_page().split())
+    rules = {
+        "pressurized": "the ingates in total have the smallest area. It must be smaller "
+        "than that of the sprue bottom, but may be equal to that of the runner.",
+        "unpressurized": "the sprue bottom has the smallest area, and the runner and the ingates "
+        "in total are both larger than it.",
+        "naturally pressurized": "the sprue bottom has the smallest area, but the others may be "
+        "equal to it.",
+    }
+    assert f'- "{system_type}": {rules[system_type]}' in page
+    assert "With a filter the sprue bottom must be the choke" in page
+    _enter_example(session)
+    names = (
+        "Sprue bottom (relative area)",
+        "Runner (relative area)",
+        "All ingates in total (relative area)",
+    )
+    for name, number in zip(names, ratio.split(" : "), strict=True):
+        session.enter(name, number)
+    session.enter("System type", system_type)
+    inputs, results = session.window.gating_input_panel, session.window.gating_result_panel
+    inputs.filters_check.setChecked(True)
+    session.enter("Number of filters", "1")
+    assert not inputs.calculate_button.isEnabled(), "one criterion is needed"
+    capacity = "Filter capacity (kg/m², one criterion is enough)"
+    session.enter(capacity, "1000")
+    session.enter(f"{capacity}: Source keys, separated by commas", "FakeFilter2000")
+
+    failed: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: failed.append(box.windowTitle()))
+    session.calculate()
+    assert failed == ([] if agrees else ["Gating calculation failed"])
+    assert (results.result is not None) == agrees
+    if agrees:
+        warned = "With a filter the sprue bottom must remain the choke." in results.warnings_text()
+        assert warned == (system_type == "pressurized")
+
+
+@pytest.mark.parametrize(
+    ("system_type", "ratio", "area_cm2", "warned"),
+    [("pressurized", "2 : 3 : 1", "50", False), ("unpressurized", "1 : 2 : 3", "0.1", True)],
+)
+def test_entered_ingate_areas_decide_the_filter_warning(
+    session: _Session, system_type: str, ratio: str, area_cm2: str, warned: bool
+) -> None:
+    """The sections about the filters and about the areas of the ingates."""
+    page = " ".join(_page().split())
+    assert "whether the entered areas make the ingates the smallest element." in page
+    assert "are each given for every ingate or for none" in page
+    _enter_example(session)
+    sprue, runner, ingates = ratio.split(" : ")
+    session.enter("Sprue bottom (relative area)", sprue)
+    session.enter("Runner (relative area)", runner)
+    session.enter("All ingates in total (relative area)", ingates)
+    session.enter("System type", system_type)
+    panel, results = session.window.gating_input_panel, session.window.gating_result_panel
+    panel.filters_check.setChecked(True)
+    session.enter("Number of filters", "1")
+    session.enter("Filter capacity (kg/m², one criterion is enough)", "1000")
+    session.enter("Ingate 1: Area (cm², optional)", area_cm2)
+    assert not panel.calculate_button.isEnabled(), "an area for one ingate only"
+    session.enter("Ingate 2: Area (cm², optional)", area_cm2)
+    session.calculate()
+    text = "With a filter the sprue bottom must remain the choke."
+    assert (text in results.warnings_text()) == warned
+
+
+def test_the_page_says_where_the_keys_of_the_file_are() -> None:
+    page = " ".join(_page().split())
+    assert '"from the real shape", for example, is `fill_profile` in the file' in page
+    (path,) = re.findall(r"`https://github\.com/mrapp-pl/mrfoundry/blob/main/([^`]+)`", page)
+    assert (PAGE.parents[2] / path).resolve() == Path(gating_input_file.__file__).resolve()
+    assert gating_input_file.__doc__ is not None
+    assert 'effective_head_method = "fill_profile"' in gating_input_file.__doc__
+
+
+def test_an_ingate_that_the_metal_does_not_reach_gets_no_flow(session: _Session) -> None:
+    """The section about the areas and fractions of the ingates."""
+    guide = _section(PAGE, "### Areas and fractions of the ingates")
+    assert (
+        "An ingate at the metal level or above it gets no flow, and the other ingates share the "
+        "whole flow; see [below](#an-ingate-that-the-metal-does-not-reach)." in guide
+    )
+    _enter_example(session)
+    session.enter("Ingate 2: Z (mm)", "35")
+    ingates = session.window.gating_result_panel.ingate_table
+    flow, check = _INGATE_COLUMNS["Flow"], _INGATE_COLUMNS["Velocity check"]
+    session.calculate()
+    assert float(_text(ingates, 0, flow)) == float(_text(ingates, 1, flow))
+    session.enter("Metal level in the pouring basin (mm)", "35")
+    session.calculate()
+    values = _shown_values(session)
+    assert _text(ingates, 1, check) == "left out"
+    assert _text(ingates, 0, flow) == values["Mean volume flow"][0]
+
+
+def _section(page: Path, heading: str) -> str:
+    """The text below ``heading`` up to the next heading, on one line."""
+    text = page.read_text(encoding="utf-8")
+    (section,) = re.findall(rf"^{re.escape(heading)}\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    return " ".join(section.split())
+
+
+def test_the_question_before_a_save_loses_something(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both pages name the dialog, its texts and what each button does."""
+    guide = _section(PAGE, "### When saving asks before it replaces a file")
+    desktop = _section(DESKTOP_PAGE, "## Replacing files")
+    panel = session.window.gating_input_panel
+    _enter_example(session)
+    folder = session.project.parent
+    path, other = folder / "gating.toml", folder / "other.toml"
+    chosen: list[Path] = []
+    """The answers to the save dialog, in order."""
+    clicks: list[str] = []
+    """The buttons to press in the question, in order."""
+    texts: list[list[str]] = []
+    """The paragraphs of each question, with the placeholder of the pages for the name."""
+    clicked = None
+
+    def ask(box: QMessageBox) -> None:
+        nonlocal clicked
+        assert box.windowTitle() == "Replace file"
+        buttons = {_plain(button.text()): button for button in box.buttons()}
+        assert buttons.keys() == {"Replace", "Choose another file...", "Cancel"}
+        assert box.defaultButton() is buttons["Cancel"]
+        texts.append(box.text().replace(path.name, r"\<name>").split("\n\n"))
+        clicked = buttons[clicks.pop(0)]
+
+    monkeypatch.setattr(QMessageBox, "exec", ask)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: clicked)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(chosen.pop(0)), ""))
+
+    chosen.append(path)
+    assert panel.save_dialog()
+    chosen.append(path)
+    assert panel.save_dialog()
+    assert texts == [], "the comment line of the panel does not count"
+    assert "The comment line that the panel itself writes at the top does not count." in guide
+
+    # Another program changes the file and adds a comment; nothing is changed in the panel.
+    saved = path.read_text("utf-8")
+    assert "metal_level_m = 0.17\n" in saved
+    changed = saved.replace("metal_level_m = 0.17", "metal_level_m = 0.16") + "# measured again\n"
+    path.write_text(changed, "utf-8")
+    chosen.append(path)
+    clicks.append("Cancel")
+    assert not panel.save_dialog()
+    assert path.read_text("utf-8") == changed
+    assert "Unsaved changes" in panel.file_label.full_text()
+    assert (
+        'After Cancel, the panel shows "Unsaved changes" if another program changed the file, even '
+        "if you changed nothing in the panel." in guide
+    )
+    ((outside, comments, consequence),) = texts
+    assert f'- "{outside}"' in guide
+    assert f'- "{comments}"' in guide
+    assert consequence == "Cancel writes nothing and keeps the inputs in the panel."
+    assert "Cancel, the preselected button, writes nothing and keeps the inputs in the" in guide
+    assert "If several of these apply, they are in one question." in guide
+
+    chosen.extend([path, other])
+    clicks.append("Choose another file...")
+    assert panel.save_dialog()
+    assert chosen == []
+    assert path.read_text("utf-8") == changed
+    assert other.read_text("utf-8") == saved
+    assert '"Choose another file..." leaves this file as it is and opens the save dialog' in guide
+
+    # Now the file of the panel is the other one: of the first one, only the comment is noticed.
+    # The app adds the suffix.
+    chosen.append(path.with_suffix(""))
+    clicks.append("Replace")
+    assert panel.save_dialog()
+    exists = r"\<name> already exists. Do you want to replace it?"
+    assert texts[-1] == [exists, comments, consequence]
+    assert path.read_bytes() == other.read_bytes()
+    assert "only for the file whose name it shows, the one loaded or saved last." in guide
+    assert "the question also says that the file already exists." in guide
+    assert '"Replace" writes the inputs of the panel to the file.' in guide
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    chosen.append(path)
+    clicks.append("Cancel")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", refuse)
+        assert not panel.save_dialog()
+    unreadable = texts[-1][0].replace("Permission denied", r"\<reason>")
+    assert f'- "{unreadable}"' in guide
+    assert clicks == []
+
+    # Loading the file of the other program again, as the guide says.
+    path.write_text(changed.replace("metal_level_m = 0.16", "metal_level_m = 0.18"), "utf-8")
+    chosen.append(path)
+    clicks.append("Cancel")
+    assert not panel.save_dialog()
+    discard = QMessageBox.StandardButton.Discard
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: discard)
+    assert panel.load_file(path)
+    assert panel.metal_level.edit.text() == "180"
+    assert not panel.is_modified
+    assert "load the file again and answer the question about unsaved changes with Discard" in guide
+
+    assert f'"{exists}" (preselected answer: No).' in desktop
+    assert "gets no second question, except for the gating inputs in the cases below." in desktop
+    assert "If the app added the suffix, both questions are in this one dialog." in desktop
+    assert (
+        '"Replace" writes the file, "Choose another file..." opens the save dialog again, and '
+        "Cancel (preselected) writes nothing." in desktop
+    )
 
 
 def test_a_changed_mold_top_makes_the_calculation_wait(session: _Session) -> None:

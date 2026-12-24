@@ -116,12 +116,12 @@ _PROJECT_QUESTION = {
     "pl": "Projekt junction.mrcast",
 }
 _KNOWN_UNTRANSLATED = {
-    "en": frozenset({"All files (*)"}),
-    "pl": frozenset({"Closes the dock widget", "All files (*)"}),
+    "en": frozenset(),
+    "pl": frozenset({"Closes the dock widget"}),
 }
 """Texts that are not in the translation file, or stay in the other language, because of an open
 bug. The session fails when one of them is not there any more: remove it here with the fix.
-``Closes the dock widget``: #2053; ``All files (*)``: #2156."""
+``Closes the dock widget``: #2053."""
 
 
 # -- the language of a text --------------------------------------------------------------
@@ -771,6 +771,7 @@ def _assert_shows(watch: SessionWatch, expected: "GatingCalculation", warnings: 
     values = [row[1:] for row in _table(panel.value_table)]
     assert [text(m2_to_cm2(sizing.choke_area_m2)), "cm²"] in values
     assert [text(sizing.pour_time_s), "s"] in values
+    assert sizing.velocities is not None
     velocities = [text(ingate.velocity_m_per_s) for ingate in sizing.velocities.ingates]
     rows = _table(panel.ingate_table)
     assert [row[4] for row in rows] == velocities

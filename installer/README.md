@@ -1,8 +1,8 @@
 # Windows installer
 
 The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle wrapped in an
-**Inno Setup** installer. CI builds both on every pull request
-([`.github/workflows/build-windows.yml`](../.github/workflows/build-windows.yml)).
+**Inno Setup** installer. CI builds both on pull requests and pushes to `main` that change their
+inputs ([`.github/workflows/build-windows.yml`](../.github/workflows/build-windows.yml)).
 
 | File | Purpose |
 | --- | --- |

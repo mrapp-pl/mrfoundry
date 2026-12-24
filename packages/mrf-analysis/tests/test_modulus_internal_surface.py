@@ -28,7 +28,7 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import generate_voxel_grid
 
-modulus_module: ModuleType = importlib.import_module("mrfoundry.analysis.modulus")
+attribution_module: ModuleType = importlib.import_module("mrfoundry.mesh.surface_attribution")
 
 MM = 1e-3
 SPACING_M = 5 * MM
@@ -249,7 +249,7 @@ def test_the_shared_strip_is_the_same_in_any_blocks(
     mesh = _mesh(CASTING, FLUSH_RISER)
     grid = generate_voxel_grid(mesh, SPACING_M).grid
     expected = attribute_surface(grid, grid.mask, mesh.triangles_m)
-    monkeypatch.setattr(modulus_module, "_CHUNK", chunk)
+    monkeypatch.setattr(attribution_module, "_CHUNK", chunk)
 
     assert attribute_surface(grid, grid.mask, mesh.triangles_m) == expected
 

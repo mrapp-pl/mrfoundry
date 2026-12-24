@@ -39,7 +39,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid, surface_attribution
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.0025
@@ -326,7 +326,7 @@ TILTED_SOLIDS = ("cylinder", "plate", "l_junction", "t_junction", "x_junction")
 # rotations and the two grids: the distance from the position to the flat maximum, ...
 TILTED_TO_FLAT_MAXIMUM_M = {
     "cylinder": 0.0047,
-    "plate": 0.0019,
+    "plate": 0.0018,
     "l_junction": 0.0016,
     "t_junction": 0.0020,
     "x_junction": 0.0017,
@@ -390,11 +390,38 @@ def test_position_on_tilted_solids() -> None:
                 assert on_set <= diagonal
                 to_set[name] = max(to_set.get(name, 0.0), on_set)
                 to_middle[name] = max(to_middle.get(name, 0.0), off_middle)
-    # The plate rotated by (1, 2, 0) degrees at 2.5 mm holds an unresolved maximum: its
-    # core is cut at the saddle and the hot spot warns (module docstring, "Warnings").
-    assert warned == [("plate", (1, 2, 0), H)]
+    # The plate rotated by (1, 2, 0) degrees holds an unresolved maximum on both grids (6 or
+    # 7 and 8 or 9 voxels across): its core is cut at the saddle and the hot spot warns
+    # (module docstring, "Warnings").
+    assert warned == [("plate", (1, 2, 0), None), ("plate", (1, 2, 0), H)]
     assert to_set == pytest.approx(TILTED_TO_FLAT_MAXIMUM_M, abs=1e-4)
     assert to_middle == pytest.approx(TILTED_TO_MIDDLE_M, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "voxels_across"),
+    [(0.0024, 8), (0.0028, 7), (None, 6), (0.0032, 6), (0.0035, 5)],
+)
+def test_the_plate_tilted_by_1_and_2_degrees_warns_at_an_even_number_of_voxels_across(
+    spacing_m: float | None, voxels_across: int
+) -> None:
+    # The false alarm of the module docstring ("Warnings"): the mid-plane holds n or n + 1
+    # voxels across, so its field steps by one voxel edge for an even n and not for an odd n.
+    solid = T0_SOLIDS["plate"]
+    angles_deg = (1, 2, 0)
+    mesh, _ = _tilted(solid, angles_deg)
+    analysis = _analyze(mesh, spacing_m)
+    edge_m = analysis.field.grid.spacing_m[2]
+    normal_z = Rotation.from_euler("xyz", angles_deg, degrees=True).apply([0.0, 0.0, 1.0])[2]
+    assert math.floor(0.02 / normal_z / edge_m) == voxels_across  # the 20 mm plate, along z
+
+    (spot,) = analysis.hot_spots
+    if voxels_across % 2 == 0:
+        (warning,) = spot.warnings
+        assert warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+        assert warning.value == pytest.approx(edge_m, rel=1e-6)
+    else:
+        assert not spot.warnings
 
 
 @pytest.mark.slow
@@ -463,7 +490,7 @@ def test_zone_moduli_scan_the_labels_once(monkeypatch: pytest.MonkeyPatch) -> No
         for spot in analysis.hot_spots
     )
     calls = 0
-    original = modulus_module._labels
+    original = surface_attribution.checked_labels
 
     def counting_labels(*args: Any) -> Any:
         nonlocal calls
@@ -473,7 +500,7 @@ def test_zone_moduli_scan_the_labels_once(monkeypatch: pytest.MonkeyPatch) -> No
     def no_contact_per_zone(*args: Any) -> float:
         raise AssertionError("the contact area is counted for all zones at once")
 
-    monkeypatch.setattr(modulus_module, "_labels", counting_labels)
+    monkeypatch.setattr(modulus_module, "checked_labels", counting_labels)
     monkeypatch.setattr(modulus_module, "_contact_area_m2", no_contact_per_zone)
     moduli = zone_moduli(analysis, DUMBBELL.triangles_m)
 
