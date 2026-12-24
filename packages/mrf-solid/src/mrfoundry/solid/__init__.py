@@ -20,6 +20,29 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
+from mrfoundry.solid.liquid_regions import (
+    Isolation,
+    IsolationCause,
+    LastToFreeze,
+    LiquidRegion,
+    LiquidRegions,
+    LiquidRegionsResult,
+    RegionEnd,
+    RegionOrigin,
+    RegionSplit,
+)
+from mrfoundry.solid.niyama import (
+    EvaluationSolidFraction,
+    EvaluationTemperature,
+    Niyama,
+    NiyamaResult,
+)
+from mrfoundry.solid.observers import (
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
+    StepObserver,
+)
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -45,15 +68,32 @@ __all__ = [
     "ConductionProblem",
     "Convection",
     "EnthalpyTable",
+    "EvaluationSolidFraction",
+    "EvaluationTemperature",
     "InstantFill",
+    "Isolation",
+    "IsolationCause",
+    "LastToFreeze",
+    "LiquidRegion",
+    "LiquidRegions",
+    "LiquidRegionsResult",
+    "Niyama",
+    "NiyamaResult",
     "NumpyUpdateStep",
+    "ObservedRun",
+    "ObservedStep",
+    "ObserverReport",
     "OuterCondition",
     "OuterConditions",
     "OutputState",
     "PrescribedTemperature",
+    "RegionEnd",
+    "RegionOrigin",
+    "RegionSplit",
     "RunSettings",
     "Side",
     "SolidificationResult",
+    "StepObserver",
     "ThermalState",
     "Thermocouple",
     "ThermocoupleRecord",
