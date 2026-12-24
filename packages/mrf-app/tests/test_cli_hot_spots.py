@@ -46,6 +46,8 @@ ANGLE = [
     ((0.0, 0.0, 0.0), (0.06, 0.013, 0.06)),
     ((0.0, 0.013, 0.0), (0.013, 0.06, 0.06)),
 ]
+# A fictitious bar, 8 mm thick.
+THIN_BAR = [((0.0, 0.0, 0.0), (0.1, 0.04, 0.008))]
 # A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
 TINY_CUBE = [((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004))]
 
@@ -72,12 +74,15 @@ def _project(
     *,
     field: bool = True,
     spacing_mm: str = "4",
+    thinnest_wall_mm: str | None = None,
 ) -> Path:
     stl = folder / f"{name}.stl"
     boxes_union_mesh(boxes).export(stl, file_type="stl")
     project = folder / f"{name}.mrcast"
     assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
     args = ["analyze", str(project), "--spacing-mm", spacing_mm]
+    if thinnest_wall_mm is not None:
+        args += ["--thinnest-wall-mm", thinnest_wall_mm]
     if not field:
         args.append("--no-field")
     assert cli.main(args) == cli.EXIT_OK
@@ -172,6 +177,41 @@ def test_thin_wall_found_by_both_steps_is_printed_once(
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
     assert "so the hot spots, feeding zones and necks in it" in line
     assert _warning_total(captured.out) == 1
+
+
+def _wall_warnings_of_the_bar(
+    folder: Path, capsys: pytest.CaptureFixture[str], thinnest_wall_mm: str
+) -> tuple[str, list[str]]:
+    """The stored warning of the thin bar with a given wall, and the lines about the thinnest
+    wall of the casting that ``mrf hot-spots`` prints (not the one about hot spot 1)."""
+    project = _project(folder, THIN_BAR, "bar", thinnest_wall_mm=thinnest_wall_mm)
+    (stored,) = _stored_warning_lines(project, 1)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = _warning_lines(captured.err)
+    assert _warning_total(captured.out) == len(lines)
+    return stored, [line for line in lines if " voxels across " in line]
+
+
+def test_given_wall_equal_to_the_estimate_is_printed_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2317: the counts 2.0 (given) and 2.0000000949949026 (estimate) both read 2.00."""
+    stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "8")
+    assert "only 2.00 voxels across a 0.008 m wall" in stored
+    (line,) = walls
+    assert "only about 2.00 voxels across the thinnest wall of the casting" in line
+
+
+def test_given_wall_that_reads_differently_from_the_estimate_is_printed_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "7")
+    assert "only 1.75 voxels across a 0.007 m wall" in stored
+    assert walls[0] == stored
+    (line,) = walls[1:]
+    assert "only about 2.00 voxels across the thinnest wall of the casting" in line
 
 
 def test_import_warning_stored_and_read_again_is_printed_once(

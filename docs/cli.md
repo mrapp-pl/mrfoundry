@@ -1136,9 +1136,20 @@ warning: the volume profile covers the casting alone: the risers fill together w
 - The calculation moves every ingate point to the nearest point of the casting surface. The distance
   is in the `ingate` line, and no warning judges it: check it, because a point given in millimeters
   instead of meters is moved too.
+- An ingate at the metal level or above it is left out, because no metal flows through it. Its
+  `ingate` line has no area, flow or velocity and ends with `left out: not below the metal level`, and
+  a warning names it. The flow is divided among the other ingates, by their areas or by `flow_split`
+  scaled to add up to 1 again; the element areas from the gating ratio, the choke and the pour time
+  are not adjusted. An entered area of such an ingate is marked `(not used)`. When every ingate is
+  left out there are no ingate velocities, and the velocity limit and the flow split are marked too.
 - `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
   With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
   with its area.
+- The entered areas of all ingates together cannot be larger than the whole surface of the casting.
+  When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
+  mm2. The numbers do not change, so the velocity can then be far too low and read `within the
+  limit`. The areas of ingates that are left out count too. A smaller mistake, with areas that still
+  fit on the casting, gives no such warning, and areas from the gating ratio are not checked this way.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
   them, with those of reading the casting model. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
@@ -1153,7 +1164,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   with list entries counted from 1: `riser_volumes_m3[2]` is the second riser volume and
   `ingates[1].area_m2` the area of the first ingate.
 - `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
-  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
+  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. `left_out` of an ingate is `true` when it is left out, and its
+  `area`, `flow` and `velocity` are then `null`. It also has the
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
@@ -1190,7 +1202,8 @@ values stored in the project; nothing is recomputed. Every section of the report
 The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
 [report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
 or `--format pdf` overrides the suffix. An existing output file is kept unless `--force` is given,
-for both formats.
+for both formats. An output that ends in `.mrcast` (in any case), or is a link to such a file, is
+refused, also with `--force` and `--format`, so that a report cannot replace another project (exit code 1).
 
 ```text
 $ mrf report --help
@@ -1239,6 +1252,12 @@ its permission bits, owner and group as far as the process may set them, by the 
 saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)); if the group cannot
 be kept, the group bits may be reduced.
 
+When the solid is the one made from the STEP model of the project (`cad/` and the file name of the
+model), the model under `input/` is read first. A model that is refused today stops the command
+(exit code 1), and nothing is written: an older version may have read that model without a part of
+it, and the solid stored then lacks that part, which the checks of the solid cannot notice. Export
+the model again from CAD and make a new project from it. This costs one more STEP parse per export.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1250,8 +1269,9 @@ OCCT validity check (BRepCheck). The new file is read back and compared with
 the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
-stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
-International Standard version of AP242.
+stored (mrf import warns then). The STEP model the solid was made from is read
+first; if it is refused, nothing is written. AP242 is written as AP242DIS, the
+Draft International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
@@ -1260,7 +1280,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  -o, --output OUTPUT   the STEP file to create
+  -o, --output OUTPUT   the STEP file to create (.step or .stp)
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
@@ -1286,7 +1306,9 @@ mrf export-step: error: give the STEP file either with -o/--output or as the sec
 `write.step.schema` value); the default is AP214. Without `--solid` the project must hold
 exactly one `.step` or `.stp` file in `cad/`; with several, the error lists their names and
 `--solid` picks one, with or without the `cad/` prefix. The output file is never the project
-file itself.
+file itself, and its name must end in `.step` or `.stp` (in any case). Another suffix, or none, is
+an error (exit code 1), also with `--force`; the suffix is not added. A link to a
+`.mrcast` file is refused too.
 
 ```text
 $ mrf export-step casting.mrcast -o out.step --schema AP242
@@ -1299,6 +1321,10 @@ volume: 0.000384 m3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
+(exit 1)
+
+$ mrf export-step casting.mrcast -o other.mrcast --force
+error: unknown STEP file suffix (use .step or .stp): other.mrcast
 (exit 1)
 ```
 

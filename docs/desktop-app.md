@@ -304,18 +304,18 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
 ### Computation settings
 
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
-processor cores, the memory and the OpenCL devices of the computer, and asks how many threads the
-analysis uses: "All available threads" (the default) or "Number of threads:" with a whole number
-from 1 to the number available. Fewer threads leave more of the processor to other programs; the
-result is the same. OK keeps the choice for the next analyses and the next start of the app;
-Cancel changes nothing.
+processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
+threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
+to the number available. At present the number has no effect on the analysis: no step of it uses the
+number, so its time, its load on the processor and its result stay the same
+([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
+the app; Cancel changes nothing.
 
-The number applies to **Analysis > Analyze** only: Find hot spots, Check convergence (h/2),
+**Analysis > Analyze** reads the number when it starts. Find hot spots, Check convergence (h/2),
 Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), the analysis uses the
-available threads and writes a warning to the log; the dialog says so too and shows the reduced
-number, which OK then stores. The menu item is disabled while the app works, because a running
-analysis keeps the number it started with.
+available (for example after the settings were moved from another computer), Analyze writes a
+warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
+menu item is disabled while the app works.
 
 ### Find hot spots
 
@@ -769,8 +769,10 @@ with `.step`, for example `part-export.step`; `.step` is added when the name has
 and writes the stored solid to it in the background; the status bar says "STEP file written:
 \<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
-Standard version of AP242 that the OCCT library offers. The solid is checked for validity
-first. The file is written to a temporary file and checked by reading it back (valid solid, the
+Standard version of AP242 that the OCCT library offers. The STEP model
+in the project is read first: when it is refused, because an older version may have stored an
+incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
 exported STEP file failed the read-back check, so it was discarded and an existing file was

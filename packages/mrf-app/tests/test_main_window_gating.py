@@ -26,6 +26,9 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QMainWindow,
     QMessageBox,
+    QStyle,
+    QStyleOptionTab,
+    QTabBar,
     QWidget,
 )
 
@@ -395,6 +398,94 @@ def test_a_wide_window_keeps_the_workflow_steps(session: _Session) -> None:
     window.gating_inputs_action.trigger()
     session.settle()
     assert window.workflow_steps_panel.isVisible()
+
+
+def _tab_bar(window: MainWindow, panel: QDockWidget) -> QTabBar:
+    """The tab bar below the dock area with ``panel``."""
+    return next(
+        bar
+        for bar in window.findChildren(QTabBar)
+        if panel.windowTitle() in [bar.tabText(index) for index in range(bar.count())]
+    )
+
+
+def _cut_off_tabs(bar: QTabBar) -> dict[str, tuple[int, int]]:
+    """The titles that do not fit in their tab: the room for the text and what it needs, in px."""
+    cut_off = {}
+    for index in range(bar.count()):
+        option = QStyleOptionTab()
+        option.initFrom(bar)
+        option.rect = bar.tabRect(index)
+        option.shape = bar.shape()
+        option.text = bar.tabText(index)
+        element = QStyle.SubElement.SE_TabBarTabText
+        room_px = bar.style().subElementRect(element, option, bar).width()
+        needed_px = bar.fontMetrics().horizontalAdvance(option.text)
+        # A bar narrower than its tabs would hide the last ones, or put arrows over them.
+        if room_px < needed_px or bar.tabRect(index).right() >= bar.width():
+            cut_off[option.text] = (room_px, needed_px)
+    return cut_off
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_tabs_show_their_full_titles_at_the_default_size(
+    session: _Session, language: str
+) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    session.calculate()
+    bar = _tab_bar(window, window.gating_result_panel)
+    assert bar.count() == 3
+    assert _cut_off_tabs(bar) == {}
+    _assert_usable_view(window)
+
+    # Also after a change to the other language and back, and when Qt makes the tabs anew.
+    for other in ("pl", "en", language):
+        window.set_language(other)
+        session.settle()
+        assert _cut_off_tabs(bar) == {}, other
+    for panel in (window.gating_input_panel, window.gating_result_panel):
+        panel.hide()
+    session.settle()
+    for panel in (window.gating_input_panel, window.gating_result_panel):
+        panel.show()
+    session.settle()
+    bar = _tab_bar(window, window.gating_result_panel)
+    assert bar.count() == 3
+    assert _cut_off_tabs(bar) == {}
+
+
+def test_the_width_for_the_tabs_is_there_as_soon_as_the_panel_is_shown(session: _Session) -> None:
+    """Otherwise the window would decide on a too wide 3D view whether to close a panel."""
+    window = session.start(language="pl")
+    session.new_project()
+    window.gating_result_panel.show()
+    window.gating_inputs_action.trigger()
+    assert _cut_off_tabs(_tab_bar(window, window.gating_input_panel)) == {}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_another_panel_among_the_tabs_does_not_widen_the_dock_area(
+    session: _Session, language: str
+) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    session.calculate()
+    before_px = window.gating_result_panel.width()
+
+    window.tabifyDockWidget(window.gating_result_panel, window.field_panel)
+    for _ in range(2):
+        window.field_panel.show()
+        session.settle()
+        assert _tab_bar(window, window.field_panel).count() == 4
+        assert window.gating_result_panel.width() == before_px
+        _assert_usable_view(window)
+        window.field_panel.hide()
+        session.settle()
 
 
 def _tabs_with_the_model_panel(session: _Session) -> set[str]:
