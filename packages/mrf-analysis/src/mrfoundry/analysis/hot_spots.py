@@ -153,16 +153,16 @@ and the position is one of them: it lies on the flat maximum, but anywhere along
 Measured on the T0 cylinder, plate, L, T and X junction rotated about the center of their
 bounding box by the extrinsic x, y, z angles (1, 2, 0), (5, 3, 0), (33, -12, 7) and
 (10, 20, 30) degrees, at the default grid and at 2.5 mm (``test_position_on_tilted_solids``,
-slow; one case, the plate rotated by (1, 2, 0) degrees at 2.5 mm, holds an unresolved
-maximum and warns, and is left out), on the field of a bare grid except for the convergence
-check, which uses the exact field:
+slow; the plate rotated by (1, 2, 0) degrees holds an unresolved maximum and warns on both
+grids, see "Warnings", and is left out), on the field of a bare grid except for the
+convergence check, which uses the exact field:
 
 * The position lies within 4.7 mm of the axis of the cylinder (at its default grid, 15.8 mm
   voxels) and within 2.0 mm of the mid-plane of the plate and of the junction lines.
 * It lies up to 53 mm from the middle of the axis of the cylinder, 55 mm from the center of
   the plate and 38, 34 and 31 mm from the middle of the junction line of the L, T and X
   junction. The rule of version 2 (the core voxel nearest to the core centroid) gives 14,
-  3, 22, 18 and 3 mm on the same cores.
+  3, 21, 18 and 3 mm on the same cores.
 * The convergence check h vs h/2 at 4 mm (:mod:`.hot_spot_convergence`;
   ``test_convergence_on_tilted_solids``, slow): the position moves by up to 128 mm (the
   plate) and 59 mm (the cylinder). The coarse position still lies in the fine core, so the
@@ -246,6 +246,22 @@ thick section joined to an equally thick one by a neck only slightly thinner. Th
 whose zone holds it carries a warning (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the
 largest such prominence in meters): its zone, and the zone modulus, may cover two hot
 spots.
+
+On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
+against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
+at others, where ``n`` is the whole part of the thickness along that line in voxel edges ``h``.
+Where the count stays the same over a wide enough area, the field on the mid-plane is
+``ceil(k / 2) h`` for ``k`` centers: the same for both counts when ``n`` is odd, and one edge
+higher where there are ``n + 1`` when ``n`` is even. Each such place is then a maximum of prominence
+``h``, 0.58 voxel diagonals of a cubic voxel, which is above the limit of one half although the
+plate has a single flat maximum. Measured on the T0 plate rotated by (1, 2, 0) degrees: it
+warns at exactly the spacings with an even ``n``, 30 of the 101 from 1.5 to 4 mm in steps of
+0.025 mm. This is not a rule for every tilt: with less tilt the count may not change across the
+plate, and with more tilt the areas of one count are narrower, so the prominence can be smaller
+for an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate, but there it
+stayed below the limit. The exact field does not have this false alarm: a spurious prominence
+is at most half a voxel diagonal there (see "Threshold"), which is not above the limit. On the
+same plate and spacings it was at most 0.28 voxel diagonals.
 
 Memory and time
 ---------------
