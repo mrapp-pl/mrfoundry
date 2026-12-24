@@ -93,8 +93,8 @@ layer_count  H / P from 1.02 up  H / P from 0.5 to 1.02
 
 From 100 layers up the largest errors are those at ``H / P = 1``, where the effective head is too
 low. With fewer than 200 layers the error can reach 0.7 % between these layer counts, or just
-below the top when the metal level is given. A lying pipe with a thin wall still has about 0.6 %
-at its top with 400 layers.
+below the top when the metal level is given. A lying pipe with a thin wall can still have an error
+of about 0.6 % at its top or just below it with 400 layers.
 
 Only the layers below the metal level count, so the error grows as it falls: with 400 layers and
 the cone with the point down it is 1.6 % at ``H / P = 0.05`` when the caller does not give the
