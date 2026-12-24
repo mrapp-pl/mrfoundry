@@ -369,7 +369,8 @@ def block_modulus_warning(
             f"thinner parts (walls, bars or a taper): the thick part alone has about "
             f"{block_modulus_m * 1e3:.2f} mm, {more_text} % more (the program warns above "
             f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
-            "thick part, so use the modulus of the thick part for the riser; the volume to feed "
-            "stays that of the whole zone"
+            "thick part, so use the modulus of the thick part for the riser; that is usually on "
+            "the safe side and can make the riser larger than needed; the volume to feed stays "
+            "that of the whole zone"
         ),
     )

@@ -835,7 +835,8 @@ class FieldPanel(QDockWidget):
                 "The modulus of a feeding zone includes its thinner parts (walls, bars or a "
                 "taper): the thick part alone has a modulus of about {modulus} mm. A riser sized "
                 "from the modulus of the zone can freeze before the thick part, so use the modulus "
-                "of the thick part for the riser. The volume to feed stays that of the whole zone."
+                "of the thick part for the riser. That is usually on the safe side and can make "
+                "the riser larger than needed. The volume to feed stays that of the whole zone."
             ).format(modulus=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
             return self.tr(
