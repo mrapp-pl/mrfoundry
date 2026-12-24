@@ -229,7 +229,7 @@ def test_a_choice_above_the_available_count_is_reduced_with_a_warning(
     assert choice.threads == available
     assert choice.warning is not None
     assert f"({chosen})" in choice.warning
-    assert f"({available})" in choice.warning
+    assert choice.warning.endswith(f"({available}); it is reduced to {available}")
 
 
 def test_a_stored_number_above_the_available_count_is_reduced(tmp_path: Path) -> None:
