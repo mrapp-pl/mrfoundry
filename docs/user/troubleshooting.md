@@ -492,7 +492,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
-  and its modulus are less certain. A coarser spacing removes the warning.
+  and its modulus are less certain. A finer spacing does not help; a coarser one
+  removes the warning, but the borders are then as coarse as its voxels.
 - "The solidification modulus is undefined: ..." The region has no voxel or touches no casting
   surface.
 - "No voxel center lies inside the solid; the spacing is too coarse."

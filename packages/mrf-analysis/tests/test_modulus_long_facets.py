@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import surface_attribution as attribution_module
 from mrfoundry.mesh.surface_attribution import attribute_surface
 
 BAR_RADIUS_M = 0.02
@@ -71,3 +72,29 @@ def test_the_end_of_a_long_bar_keeps_its_area(sections: int) -> None:
     assert result.border_width_voxels == 1.0
     parts = [*result.area_by_label_m2.values(), result.internal_area_m2]
     assert math.fsum(parts) == pytest.approx(mesh.area_m2, rel=1e-9)
+
+
+@pytest.mark.parametrize("chunk", [None, 1000])
+def test_the_contact_of_stacked_cylinders_is_all_internal(
+    monkeypatch: pytest.MonkeyPatch, chunk: int | None
+) -> None:
+    # The longest edge of a facet is its diagonal, so the first strip at a corner is a sliver
+    # along the contact. It must not make the side beside the contact internal surface.
+    sections, radius_m, length_m = 360, 0.02, 0.1
+    turn = trimesh.transformations.random_rotation_matrix(np.array([0.2, 0.5, 0.7]))
+    parts = []
+    for level in (0.0, length_m):
+        part = trimesh.creation.cylinder(radius_m, length_m, sections=sections)
+        part.apply_translation([0.0, 0.0, level])
+        parts.append(part.apply_transform(turn))
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([part.vertices for part in parts]),
+        np.concatenate([parts[0].faces, parts[1].faces + len(parts[0].vertices)]),
+        merge_vertices=False,
+    )
+    if chunk is not None:
+        monkeypatch.setattr(attribution_module, "_CHUNK", chunk)
+    grid = generate_voxel_grid(mesh, 0.003).grid
+    found = attribute_surface(grid, grid.mask.astype(np.int64), mesh.triangles_m)
+    contact_m2 = 2.0 * _polygon_area(radius_m, sections)
+    assert found.internal_area_m2 == pytest.approx(contact_m2, rel=1e-9)

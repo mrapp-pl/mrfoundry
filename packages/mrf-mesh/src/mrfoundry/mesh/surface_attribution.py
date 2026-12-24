@@ -200,7 +200,8 @@ class SurfaceAttribution:
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
             regions and around the internal surface are resolved to this width. 1 also when
-            there is no such border, because one region is the whole casting of one body.
+            one region is the whole casting and no two bodies are near each other, because
+            then there is no such border.
     """
 
     area_by_label_m2: dict[int, float]
@@ -387,9 +388,10 @@ class _Slenderness:
 class _SurfaceSamples:
     """Sample points of the surface (module docstring), produced in bounded blocks.
 
-    First come those of the ordinary triangles, ordered by subdivision, then by triangle,
-    then by sub-triangle. Those of the slender triangles follow in the same order of their
-    pieces, a group of triangles at a time (:data:`_SPLIT_PIECES`). The areas they carry add
+    First come those of the ordinary triangles, the most finely divided first, then by
+    triangle, then by sub-triangle. Those of the slender triangles follow, a group of
+    triangles at a time (:data:`_SPLIT_PIECES`), in the order of their pieces
+    (:func:`_strips`). The areas they carry add
     up to the mesh area.
     """
 
@@ -412,8 +414,9 @@ class _SurfaceSamples:
             return float(np.sum(shape.counts(edge)[0] - 1.0))
 
         if beyond_one_each(edge_m) > MAX_SURFACE_SAMPLES:
-            # No triangle takes a second sample at an edge as long as its longest one.
-            low, high = 1.0, max(float(shape.longest.max()) / edge_m, 1.0)
+            # No triangle takes a second sample at an edge as long as its longest one, here
+            # a little longer against rounding.
+            low, high = 1.0, float(shape.longest.max()) / edge_m * (1.0 + _EDGE_RTOL)
             while high > low * (1.0 + _EDGE_RTOL):
                 middle = math.sqrt(low * high)
                 if beyond_one_each(middle * edge_m) > MAX_SURFACE_SAMPLES:
@@ -487,6 +490,11 @@ def _strips(
     cut parallel to the height into ``n`` strips of equal width. Strip ``k`` (from 0 at the
     tip) consists of two triangles with the shares ``(k + 1) / n^2`` and ``k / n^2`` of the
     area of the right triangle.
+
+    The foot of the height can lie next to a corner. The sliver between them is then so close
+    to the edge of the triangle that its sample may count as a point of a neighbor. Such
+    slivers come last, so that they do not speak for a voxel that also has other pieces
+    (:meth:`_MaterialBoundary.test`).
     """
     rows = np.arange(len(corners))
     sides = corners[:, [1, 2, 0]] - corners
@@ -510,20 +518,26 @@ def _strips(
         low, high = (k / n)[:, None], ((k + 1) / n)[:, None]
         near, far, upper = origin + low * base, origin + high * base, origin + high * top
         unit = (areas * part)[of] / n.astype(np.float64) ** 2
-        found.append((np.stack([near, far, upper], axis=1), unit * (k + 1), of))
-        found.append((np.stack([near, upper, origin + low * top], axis=1), unit * k, of))
-    pieces, shares, owner = (np.concatenate(parts) for parts in zip(*found, strict=True))
+        narrow = (part * longest < 0.5 * width)[of]
+        found.append((np.stack([near, far, upper], axis=1), unit * (k + 1), of, narrow))
+        found.append((np.stack([near, upper, origin + low * top], axis=1), unit * k, of, narrow))
+    pieces, shares, owner, sliver = (np.concatenate(parts) for parts in zip(*found, strict=True))
     # The strip at a tip is one triangle, and a right triangle has no second part.
-    kept = shares > 0.0
-    pieces, shares, owner = pieces[kept], shares[kept], owner[kept]
+    order = np.concatenate(
+        [np.flatnonzero((shares > 0.0) & ~sliver), np.flatnonzero((shares > 0.0) & sliver)]
+    )
+    pieces, shares, owner = pieces[order], shares[order], owner[order]
     piece_sides = pieces[:, [1, 2, 0]] - pieces
     piece_longest = np.linalg.norm(piece_sides, axis=2).max(axis=1, initial=0.0)
     return _Pieces(pieces, shares, face[owner], _subdivision(piece_longest, shares, edge_m))
 
 
 def _piece_blocks(pieces: _Pieces, batch: NDArray[np.int64], size: int) -> Iterator[_SampleBlock]:
-    """The samples of pieces, each of the batch given for it, at most ``size`` in a block."""
-    for s in np.unique(pieces.subdivision).tolist():
+    """The samples of pieces, each of the batch given for it, at most ``size`` in a block.
+
+    The most finely divided pieces come first, and otherwise the order of the pieces stays.
+    """
+    for s in np.unique(pieces.subdivision)[::-1].tolist():
         index = np.flatnonzero(pieces.subdivision == s)
         count = s * s
         if count <= size:
@@ -672,9 +686,10 @@ class _MaterialBoundary:
 
     @property
     def has_bodies(self) -> bool:
-        """Whether there are several bodies, so that surface can lie inside another one. The
-        surface of a void alone cannot."""
-        return sum(shell.role is ShellRole.BODY for shell in self.structure.shells) > 1
+        """Whether two bodies are near each other (their boxes meet), so that surface of one
+        can lie inside the other. The surface of a void alone cannot."""
+        body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
+        return bool(self.meeting[np.ix_(body, body)].any())
 
     def test(
         self,
