@@ -1,0 +1,291 @@
+"""The input file of ``mrf solidify``: what is read, and the error for every wrong value.
+
+Every value is FICTITIOUS (:mod:`fictitious_solidification`).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.solidification_input_file import (
+    SolidificationInputFileError,
+    read_solidification_input_file,
+)
+from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.solid import Adiabatic, Convection, Side, SymmetryPlane
+from mrfoundry.workflow import BodyRole, SourcedValue
+
+FULL = """
+end_time_s = 100.0
+stop_when_solid = false
+output_times_s = [10, 20.0]
+safety_factor = 0.25
+alloy_id = "fake_alloy"
+sand_material = "fake_sand"
+mold_type = "fake_mold"
+pour_temperature_k = { value = 1000.0, source_keys = ["Fake2000"] }
+mold_temperature_k = { value = 300 }
+sand_thickness_m = [[0, 0.02], [0.03, 0.04], [0.05, 0.06]]
+spacing_m = 0.005
+thinnest_wall_m = 0.01
+open_casting_top = true
+up = [0, 0, 1]
+mold_above_open_top_m = 0
+
+[[bodies]]
+name = "riser 1"
+role = "riser"
+file = "models/riser.stl"
+unit = "mm"
+open_top = true
+
+[[bodies]]
+name = "chill 1"
+role = "chill"
+file = "chill.step"
+material = "fake_chill"
+
+[outer.open_metal]
+kind = "convection"
+heat_transfer_coefficient_w_per_m2_k = 10
+environment_temperature_k = 300
+source = "FakeCooling2000"
+
+[outer.sides.x_min]
+kind = "symmetry_plane"
+
+[outer.sides.z_max]
+kind = "convection"
+heat_transfer_coefficient_w_per_m2_k = 20
+environment_temperature_k = 310
+
+[outer.sides.outside]
+kind = "adiabatic"
+
+[[thermocouples]]
+name = "center"
+position_m = [0.01, 0.02, 0.03]
+"""
+
+
+def _write(folder: Path, text: str) -> Path:
+    path = folder / "in.toml"
+    path.write_text(text, "utf-8")
+    return path
+
+
+def _error(folder: Path, text: str) -> str:
+    path = _write(folder, text)
+    with pytest.raises(SolidificationInputFileError) as caught:
+        read_solidification_input_file(path)
+    assert str(caught.value) == f"{path}: {caught.value.message}"
+    return caught.value.message
+
+
+def test_every_key_reaches_the_inputs(tmp_path: Path) -> None:
+    given = read_solidification_input_file(_write(tmp_path, FULL))
+    riser, chill = given.bodies
+    assert (riser.name, riser.role, riser.unit, riser.open_top) == (
+        "riser 1",
+        BodyRole.RISER,
+        "mm",
+        True,
+    )
+    assert riser.path == tmp_path / "models/riser.stl"
+    assert (chill.role, chill.unit, chill.material, chill.open_top) == (
+        BodyRole.CHILL,
+        None,
+        "fake_chill",
+        False,
+    )
+
+    inputs = given.to_inputs([])
+    assert inputs.settings.end_time_s == 100.0
+    assert inputs.settings.stop_when_solid is False
+    assert inputs.settings.output_times_s == (10.0, 20.0)
+    assert inputs.settings.safety_factor == 0.25
+    assert inputs.settings.time_step_s is None
+    assert inputs.alloy_id == "fake_alloy"
+    assert inputs.sand_material == "fake_sand"
+    assert inputs.mold_type == "fake_mold"
+    assert inputs.pour_temperature_k == SourcedValue(1000.0, ("Fake2000",))
+    assert inputs.mold_temperature_k == SourcedValue(300.0, ())
+    assert inputs.sand_thickness_m == ((0.0, 0.02), (0.03, 0.04), (0.05, 0.06))
+    assert inputs.spacing_m == 0.005
+    assert inputs.thinnest_wall_m == 0.01
+    assert inputs.open_casting_top is True
+    assert inputs.up == (0.0, 0.0, 1.0)
+    assert inputs.mold_above_open_top_m == 0.0
+    assert inputs.outer is not None
+    assert inputs.outer.open_metal == Convection(10.0, 300.0, "FakeCooling2000")
+    assert dict(inputs.outer.sides) == {
+        Side.X_MIN: SymmetryPlane(),
+        Side.Z_MAX: Convection(20.0, 310.0, TODO_SOURCE),  # the run warns about it
+        Side.OUTSIDE: Adiabatic(),
+    }
+    (point,) = inputs.thermocouples
+    assert (point.name, point.position_m) == ("center", (0.01, 0.02, 0.03))
+
+
+def test_an_empty_file_gives_no_value_but_the_stop_when_solid(tmp_path: Path) -> None:
+    given = read_solidification_input_file(_write(tmp_path, ""))
+    assert given.stop_when_solid is True
+    assert given.end_time_s is None
+    assert given.sand_thickness_m is None
+    assert given.outer is None
+    with pytest.raises(SolidificationInputFileError, match="end_time_s: missing"):
+        given.to_inputs([])
+
+
+BODY = '[[bodies]]\nname = "b"\nrole = "riser"\nfile = "b.stl"\n'
+OPEN = '[outer.open_metal]\nkind = "convection"\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("end_time = 1", "end_time: unknown key; the keys here are end_time_s, "),
+        ('end_time_s = "1"', "end_time_s: must be a number, not a string"),
+        ("end_time_s = nan", "end_time_s: must be a finite number, not nan"),
+        ("end_time_s = -1", "end_time_s"),
+        ("end_time_s = 1\noutput_times_s = [2]", "output_times_s must lie from 0"),
+        ("end_time_s = 1\noutput_times_s = [0.5, 0.5]", "output_times_s must be strictly"),
+        ("end_time_s = 1\nsafety_factor = 2", "safety_factor must be at most 1"),
+        (
+            "end_time_s = 1\nsafety_factor = 0.5\ntime_step_s = 0.1",
+            "give either safety_factor or time_step_s, not both",
+        ),
+        ("stop_when_solid = 1", "stop_when_solid: must be true or false, not a whole number"),
+        ('sand_material = " "', "sand_material: must not be empty"),
+        ("sand_material = 1", "sand_material: must be a string, not a whole number"),
+        ("pour_temperature_k = 1000", "pour_temperature_k: must be a table, not a whole number"),
+        ("pour_temperature_k = {}", "pour_temperature_k.value: missing"),
+        (
+            'pour_temperature_k = { value = 1, source_keys = ["a b"] }',
+            "pour_temperature_k.source_keys[1]: 'a b' is not a valid source key",
+        ),
+        (
+            'pour_temperature_k = { value = 1, source_keys = ["TODO(source)"] }',
+            "pour_temperature_k.source_keys[1]: leave source_keys empty instead of TODO(source)",
+        ),
+        ('sand_thickness_m = "a"', "sand_thickness_m: must be a number, not a string"),
+        ("sand_thickness_m = [1, 2, 3]", "sand_thickness_m[1]: must be an array of 2 numbers"),
+        ("sand_thickness_m = [[1], [1], [1]]", "sand_thickness_m[1]: must have 2 numbers, not 1"),
+        ("sand_thickness_m = [[1, 2]]", "sand_thickness_m: must be one number, or three pairs"),
+        (
+            "sand_thickness_m = [[1, 2], [1, true], [1, 2]]",
+            "sand_thickness_m[2][2]: must be a number, not a boolean",
+        ),
+        ("up = [0, 1]", "up: must have 3 numbers, not 2"),
+        ("bodies = 1", "bodies: must be an array of tables, not a whole number"),
+        ("[[bodies]]", "bodies[1].name: missing"),
+        (BODY + "size = 1", "bodies[1].size: unknown key"),
+        (
+            BODY.replace("riser", "feeder"),
+            "bodies[1].role: must be one of riser, gating, chill, sleeve, core, not 'feeder'",
+        ),
+        (BODY.replace("riser", "casting"), "bodies[1].role: must be one of riser,"),
+        (BODY + 'unit = "ft"', "bodies[1].unit: must be one of mm, cm, m, in, not 'ft'"),
+        (BODY + "open_top = 1", "bodies[1].open_top: must be true or false"),
+        ("[outer]\ntop = 1", "outer.top: unknown key; the keys here are sides, open_metal"),
+        ("[outer.sides.top]", "outer.sides.top: unknown key; the keys here are x_min, x_max,"),
+        ("[outer.open_metal]", "outer.open_metal.kind: missing"),
+        (
+            '[outer.open_metal]\nkind = "symmetry_plane"',
+            "outer.open_metal.kind: must be one of convection, adiabatic, not 'symmetry_plane'",
+        ),
+        (
+            '[outer.sides.outside]\nkind = "symmetry_plane"',
+            "outer.sides.outside.kind: must be one of convection, adiabatic,",
+        ),
+        (
+            '[outer.sides.x_min]\nkind = "adiabatic"\nsource = "A"',
+            "outer.sides.x_min.source: unknown key; the keys here are kind",
+        ),
+        (OPEN, "outer.open_metal.heat_transfer_coefficient_w_per_m2_k: missing"),
+        (
+            OPEN + "heat_transfer_coefficient_w_per_m2_k = 0\nenvironment_temperature_k = 1",
+            "outer.open_metal.heat_transfer_coefficient_w_per_m2_k: must be above 0, not 0.0",
+        ),
+        (
+            OPEN + "heat_transfer_coefficient_w_per_m2_k = 1\nenvironment_temperature_k = -1",
+            "outer.open_metal.environment_temperature_k: must be above 0, not -1.0",
+        ),
+        (
+            OPEN + "heat_transfer_coefficient_w_per_m2_k = 1\nenvironment_temperature_k = 1\n"
+            'source = "TODO(source)"',
+            "outer.open_metal.source: leave source out instead of TODO(source)",
+        ),
+        ('[[thermocouples]]\nname = "a"', "thermocouples[1].position_m: missing"),
+        ("end_time_s = ", "not valid TOML"),
+    ],
+)
+def test_a_wrong_value_names_the_key(tmp_path: Path, text: str, message: str) -> None:
+    found = _error(tmp_path, text)
+    if message == "not valid TOML":
+        assert "TOML" in found or "line 1" in found
+    else:
+        assert found.startswith(message), found
+
+
+def test_a_missing_file_and_a_folder_are_errors(tmp_path: Path) -> None:
+    for path in (tmp_path / "none.toml", tmp_path):
+        with pytest.raises(SolidificationInputFileError):
+            read_solidification_input_file(path)
+
+
+def _with_body(folder: Path, extra: str = "") -> Path:
+    return _write(folder, BODY + extra)
+
+
+def test_a_body_is_read_in_its_unit_next_to_the_input_file(tmp_path: Path) -> None:
+    trimesh.creation.box(bounds=((1, 2, 3), (4, 6, 8))).export(tmp_path / "b.stl")
+    given = read_solidification_input_file(_with_body(tmp_path, 'unit = "cm"'))
+    loaded = given.load_bodies(build_reader_registry())
+    (body,) = loaded.bodies
+    assert (body.name, body.role, body.material) == ("b", BodyRole.RISER, None)
+    np.testing.assert_allclose(
+        body.surface_mesh.bounds_m, [[0.01, 0.02, 0.03], [0.04, 0.06, 0.08]], rtol=1e-6
+    )
+    assert loaded.warnings == ()
+
+
+def test_the_warnings_of_a_body_name_it(tmp_path: Path) -> None:
+    box = trimesh.creation.box(bounds=((0, 0, 0), (1, 1, 1)))
+    trimesh.Trimesh(box.vertices, box.faces[:-1], process=False).export(tmp_path / "b.stl")
+    given = read_solidification_input_file(_with_body(tmp_path, 'unit = "cm"'))
+    warnings = given.load_bodies(build_reader_registry()).warnings
+    assert warnings
+    assert all(text.startswith("b: ") for text in warnings)
+
+
+@pytest.mark.parametrize(
+    ("content", "extra", "message"),
+    [
+        (None, 'unit = "mm"', "bodies[1].file: file not found: "),
+        (b"not a model", "", "bodies[1].unit: missing; b.stl carries no length unit"),
+        (b"not a model", 'unit = "mm"', "bodies[1].file: "),
+    ],
+    ids=["missing", "no unit", "damaged"],
+)
+def test_a_body_that_cannot_be_read_names_its_key(
+    tmp_path: Path, content: bytes | None, extra: str, message: str
+) -> None:
+    if content is not None:
+        (tmp_path / "b.stl").write_bytes(content)
+    given = read_solidification_input_file(_with_body(tmp_path, extra))
+    with pytest.raises(SolidificationInputFileError) as caught:
+        given.load_bodies(build_reader_registry())
+    assert caught.value.message.startswith(message)
+
+
+def test_a_body_of_an_unknown_format_names_its_key(tmp_path: Path) -> None:
+    (tmp_path / "b.obj").write_bytes(b"")
+    given = read_solidification_input_file(_write(tmp_path, BODY.replace("b.stl", "b.obj")))
+    with pytest.raises(SolidificationInputFileError, match=r"bodies\[1\]\.file: "):
+        given.load_bodies(build_reader_registry())

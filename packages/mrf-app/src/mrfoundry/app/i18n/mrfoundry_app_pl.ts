@@ -3570,6 +3570,97 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>SolidificationTexts</name>
+    <message>
+        <source>Reading the casting model...</source>
+        <translation>Wczytywanie modelu odlewu...</translation>
+    </message>
+    <message>
+        <source>Generating the voxel grid...</source>
+        <translation>Tworzenie siatki wokseli...</translation>
+    </message>
+    <message>
+        <source>Placing the bodies and the sand on the grid...</source>
+        <translation>Umieszczanie brył i masy formierskiej na siatce...</translation>
+    </message>
+    <message>
+        <source>Estimating the run...</source>
+        <translation>Szacowanie obliczeń...</translation>
+    </message>
+    <message>
+        <source>Simulating the solidification...</source>
+        <translation>Symulacja krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Casting</source>
+        <translation>Odlew</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>{seconds} s</source>
+        <translation>{seconds} s</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({minutes} min)</source>
+        <translation>{seconds} s ({minutes} min)</translation>
+    </message>
+    <message>
+        <source>Voxels: {cells}, {metal_cells} of them metal</source>
+        <translation>Woksele: {cells}, w tym metal: {metal_cells}</translation>
+    </message>
+    <message>
+        <source>Memory: about {memory} MB</source>
+        <translation>Pamięć: około {memory} MB</translation>
+    </message>
+    <message>
+        <source>Duration on this computer: at most about {duration}</source>
+        <translation>Czas obliczeń na tym komputerze: najwyżej około {duration}</translation>
+    </message>
+    <message>
+        <source>Duration on this computer: about {duration}</source>
+        <translation>Czas obliczeń na tym komputerze: około {duration}</translation>
+    </message>
+    <message>
+        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.</source>
+        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostało najwyżej {remaining}.</translation>
+    </message>
+    <message>
+        <source>Stopped by the user at {time}.</source>
+        <translation>Zatrzymane przez użytkownika w chwili {time}.</translation>
+    </message>
+    <message>
+        <source>All metal is solid after {time}.</source>
+        <translation>Cały metal zakrzepł po {time}.</translation>
+    </message>
+    <message>
+        <source>Not all metal is solid: {percent} % of it was not solid at {time}.</source>
+        <translation>Nie cały metal zakrzepł: {percent} % nie zakrzepło do chwili {time}.</translation>
+    </message>
+    <message>
+        <source>{kind}: solid after {time}, volume {volume} cm³</source>
+        <translation>{kind}: czas krzepnięcia {time}, objętość {volume} cm³</translation>
+    </message>
+    <message>
+        <source>{kind}: {percent} % not solid at the end, volume {volume} cm³</source>
+        <translation>{kind}: {percent} % niezakrzepłe na końcu, objętość {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Last place to freeze (x; y; z): {position} mm ({kind})</source>
+        <translation>Miejsce, które krzepnie ostatnie (x; y; z): {position} mm ({kind})</translation>
+    </message>
+    <message>
+        <source>Warnings: {count}</source>
+        <translation>Ostrzeżenia: {count}</translation>
+    </message>
+</context>
+<context>
     <name>TimeSeriesView</name>
     <message>
         <source>{quantity} [{unit}]</source>
