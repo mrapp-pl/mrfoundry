@@ -622,8 +622,8 @@ def read_step_with_unit(
             ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), or contains no transferable shape, or its
             length unit has a conversion factor that is zero, negative or not finite, or a
             ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that
-            scales or whose axes form a left-handed frame (a mirror), which OCCT would build with the
-            wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
+            scales or whose axes form a left-handed frame (a mirror), which OCCT would build with
+            the wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
             not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
             process crashed. Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
