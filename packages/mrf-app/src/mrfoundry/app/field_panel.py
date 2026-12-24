@@ -707,10 +707,10 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == SYMMETRY_PLANE_QUANTITY:
             return self.tr(
-                "The symmetry plane of the solidification simulation lies in the sand, not in the "
-                "metal. If the model is a casting cut in half there, the calculated times are "
-                "much too short. Model the whole casting. The plane is right between two equal "
-                "castings in one mold."
+                "The symmetry plane of the solidification simulation lies in the mold, not in the "
+                "metal. If the model is a casting cut in half there, the calculated times can be "
+                "much too short. Model the whole casting. The plane is right only where the mold "
+                "holds the mirror image of the casting on the other side of it."
             )
         if warning.quantity == SURFACE_BODIES_QUANTITY:
             return self.tr(

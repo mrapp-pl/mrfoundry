@@ -198,7 +198,7 @@ leaves out the first step, which also warms up the caches."""
 PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
 
-SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_beside_sand"
+SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
 """Quantity of the warning that a side of the mold box is a symmetry plane, which cannot cut the
 casting."""
 
@@ -273,7 +273,7 @@ class SolidificationInputs:
         spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
         outer: conditions on the outer sides of the mold box; adiabatic when left out. A
-            ``SymmetryPlane`` there lies in the sand and cannot cut the casting; the run warns.
+            ``SymmetryPlane`` there lies in the mold and cannot cut the casting; the run warns.
         thermocouples: points where the temperature of every step is recorded.
     """
 
@@ -1126,7 +1126,7 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
 
 
 def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]:
-    """The domain has sand between the metal and every side of the box (#2482)."""
+    """The domain has mold between the metal and every side of the box (#2482)."""
     conditions = {} if outer is None else outer.sides
     sides = [side.value for side, given in conditions.items() if isinstance(given, SymmetryPlane)]
     if not sides:
@@ -1136,11 +1136,12 @@ def _symmetry_warnings(outer: OuterConditions | None) -> tuple[RuleWarning, ...]
             code=WarningCode.OUT_OF_RANGE,
             quantity=SYMMETRY_PLANE_QUANTITY,
             message=(
-                f"the symmetry plane on {', '.join(sides)} lies in the sand, not in the metal: "
-                "there is always sand between the casting and the sides of the mold box. If the "
-                "model is a casting cut in half there, the cut face gives off heat to that sand "
-                "and the calculated times are much too short; model the whole casting. The plane "
-                "is right between two equal castings in one mold"
+                f"the symmetry plane on {', '.join(sides)} lies in the mold, not in the metal: "
+                "there is always mold between the metal and the sides of the mold box. If the "
+                "model is a casting cut in half there, the cut face gives off heat to that mold "
+                "and the calculated times can be much too short; model the whole casting. The "
+                "plane is right only where the mold holds the mirror image of the casting on the "
+                "other side of it"
             ),
         ),
     )
