@@ -391,11 +391,8 @@ class _Checker:
         words = self._context.qualifiers(number, named)
         if "limit" in words and not source.is_bound:
             return False
-        if source.is_bound and "limit" not in source.qualifiers and "limit" not in words:
-            # The bound of a range is no value of the quantity: "the margin is 2".
-            start, end = self._context.sentence(number.start)
-            if not _LIMIT_WORDS_RE.search(self._text, start, end):
-                return False
+        if source.is_bound and "limit" not in words and not self._speaks_of_limit(number):
+            return False  # a limit is no value of the quantity: "the margin is 2"
         for first, second in _OPPOSITES:
             for word, other in ((first, second), (second, first)):
                 if word in words and other in source.qualifiers and word not in source.qualifiers:
@@ -407,6 +404,19 @@ class _Checker:
             if word in words and len(values) > 1 and source.value != choose(values):
                 return False
         return True
+
+    def _speaks_of_limit(self, number: TextNumber) -> bool:
+        """Whether the sentence names a limit, and no numbered part between it and the number."""
+        start, end = self._context.sentence(number.start)
+        for match in _LIMIT_WORDS_RE.finditer(self._text, start, end):
+            first, last = sorted((match.start(), number.start))
+            if not any(
+                first < label.start < last
+                for label in self._context.numbers
+                if label.kind is NumberKind.LABEL
+            ):
+                return True
+        return False
 
     def _has_twin(self, source: LogSource, qualifier: str) -> bool:
         """Whether the same call has the quantity with ``qualifier`` as another number."""
@@ -499,13 +509,15 @@ class _Checker:
             return Reason.MODEL_INPUT
         assert number.value is not None
         for source in self._sources:
-            for power in range(-3, 10):
+            for power in _PREFIX_POWERS:
                 if source.exponents and _has_value(number, Fraction(source.value) * 10**power):
                     return Reason.MISSING_UNIT if number.unit is None else Reason.WRONG_UNIT
         return Reason.NO_SOURCE
 
 
 _MIN_KEY_LENGTH: Final = 4
+_PREFIX_POWERS: Final = (-3, 0, 2, 3, 4, 6, 9)
+"""Powers of ten between SI units and mm, cm, their areas and volumes, and g or t."""
 _OPPOSITES: Final = (("required", "available"), ("top", "bottom"), ("minimum", "maximum"))
 _LIMIT_WORDS_RE: Final = re.compile(
     "|".join(

@@ -109,7 +109,7 @@ _QUANTITIES: Final = {
     "shrinkage": r"shrinkage",
     "ratio": r"ratios?",
     "fraction": r"fractions?|shares?",
-    "time": r"times?|durations?|lasts?|takes?",
+    "time": r"times?|durations?|lasts|takes",
     "size": (
         r"sizes?|dimensions?|cubes?|plates?|blocks?|bars?|cylinders?|spheres?|balls?|box(?:es)?"
     ),
