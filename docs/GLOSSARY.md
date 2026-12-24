@@ -64,6 +64,12 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
+| TODO(term) | safety factor (of the time step) | `safety_factor` | Time step over the step limit, at most 1. |
+| entalpia | enthalpy | `enthalpy_j_per_m3` | Heat stored per unit volume; what the solidification solver keeps in every cell. Per unit mass in the material files (`enthalpy_j_per_kg`). |
+| ciepło utajone | latent heat | `latent_heat_j_per_kg` | Heat the alloy releases when it freezes, per unit mass, on top of the heat from its cooling. |
+| TODO(term) | enthalpy plateau | `plateau_temperature_k` | Part of the enthalpy curve of an alloy that freezes at one temperature: the enthalpy changes and the temperature does not. |
+| TODO(term) | contact resistance | `contact_resistance_m2_k_per_w` | One over the heat transfer coefficient between metal and mold. |
+| bilans cieplny | heat balance | `stored_heat_change_j`, `outer_heat_j` | Change of the heat stored in the domain against the heat through its outer faces; equal up to rounding. |
 | gradient temperatury | thermal gradient | `gradient_k_per_m` | In the metal, when a cell passes the evaluation point of the Niyama value. |
 | TODO(term) | cooling rate | `cooling_rate_k_per_s` | How fast a cell cools at that moment, above zero. |
 | kryterium Niyamy | Niyama value (criterion) | `niyama_sqrt_k_sqrt_s_per_m` | Thermal gradient over the square root of the cooling rate, in K^0.5*s^0.5/m. The literature uses (degC*s)^0.5/mm, which is 1000 times larger as a unit. A value, not a porosity verdict (`mrfoundry.solid.niyama`). |

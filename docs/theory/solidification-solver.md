@@ -10,6 +10,44 @@ Everything here is derived from the heat balance in our own words. All numbers o
 to **fictitious materials**. Terms follow the [glossary](../GLOSSARY.md). Names of functions are
 given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 
+> **What this means for your run**
+>
+> - **Voxels.** Four voxels across a wall are coarse. In sand the last solidification time was 3 to
+>   12 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
+>   22 % too long at eight. The more compact the body, the finer the grid it needs.
+> - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
+>   the time too short, by up to 14 % in the cases measured. Finer voxels do not help. The two
+>   errors can hide each other.
+> - **Check.** A second run with another voxel size shows the size of the grid error. It does not
+>   show the error of curved walls.
+> - **Half models.** Give the cut side as a `SymmetryPlane`. The cut must lie on cell faces.
+> - **Time step.** The default safety factor is fine for almost every run. Lower it when a
+>   conductivity changes several times over within a few tens of kelvin and a temperature curve goes
+>   up and down from step to step.
+
+## Symbols
+
+| Symbol | Meaning | Unit |
+|---|---|---|
+| `T` | temperature | K |
+| `H` | enthalpy, heat per unit volume | J/m3 |
+| `rho` | density | kg/m3 |
+| `c_p` | specific heat | J/(kg K) |
+| `C` | smallest sensible heat capacity `rho * c_p` in the range of the run | J/(m3 K) |
+| `L` | latent heat | J/kg |
+| `f_s` | solid fraction by mass | 1 |
+| `k` | thermal conductivity | W/(m K) |
+| `h` | heat transfer coefficient | W/(m2 K) |
+| `R` | contact resistance, `1 / h` | m2 K/W |
+| `q` | heat flow per area | W/m2 |
+| `K` | conductance of a face | W/K |
+| `S` | largest sum of the conductances of a cell | W/K |
+| `A`, `V` | area of a face, volume of a cell | m2, m3 |
+| `dx`, `d` | cell width, half of it | m |
+| `dt` | time step | s |
+
+The index `P` is the cell itself, `N` a neighbor and `b` an outer face.
+
 ## What is calculated
 
 The solver takes a material domain: a voxel grid in which every cell is casting, riser, gating,
@@ -18,8 +56,8 @@ sand, chill, sleeve, or outside. It calculates how heat passes from the metal in
 metal is hot and liquid at time zero, and the mold is full (`InstantFill` in `conditions.py`).
 
 The quantity that is stored and stepped is the **enthalpy** `H`, the heat per unit volume in J/m3.
-The temperature follows from it. This is the enthalpy method (TODO(source): a textbook reference
-for the name and the method).
+The temperature follows from it. This is the enthalpy method (TODO(source): a textbook reference for
+the name and the method).
 
 **Not modeled** (`ASSUMPTIONS` in `solver.py`, `_add_model_warnings` in `run_setup.py`):
 
@@ -27,8 +65,8 @@ for the name and the method).
   during filling is ignored.
 - **Radiation.** There is no radiation term. An open metal surface has only the condition that the
   user gives: a temperature, a heat transfer coefficient, or no heat flow.
-- **A moving gap.** The gap between casting and mold counts only through a heat transfer
-  coefficient that does not change during the run.
+- **A moving gap.** The gap between casting and mold counts only through a heat transfer coefficient
+  that does not change during the run.
 - **Density change.** Each material has one constant density, that of the solid. The metal does not
   shrink, and no liquid is fed.
 - **Exothermic sleeves and covers.** A sleeve conducts heat but releases none.
@@ -84,8 +122,8 @@ latent heat. Nothing is extrapolated: a temperature outside the tables is an err
 
 ### Balance of one cell
 
-Each cell `P` has one material, one enthalpy and one temperature, that of its center. Heat enters
-it only through its six faces. For a face to a neighbor `N` the heat flow into `P` in W is
+Each cell `P` has one material, one enthalpy and one temperature, that of its center. Heat enters it
+only through its six faces. For a face to a neighbor `N` the heat flow into `P` in W is
 `K * (T_N - T_P)`, with the conductance `K` in W/K. For an outer face with the temperature `T_b`
 behind it, it is `K_b * (T_b - T_P)`. Over a step `dt` the cell with the volume `V` stores exactly
 what enters:
@@ -110,6 +148,19 @@ q * d_P / k_P + q * R + q * d_N / k_N = T_N - T_P        (q: heat flow per area)
 K = A / (d_P / k_P + R + d_N / k_N)
 ```
 
+```text
+      cell P (metal)      contact      cell N (sand)
+    +---------------+               +---------------+
+    |      T_P      |               |      T_N      |
+    |       o-------|---[  R  ]-----|-------o       |
+    |               |               |               |
+    +---------------+               +---------------+
+            |<-d_P->|               |<-d_N->|
+             d_P/k_P        R        d_N/k_N
+```
+
+(The gap is drawn only to show `R`; the two cells touch.)
+
 `A` is the area of the face, `d` half the cell width across it, `k` the conductivity of each cell at
 its own temperature, and `R` the contact resistance in m2 K/W
 (`ConductionProblem.inner_conductances_w_per_k` in `conduction.py`).
@@ -119,7 +170,7 @@ its own temperature, and `R` the contact resistance in m2 K/W
   resistance, and an arithmetic mean of the two conductivities would miss this.
 - **Metal and mold:** `R = 1 / h` with the heat transfer coefficient `h` of the interface
   (`set_up_run` in `run_setup.py`). The temperature jumps by `q * R` across the face. The two cells
-  hold the temperatures on both sides, and the jump itself is not stored.
+  hold the temperatures at their centers. The temperatures of the two surfaces are not stored.
 - **A cell outside the domain:** `R` is infinite and `K = 0`.
 
 ### Outer sides and symmetry planes
@@ -133,20 +184,29 @@ K_b = A / (d_P / k_P + R_b)
 - **Prescribed temperature:** `R_b = 0`, and `T_b` is the temperature of the face.
 - **Convection:** `R_b = 1 / h_b`, and `T_b` is the temperature of the environment.
 - **Adiabatic:** no heat passes. This is the default for mold cells (`OuterConditions.of`).
+- **Symmetry plane** (`SymmetryPlane` in `conditions.py`): no heat passes, because the model goes on
+  as its mirror image behind the plane.
 
-An adiabatic side is also a **symmetry plane**. Behind such a plane lies a mirror cell with the same
-temperature as `P`, so the heat flow between the two is zero in the whole model as well. Half a
-casting with an adiabatic plane therefore gives the same result as the whole casting, as long as the
-plane lies on cell faces. The same mirror explains the error of a mold box that is too small: the
-heat that would leave comes back. The run warns when the outer mold cells warm too much
-(`BOX_HEATING_TOLERANCE` in `solver.py`).
+Behind a symmetry plane lies a mirror cell with the same temperature as `P`, so the heat flow
+between the two is zero in the whole model as well. Half a casting therefore gives the same result
+as the whole casting, as long as the plane lies on cell faces and both runs take **the same time
+step**. The default step can differ, because the cell that sets the limit may be missing in the
+half. The run cannot check that the casting is symmetric.
+
+Plain `Adiabatic` on such a side gives the same temperatures, but the run then takes the side for an
+end of the mold box: it warns falsely that metal is open and, when the sand there gets hot, that the
+box is too small, and metal on the plane needs an explicit condition.
+
+The same mirror explains the error of a mold box that is too small: the heat that would leave comes
+back. The run warns when the outer mold cells warm too much (`BOX_HEATING_TOLERANCE` in
+`solver.py`). Cells at a symmetry plane do not count there.
 
 ## The step limit
 
 ### The rule
 
-`T_lo` and `T_hi` are the lowest and the highest of all initial and outer temperatures. For each cell
-`step_limit` in `conduction.py` takes
+`T_lo` and `T_hi` are the lowest and the highest of all initial and outer temperatures. For each
+cell `step_limit` in `conduction.py` takes
 
 - `C`, the smallest **sensible** heat capacity `rho * c_p` of its material from `T_lo` to `T_hi`
   (`EnthalpyTable.minimum_heat_capacity_j_per_m3_k`; for an alloy given by an enthalpy table, the
@@ -160,7 +220,8 @@ dt_max = min over all cells of V * C / S
 
 For cubic cells of one material with constant properties and `alpha = k / C`, an inner cell has
 `S = 6 * k * dx`, so its limit is `dx**2 / (6 * alpha)`. Half the voxel spacing needs a quarter of
-the step. A face with a prescribed temperature counts twice, because only half a cell lies before it.
+the step. A face with a prescribed temperature counts twice, because only half a cell lies before
+it.
 
 ### Proof of the maximum principle
 
@@ -168,8 +229,8 @@ the step. A face with a prescribed temperature counts twice, because only half a
 of these old temperatures: its own, those of its neighbors, and those behind its outer faces. So no
 temperature ever leaves `[T_lo, T_hi]`.
 
-Assume that all temperatures lie in `[T_lo, T_hi]` at the start of a step. This is true at time zero.
-Let `M` be the highest of the old temperatures named in the claim. Then `T_P <= M <= T_hi`.
+Assume that all temperatures lie in `[T_lo, T_hi]` at the start of a step. This is true at time
+zero. Let `M` be the highest of the old temperatures named in the claim. Then `T_P <= M <= T_hi`.
 
 1. **Heat that enters.** Each difference `T_N - T_P` and `T_b - T_P` is at most `M - T_P`, which is
    not negative. Each conductance falls when a resistance in it grows, so it is largest with the
@@ -179,8 +240,8 @@ Let `M` be the highest of the old temperatures named in the claim. Then `T_P <= 
 3. **Heat the cell needs to get hotter than M.** Let `H_top(M)` be the highest enthalpy at which the
    cell has the temperature `M`. The slope of the curve is at least `C` between `T_P` and `M`, and a
    plateau only adds enthalpy without a change of temperature. So `H_top(M) - H_P >= C * (M - T_P)`.
-   This is also true when the cell is on the plateau now. Then `H_P` is at most the liquid end of the
-   plateau, and all of the way from there up to `M` still needs at least `C` per kelvin.
+   This is also true when the cell is on the plateau now. Then `H_P` is at most the liquid end of
+   the plateau, and all of the way from there up to `M` still needs at least `C` per kelvin.
 4. **Together.** `H_P_new <= H_P + C * (M - T_P) <= H_top(M)`. The temperature never falls when the
    enthalpy rises, so `T_P_new <= M`.
 
@@ -191,18 +252,18 @@ whole run. QED.
 What the proof covers, and why each point matters:
 
 - **Freezing range.** Step 3 uses the whole way from `H_P` to `H_top(M)`, not the slope at `T_P`. A
-  limit from the effective heat capacity at `T_P` would be wrong. In the freezing range that capacity
-  is large, but a long step can leave the range, and beyond it only the small sensible capacity is
-  left. The solver uses the small one everywhere.
+  limit from the effective heat capacity at `T_P` would be wrong. In the freezing range that
+  capacity is large, but a long step can leave the range, and beyond it only the small sensible
+  capacity is left. The solver uses the small one everywhere.
 - **Temperature-dependent properties.** `C` and `S` are bounds over the whole range of the run, and
-  the proof shows that the range is never left. So one limit, calculated before the first step, holds
-  for all steps. The conductivity is taken at the start of the step; that only needs to be a value
-  inside the bounds.
+  the proof shows that the range is never left. So one limit, calculated before the first step,
+  holds for all steps. The conductivity is taken at the start of the step; that only needs to be a
+  value inside the bounds.
 - **Contacts and outer sides.** They are terms of `S` like any other. A contact resistance makes its
   `K` smaller and the limit longer.
 - **The tables.** `set_up_run` checks once that every table covers `[T_lo, T_hi]`. By the proof no
-  later step can leave it. Rounding can, by a tiny amount, and `EnthalpyTable` accepts just that much
-  (`enthalpy_rounding_j_per_m3`).
+  later step can leave it. Rounding can, by a tiny amount, and `EnthalpyTable` accepts just that
+  much (`enthalpy_rounding_j_per_m3`).
 
 **Is the limit sharp?** For one material with constant properties it is. Take a cell at `T_hi` with
 all its neighbors at `T_lo`, and a step of `factor * dt_max`. The cell ends at
@@ -213,21 +274,23 @@ guarantees it.
 
 ### The safety factor
 
-The step is `safety_factor * dt_max`. The factor is at most 1, and `_time_step` in `solver.py`
-refuses a given step above the limit. The default is `DEFAULT_SAFETY_FACTOR = 0.5` in
-`conditions.py`. The bounds above already hold at 1. The factor is there against **swinging** inside
-the bounds.
+The step is `safety_factor * dt_max`, with a factor of at most 1. The default is
+`DEFAULT_SAFETY_FACTOR = 0.5` in `conditions.py`. The caller can give `time_step_s` instead;
+`_time_step` in `solver.py` refuses one above the limit. All steps have the same length, only the
+last one may be shorter, so that the run ends at the end time. The bounds above already hold at the
+full limit. The smaller factor is there against **swinging** inside the bounds.
 
-Take equal cells in a row whose temperatures alternate between hot and cold. At factor 1 every cell
-takes the temperature of its neighbors, hot and cold change places, and the pattern never dies. In
-general, let a small disturbance of the state pass through one step with the conductances held
-constant. Write `g` for the share `dt * (sum of K) / (V * dH/dT)` of a cell. It is at most the safety
-factor. In the matrix that carries the enthalpy disturbance over the step, the column of the cell has
-`1 - g` on the diagonal, and its other entries are not negative and add up to at most `g`. By
-Gershgorin's theorem (TODO(source)) every eigenvalue lies within `g` of `1 - g` for one of the cells.
-The matrix is a symmetric one scaled by positive capacities, so the eigenvalues are real. They lie
-from `1 - 2 * factor` to 1. Up to a factor of 0.5 none is negative, and no pattern can change its
-sign from step to step.
+Take an endless row of equal cells whose temperatures alternate between hot and cold. At factor 1
+every cell takes the temperature of its neighbors, hot and cold change places, and the pattern never
+dies. In general, let a small disturbance of the state pass through one step with the conductances
+held constant. Write `g` for the share `dt * (sum of K) / (V * dH/dT)` of a cell. It is at most the
+safety factor, and zero for a cell on the plateau, whose temperature does not answer to its
+enthalpy. In the matrix that carries the enthalpy disturbance over the step, the column of the cell
+has `1 - g` on the diagonal, and its other entries are not negative and add up to at most `g`. By
+Gershgorin's theorem (TODO(source)) every eigenvalue lies within `g` of `1 - g` for one of the
+cells. The matrix is a symmetric one scaled by factors that are not negative, so the eigenvalues are
+real. They lie from `1 - 2 * factor` to 1. Up to a factor of 0.5 none is negative, and no pattern
+can change its sign from step to step.
 
 **This second statement is weaker than the maximum principle.** It holds the conductances constant.
 When the conductivity depends on temperature, a hotter cell also conducts better or worse. The heat
@@ -239,19 +302,26 @@ K * (1 + w * (1 / k_P * dk_P/dT) * (T_P - T_N))        w = K * d_P / (A * k_P), 
 
 where `w` is the share of the half cell `P` in the resistance. The added term is small when the
 conductivity changes little over the temperature difference of two neighboring cells. When it is
-steep, a cell can swing at the default factor too. An example with fictitious values: one sand cell of
-10 mm between metal held at 1000 K (contact with `h` = 200 W/(m2 K)) and a face held at 300 K. The
-conductivity of the sand rises from 1 to 10 W/(m K) between 400 and 420 K. At the factor 0.5 the cell
-swings between 404.5 and 410.2 K without end. At 0.25 it settles at 407.6 K. The maximum principle
-holds in both runs. Nothing in the result warns of the swing. With such a table, look at the
-thermocouple curves and repeat the run with a smaller factor. A finer grid makes the difference between
-neighbors smaller, and with it the added term.
+steep, a cell can swing at the default factor too. Two examples with fictitious values, each with
+one sand cell of 10 mm between a hot side at 1000 K and a cold side at 300 K:
+
+| Conductivity of the sand, W/(m K) | Contact, `h` = 200 W/(m2 K) | Factor 0.5 | Factor 0.25 |
+|---|---|---|---|
+| 1 up to 400 K, 10 from 420 K | on the hot side | swings between 404.5 and 410.2 K without end | settles at 407.6 K |
+| 10 up to 880 K, 1 from 900 K | on the cold side | swings between 889.4 and 895.6 K without end | settles at 892.2 K |
+
+So the conductivity only has to **change** steeply, up or down. The maximum principle holds in all
+these runs. They are built to show the effect. In a review of this page, 70 plates and blocks in
+sand showed no lasting swing, and with steep sand the solidification times changed by about 0.2 % at
+most. The run therefore has no warning for it. If a curve does go up and down from step to step,
+repeat the run with a smaller factor. A finer grid makes the difference between neighbors smaller,
+and with it the added term.
 
 ## Heat balance
 
 The step calculates the heat flow through each face **once**, adds it to one cell and subtracts it
-from the other (`NumpyUpdateStep.advance`). In the sum over all cells the inner faces cancel, for any
-conductances, any step and any grid:
+from the other (`NumpyUpdateStep.advance`). In the sum over all cells the inner faces cancel, for
+any conductances, any step and any grid:
 
 ```text
 V * (sum of H_new - sum of H) = dt * (sum over outer faces of K_b * (T_b - T_P))
@@ -260,7 +330,8 @@ V * (sum of H_new - sum of H) = dt * (sum over outer faces of K_b * (T_b - T_P))
 The latent heat is part of `H`, so it can neither be lost nor counted twice, even when a cell passes
 its whole freezing range in one step.
 
-Each output holds both sides of this equation, summed since time zero (`OutputState` in `result.py`):
+Each output holds both sides of this equation, summed since time zero (`OutputState` in
+`result.py`):
 
 - `stored_heat_change_j`, from the enthalpies of the cells, and
 - `outer_heat_j`, from the heat through the outer faces. It is negative when the domain loses heat.
@@ -278,123 +349,142 @@ grid, a wrong material table, a swinging cell and the area error below all keep 
 
 The grid replaces the smooth temperature by one value per cell, and the scheme takes the temperature
 as linear between a center and a face. For smooth conduction the error falls with the square of the
-voxel spacing (`test_transient_conduction_converges_to_the_series_at_second_order`). A step at a fixed
-safety factor also falls about with that square, so the time error, which
-is proportional to the step, keeps pace.
+voxel spacing (`test_transient_conduction_converges_to_the_series_at_second_order`). A step at a
+fixed safety factor also falls about with that square, so the time error, which is proportional to
+the step, keeps pace.
+
+**In sand the last solidification time is too long**, as long as the walls lie along the grid. The
+size depends strongly on the shape. The accuracy study of issue
+[#2185](https://github.com/mrapp-pl/mrfoundry/issues/2185) found, with fictitious materials and
+contacts from `h` = 300 W/(m2 K) to perfect:
+
+| Voxels across | Plate | Cube of 40 mm |
+|---:|---:|---:|
+| 4 | +3 to +12 % | +29 to +66 % |
+| 8 | +1 to +3 % | +9 to +22 % |
+
+In practice the error falls more slowly than the square. The observed order was 1.7 to 1.9 for the
+plate and 1.5 to 1.75 for the cube: halving the voxel divides the error by 2 to that power. The
+cause is the sand, not the metal: at first its heated layer is thinner than a voxel, so the first
+sand cells take up heat too slowly (issue
+[#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409)).
 
 One part has no grid error at all. Assume freezing at one temperature, a held outer temperature, and
-a latent heat so large that sensible heat does not count. In a flat wall of `n` cells the heat of cell
-number `i` then passes `i - 1/2` cells and the contact. The time to freeze all cells is
+a latent heat so large that sensible heat does not count. Let `dT = T_m - T_b` be the difference
+between the melting temperature and the outer temperature. In a flat wall of `n` cells the heat of
+cell number `i` then passes `i - 1/2` cells and the contact. The time to freeze all cells is
 
 ```text
 sum over i of rho * L * dx * ((i - 1/2) * dx / k + R) / dT = rho * L * (X**2 / (2 * k) + X * R) / dT
 ```
 
-with `X = n * dx`. The sum of the odd numbers makes this the same for every `n`, and it is what a sharp
-freezing front gives. So the grid error of a flat wall comes from **sensible heat**: the warming of
-the mold and the cooling of the metal. Its sign is not fixed. In sand at four voxels per wall the
-solidification time is several percent **too long**; issue
-[#2409](https://github.com/mrapp-pl/mrfoundry/issues/2409) has the cases. With a wall held at a
-temperature and no sand, it can also be too short.
+with `X = n * dx`. The sum of the odd numbers makes this the same for every `n`, and it is what a
+sharp freezing front gives. So the grid error of a flat wall comes from **sensible heat**, above all
+from the warming of the mold. Without sand the sign can change: with a wall held at a temperature
+the time can also be too short.
 
-The solidification time of a cell is the time at which the **whole** cell is solid. On a flat front it
-belongs to the far side of the cell, not to its center. An alloy that freezes at one temperature also
-shows small steps in its curves, because the front goes from cell to cell. The times of single cells near
-the surface can be much less accurate than the last solidification time, above all with a narrow freezing
-range; issue [#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408) has a case.
+The solidification time of a cell is the time at which the **whole** cell is solid. On a flat front
+it belongs to the far side of the cell, not to its center. An alloy that freezes at one temperature
+also shows small steps in its curves, because the front goes from cell to cell. The times of single
+cells near the surface can be much less accurate than the last solidification time, above all with a
+narrow freezing range; issue [#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408) has a case.
 
 ### First cells at a contact
 
 At time zero metal and sand meet with their full temperature difference. Both surfaces are still at
-their initial temperatures, so the true heat flow per area is `h * (T_metal - T_sand)`. The scheme puts
-the two half cells in series with the contact from the first step on:
+their initial temperatures, so the true heat flow per area is `h * (T_metal - T_sand)`. The scheme
+puts the two half cells in series with the contact from the first step on:
 
 ```text
 q_scheme / q_true = 1 / (1 + h * (d_metal / k_metal + d_sand / k_sand))        at time zero
 ```
 
-So the first heat flow is **too small**. The sand counts most, since its conductivity is low. The error
-is large for a large `h` and large cells. It is temporary: once the temperature profile is wide against
-a cell, the linear profile in the half cell is a good one, and the missing share of the heat shrinks.
-Do not read the temperatures of the first cells
-at a contact during the first steps as measured surface temperatures.
+So the first heat flow is **too small**. The sand counts most, since its conductivity is low. The
+error is large for a large `h` and large cells. It is temporary: once the temperature profile is
+wide against a cell, the linear profile in the half cell is a good one, and the missing share of the
+heat shrinks. How fast it shrinks depends strongly on the properties. The heat that had passed after
+a time, against a grid eight times as fine, for two flat bodies of 50 mm with constant fictitious
+properties, cells of 10 mm and `h` = 200 W/(m2 K):
+
+| Metal `k`, `C` | Sand `k`, `C` | After 1 s | After 5 s | After 100 s |
+|---|---|---:|---:|---:|
+| 30, 1e5 | 1, 1e5 | -27 % | -11 % | -0.2 % |
+| 30, 4.2e6 | 1, 1.6e6 | -42 % | -35 % | -9.4 % |
+
+`k` is in W/(m K) and `C` in J/(m3 K). The second row has heat capacities of the size of metal and
+sand, so heat spreads into the sand much more slowly. Do not read the temperatures of the first
+cells at a contact as surface temperatures.
 
 ### Staircase area of curved walls
 
-Voxel faces lie only along the axes. A flat piece of wall with the unit normal `n` and the area `A` is
-covered by faces with the area `A * |n_x|`, `A * |n_y|` and `A * |n_z|`. Together they have
+Voxel faces lie only along the axes. A flat piece of wall with the unit normal `n` and the area `A`
+is covered by faces with the area `A * |n_x|`, `A * |n_y|` and `A * |n_z|`. Together they have
 
 ```text
 A_voxel / A = |n_x| + |n_y| + |n_z|        from 1 (along the grid) to sqrt(3)
 ```
 
-times the area. **The voxel spacing does not appear in it.** For a round bar along the grid the mean is
-`4 / pi`, for a sphere 3/2.
+times the area. **The voxel spacing does not appear in it.** For a round bar along the grid the mean
+is `4 / pi`, for a sphere 3/2.
 
 Each of these faces gets the full `h` of the interface. When the cells are small, the temperature on
-each side hardly changes from one stair to the next. The wall then passes
-`h * A_voxel` watts per kelvin instead of `h * A`, as if `h` were larger by the ratio. So the run
-converges to the solution of **another problem**, one with a contact that is too good, and the
-solidification time of a curved or oblique wall becomes too short. The conduction in the sand and in the
-metal behind the contact does not get this factor, and with a perfect contact the area error vanishes. The
-effect is therefore small where the contact is a small part of
-the whole resistance, that is for a large `h` and thick walls.
+each side hardly changes from one stair to the next. The wall then passes `h * A_voxel` watts per
+kelvin instead of `h * A`, as if `h` were larger by the ratio. So the run converges to the solution
+of **another problem**, one with a contact that is too good, and the solidification time of a curved
+or oblique wall becomes too short. The conduction in the sand and in the metal behind the contact
+does not get this factor, and with a perfect contact the area error vanishes. The effect is
+therefore small where the contact is a small part of the whole resistance, that is for a large `h`
+and thick walls.
 
-On a coarse grid this error and the grid error in sand have opposite signs and can hide each other. Good
-agreement at one voxel spacing proves nothing here. The generated domain reports the ratio
+On a coarse grid this error and the grid error in sand have opposite signs and can hide each other.
+Good agreement at one voxel spacing proves nothing here. The generated domain reports the ratio
 (`MetalInterface.area_ratio` in `mrfoundry.mesh`) and warns about it (`_ratio_warning` in
-`material_domain.py`). The solver does not correct it.
-Whether it should is open, with measurements, in issue
-[#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408).
+`material_domain.py`). The solver does not correct it. Whether it should is open, with measurements,
+in issue [#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408).
 
 ## Times inside a step
 
-During one explicit step all heat flows are constant. The enthalpy of a cell is therefore a **linear**
-function of time inside the step, and the state at any time inside it is exactly the state of a shorter
-step. Such a state keeps the heat balance and the maximum principle. The temperature is not linear in
-time there, because the curve `T(H)` is not a straight line.
+During one explicit step all heat flows are constant. The enthalpy of a cell is therefore a
+**linear** function of time inside the step, and the state at any time inside it is exactly the
+state of a shorter step. Such a state keeps the heat balance and the maximum principle. The
+temperature is not linear in time there, because the curve `T(H)` is not a straight line.
 
 The run uses this twice (`solver.py`), and neither use changes its steps:
 
-- **Output times** (`_Run._advance`). The enthalpy is interpolated, and the temperature and the solid
-  fraction are read from it.
-- **Crossing times** (`_Crossing.record`). A cell is fully liquid down to the enthalpy `H_l` and fully
-  solid from `H_s` downwards. When `H` falls to such a threshold `H_x` in the step from `t`:
+- **Output times** (`_Run._advance`). The enthalpy is interpolated, and the temperature and the
+  solid fraction are read from it.
+- **Crossing times** (`_Crossing.record`). A cell is fully liquid down to the enthalpy `H_l` and
+  fully solid from `H_s` downwards. When `H` falls to such a threshold `H_x` in the step from `t`:
 
 ```text
 t_x = t + dt * (H_old - H_x) / (H_old - H_new)
 ```
 
-`H_x = H_l` gives the liquidus time and `H_x = H_s` the solidification time. Both work for a freezing
-range and for a plateau, where the temperature alone could not tell when freezing starts and ends. A cell
-crosses a threshold at most once in a step, since `H` is linear, and it can cross both in one step.
+`H_x = H_l` gives the liquidus time and `H_x = H_s` the solidification time. Both work for a
+freezing range and for a plateau, where the temperature alone could not tell when freezing starts
+and ends. A cell crosses a threshold at most once in a step, since `H` is linear, and it can cross
+both in one step.
 
 The interpolation adds no error of its own to the scheme. The error of the time step stays in the
-result. A cell that melts again loses its time and gets a new one when it freezes again, so the times
-belong to the last freezing. `remelted_cells` counts the cells that were fully solid in between.
+result. A cell that melts again loses its time and gets a new one when it freezes again, so the
+times belong to the last freezing. `remelted_cells` counts the cells that were fully solid in
+between.
+
+An observer (`StepObserver` in `observers.py`) sees the state before and after every step, for
+results that need more than the output times, such as the Niyama value; it does not change the run.
 
 ## What was checked
 
-The derivations were compared with the code by scripts that are not in the repository, with fictitious
-materials:
+The derivations were compared with the code by scripts that are not in the repository, with
+fictitious materials:
 
-- **Sharp limit.** One hot cell among cold ones, in one and three dimensions, with unequal spacing and
-  with a contact: no excess at the factors 0.5, 0.9, 0.99 and 1. At 1.01 and 1.1 the cell passes the
-  others by 1 % and 10 % of the temperature difference, as derived.
-- **Maximum principle.** 4000 random problems with random tables, freezing ranges, plateaus, contacts and
-  outer sides, one step from a random state: up to the factor 1 no cell left the range of itself and its
-  surroundings. At 1.5 the first cells did.
+- **Limit and maximum principle.** One hot cell among cold ones passes the others by 1 % of the
+  temperature difference at the factor 1.01 and not at 1, as derived. In 4000 random problems, one
+  step each, no cell left the range of itself and its surroundings up to the factor 1.
 - **Heat balance** of the same steps: closed to about 1e-15 of the stored heat.
 - **Eigenvalues** of 400 random problems: real, never below `1 - 2 * factor`.
-- **Symmetry plane:** half a bar gave the same numbers as the whole bar.
-- **States inside a step:** the interpolated enthalpy equals that of a shorter step up to rounding.
-- **First cells at a contact:** two bodies with constant properties and `h` = 200 W/(m2 K), against a grid
-  eight times as fine. With 10 mm cells the heat that had passed was 27 % too small after 1 s, 11 % after
-  5 s and 0.3 % after 100 s.
 - **Latent heat only:** 1, 2 and 4 cells gave the closed formula above within 0.02 %.
 
-The tests of the package hold smaller versions of several of these
-(`packages/mrf-solid/tests/test_solidification_solver.py`), for example
-`test_no_temperature_leaves_the_range_at_the_step_limit` and
-`test_a_step_above_the_limit_leaves_the_range`. A comparison with an analytic solution of freezing is
-still open: it needs a page of a handbook (TODO(source)).
+Smaller versions of several of these are in
+`packages/mrf-solid/tests/test_solidification_solver.py`. A comparison with an analytic solution of
+freezing is still open: it needs a page of a handbook (TODO(source)).
