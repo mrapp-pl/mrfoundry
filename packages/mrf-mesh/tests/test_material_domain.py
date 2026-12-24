@@ -1827,18 +1827,85 @@ def test_a_body_that_ends_just_before_the_plane_gives_a_warning(at_maximum: bool
         riser = _body("riser", RISER, _box((low, 0, 4), (high, 8, 8)))
         return _cut(casting, riser, sides=((0, at_maximum),))
 
-    def gaps(result: GeneratedMaterialDomain) -> list[float | None]:
-        return [w.value for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+    def warned(result: GeneratedMaterialDomain) -> bool:
+        return material_domain.CUT_GAP_QUANTITY in {w.quantity for w in result.warnings}
 
-    # A gap of up to half a cell still has the cells of the last layer; one of a whole cell is seen.
+    # A gap of up to half a cell still has the cells of the last layer.
     for gap in (0.0, 0.25):
         both = with_riser(gap)
         assert {face.name for face in both.cut_faces} == {"casting", "riser"}
-        assert gaps(both) == []
-    short = with_riser(0.75)
-    assert [face.name for face in short.cut_faces] == ["casting"]
-    assert gaps(short) == pytest.approx([0.75])
-    assert gaps(with_riser(1.0)) == []
+        assert not warned(both)
+    # One layer of mold, then two.
+    for gap, expected in ((0.75, True), (1.0, True), (1.25, True), (2.0, False)):
+        short = with_riser(gap)
+        assert [face.name for face in short.cut_faces] == ["casting"]
+        assert warned(short) is expected
+
+
+def test_one_of_two_feet_that_ends_short_gives_a_warning() -> None:
+    def casting(short_by: float) -> GeneratedMaterialDomain:
+        # A bridge from x = 4 to 8 with two feet to x = 0; the second one ends at short_by.
+        mesh = t0.boxes_union_mesh(
+            [
+                ((4 * H, 0, 0), (8 * H, 12 * H, 4 * H)),
+                ((0, 0, 0), (4 * H, 4 * H, 4 * H)),
+                ((short_by * H, 8 * H, 0), (4 * H, 12 * H, 4 * H)),
+            ]
+        )
+        surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+        return _cut(_body("casting", CASTING, surface))
+
+    for short_by, expected in ((0, False), (1, True), (2, False)):
+        result = casting(short_by)
+        assert [face.name for face in result.cut_faces] == ["casting"]
+        found = [w for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+        assert bool(found) is expected
+
+
+def test_an_end_that_is_too_thin_for_the_grid_gives_a_warning() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 4)))
+    # A body with a fin of 0.2 cells, between two planes of centers, that reaches the plane.
+    mesh = t0.boxes_union_mesh(
+        [((4 * H, 0, 4 * H), (8 * H, 4 * H, 8 * H)), ((0, 0, 4 * H), (4 * H, 0.2 * H, 8 * H))]
+    )
+    fin = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    result = _cut(casting, _body("riser", RISER, fin))
+    [warning] = [w for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
+    assert "'riser' is too thin for the grid where it ends" in warning.message
+
+
+@pytest.mark.parametrize("at_maximum", [False, True])
+def test_a_whole_body_beside_a_cut_one_gives_a_warning(at_maximum: bool) -> None:
+    casting = _body("casting", CASTING, _box((-8, 0, 0), (8, 8, 4)))
+
+    def messages(riser: SurfaceMesh) -> list[str]:
+        result = _cut(casting, _body("riser", RISER, riser), sides=((0, at_maximum),))
+        assert [face.name for face in result.cut_faces] == ["casting"]
+        return [
+            w.message for w in result.warnings if w.quantity == material_domain.WHOLE_BODY_QUANTITY
+        ]
+
+    # The plane of symmetry is x = 0; only the riser is cut there.
+    [message] = messages(_box((-4, 0, 4), (0, 4, 8)) if at_maximum else _box((0, 0, 4), (4, 4, 8)))
+    assert "'casting' ends, but body 'riser' ends with a flat face at the middle" in message
+    # A whole riser, one that stands beside the middle, and one that ends there with an edge.
+    assert messages(_box((-4, 0, 4), (4, 4, 8))) == []
+    assert messages(_box((1, 0, 4), (4, 4, 8))) == []
+    if at_maximum:
+        ridge = SurfaceMesh.from_arrays(
+            [(x * H, y * H, z * H) for y in (0, 4) for x, z in ((-4, 4), (0, 6), (-4, 8))],
+            [
+                (0, 1, 2),
+                (3, 5, 4),
+                (0, 4, 1),
+                (0, 3, 4),
+                (1, 5, 2),
+                (1, 4, 5),
+                (2, 3, 0),
+                (2, 5, 3),
+            ],
+        )
+        assert messages(ridge) == []
 
 
 def test_two_cut_sides_are_both_checked() -> None:
