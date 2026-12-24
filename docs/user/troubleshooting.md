@@ -246,9 +246,19 @@ The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
 `ImportWarningCode`; panel texts in `mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts`, source
 column):
 
-- "Neighboring triangles have opposite orientation; the volume is unreliable. If the model has
-  several separate bodies, overlaps between them were not checked." Fix the triangle orientation
-  in CAD and import the model again. The second sentence means the same as for a surface that
+- "Some triangles of the surface faced the other way than their neighbors and were turned at
+  import. ..." The analysis uses the repaired surface, the same for the volume, the voxel grid and
+  the modulus; the file is not changed. The tooltip of the warnings and the command line give the
+  number of triangles. In a closed part of the surface, neighbors fix each other's orientation, but
+  not which side is the outside: the import keeps the side that most of the triangles have, by
+  number and by area. Check the model in CAD if many triangles were turned. The import does not turn
+  a whole body or the wall of a cavity whose normals all point the wrong way. An older version left
+  the overlap of two bodies empty in such a model, so analyze such a project again.
+- "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
+  the voxel grid is empty; ..." The import could not repair the orientation: about half of the
+  triangles of a closed part of the surface face each way, or it has no inside and outside. Fix the
+  triangle orientation in CAD and import the model again. A finer voxel spacing does not fill the
+  overlap. The last sentence means the same as for a surface that
   [is not watertight](#the-surface-is-not-watertight).
 - "The surface, or one of the separate bodies of the model, is closed but its normals point
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals

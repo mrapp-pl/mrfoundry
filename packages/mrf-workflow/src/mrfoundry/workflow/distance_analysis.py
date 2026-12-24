@@ -76,7 +76,6 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.geometry.shells import count_shells
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.project import (
@@ -247,8 +246,9 @@ def _reference_volume(
     if fill is None:
         volume = mesh.volume_m3
         return (volume if math.isfinite(volume) and volume > 0.0 else None), ()
-    # Without a consistent orientation the fill cannot tell an overlap (parity rule).
-    if count_shells(mesh) > 1 and not mesh.to_trimesh().is_winding_consistent:
+    # Without a consistent orientation the enclosed volume means nothing, for one body either
+    # (issue #2521), and the fill cannot tell an overlap (parity rule).
+    if fill.mesh_volume_m3 is None:
         return None, (unknown_overlap_warning("the modulus"),)
     return union_reference_volume(
         fill.mesh_volume_m3, fill.voxel_volume_m3, generated.grid, subject="the modulus"
@@ -260,8 +260,9 @@ def unknown_overlap_warning(subject: str) -> RuleWarning:
     return reference_volume_warning(
         subject=subject,
         reason=(
-            "the triangles of the surface mesh are not consistently oriented, so the volume "
-            "of its bodies and of their overlap is not known"
+            "the triangles of the surface mesh are not consistently oriented (repair them in "
+            "CAD: where bodies overlap, the voxel grid is empty, whatever its spacing), so the "
+            "volume of its bodies and of their overlap is not known"
         ),
     )
 

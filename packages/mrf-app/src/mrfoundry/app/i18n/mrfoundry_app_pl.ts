@@ -3172,8 +3172,12 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
-        <source>Neighboring triangles have opposite orientation; the volume is unreliable. If the model has several separate bodies, overlaps between them were not checked.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
+        <source>Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap, the voxel grid is empty; repair the orientation in CAD. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta; popraw orientację w programie CAD. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
+    </message>
+    <message>
+        <source>Some triangles of the surface faced the other way than their neighbors and were turned at import. Each closed part of the surface faces the way most of its triangles do in the file, which the import cannot check. If a result looks wrong, repair the orientation in CAD.</source>
+        <translation>Niektóre trójkąty siatki powierzchniowej miały orientację przeciwną do sąsiednich i zostały odwrócone przy imporcie. Każda zamknięta część siatki powierzchniowej ma taką orientację, jaką w pliku ma większość jej trójkątów, a tego import nie może sprawdzić. Jeśli wynik wygląda na błędny, popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>

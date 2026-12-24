@@ -30,7 +30,9 @@ warns that the normals point inwards. Not flipped are:
   flipping would cut the riser out of the casting. An inverted model whose void reaches
   out of its body has the same triangles and is not flipped either;
 * a surface with open edges, whose shells enclose no volume;
-* a surface that is not consistently oriented, whose shells get no roles at all.
+* a surface that is not consistently oriented, whose shells get no roles at all. The import
+  turns single triangles that face the wrong way before the shells are looked at
+  (:mod:`mrfoundry.geometry.triangle_orientation`); it does not judge a whole shell.
 
 A correct body that lies wholly inside a larger inverted one has the same triangles as an inverted
 model with a void, and is taken for the void.
