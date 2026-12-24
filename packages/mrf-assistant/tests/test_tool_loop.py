@@ -11,6 +11,7 @@ from typing import Any, cast
 import pytest
 
 from mrfoundry.assistant import tool_loop, tools
+from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.call_log import (
     CallLog,
     LoggedData,
@@ -587,8 +588,12 @@ def test_answer_notice_shows_the_form_of_a_real_reference() -> None:
         record = _record(log, output=output)
     content = json.loads(reply_content(record, StandIns()))
     reference = content["output"]["zones"]["items"][0]["modulus_m"]["ref"]
-    assert f" {reference}." in ANSWER_NOTICE
-    assert " [[quote:12 mm]]." in ANSWER_NOTICE
+    assert f" {reference}. " in ANSWER_NOTICE
+    assert " [[quote:12 mm]]. " in ANSWER_NOTICE
+    # The two examples are what the check accepts and rejects.
+    good, bad = re.findall(r"'(The [^']*)'", ANSWER_NOTICE)
+    assert resolve_answer(good, log=log, language="en").is_accepted
+    assert not resolve_answer(bad, log=log, language="en").is_accepted
 
 
 # --- content of a reply -------------------------------------------------------------------
@@ -634,6 +639,7 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
             "asked": 2.0,
             "asked_list": [3.0],
             "inner": {"list": ["a"]},
+            "position_m": [],
             "below": 1.0,
             "none": [],
             "text": "ż",
@@ -659,7 +665,7 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
                             "min_ref": "[[call-1:/x/0:min]]",
                         },
                     },
-                    {"value": "NaN", "unit": "m", "ref": "[[call-1:/x/1]]"},
+                    {"value": "NaN", "unit": "m"},
                 ],
             },
             "n": {
@@ -678,6 +684,7 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
             },
             "asked_list": {"items": [{"value": 3.0, "unit": "m", "origin": "argument"}]},
             "inner": {"list": {"count_ref": "[[call-1:/inner/list:count]]", "items": ["a"]}},
+            "position_m": {"items": []},
             "below": {
                 "value": 1.0,
                 "unit": "m",

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
 from mrfoundry.assistant.read_tools import (
     OLD_MODULUS_METHOD_CODE,
@@ -22,7 +23,9 @@ from mrfoundry.assistant.read_tools import (
     read_only_registry,
 )
 from mrfoundry.assistant.tool_data import logged_warning
+from mrfoundry.assistant.tool_loop import StandIns, reply_content
 from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
+from mrfoundry.assistant.wording_types import AnswerLanguage
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -606,6 +609,23 @@ def test_gating_calculation(dumbbell: ToolContext, inputs: GatingInputs) -> None
     else:
         for key, number in shown["filter_areas"].items():
             assert number == getattr(sizing.filters, key), key
+
+
+@pytest.mark.parametrize(
+    "name", ["model_summary", "modulus_and_hot_spots", "feeding_zones", "gating_calculation"]
+)
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_every_reference_in_a_reply_can_be_in_an_answer(
+    dumbbell: ToolContext, name: str, language: AnswerLanguage
+) -> None:
+    log = CallLog()
+    record = execute(read_only_registry(), log, _with_mold(dumbbell, gating=_entered()), name, {})
+    _output(record)
+    references = re.findall(r"\[\[.*?\]\]", reply_content(record, StandIns()))
+    assert len(references) > 5
+    answer = "\n".join(references)
+    resolved = resolve_answer(answer, log=log, language=language)
+    assert resolved.is_accepted, resolved.explanation()
 
 
 def _attribute(parts: tuple[object, ...], key: str) -> object:
