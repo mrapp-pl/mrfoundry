@@ -291,7 +291,10 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     quantities = {HEAD_QUANTITY, HEAD_RATIO_QUANTITY}
     if above_m > height_m:
         quantities.add(CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
-        assert warning_on(result, CASTING_HEIGHT_ABOVE_GATE_QUANTITY).value == above_m
+        above_warning = warning_on(result, CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
+        assert above_warning.value == above_m
+        # The range is that of the whole casting, not of the part that fills.
+        assert above_warning.valid_range == ValidityRange(min=0.0, max=height_m, unit="m")
     assert {w.quantity for w in result.warnings} == quantities
 
 
@@ -888,6 +891,29 @@ def test_choke_warns_for_missing_sources_and_mu_outside_its_range() -> None:
 
 
 # A fictitious stated range of mu, as in the test above.
+@pytest.mark.parametrize(
+    ("mu_keys", "gravity_keys", "quantity", "value"),
+    [((), G_KEY, LOSS_COEFFICIENT_QUANTITY, MU), (KEY, (), GRAVITY_QUANTITY, G_TEST)],
+)
+def test_the_source_of_one_choke_input_does_not_cover_the_other(
+    mu_keys: tuple[str, ...], gravity_keys: tuple[str, ...], quantity: str, value: float
+) -> None:
+    result = choke_area_m2(
+        MASS_KG,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        pour_time_s=TIME_S,
+        effective_head_m=HEAD_M,
+        loss_coefficient=MU,
+        loss_coefficient_source_keys=mu_keys,
+        gravity_m_per_s2=G_TEST,
+        gravity_source_keys=gravity_keys,
+        mold_class=MoldClass.SAND,
+    )
+    (warning,) = result.warnings
+    assert (warning.code, warning.quantity) == (WarningCode.MISSING_SOURCE, quantity)
+    assert warning.value == value
+
+
 MU_RANGE = ValidityRange(min=0.2, max=0.6, unit="1")
 
 
@@ -1758,13 +1784,15 @@ def test_an_ingate_sized_for_the_nominal_mass_of_an_stl_cube_does_not_exceed_the
 
 
 def test_an_unverified_limit_without_source_warns() -> None:
-    result = velocities((1e-3,), keys=(), verified=False)
+    # The velocity is 1 m/s.
+    result = velocities((1e-3,), limit=2.0, keys=(), verified=False)
     assert codes(result) == {
         (WarningCode.UNVERIFIED_THRESHOLD, VELOCITY_LIMIT_QUANTITY),
         (WarningCode.MISSING_SOURCE, VELOCITY_LIMIT_QUANTITY),
     }
-    # Both name the limit itself, not the velocity.
-    assert [warning.value for warning in result.warnings] == [1.0, 1.0]
+    # Both warnings and the result name the limit itself, not the velocity.
+    assert [warning.value for warning in result.warnings] == [2.0, 2.0]
+    assert result.value.velocity_limit_m_per_s == 2.0
 
 
 def test_a_verified_limit_needs_a_source() -> None:
@@ -1919,6 +1947,27 @@ def test_filter_area_by_the_choke_when_it_is_larger() -> None:
     )
     assert result.value.governing is FilterCriterion.CHOKE
     assert result.value.required_m2 == pytest.approx(3e-3, rel=1e-15)
+
+
+@pytest.mark.parametrize(
+    ("capacity_keys", "ratio_keys", "quantity", "value"),
+    [((), KEY, FILTER_CAPACITY_QUANTITY, 2e4), (KEY, (), FILTER_TO_CHOKE_RATIO_QUANTITY, 3.0)],
+)
+def test_the_source_of_one_filter_criterion_does_not_cover_the_other(
+    capacity_keys: tuple[str, ...], ratio_keys: tuple[str, ...], quantity: str, value: float
+) -> None:
+    result = filter_areas(
+        10.0,
+        filter_count=1,
+        choke_area_m2=1e-3,
+        capacity_kg_per_m2=2e4,
+        capacity_source_keys=capacity_keys,
+        filter_to_choke_ratio=3.0,
+        filter_to_choke_ratio_source_keys=ratio_keys,
+    )
+    (warning,) = result.warnings
+    assert (warning.code, warning.quantity) == (WarningCode.MISSING_SOURCE, quantity)
+    assert warning.value == value
 
 
 def test_filter_area_names_the_choke_on_a_tie() -> None:
