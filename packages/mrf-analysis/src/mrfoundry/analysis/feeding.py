@@ -469,7 +469,7 @@ def _neck_geometry(
     far_zones: list[int],
 ) -> dict[int, _NeckGeometry]:
     """For every zone of ``far_zones``, the neck to its parent on the feeding routes with its
-    voxels and position (module docstring, step 5). Every neck is located once, however many
+    voxels and position (module docstring, step 6). Every neck is located once, however many
     routes pass it."""
     if not far_zones:
         return {}

@@ -747,7 +747,8 @@ def _nearest_zone(
 ) -> NDArray[np.int32]:
     """The zone nearest to each of ``voxels`` (free, ``zone`` -1) along paths through them.
 
-    Of two zones at the same distance, the one with the lower label. The shortest paths grow
+    Of two zones at the same distance, the one with the lower label; rounding of the summed
+    lengths can decide between two different paths of the same length. The shortest paths grow
     from the zones in rounds as long as the shortest link: no link can lead back into the round,
     so every voxel is final when its round comes.
     """
