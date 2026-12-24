@@ -36,10 +36,21 @@ Estimate
 --------
 
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
-earlier because all metal is solid. The *memory* is that of the solver with its NumPy step
-(:data:`RUN_BYTES_PER_CELL`), checked before any of it is taken. The *duration* is measured: the
+earlier because all metal is solid. The *memory* is that of the solver with the native step
+(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
+any of it is taken. The *duration* is measured: the
 first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
+
+Time step
+---------
+
+The default is :class:`~mrfoundry.solid.NativeUpdateStep` with one thread. It gives the same
+temperatures and times as the reference, :class:`~mrfoundry.solid.NumpyUpdateStep`, bit for bit, in
+about a third of the time. More threads never change a result and are faster on an idle machine, but
+can be slower than one when other programs use the processors, so the caller asks for them::
+
+    run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
 
 Cancelling
 ----------
@@ -72,6 +83,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from numbers import Real
 from pathlib import Path
 from typing import Any, Final
@@ -100,7 +112,7 @@ from mrfoundry.rules.sources import check_finite, check_source_keys, missing_sou
 from mrfoundry.solid import (
     ConductionProblem,
     InstantFill,
-    NumpyUpdateStep,
+    NativeUpdateStep,
     OuterConditions,
     RunSettings,
     Side,
@@ -131,6 +143,7 @@ __all__ = [
     "CASTING_BODY_NAME",
     "METAL_BYTES_PER_CELL",
     "MOLD_TEMPERATURE_PARAMETER",
+    "NATIVE_RUN_BYTES_PER_CELL",
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
@@ -180,16 +193,26 @@ CASTING_BODY_NAME: Final = "casting"
 """Name of the body of the project or mesh in the domain."""
 
 RUN_BYTES_PER_CELL: Final = 121
-"""Peak memory of a run per cell of the domain, without outputs. A numerical parameter.
+"""Peak memory of a run with the NumPy step, or one of the caller, per cell of the domain, without
+outputs. A numerical parameter.
 
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. Another implementation of the time step can
-take less or more."""
+and stored field describe all of them within 1 %. A step of the caller can take less or more."""
+
+NATIVE_RUN_BYTES_PER_CELL: Final = 74
+"""The same with the native step. A numerical parameter.
+
+73 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
+15 800 000 cells, 2 % to 70 % of them metal. The last one is the copy of the material numbers in the
+C++ core, which only the memory of the process shows. The metal cells and the stored fields take the
+same as with the NumPy step, and the number of threads makes no difference. An alloy described by an
+enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
 
 METAL_BYTES_PER_CELL: Final = 28
-"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL`; measured with it."""
+"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL` or
+:data:`NATIVE_RUN_BYTES_PER_CELL`; measured with them."""
 
 OUTPUT_BYTES_PER_CELL: Final = np.dtype(np.float64).itemsize
 """Memory of one stored field per cell. A state stores the temperature and, unless the alloy is
@@ -544,7 +567,7 @@ def run_solidification(
     registry: ReaderRegistry | None = None,
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
-    update_step: UpdateStepFactory = NumpyUpdateStep,
+    update_step: UpdateStepFactory = NativeUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     now: datetime | None = None,
@@ -574,7 +597,7 @@ def prepare_solidification(
     registry: ReaderRegistry | None = None,
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
-    update_step: UpdateStepFactory = NumpyUpdateStep,
+    update_step: UpdateStepFactory = NativeUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     now: datetime | None = None,
@@ -587,7 +610,7 @@ def prepare_solidification(
         registry: readers for the model of a project; not needed for a surface mesh.
         resolver: the foundry profile, for temperatures and materials the inputs leave out.
         limits: limits of the run; without them only the number of cells is limited.
-        update_step: makes the implementation of the time step.
+        update_step: makes the implementation of the time step (module docstring, "Time step").
         check_cancelled: called before every stage and trial step; raises to stop.
         report_stage: called with the key of each stage before it starts.
         now: time of the run for the provenance; the current UTC time when left out.
@@ -1145,7 +1168,7 @@ def _estimate(
     model = given.materials[given.alloy_id].material.thermal_model
     fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
     memory = (
-        cells * (RUN_BYTES_PER_CELL + OUTPUT_BYTES_PER_CELL * fields)
+        cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
@@ -1173,6 +1196,13 @@ def _estimate(
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate
+
+
+def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
+    """Peak memory of a run per cell with this step; that of the NumPy step for an unknown one."""
+    while isinstance(update_step, partial):
+        update_step = update_step.func
+    return NATIVE_RUN_BYTES_PER_CELL if update_step is NativeUpdateStep else RUN_BYTES_PER_CELL
 
 
 def _step_count(end_time_s: float, time_step_s: float) -> int:
