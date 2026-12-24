@@ -9,6 +9,8 @@ The model writes no number. It writes references, and the program writes the phr
 ``[[call-2:/zones/0/modulus_m:min]]``  ``modulus of zone 1, lower validity limit: 5 mm``
 ``[[call-3:/exceeds_limit]]``          ``exceeds limit: yes``
 ``[[quote:12 mm]]``                    ``you wrote: "Is it 12 mm?"``
+``[[call-4:/smallest]]``               ``smallest of 2 compared values: modulus of zone 1 =
+                                       16.2 mm``, for a call of the comparison tool
 =====================================  ==================================================
 
 The part before the colon is the id of a successful call, then comes the JSON Pointer of an
@@ -46,6 +48,14 @@ from typing import Final
 
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
+from mrfoundry.assistant.comparison import (
+    COMPARE_VALUES,
+    COMPARISON_PATHS,
+    UNKNOWN_ERROR_CODE,
+    Comparison,
+    logged_comparison,
+    split_reference,
+)
 from mrfoundry.assistant.display_value import Limit, is_finite, write_range, write_value
 from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.logged_phrase import (
@@ -90,6 +100,9 @@ _BEFORE_RE: Final = re.compile(
     r"(?:\A|\n|[.:;,!?(|\u2013\u2014])[ *_]*(?:(?:\A|(?<=\n))[ *_]*(?:[-#]+|\d+[.)]) +[*_]*)?\Z"
 )
 _AFTER_RE: Final = re.compile(r"[ *_]*(?:\Z|\n|[.;,!?)|]|[\u2013\u2014] )")
+_PARAGRAPH_END_RE: Final = re.compile(r"\n[ \t]*\n")
+_AFTER_COMPARISON_RE: Final = re.compile(r"[ *_.]*(?:\Z|\n[ \t]*(?:\n|\Z))")
+"""A comparison ends its paragraph, or another value could look like a part of its list."""
 _SAME_PART_RE: Final = re.compile(r"\x00[ *_]*[:,;(|\u2013\u2014][ *_]*")
 """Between the name of a part and its values: nothing but one mark on the same line."""
 _GLUED_BEFORE_RE: Final = re.compile(r"(?:[^\W_]|[\x00\]]|(?<!\s)[.,])\Z")
@@ -119,6 +132,8 @@ class Segment:
     path: str | None = None
     """The entry in the output of the call, for a logged value."""
     has_warning: bool = False
+    compared: tuple[tuple[str, str], ...] = ()
+    """The calls and paths of all values of a comparison, also of those that are not shown."""
     warning: LoggedWarning | None = None
     """The warning of the call. A value outside its own range has none."""
 
@@ -139,6 +154,7 @@ class ReferenceProblem(StrEnum):
     NOT_QUOTED = "not_quoted"
     LONG_QUOTE = "long_quote"
     PLACE = "place"
+    PLACE_OF_COMPARISON = "place_of_comparison"
     GLUED = "glued"
     TOO_LONG = "too_long"
 
@@ -175,6 +191,10 @@ _EXPLANATIONS: Final = {
         "on its own: before it the start of a line or a sentence, a colon, a comma or a bracket, "
         "after it the end of the line, a period, a comma or a bracket"
     ),
+    ReferenceProblem.PLACE_OF_COMPARISON: (
+        "is a comparison, which becomes a list of values; put it at the end of a paragraph of "
+        "its own, with an empty line after it, without another reference and not in a table"
+    ),
     ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
         f"is the start of an answer with more than {MAX_ANSWER_LENGTH} characters or "
@@ -190,7 +210,8 @@ _EXPLANATIONS: Final = {
     ),
     TextProblem.WARNING: "is about warnings; the program adds them itself, so leave them out",
     TextProblem.JUDGMENT: (
-        f"compares or calculates; use a reference to a yes/no result of a tool, {_REWORD}"
+        "compares or calculates; use a reference to a yes/no result or to a comparison of a tool "
+        f"without this word, {_REWORD}"
     ),
 }
 
@@ -291,7 +312,7 @@ def resolve_answer(
             try:
                 before = f"\x00{text}" if index else text
                 after = texts[index + 1] + ("\x00" if index + 1 < len(references) else "")
-                lines[-1].append(resolver.segment(references[index], before, after))
+                lines[-1] += resolver.segments(references[index], before, after)
             except _RejectedError as error:
                 findings.append(ReferenceFinding(error.problem, f"[[{references[index]}]]"))
     typed = _STAND_IN_RE.sub(
@@ -397,6 +418,7 @@ class _Resolver:
         self._wording = wording
         self._user_sentences = [_sentences(text) for text in user_texts]
         self._typed = _typed_numbers(user_texts)
+        self._comparisons: dict[str, Comparison | None] = {}
         self._named_part: tuple[str, tuple[str, ...]] | None = None
         """The part that the text right before names: the call and the keys of the item."""
         self._range_warnings: dict[str, list[Segment]] = {}
@@ -412,8 +434,104 @@ class _Resolver:
             self._views[call_id] = CallView(record)
         return self._views[call_id]
 
-    def segment(self, reference: str, before: str, after: str) -> Segment:
+    def segments(self, reference: str, before: str, after: str) -> list[Segment]:
         """Return the phrase for a reference; a zero byte around it stands for another one."""
+        match = _LOG_RE.fullmatch(reference)
+        if match is not None:
+            view = self._view(match["call"])
+            if view.record.tool_name == COMPARE_VALUES:
+                self._named_part = None
+                if match["path"] not in COMPARISON_PATHS or match["what"] is not None:
+                    raise _RejectedError(ReferenceProblem.NOT_SHOWABLE)
+                self._require_place(before, after)
+                start = _PARAGRAPH_END_RE.split(before)[-1]
+                # Another reference before it, or a cell of a table, could name another part.
+                if {"\x00", "|"} & set(start) or not _AFTER_COMPARISON_RE.match(after):
+                    raise _RejectedError(ReferenceProblem.PLACE_OF_COMPARISON)
+                try:
+                    return self._comparison(view, match["path"])
+                except UnclearPartError:
+                    raise _RejectedError(ReferenceProblem.UNCLEAR_PART) from None
+        return [self._segment(reference, before, after)]
+
+    def _comparison(self, view: CallView, path: str) -> list[Segment]:
+        """Return a comparison, with each value as if the answer referred to it itself."""
+        # Calculated again: the record could belong to another log.
+        call_id = view.record.call_id
+        if call_id not in self._comparisons:
+            records = self._records.values()
+            self._comparisons[call_id] = logged_comparison(records, view.record)
+        result = self._comparisons[call_id]
+        if result is None:
+            raise _RejectedError(ReferenceProblem.UNKNOWN_PATH)
+        words, count = self._wording, len(result.ascending)
+        title = {
+            "/smallest": words.smallest_of,
+            "/largest": words.largest_of,
+            "/ascending": words.ascending_of,
+        }[path].format(count)
+        is_uncertain = any(x.code == UNKNOWN_ERROR_CODE for x in view.record.warnings)
+        marks = [words.uncertain_order] if is_uncertain else []
+        marks += [
+            mark.format(len(references))
+            for mark, references in (
+                (words.not_compared, result.not_compared),
+                (words.without_value, result.without_value),
+            )
+            if references
+        ]
+        if view.record.warnings:
+            marks.append(words.see_warning)
+        if marks:
+            title += f" ({'; '.join(marks)})"
+        # All values that were compared, because a warning about one can change the order.
+        values = {x.reference: self._compared_value(x.reference) for x in result.ascending}
+        warnings = [
+            *self._call_warnings(view),
+            *(warning for value in values.values() for warning in self.warnings.get(value, ())),
+        ]
+
+        def own(text: str) -> Segment:
+            return Segment(SegmentKind.LOGGED_VALUE, text, call_id, path)
+
+        head = Segment(
+            SegmentKind.LOGGED_VALUE,
+            f"{title}: ",
+            call_id,
+            path,
+            has_warning=bool(warnings),
+            compared=tuple(split_reference(reference) for reference in values),
+        )
+        self.warnings[head] = list({warning.text: warning for warning in warnings}.values())
+        segments = [head]
+        for index, (reference, mark) in enumerate(self._ranked(result, path)):
+            if index:
+                segments.append(own(f"; {mark}: " if mark else "; "))
+            segments.append(values[reference])
+        return segments
+
+    def _compared_value(self, reference: str) -> Segment:
+        call_id, path = split_reference(reference)
+        view = self._view(call_id)
+        entry = view.entry(path)
+        assert entry is not None
+        return self._with_marks(self._phrase(view, entry, None, " = "), view, entry, path, None)
+
+    def _ranked(self, result: Comparison, path: str) -> list[tuple[str, str]]:
+        """Return the references of an entry in their order, with the mark before each."""
+        words = self._wording
+        if path == "/ascending":
+            return [
+                (value.reference, words.like_smaller if value.is_like_smaller else "")
+                for value in result.ascending
+            ]
+        references = result.smallest if path == "/smallest" else result.largest
+        return [
+            (reference, words.like_it if index else "")
+            for index, reference in enumerate(references)
+        ]
+
+    def _segment(self, reference: str, before: str, after: str) -> Segment:
         named, self._named_part = self._named_part, None
         if match := _QUOTE_RE.fullmatch(reference):
             self._require_place(before, after)

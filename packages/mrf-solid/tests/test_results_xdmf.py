@@ -36,7 +36,7 @@ from mrfoundry.solid import (
 SHAPE = (2, 3, 4)
 ORIGIN_M = (-0.1, 0.2, 0.3)
 SPACING_M = (0.01, 0.02, 0.04)
-TIMES_S = (0.0, 0.1 + 0.2, 7.5)
+TIMES_S = (0.0, 0.1 + 0.2, 750.5)
 METAL, SAND = 1, 200  # an unsigned byte
 NOT_FOR_XDMF = [
     "odlew żółty.h5",
@@ -276,7 +276,7 @@ def test_an_older_description_is_replaced(results: Path) -> None:
     save_solidification_result(shorter, results)
     path = save_xdmf_description(results)
     assert path.read_bytes() != first
-    assert [time_s for time_s, _ in seen_by_vtk(path)] == [0.0, 7.5]
+    assert [time_s for time_s, _ in seen_by_vtk(path)] == [0.0, 750.5]
 
 
 def test_a_failed_write_keeps_the_older_description(

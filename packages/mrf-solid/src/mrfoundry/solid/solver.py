@@ -92,8 +92,9 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "1"
-"""Version of the method. Bump it whenever the same input would give other results."""
+SOLVER_VERSION: Final = "2"
+"""Version of the method. Bump it whenever the same input would give other results. Since version 2
+every cell of a metal poured just above its liquidus has a liquidus time."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
@@ -323,7 +324,11 @@ class _Crossing:
         falling, rising = changed[now[changed]], changed[~now[changed]]
         before = old[cells[falling]]
         above = before - self._threshold
-        self.time_s[falling] = start_s + step_s * (above / (before - after[falling]))
+        # A cell poured so little above the threshold that rounding puts it there is at it from the
+        # start, also when its enthalpy did not change in the step.
+        fallen = before - after[falling]
+        share = np.divide(above, fallen, out=np.zeros_like(above), where=above > 0.0)
+        self.time_s[falling] = start_s + step_s * share
         self.time_s[rising] = np.nan
         self.undone[rising] = True
         self.reached = now
