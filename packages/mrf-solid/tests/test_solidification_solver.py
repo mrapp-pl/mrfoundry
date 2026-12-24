@@ -1007,6 +1007,20 @@ def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box() -> None:
     assert "outer_mold_temperature_rise_k" not in quantities(result)
     [warning] = [w for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
     assert "Radiation is not modeled" in warning.message
+    # Empty cells on the other side of the sand do not make a small box large: the same shaft in
+    # sand of two cells, with a layer of empty cells around the box, still gets the warning.
+    small = box((4, 4, 4), 2)
+    ids = small.material_ids.copy()
+    ids[2:6, 2:6, 6:] = 0
+    for padded in (ids, np.pad(ids, 1)):
+        result = simulate_solidification(
+            replace(small, material_ids=padded),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+            outer=OuterConditions(open_metal=Adiabatic()),
+        )
+        assert "outer_mold_temperature_rise_k" in quantities(result)
 
 
 def test_the_sides_of_the_mold_may_warm_once_all_metal_is_solid() -> None:

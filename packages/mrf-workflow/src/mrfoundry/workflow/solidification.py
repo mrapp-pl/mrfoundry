@@ -72,6 +72,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from numbers import Real
 from pathlib import Path
 from typing import Any, Final
 
@@ -239,6 +240,11 @@ class BodyRole(StrEnum):
         return MaterialCategory.SAND if self is BodyRole.CORE else MaterialCategory(self.value)
 
 
+def _require_bool(name: str, value: object) -> None:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a bool, not {value!r}")
+
+
 @dataclass(frozen=True, eq=False)
 class MoldAssemblyBody:
     """A body besides the casting.
@@ -259,6 +265,7 @@ class MoldAssemblyBody:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "role", BodyRole(self.role))
+        _require_bool("open_top", self.open_top)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -279,10 +286,11 @@ class SolidificationInputs:
         spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
-            the open tops, which have no default.
+            the open tops, which have no default. The mold beside the shaft above an open top
+            gives off no heat to it, unless ``Side.OUTSIDE`` has a condition.
         open_casting_top: whether the top of the casting is open to the air.
         up: the direction that is up, for the open tops; from the mold orientation of the
-            project when left out.
+            project when left out. Without an open top it is not used and not checked.
         thermocouples: points where the temperature of every step is recorded.
     """
 
@@ -301,6 +309,9 @@ class SolidificationInputs:
     thermocouples: Sequence[Thermocouple] = ()
     open_casting_top: bool = False
     up: ArrayLike | None = None
+
+    def __post_init__(self) -> None:
+        _require_bool("open_casting_top", self.open_casting_top)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -742,6 +753,12 @@ def _open_tops(inputs: SolidificationInputs) -> tuple[str, ...]:
             "outer gives a condition for open metal, but no body has an open top; set open_top of "
             "the riser or open_casting_top, or leave the condition out"
         )
+    if not names and inputs.outer is not None and Side.OUTSIDE in inputs.outer.sides:
+        raise ValueError(
+            "outer gives a condition for the side 'outside', which is the mold beside the shaft "
+            "above an open top, but no body has an open top; set open_top of the riser or "
+            "open_casting_top, or leave the condition out"
+        )
     return names
 
 
@@ -754,8 +771,12 @@ def _up(
     stored = None if orientation is None else orientation.up
     if inputs.up is None:
         return None if stored is None else (stored[0], stored[1], stored[2])
-    values = np.asarray(inputs.up, dtype=np.float64)
-    length = float(np.linalg.norm(values)) if values.shape == (3,) else math.nan
+    given = np.asarray(inputs.up, dtype=object)
+    numbers = given.shape == (3,) and all(
+        isinstance(value, Real) and not isinstance(value, bool) for value in given
+    )
+    values = given.astype(np.float64) if numbers else np.zeros(3)
+    length = float(np.linalg.norm(values))
     if not (math.isfinite(length) and length > 0.0):
         raise ValueError(f"up must be a finite vector (x, y, z) other than zero, got {inputs.up!r}")
     x, y, z = (values / length).tolist()
@@ -779,7 +800,7 @@ def _missing_for_open_tops(
             f"up: the direction that is up, for the open top of {names} (or the mold orientation "
             "of the project)"
         )
-    if inputs.outer is None or inputs.outer.of(Side.OUTSIDE, metal=True) is None:
+    if inputs.outer is None or inputs.outer.open_metal is None:
         missing.append(
             f"outer.open_metal: the condition of the open top of {names}: adiabatic, or a heat "
             "transfer coefficient and the temperature of the environment with a source"
