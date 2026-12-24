@@ -37,6 +37,7 @@ from mrfoundry.assistant.read_tools import (
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, reply_content
 from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
+from mrfoundry.assistant.wording import Wording
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
@@ -902,6 +903,16 @@ def test_moved_point_is_shown_once_for_each_ingate(
     assert kinds.count(AnswerPartKind.REMARK) == count
 
 
+def test_moved_point_is_in_the_words_of_the_language(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(ENGLISH, moved_point="M {}")
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    answer = _answer_about_ingates(dumbbell, "The result: [[call-1:/ingates/1/velocity_m_per_s]].")
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert remark.text.startswith("M snap distance of ingate 2")
+
+
 def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: ToolContext) -> None:
     answer = _answer_about_ingates(
         dumbbell,
@@ -1006,10 +1017,10 @@ def _log_with_radii(
     return log
 
 
-def _radius_remarks(log: CallLog) -> list[str]:
+def _radius_remarks(log: CallLog, wording: Wording = ENGLISH) -> list[str]:
     text = "\n".join(f"[[call-{i}:/zones/0/inscribed_radius_m]]" for i in range(1, len(log) + 1))
-    resolved = resolve_answer(text, log=log, wording=ENGLISH)
-    return [part.text for part in answering._radius_errors(resolved, log, ENGLISH, ())]
+    resolved = resolve_answer(text, log=log, wording=wording)
+    return [part.text for part in answering._radius_errors(resolved, log, wording, ())]
 
 
 def test_every_remark_about_radii_names_its_analysis(
@@ -1017,6 +1028,7 @@ def test_every_remark_about_radii_names_its_analysis(
 ) -> None:
     without_bound, with_bound = _radius_remarks(_log_with_radii(dumbbell, monkeypatch, None, 0.004))
     assert "no bound" in without_bound
+    assert "to the voxels outside the casting" in without_bound
     assert "analysis 1" in without_bound
     assert "4.00 mm" in with_bound
     assert with_bound.startswith("Inscribed radius of analysis 2: ")
@@ -1051,10 +1063,45 @@ def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
     assert read_tools._max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
 
 
+def test_the_bound_of_a_radius_is_not_rounded_onto_a_number_of_the_engineer(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = _log_with_radii(dumbbell, monkeypatch, 0.00399999)
+    text = "[[call-1:/zones/0/inscribed_radius_m]]"
+    for user_texts, shown in (([], "4.00 mm"), (["Is it below 4 mm?"], "3.99999 mm")):
+        resolved = resolve_answer(text, log=log, wording=ENGLISH, user_texts=user_texts)
+        (remark,) = answering._radius_errors(resolved, log, ENGLISH, user_texts)
+        assert f": {shown}" in remark.text
+
+
+def test_remarks_about_radii_are_in_the_words_of_the_language(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(
+        ENGLISH,
+        radius_bound="B {analysis} {value}",
+        radius_to_voxels="V {analysis}",
+        radius_without_bound="U {analysis}",
+        neck_without_bound="N",
+    )
+    log = _log_with_radii(dumbbell, monkeypatch, 0.004, None)
+    old = json.loads(_log_with_radii(dumbbell, monkeypatch, None).to_json())
+    del old["records"][0]["output"]["data"]["max_radius_shortfall_m"]
+    with_bound, to_voxels = _radius_remarks(log, wording)
+    assert with_bound.startswith("B 1 ")
+    assert "4.00 mm" in with_bound
+    assert to_voxels == "V 2"
+    assert _radius_remarks(CallLog.from_json(json.dumps(old)), wording) == ["U 1"]
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks/0/neck_radius_m]].")
+    assert [part.text for part in _remarks(answer)] == ["N"]
+
+
 def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> None:
     neck = "[[call-2:/necks/0/neck_radius_m]]"
     (remark,) = _remarks(_answer_about_radii(dumbbell, f"The result: {neck}.\nAgain: {neck}."))
-    assert remark.text.startswith("Radius of a neck: ")
+    assert remark.text.startswith("Radius of a neck: taken from the voxel grid. ")
+    assert (remark.call_id, remark.path) == ("call-2", "/necks/0/neck_radius_m")
     assert "too small or too large, and no bound for that is given" in remark.text
     both = f"The results: {neck}, [[call-2:/zones/0/inscribed_radius_m]]."
     starts = [part.text.split(":")[0] for part in _remarks(_answer_about_radii(dumbbell, both))]
