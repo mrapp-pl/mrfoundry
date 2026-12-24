@@ -771,6 +771,23 @@ def test_a_shell_that_crosses_itself_encloses_the_overlap_twice(reverse: bool) -
     assert inner.sum() == 4
 
 
+def test_a_void_in_one_of_two_bodies_in_one_shell_is_filled_by_the_other() -> None:
+    # Issue #2461: both boxes hold the void, but it is a void of only one of them. The material
+    # count in it is 2 - 1, as for boxes with shells of their own and as in the voxel grid.
+    boxes = [_box_100mm(), _box_100mm(dx_m=0.05)]
+    mesh = _mesh(*boxes, _box([0.06, 0.03, 0.03], [0.09, 0.07, 0.07], inward=True))
+    apart = find_shells(mesh)
+    assert [shell.role for shell in apart.shells] == [ShellRole.BODY] * 2 + [ShellRole.VOID]
+    one = Shell(np.arange(24), 2e-3, ShellRole.BODY)
+    void = apart.shells[2]
+    joined = ShellStructure((one, void), np.repeat([0, 1], [24, 12]), oriented=True)
+    index = np.arange(36)
+    centroids = mesh.triangles_m.mean(axis=1)
+    on_void = on_material_boundary(mesh, joined, centroids, index)[24:]
+    np.testing.assert_array_equal(on_void, on_material_boundary(mesh, apart, centroids, index)[24:])
+    assert not on_void.any()
+
+
 def test_a_kept_material_boundary_prepares_the_shells_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

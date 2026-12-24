@@ -217,7 +217,7 @@ overlapping bodies (module docstring, "Internal surface"); version 3 counts the 
 outer faces of overlapping bodies once; version 4 counts the surface of a void as cooling
 surface when all normals of the model are inverted; version 5 samples long, thin triangles
 of the surface by their area; version 6 keeps bodies that share a complete edge apart; version 7
-gives the same area whichever way joined bodies were separated."""
+gives the right area for more bodies that were joined and separated the wrong way round."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""

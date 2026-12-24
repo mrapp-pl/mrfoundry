@@ -65,8 +65,10 @@ casting surface. If two of them can then have surface inside each other,
 ``SurfaceAttribution.bodies_known`` is false, and :func:`unknown_bodies_warning` gives a
 warning. All of this needs a closed surface; an open one is not detected here.
 Joined triangles of two bodies with inner corners at a shared loop of edges can be separated
-the wrong way round. The shells are then not the real bodies and can cross themselves, but they
-enclose the same material, so the area stays right (issue #2461).
+the wrong way round. The shells are then not the real bodies and can cross themselves, but as a
+rule they enclose the same material, so the area stays right (issue #2461). It does not where such
+a shell encloses more volume inwards than outwards and so counts as an inverted body (one such model
+was 23 % off), nor where all the triangles end up in one shell.
 
 A surface with one shell has no internal surface. Of the others, only the sample points near
 another shell are tested, and all points of a shell that crosses itself at an edge it shares with

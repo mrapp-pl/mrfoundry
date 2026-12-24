@@ -53,7 +53,9 @@ it removes the overlap of two bodies (issue #23). A shell can also enclose a reg
 once, when its own surfaces cross: two bodies that share a closed loop of edges can be separated
 the wrong way round (:mod:`mrfoundry.geometry.mesh_cleanup`), which gives such shells. Every
 test here therefore counts how often a shell encloses a point, with the direction of each
-crossing, so the material count does not depend on how the triangles were paired (issue #2461).
+crossing (issue #2461). The material count then does not depend on how the triangles were paired,
+with one exception: a shell separated the wrong way round can enclose more volume inwards than
+outwards. It is then taken for an inverted body, and the material count is wrong.
 
 **Overlap.** A body overlaps other shells when one of its test points lies in their
 material (their material count there is at least one). This catches bodies with flush
