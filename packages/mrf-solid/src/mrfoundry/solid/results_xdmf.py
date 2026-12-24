@@ -66,7 +66,7 @@ def save_xdmf_description(results_path: str | os.PathLike[str]) -> Path:
             "with .h5, has only the letters A to Z and a to z, digits, spaces and _ . ( ) + -, "
             "and does not start with a space"
         )
-    if os.name != "nt" and "\\" in os.path.abspath(results):
+    if os.name != "nt" and "\\" in str(results.absolute()):
         raise ValueError(f"viewers do not find a file in a folder with a backslash: {results}")
     content = _description(results.name, read_results_layout(results))
     target = results.with_name(results.name + XDMF_SUFFIX)

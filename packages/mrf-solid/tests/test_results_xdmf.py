@@ -240,7 +240,7 @@ def test_a_folder_that_viewers_cannot_follow_is_refused(
     folder.mkdir()
     save_solidification_result(a_result(), folder / "results.h5")
     monkeypatch.chdir(folder)
-    for path in (folder / "results.h5", Path("results.h5")):
+    for path in (folder / "results.h5", Path("results.h5"), folder / ".." / "results.h5"):
         with pytest.raises(ValueError, match="backslash"):
             save_xdmf_description(path)
     assert [path.name for path in folder.iterdir()] == ["results.h5"]
