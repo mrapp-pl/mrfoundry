@@ -20,7 +20,16 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
-from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import (
+    DomainBody,
+    MaterialCategory,
+    MaterialDomain,
+    MaterialEntry,
+    MaterialTable,
+    generate_material_domain,
+    generate_voxel_grid,
+)
 from mrfoundry.solid import (
     DEFAULT_SAFETY_FACTOR,
     Adiabatic,
@@ -36,9 +45,10 @@ from mrfoundry.solid import (
     SolidificationResult,
     ThermalState,
     Thermocouple,
+    build_enthalpy_table,
     simulate_solidification,
 )
-from mrfoundry.solid.conduction import step_limit
+from mrfoundry.solid.conduction import ConductivityTable, step_limit
 
 type Points = dict[float, float]
 type Array = NDArray[np.float64]
@@ -308,12 +318,12 @@ class CellByCell:
     def __init__(self, problem: ConductionProblem) -> None:
         self.problem = problem
 
-    def _k(self, cell: tuple[int, int, int], t: float) -> float:
+    def _k(self, cell: tuple[int, ...], t: float) -> float:
         table = self.problem.conductivity_tables[int(self.problem.material_ids[cell])]
         points = list(zip(table.temperature_k, table.conductivity_w_per_m_k, strict=True))
-        for (t0, k0), (t1, k1) in pairwise(points):
-            if t0 <= t <= t1:
-                return float(k0 + (k1 - k0) * (t - t0) / (t1 - t0))
+        for (left, k_left), (right, k_right) in pairwise(points):
+            if left <= t <= right:
+                return float(k_left + (k_right - k_left) * (t - left) / (right - left))
         raise AssertionError(t)
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
@@ -486,9 +496,6 @@ def test_a_step_above_the_limit_leaves_the_range() -> None:
 
 
 def conduction_tables() -> dict[str, Any]:
-    from mrfoundry.solid import build_enthalpy_table
-    from mrfoundry.solid.conduction import ConductivityTable
-
     k = ConductivityTable(np.array([200.0, 1300.0]), np.array([CONDUCTIVITY, CONDUCTIVITY]))
     return {
         "enthalpy_tables": {SAND: build_enthalpy_table(mold())},
@@ -571,7 +578,7 @@ def test_steady_conduction_through_layers_with_a_contact(convective: bool) -> No
             interface(500.0),
         ),
         initial=InstantFill(1200.0, MOLD_K),
-        settings=RunSettings(end_time_s=1500.0),
+        settings=RunSettings(end_time_s=500.0),
         outer=OuterConditions(
             {Side.X_MAX: outer_end, **{side: Adiabatic() for side in list(Side)[2:]}}
             | {Side.X_MIN: PrescribedTemperature(1200.0)}
@@ -585,7 +592,7 @@ def test_steady_conduction_through_layers_with_a_contact(convective: bool) -> No
     np.testing.assert_allclose(result.outputs[-1].temperature_k[:, 0, 0], expected, rtol=1e-9)
 
 
-def slab_series(x_m: Array, length_m: float, time_s: float) -> Array:
+def slab_series(x_m: NDArray[Any], length_m: float, time_s: float) -> Array:
     """A slab from 1200 K, one face at 900 K and the other one insulated.
 
     Separation of variables: sin(b*x) is zero at the cooled face and has no slope at ``length_m``
@@ -687,7 +694,7 @@ def test_the_front_advances_with_the_square_root_of_time() -> None:
 def test_twice_the_size_takes_four_times_as_long() -> None:
     # Conduction and a prescribed temperature have no length or time of their own but the
     # diffusivity, so all times scale with the square of the size.
-    small, large = (chilled_slab(12, dx, 1.6e5 * dx**2, alloy()) for dx in (0.005, 0.01))
+    small, large = (chilled_slab(12, dx, 4e5 * dx**2, alloy()) for dx in (0.005, 0.01))
     assert np.count_nonzero(np.isfinite(small.solidification_time_s)) > 5
     np.testing.assert_allclose(
         large.solidification_time_s, 4.0 * small.solidification_time_s, rtol=1e-9
@@ -848,6 +855,38 @@ def test_the_default_safety_factor_costs_less_accuracy_than_the_grid() -> None:
     assert of_the_step < 0.2 * of_the_grid
 
 
+def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
+    def run(sand: int) -> SolidificationResult:
+        return simulate_solidification(
+            box((4, 4, 4), sand),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        )
+
+    def metal_and_near_sand(values: Array, sand: int) -> Array:
+        inner = slice(sand - 2, sand + 6)  # two cells of sand around the metal
+        return values[inner, inner, inner]
+
+    tight, accepted, large = run(2), run(5), run(10)
+    quantity = "outer_mold_temperature_rise_k"
+    [warning] = [w for w in tight.warnings if w.quantity == quantity]
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == pytest.approx(0.01 * (POUR_K - MOLD_K))
+    outer = np.nanmax(tight.outputs[-1].temperature_k[0]) - MOLD_K
+    assert warning.value == pytest.approx(outer)
+    assert quantity not in quantities(accepted) | quantities(large)
+    # The accepted box gives the times of a much larger one, the tight one does not.
+    reference = float(np.nanmax(large.solidification_time_s))
+    assert np.nanmax(accepted.solidification_time_s) == pytest.approx(reference, rel=1e-4)
+    assert np.nanmax(tight.solidification_time_s) > (1.0 + 1e-3) * reference
+    # Its temperatures differ by less than the accepted warming.
+    difference = metal_and_near_sand(accepted.outputs[-1].temperature_k, 5) - metal_and_near_sand(
+        large.outputs[-1].temperature_k, 10
+    )
+    assert np.max(np.abs(difference)) < 0.01 * (POUR_K - MOLD_K)
+
+
 def test_a_run_without_any_heat_flow_takes_one_step() -> None:
     result = simulate_solidification(
         grid([[[METAL]]]),
@@ -940,3 +979,290 @@ def test_a_thermocouple_must_lie_in_the_domain_and_have_its_own_name() -> None:
         run(Thermocouple("a", (0.015, 0.0, 0.0)))
     with pytest.raises(ValueError, match="its own name"):
         run(Thermocouple("a", (0.005, 0.0, 0.0)), Thermocouple("a", (0.006, 0.0, 0.0)))
+
+
+# --- what the inputs must hold --------------------------------------------------------------
+
+
+def small_run(
+    *materials: ResolvedMaterial, ids: Sequence[int] = (METAL, SAND), **options: Any
+) -> SolidificationResult:
+    given = materials or (alloy(), mold(), interface(1000.0))
+    arguments: dict[str, Any] = {
+        "initial": FILL,
+        "settings": RunSettings(end_time_s=1.0),
+        "outer": held(),
+        **options,
+    }
+    return simulate_solidification(bar(ids), by_id(*given), **arguments)
+
+
+def quantities(result: SolidificationResult) -> set[str]:
+    return {warning.quantity for warning in result.warnings}
+
+
+def test_a_missing_interface_is_refused_only_where_metal_and_mold_touch() -> None:
+    with pytest.raises(ValueError, match="no interface is given"):
+        small_run(alloy(), mold())
+    # The sleeve touches only the sand, so its contact with the alloy is not needed.
+    sleeve = mold("fictitious_sleeve")
+    small_run(alloy(), mold(), interface(1000.0), sleeve, ids=(METAL, SAND, SLEEVE))
+    with pytest.raises(ValueError, match="2 interfaces are given"):
+        small_run(alloy(), mold(), interface(1000.0), interface(900.0, name="fictitious_other"))
+
+
+def test_a_heat_transfer_coefficient_over_temperature_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"TODO\(source\)"):
+        small_run(alloy(), mold(), interface(flat(1000.0)))
+
+
+def test_the_metal_must_be_poured_above_its_liquidus() -> None:
+    for pour_k in (700.0, MELTING_K):
+        with pytest.raises(ValueError, match="above the liquidus"):
+            small_run(initial=InstantFill(pour_k, MOLD_K))
+    # Both the solid fraction table and a higher liquidus_temperature_k count.
+    mushy = alloy(freezing={750.0: 1.0, 850.0: 0.0})
+    with pytest.raises(ValueError, match="above the liquidus of fictitious_alloy, 850"):
+        small_run(mushy, mold(), interface(1000.0), initial=InstantFill(840.0, MOLD_K))
+    stated = alloy(entry("liquidus_temperature_k", 870.0), freezing={750.0: 1.0, 850.0: 0.0})
+    with pytest.raises(ValueError, match="above the liquidus of fictitious_alloy, 870"):
+        small_run(stated, mold(), interface(1000.0), initial=InstantFill(860.0, MOLD_K))
+
+
+def test_the_solid_fraction_must_reach_zero_and_one() -> None:
+    metal = alloy(freezing={750.0: 0.9, 850.0: 0.0})
+    entries = dict(metal.entries)
+    key = next(key for key in entries if key[0] == "solid_fraction")
+    never_solid = entry("solid_fraction", {200.0: 0.9, 850.0: 0.0, 1300.0: 0.0}, basis="mass")
+    model = Material.model_validate(
+        {
+            **metal.material.model_dump(by_alias=True, exclude={"tables"}),
+            "tables": [
+                never_solid,
+                entry("specific_heat_j_per_kg_k", flat(100.0)),
+                entry("thermal_conductivity_w_per_m_k", flat(10.0)),
+            ],
+        }
+    )
+    entries[key] = ResolvedEntry(model.tables[0], Layer.PUBLIC, Path("fictitious.toml"))
+    with pytest.raises(ValueError, match="must reach both 1 and 0"):
+        small_run(ResolvedMaterial(model, entries), mold(), interface(1000.0))
+
+
+@pytest.mark.parametrize("prop", ["c_p", "k"])
+@pytest.mark.parametrize("points", [{400.0: 1.0, 1300.0: 1.0}, {200.0: 1.0, 999.0: 1.0}])
+def test_every_table_must_cover_the_temperatures_of_the_run(prop: str, points: Points) -> None:
+    changed: dict[str, Any] = {prop: points}
+    # The sand starts at 300 K and could reach the 1000 K of the metal, and the other way round.
+    with pytest.raises(ValueError, match=r"fictitious_sand give .* nothing is extrapolated"):
+        small_run(alloy(), mold(**changed), interface(1000.0))
+    with pytest.raises(ValueError, match=r"fictitious_alloy give .* nothing is extrapolated"):
+        small_run(alloy(**changed), mold(), interface(1000.0))
+
+
+def test_an_outer_temperature_extends_the_range_the_tables_must_cover() -> None:
+    with pytest.raises(ValueError, match=r"goes from 150\.0 to 1000\.0 K"):
+        small_run(outer=held(x_max=150.0))
+    # A condition on a side with only other cells is no part of the run.
+    small_run(outer=OuterConditions({Side.OUTSIDE: PrescribedTemperature(150.0)}, Adiabatic()))
+
+
+def test_the_materials_must_be_given_and_of_the_right_kind() -> None:
+    with pytest.raises(ValueError, match="'fictitious_sand', which is not given"):
+        small_run(alloy(), interface(1000.0))
+    with pytest.raises(ValueError, match="must be of the kind 'mold'"):
+        small_run(alloy(), material("fictitious_sand", [density()], kind="alloy", family="other"))
+    with pytest.raises(ValueError, match="has the id 'fictitious_chill'"):
+        simulate_solidification(
+            bar([METAL, SAND]),
+            by_id(alloy()) | {"fictitious_sand": mold("fictitious_chill")},
+            initial=FILL,
+            settings=RunSettings(end_time_s=1.0),
+            outer=held(),
+        )
+    no_conductivity = material(
+        "fictitious_sand", [density(), entry("specific_heat_j_per_kg_k", flat(100.0))], kind="mold"
+    )
+    with pytest.raises(ValueError, match="has no thermal_conductivity_w_per_m_k"):
+        small_run(alloy(), no_conductivity, interface(1000.0))
+    with pytest.raises(ValueError, match="no metal cell"):
+        small_run(mold(), ids=(SAND, SAND))
+
+
+def test_an_open_metal_surface_needs_a_condition() -> None:
+    with pytest.raises(ValueError, match="open surface on the side 'x_min'"):
+        small_run(outer=OuterConditions())
+    # Towards a cell outside the domain, too.
+    ids = np.full((3, 3, 3), SAND)
+    ids[1, 1, 1], ids[1, 1, 2] = METAL, 0
+    arguments: dict[str, Any] = {
+        "initial": FILL,
+        "settings": RunSettings(end_time_s=1.0),
+    }
+    materials = by_id(alloy(), mold(), interface(1000.0))
+    with pytest.raises(ValueError, match="open surface on the side 'outside'"):
+        simulate_solidification(grid(ids), materials, **arguments)
+    cooled = simulate_solidification(
+        grid(ids),
+        materials,
+        outer=OuterConditions(open_metal=Convection(1000.0, MOLD_K, "fictitious")),
+        **arguments,
+    )
+    closed = simulate_solidification(
+        grid(ids), materials, outer=OuterConditions(open_metal=Adiabatic()), **arguments
+    )
+    assert closed.outputs[-1].outer_heat_j == 0.0
+    assert cooled.outputs[-1].outer_heat_j < 0.0
+    assert math.isnan(cooled.outputs[-1].temperature_k[1, 1, 2])
+    # One face of 1e-4 m2 is open.
+    [warning] = [w for w in cooled.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert warning.value == pytest.approx(1e-4)
+
+
+def test_the_condition_for_open_metal_wins_over_the_side() -> None:
+    # The side is held at 280 K for the sand there; the metal on it is insulated.
+    ids = np.array([[[METAL], [SAND]]])
+    warm = PrescribedTemperature(280.0)
+    result = simulate_solidification(
+        grid(ids),
+        by_id(alloy(), mold(), interface(1000.0)),
+        initial=InstantFill(POUR_K, 280.0),
+        settings=RunSettings(end_time_s=0.001, time_step_s=0.001),
+        outer=OuterConditions({Side.X_MIN: warm}, open_metal=Adiabatic()),
+    )
+    # In the first step the sand has the temperature of its side, so no heat leaves.
+    assert result.outputs[-1].outer_heat_j == 0.0
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"end_time_s": 0.0}, "end_time_s"),
+        ({"end_time_s": math.inf}, "end_time_s"),
+        ({"end_time_s": 1.0, "output_times_s": (0.5, 0.5)}, "strictly increasing"),
+        ({"end_time_s": 1.0, "output_times_s": (0.5, 1.5)}, "from 0 to end_time_s"),
+        ({"end_time_s": 1.0, "output_times_s": (-0.5,)}, "from 0 to end_time_s"),
+        ({"end_time_s": 1.0, "output_times_s": (math.nan,)}, "finite"),
+        ({"end_time_s": 1.0, "safety_factor": 1.01}, "at most 1"),
+        ({"end_time_s": 1.0, "safety_factor": 0.0}, "positive"),
+        ({"end_time_s": 1.0, "time_step_s": -1.0}, "positive"),
+        ({"end_time_s": 1.0, "time_step_s": 0.1, "safety_factor": 0.5}, "not both"),
+    ],
+)
+def test_settings_that_cannot_be_used_are_refused(arguments: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        RunSettings(**arguments)
+
+
+def test_conditions_that_cannot_be_used_are_refused() -> None:
+    with pytest.raises(ValueError, match="needs a source"):
+        Convection(100.0, 300.0, " ")
+    with pytest.raises(ValueError, match="positive"):
+        Convection(0.0, 300.0, "fictitious")
+    with pytest.raises(ValueError, match="positive"):
+        PrescribedTemperature(-5.0)
+    with pytest.raises(ValueError, match="pour_temperature_k"):
+        InstantFill(math.nan, 300.0)
+    with pytest.raises(TypeError, match="real number"):
+        InstantFill("1000", 300.0)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="not a condition"):
+        OuterConditions({Side.X_MIN: 300.0})  # type: ignore[dict-item]
+    with pytest.raises(ValueError, match="three coordinates"):
+        Thermocouple("a", (0.0, 0.0))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="needs a name"):
+        Thermocouple(" ", (0.0, 0.0, 0.0))
+
+
+# --- warnings and provenance ----------------------------------------------------------------
+
+
+def test_a_dry_cast_steel_run_that_finishes_has_only_the_warnings_of_its_inputs() -> None:
+    result = small_run(
+        alloy(latent=100.0),
+        mold("fictitious_sand", entry("moisture_mass_fraction", 0.0)),
+        interface(1000.0),
+        ids=(METAL, SAND, SAND, SAND),
+        settings=RunSettings(end_time_s=60.0),
+        outer=OuterConditions(open_metal=Adiabatic()),
+    )
+    assert quantities(result) == {
+        "domain_checks",
+        "open_metal_surface_area_m2",
+        "outer_mold_temperature_rise_k",  # the sand of a bar reaches the sides at once
+        "fictitious_contact.heat_transfer_coefficient_w_per_m2_k",  # low confidence
+    }
+    assert result.source_keys == ("Fixture2000",)
+    assert result.has_warnings
+
+
+def test_the_run_warns_about_what_it_leaves_out() -> None:
+    result = small_run(
+        alloy(family="ductile_iron"),
+        mold("fictitious_sand", entry("density_kg_per_m3", flat(900.0))),
+        mold("fictitious_sleeve"),
+        interface(1000.0),
+        interface(500.0, "fictitious_sleeve", "fictitious_sleeve_contact"),
+        ids=(SAND, METAL, SLEEVE),
+        outer=OuterConditions(open_metal=Convection(20.0, MOLD_K, "TODO(source)")),
+    )
+    assert {
+        "solidification_alloy_family",
+        "fictitious_sand.density_kg_per_m3",
+        "sand_moisture_evaporation_heat",
+        "sleeve_reaction_heat",
+        "open_metal_surface_area_m2",
+        "metal_not_solid_volume_m3",
+        "heat_transfer_coefficient_w_per_m2_k",
+    } <= quantities(result)
+    [unfinished] = [w for w in result.warnings if w.quantity == "metal_not_solid_volume_m3"]
+    assert unfinished.value == pytest.approx(1e-6)  # one cell of 1 cm3
+    assert np.isnan(result.solidification_time_s).all()
+
+
+def test_the_warnings_of_the_domain_go_into_the_result() -> None:
+    surface = t0.sphere(radius_m=0.02).mesh
+    lattice = generate_voxel_grid(surface, spacing_m=0.005).grid
+    generated = generate_material_domain(
+        [DomainBody("ball", MaterialCategory.CASTING, "fictitious_alloy", surface)],
+        lattice=lattice,
+        sand_material="fictitious_sand",
+        sand_thickness_m=0.02,
+    )
+    assert generated.warnings
+    result = simulate_solidification(
+        generated,
+        by_id(alloy(), mold(), interface(1000.0)),
+        initial=FILL,
+        settings=RunSettings(end_time_s=1.0),
+    )
+    assert set(generated.warnings) <= set(result.warnings)
+    assert "domain_checks" not in quantities(result)
+    assert result.provenance["domain"] == generated.to_provenance()
+
+
+def test_the_provenance_is_json_and_holds_the_inputs() -> None:
+    result = mixed_case(NumpyUpdateStep)
+    record = json.loads(json.dumps(result.provenance, allow_nan=False))
+    assert record["initial"]["pour_temperature_k"] == POUR_K
+    assert record["outer"]["sides"]["y_min"]["environment_temperature_k"] == 290.0
+    assert record["settings"]["output_times_s"] == [0.0, 0.77, 2.0]
+    assert record["time_step"]["safety_factor"] == DEFAULT_SAFETY_FACTOR
+    assert record["time_step"]["step_count"] == result.time_step.step_count
+    assert [m["id"] for m in record["materials"]] == [
+        "fictitious_alloy",
+        "fictitious_chill",
+        "fictitious_chill_contact",
+        "fictitious_contact",
+        "fictitious_sand",
+    ]
+    [contact] = record["materials"][3]["entries"]
+    assert (contact["value"], contact["layer"]) == (800.0, "public")
+    assert len(record["warnings"]) == len(result.warnings)
+    assert record["assumptions"] == list(result.assumptions)
+
+
+def test_the_result_arrays_are_read_only() -> None:
+    result = small_run()
+    for array in (result.solidification_time_s, result.outputs[-1].temperature_k):
+        with pytest.raises(ValueError, match="read-only"):
+            array[0, 0, 0] = 0.0

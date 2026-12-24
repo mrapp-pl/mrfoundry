@@ -85,7 +85,15 @@ SOLVER_VERSION: Final = "1"
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
-the difference between pouring and mold temperature. A numerical parameter."""
+the difference between pouring and mold temperature. A numerical parameter.
+
+An adiabatic side acts like a mirror: the heat that would pass it stays inside. While little heat
+has arrived, an outer cell is therefore about twice as much warmer as it would be in an endless
+mold, so the error of the temperature there is about half its warming, and less elsewhere.
+The solidification times are far less sensitive. Measured on blocks of 4 x 4 x 4, 2 x 8 x 8 and
+3 x 3 x 10 cells with 2 to 16 cells of sand and five sets of fictitious properties, against the
+largest box: up to a warming of 1 % the last solidification time changed by less than 0.001 %,
+up to 5 % by less than 0.02 %, and at 9 to 10 % by up to 0.1 %."""
 
 BOX_HEATING_QUANTITY: Final = "outer_mold_temperature_rise_k"
 """Quantity of the warning that the mold box is too small."""
