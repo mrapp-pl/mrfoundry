@@ -20,6 +20,7 @@ from mrfoundry.cad import (
     shape_from_step_bytes,
     shape_to_step_bytes,
     step_io,
+    step_read_process,
 )
 
 EDGE_M = 0.1  # edge of the test box; any positive length works
@@ -158,7 +159,7 @@ def _fail_read(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
     def fail(*_: object, **__: object) -> object:
         raise error
 
-    monkeypatch.setattr(step_io._StepReader, "read", fail)
+    monkeypatch.setattr(step_read_process._StepReader, "read", fail)
 
 
 @pytest.mark.parametrize("action", [_make, _read])

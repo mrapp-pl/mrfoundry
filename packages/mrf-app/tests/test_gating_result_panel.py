@@ -31,6 +31,7 @@ from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.rules import gating as rules
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
     ChartPourTime,
     FilterInput,
     GatingCalculation,
@@ -160,12 +161,22 @@ def _areas_too_large() -> Result[GatingCalculation]:
     return _result(ingates=(IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0)))
 
 
+def _open_ingates_too_narrow() -> Result[GatingCalculation]:
+    """The metal level and one of two ingates at the top; the other has half the choke."""
+    return _result(
+        metal_level_m=0.1,
+        gating_ratio=_INGATE_CHOKE,
+        ingates=(IngateInput(_LEFT), IngateInput((0.2, 0.05, 0.1))),
+    )
+
+
 _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _result,
     _without_sources,
     _low_metal,
     _chart_too_small,
     _areas_too_large,
+    _open_ingates_too_narrow,
 )
 
 
@@ -397,24 +408,25 @@ def test_the_choke_of_entered_ingates_stands_with_its_warning(panel: GatingResul
 _ENTERED_AREAS = {
     "en": (
         "With the entered ingate areas, {total} cm² in total, the smallest element of the gating "
-        "system is {side} than the calculated choke of {choke} cm², so the pour takes {effect} "
-        "time than the requested pour time."
+        "system is {side} than the calculated choke of {choke} cm², so at the calculated "
+        "effective head the flow is {flow} than the calculated flow."
     ),
     "pl": (
         "Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy "
         "element układu wlewowego ma przekrój {side} niż przekrój obliczonej zwężki, {choke} cm², "
-        "więc zalewanie potrwa {effect} niż zadany czas zalewania."
+        "więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest "
+        "{flow} niż obliczony."
     ),
 }
 
 
 @pytest.mark.parametrize(
-    ("language", "area_m2", "total", "choke", "side", "effect"),
+    ("language", "area_m2", "total", "choke", "side", "flow"),
     [
-        ("en", 1.0e-4, "2", "5.23024", "narrower", "more"),
-        ("en", 9.0e-4, "18", "5.23024", "wider", "less"),
-        ("pl", 1.0e-4, "2", "5,23024", "mniejszy", "dłużej"),
-        ("pl", 9.0e-4, "18", "5,23024", "większy", "krócej"),
+        ("en", 1.0e-4, "2", "4.79359", "narrower", "smaller"),
+        ("en", 9.0e-4, "18", "4.79359", "wider", "larger"),
+        ("pl", 1.0e-4, "2", "4,79359", "mniejszy", "mniejszy"),
+        ("pl", 9.0e-4, "18", "4,79359", "większy", "większy"),
     ],
 )
 def test_entered_ingates_too_small_or_too_large_are_told_apart(
@@ -424,13 +436,19 @@ def test_entered_ingates_too_small_or_too_large_are_told_apart(
     total: str,
     choke: str,
     side: str,
-    effect: str,
+    flow: str,
 ) -> None:
-    """The choke is at the ingates, so that areas above it change it too."""
+    """The choke is at the ingates, so that areas above it change it too.
+
+    Without risers 21 kg are poured instead of 25 kg, and the choke is sqrt(21 / 25) of that with
+    them, 5.23024 cm2.
+    """
     ingates = (IngateInput(_LEFT, area_m2), IngateInput(_RIGHT, area_m2))
     shown.set_language(language)
-    shown.panel.set_result(_result(gating_ratio=_INGATE_CHOKE, ingates=ingates))
-    sentence = _ENTERED_AREAS[language].format(total=total, choke=choke, side=side, effect=effect)
+    shown.panel.set_result(
+        _result(gating_ratio=_INGATE_CHOKE, ingates=ingates, riser_volumes_m3=())
+    )
+    sentence = _ENTERED_AREAS[language].format(total=total, choke=choke, side=side, flow=flow)
     assert f"• {sentence}" in _warning_lines(shown.panel)
     assert sentence in shown.panel.summary_label.text()
 
@@ -446,16 +464,16 @@ _OPEN_ENTERED_AREAS = {
 
 
 @pytest.mark.parametrize(
-    ("language", "area_m2", "total", "side", "effect"),
+    ("language", "area_m2", "total", "side", "flow"),
     [
-        ("en", 2.0e-4, "4", "narrower", "more"),
-        ("en", 9.0e-4, "18", "wider", "less"),
-        ("pl", 2.0e-4, "4", "mniejszy", "dłużej"),
-        ("pl", 9.0e-4, "18", "większy", "krócej"),
+        ("en", 2.0e-4, "4", "narrower", "smaller"),
+        ("en", 9.0e-4, "18", "wider", "larger"),
+        ("pl", 2.0e-4, "4", "mniejszy", "mniejszy"),
+        ("pl", 9.0e-4, "18", "większy", "większy"),
     ],
 )
 def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
-    shown: _Window, language: str, area_m2: float, total: str, side: str, effect: str
+    shown: _Window, language: str, area_m2: float, total: str, side: str, flow: str
 ) -> None:
     """Two open ingates of ``area_m2``; the 6 cm2 of the one above the metal do not count."""
     above = IngateInput((0.1, 0.05, 0.09), 6.0e-4)
@@ -470,23 +488,140 @@ def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
         total=total,
         choke=choke.replace(".", ",") if language == "pl" else choke,
         side=side,
-        effect=effect,
+        flow=flow,
     )
     assert f"• {sentence}" in _warning_lines(shown.panel)
     assert sentence in shown.panel.summary_label.text()
+
+
+_OPEN_AREAS = {
+    "en": (
+        "The ingates below the metal level, with their areas from the gating ratio {total} cm² in "
+        "total, are narrower than the calculated choke of {choke} cm². They are the smallest "
+        "element of the gating system, because the choke by the gating ratio counts all ingates, "
+        "also those left out. At the calculated effective head the flow is smaller than the "
+        "calculated flow, for which the ingate velocities are given."
+    ),
+    "pl": (
+        "Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z "
+        "przełożenia układu, łącznie {total} cm², mają przekrój mniejszy niż przekrój obliczonej "
+        "zwężki, {choke} cm². Są najmniejszym elementem układu wlewowego, bo zwężka według "
+        "przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy "
+        "obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż "
+        "obliczony, dla którego podano prędkości we wlewach doprowadzających."
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "total", "choke"),
+    [
+        ("en", "6.31345", "12.6269"),
+        ("pl", "6,31345", "12,6269"),
+    ],
+)
+def test_ratio_ingates_that_are_left_and_too_narrow_are_shown_with_both_areas(
+    shown: _Window, language: str, total: str, choke: str
+) -> None:
+    """25 kg in 8 s are 25 / (7000 * 8) = 4.4642857e-4 m3/s. With H = C = 0.1 m the effective head
+    is 0.025 m, so the choke is that flow over 0.5 sqrt(0.5) m/s, 12.6269 cm2; half of it is left.
+    """
+    shown.set_language(language)
+    shown.panel.set_result(_open_ingates_too_narrow())
+    sentence = _OPEN_AREAS[language].format(total=total, choke=choke)
+    assert f"• {sentence}" in _warning_lines(shown.panel)
+    lines = shown.panel.summary_label.text().splitlines()
+    index = lines.index(sentence)
+    # It stands below the choke by the gating ratio.
+    assert index > 0
+    assert shown.panel.choke_element_text("ingate") in lines[index - 1]
+
+
+def test_open_ingates_next_to_the_choke_do_not_read_as_the_choke(panel: GatingResultPanel) -> None:
+    choke_m2 = 5.23e-4
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=OPEN_INGATE_AREA_QUANTITY,
+        value=choke_m2 * (1.0 - 1e-7),
+        valid_range=ValidityRange(min=choke_m2, max=float("inf"), unit="m2"),
+        message="English message",
+    )
+    panel.set_result(_result().with_warnings(warning))
+    # 5.23 (1 - 1e-7) = 5.229999477: 5.23 with six digits, 5.229999 with seven.
+    assert "ratio 5.229999 cm² in total" in _warning_lines(panel)[-1]
+    assert "calculated choke of 5.23 cm²" in _warning_lines(panel)[-1]
+
+
+_PARTIAL_FILL = {
+    "en": (
+        "• The metal level is too low to fill the casting, but the poured mass is that of the "
+        "whole casting."
+    ),
+    "pl": (
+        "• Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego "
+        "odlewu."
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "levels_m", "has_pour_time", "effect"),
+    [
+        (
+            "en",
+            (0.0, 0.09),
+            True,
+            " At the calculated effective head the choke, the flow and the ingate velocities are "
+            "larger than needed to fill the part that fills in the pour time.",
+        ),
+        (
+            "en",
+            (0.09, 0.09),
+            True,
+            " At the calculated effective head the choke and the flow are larger than needed to "
+            "fill the part that fills in the pour time.",
+        ),
+        ("en", (0.0, 0.09), False, ""),
+        (
+            "pl",
+            (0.0, 0.09),
+            True,
+            " Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego "
+            "zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, "
+            "aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.",
+        ),
+        (
+            "pl",
+            (0.09, 0.09),
+            True,
+            " Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego "
+            "zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część "
+            "odlewu, która się wypełnia.",
+        ),
+        ("pl", (0.09, 0.09), False, ""),
+    ],
+)
+def test_a_partial_fill_names_only_what_the_result_has(
+    shown: _Window, language: str, levels_m: tuple[float, float], has_pour_time: bool, effect: str
+) -> None:
+    ingates = tuple(IngateInput((x, 0.05, z)) for x, z in zip((0.0, 0.2), levels_m, strict=True))
+    changes = {} if has_pour_time else {"pour_time": _CHART_TOO_SMALL}
+    shown.set_language(language)
+    shown.panel.set_result(_result(metal_level_m=0.08, ingates=ingates, **changes))
+    assert f"{_PARTIAL_FILL[language]}{effect}" in _warning_lines(shown.panel)
 
 
 def test_entered_ingates_below_a_choke_at_the_sprue_name_the_choke(
     panel: GatingResultPanel,
 ) -> None:
     """The range is then open above, and its lower end is the choke."""
-    result = _result(ingates=_SMALL_INGATES)
+    result = _result(ingates=_SMALL_INGATES, riser_volumes_m3=())
     (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
     assert warning.valid_range is not None
     assert warning.valid_range.max == float("inf")
     panel.set_result(result)
     sentence = _ENTERED_AREAS["en"].format(
-        total="2", choke="5.23024", side="narrower", effect="more"
+        total="2", choke="4.79359", side="narrower", flow="smaller"
     )
     assert f"• {sentence}" in _warning_lines(panel)
 
@@ -519,7 +654,7 @@ def test_entered_ingates_without_a_direction_keep_the_general_sentence(
     panel.set_result(_result().with_warnings(_entered_area_warning(value, valid_range)))
     assert _warning_lines(panel)[-1] == (
         "• With the entered ingate areas the smallest element of the gating system is not the "
-        "calculated choke, so the pour does not take the requested pour time."
+        "calculated choke, so at the calculated effective head the flow is not the calculated flow."
     )
 
 

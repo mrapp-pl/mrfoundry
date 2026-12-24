@@ -70,14 +70,17 @@ and not a filling simulation:
   shape. Their mass is in the poured mass; the volume profile, and so the effective head, covers
   the casting alone. Whether the metal level reaches the riser tops is not checked;
 * with a metal level below the top of the casting the effective head is that of the part that
-  fills, but the poured mass is still that of the whole casting. The choke, the flow and the
-  velocities are then larger than those that fill that part in the pour time;
+  fills, but the poured mass is still that of the whole casting. At the calculated effective
+  head the choke, the flow and the velocities are then larger than those that fill that part in
+  the pour time;
 * the effective head and the choke use the reference gate level alone, also when the ingates
   lie at another level or at several levels. A warning says so;
 * an ingate at the metal level or above it is left out: it gets no flow and no velocity, and the
   flow is divided among the other ingates, by their areas or by the engineer's fractions scaled
   to add up to 1 again. A warning says so. The element areas from the gating ratio, the choke and
-  the pour time are not adjusted: the left-out ingate keeps its share of the total ingate area;
+  the pour time are not adjusted: the left-out ingate keeps its share of the total ingate area.
+  Another warning says when the ingates that remain are together narrower than the calculated
+  choke;
 * entered ingate areas are compared with the surface of the casting only as a whole: a warning
   says when they are together larger than it. An area that is wrong but still fits on the casting
   is not found, and areas from the gating ratio are not compared with the surface;
@@ -157,6 +160,7 @@ __all__ = [
     "INGATE_ABOVE_METAL_QUANTITY",
     "INGATE_LEVEL_QUANTITY",
     "LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY",
+    "OPEN_INGATE_AREA_QUANTITY",
     "POURED_MASS_QUANTITY",
     "RISER_VOLUME_QUANTITY",
     "ChartPourTime",
@@ -203,6 +207,10 @@ ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY: Final = "entered_ingate_area_on_cast
 """Quantity of the warning that the entered areas of all ingates are together larger than the
 surface of the casting."""
 
+OPEN_INGATE_AREA_QUANTITY: Final = "open_ingate_area_m2"
+"""Quantity of the warning that the ingates that are not left out, with their areas from the gating
+ratio, are together narrower than the calculated choke."""
+
 LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY: Final = "loss_coefficient_effective_head_method"
 """Quantity of the warning that ``mu`` was not calibrated with the effective head that sizes the
 choke, or does not say so."""
@@ -220,7 +228,8 @@ _AREA_RTOL: Final = 1e-9
 physical value."""
 
 _TEXT_DIGITS: Final = 6
-"""Significant digits of an area in a message, unless two areas would then read the same."""
+"""Significant digits of a number in a message, unless two areas would then read the same or a
+share below 1 would read as 1."""
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +617,9 @@ def calculate_gating(
           areas, the smallest element of the system is not the calculated choke. The check that
           a filter needs the choke at the sprue bottom takes this smallest element. Both count
           only the ingates that are not left out;
+        * ``out_of_range`` on :data:`OPEN_INGATE_AREA_QUANTITY` when ingates are left out and the
+          others, with their areas from the gating ratio, are together narrower than the calculated
+          choke. With entered areas the warning above says it;
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY` when the entered
           areas of all ingates, also of those left out, are together larger than the surface area
           of ``mesh``. No number changes.
@@ -666,9 +678,11 @@ def calculate_gating(
         )
     )
     steps.source(inputs.density_solid_kg_per_m3, quantity=DENSITY_SOLID_QUANTITY)
-    steps.warn(*_mass_warnings(masses, fill_head))
 
-    snapped = steps.take(snap_ingates(mesh, [ingate.point_m for ingate in ingates]))
+    # The warnings about the masses depend on the ingates and on the pour time, but stand before
+    # those of these two steps.
+    snapped_result = snap_ingates(mesh, [ingate.point_m for ingate in ingates])
+    snapped = snapped_result.value
     direction = np.asarray(up, dtype=np.float64)
     tolerance = _LEVEL_FRACTION * float(np.abs(mesh.vertices_m).max())
     levels = [
@@ -681,9 +695,17 @@ def calculate_gating(
         )
         for ingate, level in zip(snapped, levels, strict=True)
     )
-    steps.warn(*_level_warnings(placements, head_m=head, tolerance_m=tolerance))
-
     method, pour_time_result = _pour_time(inputs.pour_time, masses)
+    steps.warn(
+        *_mass_warnings(
+            masses,
+            fill_head,
+            has_pour_time=pour_time_result.value is not None,
+            has_velocities=not all(placement.left_out for placement in placements),
+        )
+    )
+    steps.take(snapped_result)
+    steps.warn(*_level_warnings(placements, head_m=head, tolerance_m=tolerance))
     pour_time = steps.take(pour_time_result)
     sizing = (
         None
@@ -748,7 +770,14 @@ def _for_comparison(result: Result[float]) -> Result[float]:
     )
 
 
-def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[RuleWarning]:
+def _mass_warnings(
+    masses: MassBalance, fill_head: FillProfileHead, *, has_pour_time: bool, has_velocities: bool
+) -> list[RuleWarning]:
+    """Warn about the shape of the risers and about a casting that fills only in part.
+
+    Without a pour time there is no choke and no flow, and without an ingate below the metal level
+    there are no ingate velocities: the warning names only what the result has.
+    """
     warnings = []
     if masses.riser_volumes_m3:
         warnings.append(
@@ -764,6 +793,14 @@ def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[Rule
             )
         )
     if fill_head.filled_volume_fraction < 1.0:
+        too_large = "the choke, the flow and the ingate velocities"
+        if not has_velocities:
+            too_large = "the choke and the flow"
+        # Not without the head: an ingate above the reference gate level has less of it.
+        effect = (
+            f": at the calculated effective head {too_large} are larger than those that fill this "
+            "part in the pour time"
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.LOW_CONFIDENCE,
@@ -771,14 +808,22 @@ def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[Rule
                 value=masses.gross_poured_mass_kg,
                 message=(
                     f"the share of the casting volume that fills is "
-                    f"{format_significant(fill_head.filled_volume_fraction)}, but the gross "
+                    f"{_share_text(fill_head.filled_volume_fraction)}, but the gross "
                     f"poured mass, {format_significant(masses.gross_poured_mass_kg)} kg, is that "
-                    "of the whole casting: the choke, the flow and the ingate velocities are "
-                    "larger than those that fill this part in the pour time"
+                    f"of the whole casting{effect if has_pour_time else ''}"
                 ),
             )
         )
     return warnings
+
+
+def _share_text(share: float) -> str:
+    """A share below 1 for a message, with enough digits that it does not read as 1."""
+    digits = _TEXT_DIGITS
+    # Ends at 17 digits at the latest: they tell any two different floats apart.
+    while float(format_significant(share, digits)) >= 1.0:
+        digits += 1
+    return format_significant(share, digits)
 
 
 def _level_warnings(
@@ -1043,8 +1088,15 @@ def _sizing(
     if velocities is not None:
         if entered:
             steps.warn(
-                *_entered_area_warnings(areas, velocities, choke, some_left_out=any(left_out))
+                *_entered_area_warnings(
+                    areas,
+                    velocities,
+                    choke,
+                    some_left_out=any(left_out),
+                )
             )
+        elif any(left_out):
+            steps.warn(*_open_area_warnings(velocities, choke))
         if entered or any(left_out):
             smallest_element = _smallest_element(areas, velocities)
 
@@ -1153,9 +1205,7 @@ def _different_area_texts(first_m2: float, second_m2: float) -> tuple[str, str]:
 
     They have more digits than usual where the usual ones would write both as the same number.
     """
-    digits = _TEXT_DIGITS
-    while format_significant(first_m2, digits) == format_significant(second_m2, digits):
-        digits += 1  # ends: the areas differ by more than the rounding of a float
+    digits = _different_digits(first_m2, second_m2)
     first, second = (
         f"{format_significant(area, digits)} m2 ({format_significant(m2_to_cm2(area), digits)} cm2)"
         for area in (first_m2, second_m2)
@@ -1163,16 +1213,63 @@ def _different_area_texts(first_m2: float, second_m2: float) -> tuple[str, str]:
     return first, second
 
 
+def _different_digits(first_m2: float, second_m2: float) -> int:
+    """The significant digits with which two different areas do not read the same."""
+    digits = _TEXT_DIGITS
+    while format_significant(first_m2, digits) == format_significant(second_m2, digits):
+        digits += 1  # ends: the areas differ by more than the rounding of a float
+    return digits
+
+
+def _open_area_warnings(velocities: IngateVelocities, choke_m2: float) -> list[RuleWarning]:
+    """Warn when the ingates that are left, with areas from the gating ratio, are too narrow.
+
+    No other element is narrower than the choke then, so these ingates are the smallest element.
+    This is a comparison of two areas, so the limit needs no source. Equal areas, up to rounding,
+    give no warning. The message says nothing about the pour time: it belongs to the gross poured
+    mass, and a casting that fills only in part does not need all of it.
+    """
+    total = _open_total_m2(velocities)
+    if total >= choke_m2 or math.isclose(total, choke_m2, rel_tol=_AREA_RTOL):
+        return []
+    total_text, choke_text = _different_area_texts(total, choke_m2)
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=OPEN_INGATE_AREA_QUANTITY,
+            value=total,
+            valid_range=ValidityRange(min=choke_m2, max=math.inf, unit="m2"),
+            message=(
+                "the ingates below the metal level, with their areas from the gating ratio "
+                f"{total_text} in total, are narrower than the calculated choke, {choke_text}: "
+                "they are the smallest element of the gating system, because the choke by the "
+                "gating ratio counts all ingates, also those left out; at the calculated effective "
+                "head the flow is smaller than the calculated flow, for which the ingate "
+                "velocities are given"
+            ),
+        )
+    ]
+
+
 def _entered_area_warnings(
-    areas: GatingAreas, velocities: IngateVelocities, choke_m2: float, *, some_left_out: bool
+    areas: GatingAreas,
+    velocities: IngateVelocities,
+    choke_m2: float,
+    *,
+    some_left_out: bool,
 ) -> list[RuleWarning]:
-    """Warn when the entered ingates move or resize the choke, the smallest element."""
+    """Warn when the entered ingates move or resize the choke, the smallest element.
+
+    The message speaks of the flow at the calculated effective head and not of the pour time,
+    which does not follow from the area alone when the casting fills only in part, when it has
+    risers or when an ingate is off the reference gate level.
+    """
     total = _open_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)
     if math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL):
         return []
-    side = "narrower" if smallest < choke_m2 else "wider"
-    effect = "more" if smallest < choke_m2 else "less"
+    side, flow = ("narrower", "smaller") if smallest < choke_m2 else ("wider", "larger")
+    digits = _different_digits(smallest, choke_m2)
     counted = " of the ingates below the metal level" if some_left_out else ""
     return [
         RuleWarning(
@@ -1185,12 +1282,12 @@ def _entered_area_warnings(
                 unit="m2",
             ),
             message=(
-                f"with the entered ingate areas{counted}, {format_significant(total)} m2 in "
-                "total, the smallest element of the gating system has "
-                f"{format_significant(smallest)} m2 and is {side} than the calculated choke, "
-                f"{format_significant(choke_m2)} m2: the pour takes {effect} time than the "
-                "requested pour time, for which the flow and "
-                "the ingate velocities are given"
+                f"with the entered ingate areas{counted}, {format_significant(total, digits)} m2 "
+                "in total, the smallest element of the gating system has "
+                f"{format_significant(smallest, digits)} m2 and is {side} than the calculated "
+                f"choke, {format_significant(choke_m2, digits)} m2: at the calculated effective "
+                f"head the flow is {flow} than the calculated flow, for which the ingate "
+                "velocities are given"
             ),
         )
     ]
