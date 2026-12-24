@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import codecs
 import io
+import itertools
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -231,7 +232,7 @@ class StlReader:
             # Zero padding and a byte order mark are not part of the text.
             text = data.rstrip(b"\x00")
             trailing_bytes = len(data) - len(text)
-            data = text.removeprefix(codecs.BOM_UTF8)
+            data = _with_numbered_solids(text.removeprefix(codecs.BOM_UTF8))
         else:
             data, trailing_bytes = _binary_stl_records(path, data)
         import trimesh  # heavy: keep it off the import path of the CLI
@@ -296,6 +297,15 @@ _BINARY_TRIANGLE_BYTES = 50
 
 # Lines of an ASCII STL that open or close a solid, or open a facet.
 _ASCII_KEYWORD_LINE = re.compile(rb"^[ \t]*(solid|endsolid|facet)\b", re.MULTILINE | re.IGNORECASE)
+
+# A line that opens or closes a solid: the keyword, then free text. A line that also holds
+# the end of a facet or a vertex with its three coordinates does not match: it lost its line
+# ends, and the text after the keyword is geometry.
+_ASCII_SOLID_LINE = re.compile(
+    rb"^([ \t]*(?:solid|endsolid)\b)"
+    rb"(?![^\r\n]*(?:endfacet|vertex[ \t]+[-+.\d]\S*[ \t]+[-+.\d]\S*[ \t]+[-+.\d]))[^\r\n]*",
+    re.MULTILINE | re.IGNORECASE,
+)
 
 
 def _is_binary_stl_of_exact_size(data: bytes) -> bool:
@@ -369,6 +379,17 @@ def _binary_stl_records(path: Path, data: bytes) -> tuple[bytes, int]:
             f"{path} has a wrong triangle count or extra data: {declared}; export the model again"
         )
     return data[:end], len(padding)
+
+
+def _with_numbered_solids(text: bytes) -> bytes:
+    """Return the text of an ASCII STL with numbers in place of the names of its solids.
+
+    A name is free text and nothing uses it. trimesh looks for its keywords in the whole
+    text, so a name that contains ``vertex`` or ``endsolid`` would make it refuse a sound
+    file (issue #2251). Numbers, because trimesh is slow with thousands of equal names.
+    """
+    numbers = itertools.count(1)
+    return _ASCII_SOLID_LINE.sub(lambda line: b"%s %d" % (line[1], next(numbers)), text)
 
 
 def _count_ascii_stl_facets(path: Path, data: bytes) -> int:
