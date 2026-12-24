@@ -70,10 +70,13 @@ class StepReason(StrEnum):
     than the project's casting model or has no modulus of the current method version."""
     NEEDS_RISER_RULES = "needs_riser_rules"
     """Step 7: the riser rules (modulus method, feeding distance, neck)."""
-    NEEDS_GATING_RULES = "needs_gating_rules"
-    """Step 8: the gating rules (pour time, choke, gating ratios)."""
-    NEEDS_RISERS_AND_GATING = "needs_risers_and_gating"
-    """Step 9: the yield is the balance of casting, risers and gating."""
+    GATING_NOT_STORED = "gating_not_stored"
+    """Step 8: a gating system is calculated in the window or with ``mrf gating``, but neither
+    its inputs nor its result are written into the ``.mrcast`` file, so the project cannot
+    tell whether one was calculated."""
+    YIELD_NOT_STORED = "yield_not_stored"
+    """Step 9: the yield is a value of the gating calculation of step 8, for the gating mass
+    and the riser volumes entered there, and is not written into the ``.mrcast`` file either."""
     MODEL_NOT_STEP = "model_not_step"
     """Step 10: the casting model is not a STEP file (an STL file, for
     example), so the project holds only a surface mesh and never a solid to export."""
@@ -186,11 +189,11 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        when it is one but its solid was not stored. Both stay so for good: the program
        stores a solid only when a project is made from a STEP model.
 
-    Steps 7, 8 and 9 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
-    holds: the program lacks the rules for them. Steps 5 (mesh) and 11 (report) are
-    ``NOT_TRACKED`` with a reason: the project file stores neither a generated mesh nor a
-    report, so no state is claimed for them. The grid values stored with an analysis belong
-    to step 6 and do not count for step 5.
+    Step 7 (risers) is ``NOT_AVAILABLE_YET`` with a reason, whatever the project holds: the
+    program does not size the risers of a project. Steps 5 (mesh), 8 (gating), 9 (yield) and
+    11 (report) are ``NOT_TRACKED`` with a reason: the project file stores neither a generated
+    mesh, nor a gating calculation with its yield, nor a report, so no state is claimed for
+    them. The grid values stored with an analysis belong to step 6 and do not count for step 5.
     """
     model = loaded.project.casting_model if loaded is not None else None
     cad_files = loaded.cad_files if loaded is not None else {}
@@ -217,12 +220,8 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
         StepStatus(WorkflowStep.MESH, StepState.NOT_TRACKED, StepReason.MESH_NOT_STORED),
         _modulus_analysis_status(loaded),
         StepStatus(WorkflowStep.RISERS, StepState.NOT_AVAILABLE_YET, StepReason.NEEDS_RISER_RULES),
-        StepStatus(WorkflowStep.GATING, StepState.NOT_AVAILABLE_YET, StepReason.NEEDS_GATING_RULES),
-        StepStatus(
-            WorkflowStep.YIELD,
-            StepState.NOT_AVAILABLE_YET,
-            StepReason.NEEDS_RISERS_AND_GATING,
-        ),
+        StepStatus(WorkflowStep.GATING, StepState.NOT_TRACKED, StepReason.GATING_NOT_STORED),
+        StepStatus(WorkflowStep.YIELD, StepState.NOT_TRACKED, StepReason.YIELD_NOT_STORED),
         StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)
         if step_solid_stored
         else StepStatus(WorkflowStep.STEP_EXPORT, StepState.NOT_SET, _step_export_reason(model)),
