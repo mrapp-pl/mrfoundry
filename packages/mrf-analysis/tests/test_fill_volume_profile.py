@@ -1101,6 +1101,23 @@ def test_a_lying_cylinder_that_fills_to_its_top_has_the_documented_error() -> No
     assert errors == pytest.approx(expected, abs=1e-4)
 
 
+@pytest.mark.parametrize(("bore_ratio", "expected"), [(0.8, -0.0062), (0.9, -0.0058)])
+def test_a_lying_pipe_that_fills_to_its_top_has_the_documented_error(
+    bore_ratio: float, expected: float
+) -> None:
+    outer = _cylinder(0.05, 0.12, sections=1000)
+    bore = _cylinder(0.05 * bore_ratio, 0.12, sections=1000)
+    # The bore is a cavity from end to end: its end faces cancel those of the outer cylinder.
+    pipe = SurfaceMesh.from_arrays(
+        np.vstack([outer.vertices_m, bore.vertices_m]),
+        np.vstack([outer.faces, bore.faces[:, ::-1] + len(outer.vertices_m)]),
+        merge_vertices=False,
+    )
+    mesh = _turned(pipe, 90.0)
+    error = _head_of(_profile(mesh), 0.1) / _exact_head(mesh, 0.1) - 1.0
+    assert error == pytest.approx(expected, abs=1e-4)
+
+
 @pytest.mark.parametrize(("gate", "metal"), [(0.0, 0.0), (0.0, -0.1), (0.1, 0.1), (0.1, 0.05)])
 def test_a_metal_level_that_fills_nothing_changes_nothing(gate: float, metal: float) -> None:
     mesh = _stem_with_plate(1e-6)
