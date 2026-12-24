@@ -27,6 +27,7 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.surface_distance import surface_distance
 
 H = 0.002
 """Grid spacing of the generated grids, in meters."""
@@ -244,11 +245,13 @@ def test_a_body_in_the_cavity_of_another_is_separate() -> None:
 
 
 def test_the_stored_and_the_fresh_field_tell_the_bodies_apart_alike() -> None:
-    """A stored field has no nearest triangles; they are looked up where bodies touch."""
+    """Without nearest triangles they are looked up where bodies touch. The field of bodies this
+    close has none (it is not measured to the surface), nor has a stored field."""
     mesh = _two_cubes(0.0016, Rotation.from_euler("z", 45, degrees=True))
     field = distance_field_m(generate_voxel_grid(mesh))
-    assert field.triangle is not None
-    _assert_same(find_hot_spots(replace(field, triangle=None)), find_hot_spots(field))
+    assert field.triangle is None
+    known = surface_distance(field.grid, mesh).triangle
+    _assert_same(find_hot_spots(replace(field, triangle=known)), find_hot_spots(field))
 
 
 def test_the_record_says_what_told_the_bodies_apart() -> None:

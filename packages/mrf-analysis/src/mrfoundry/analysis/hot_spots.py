@@ -61,7 +61,9 @@ or from the tip of a corner tilted against the grid, whose voxels touch in the s
 surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_mesh`):
 
 * Voxels connected through voxel faces are one body. Bodies closer together than the grid can
-  separate are therefore joined, as before.
+  separate are therefore joined, as before, and can have a neck between them; the warning
+  :data:`~mrfoundry.analysis.distance_analysis.BODY_GAP_QUANTITY` of the distance field names
+  that gap. Only a finer grid tells them apart.
 * Two voxels that touch only at an edge or a corner are in the same body when they lie in the
   same body of the surface mesh (:func:`mrfoundry.geometry.separate_bodies.separate_bodies`:
   shells that touch or overlap are one body, a cavity belongs to the body around it). The body
