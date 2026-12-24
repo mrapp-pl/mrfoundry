@@ -54,15 +54,14 @@ of the same page (see :func:`convergence_check_cost`). There the inside voxel co
 one at h, and the time and the memory are those of the whole check. That table gives the
 voxel ranges and the threshold. The time range (:data:`CONVERGENCE_TIME_RANGE_S`) and the
 memory per voxel (:data:`CONVERGENCE_MEMORY_BYTES_PER_VOXEL`) both come from the table of the
-section "Convergence step on one Windows PC (2026-12-23)" of the same page: one machine and
-one checkout. The load of the machine during that run was not recorded. The older run on a
-loaded Windows machine ("Windows, ``--step convergence``", 2026-12-08) had medians up to
-22.59 s (slowest single run 31.18 s), and the Linux run of the same date read up to 977 B per
-voxel, so another PC, or a busy one, can need more than the figures given here. As above, they
-are indicative: test shapes, not real castings, and polled memory peaks, which are lower
-bounds of the true peak. The memory figure holds
-from 1.0e6 inside voxels at h: below that the tilted shapes used more per voxel (up to
-1182.7 B at 1.0e5, where the peak itself is 115.5 MiB).
+section "Convergence step with the exact distance field (2026-12-24)" of the same page: one
+machine and one checkout, on four threads and on one. The time range spans both, because the
+user can choose the number of threads. Another PC, or a busy one, can need more, and so does a
+model with many triangles: the exact distance to the surface takes longer the more triangles
+there are, and the measured shapes have at most 512. As above, the figures are indicative: test
+shapes, not real castings, and polled memory peaks, which are lower bounds of the true peak.
+The memory figure holds from 1.0e6 inside voxels at h: below that the tilted plate used more per
+voxel (1477.4 B at 1.0e5, where the peak itself is 144 MiB).
 """
 
 from __future__ import annotations
@@ -118,17 +117,17 @@ BLOCK_ONLY_MAX_VOXELS: int = 10_091_250
 # The question was asked from 5e6 inside voxels at h/2 on, i.e. from 5e6 / 8 at h (the hot
 # spot threshold divided by the cube of the refinement factor 2).
 CONVERGENCE_WARNING_VOXELS: int = 625_000
-# docs/measurements/hot-spots.md, section "Convergence step on one Windows PC (2026-12-23)".
-# Medians of the whole check at 1.0e6 inside voxels at h and above: block 1 021 650 4.50 s,
-# tilted_plate 1 009 714 14.98 s, tilted_cylinder 1 010 137 16.35 s, block 3 000 000 12.73 s.
-# (min, max) of those medians. The load of the machine was not recorded.
-CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (4.50, 16.35)
-# Highest "B/voxel at h" from 1.0e6 inside voxels at h in the same table: row tilted_cylinder
-# 1 010 137 (899.3 MiB median peak, 933.6 B/voxel), rounded up to a whole byte. The other rows
-# from 1.0e6: tilted_plate 1 009 714: 927.1; block 1 021 650: 487.8; block 3 000 000: 501.5.
-# Below 1.0e6 three rows read more than this: tilted_cylinder 943.1 at 3e5 and 1067.0 at 1e5,
-# tilted_plate 1182.7 at 1e5.
-CONVERGENCE_MEMORY_BYTES_PER_VOXEL: int = 934
+# docs/measurements/hot-spots.md, section "Convergence step with the exact distance field
+# (2026-12-24)". Medians of the whole check at 1.0e6 inside voxels at h and above, on four
+# threads and on one: block 1 021 650 4.57 and 5.78 s, tilted_plate 1 009 714 14.21 and 15.75 s,
+# tilted_cylinder 1 010 137 24.18 and 40.48 s, block 3 000 000 13.88 and 16.52 s.
+# (min, max) of those medians.
+CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (4.57, 40.48)
+# Highest "B/voxel at h" from 1.0e6 inside voxels at h in the same tables: row tilted_cylinder
+# 1 010 137 on four threads (1359 MiB median peak, 1410.9 B/voxel), rounded up to a whole byte.
+# The highest of the other shapes: tilted_plate 1378.4, block 678.9. Below 1.0e6 one row reads
+# more than this: tilted_plate 1477.4 at 1e5.
+CONVERGENCE_MEMORY_BYTES_PER_VOXEL: int = 1411
 # Inside voxels at h covered by all three shapes: from the largest of their smallest rows
 # (block 105 105; tilted_plate 102 383; tilted_cylinder 101 913) to the smallest of their
 # largest rows (tilted_plate 1 009 714; tilted_cylinder 1 010 137; block 3 000 000).

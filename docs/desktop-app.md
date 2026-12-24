@@ -307,14 +307,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. At present the number has no effect on the analysis: no step of it uses the
-number, so its time, its load on the processor and its result stay the same
+to the number available. The distance field of the analysis runs on that many threads; fewer leave
+more of the processor to other programs, and the result is the same
 ([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
 the app; Cancel changes nothing.
 
-**Analysis > Analyze** reads the number when it starts. Find hot spots, Check convergence (h/2),
-Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), Analyze writes a
+**Analysis > Analyze** and **Check convergence (h/2)** read the number when they start. Find hot
+spots, Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), both write a
 warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
 menu item is disabled while the app works.
 
@@ -522,7 +522,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
-- **Maximum distance**: the largest distance from a point inside the casting to its surface.
+- **Maximum distance**: the largest distance from a voxel center inside the casting to its
+  surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
@@ -647,18 +648,21 @@ status bar and in the project list.
   are checked for watertightness one by one and give no warning; the faces where they touch are
   not cooling surface in the modulus. An inverted body that shares edges with another body, and
   two overlapping bodies that share an edge, are still reported only as not watertight.
-- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
-  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
-  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
-  thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
-  voxel spacing helps); too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
-  model lies far from the origin compared with the voxel spacing, so the same model stored with
-  other precision may give a different voxel mask (move the model nearer the origin); the
-  modulus is unreliable, may be too large, or is undefined; the surface is so large for the
-  voxel spacing that the area of a small feeding zone is less certain. Most say what to do, for example to
+- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
+  limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
+  (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
+  model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
+  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+  grid (the volume or surface check); a gap narrower than a voxel is closed (the gap check; use a
+  finer voxel spacing, or merge the bodies in CAD if they form one casting); separate bodies lie
+  less than one voxel diagonal apart, or touch or overlap and meet in a sharp notch, so the distance
+  field is not measured to the surface; too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  lies far from the origin compared with the voxel spacing, so the same model stored with other
+  precision may give a different voxel mask (move the model nearer the origin); the modulus is
+  unreliable, may be too large, or is undefined; the surface is so large for the voxel spacing that
+  the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
+  apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too.

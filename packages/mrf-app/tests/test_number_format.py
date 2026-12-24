@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
@@ -64,7 +65,7 @@ _MODULUS = ModulusRecord(
 
 def _warning(
     quantity: str,
-    value: float,
+    value: float | None,
     valid_min: float | None = None,
     valid_max: float | None = None,
 ) -> AnalysisWarning:
@@ -87,6 +88,7 @@ _WARNINGS = [
     _warning(UNRESOLVED_GAP_QUANTITY, 0.125),
     _warning(THIN_SECTION_QUANTITY, 0.125),
     _warning(HIDDEN_SECTION_QUANTITY, 0.0125),
+    _warning(BODY_GAP_QUANTITY, None, valid_min=0.0125),
     _warning(MODULUS_VOLUME_DEVIATION_QUANTITY, 0.125, valid_max=0.025),
     _warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.125),
 ]
