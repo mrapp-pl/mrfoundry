@@ -405,7 +405,7 @@ def test_an_edge_passes_through_a_border_only_from_one_side_to_the_other(
 ) -> None:
     # Issue #2254: every line here meets the surface on an edge or a corner of its triangles.
     vertices, faces = _box_with_face_centers()
-    box = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    box = shells_module._ShellGeometry(vertices, faces, vertices[faces], 1.0)
     for ends in ((start_m, end_m), (end_m, start_m)):
         segments = np.repeat(np.array([ends], dtype=np.float64), len(faces), axis=0)
         every_face = np.arange(len(faces))
@@ -423,7 +423,7 @@ def test_a_crossing_at_a_corner_of_many_triangles_is_tested_once(
     vertices = np.vstack([[[0.0, 0.0, 0.1]], rim])
     index = np.arange(count)
     faces = np.column_stack([np.zeros_like(index), 1 + index, 1 + (index + 1) % count])
-    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces], 1.0)
     segments = np.repeat(np.array([[[-0.1, 0.0, 0.15], [0.1, 0.0, 0.05]]]), count, axis=0)
     tested = []
     original = shells_module._sides
@@ -793,7 +793,9 @@ def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
     ball = t0.sphere(0.05).mesh
 
     def columns() -> shells_module._Columns | None:
-        return shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m).columns
+        return shells_module._ShellGeometry(
+            ball.vertices_m, ball.faces, ball.triangles_m, 1.0
+        ).columns
 
     first = columns()
     assert first is not None
@@ -810,14 +812,14 @@ def test_a_fine_patch_of_a_coarse_shell_gets_a_broad_phase_of_its_own() -> None:
     strips = np.tile(strips * [1.0, 0.01, 1.0], (2 * len(ball.faces) // 100 + 1, 1, 1))
     corners = np.concatenate([ball.triangles_m, strips])
     faces = np.arange(3 * len(corners)).reshape(-1, 3)
-    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners)
+    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners, 1.0)
     points = np.random.default_rng(2329).uniform(-0.005, 0.005, (500, 3))
     points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
     boxes = np.repeat((points * [1.0, 1.0, 0.0])[:, None, :], 2, axis=1)
     assert shell.columns is not None
     assert shell.columns.pairs(boxes) is None
-    kept = shells_module._inside(points, shell, 1.0, keep_columns=True)
-    np.testing.assert_array_equal(kept, shells_module._inside(points, shell, 1.0))
+    kept = shells_module._enclosures(points, shell, 1.0, keep_columns=True)
+    np.testing.assert_array_equal(kept, shells_module._enclosures(points, shell, 1.0))
     assert 0 < np.count_nonzero(kept) < len(points)
 
 
@@ -828,11 +830,11 @@ def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
     ball = t0.sphere(0.05).mesh
     if max_entries is not None:
         monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", max_entries)
-    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m)
+    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m, 1.0)
     points = np.random.default_rng(2329).uniform(-0.06, 0.06, (2000, 3))
     points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
-    plain = shells_module._inside(points, shell, ball.diagonal_m)
-    kept = shells_module._inside(points, shell, ball.diagonal_m, keep_columns=True)
+    plain = shells_module._enclosures(points, shell, ball.diagonal_m)
+    kept = shells_module._enclosures(points, shell, ball.diagonal_m, keep_columns=True)
     assert 0 < np.count_nonzero(plain) < len(points)
     np.testing.assert_array_equal(kept, plain)
     assert (shell.columns is None) == (max_entries is not None)

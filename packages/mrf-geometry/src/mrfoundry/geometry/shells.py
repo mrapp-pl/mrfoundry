@@ -49,7 +49,11 @@ bodies overlap. For a consistently oriented surface it is the winding-number rul
 (:attr:`ShellStructure.face_weights` gives the triangle weights that turn the signed ray
 crossings of the surface into the material count). The plain parity rule (inside when a
 ray crosses the surface an odd number of times) agrees with it only when no bodies overlap:
-it removes the overlap of two bodies (issue #23).
+it removes the overlap of two bodies (issue #23). A shell can also enclose a region more than
+once, when its own surfaces cross: two bodies that share a closed loop of edges can be separated
+the wrong way round (:mod:`mrfoundry.geometry.mesh_cleanup`), which gives such shells. Every
+test here therefore counts how often a shell encloses a point, with the direction of each
+crossing, so the material count does not depend on how the triangles were paired (issue #2461).
 
 **Overlap.** A body overlaps other shells when one of its test points lies in their
 material (their material count there is at least one). This catches bodies with flush
@@ -101,6 +105,7 @@ __all__ = [
     "ShellRole",
     "ShellStructure",
     "count_shells",
+    "covered_by_own_shell",
     "find_shells",
     "on_material_boundary",
     "overlapping_shells",
@@ -292,7 +297,7 @@ def _void_shells(
     if not outwards.any() or not inwards.any():
         return set()
     bodies = [
-        _ShellGeometry(mesh.vertices_m, mesh.faces[members[k]], triangles[members[k]])
+        _ShellGeometry(mesh.vertices_m, mesh.faces[members[k]], triangles[members[k]], volumes[k])
         for k in np.flatnonzero(outwards)
     ]
     diagonal = mesh.diagonal_m
@@ -301,7 +306,7 @@ def _void_shells(
         points = _test_points(triangles[members[k]], volumes[k], diagonal)
         inside = np.zeros(len(points), dtype=bool)
         for body in bodies:
-            inside |= _inside(points, body, diagonal)
+            inside |= _enclosures(points, body, diagonal) > 0
         if inside.all() if flipped else 2 * np.count_nonzero(inside) >= len(points):
             voids.add(k)
     return voids
@@ -339,7 +344,10 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     offset = _INSIDE_OFFSET_FRACTION * diagonal
     geometry = [
         _ShellGeometry(
-            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
+            mesh.vertices_m,
+            mesh.faces[shell.face_indices],
+            triangles[shell.face_indices],
+            shell.volume_m3,
         )
         for shell in shells
     ]
@@ -361,8 +369,9 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
             count = np.zeros(len(points), dtype=np.int64)
             inside: dict[int, NDArray[np.bool_]] = {}
             for j in others:
-                inside[j] = _inside(points, geometry[j], diagonal)
-                count += shells[j].role_sign * inside[j]
+                enclosures = _enclosures(points, geometry[j], diagonal)
+                inside[j] = enclosures > 0
+                count += shells[j].role_sign * enclosures
             # A body must not reach into material, a void must stay inside it.
             wrong = count >= 1 if body else count <= 0
             if not wrong.any():
@@ -429,6 +438,7 @@ class MaterialBoundary:
                     mesh.vertices_m,
                     mesh.faces[shell.face_indices],
                     mesh.vertices_m[mesh.faces[shell.face_indices]],
+                    shell.volume_m3,
                 ),
             )
             for shell in self._structure.shells
@@ -467,7 +477,9 @@ class MaterialBoundary:
         off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
         count = np.zeros(len(points), dtype=np.int64)
         for role_sign, geometry in self._shells:
-            count += role_sign * _inside(off, geometry, diagonal, keep_columns=not self._single_use)
+            count += role_sign * _enclosures(
+                off, geometry, diagonal, keep_columns=not self._single_use
+            )
         boundary: NDArray[np.bool_] = count <= 0
         return boundary
 
@@ -484,6 +496,41 @@ def on_material_boundary(
     result and the errors.
     """
     return MaterialBoundary(mesh, structure, single_use=True)(points_m, face_index)
+
+
+def covered_by_own_shell(
+    mesh: SurfaceMesh,
+    structure: ShellStructure,
+    points_m: NDArray[np.float64],
+    face_index: NDArray[np.int64],
+) -> NDArray[np.bool_]:
+    """Whether the shell of its own triangle encloses each point, just off the triangle.
+
+    The point is moved off the triangle to the side the shell does not enclose, by the offset
+    of the test points. Only a shell whose surfaces cross each other encloses it there.
+
+    Args:
+        mesh: The surface mesh the shells were found in.
+        structure: Its shells, from :func:`find_shells`; consistently oriented.
+        points_m: Points on the triangles, shape ``(n, 3)``.
+        face_index: Index into :attr:`SurfaceMesh.faces` of the triangle of each point.
+    """
+    diagonal = mesh.diagonal_m
+    covered = np.zeros(len(points_m), dtype=bool)
+    shell_of_point = structure.face_shell[face_index]
+    for k in np.unique(shell_of_point).tolist():
+        shell = structure.shells[k]
+        own = np.flatnonzero(shell_of_point == k)
+        corners = mesh.vertices_m[mesh.faces[face_index[own]]]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        away = math.copysign(1.0, shell.volume_m3) * normals / lengths[:, None]
+        off = points_m[own] + _INSIDE_OFFSET_FRACTION * diagonal * away
+        faces = mesh.faces[shell.face_indices]
+        geometry = _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces], shell.volume_m3)
+        covered[own] = _enclosures(off, geometry, diagonal) > 0
+    return covered
 
 
 def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:
@@ -562,10 +609,12 @@ class _ShellGeometry:
         vertices_m: NDArray[np.float64],
         faces: NDArray[np.int64],
         triangles_m: NDArray[np.float64],
+        volume_m3: float,
     ) -> None:
         self.vertices = vertices_m
         self.faces = faces
         self.triangles = triangles_m
+        self.orientation = 1 if volume_m3 > 0.0 else -1
 
     @cached_property
     def bounds(self) -> NDArray[np.float64]:
@@ -676,14 +725,18 @@ def _near_box(
     return found
 
 
-def _inside(
+def _enclosures(
     points: NDArray[np.float64],
     shell: _ShellGeometry,
     diagonal_m: float,
     *,
     keep_columns: bool = False,
-) -> NDArray[np.bool_]:
-    """Whether a closed shell encloses each point (parity of the crossings of +z rays).
+) -> NDArray[np.int64]:
+    """How often a closed shell encloses each point (signed crossings of +z rays).
+
+    One inside a shell and zero outside it. A shell whose surfaces cross each other can give two
+    or more, and a negative number where it is turned inside out: there it has no material, as in
+    the voxel grid. A shell of negative volume counts as if its triangles were reversed.
 
     The rays are shifted slightly in x and y so that they miss edges and vertices. With
     ``keep_columns`` the shell keeps its broad phase for the next call, which pays off when
@@ -692,7 +745,7 @@ def _inside(
     # A point that is not finite would fail the bounding-box test below and come out as
     # outside without notice.
     _require_finite(points, "points")
-    result = np.zeros(len(points), dtype=bool)
+    result = np.zeros(len(points), dtype=np.int64)
     triangles = shell.triangles
     if len(points) == 0 or len(triangles) == 0:
         return result
@@ -703,7 +756,7 @@ def _inside(
         coordinate = points[near, axis]
         near = near[(coordinate >= lo[axis]) & (coordinate <= hi[axis])]
     if len(near) < len(points):
-        result[near] = _inside(points[near], shell, diagonal_m, keep_columns=keep_columns)
+        result[near] = _enclosures(points[near], shell, diagonal_m, keep_columns=keep_columns)
         return result
     px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
     py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
@@ -738,10 +791,13 @@ def _inside(
         hit = ((wa > 0) & (wb > 0) & (wc > 0)) | ((wa < 0) & (wb < 0) & (wc < 0))
         wa, wb, wc, z, hit_points = wa[hit], wb[hit], wc[hit], z[hit], point_index[hit]
         z_hit = (wa * z[:, 0] + wb * z[:, 1] + wc * z[:, 2]) / (wa + wb + wc)
-        above = hit_points[z_hit > points[hit_points, 2]]
-        crossings += np.bincount(above, minlength=len(points))
-    inside: NDArray[np.bool_] = crossings % 2 == 1
-    return inside
+        above = z_hit > points[hit_points, 2]
+        # The ray leaves the shell through a triangle seen counterclockwise from above and
+        # enters it through one seen clockwise.
+        leaves = wa > 0
+        crossings += np.bincount(hit_points[above & leaves], minlength=len(points))
+        crossings -= np.bincount(hit_points[above & ~leaves], minlength=len(points))
+    return shell.orientation * crossings
 
 
 def _surfaces_cross(
