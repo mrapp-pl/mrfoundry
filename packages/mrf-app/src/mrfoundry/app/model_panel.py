@@ -305,5 +305,10 @@ class ModelPanel(QDockWidget):
             ImportWarningCode.UNIT_UNKNOWN: self.tr(
                 "The file declares no length unit or inconsistent units; an assumption was made."
             ),
+            ImportWarningCode.HIDDEN_BODIES: self.tr(
+                "The file has bodies that are hidden in CAD; they were read as part of the "
+                "casting. If they do not belong to it, delete them in CAD and export the model "
+                "again."
+            ),
         }
         return messages.get(known)

@@ -1,4 +1,4 @@
-"""Tests of the texts of a value outside its limit (issue #1765)."""
+"""Tests of the texts of a value outside its limit (issues #1765 and #1997)."""
 
 import math
 from decimal import Decimal
@@ -25,6 +25,32 @@ def test_a_value_below_gets_digits_only_where_the_usual_ones_hide_it(
     value: float, limit: float, texts: tuple[str, str]
 ) -> None:
     assert outside_limit_texts(value, limit, side="below", value_spec=".2f") == texts
+
+
+@pytest.mark.parametrize(
+    ("value", "limit", "texts"),
+    [
+        (0.0002, 4.0, ("0.0002", "4")),
+        (0.00346, 4.0, ("0.00346", "4")),
+        (0.000123456, 4.0, ("0.000123", "4")),
+        (1e-300, 4.0, ("1e-300", "4")),
+        (0.00346, 0.004, ("0.00346", "0.004")),
+        # Three digits would write the value above this limit, or as this limit.
+        (0.003456, 0.003458, ("0.003456", "0.003458")),
+        (0.001, 0.00100000049, ("0.001", "0.0010000005")),
+        (0.005, 4.0, ("0.01", "4")),
+        (0.0, 4.0, ("0.00", "4")),
+    ],
+)
+def test_a_value_that_is_not_zero_never_reads_as_zero(
+    value: float, limit: float, texts: tuple[str, str]
+) -> None:
+    # Issue #1997.
+    assert outside_limit_texts(value, limit, side="below", value_spec=".2f") == texts
+
+
+def test_a_negative_value_above_its_limit_never_reads_as_zero() -> None:
+    assert outside_limit_texts(-0.0002, -1.0, side="above", value_spec=".2f") == ("-0.0002", "-1")
 
 
 def test_a_value_above_its_limit_with_significant_digits() -> None:
@@ -61,6 +87,8 @@ def test_a_spec_that_cannot_be_extended_is_rejected(spec: str) -> None:
 @example(value=4.0, limit=math.nextafter(4.0, 0.0), spec=".6g", in_full=False)
 @example(value=4.0, limit=math.nextafter(4.0, 5.0), spec=".2f", in_full=True)
 @example(value=0.3, limit=math.nextafter(0.3, 0.0), spec=".2f", in_full=False)
+@example(value=0.0002, limit=4.0, spec=".2f", in_full=False)
+@example(value=0.001, limit=math.nextafter(0.001, 1.0), spec=".2f", in_full=False)
 def test_the_texts_are_in_the_order_of_the_numbers(
     value: float, limit: float, spec: str, in_full: bool
 ) -> None:
@@ -76,9 +104,11 @@ def test_the_texts_are_in_the_order_of_the_numbers(
     )
     assert (Decimal(value_text) > Decimal(limit_text)) == (value > limit)
     assert Decimal(value_text) != Decimal(limit_text)
-    # The usual text stays wherever it already reads outside the usual text of the limit.
+    assert Decimal(value_text) != 0
+    # The usual text stays wherever it already reads outside the usual text of the limit and
+    # does not write the value as zero.
     usual = f"{value:{spec}}", f"{limit:{spec}}"
-    if Decimal(usual[0]) != Decimal(usual[1]):
+    if Decimal(usual[0]) != Decimal(usual[1]) and Decimal(usual[0]) != 0:
         assert (value_text, limit_text) == usual
 
 
