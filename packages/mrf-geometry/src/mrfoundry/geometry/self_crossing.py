@@ -6,7 +6,7 @@ but it encloses the region where the arms cross twice. The volume enclosed by th
 (issue #2519). Two separate bodies in the same place are found by
 :func:`~mrfoundry.geometry.shells.overlapping_shells`, which compares shells with each other only.
 
-**Method.** A regular grid of parallel rays is sent through each shell, oblique to the axes of the
+**Method.** A regular grid of parallel rays is sent through each shell, not along an axis of the
 model, because most castings have walls along them. Along a ray the number of times the shell
 encloses the point is counted, with the direction of each crossing, as for the material count
 (:mod:`mrfoundry.geometry.shells`). A sound shell encloses every point once or not at all. The
@@ -21,10 +21,12 @@ shell, or when the crossing is on average thicker than :data:`MIN_THICKNESS_FRAC
 bounding-box diagonal of the shell along each of three directions at right angles.
 
 **What it misses.** A crossing below both limits, and one so narrow across the rays that none of
-them meets it: the rays of a single shell are ``sqrt(A / RAYS)`` apart, where ``A`` is the area of
-its bounding box seen along the rays: 1.2 mm for 300 x 300 mm. Several shells share the rays. Shells
-that only touch themselves are not reported. The surface must be watertight and consistently
-oriented; a ray whose crossings do not add up to zero is left out.
+them meets it. The rays of a single shell are ``sqrt(A / RAYS)`` apart, where ``A`` is the area of
+its bounding box seen along the rays: 1.2 mm for 300 x 300 mm. In a mesh of several shells they are
+as far apart in each shell as in the largest one. A shell that would get fewer than
+:data:`MIN_RAYS_PER_SHELL` gets that many, and with more than :data:`MAX_RAYS` in all the shells get
+fewer in proportion. Shells that only touch themselves are not reported. The surface must be
+watertight and consistently oriented; a ray whose crossings do not add up to zero is left out.
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ from mrfoundry.geometry.shells import _INSIDE_OFFSET_FRACTION, ShellStructure
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
+    "MAX_RAYS",
+    "MIN_RAYS_PER_SHELL",
     "MIN_THICKNESS_FRACTION",
     "MIN_VOLUME_SHARE",
     "RAYS",
@@ -48,7 +52,14 @@ __all__ = [
 ]
 
 RAYS: Final = 2**16
-"""Rays sent through a mesh, shared equally by its shells. A numerical parameter."""
+"""Rays sent through the shell with the largest footprint. A numerical parameter."""
+
+MIN_RAYS_PER_SHELL: Final = 2**10
+"""Fewest rays of a shell. A numerical parameter."""
+
+MAX_RAYS: Final = 2**20
+"""Most rays sent through a mesh, apart from those of :data:`MIN_RAYS_PER_SHELL`. A software limit
+on the time."""
 
 MIN_VOLUME_SHARE: Final = 1e-3
 """Share of the volume of a shell, counted wrongly, from which a crossing is reported. A software
@@ -56,18 +67,16 @@ limit: the volume is then right to 0.1 % without a warning."""
 
 MIN_THICKNESS_FRACTION: Final = 5e-3
 """Mean thickness of a crossing, as a fraction of the bounding-box diagonal of its shell, from
-which it is reported whatever its volume. A software limit: five times the largest distance
-between the triangles and the surface of a STEP model at the default tessellation."""
+which it is reported whatever its volume. A software limit: for a STEP model of one body, five times
+the largest distance between the triangles and the surface at the default tessellation."""
 
-# Fewest rays of a shell in a mesh of many shells. A numerical parameter.
-_MIN_RAYS_PER_SHELL: Final = 256
 # Upper bound on the (row of rays, triangle) pairs held at once. A software limit on memory.
 _ROW_CHUNK: Final = 1_000_000
 # Margin of the span of a triangle on a row, in distances between rays: far above the rounding
 # error; the rays in it are tested exactly afterwards.
 _SPAN_MARGIN: Final = 1e-6
-# Directions of the rays, one per row, oblique to the axes: the axes turned by 0.5 rad about z, then
-# by 0.6 rad about x. The angles are a numerical choice.
+# Directions of the rays, one per row, none along an axis: the axes turned by 0.5 rad about z, then
+# by 0.6 rad about the turned x axis. The angles are a numerical choice.
 _TURN_Z, _TURN_X = 0.5, 0.6
 _DIRECTIONS: Final = np.array(
     [
@@ -127,21 +136,19 @@ def find_self_crossings(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[S
     corners = (mesh.vertices_m - mesh.bounds_m.mean(axis=0)) @ _DIRECTIONS.T
     triangles = corners[mesh.faces]
     del corners
-    first = _count_along(triangles, structure, 2)
+    diagonal = _shell_diagonals(mesh, structure)
+    # Shorter lengths are the rounding noise between faces that only touch.
+    noise_m = _INSIDE_OFFSET_FRACTION * diagonal
+    first = _count_along(triangles, structure, 2, noise_m)
     # Nearly every mesh ends here, after one of the three directions.
     if not np.any(first.wrong > 0.0):
         return ()
-    results = [first, *(_count_along(triangles, structure, axis) for axis in (0, 1))]
+    results = [first, *(_count_along(triangles, structure, axis, noise_m) for axis in (0, 1))]
     thickness = np.min([result.thickness_m for result in results], axis=0)
     # The direction that saw the most: a flat crossing hides from the rays along it.
     best = np.argmax([result.wrong for result in results], axis=0)
     wrong = np.array([results[best[k]].wrong[k] for k in range(count)])
-    diagonal = _shell_diagonals(mesh, structure)
     reported = (wrong > MIN_VOLUME_SHARE * volume) | (thickness > MIN_THICKNESS_FRACTION * diagonal)
-    # Faces that only touch have rounding noise between them.
-    reported &= np.max([result.thickness_m for result in results], axis=0) > (
-        _INSIDE_OFFSET_FRACTION * diagonal
-    )
     return tuple(
         SelfCrossing(
             shell=k,
@@ -217,9 +224,15 @@ def _span(
 
 
 def _count_along(
-    triangles_m: NDArray[np.float64], structure: ShellStructure, axis: int
+    triangles_m: NDArray[np.float64],
+    structure: ShellStructure,
+    axis: int,
+    noise_m: NDArray[np.float64],
 ) -> _Counted:
-    """Send the rays along a coordinate axis through every shell and count along each."""
+    """Send the rays along a coordinate axis through every shell and count along each.
+
+    Lengths up to ``noise_m``, one value per shell, are left out.
+    """
     count = len(structure.shells)
     shell_of_face = structure.face_shell
     # Coordinates as (across, across, along). A cyclic order keeps the orientation.
@@ -230,10 +243,12 @@ def _count_along(
     np.maximum.at(high, shell_of_face, triangles.max(axis=1))
     extent = high[:, :2] - low[:, :2]
     footprint = extent[:, 0] * extent[:, 1]
-    rays = max(RAYS // count, _MIN_RAYS_PER_SHELL)
+    share = footprint / max(float(footprint.max()), np.finfo(np.float64).tiny)
+    share *= min(1.0, MAX_RAYS / (RAYS * float(np.maximum(share.sum(), 1.0))))
+    rays = np.maximum(np.ceil(RAYS * share), MIN_RAYS_PER_SHELL)
     # A shell without a footprint has no volume.
     distance = np.sqrt(np.where(footprint > 0.0, footprint, 1.0) / rays)
-    dims = np.clip(np.ceil(extent / distance[:, None]), 1, rays).astype(np.int64)
+    dims = np.clip(np.ceil(extent / distance[:, None]), 1, rays[:, None]).astype(np.int64)
     step = np.where(footprint[:, None] > 0.0, extent, 1.0) / dims
     origin = low[:, :2] + step * np.array(_SHIFT)
     first_ray = np.concatenate([[0], np.cumsum(dims[:, 0] * dims[:, 1])])
@@ -300,6 +315,7 @@ def _count_along(
     length[lasts] = 0.0
     length[~usable] = 0.0
     shell_of_ray = np.searchsorted(first_ray, ray[heads], side="right") - 1
+    length[length <= np.repeat(noise_m[shell_of_ray], sizes)] = 0.0
     area = (step[:, 0] * step[:, 1])[shell_of_ray]
     repeated = np.add.reduceat(np.maximum(enclosed - 1, 0) * length, heads)
     inside_out = np.add.reduceat(np.maximum(-enclosed, 0) * length, heads)

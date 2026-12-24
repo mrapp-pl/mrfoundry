@@ -505,10 +505,10 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "CAD if they form one casting."
         ),
         "self_crossing": (
-            "The surface of the model runs through itself; the analysis fills these places once, "
-            "but the volume of the surface is wrong, and faces inside the metal count as cooling "
-            "surface, so the modulus is too small there. Join the parts that run through each "
-            "other into one solid in CAD."
+            "The surface of the model runs through itself, so its volume is wrong: it counts "
+            "places more than once or inside out. Faces inside the metal can count as cooling "
+            "surface, so the modulus can be wrong there. Join the parts that run through each "
+            "other into one solid in CAD, or repair the part that is turned inside out."
         ),
         "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
         "unit_unknown": (

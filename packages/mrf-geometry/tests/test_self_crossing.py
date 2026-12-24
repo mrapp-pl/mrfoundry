@@ -103,7 +103,7 @@ def test_the_import_names_the_crossing_and_the_volume_is_withheld() -> None:
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert warning.code in VOLUME_UNRELIABLE_CODES
     assert warning.message.startswith("the surface runs through itself; ")
-    assert "(0.000232 m3) counts about 8e-06 m3 more than once" in warning.message
+    assert "(0.000232 m3) counts about 8e-06 m3 more than once," in warning.message
     assert "into one solid in CAD" in warning.message
     assert "merge the bodies" not in warning.message
 
@@ -132,14 +132,14 @@ def test_an_inverted_bar_has_the_same_crossing() -> None:
 
 
 def test_a_place_enclosed_three_times_counts_twice_too_often() -> None:
-    # The path goes round twice, so that the first arm is crossed twice in the same cube.
+    # The last arm runs along the first from x = -0.1 to 0.05 m, and the fourth one crosses both
+    # at x = 0, where the place is enclosed three times.
     path = (
-        *LOOP,
-        *((0.1, -0.1), (-0.1, -0.1), (-0.1, 0.0), (0.05, 0.0)),
+        *((-0.1, 0.0), (0.1, 0.0), (0.1, 0.1), (0.0, 0.1), (0.0, -0.1)),
+        *((-0.2, -0.1), (-0.2, 0.0), (0.05, 0.0)),
     )
-    # The last arm runs along the first from x = 0 to 0.05.
     (crossing,) = _crossings(_bar(path))
-    assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3 + 0.05 * BAR_M**2, rel=VOLUME_RTOL)
+    assert crossing.repeated_volume_m3 == pytest.approx(0.15 * BAR_M**2 + CUBE_M3, rel=VOLUME_RTOL)
 
 
 def test_an_end_that_is_turned_inside_out_is_reported() -> None:
@@ -147,18 +147,68 @@ def test_an_end_that_is_turned_inside_out_is_reported() -> None:
     mesh = _bar(((0.0, 0.0), (0.1, 0.0), (0.2, 0.0)), twisted=True)
     (crossing,) = _crossings(mesh)
     assert crossing.inside_out_volume_m3 > 0.1 * mesh.volume_m3
-    assert _codes(mesh) == [ImportWarningCode.SELF_CROSSING]
-
-
-def test_a_thick_crossing_is_found_in_a_large_casting() -> None:
-    # The cube is less than 0.1 % of the volume, but the modulus is wrong around it.
-    long = _bar(((0.0, 0.0), (0.9, 0.0), (0.9, 0.1), (0.1, 0.1), (0.1, -0.08)))
-    block = trimesh.creation.box(bounds=[[0.0, 0.2, -0.3], [0.9, 0.9, 0.3]])
-    mesh = _joined(long, SurfaceMesh.from_arrays(block.vertices, block.faces))
-    (crossing,) = _crossings(mesh)
-    assert crossing.shell == 0
     (warning,) = check_surface_mesh(mesh, source_unit="mm")
-    assert warning.message.startswith("1 of the 2 closed shells of the surface run")
+    assert warning.code is ImportWarningCode.SELF_CROSSING
+    assert "subtracts about" in warning.message
+    assert "more than once" not in warning.message
+
+
+def _serpentine(arms: int, end_y_m: float) -> SurfaceMesh:
+    """A bar in arms of 1 m, 40 mm apart, whose last end turns back to ``end_y_m``."""
+    pitch_m = 2 * BAR_M
+    path: list[tuple[float, float]] = []
+    for k in range(arms):
+        ends = ((0.0, k * pitch_m), (1.0, k * pitch_m))
+        path += ends if k % 2 == 0 else ends[::-1]
+    # Around the end of the last arm and back through it.
+    _, y = path.pop()
+    return _bar((*path, (0.5, y), (0.5, end_y_m)))
+
+
+def test_a_thick_crossing_is_reported_whatever_its_share_of_the_volume() -> None:
+    # One cube of a bar 1200 times as long as thick, but the modulus is wrong around it.
+    arms = 24
+    top_m = (arms - 1) * 2 * BAR_M
+    sound, crossed = (_serpentine(arms, top_m - gap_m) for gap_m in (0.019, 0.06))
+    assert _crossings(sound) == ()
+    (crossing,) = _crossings(crossed)
+    assert crossing.wrong_volume_m3 < self_crossing.MIN_VOLUME_SHARE * crossed.volume_m3
+    assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3, rel=0.2)
+
+
+def test_a_thin_crossing_is_reported_from_its_share_of_the_volume() -> None:
+    # The last arm runs along the first, sunk into it by 0.1 mm or 2 mm over 20 mm: both are thinner than
+    # 0.5 % of the diagonal.
+    for sunk_m, reported in ((0.0001, False), (0.002, True)):
+        mesh = _bar(
+            (
+                (0.0, 0.0),
+                (0.6, 0.0),
+                (0.6, 0.1),
+                (-0.1, 0.1),
+                (-0.1, 0.02 - sunk_m),
+                (0.02, 0.02 - sunk_m),
+            )
+        )
+        share = BAR_M * BAR_M * sunk_m / mesh.volume_m3
+        assert (share > self_crossing.MIN_VOLUME_SHARE) == reported
+        assert (len(_crossings(mesh)) == 1) == reported
+
+
+def test_a_self_crossing_body_that_overlaps_another_gives_both_warnings() -> None:
+    block = trimesh.creation.box(bounds=[[-0.05, -0.05, -0.05], [0.03, 0.05, 0.05]])
+    mesh = _joined(CROSSED, SurfaceMesh.from_arrays(block.vertices, block.faces))
+    assert _codes(mesh) == [ImportWarningCode.SELF_CROSSING, ImportWarningCode.OVERLAPPING_SHELLS]
+    message = check_surface_mesh(mesh, source_unit="mm")[0].message
+    assert message.startswith("1 of the 2 closed shells of the surface run")
+
+
+def test_the_result_does_not_depend_on_the_size_of_the_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    whole = _crossings(CROSSED)
+    monkeypatch.setattr(self_crossing, "_ROW_CHUNK", 500)
+    assert _crossings(CROSSED) == whole
 
 
 def _tube(outer_m: float, wall_m: float, sides: tuple[int, int]) -> SurfaceMesh:
@@ -202,7 +252,8 @@ def test_facets_that_barely_cut_through_a_thin_wall_give_no_warning() -> None:
         assert _codes(mesh) == []
     # The second one does cut through itself, by less than is worth a warning.
     found = [
-        self_crossing._count_along(mesh.triangles_m, find_shells(mesh), 0) for mesh in (sound, cut)
+        self_crossing._count_along(mesh.triangles_m, find_shells(mesh), 0, np.zeros(1))
+        for mesh in (sound, cut)
     ]
     assert found[0].wrong[0] == 0.0
     assert 0.0 < found[1].wrong[0] < 1e-3 * cut.volume_m3
@@ -251,10 +302,18 @@ def test_a_flat_closed_shell_has_no_crossing() -> None:
     assert _crossings(SurfaceMesh.from_arrays(corners, np.array([[0, 1, 2], [0, 2, 1]]))) == ()
 
 
-def test_the_crossing_is_found_among_many_bodies() -> None:
-    sphere = trimesh.creation.icosphere(subdivisions=1, radius=0.01)
+@pytest.mark.parametrize("count", [20, 300])
+def test_small_bodies_do_not_take_the_rays_of_the_casting(count: int) -> None:
+    sphere = trimesh.creation.icosphere(subdivisions=1, radius=0.005)
     spheres = [
-        SurfaceMesh.from_arrays(sphere.vertices + np.array([0.03 * k, 1.0, 0.0]), sphere.faces)
-        for k in range(300)
+        SurfaceMesh.from_arrays(sphere.vertices + np.array([0.012 * k, 1.0, 0.0]), sphere.faces)
+        for k in range(count)
     ]
-    assert [crossing.shell for crossing in _crossings(_joined(*spheres, CROSSED))] == [300]
+    thin = _bar((*LOOP, (0.1, -0.08)), BAR_M / 2)
+    rng = np.random.default_rng(1)
+    for _ in range(3):
+        rotation, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+        mesh = _moved(_joined(*spheres, thin), rotation * np.linalg.det(rotation), 0.0)
+        (crossing,) = _crossings(mesh)
+        assert crossing.shell == count
+        assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3 / 8, rel=0.1)

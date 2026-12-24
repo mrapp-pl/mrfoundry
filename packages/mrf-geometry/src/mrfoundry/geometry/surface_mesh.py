@@ -394,7 +394,7 @@ def _self_crossing_warning(
 
     ``overlapping`` are the shells the overlap warning names. One of them that crosses itself only
     because the edges it shares with another body were paired the wrong way round is left to that
-    warning: in CAD the bodies overlap, and neither runs through itself.
+    warning: in CAD the bodies overlap.
     """
     # Imported here: these modules build on SurfaceMesh.
     from mrfoundry.geometry.self_crossing import find_self_crossings
@@ -416,13 +416,19 @@ def _self_crossing_warning(
         if count == 1
         else f"{len(crossings)} of the {count} closed shells of the surface run through themselves"
     )
-    wrong_m3 = sum(crossing.wrong_volume_m3 for crossing in crossings)
+    repeated_m3 = sum(crossing.repeated_volume_m3 for crossing in crossings)
+    inside_out_m3 = sum(crossing.inside_out_volume_m3 for crossing in crossings)
+    counted = []
+    if repeated_m3 > 0.0:
+        counted.append(f"counts about {repeated_m3:.3g} m3 more than once")
+    if inside_out_m3 > 0.0:
+        counted.append(f"subtracts about {inside_out_m3:.3g} m3 where it is turned inside out")
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
-        f"{subject}; the analysis fills these places once, but the volume enclosed by the surface "
-        f"({mesh.volume_m3:.6g} m3) counts about {wrong_m3:.3g} m3 more than once or inside out, "
-        "and the faces inside the metal count as cooling surface, so the modulus is too small "
-        "there; join the parts that run through each other into one solid in CAD",
+        f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "
+        f"{' and '.join(counted)}, and faces inside the metal can count as cooling surface, so "
+        "the modulus can be wrong there; join the parts that run through each other into one "
+        "solid in CAD, or repair the part that is turned inside out",
     )
 
 

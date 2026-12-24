@@ -12,7 +12,7 @@ import trimesh
 from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots, zone_moduli
 from mrfoundry.analysis.modulus import casting_modulus
-from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
@@ -211,6 +211,9 @@ def test_bodies_separated_the_wrong_way_round_keep_the_area(
     assert count == 4
     # As the reader of an STL file gives it.
     assert separated.is_watertight
+    # One of the shells crosses itself, but in CAD the bodies only overlap.
+    codes = {warning.code for warning in check_surface_mesh(separated, source_unit="mm")}
+    assert ImportWarningCode.SELF_CROSSING not in codes
     for surface in (own, own.triangles_m, joined, separated):
         result = casting_modulus(grid, surface)
         assert result.cooling_area_m2 == pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL)
