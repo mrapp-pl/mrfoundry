@@ -479,7 +479,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   spacing helps; giving the thinnest wall does not.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
-  Give a finer spacing or the thinnest wall.
+  Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
+  stored by an earlier version names no spacing; run **Analysis > Analyze** again to get one.
 - "Only N voxels across the smallest dimension of the model (at least M are needed); the
   distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel
   spacing." Enter a thinnest wall that is not thicker than the model, or a finer spacing, in
