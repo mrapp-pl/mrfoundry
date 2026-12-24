@@ -119,42 +119,23 @@ def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) ->
     )
 
 
-def is_beyond_rounding(first: LoggedNumber, second: LoggedNumber, name: str) -> bool:
-    """Return whether two values differ by more than one step of the last significant digit.
+def is_beyond_rounding(first: LoggedNumber, second: LoggedNumber) -> bool:
+    """Return whether two finite values of one unit differ by more than one step of the last digit.
 
-    A computed value has :data:`DIGITS` of them, also when it is shown with more digits before the
-    decimal mark. The larger step of the two counts. Integers of a unit that is not converted are
-    exact.
-
-    Args:
-        first: A finite value.
-        second: Another one with the same unit.
-        name: The key of the quantity without its unit suffix.
+    A computed value has :data:`DIGITS` significant digits here, also when it is shown with more
+    before the decimal mark. The larger step of the two counts. Integers are exact.
     """
-    _, convert = _display_unit(name, first.unit)
-    shown = [_shown(number.value, convert) for number in (first, second)]
-    if any(x is None for x in shown):  # below absolute zero
-        convert = _same
-        shown = [_shown(number.value, convert) for number in (first, second)]
+    values = []
     steps = [Decimal(0)]
-    for number, exact in zip((first, second), shown, strict=True):
-        assert exact is not None
-        if exact != 0 and not (isinstance(number.value, int) and convert is _same):
+    for number in (first, second):
+        is_length = is_same_unit(number.unit, "m")
+        zero = (units.LENGTH_ZERO_BELOW_M,) if is_length else ()
+        exact = Decimal(repr(units.display_zero(float(number.value), *zero)))
+        values.append(exact)
+        if exact != 0 and not isinstance(number.value, int):
             digits = EXACT_DIGITS if number.origin == "entered" else DIGITS
             steps.append(Decimal(1).scaleb(exact.adjusted() - digits + 1))
-    low, high = shown
-    assert low is not None
-    assert high is not None
-    return abs(high - low) > max(steps)
-
-
-def _shown(value: float, convert: Callable[[float], float]) -> Decimal | None:
-    """Return a value in its display unit with all digits, ``None`` if it has none there."""
-    try:
-        exact = Decimal(repr(units.display_zero(convert(float(value)))))
-    except ValueError:
-        return None
-    return exact if exact.is_finite() else None
+    return abs(values[1] - values[0]) > max(steps)
 
 
 def write_value(

@@ -29,6 +29,7 @@ from mrfoundry.assistant.answering import (
     answer_question,
 )
 from mrfoundry.assistant.call_log import CallLog
+from mrfoundry.assistant.comparison import UNKNOWN_ERROR
 from mrfoundry.assistant.languages import UnsupportedLanguageError
 from mrfoundry.assistant.provider import (
     AssistantMessage,
@@ -151,6 +152,36 @@ def test_program_writes_the_calculated_values(fine: ToolContext) -> None:
         (AnswerPartKind.LOGGED_VALUE, "call-3", "/zones/0/modulus_m"),
         (AnswerPartKind.LOGGED_VALUE, "call-3", "/zones/1/modulus_m"),
     ]
+
+
+def test_program_writes_the_order_of_the_zones_with_a_warning(fine: ToolContext) -> None:
+    log = CallLog()
+    references = [f"[[call-1:/zones/{index}/modulus_m]]" for index in (0, 1)]
+    provider = ScriptedProvider(
+        [
+            AssistantMessage("", (ToolRequest("a", "feeding_zones", {}),)),
+            AssistantMessage("", (ToolRequest("b", "compare_values", {"references": references}),)),
+            AssistantMessage("The zones: [[call-2:/ascending]]."),
+        ]
+    )
+    result = answer_question(
+        provider,
+        read_only_registry(log),
+        log,
+        fine,
+        [UserMessage(QUESTION)],
+        StandIns(),
+        language="en",
+        instructions="Help the engineer.",
+        max_turns=4,
+        max_tool_calls=3,
+    )
+    assert result.answer is not None
+    assert result.answer.text.startswith(
+        "The zones: 2 compared values, the smallest first (see the warning): "
+        "modulus of zone 2 = 9.51 mm; modulus of zone 1 = 16.2 mm."
+    )
+    assert result.answer.text.count(UNKNOWN_ERROR.message) == 1
 
 
 @pytest.mark.parametrize(

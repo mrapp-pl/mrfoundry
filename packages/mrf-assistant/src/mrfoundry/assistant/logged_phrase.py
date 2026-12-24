@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from itertools import pairwise
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import LoggedData, LoggedNumber, ToolCallRecord
@@ -108,15 +109,10 @@ class CallView:
         self.record = record
         self._shown_names: set[str] | None = None
 
-    @property
-    def data(self) -> Mapping[str, Any]:
-        """The data of the output."""
-        assert self.record.output is not None
-        return self.record.output.data
-
     def field(self, field: tuple[str, ...]) -> Iterator[Entry]:
         """Yield all entries of the output with this :attr:`Entry.field`, also the empty ones."""
-        for path in _statements(self.data):
+        assert self.record.output is not None
+        for path in _statements(self.record.output.data):
             entry = self.entry(path)
             assert entry is not None
             if entry.field == field:
@@ -483,6 +479,17 @@ def part_name(entry: Entry, wording: Wording) -> str | None:
     if part is None and names_its_item(entry):
         part = entry.levels[-3].key
     return None if part is None else f"{_part(part, wording).name} {entry.value}"
+
+
+def has_clear_parts(entry: Entry) -> bool:
+    """Return whether every item on the way to an entry has a number that can be shown."""
+    try:
+        for outer, level in pairwise(entry.levels):
+            if level.is_index and isinstance(level.value, Mapping):
+                _own_key(outer.value, int(level.key), outer.key)
+    except UnclearPartError:
+        return False
+    return True
 
 
 def is_part_number(entry: Entry) -> bool:

@@ -21,7 +21,7 @@ warning :data:`UNKNOWN_ERROR_CODE`, unless every value states its uncertainty.
 The result is no judgment: that a zone has the smallest modulus does not say that it is fed.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Final
 
@@ -29,7 +29,13 @@ from pydantic import Field, ValidationError
 
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.display_value import is_beyond_rounding, is_finite, is_same_unit
-from mrfoundry.assistant.logged_phrase import CallView, Entry, is_part_number, is_vector
+from mrfoundry.assistant.logged_phrase import (
+    CallView,
+    Entry,
+    has_clear_parts,
+    is_part_number,
+    is_vector,
+)
 from mrfoundry.assistant.tool_data import ToolInput, ToolOutput
 from mrfoundry.assistant.tools import Tool, ToolContext, ToolRefusedError, ToolResult
 
@@ -60,21 +66,20 @@ COMPARISON_PATHS: Final = ("/smallest", "/largest", "/ascending")
 """The entries of a :class:`Comparison` that an answer can show."""
 
 MAX_COMPARED: Final = 100
+"""So many values can be compared at once."""
 
-_REFERENCE: Final = r"\[\[call-[0-9]{1,9}:/[^:\[\]\n]*\]\]"
+_REFERENCE: Final = r"^\[\[call-[0-9]{1,9}:/[^:\[\]\n]*\]\]$"
 _UNCERTAINTY: Final = "_uncertainty"
 
 
 class CompareInput(ToolInput):
-    references: tuple[Annotated[str, Field(pattern=f"^{_REFERENCE}$", max_length=300)], ...] = (
-        Field(
-            min_length=2,
-            max_length=MAX_COMPARED,
-            description=(
-                "References of the values, copied from one tool result, such as "
-                "[[call-2:/zones/0/modulus_m]]."
-            ),
-        )
+    references: tuple[Annotated[str, Field(pattern=_REFERENCE, max_length=300)], ...] = Field(
+        min_length=2,
+        max_length=MAX_COMPARED,
+        description=(
+            "References of the values, copied from one tool result, such as "
+            "[[call-2:/zones/0/modulus_m]]."
+        ),
     )
 
 
@@ -133,8 +138,8 @@ def compare(
     Raises:
         ToolRefusedError: if the values cannot be compared.
     """
-    if len(set(references)) != len(references):
-        raise ToolRefusedError("a reference is there twice")
+    if repeated := [ref for index, ref in enumerate(references) if ref in references[:index]]:
+        raise ToolRefusedError(f"{repeated[0]} is given twice")
     places = [split_reference(reference) for reference in references]
     call_ids = {call_id for call_id, _ in places}
     if len(call_ids) != 1:
@@ -161,6 +166,7 @@ def compare(
     others = {
         reference: entry
         for entry in view.field(first.entry.field)
+        if entry.number is None or entry.number.origin != "argument"
         if (reference := f"[[{record.call_id}:{entry.path}]]") not in references
     }
     comparison = Comparison(
@@ -183,10 +189,12 @@ def _value(view: CallView, path: str, reference: str) -> _Value:
     entry = view.entry(path)
     if entry is not None and entry.value is None:
         raise ToolRefusedError(f"{reference} has no value; leave it out, the program says so")
-    if entry is None or entry.number is None or entry.path != path:
+    if entry is None or entry.number is None:
         raise ToolRefusedError(f"{reference} is no number of a result")
     if entry.number.origin == "argument":
         raise ToolRefusedError(f"{reference} repeats an argument that you chose")
+    if not has_clear_parts(entry):
+        raise ToolRefusedError(f"{reference} belongs to a part without a clear number")
     if is_part_number(entry):
         raise ToolRefusedError(f"{reference} is the number of a part, not a value")
     if any(is_vector(level.key) for level in entry.levels):
@@ -205,18 +213,12 @@ def _has_value(entry: Entry) -> bool:
 def _uncertainty(view: CallView, entry: Entry) -> float | None:
     """Return the uncertainty that the result states next to a value, ``None`` without one."""
     assert entry.number is not None
+    unit_suffix = entry.key.removeprefix(entry.quantity)
     parent = entry.path.rpartition("/")[0]
-    holder = entry.levels[-2].value if len(entry.levels) > 1 else view.data
-    for key in holder if isinstance(holder, Mapping) else ():
-        other = view.entry(f"{parent}/{key}")
-        if (
-            other is not None
-            and other.number is not None
-            and other.quantity == entry.quantity + _UNCERTAINTY
-            and is_same_unit(other.number.unit, entry.number.unit)
-        ):
-            return other.number.value
-    return None
+    other = view.entry(f"{parent}/{entry.quantity}{_UNCERTAINTY}{unit_suffix}")
+    if other is None or other.number is None:
+        return None
+    return other.number.value if is_same_unit(other.number.unit, entry.number.unit) else None
 
 
 def has_known_errors(record: ToolCallRecord, references: Sequence[str]) -> bool:
@@ -232,9 +234,7 @@ def _is_like(low: _Value, high: _Value) -> bool:
     """Return whether ``high`` is not distinguishable from the smaller ``low``."""
     stated = (low.uncertainty or 0.0) + (high.uncertainty or 0.0)
     is_beyond_uncertainty = high.number.value - low.number.value > stated
-    return not (
-        is_beyond_uncertainty and is_beyond_rounding(low.number, high.number, low.entry.quantity)
-    )
+    return not (is_beyond_uncertainty and is_beyond_rounding(low.number, high.number))
 
 
 def logged_comparison(

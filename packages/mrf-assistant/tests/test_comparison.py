@@ -374,30 +374,28 @@ def test_every_order_is_the_order_of_the_values(values_m: list[float]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "unit", "name", "origin", "expected"),
+    ("first", "second", "unit", "origin", "expected"),
     [
-        (0.0120, 0.01211, "m", "modulus", "computed", True),
-        (0.0120, 0.01210, "m", "modulus", "computed", False),
-        (0.0120, 0.01201, "m", "modulus", "entered", True),
-        (0.0999, 0.10001, "m", "modulus", "computed", False),
-        (1000, 1001, "1", "triangle_count", "computed", True),
-        (1000, 1000, "1", "triangle_count", "computed", False),
-        (0.0, 1e-15, "m", "modulus", "computed", False),
-        (0.0, 0.0, "m", "modulus", "computed", False),
-        (0.70, 0.71, "1", "yield_fraction", "computed", True),
-        (12345.0, 12390.0, "m", "length", "computed", False),
-        (0.700, 0.701, "1", "yield_fraction", "computed", False),
-        (-0.012, 0.012, "m", "offset", "computed", True),
-        (1000.0, 1000.5, "K", "liquidus_temperature", "computed", False),
-        (-1.0, 300.0, "K", "liquidus_temperature", "computed", True),
+        (0.0120, 0.01211, "m", "computed", True),
+        (0.0120, 0.01210, "m", "computed", False),
+        (0.0120, 0.01201, "m", "entered", True),
+        (0.0999, 0.10001, "m", "computed", False),
+        (1000, 1001, "1", "computed", True),
+        (1000, 1000, "1", "computed", False),
+        (0.0, 1e-15, "m", "computed", False),
+        (0.0, 0.0, "m", "computed", False),
+        (0.70, 0.71, "1", "computed", True),
+        (12345.0, 12390.0, "m", "computed", False),
+        (0.700, 0.701, "1", "computed", False),
+        (-0.012, 0.012, "m", "computed", True),
     ],
 )
 def test_values_that_differ_by_one_shown_step_are_not_beyond_rounding(
-    first: float, second: float, unit: str, name: str, origin: NumberOrigin, expected: bool
+    first: float, second: float, unit: str, origin: NumberOrigin, expected: bool
 ) -> None:
     one, other = (LoggedNumber("/x", x, unit, origin, None) for x in (first, second))
-    assert is_beyond_rounding(one, other, name) is expected
-    assert is_beyond_rounding(other, one, name) is expected
+    assert is_beyond_rounding(one, other) is expected
+    assert is_beyond_rounding(other, one) is expected
 
 
 def test_the_inputs_are_only_references() -> None:
@@ -508,3 +506,66 @@ def test_a_long_comparison_is_calculated_once(chat: Chat, monkeypatch: pytest.Mo
     monkeypatch.setattr(answer_references, "logged_comparison", counted)
     chat.shown("[[call-2:/smallest]]. [[call-2:/largest]].")
     assert len(calls) == 1
+
+
+def test_three_values_that_are_alike_are_all_named(chat: Chat) -> None:
+    chat.zones(0.01200, 0.01201, 0.01202, 0.02, 0.02001, 0.02002)
+    chat.compare(*moduli(1, 2, 3, 4, 5, 6))
+    tie = f"; {ENGLISH.like_it}: modulus of zone"
+    assert chat.shown("[[call-2:/smallest]]") == (
+        "smallest of 6 compared values: modulus of zone 1 = 12.0 mm"
+        f"{tie} 2 = 12.0 mm{tie} 3 = 12.0 mm"
+    )
+    assert chat.shown("[[call-2:/largest]]") == (
+        "largest of 6 compared values: modulus of zone 6 = 20.0 mm"
+        f"{tie} 5 = 20.0 mm{tie} 4 = 20.0 mm"
+    )
+    assert chat.shown("[[call-2:/ascending]]").count(ENGLISH.like_smaller) == 4
+
+
+def test_a_value_can_be_like_a_smaller_one_that_is_not_its_neighbor(chat: Chat) -> None:
+    zones = (
+        Zone(zone=1, modulus_m=0.010, modulus_uncertainty_m=0.005),
+        Zone(zone=2, modulus_m=0.011),
+        Zone(zone=3, modulus_m=0.014),
+    )
+    chat.call_zones(Zones(zones=zones))
+    record = chat.compare(*moduli(1, 2, 3))
+    assert record.output is not None
+    marks = [value["is_like_smaller"] for value in record.output.data["ascending"]]
+    assert marks == [False, True, True]
+
+
+def test_a_difference_as_large_as_the_uncertainties_is_a_tie(chat: Chat) -> None:
+    for second_m, is_tie in ((0.75, True), (0.7500001, False)):
+        zones = (
+            Zone(zone=1, modulus_m=0.5, modulus_uncertainty_m=0.25),
+            Zone(zone=2, modulus_m=second_m),
+        )
+        call = len(chat.log) + 1
+        chat.call_zones(Zones(zones=zones), origins={"/zones": "entered"})
+        record = chat.compare(*moduli(1, 2), call=call)
+        assert record.output is not None
+        assert (len(record.output.data["smallest"]) == 2) is is_tie
+
+
+def test_parts_without_clear_numbers_are_refused(chat: Chat) -> None:
+    zones = tuple(Zone(zone=1, modulus_m=x) for x in (0.01, 0.02))
+    chat.call_zones(Zones(zones=zones))
+    record = chat.compare(*moduli(1, 2))
+    assert record.error is not None
+    assert "without a clear number" in record.error.message
+
+
+def test_a_record_about_an_unknown_call_is_rejected(chat: Chat) -> None:
+    chat.zones(0.012, 0.02)
+    record = chat.compare(*moduli(1, 2))
+    assert logged_comparison([record], record) is None
+
+
+def test_the_model_does_not_get_thousands_of_references(chat: Chat) -> None:
+    chat.zones(*(0.001 * n for n in range(1, 2 * MAX_COMPARED + 4)))
+    record = chat.compare(*moduli(1, 2))
+    output = json.loads(reply_content(record, StandIns()))["output"]
+    assert len(output["not_compared"]) == MAX_COMPARED
+    assert f"not compared: {2 * MAX_COMPARED + 1} more" in chat.shown("[[call-2:/smallest]]")

@@ -210,7 +210,8 @@ _EXPLANATIONS: Final = {
     ),
     TextProblem.WARNING: "is about warnings; the program adds them itself, so leave them out",
     TextProblem.JUDGMENT: (
-        f"compares or calculates; use a reference to a yes/no result of a tool, {_REWORD}"
+        "compares or calculates; use a reference to a yes/no result or to a comparison of a tool "
+        f"without this word, {_REWORD}"
     ),
 }
 
