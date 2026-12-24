@@ -52,9 +52,9 @@ A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carr
 
 `check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
 
-`report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and the longest time the rest can take at the speed so far. With `stop_when_solid` the run usually ends earlier.
+`report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and about how long the rest of the steps would take. With `stop_when_solid` the run usually ends much earlier, so show the solid share. These functions are called in the thread of the run, which waits for them; an error they raise ends the run without a result.
 
-`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were still liquid have no solidification time. If a cancel and a stop are requested in the same step, the stop wins.
+`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time. If a cancel and a stop are requested in the same step, the stop wins.
 
 ## Warnings
 

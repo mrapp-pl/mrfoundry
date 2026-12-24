@@ -58,7 +58,12 @@ Progress and stopping
 ``result.stopped_by_caller``. Before the first step there is no result, so only
 ``check_cancelled`` ends the preparation. In a step the order is ``check_cancelled``, the step,
 ``report_progress``, ``stop_requested``: a cancel that comes after its check in the step in which
-the run ends has no effect. An error raised by any of them reaches the caller, without a result.
+the run ends has no effect. All of them are called in the thread of the run, which waits for them;
+``threading.Event().is_set`` will do as ``stop_requested``. An error raised by any of them reaches
+the caller, without a result, even when all steps are done.
+
+With ``stop_when_solid`` a run rarely takes all the steps it may take, so show ``solid_share``. The
+run is over when the function returns, not when a report has a certain value.
 
 Open tops
 ---------
@@ -164,9 +169,11 @@ __all__ = [
     "RunEstimate",
     "RunLimits",
     "RunProgress",
+    "RunProgressReporter",
     "RunRefusedError",
     "SolidificationInputs",
     "SolidificationRun",
+    "StopRequest",
     "prepare_solidification",
     "run_solidification",
 ]
@@ -222,7 +229,7 @@ leaves out the first step, which also warms up the caches."""
 
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
-the eye, long compared with counting the solid cells."""
+the eye, long compared with drawing a progress bar."""
 
 PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
@@ -405,7 +412,7 @@ class RunProgress:
     max_remaining_s: float
 
 
-type ProgressReporter = Callable[[RunProgress], None]
+type RunProgressReporter = Callable[[RunProgress], None]
 type StopRequest = Callable[[], bool]
 
 
@@ -541,7 +548,7 @@ class PreparedSolidification:
         *,
         check_cancelled: CancelCheck | None = None,
         report_stage: StageReporter | None = None,
-        report_progress: ProgressReporter | None = None,
+        report_progress: RunProgressReporter | None = None,
         stop_requested: StopRequest | None = None,
     ) -> SolidificationRun:
         """Simulate the solidification.
@@ -598,7 +605,7 @@ def run_solidification(
     update_step: UpdateStepFactory = NumpyUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
-    report_progress: ProgressReporter | None = None,
+    report_progress: RunProgressReporter | None = None,
     stop_requested: StopRequest | None = None,
     now: datetime | None = None,
 ) -> SolidificationRun:
@@ -1143,7 +1150,7 @@ class _Progress:
 
     name: Final = "progress"
 
-    def __init__(self, report: ProgressReporter, end_time_s: float, max_step_count: int) -> None:
+    def __init__(self, report: RunProgressReporter, end_time_s: float, max_step_count: int) -> None:
         self._report = report
         self._end_time_s = end_time_s
         self._max_step_count = max_step_count
@@ -1168,7 +1175,7 @@ class _Progress:
             end_time_s=self._end_time_s,
             step_count=self._step_count,
             max_step_count=self._max_step_count,
-            solid_share=np.count_nonzero(enthalpy <= self._solid_j_per_m3) / enthalpy.size,
+            solid_share=int(np.count_nonzero(enthalpy <= self._solid_j_per_m3)) / enthalpy.size,
             max_remaining_s=per_step_s * (self._max_step_count - self._step_count),
         )
         if now_s - self._reported_s >= PROGRESS_INTERVAL_S:

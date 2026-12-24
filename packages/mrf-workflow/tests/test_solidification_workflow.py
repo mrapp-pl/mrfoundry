@@ -1486,7 +1486,7 @@ def test_the_progress_goes_from_the_first_step_to_the_last(monkeypatch: pytest.M
     assert seen[0].time_s == run.result.time_step.time_step_s
     assert seen[-1].time_s == run.result.end_time_s
     assert (seen[0].solid_share, seen[-1].solid_share) == (0.0, 1.0)
-    # Half way through the last cells to freeze, the share is that of the solidification times.
+    # The share agrees with the solidification times at every step.
     metal_s = run.result.solidification_time_s
     metal_s = metal_s[~np.isnan(metal_s)]
     for progress in seen:

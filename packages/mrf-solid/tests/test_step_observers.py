@@ -308,7 +308,7 @@ def test_a_stopped_run_is_the_run_up_to_that_step() -> None:
     assert stopped.provenance["stopped_by_caller"] is True
     [warning] = [w for w in stopped.warnings if w.quantity == "stopped_at_s"]
     assert warning.value == stopped.end_time_s
-    assert "before its end time of 5 s" in warning.message
+    assert "the caller stopped the run at 0.3 s" in warning.message
     assert "metal_not_solid_volume_m3" in {w.quantity for w in stopped.warnings}
     assert not whole.stopped_by_caller
     assert whole.provenance["stopped_by_caller"] is False

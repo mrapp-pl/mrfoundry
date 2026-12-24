@@ -201,7 +201,7 @@ def simulate_solidification(
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)
-    warnings += _stopped_warnings(run, settings)
+    warnings += _stopped_warnings(run)
     warnings += _unfinished_warnings(run)
     for report in reports.values():
         warnings += report.warnings
@@ -574,7 +574,7 @@ def _asked_to_stop(stop_requested: Callable[[], bool]) -> bool:
     return bool(answer)
 
 
-def _stopped_warnings(run: _Run, settings: RunSettings) -> list[RuleWarning]:
+def _stopped_warnings(run: _Run) -> list[RuleWarning]:
     if not run.stopped:
         return []
     return [
@@ -583,8 +583,8 @@ def _stopped_warnings(run: _Run, settings: RunSettings) -> list[RuleWarning]:
             quantity=STOPPED_QUANTITY,
             value=run.time_s,
             message=(
-                f"the run was stopped at {run.time_s:.6g} s, before its end time of "
-                f"{settings.end_time_s:.6g} s; nothing is known about the time after that"
+                f"the caller stopped the run at {run.time_s:.6g} s, before its end time; nothing "
+                "is known about the time after that"
             ),
         )
     ]
