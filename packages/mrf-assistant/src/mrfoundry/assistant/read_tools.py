@@ -17,7 +17,7 @@ from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
-from mrfoundry.assistant.comparison import comparison_tool
+from mrfoundry.assistant.comparison import UNKNOWN_ERROR_CODE, comparison_tool
 from mrfoundry.assistant.tool_data import (
     Count,
     CubicMeters,
@@ -100,7 +100,7 @@ OLDER_ANALYSIS_CODE: Final = "older_analysis"
 
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
-    | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
+    | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE, UNKNOWN_ERROR_CODE}
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
 

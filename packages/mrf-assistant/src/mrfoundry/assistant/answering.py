@@ -39,6 +39,7 @@ from typing import Final
 
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES
 from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.provider import (
     LLMProvider,
@@ -431,7 +432,8 @@ def _shown(
     worked = {record.tool_name for record in calls if record.output is not None}
     failed = {record.tool_name: record.call_id for record in calls if record.output is None}
     for tool_name, call_id in failed.items():
-        if tool_name not in worked:
+        # A comparison that was refused leaves no result out: its values are there.
+        if tool_name not in worked and tool_name != COMPARE_VALUES:
             # The model can ask for a tool with any name, also with a number in it.
             name = tool_name if tool_name in tool_names else "a tool that does not exist"
             text = f"Warning from the program: {name} gave no result"
@@ -448,9 +450,10 @@ def _moved_points(
     The calculation gives no warning for a large distance, so the answer has to show it.
     """
     paths = dict.fromkeys(
-        (segment.call_id, f"/ingates/{match['index']}/snap_distance_m")
+        (call_id, f"/ingates/{match['index']}/snap_distance_m")
         for segment in resolved.segments
-        if segment.path is not None and (match := _INGATE_RE.match(segment.path))
+        for call_id, path in ((segment.call_id, segment.path), *segment.compared)
+        if path is not None and (match := _INGATE_RE.match(path))
     )
     shown = {(segment.call_id, segment.path) for segment in resolved.segments}
     parts = []

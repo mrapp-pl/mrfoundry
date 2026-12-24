@@ -113,9 +113,10 @@ ENGLISH: Final = Wording(
     smallest_of="smallest of {} compared values",
     largest_of="largest of {} compared values",
     ascending_of="{} compared values, the smallest first",
-    not_compared="not compared: {} more of this name",
+    not_compared="not compared: {} more",
+    without_value="without a value: {} more",
     like_it="not distinguishable from it",
-    like_previous="not distinguishable from the one before",
+    like_smaller="not distinguishable from one before it",
     note=(
         "Values and warnings come from the program's calculations. The text around them was "
         "written by a language model and is not checked."
@@ -176,7 +177,7 @@ ENGLISH: Final = Wording(
         r"sufficien\w+|insufficien\w+|suffice\w*|adequate\w*|inadequate\w*|too|"
         r"max|min|maxim\w+|minim\w+|limit\w*|threshold\w*|compar\w+|match\w*|meets?|met|"
         r"satisf\w+|as \w+ as|superior|inferior|excessive\w*|outrank\w*|outperform\w*|"
-        r"pass(?:es|ed)|fail\w*|huge|tiny|fulfil\w*|"
+        r"pass(?:es|ed)|fail\w*|false\w*|untrue|opposite\w*|contrary|revers\w+|huge|tiny|fulfil\w*|"
         # Calculating words.
         r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|"
         r"average\w*|mean|median|totals?|totall\w+|per|squared?|cubed|negative|"

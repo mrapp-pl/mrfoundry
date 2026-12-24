@@ -94,16 +94,11 @@ def _display_unit(name: str, unit: str) -> _Unit:
     )
 
 
-def _step(exact: Decimal, digits: int) -> Decimal:
-    """Return the value of the last digit of ``exact`` when it is shown with ``digits`` digits."""
-    last = exact.adjusted() - digits + 1
-    return Decimal(1).scaleb(min(last, 0) if exact.adjusted() in _PLAIN_EXPONENTS else last)
-
-
 def _rounded(exact: Decimal, digits: int) -> Decimal:
     if exact == 0:
         return Decimal(0)
-    step = _step(exact, digits)
+    last = exact.adjusted() - digits + 1
+    step = Decimal(1).scaleb(min(last, 0) if exact.adjusted() in _PLAIN_EXPONENTS else last)
     rounded = exact.quantize(step, rounding=ROUND_HALF_EVEN)
     if rounded.adjusted() > exact.adjusted() and step < 1:  # 9.996 is 10.0, not 10.00
         rounded = rounded.quantize(step.scaleb(1), rounding=ROUND_HALF_EVEN)
@@ -125,9 +120,11 @@ def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) ->
 
 
 def is_beyond_rounding(first: LoggedNumber, second: LoggedNumber, name: str) -> bool:
-    """Return whether two values differ by more than one step of the last digit shown.
+    """Return whether two values differ by more than one step of the last significant digit.
 
-    The larger step of the two counts. Integers of a unit that is not converted are exact.
+    A computed value has :data:`DIGITS` of them, also when it is shown with more digits before the
+    decimal mark. The larger step of the two counts. Integers of a unit that is not converted are
+    exact.
 
     Args:
         first: A finite value.
@@ -143,7 +140,8 @@ def is_beyond_rounding(first: LoggedNumber, second: LoggedNumber, name: str) -> 
     for number, exact in zip((first, second), shown, strict=True):
         assert exact is not None
         if exact != 0 and not (isinstance(number.value, int) and convert is _same):
-            steps.append(_step(exact, EXACT_DIGITS if number.origin == "entered" else DIGITS))
+            digits = EXACT_DIGITS if number.origin == "entered" else DIGITS
+            steps.append(Decimal(1).scaleb(exact.adjusted() - digits + 1))
     low, high = shown
     assert low is not None
     assert high is not None

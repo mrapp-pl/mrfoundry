@@ -99,6 +99,10 @@ _BEFORE_RE: Final = re.compile(
     r"(?:\A|\n|[.:;,!?(|\u2013\u2014])[ *_]*(?:(?:\A|(?<=\n))[ *_]*(?:[-#]+|\d+[.)]) +[*_]*)?\Z"
 )
 _AFTER_RE: Final = re.compile(r"[ *_]*(?:\Z|\n|[.;,!?)|]|[\u2013\u2014] )")
+_ENDS_COMPARISON_RE: Final = re.compile(r"[ *_]*(?:\Z|\n|[.!?)|])")
+"""After a comparison. A comma or a semicolon would join another value to its list."""
+_VALUE_ON_LINE_RE: Final = re.compile(r"\x00[^\n.!?|]*\Z")
+"""Before a comparison: another reference in the same sentence or cell."""
 _SAME_PART_RE: Final = re.compile(r"\x00[ *_]*[:,;(|\u2013\u2014][ *_]*")
 """Between the name of a part and its values: nothing but one mark on the same line."""
 _GLUED_BEFORE_RE: Final = re.compile(r"(?:[^\W_]|[\x00\]]|(?<!\s)[.,])\Z")
@@ -128,6 +132,8 @@ class Segment:
     path: str | None = None
     """The entry in the output of the call, for a logged value."""
     has_warning: bool = False
+    compared: tuple[tuple[str, str], ...] = ()
+    """The calls and paths of all values of a comparison, also of those that are not shown."""
     warning: LoggedWarning | None = None
     """The warning of the call. A value outside its own range has none."""
 
@@ -148,6 +154,7 @@ class ReferenceProblem(StrEnum):
     NOT_QUOTED = "not_quoted"
     LONG_QUOTE = "long_quote"
     PLACE = "place"
+    PLACE_OF_COMPARISON = "place_of_comparison"
     GLUED = "glued"
     TOO_LONG = "too_long"
 
@@ -183,6 +190,10 @@ _EXPLANATIONS: Final = {
         "is inside a sentence; it becomes a phrase such as 'modulus of zone 1: 16.2 mm', so put it "
         "on its own: before it the start of a line or a sentence, a colon, a comma or a bracket, "
         "after it the end of the line, a period, a comma or a bracket"
+    ),
+    ReferenceProblem.PLACE_OF_COMPARISON: (
+        "is a comparison, which becomes a list of values; put it on a line or in a sentence of its "
+        "own, without another reference"
     ),
     ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
@@ -406,6 +417,7 @@ class _Resolver:
         self._wording = wording
         self._user_sentences = [_sentences(text) for text in user_texts]
         self._typed = _typed_numbers(user_texts)
+        self._comparisons: dict[str, Comparison | None] = {}
         self._named_part: tuple[str, tuple[str, ...]] | None = None
         """The part that the text right before names: the call and the keys of the item."""
         self._range_warnings: dict[str, list[Segment]] = {}
@@ -431,6 +443,8 @@ class _Resolver:
                 if match["path"] not in COMPARISON_PATHS or match["what"] is not None:
                     raise _RejectedError(ReferenceProblem.NOT_SHOWABLE)
                 self._require_place(before, after)
+                if _VALUE_ON_LINE_RE.search(before) or not _ENDS_COMPARISON_RE.match(after):
+                    raise _RejectedError(ReferenceProblem.PLACE_OF_COMPARISON)
                 try:
                     return self._comparison(view, match["path"])
                 except UnclearPartError:
@@ -440,7 +454,11 @@ class _Resolver:
     def _comparison(self, view: CallView, path: str) -> list[Segment]:
         """Return a comparison, with each value as if the answer referred to it itself."""
         # Calculated again: the record could belong to another log.
-        result = logged_comparison(self._records.values(), view.record)
+        call_id = view.record.call_id
+        if call_id not in self._comparisons:
+            records = self._records.values()
+            self._comparisons[call_id] = logged_comparison(records, view.record)
+        result = self._comparisons[call_id]
         if result is None:
             raise _RejectedError(ReferenceProblem.UNKNOWN_PATH)
         words, count = self._wording, len(result.ascending)
@@ -449,35 +467,62 @@ class _Resolver:
             "/largest": words.largest_of,
             "/ascending": words.ascending_of,
         }[path].format(count)
-        if result.not_compared:
-            title += f" ({words.not_compared.format(len(result.not_compared))})"
+        marks = [
+            mark.format(len(references))
+            for mark, references in (
+                (words.not_compared, result.not_compared),
+                (words.without_value, result.without_value),
+            )
+            if references
+        ]
+        if view.record.warnings:
+            marks.append(words.see_warning)
+        if marks:
+            title += f" ({'; '.join(marks)})"
+        # All values that were compared, because a warning about one can change the order.
+        values = {x.reference: self._compared_value(x.reference) for x in result.ascending}
+        warnings = [
+            *self._call_warnings(view),
+            *(warning for value in values.values() for warning in self.warnings.get(value, ())),
+        ]
 
         def own(text: str) -> Segment:
-            return Segment(SegmentKind.LOGGED_VALUE, text, view.record.call_id, path)
+            return Segment(SegmentKind.LOGGED_VALUE, text, call_id, path)
 
-        segments = [own(f"{title}: ")]
+        head = Segment(
+            SegmentKind.LOGGED_VALUE,
+            f"{title}: ",
+            call_id,
+            path,
+            has_warning=bool(warnings),
+            compared=tuple(split_reference(reference) for reference in values),
+        )
+        self.warnings[head] = list({warning.text: warning for warning in warnings}.values())
+        segments = [head]
         for index, (reference, mark) in enumerate(self._ranked(result, path)):
             if index:
                 segments.append(own(f"; {mark}: " if mark else "; "))
-            call_id, source_path = split_reference(reference)
-            source = self._view(call_id)
-            entry = source.entry(source_path)
-            assert entry is not None
-            phrase = self._phrase(source, entry, None, " = ")
-            segments.append(self._with_marks(phrase, source, entry, source_path, None))
+            segments.append(values[reference])
         return segments
+
+    def _compared_value(self, reference: str) -> Segment:
+        call_id, path = split_reference(reference)
+        view = self._view(call_id)
+        entry = view.entry(path)
+        assert entry is not None
+        return self._with_marks(self._phrase(view, entry, None, " = "), view, entry, path, None)
 
     def _ranked(self, result: Comparison, path: str) -> list[tuple[str, str]]:
         """Return the references of an entry in their order, with the mark before each."""
         words = self._wording
         if path == "/ascending":
             return [
-                (value.reference, words.like_previous if value.is_like_previous else "")
+                (value.reference, words.like_smaller if value.is_like_smaller else "")
                 for value in result.ascending
             ]
         references = result.smallest if path == "/smallest" else result.largest
         return [
-            (reference, words.like_it if index == 1 else "")
+            (reference, words.like_it if index else "")
             for index, reference in enumerate(references)
         ]
 

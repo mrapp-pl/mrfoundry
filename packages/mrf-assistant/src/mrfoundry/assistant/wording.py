@@ -68,11 +68,13 @@ class Wording:
     largest_of: str
     ascending_of: str
     not_compared: str
-    """The mark of a comparison that left out ``{}`` values of the same name."""
+    """The mark of a comparison that left out ``{}`` values of the list."""
+    without_value: str
+    """The mark of a comparison of a list where ``{}`` items have no value."""
     like_it: str
-    """Before the values that are not distinguishable from the smallest or largest one."""
-    like_previous: str
-    """The mark of a value that is not distinguishable from the one before it in the order."""
+    """Before a value that is not distinguishable from the smallest or largest one."""
+    like_smaller: str
+    """Before a value that is not distinguishable from one before it in the order."""
     note: str
     """The last line of every answer: what was checked and what was not."""
 

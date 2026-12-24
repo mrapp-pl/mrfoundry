@@ -4,26 +4,30 @@ The model names the values by their references and types none. The result has no
 it says which of the references is the smallest, which the largest, and their order. The program
 writes the values from the call they come from, with its warnings.
 
-Only values that mean the same are compared: results of one call, with the same name and unit.
-Two calls can differ in their inputs or their method, and nothing states how much that matters.
+Only values that mean the same are compared: the same field of the items of one list, such as the
+modulus of every zone, in one call. The total flow is no flow of an ingate, and two calls can differ
+in their inputs or their method, and nothing states how much that matters.
 
-Two values are not distinguishable when they differ by no more than one step of the last digit
-shown, or by no more than their stated uncertainties together (a field ``<quantity>_uncertainty``
-next to the value; an empty one states nothing). That does not carry over: the first of three can
-be like the second and the second like the third, while the first and the third differ. So every
-statement is about two values only.
+Two values are not distinguishable when they differ by no more than one step of the last
+significant digit shown, or by no more than their stated uncertainties together (a field
+``<quantity>_uncertainty`` next to the value; an empty one states nothing). That does not carry
+over: the first of three can be like the second and the second like the third, while the first and
+the third differ. So every statement is about two values only.
+
+The voxel grid has an error that no result states for a single zone, and it is not the same in all
+zones: two equal cubes can get different moduli. So a comparison of values from the grid has the
+warning :data:`UNKNOWN_ERROR_CODE`, unless every value states its uncertainty.
 
 The result is no judgment: that a zone has the smallest modulus does not say that it is fed.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import pairwise
 from typing import Annotated, Final
 
 from pydantic import Field, ValidationError
 
-from mrfoundry.assistant.call_log import CallLog, LoggedNumber, ToolCallRecord
+from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.display_value import is_beyond_rounding, is_finite, is_same_unit
 from mrfoundry.assistant.logged_phrase import CallView, Entry, is_part_number, is_vector
 from mrfoundry.assistant.tool_data import ToolInput, ToolOutput
@@ -33,6 +37,7 @@ __all__ = [
     "COMPARE_VALUES",
     "COMPARISON_PATHS",
     "MAX_COMPARED",
+    "UNKNOWN_ERROR_CODE",
     "CompareInput",
     "Comparison",
     "RankedValue",
@@ -44,6 +49,12 @@ __all__ = [
 
 COMPARE_VALUES: Final = "compare_values"
 """Name of the tool. A record of this name comes from :func:`comparison_tool`."""
+
+UNKNOWN_ERROR_CODE: Final = "unknown_error_of_compared_values"
+"""Code of the warning that the compared values do not state their error."""
+
+_EXACT_TOOLS: Final = frozenset({"model_summary", "gating_calculation"})
+"""The tools whose values do not come from a voxel grid. Any other tool gets the warning."""
 
 COMPARISON_PATHS: Final = ("/smallest", "/largest", "/ascending")
 """The entries of a :class:`Comparison` that an answer can show."""
@@ -69,8 +80,8 @@ class CompareInput(ToolInput):
 
 class RankedValue(ToolOutput):
     reference: str
-    is_like_previous: bool = Field(
-        description="Whether the value is not distinguishable from the one before it."
+    is_like_smaller: bool = Field(
+        description="Whether the value is not distinguishable from one before it."
     )
 
 
@@ -83,7 +94,10 @@ class Comparison(ToolOutput):
     )
     ascending: tuple[RankedValue, ...] = Field(description="All values, the smallest first.")
     not_compared: tuple[str, ...] = Field(
-        description="Values of the same name in the same result that you left out."
+        description="Values of the same field of the list that you left out."
+    )
+    without_value: tuple[str, ...] = Field(
+        description="Items of the list where this field has no value."
     )
 
 
@@ -92,7 +106,17 @@ class _Value:
     reference: str
     entry: Entry
     number: LoggedNumber
-    uncertainty: float
+    uncertainty: float | None
+
+
+UNKNOWN_ERROR: Final = LoggedWarning(
+    code=UNKNOWN_ERROR_CODE,
+    message=(
+        "The compared values come from a voxel grid, and their error is not known. Values that "
+        "are close to each other can be in the wrong order. Repeat the analysis with a finer grid "
+        "to see whether the order stays."
+    ),
+)
 
 
 def split_reference(reference: str) -> tuple[str, str]:
@@ -126,37 +150,39 @@ def compare(
     values = [_value(view, path, ref) for (_, path), ref in zip(places, references, strict=True)]
     first = values[0]
     for value in values[1:]:
-        if value.entry.key != first.entry.key or not is_same_unit(
+        if value.entry.field != first.entry.field or not is_same_unit(
             value.number.unit, first.number.unit
         ):
             raise ToolRefusedError(
-                f"{first.reference} and {value.reference} are different quantities"
+                f"{first.reference} and {value.reference} are not the same field of one list"
             )
     values.sort(key=lambda value: value.number.value)
     low, high = values[0], values[-1]
-    others = [
-        reference
-        for entry in view.leaves(first.entry.key)
-        if entry.value is None or entry.number is not None
+    others = {
+        reference: entry
+        for entry in view.field(first.entry.field)
         if (reference := f"[[{record.call_id}:{entry.path}]]") not in references
-    ]
+    }
     comparison = Comparison(
         smallest=(low.reference, *(x.reference for x in values[1:] if _is_like(low, x))),
         largest=(high.reference, *(x.reference for x in values[-2::-1] if _is_like(x, high))),
-        ascending=(
-            RankedValue(reference=low.reference, is_like_previous=False),
-            *(
-                RankedValue(reference=x.reference, is_like_previous=_is_like(previous, x))
-                for previous, x in pairwise(values)
-            ),
+        ascending=tuple(
+            RankedValue(
+                reference=x.reference,
+                is_like_smaller=any(_is_like(smaller, x) for smaller in values[:index][::-1]),
+            )
+            for index, x in enumerate(values)
         ),
-        not_compared=tuple(others),
+        not_compared=tuple(ref for ref, entry in others.items() if _has_value(entry)),
+        without_value=tuple(ref for ref, entry in others.items() if not _has_value(entry)),
     )
     return record, comparison
 
 
 def _value(view: CallView, path: str, reference: str) -> _Value:
     entry = view.entry(path)
+    if entry is not None and entry.value is None:
+        raise ToolRefusedError(f"{reference} has no value; leave it out, the program says so")
     if entry is None or entry.number is None or entry.path != path:
         raise ToolRefusedError(f"{reference} is no number of a result")
     if entry.number.origin == "argument":
@@ -166,12 +192,18 @@ def _value(view: CallView, path: str, reference: str) -> _Value:
     if any(is_vector(level.key) for level in entry.levels):
         raise ToolRefusedError(f"{reference} belongs to a point or a direction")
     if not is_finite(entry.number.value):
-        raise ToolRefusedError(f"{reference} has no finite value")
+        raise ToolRefusedError(
+            f"{reference} has no finite value; leave it out, the program says so"
+        )
     return _Value(reference, entry, entry.number, _uncertainty(view, entry))
 
 
-def _uncertainty(view: CallView, entry: Entry) -> float:
-    """Return the uncertainty that the result states next to a value, else 0."""
+def _has_value(entry: Entry) -> bool:
+    return entry.number is not None and is_finite(entry.number.value)
+
+
+def _uncertainty(view: CallView, entry: Entry) -> float | None:
+    """Return the uncertainty that the result states next to a value, ``None`` without one."""
     assert entry.number is not None
     parent = entry.path.rpartition("/")[0]
     holder = entry.levels[-2].value if len(entry.levels) > 1 else view.data
@@ -184,14 +216,22 @@ def _uncertainty(view: CallView, entry: Entry) -> float:
             and is_same_unit(other.number.unit, entry.number.unit)
         ):
             return other.number.value
-    return 0.0
+    return None
+
+
+def has_known_errors(record: ToolCallRecord, references: Sequence[str]) -> bool:
+    """Return whether nothing but the rounding and the stated uncertainties blurs an order."""
+    if record.tool_name in _EXACT_TOOLS:
+        return True
+    view = CallView(record)
+    values = (_value(view, split_reference(reference)[1], reference) for reference in references)
+    return all(value.uncertainty is not None for value in values)
 
 
 def _is_like(low: _Value, high: _Value) -> bool:
     """Return whether ``high`` is not distinguishable from the smaller ``low``."""
-    is_beyond_uncertainty = (
-        high.number.value - low.number.value > low.uncertainty + high.uncertainty
-    )
+    stated = (low.uncertainty or 0.0) + (high.uncertainty or 0.0)
+    is_beyond_uncertainty = high.number.value - low.number.value > stated
     return not (
         is_beyond_uncertainty and is_beyond_rounding(low.number, high.number, low.entry.quantity)
     )
@@ -218,20 +258,22 @@ def comparison_tool(log: CallLog) -> Tool[CompareInput, Comparison]:
 
     def run(inputs: CompareInput, _context: ToolContext) -> ToolResult[Comparison]:
         record, comparison = compare(log, inputs.references)
-        return ToolResult(
-            output=comparison, warnings=record.warnings, source_keys=record.source_keys
-        )
+        warnings = record.warnings
+        if not has_known_errors(record, inputs.references):
+            warnings = (UNKNOWN_ERROR, *warnings)
+        return ToolResult(output=comparison, warnings=warnings, source_keys=record.source_keys)
 
     return Tool(
         name=COMPARE_VALUES,
         version="1",
         description=(
             "Compares values of one tool result that have the same name, such as the modulus of "
-            "every zone. Give their references, no numbers, and all of them unless the engineer "
-            "asks about some only. In the answer, put the ref of smallest, largest or ascending "
-            "on its own; the program writes the parts and values there. Values too close to be "
-            "told apart are marked. It does not judge whether a value is enough, and it cannot "
-            "compare with a number of the engineer or with another calculation."
+            "every zone. Give their references, no numbers, and those of the whole list unless "
+            "the engineer asks about some only. In the answer, put the ref of smallest, largest "
+            "or ascending on a line or in a sentence of its own, with no other reference; the "
+            "program writes the parts and values there. Values too close to be told apart are "
+            "marked. It does not judge whether a value is enough, and it cannot compare with a "
+            "number of the engineer or with another calculation."
         ),
         input_model=CompareInput,
         output_model=Comparison,

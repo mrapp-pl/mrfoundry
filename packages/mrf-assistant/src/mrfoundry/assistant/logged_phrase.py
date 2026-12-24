@@ -86,6 +86,11 @@ class Entry:
         return tuple(level.key for level in self.levels[:-1])
 
     @property
+    def field(self) -> tuple[str, ...]:
+        """The keys with every index left empty: the same for all items of a list."""
+        return tuple("" if level.is_index else level.key for level in self.levels)
+
+    @property
     def key(self) -> str:
         """The last key that is no index."""
         return next((x.key for x in reversed(self.levels) if not x.is_index), "")
@@ -109,12 +114,12 @@ class CallView:
         assert self.record.output is not None
         return self.record.output.data
 
-    def leaves(self, key: str) -> Iterator[Entry]:
-        """Yield the single values of the output under a key, also the empty ones."""
+    def field(self, field: tuple[str, ...]) -> Iterator[Entry]:
+        """Yield all entries of the output with this :attr:`Entry.field`, also the empty ones."""
         for path in _statements(self.data):
             entry = self.entry(path)
             assert entry is not None
-            if entry.key == key and not isinstance(entry.value, tuple):
+            if entry.field == field:
                 yield entry
 
     def entry(self, path: str) -> Entry | None:
