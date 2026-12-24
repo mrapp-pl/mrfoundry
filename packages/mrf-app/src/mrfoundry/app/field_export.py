@@ -28,7 +28,9 @@ from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.workflow import load_distance_field
 
 DISTANCE_ARRAY = "distance_m"
-"""Name of the cell array: the distance to the nearest outside voxel center, in meters."""
+"""Name of the cell array: the distance field as stored, in meters. The export does not say whether
+it is the distance to the surface or to the nearest outside voxel center
+(``distance_reference`` of the results file)."""
 
 UNIT = "m"
 VALUES_UNIT_FIELD_DATA = "values_unit"
@@ -51,8 +53,8 @@ def export_distance_field_vti(
     The file is an ``ImageData`` with one cell per voxel. The image origin is the lower corner
     of the grid (``origin_m``) and its spacing the voxel edges (``spacing_m``); both and the
     cell array :data:`DISTANCE_ARRAY` are in meters, as stored. The array is 0 outside the
-    solid, as in the project. It keeps the stored floating-point type (float32 for the
-    ``edt`` package), so nothing is rounded.
+    solid, as in the project. It keeps the stored floating-point type (float32), so nothing
+    is rounded.
 
     The complete content is built in memory, written to a temporary file in the folder of
     ``output`` and moved into place (see
