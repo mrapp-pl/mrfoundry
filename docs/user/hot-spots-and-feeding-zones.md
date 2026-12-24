@@ -92,6 +92,13 @@ The texts below are the English texts of the app's warning panel. When a warning
 zone, the panel puts the zone in front of the text, for example "Zone 1: A feeding zone holds a
 local maximum 8.75 mm high ...". A warning about the whole casting has no zone in front.
 
+The panel first lists the warnings of the analysis the zones come from, the same ones as in the
+Distance field panel: those of the import of the model, of the voxel grid and of the casting
+modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
+closed can join two sections into one zone, and the hot spot step cannot see that. After them come
+the warnings of the hot spot step, described below. The same text is listed once.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.
+
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
 position and its existence depend on the grid. Give a finer voxel spacing."
@@ -101,10 +108,12 @@ the distance field, has fewer than 4 voxels across, also where it holds no hot s
 plate that drains into a thicker section). The distance field in that wall, and so the zones,
 the necks and any hot spot a finer grid would show there, depend on the grid. "Only N voxels
 across the thinnest wall (at least 4 are needed); the distance field may be inaccurate." The
-Distance field panel can show the same warning from the voxel grid. When you gave the thinnest
-wall yourself, its count there comes from your value and here from the estimate, so the two
-counts can differ. A thin rib only a few voxels long on a thicker section is not recognized as
-a wall and gives no warning; check such ribs with a finer voxel spacing.
+Distance field panel can show the same warning from the voxel grid; with the same count, the
+Feeding zones panel lists it once, among the warnings of the hot spot step. When you gave the
+thinnest wall yourself, the count from the grid comes from your value and the one of this step from
+the estimate, so the two counts can differ, and the Feeding zones panel then lists both. A thin rib
+only a few voxels long on a thicker section is not recognized as a wall and gives no warning; check
+such ribs with a finer voxel spacing.
 
 **A zone holds a maximum just below the threshold.** A maximum whose prominence is above half
 of the threshold, but not above the threshold, is not a hot spot. It may still be a real one
@@ -143,9 +152,10 @@ Whether the hot spots depend on the grid is tested by finding them on two grids 
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
 spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
 its grid and its position in front of the text, except for the number of hot spots). The result
-also lists the warnings above for both grids: those about one zone start with its hot spot, for
-example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole casting with "Grid at h"
-or "Grid at h/2". The position is always that of the named hot spot. The comparison warnings are:
+also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
+with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole
+casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
+comparison warnings are:
 
 - **The number of hot spots changes** when the spacing is halved. "The number of hot spots
   changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
@@ -238,7 +248,8 @@ opens at the bottom of the window. It shows:
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
   spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
   zones touch.";
-- the warnings, as "Warnings:" and a list, or "No warnings.".
+- the warnings, as "Warnings:" and a list, or "No warnings.": those of the analysis first, then
+  those of the hot spot step (see [Warnings](#warnings)).
 
 Numbers have four significant digits, with two exceptions. The coordinates of the hot spot are
 rounded to at most half the voxel spacing of their axis, like the layer position in the Distance
