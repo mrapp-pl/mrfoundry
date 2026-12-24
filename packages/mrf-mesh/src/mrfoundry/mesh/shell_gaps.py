@@ -19,12 +19,16 @@ diagonal.
 **The test.** Points are spread over the surface of the material as in the fill check
 (:data:`~mrfoundry.mesh.fill_check.SAMPLES_PER_VOXEL_FACE` per voxel face), and the centroid of
 every triangle is added. A point faces another shell when the nearest point of the other
-shells is closer than the width, lies across from it on the outside of the material, and the
-two surfaces are opposite within :data:`~mrfoundry.mesh.fill_check.OPPOSITE_FACE_ANGLE_RAD`, the
+shells is closer than the width, the point lies in front of the face there, and the two surfaces
+are opposite within :data:`~mrfoundry.mesh.fill_check.OPPOSITE_FACE_ANGLE_RAD`, the
 limit of the thin-section measure. So a riser that stands square on a flat face, or two bodies
 side by side on one plane, have no such gap, but an acute notch between two bodies counts.
 Shells that touch in a plane do not count either: their contact is not on the surface of the
 material.
+
+The nearest point is looked for on every face of the other shells, also on those that are not on
+the surface of the material: a slit about as deep as the contact tolerance can have one side that
+counts as touching and one that does not.
 
 Where the triangles of the mesh are not consistently oriented the outside is not known, and the
 contact faces are still there. Then opposite surfaces within the width count on either side, and
@@ -79,56 +83,47 @@ def shells_face_across_gap(
     """
     if len(structure.shells) < 2:
         return False
-    triangles = surface.triangles_m
-    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    faces_m = surface_mesh.triangles_m
+    normals = np.cross(faces_m[:, 1] - faces_m[:, 0], faces_m[:, 2] - faces_m[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
     normals = normals / np.where(lengths == 0.0, 1.0, lengths)[:, None]
     oriented = structure.face_weights is not None
     if structure.face_weights is not None:  # away from the material
-        normals = normals * structure.face_weights[surface.face_index][:, None]
-    shell_of_face = np.empty(len(surface_mesh.faces), dtype=np.int64)
-    for label, shell in enumerate(structure.shells):
-        shell_of_face[shell.face_indices] = label
-    shell_of = shell_of_face[surface.face_index]
-    by_shell = np.argsort(shell_of, kind="stable")
-    starts = np.searchsorted(shell_of[by_shell], np.arange(len(structure.shells) + 1))
-    members = [by_shell[a:b] for a, b in itertools.pairwise(starts)]
-    present = [label for label, rows in enumerate(members) if len(rows)]
-    if len(present) < 2:
-        return False
-    low, high = triangles.min(axis=1), triangles.max(axis=1)
-    shell_low = np.array([low[members[label]].min(axis=0) for label in present])
-    shell_high = np.array([high[members[label]].max(axis=0) for label in present])
+        normals = normals * structure.face_weights[:, None]
+    face_low, face_high = faces_m.min(axis=1), faces_m.max(axis=1)
+    members = [shell.face_indices for shell in structure.shells]
+    shell_low = np.array([face_low[m].min(axis=0) for m in members])
+    shell_high = np.array([face_high[m].max(axis=0) for m in members])
+    kept = _rows_by_shell(structure, surface)
+    kept_low, kept_high = surface.triangles_m.min(axis=1), surface.triangles_m.max(axis=1)
     contact_m = CONTACT_FRACTION * surface_mesh.diagonal_m
-    for at, label in enumerate(present):
-        near = np.all(
-            (shell_low <= shell_high[at] + width_m) & (shell_high >= shell_low[at] - width_m),
-            axis=1,
-        )
-        near[at] = False
-        if not near.any():
+    limit = math.cos(OPPOSITE_FACE_ANGLE_RAD)
+    for label, mine in enumerate(kept):
+        near = _meet(shell_low, shell_high, shell_low[label], shell_high[label], width_m)
+        near[label] = False
+        if len(mine) == 0 or not near.any():
             continue
-        others = np.concatenate([members[present[k]] for k in np.flatnonzero(near)])
-        others = others[_meet(low[others], high[others], shell_low[at], shell_high[at], width_m)]
+        others = np.concatenate([members[k] for k in np.flatnonzero(near)])
+        others = others[
+            _meet(face_low[others], face_high[others], shell_low[label], shell_high[label], width_m)
+        ]
         if len(others) == 0:
             continue
-        box_low, box_high = low[others].min(axis=0), high[others].max(axis=0)
-        mine = members[label]
-        mine = mine[_meet(low[mine], high[mine], box_low, box_high, width_m)]
-        points, row = _sample(triangles[mine], sample_step_m)
+        box_low, box_high = face_low[others].min(axis=0), face_high[others].max(axis=0)
+        mine = mine[_meet(kept_low[mine], kept_high[mine], box_low, box_high, width_m)]
+        points, row = _sample(surface.triangles_m[mine], sample_step_m)
         inside = _meet(points, points, box_low, box_high, width_m)
-        points, row = points[inside], mine[row[inside]]
+        points, face = points[inside], surface.face_index[mine[row[inside]]]
         if len(points) == 0:
             continue
-        corners = triangles[others].reshape(-1, 3)
+        corners = faces_m[others].reshape(-1, 3)
         bvh = TriangleBvh(corners, np.arange(len(corners), dtype=np.int64).reshape(-1, 3))
         distance_m, nearest = bvh.nearest(points, threads=min(threads, _MAX_THREADS))
-        close = np.flatnonzero(distance_m <= width_m)
-        row, facing = row[close], others[nearest[close]]
-        distance_m = distance_m[close]
-        height_m = np.einsum("ij,ij->i", points[close] - triangles[facing, 0], normals[facing])
-        cosine = np.einsum("ij,ij->i", normals[row], normals[facing])
-        limit = math.cos(OPPOSITE_FACE_ANGLE_RAD)
+        close = distance_m <= width_m
+        points, face, distance_m = points[close], face[close], distance_m[close]
+        opposite = others[nearest[close]]
+        height_m = np.einsum("ij,ij->i", points - faces_m[opposite, 0], normals[opposite])
+        cosine = np.einsum("ij,ij->i", normals[face], normals[opposite])
         if oriented:
             # The material test kept a triangle here, so the gap along the normal is at least the
             # contact tolerance, and the nearest point at most that angle off the normal.
@@ -141,6 +136,17 @@ def shells_face_across_gap(
         if hit.any():
             return True
     return False
+
+
+def _rows_by_shell(structure: ShellStructure, surface: MaterialSurface) -> list[NDArray[np.int64]]:
+    """The rows of the triangles of ``surface`` that belong to each shell."""
+    shell_of_face = np.empty(sum(len(s.face_indices) for s in structure.shells), dtype=np.int64)
+    for label, shell in enumerate(structure.shells):
+        shell_of_face[shell.face_indices] = label
+    shell_of = shell_of_face[surface.face_index]
+    order = np.argsort(shell_of, kind="stable")
+    starts = np.searchsorted(shell_of[order], np.arange(len(structure.shells) + 1))
+    return [order[a:b] for a, b in itertools.pairwise(starts)]
 
 
 def _meet(

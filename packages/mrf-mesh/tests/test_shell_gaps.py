@@ -64,6 +64,13 @@ def test_facets_that_do_not_match_leave_a_gap(
 
 
 @pytest.mark.parametrize("seed", [None, 1, 2])
+def test_a_slit_with_one_side_in_contact_is_found(seed: int | None) -> None:
+    """The fine facets of the pin leave 0.3 um at the edges of the coarse bore, about the contact
+    tolerance: the bore keeps strips there, and the pin does not."""
+    assert _gap(_bodies(*_bore_and_pin(16, 542, 0.277389), seed=seed))
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2])
 def test_facets_that_match_leave_none(seed: int | None) -> None:
     assert not _gap(_bodies(*_bore_and_pin(64, 64, 0.0), seed=seed))
 
