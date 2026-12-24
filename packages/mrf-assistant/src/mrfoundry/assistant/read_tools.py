@@ -346,10 +346,27 @@ class FeedingZoneOutput(ToolOutput):
     )
 
 
+_NECK_TOO_LARGE: Final = (
+    "How much smaller the true radius can be at most, because of the voxel grid. Null when no "
+    "bound is known."
+)
+_NECK_TOO_SMALL: Final = (
+    "How much larger the true radius can be at most, because of the voxel grid. Null when no "
+    "bound is known."
+)
+_CONNECTION_SHOWN: Final = (
+    "False when the grid cannot tell whether metal connects the two zones here at all. Null when "
+    "no bound is known."
+)
+
+
 class NeckOutput(ToolOutput):
     zone_a: Count
     zone_b: Count
     neck_radius_m: Meters
+    neck_radius_uncertainty_m: Meters | None = Field(description=_NECK_TOO_LARGE)
+    neck_radius_uncertainty_above_m: Meters | None = Field(description=_NECK_TOO_SMALL)
+    is_connection_shown: bool | None = Field(description=_CONNECTION_SHOWN)
 
 
 class FeedingZones(ToolOutput):
@@ -563,7 +580,14 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
                 for zone in result.zones
             ),
             necks=tuple(
-                NeckOutput(zone_a=neck.zone_a, zone_b=neck.zone_b, neck_radius_m=neck.neck_radius_m)
+                NeckOutput(
+                    zone_a=neck.zone_a,
+                    zone_b=neck.zone_b,
+                    neck_radius_m=neck.neck_radius_m,
+                    neck_radius_uncertainty_m=neck.neck_radius_uncertainty_m,
+                    neck_radius_uncertainty_above_m=neck.neck_radius_uncertainty_above_m,
+                    is_connection_shown=neck.connection_shown,
+                )
                 for neck in result.necks
             ),
         ),
@@ -589,7 +613,7 @@ MODULUS_AND_HOT_SPOTS: Final = Tool(
 
 FEEDING_ZONES: Final = Tool(
     name="feeding_zones",
-    version="3",
+    version="4",
     description=(
         f"Feeding zones of the casting with their moduli, and the necks between them. "
         f"{_GEOMETRIC_METHOD}"
@@ -616,6 +640,9 @@ class RouteNeckOutput(ToolOutput):
     far_zone: Count = Field(description="Zone on the other side.")
     position_m: Point
     neck_radius_m: Meters
+    neck_radius_uncertainty_m: Meters | None = Field(description=_NECK_TOO_LARGE)
+    neck_radius_uncertainty_above_m: Meters | None = Field(description=_NECK_TOO_SMALL)
+    is_connection_shown: bool | None = Field(description=_CONNECTION_SHOWN)
     far_peak_zone: Count = Field(
         description="Zone with the largest hot spot among the zones of this route before the neck."
     )
@@ -643,6 +670,8 @@ class FeedingRouteOutput(ToolOutput):
     bottleneck_radius_m: Meters | None = Field(
         description="Radius of the narrowest neck of the route; null without a route."
     )
+    bottleneck_radius_uncertainty_m: Meters | None = Field(description=_NECK_TOO_LARGE)
+    bottleneck_radius_uncertainty_above_m: Meters | None = Field(description=_NECK_TOO_SMALL)
     max_deficit_m: Meters | None = Field(
         description="Largest deficit of the necks: the padding of the radius that the Heuvers "
         "criterion asks for. Null without a route."
@@ -678,6 +707,7 @@ def _route_output(
     route: FeedingRoute, neck_numbers: Mapping[tuple[int, int], int]
 ) -> FeedingRouteOutput:
     far_zone, near_zone = route.inversion or (None, None)
+    narrowest = route.bottleneck
     return FeedingRouteOutput(
         zone=route.zone,
         is_connected_to_riser=route.fed,
@@ -692,6 +722,9 @@ def _route_output(
                 far_zone=neck.far_zone,
                 position_m=neck.position_m,
                 neck_radius_m=neck.neck_radius_m,
+                neck_radius_uncertainty_m=neck.neck_radius_uncertainty_m,
+                neck_radius_uncertainty_above_m=neck.neck_radius_uncertainty_above_m,
+                is_connection_shown=neck.connection_shown,
                 far_peak_zone=neck.far_peak_zone,
                 far_peak_radius_m=neck.far_peak_radius_m,
                 deficit_m=neck.deficit_m,
@@ -702,6 +735,12 @@ def _route_output(
         if route.fed
         else None,
         bottleneck_radius_m=route.bottleneck_radius_m,
+        bottleneck_radius_uncertainty_m=(
+            None if narrowest is None else narrowest.neck_radius_uncertainty_m
+        ),
+        bottleneck_radius_uncertainty_above_m=(
+            None if narrowest is None else narrowest.neck_radius_uncertainty_above_m
+        ),
         # The function gives 0 without a route, which reads like a route without a deficit.
         max_deficit_m=route.max_deficit_m if route.fed else None,
         max_deficit_error_m=route.max_deficit_error_m,

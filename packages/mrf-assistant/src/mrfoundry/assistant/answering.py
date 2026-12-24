@@ -94,8 +94,10 @@ _INSCRIBED_RADIUS_RE: Final = re.compile(
     r"/(?:(?:hot_spots|zones)/\d+/inscribed_radius_m|routes/\d+/necks/\d+/far_peak_radius_m)\Z"
 )
 _NECK_RADIUS_RE: Final = re.compile(
-    r"(?:/routes/\d+)?/necks/\d+/neck_radius_m\Z|/routes/\d+/bottleneck_radius_m\Z"
+    r"((?:/routes/\d+)?/necks/\d+/neck_radius|/routes/\d+/bottleneck_radius)_m\Z"
 )
+_OF_NECKS_RE: Final = re.compile(r"/necks/\d+(?=/)|(?P<route>/routes/\d+)(?=/)")
+"""The path of a neck or of a feeding route that a value belongs to."""
 _DEFICIT_RE: Final = re.compile(r"(/routes/\d+/(?:max_|necks/\d+/)deficit)_m\Z")
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
@@ -126,7 +128,8 @@ class AnswerPartKind(StrEnum):
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
     an inscribed radius or the radius of a neck in it can be from the true one, or a
-    deficit from them, and which zones with a riser a feeding route was found for."""
+    deficit from them, which neck may be a gap, and which zones with a riser a
+    feeding route was found for."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -273,7 +276,8 @@ def answer_question(
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
-                *_neck_errors(accepted, wording),
+                *_neck_errors(accepted, log, wording, user_texts),
+                *_necks_not_shown(accepted, log, wording, user_texts),
                 *_deficit_errors(accepted, log, wording, user_texts),
                 *_riser_selections(accepted, log, wording),
             ],
@@ -530,13 +534,52 @@ def _radius_errors(
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
-def _neck_errors(resolved: ResolvedAnswer, wording: Wording) -> list[AnswerPart]:
-    """Say once that the radius of a neck in an answer has an error that no tool gives."""
-    return [
-        AnswerPart(AnswerPartKind.REMARK, wording.neck_without_bound, call_id, path)
-        for call_id, path in _entries(resolved)
-        if _NECK_RADIUS_RE.match(path)
-    ][:1]
+def _neck_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every radius of a neck in an answer how far off it can be."""
+    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
+    parts = []
+    for call_id, path in _entries(resolved):
+        if (match := _NECK_RADIUS_RE.match(path)) is None:
+            continue
+        view = CallView(records[call_id])
+        bounds = [f"{match[1]}_uncertainty_above_m", f"{match[1]}_uncertainty_m"]
+        # A log of an earlier version of the tools has no such entries.
+        if any((entry := view.entry(one)) is None or entry.value is None for one in bounds):
+            text = wording.neck_without_bound
+        else:
+            shortfall, excess = (_logged(call_id, x, log, wording, user_texts) for x in bounds)
+            text = wording.neck_bound.format(shortfall=shortfall, excess=excess)
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _necks_not_shown(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Name the necks behind the values of an answer that may not exist in the casting.
+
+    Every value of a feeding route rests on all necks of the route.
+    """
+    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
+    parts = []
+    for call_id, path in _entries(resolved):
+        if (match := _OF_NECKS_RE.match(path)) is None:
+            continue
+        view = CallView(records[call_id])
+        necks = [match[0]]
+        if match["route"] is not None:
+            entry = view.entry(f"{match[0]}/necks")
+            count = len(entry.value) if entry and isinstance(entry.value, tuple) else 0
+            necks = [f"{match[0]}/necks/{index}" for index in range(count)]
+        for neck in necks:
+            shown = view.entry(f"{neck}/is_connection_shown")
+            if shown is not None and shown.value is False:
+                value = _logged(call_id, shown.path, log, wording, user_texts)
+                text = wording.neck_not_shown.format(value=value)
+                parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, shown.path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
 def _deficit_errors(

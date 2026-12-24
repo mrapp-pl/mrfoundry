@@ -450,8 +450,16 @@ def test_feeding_zones(dumbbell: ToolContext) -> None:
         assert {key: getattr(zone, key) for key in numbers} == numbers
     (neck,) = expected.necks
     assert data["necks"] == (
-        {"zone_a": neck.zone_a, "zone_b": neck.zone_b, "neck_radius_m": neck.neck_radius_m},
+        {
+            "zone_a": neck.zone_a,
+            "zone_b": neck.zone_b,
+            "neck_radius_m": neck.neck_radius_m,
+            "neck_radius_uncertainty_m": neck.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": neck.neck_radius_uncertainty_above_m,
+            "is_connection_shown": True,
+        },
     )
+    assert neck.neck_radius_uncertainty_m is not None
 
 
 def test_repeated_arguments_are_no_results(dumbbell: ToolContext) -> None:
@@ -1115,7 +1123,7 @@ def test_remarks_about_radii_are_in_the_words_of_the_language(
         radius_bound="B {analysis} {value}",
         radius_to_voxels="V {analysis}",
         radius_without_bound="U {analysis}",
-        neck_without_bound="N",
+        neck_bound="N {shortfall} / {excess}",
     )
     log = _log_with_radii(dumbbell, monkeypatch, 0.004, None)
     old = json.loads(_log_with_radii(dumbbell, monkeypatch, None).to_json())
@@ -1127,7 +1135,9 @@ def test_remarks_about_radii_are_in_the_words_of_the_language(
     assert _radius_remarks(CallLog.from_json(json.dumps(old)), wording) == ["U 1"]
     monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
     answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks/0/neck_radius_m]].")
-    assert [part.text for part in _remarks(answer)] == ["N"]
+    (remark,) = _remarks(answer)
+    assert remark.text.startswith("N largest shortfall of the radius of neck 1: ")
+    assert " / largest excess of the radius of neck 1: " in remark.text
 
 
 def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> None:
@@ -1135,7 +1145,8 @@ def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> Non
     (remark,) = _remarks(_answer_about_radii(dumbbell, f"The result: {neck}.\nAgain: {neck}."))
     assert remark.text.startswith("Radius of a neck: taken from the voxel grid. ")
     assert (remark.call_id, remark.path) == ("call-2", "/necks/0/neck_radius_m")
-    assert "too small or too large, and no bound for that is given" in remark.text
+    assert "largest shortfall of the radius of neck 1: " in remark.text
+    assert "largest excess of the radius of neck 1: " in remark.text
     both = f"The results: {neck}, [[call-2:/zones/0/inscribed_radius_m]]."
     starts = [part.text.split(":")[0] for part in _remarks(_answer_about_radii(dumbbell, both))]
     assert starts == ["Inscribed radius of analysis 1", "Radius of a neck"]
@@ -1184,8 +1195,10 @@ def test_feeding_routes_are_those_of_the_calculation(four_cubes: ToolContext) ->
         for key in ("riser_zone", "bottleneck_radius_m", "max_deficit_error_m"):
             assert shown[key] == getattr(route, key)
         for neck, check in zip(shown["necks"] or (), route.necks, strict=True):
-            assert {key: getattr(check, key) for key in neck if key != "number"} == {
-                key: value for key, value in neck.items() if key != "number"
+            assert neck["is_connection_shown"] is check.connection_shown
+            own_keys = {"number", "is_connection_shown"}
+            assert {key: getattr(check, key) for key in neck if key not in own_keys} == {
+                key: value for key, value in neck.items() if key not in own_keys
             }
     assert record.warnings[:3] == _warnings(expected.warnings)
     assert {warning.quantity for warning in record.warnings} <= PROGRAM_QUANTITIES
@@ -1201,6 +1214,9 @@ def test_feeding_routes_agree_with_the_hand_calculation(four_cubes: ToolContext)
         too_small_m = true_deficit_m - route["max_deficit_m"]
         rounding_m = 1e-8  # the distances are stored in single precision
         assert -rounding_m <= too_small_m <= route["max_deficit_error_m"]
+        too_small_m = 0.01 - route["bottleneck_radius_m"]
+        assert too_small_m <= route["bottleneck_radius_uncertainty_above_m"] + rounding_m
+        assert -too_small_m <= route["bottleneck_radius_uncertainty_m"] + rounding_m
     # The cube of 80 mm is fed through that of 60 mm.
     assert through_the_small_cube["inversion_far_zone"] == 2
     assert through_the_small_cube["inversion_near_zone"] == 3
@@ -1212,6 +1228,8 @@ def test_feeding_routes_agree_with_the_hand_calculation(four_cubes: ToolContext)
         "necks",
         "riser_zone",
         "bottleneck_radius_m",
+        "bottleneck_radius_uncertainty_m",
+        "bottleneck_radius_uncertainty_above_m",
         "max_deficit_m",
         "max_deficit_error_m",
     ):
@@ -1314,6 +1332,75 @@ def test_values_of_a_route_carry_their_error(
     assert part.text.startswith(remark)
     selection = "Feeding routes for the selected zones with a riser: 1"
     assert [other.text for other in others] == ([] if "deficit_m" in path else [selection])
+
+
+@pytest.mark.parametrize("path", ["routes/0/necks/0/neck_radius_m", "routes/0/bottleneck_radius_m"])
+def test_the_radius_of_a_neck_without_a_bound_says_so(
+    four_cubes: ToolContext, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setattr(read_tools, "load_distance_field", _old_field)
+    answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:/{path}]].")
+    assert _remarks(answer)[0].text == ENGLISH.neck_without_bound
+
+
+_NOT_SHOWN = "The voxel grid cannot tell whether metal connects the two zones at all: "
+
+
+def _neck_that_may_be_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the first neck of the zones look as narrow as a gap that the grid does not see."""
+
+    def hot_spots(*args: Any) -> Any:
+        *others, result, shortfall_m, warnings = original(*args)
+        first, *rest = result.necks
+        first = dataclasses.replace(first, neck_radius_uncertainty_m=first.neck_radius_m)
+        found = dataclasses.replace(result.hot_spots, connections=(first, *rest))
+        result = dataclasses.replace(result, hot_spots=found, necks=(first, *rest))
+        return (*others, result, shortfall_m, warnings)
+
+    original = read_tools._hot_spots
+    monkeypatch.setattr(read_tools, "_hot_spots", hot_spots)
+
+
+@pytest.mark.parametrize(
+    ("path", "necks"),
+    [
+        ("/routes/0/max_deficit_m", ["neck 1 on the route of zone 2"]),
+        ("/routes/0/is_connected_to_riser", ["neck 1 on the route of zone 2"]),
+        ("/routes/0/necks/0/neck_radius_m", ["neck 1 on the route of zone 2"]),
+        ("/routes/1/bottleneck_radius_m", ["neck 1 on the route of zone 3"]),
+        ("/routes/2/is_connected_to_riser", []),
+    ],
+)
+def test_a_neck_that_may_be_a_gap_is_named(
+    four_cubes: ToolContext, monkeypatch: pytest.MonkeyPatch, path: str, necks: list[str]
+) -> None:
+    _neck_that_may_be_a_gap(monkeypatch)
+    answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:{path}]].")
+    texts = [part.text for part in _remarks(answer) if part.text.startswith(_NOT_SHOWN)]
+    assert texts == [
+        f"{_NOT_SHOWN}connection shown by the voxel grid of {neck}: no (see the warning)"
+        for neck in necks
+    ]
+
+
+def test_a_neck_of_the_zones_that_may_be_a_gap_is_named(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _neck_that_may_be_a_gap(monkeypatch)
+    answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks/0/neck_radius_m]].")
+    assert _NOT_SHOWN in _remarks(answer)[1].text
+
+
+def test_the_radii_of_necks_are_compared_with_their_uncertainties(
+    four_cubes: ToolContext,
+) -> None:
+    log = CallLog()
+    registry = read_only_registry(log)
+    necks = _output(execute(registry, log, four_cubes, "feeding_zones", {}))["necks"]
+    references = [f"[[call-1:/necks/{index}/neck_radius_m]]" for index in range(len(necks))]
+    record = execute(registry, log, four_cubes, COMPARE_VALUES, {"references": references})
+    assert len(_output(record)["smallest"]) == len(necks) == 2  # by hand both radii are 10 mm
+    assert "unknown_error_of_compared_values" not in {one.code for one in record.warnings}
 
 
 def test_a_deficit_without_a_bound_says_so(

@@ -77,6 +77,8 @@ MAX_COMPARED: Final = 100
 
 _REFERENCE: Final = r"^\[\[call-[0-9]{1,9}:/[^:\[\]\n]*\]\]$"
 _UNCERTAINTY: Final = "_uncertainty"
+_UNCERTAINTY_ABOVE: Final = "_uncertainty_above"
+"""With this field, the other one only says how much smaller the true value can be."""
 _INGATE_FLOW_RE: Final = re.compile(r"/ingates/\d+/(?:flow_m3|velocity_m)_per_s")
 _ALL_INGATES_RE: Final = re.compile(r"/(?:entered/ingates|sizing/ingate_areas_m2)/.*")
 """Values that an ingate has even when no metal flows through it."""
@@ -121,7 +123,10 @@ class _Value:
     reference: str
     entry: Entry
     number: LoggedNumber
-    uncertainty: float | None
+    excess: float | None
+    """How much smaller the true value can be, ``None`` when the result does not say so."""
+    shortfall: float | None
+    """How much larger the true value can be."""
 
 
 UNKNOWN_ERROR: Final = LoggedWarning(
@@ -228,22 +233,37 @@ def _value(view: CallView, path: str, reference: str) -> _Value:
         raise ToolRefusedError(
             f"{reference} has no finite value; leave it out, the program says so"
         )
-    return _Value(reference, entry, entry.number, _uncertainty(view, entry))
+    excess, shortfall = _uncertainties(view, entry)
+    return _Value(reference, entry, entry.number, excess, shortfall)
 
 
 def _has_value(entry: Entry) -> bool:
     return entry.number is not None and is_finite(entry.number.value)
 
 
-def _uncertainty(view: CallView, entry: Entry) -> float | None:
-    """Return the uncertainty that the result states next to a value, ``None`` without one."""
+def _uncertainties(view: CallView, entry: Entry) -> tuple[float | None, float | None]:
+    """Return how much smaller and how much larger than a value the true one can be.
+
+    The result states it next to the value, either once for both directions or for each.
+    """
+    below = _stated(view, entry, _UNCERTAINTY)
+    if view.entry(_beside(entry, _UNCERTAINTY_ABOVE)) is None:
+        return below, below
+    return below, _stated(view, entry, _UNCERTAINTY_ABOVE)
+
+
+def _stated(view: CallView, entry: Entry, name: str) -> float | None:
     assert entry.number is not None
-    unit_suffix = entry.key.removeprefix(entry.quantity)
-    parent = entry.path.rpartition("/")[0]
-    other = view.entry(f"{parent}/{entry.quantity}{_UNCERTAINTY}{unit_suffix}")
+    other = view.entry(_beside(entry, name))
     if other is None or other.number is None:
         return None
     return other.number.value if is_same_unit(other.number.unit, entry.number.unit) else None
+
+
+def _beside(entry: Entry, name: str) -> str:
+    """Return the path of the field ``radius_uncertainty_m`` for that of ``radius_m``."""
+    unit_suffix = entry.key.removeprefix(entry.quantity)
+    return f"{entry.path.rpartition('/')[0]}/{entry.quantity}{name}{unit_suffix}"
 
 
 def _own_warnings(record: ToolCallRecord, references: Sequence[str]) -> tuple[LoggedWarning, ...]:
@@ -264,12 +284,12 @@ def _has_known_errors(record: ToolCallRecord, references: Sequence[str]) -> bool
         return True
     view = CallView(record)
     values = (_value(view, split_reference(reference)[1], reference) for reference in references)
-    return all(value.uncertainty is not None for value in values)
+    return all(None not in (value.excess, value.shortfall) for value in values)
 
 
 def _is_like(low: _Value, high: _Value) -> bool:
     """Return whether ``high`` is not distinguishable from the smaller ``low``."""
-    stated = (low.uncertainty or 0.0) + (high.uncertainty or 0.0)
+    stated = (low.shortfall or 0.0) + (high.excess or 0.0)
     is_beyond_uncertainty = high.number.value - low.number.value > stated
     return not (is_beyond_uncertainty and is_beyond_rounding(low.number, high.number))
 

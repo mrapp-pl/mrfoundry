@@ -49,11 +49,16 @@ ENGLISH: Final = Wording(
         "literature_effective_head": "effective head by the literature",
         "max_radius_shortfall": "inscribed radius of a hot spot too small by at most",
         "bottleneck_radius": "radius of the narrowest neck",
+        "bottleneck_radius_uncertainty": "largest excess of the radius of the narrowest neck",
+        "bottleneck_radius_uncertainty_above": (
+            "largest shortfall of the radius of the narrowest neck"
+        ),
         "deficit": "deficit of radius",
         "deficit_error": "largest shortfall of the deficit",
         "far_peak_radius": "largest inscribed radius before the neck",
         "far_peak_zone": "zone with the largest hot spot before the neck",
         "far_zone": "zone on the side away from the riser",
+        "is_connection_shown": "connection shown by the voxel grid",
         "is_connected_to_riser": "connection to a zone with a riser",
         "inversion_far_zone": "zone farther from the riser with the larger hot spot",
         "inversion_near_zone": "zone nearer to the riser with the smaller hot spot",
@@ -65,6 +70,8 @@ ENGLISH: Final = Wording(
         "route_zones": "zone, entry",
         "min_voxels_across_wall": "voxels needed across a wall",
         "neck_radius": "radius",
+        "neck_radius_uncertainty": "largest excess of the radius",
+        "neck_radius_uncertainty_above": "largest shortfall of the radius",
         "peak_to_mean_flow_ratio": "peak-to-mean flow ratio",
         "runner_m2": "area of the runner",
         "spacing": "voxel spacing",
@@ -146,9 +153,16 @@ ENGLISH: Final = Wording(
         "Inscribed radius of analysis {analysis}: measured from a voxel center. It can be too "
         "large or too small, and no bound for that is known."
     ),
+    neck_bound=(
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
+        "most this: {shortfall}; {excess}"
+    ),
     neck_without_bound=(
         "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
-        "bound for that is given."
+        "bound for that is known."
+    ),
+    neck_not_shown=(
+        "The voxel grid cannot tell whether metal connects the two zones at all: {value}"
     ),
     deficit_bound=(
         "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
