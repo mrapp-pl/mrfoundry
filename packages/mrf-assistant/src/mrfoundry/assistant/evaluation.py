@@ -77,6 +77,7 @@ representative of real questions.
 import dataclasses
 import hashlib
 import json
+import math
 import re
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -105,7 +106,7 @@ from mrfoundry.assistant.provider import (
 )
 from mrfoundry.assistant.read_tools import read_only_registry
 from mrfoundry.assistant.tool_loop import NOT_RUN, StandIns
-from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
+from mrfoundry.assistant.tools import EnteredGating, SelectedRisers, ToolContext, execute
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
@@ -257,8 +258,16 @@ class Setup(_Strict):
     """May hold an injected instruction."""
     analysis_spacings_m: tuple[float, ...] = ()
     """Voxel edge of each stored analysis, the oldest first."""
+    selected_riser_zones: tuple[int, ...] = ()
+    """Zones of the last analysis that the engineer selected as carrying a riser."""
     has_mold_top: bool = True
     fictitious_gating: FictitiousGating | None = None
+
+    @model_validator(mode="after")
+    def _risers_belong_to_an_analysis(self) -> Self:
+        if self.selected_riser_zones and not self.analysis_spacings_m:
+            raise ValueError("selected_riser_zones needs analysis_spacings_m")
+        return self
 
 
 class ExpectedCall(_Strict):
@@ -603,10 +612,16 @@ def build_context(setup: Setup, folder: Path) -> ToolContext:
         update={"casting_model": reference, "alloy_id": setup.alloy_id}
     )
     gating = setup.fictitious_gating
+    risers = None
+    if setup.selected_riser_zones:
+        last = project.analyses[-1]
+        # The default threshold of the hot spots, which the tools use too.
+        risers = SelectedRisers(setup.selected_riser_zones, last, math.hypot(*last.spacing_m))
     return ToolContext(
         loaded=dataclasses.replace(loaded, project=project),
         readers=_READERS,
         gating=None if gating is None else EnteredGating(gating.inputs(), mold_top),
+        risers=risers,
     )
 
 
