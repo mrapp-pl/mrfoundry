@@ -69,13 +69,15 @@ bounded (own derivation):
   for neighbors across a voxel corner. The mean of ``|u - p|^2`` and ``|v - p|^2``, weighted by
   ``t`` and ``s``, is ``|m - p|^2 + s t <= n^2 + g^2 / 4``, and ``k^2`` is not larger than the
   smaller of the two. For ``k <= g / 2`` this leaves ``n = 0`` possible: the two centers can lie
-  in parts of the solid that do not touch at all, and the neck exists only on the grid. The
+  in parts of the solid that do not touch at all, closer together than the grid can separate, and
+  the neck exists only on the grid. The
   grid cannot tell such a neck from a real one (:attr:`ZoneConnection.connection_shown`).
 * **The true radius can be larger**, by at most ``b - k + g / 2``
   (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`), where ``b`` is the narrowest neck on
   the widest way between the two hot spots through any zones. Follow the center of the largest ball
   and take the voxel that holds it at every moment. Voxels that follow each other share at least a
-  corner, so they are neighbors. The center of each is at most ``g / 2`` from the way, and the
+  corner, and for ``n > g / 2`` their centers lie inside the ball, so in the same piece of the
+  casting: they are neighbors. The center of each is at most ``g / 2`` from the way, and the
   distance to the surface changes by no more than the distance moved, so the field on this chain
   is at least ``n - g / 2``. Hence ``b >= n - g / 2``. (For ``n <= g / 2`` the chain may leave the
   solid, but then the bound says nothing more than ``n <= g / 2``.) For a neck that is itself the

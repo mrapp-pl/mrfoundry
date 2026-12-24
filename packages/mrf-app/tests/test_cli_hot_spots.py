@@ -699,7 +699,7 @@ def test_a_neck_on_one_grid_only_is_printed_as_not_converged() -> None:
     )
     assert _printed_convergence(dataclasses.replace(coarse, connections=()), fine) == [
         "neck match: zones 1-2 at h = zones 1-2 at h/2: radius - -> 4 mm, widest way 0 -> 4 mm, "
-        "change 4 mm (joined on one grid only)",
+        "its change 4 mm (joined on one grid only)",
         "result: not converged: the necks depend on the grid",
     ]
 
@@ -740,6 +740,6 @@ def test_a_neck_beside_a_wider_way_prints_that_way() -> None:
     )
     assert _neck_comparison_line(neck) == (
         "neck match: zones 1-4 at h = zones 1-3 at h/2: radius 2 -> - mm, "
-        "widest way 3.5 -> 4.75 mm, change 1.25 mm (limit 5 mm), "
+        "widest way 3.5 -> 4.75 mm, its change 1.25 mm (limit 5 mm), "
         "true radius 0 to 8 mm by the grid at h, 4 to 7 mm at h/2"
     )

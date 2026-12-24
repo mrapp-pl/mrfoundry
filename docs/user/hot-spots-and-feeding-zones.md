@@ -211,6 +211,10 @@ to each neck radius how much smaller or larger the true one can be, and says so 
 tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
 a voxel diagonal, and a finer grid lowers this limit.
 
+The check does not compare the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
+ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
+the check finds no difference.
+
 When the distances were not measured to the surface (see [the shape
 factor](#the-shape-factor-k-is-a-number-for-comparison-only)), no such limit is known. The change of
 the neck radius is then not checked: "The change of the neck radius between the two voxel spacings
@@ -322,7 +326,7 @@ result, and a new analysis or new zones drop them.
   below the buttons: the two voxel spacings, the numbers of hot spots at `h` and `h/2`, the
   matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
   from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
-  counterpart on the other grid and its position converged: the offset is within its limit. ..."
+  counterpart on the other grid and its position converged: the offset is within its limit. ...",
   "Result: the hot spots depend on the grid." or "Result: the necks depend on the grid.", and
   the warnings of the comparison. The shift is the distance between the positions found on the
   two grids; whether the position

@@ -468,7 +468,8 @@ class NeckComparison:
             ``None`` when no bound is known (the field of a bare grid).
         fine_range_m: The same for the fine grid.
         limit_m: The largest change of the widest way with which both grids can be right;
-            ``None`` when no bound is known on one of them.
+            ``None`` when no bound is known on one of them. A pair that only one grid joins
+            disagrees whatever the change.
         warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
     """
 

@@ -719,7 +719,8 @@ meet around a point, the position of the grid decides which of them touch, so a 
 only is no disagreement while a way as wide exists on the other. `(joined on one grid only)` means
 that there is no way at all on the other grid; that counts as not converged. The limit is the
 largest change with which both grids allow the same true radius, so a change within it does not show
-that a radius is accurate. A neck without a known uncertainty is listed with `no limit known, not
+that a radius is accurate. The feeding routes are not compared: when two ways are nearly equally wide,
+the route and its deficit can change although the result is `converged`. A neck without a known uncertainty is listed with `no limit known, not
 checked`; it does not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
 memory, and says the figures come from one computer only. The time part has the meaning of the

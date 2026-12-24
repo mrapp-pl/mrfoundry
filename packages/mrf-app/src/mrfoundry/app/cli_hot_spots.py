@@ -410,7 +410,7 @@ def _neck_comparison_line(neck: NeckComparison) -> str:
         f"h/2: radius {_mm(neck.coarse_radius_m)} -> {_mm(neck.fine_radius_m)} mm, "
     )
     if (neck.coarse_way_m, neck.fine_way_m) != (neck.coarse_radius_m, neck.fine_radius_m):
-        line += f"widest way {_mm(neck.coarse_way_m)} -> {_mm(neck.fine_way_m)} mm, "
+        line += f"widest way {_mm(neck.coarse_way_m)} -> {_mm(neck.fine_way_m)} mm, its "
     line += f"change {_mm(neck.way_change_m)} mm "
     if neck.converged is False and 0.0 in (neck.coarse_way_m, neck.fine_way_m):
         return line + "(joined on one grid only)"
