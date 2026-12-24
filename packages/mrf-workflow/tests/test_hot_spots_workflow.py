@@ -22,6 +22,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
@@ -47,6 +48,9 @@ FLOAT32_RTOL = 2.0**-24
 
 H = 0.0025
 """Grid spacing of the dumbbell tests, in meters."""
+
+COUNTED_QUANTITY = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS]
+"""Quantity of the warning of a volume counted because two surfaces cross in a voxel."""
 
 VOXELS_PER_INSCRIBED_RADIUS = 10
 """Grid spacing of the shape-factor tests: the inscribed radius over this many voxels."""
@@ -257,18 +261,76 @@ def test_hot_spot_warnings_are_propagated() -> None:
     ]
 
 
-def test_modulus_warnings_are_propagated_once() -> None:
+def test_modulus_warnings_are_propagated() -> None:
     result = analyze_hot_spots(analyze_casting_model(DUMBBELL_WITH_FIN, H), DUMBBELL_WITH_FIN)
 
     assert len(result.zones) == 2
-    # The surface of the fin is attributed to no zone: both zone moduli warn, and the
-    # result lists the shared warning once.
-    (warning,) = result.warnings
-    assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
-    for zone in result.zones:
+    # The surface of the fin is attributed to no zone and could belong to either: both zone
+    # moduli warn, each with the share of its own cooling area.
+    assert len(result.warnings) == 2
+    unattributed_m2 = result.moduli[0].unattributed_area_m2
+    assert unattributed_m2 > 0.0
+    for zone, warning in zip(result.zones, result.warnings, strict=True):
         assert zone.warnings == (warning,)
+        assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+        possible_m2 = zone.cooling_area_m2 + unattributed_m2
+        assert warning.value == pytest.approx(unattributed_m2 / possible_m2)
+        assert f"region {zone.zone}" in warning.message
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
-    assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+    assert record["zones"][0]["warnings"] == [result.warnings[0].model_dump(mode="json")]
+
+
+def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> None:
+    # A 60 mm boss with a 4 mm fin, joined to a large plate. On the 10 mm grid no voxel center
+    # lies in the fin. Its surface is less than 1 % of that of the casting, and the modulus of
+    # the boss is more than 10 % too large.
+    neck_m = 0.02
+    fin = (0.004, 0.04, 0.055)
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.4, 0.4, 0.06)),
+        ((0.4, 0.18, 0.02), (0.44, 0.2, 0.04)),
+        ((0.44, 0.16, 0.0), (0.5, 0.22, 0.06)),
+        ((0.466, 0.17, 0.06), (0.466 + fin[0], 0.17 + fin[1], 0.06 + fin[2])),
+    )
+    casting = analyze_casting_model(mesh, 0.01)
+    result = analyze_hot_spots(casting, mesh)
+    assert result.volumes.fallback is None
+    assert casting.modulus.unattributed_area_m2 < 0.01 * casting.modulus.surface_area_m2
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in {w.quantity for w in casting.warnings}
+
+    boss = max(result.zones, key=lambda zone: zone.position_m[0])
+    assert boss.modulus_m is not None
+    (warning,) = (w for w in boss.warnings if w.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    assert "the modulus lies between V/(A+U)" in warning.message
+    # The boss with half of the neck.
+    volume_m3 = 0.06**3 + neck_m**2 * 0.02 + fin[0] * fin[1] * fin[2]
+    area_m2 = 6 * 0.06**2 - neck_m**2 + 4 * neck_m * 0.02 + 2 * (fin[0] + fin[1]) * fin[2]
+    exact_m = volume_m3 / area_m2
+    assert boss.modulus_m > 1.1 * exact_m
+    assert warning.value is not None
+    low_m = boss.modulus_m * (1.0 - warning.value)
+    assert low_m <= exact_m * (1.0 + CUBE_PAIR_RTOL)
+    assert exact_m < boss.modulus_m
+
+
+@pytest.mark.parametrize("spacing_m", [None, 0.004, 0.0025])
+def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float | None) -> None:
+    # The cubes of issue #2481 with the bar 3 mm into each of them: the volume is counted.
+    mesh = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.057, 0.018, 0.018), (0.143, 0.042, 0.042)),
+        ((0.14, 0.0, 0.0), (0.201, 0.061, 0.061)),
+    )
+    casting = analyze_casting_model(mesh, spacing_m)
+    result = analyze_hot_spots(casting, mesh)
+    assert casting.modulus.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
+    (stored,) = (w for w in casting.warnings if w.quantity == COUNTED_QUANTITY)
+    assert stored.code == "low_confidence"
+    assert "join the bodies into one in the CAD program" in stored.message
+    assert result.warnings.count(stored) == 1
+    assert len(result.zones) == 2
+    for zone in result.zones:
+        assert stored in zone.warnings
 
 
 @pytest.mark.parametrize("from_field", [False, True])
@@ -298,14 +360,18 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
     expected = casting.modulus.volume_deviation
     assert expected is not None
     assert expected > MODULUS_VOLUME_DEVIATION_RTOL
-    (warning,) = result.warnings
+    counted, warning = result.warnings
+    assert counted.quantity == COUNTED_QUANTITY
     assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
     assert warning.value == pytest.approx(expected, rel=1e-9)
     # One check, made by zone_moduli and carried by every zone modulus (review #241
     # finding 4): the step does not add a second warning for the same cause.
     assert "zone moduli are unreliable" in warning.message
     (modulus,) = result.moduli
-    assert [w.quantity for w in modulus.warnings] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+    assert [w.quantity for w in modulus.warnings] == [
+        COUNTED_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+    ]
     assert (warning.valid_min, warning.valid_max) == (
         -MODULUS_VOLUME_DEVIATION_RTOL,
         MODULUS_VOLUME_DEVIATION_RTOL,
@@ -314,10 +380,11 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
     assert result.voxel_volume_m3 == pytest.approx(casting.modulus.volume_m3)
     assert result.reference_volume_m3 == solid.mesh.volume_m3
     (zone,) = result.zones
-    assert zone.warnings == (warning,)
+    assert zone.warnings == (counted, warning)
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
-    assert record["warnings"] == [warning.model_dump(mode="json")]
-    assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+    both = [counted.model_dump(mode="json"), warning.model_dump(mode="json")]
+    assert record["warnings"] == both
+    assert record["zones"][0]["warnings"] == both
     assert record["voxel_volume_m3"] == result.voxel_volume_m3
     assert record["reference_volume_m3"] == result.reference_volume_m3
 
@@ -423,12 +490,13 @@ def test_an_open_mesh_cannot_be_checked_and_warns() -> None:
 
     result = analyze_hot_spots(casting, opened)
 
-    (warning,) = result.warnings
+    counted, warning = result.warnings
+    assert counted.quantity == MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OPEN_SURFACE]
     assert warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY
     assert "not watertight" in warning.message
     assert result.reference_volume_m3 is None
     assert result.volume_deviation is None
-    assert result.zones[0].warnings == (warning,)
+    assert result.zones[0].warnings == (counted, warning)
 
 
 @pytest.mark.parametrize("shape", ["sphere", "cylinder"])

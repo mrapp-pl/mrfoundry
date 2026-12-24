@@ -16,9 +16,8 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import t0
-from mrfoundry.mesh import VolumeFallback, generate_voxel_grid
+from mrfoundry.mesh import attribute_volume, generate_voxel_grid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
-from mrfoundry.mesh.volume_attribution import count_volume
 
 
 def _deviation_text(deviation: float) -> str:
@@ -100,7 +99,7 @@ def test_a_float32_reference_volume_of_a_casting_gives_a_warning() -> None:
 def _unattributed_share_warning(share: float) -> RuleWarning:
     grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
     count = int(grid.mask.sum())
-    volumes = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
+    volumes = attribute_volume(grid, grid.mask, t0.cube(0.04).mesh)
     attribution = SurfaceAttribution(
         area_by_label_m2={1: 1.0 - share}, unattributed_area_m2=share, total_area_m2=1.0
     )
@@ -112,12 +111,12 @@ def _unattributed_share_warning(share: float) -> RuleWarning:
 @pytest.mark.parametrize(("share", "text"), [(0.0104, "1.04%"), (0.0106, "1.1%"), (0.25, "25.0%")])
 def test_an_unattributed_share_above_the_limit_reads_above_it(share: float, text: str) -> None:
     message = _unattributed_share_warning(share).message
-    assert f"too large: {text} of the casting surface" in message
+    assert f"too large: up to {text} of the cooling surface" in message
     assert "(at most 1% allowed)" in message
 
 
 def test_the_smallest_share_above_the_limit_reads_above_it() -> None:
     # Its product with 100 rounds close to 1 in floats, so the text is built in decimals.
     message = _unattributed_share_warning(math.nextafter(UNRESOLVED_SURFACE_TOLERANCE, 1.0)).message
-    text = re.search(r"too large: 1\.0+[1-9]\d*% of the casting surface", message)
+    text = re.search(r"too large: up to 1\.0+[1-9]\d*% of the cooling surface", message)
     assert text is not None, message

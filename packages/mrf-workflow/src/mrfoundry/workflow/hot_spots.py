@@ -369,8 +369,8 @@ def analyze_hot_spots(
         _feeding_zone(spot, modulus, volume_warnings)
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )
-    # The unattributed-surface and voxel-volume warnings are the same for every zone (the
-    # attribution and the volume check are shared), so each distinct warning is listed once.
+    # The warnings about the volume are the same for every zone (the volumes and their check are
+    # shared), so each distinct warning is listed once.
     unique = dict.fromkeys(
         (
             *hot_spots.warnings,

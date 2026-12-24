@@ -535,9 +535,14 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
   modulus method (v3, current v4); run the analysis again."
-- **Voxel volume vs model volume**: how far V is from the volume of the model, in percent with its
-  sign, with the tolerance. It is 0.0 % unless V is counted in whole voxels. The modulus carries
-  this error.
+- **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
+  metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
+  near it, which is missing from A. If so, the next line gives the two values between which the
+  modulus lies and the share of the surface that is missing. For the other models, mostly those
+  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
+  to do.
+- **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
+  volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
@@ -575,8 +580,9 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
-the project yet", a summary line ("Feeding zones: N. Minimum prominence of a hot spot: T mm.
-Computed in S s."), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
+whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
@@ -662,7 +668,8 @@ status bar and in the project list.
   them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
-  unreliable, may be too large, or is undefined; the surface is so large for the voxel spacing that
+  unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
+  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >

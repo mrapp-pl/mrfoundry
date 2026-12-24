@@ -247,16 +247,15 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
     modulus_line = "modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)"
     assert _line(summary, "modulus: ") == modulus_line
     assert f"  {modulus_line}" in info
-    # The voxel volume deviation the modulus carries is always shown next to it (review on
-    # #56): zero here, since V is exact.
-    deviation_line = (
-        "modulus voxel volume deviation: +0.0 % from the model volume "
-        "(the modulus carries this error; tolerance 8 %)"
-    )
-    assert _line(summary, "modulus voxel volume deviation: ") == deviation_line
-    assert f"  {deviation_line}" in info
+    # How the volume was taken is always shown next to it. An exact one has no deviation, and no
+    # surface is missing from A here.
+    volume_line = "modulus volume: exact, from the part of every voxel that is metal"
+    assert _line(summary, "modulus volume: ") == volume_line
+    assert f"  {volume_line}" in info
     lines = summary.splitlines()
-    assert lines.index(deviation_line) == lines.index(modulus_line) + 1
+    assert lines.index(volume_line) == lines.index(modulus_line) + 1
+    assert "modulus voxel volume deviation" not in summary + info
+    assert "modulus interval" not in summary + info
     comparison = _line(summary, "shape-factor comparison")
     assert "(not the modulus)" in comparison
     record = load_project(project).project.analyses[0]
@@ -451,9 +450,18 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert _line(analyzed.stdout, "warnings: ") == "warnings: 3"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
     assert "warning: the modulus is unreliable" not in analyzed.stderr
-    deviation = _line(analyzed.stdout, "modulus voxel volume deviation: ")
-    assert deviation.startswith("modulus voxel volume deviation: +0.0 %")
+    # So no deviation is printed, which would read as if the modulus were right. The interval
+    # starts at the modulus of the model.
+    assert "modulus voxel volume deviation" not in analyzed.stdout
+    assert "carries this error" not in analyzed.stdout + analyzed.stderr
+    mesh = trimesh.load_mesh(model, process=False)
+    exact = f"{mesh.volume / mesh.area:.4g} mm"  # the file is in millimeters
+    modulus = _line(analyzed.stdout, "modulus: ").removeprefix("modulus: ").split(" (")[0]
+    interval = _line(analyzed.stdout, "modulus interval: ")
+    assert interval.startswith(f"modulus interval: {exact} to {modulus} (")
+    assert interval.endswith("% of the casting surface has no voxel near it and is missing from A)")
     assert "warning: the modulus may be too large" in analyzed.stderr
+    assert f"lies between V/(A+U) = {exact} and V/A = {modulus}" in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr

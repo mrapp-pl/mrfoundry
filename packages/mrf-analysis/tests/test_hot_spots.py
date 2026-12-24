@@ -31,6 +31,7 @@ from mrfoundry.analysis.hot_spots import (
     zone_moduli,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     casting_modulus,
@@ -976,6 +977,9 @@ SPHERE_COARSE_H = 0.1 / 6
 ``modulus.py`` (voxel volume +20.5 %)."""
 
 
+COUNTED_QUANTITY = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS]
+
+
 def _counted(analysis: HotSpotAnalysis) -> VolumeAttribution:
     """The volume of the zones counted in voxels."""
     return count_volume(analysis.field.grid, analysis.zones, VolumeFallback.UNDETERMINED_CELLS)
@@ -1012,7 +1016,8 @@ def test_zone_moduli_warn_about_the_voxel_volume() -> None:
         volumes=volumes,
     )
     assert zone.modulus_m == pytest.approx(casting.modulus_m)
-    (warning,) = zone.warnings
+    counted, warning = zone.warnings
+    assert counted.quantity == COUNTED_QUANTITY
     assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
     assert warning.value == pytest.approx(expected, rel=1e-12)
     assert warning.valid_range is not None
@@ -1024,10 +1029,13 @@ def test_zone_moduli_warn_about_the_voxel_volume() -> None:
     # The reference is the whole casting, not the zone.
     assert zone.reference_volume_m3 is None
     record = json.loads(json.dumps(zone.to_provenance(), allow_nan=False))
-    assert [w["quantity"] for w in record["warnings"]] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+    assert [w["quantity"] for w in record["warnings"]] == [
+        COUNTED_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+    ]
     # Without a reference volume nothing is checked.
     (unchecked,) = zone_moduli(analysis, sphere.mesh.triangles_m, volumes=volumes)
-    assert not unchecked.warnings
+    assert unchecked.warnings == (counted,)
     for bad in (0.0, -1.0, math.nan, math.inf):
         with pytest.raises(ValueError, match="reference volume"):
             zone_moduli(analysis, sphere.mesh.triangles_m, reference_volume_m3=bad)
@@ -1048,16 +1056,18 @@ def test_every_zone_gets_the_voxel_volume_warning() -> None:
     deviation = total / DUMBBELL.volume_m3 - 1.0
     assert abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL
     warnings = {w for m in moduli for w in m.warnings}
-    (warning,) = warnings
-    assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    (warning,) = (w for w in warnings if w.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY)
     assert warning.value == pytest.approx(deviation)
+    # The other one says that the volume is counted; it is the same for both zones.
+    assert {w.quantity for w in warnings - {warning}} == {COUNTED_QUANTITY}
+    assert len(warnings) == 2
 
     fine = _analyze(DUMBBELL)
-    for volumes in (None, _counted(fine)):
+    for volumes, quantities in ((None, []), (_counted(fine), [COUNTED_QUANTITY])):
         moduli = zone_moduli(
             fine, DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3, volumes=volumes
         )
-        assert not any(m.warnings for m in moduli)
+        assert all([w.quantity for w in m.warnings] == quantities for m in moduli)
 
 
 def _block_field(spacing_m: float) -> DistanceField:

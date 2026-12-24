@@ -119,6 +119,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
         "necks: 1",
         "neck: zones 1-2, radius 3 mm",
+        "volumes: exact, from the part of every voxel that is metal",
         "k = r / M is a number for comparison only, not a classification",
         "warnings: 1",
     ]

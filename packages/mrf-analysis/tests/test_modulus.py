@@ -10,11 +10,13 @@ The cooling area is the area of the surface mesh and the volume that of the volu
 so both are exact, and so is the modulus of a whole casting. Where the volume is counted in
 voxels (:class:`~mrfoundry.mesh.VolumeFallback`), its error is at most one voxel layer over the
 surface (``|V_voxels - V| <= A h``, as in ``test_convergence.py``), so ``|M - V/A| <= h``. The
-volume of the zones is tested in ``test_modulus_exact_volume.py``.
+volume of the zones is tested in ``test_hot_spots_workflow.py`` of ``mrf-workflow``, and how the
+volume is split in ``test_volume_attribution.py`` of ``mrf-mesh``.
 """
 
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -27,19 +29,25 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     MODULUS_VOLUME_QUANTITY,
     SHAPE_FACTORS,
     RegionModulus,
+    SurfaceAttribution,
     attribute_surface,
+    attribute_volume,
     casting_modulus,
     reference_volume_warning,
     region_modulus,
     shape_factor_modulus_m,
     union_reference_volume_m3,
 )
+from mrfoundry.core.units import format_significant
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     Alignment,
     PlanePlacement,
@@ -64,6 +72,9 @@ generator version 6): cube and plate 0.00 %, cylinder -3.85 % (h/2: +1.35 %), sp
 (h/2: +2.67 %), L, T and X junctions +6.29 % (h/2: -1.59 %, +2.40 %, +6.29 %). The
 junction walls do not lie on voxel faces of the bounding-box grid, so each of them gains
 up to one voxel layer; the tolerance leaves a margin of about a quarter above the largest value."""
+
+COUNTED_QUANTITY = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS]
+"""Quantity of the warning of a volume counted for the reason that these tests give."""
 
 AREA_RTOL = 1e-9
 """Relative tolerance of a cooling area that must equal the mesh area: floating-point
@@ -131,7 +142,7 @@ def test_modulus_matches_v_over_a_of_the_t0_solids(solid: t0.T0Solid, refine: in
     assert counted.modulus_m == pytest.approx(counted.volume_m3 / counted.cooling_area_m2)
     assert abs(counted.modulus_m - exact) <= MODULUS_RTOL_T0 * exact
     assert abs(counted.modulus_m - exact) <= grid.max_spacing_m
-    assert not counted.warnings
+    assert [w.quantity for w in counted.warnings] == [COUNTED_QUANTITY]
 
 
 def test_voxel_faces_would_overestimate_the_cooling_area_of_a_sphere() -> None:
@@ -476,14 +487,14 @@ def test_a_counted_modulus_carries_the_voxel_volume_error_and_warns_beyond_its_t
     assert error == pytest.approx(deviation, abs=IDENTITY_TOL)
     quantities = [w.quantity for w in result.warnings]
     if abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL:
-        assert quantities == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+        assert quantities == [MODULUS_VOLUME_DEVIATION_QUANTITY, COUNTED_QUANTITY]
         assert result.warnings[0].value == pytest.approx(deviation)
     else:
-        assert quantities == []
+        assert quantities == [COUNTED_QUANTITY]
     recorded = MEASURED_DEVIATIONS.get((solid.name, spacing_m))
     if recorded is not None:
         assert deviation == pytest.approx(recorded, rel=RECORDED_RTOL)
-        assert quantities == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+        assert MODULUS_VOLUME_DEVIATION_QUANTITY in quantities
 
 
 def test_surface_far_from_every_region_is_unattributed_and_warns() -> None:
@@ -494,6 +505,73 @@ def test_surface_far_from_every_region_is_unattributed_and_warns() -> None:
     result = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
     assert result.unattributed_area_m2 > 0.4 * solid.area_m2
     assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in {w.quantity for w in result.warnings}
+
+
+def _plate_with_thin_flange(wall_m: float) -> SurfaceMesh:
+    """An 80 mm block on a wide flange of thickness ``wall_m``."""
+    mesh = t0.boxes_union_mesh(
+        [((0.06, 0.06, 0.0), (0.14, 0.14, 0.08)), ((0.0, 0.0, 0.0), (0.2, 0.2, wall_m))]
+    )
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def test_a_lost_wall_gives_the_interval_of_the_modulus() -> None:
+    # The metal of a flange thinner than half a voxel is in V, and its surface is not in A.
+    mesh = _plate_with_thin_flange(0.004)
+    grid = generate_voxel_grid(mesh, 0.01).grid
+    result = casting_modulus(grid, mesh, reference_volume_m3=mesh.volume_m3)
+    exact = mesh.volume_m3 / mesh.area_m2
+    missing_m2 = result.unattributed_area_m2
+    assert result.volume_fallback is None
+    assert result.modulus_m is not None
+    assert result.modulus_m > 1.5 * exact
+    # The lower end of the interval is the modulus of the model.
+    low_m = result.volume_m3 / (result.cooling_area_m2 + missing_m2)
+    assert low_m == pytest.approx(exact, rel=AREA_RTOL)
+    (warning,) = result.warnings
+    assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+    assert warning.value == pytest.approx(1.0 - low_m / result.modulus_m)
+    assert warning.value == pytest.approx(missing_m2 / mesh.area_m2)
+    assert (
+        f"the modulus lies between V/(A+U) = {format_significant(1e3 * exact, 4)} mm and "
+        f"V/A = {format_significant(1e3 * result.modulus_m, 4)} mm"
+    ) in warning.message
+
+
+def test_a_counted_volume_gives_no_interval_and_says_why() -> None:
+    # V itself is not exact then, so V/(A + U) is no bound.
+    mesh = _plate_with_thin_flange(0.004)
+    grid = generate_voxel_grid(mesh, 0.01).grid
+    for reason in VolumeFallback:
+        volumes = count_volume(grid, grid.mask, reason)
+        counted, surface = casting_modulus(grid, mesh, volumes=volumes).warnings
+        assert counted.code is WarningCode.LOW_CONFIDENCE
+        assert counted.quantity == MODULUS_VOLUME_COUNTED_QUANTITIES[reason]
+        assert "counted in whole voxels" in counted.message
+        assert surface.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+        assert "may be too large" in surface.message
+        assert "lies between" not in surface.message
+    undetermined = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
+    warnings = casting_modulus(grid, mesh, volumes=undetermined).warnings
+    assert "join the bodies into one in the CAD program" in warnings[0].message
+
+
+def test_the_unattributed_surface_is_judged_for_every_region_by_itself() -> None:
+    # 0.6 % of the casting surface is nothing for the large region, and 11 % for the small one.
+    grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, t0.cube(0.04).mesh)
+    attribution = SurfaceAttribution(
+        area_by_label_m2={1: 0.05, 2: 0.944}, unattributed_area_m2=0.006, total_area_m2=1.0
+    )
+    small = modulus._region_result(1, 64, 0.0, attribution, volumes, None)
+    large = modulus._region_result(
+        2, 64, 0.0, attribution, replace(volumes, cells_by_label={2: 64.0}), None
+    )
+    (warning,) = small.warnings
+    assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+    assert warning.value == pytest.approx(0.006 / 0.056)
+    assert "up to 10.7% of the cooling surface of region 1" in warning.message
+    assert large.warnings == ()
 
 
 def test_provenance_is_json() -> None:
@@ -548,6 +626,7 @@ def test_a_mesh_outside_the_grid_is_unattributed_and_warns(name: str) -> None:
     assert {w.quantity for w in result.warnings} == {
         MODULUS_SURFACE_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID],
     }
 
 

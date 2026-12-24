@@ -85,7 +85,7 @@ spacing: 16.67 mm
 thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 41.67 mm
 modulus: 16.67 mm (V = 1000 cm3, A = 600 cm2)
-modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 41.67 mm (plate), r/2 = 20.83 mm (cylinder), r/3 = 13.89 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
