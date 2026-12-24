@@ -12,9 +12,10 @@ def add(a: int, b: int) -> int:
 class TriangleBvh:
     """Exact distance from points to the nearest triangle of a mesh.
 
-    A tree of axis-aligned bounding boxes over the triangles. It never changes after it is
-    built, so several Python threads can query one tree at the same time. The tree holds a copy
-    of the mesh; its memory is proportional to the number of triangles.
+    A tree over the triangles, with an axis-aligned bounding box and a slab along the mean normal
+    for each group. It never changes after it is built, so several Python threads can query one
+    tree at the same time. The tree holds a copy of the mesh; its memory is proportional to the
+    number of triangles.
 
     The mesh can be any list of triangles: it does not have to be closed, and a triangle without
     an area counts as the segment or the point it is.
@@ -68,4 +69,86 @@ class TriangleBvh:
             TypeError: ``points_m`` is not a float64 array, or ``threads`` is not an int.
             ValueError: Wrong shape, a coordinate that is not finite or above 2**240 m, or
                 ``threads`` out of range.
+        """
+
+class ConductionStep:
+    """One explicit step of heat conduction on a grid of cells, on the volumetric enthalpy.
+
+    The scheme is that of ``mrfoundry.solid.conduction``; ``mrfoundry.solid`` wraps this class.
+    The object keeps copies of its arguments and never changes, so several Python threads can use
+    it at the same time.
+
+    Args:
+        material_ids: material ID of each cell, uint8, C-contiguous, shape ``(nx, ny, nz)``;
+            0 is outside the domain.
+        spacing_m: cell widths along x, y and z.
+        materials: one tuple for each material ID that occurs: the ID; temperature and enthalpy at
+            the nodes of its enthalpy curve; the linear and the quadratic term of each segment;
+            how far outside the curve an enthalpy counts as its end; the temperatures and the
+            values of its conductivity. The arrays are float64 with one dimension.
+        contact_resistance_m2_k_per_w: symmetric matrix over pairs of material IDs, float64;
+            infinite for ID 0.
+        outer_faces: one tuple for each group of faces: flat indices of the cells (int64, none
+            twice), the axis, the temperature behind the faces and the resistance to it.
+
+    Raises:
+        TypeError: An argument has another type or dtype.
+        ValueError: A shape or a value that a step could not compute with, for example a material
+            ID without curves.
+    """
+
+    def __init__(
+        self,
+        material_ids: NDArray[np.uint8],
+        spacing_m: tuple[float, float, float],
+        materials: list[
+            tuple[
+                int,
+                NDArray[np.float64],
+                NDArray[np.float64],
+                NDArray[np.float64],
+                NDArray[np.float64],
+                float,
+                NDArray[np.float64],
+                NDArray[np.float64],
+            ]
+        ],
+        contact_resistance_m2_k_per_w: NDArray[np.float64],
+        outer_faces: list[tuple[NDArray[np.int64], int, float, float]],
+    ) -> None: ...
+    def advance(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Write the state ``time_step_s`` later into the new arrays.
+
+        The four arrays are float64, C-contiguous and of the shape of the grid. Values of the old
+        ones outside the domain have no effect, whatever they are; the new ones get zero there.
+        The GIL is released during the step; no other thread may change the arrays meanwhile.
+
+        Args:
+            old_enthalpy_j_per_m3: Enthalpy at the start.
+            old_temperature_k: Temperature at the start.
+            new_enthalpy_j_per_m3: Gets the enthalpy at the end.
+            new_temperature_k: Gets the temperature at the end.
+            time_step_s: Length of the step. The caller keeps it within the step limit.
+            threads: Number of threads to use, 1 to 1024. Fewer run on a small grid or when the
+                system gives no more. The result does not depend on it.
+
+        Returns:
+            The heat in J that entered the domain through its outer faces.
+
+        Raises:
+            TypeError: An array has another dtype, or an argument another type.
+            ValueError: Wrong shape or layout, a new array that is read-only or shares memory
+                with another one, ``time_step_s`` or ``threads`` out of range, or a value inside
+                the domain that is not finite; nothing was written then. Also an enthalpy that
+                left the curve of its material during the step; the new arrays are of no use
+                then.
         """
