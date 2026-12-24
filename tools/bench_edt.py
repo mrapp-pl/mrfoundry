@@ -564,7 +564,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="grid paths to benchmark: fixed spacing per --voxel-mm, and/or the automatic "
         "generate_voxel_grid once per input",
     )
-    parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=1,
+        help="threads for the analysis; the edt package always runs on one",
+    )
     parser.add_argument(
         "--max-seconds",
         type=_positive,
