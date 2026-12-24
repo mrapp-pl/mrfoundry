@@ -247,6 +247,8 @@ def _run_command(
     code = EXIT_OK
     try:
         code = _dispatch(args, cast(TextIO, out))
+        if out is not None and out.write_failed and code != EXIT_OK:
+            return code  # the command caught the failed write and has reported it itself
         if out is not None:  # None when started without a console (pythonw)
             out.flush()  # a closed stdout fails here, not at interpreter shutdown
     except BrokenPipeError as exc:
@@ -376,7 +378,9 @@ class _StdoutGuard(io.TextIOBase):
         super().__init__()
         self._stream = stream
         self.failure: OSError | None = None
-        """The last error of stdout; ``flush`` raises it again, as output has been lost."""
+        """The first error of stdout; every later failure and ``flush`` raise this one again."""
+        self.write_failed = False
+        """Whether a ``write`` has raised ``failure`` to its caller."""
 
     def writable(self) -> bool:
         return True
@@ -385,15 +389,16 @@ class _StdoutGuard(io.TextIOBase):
         try:
             return self._stream.write(s)
         except OSError as exc:
-            self.failure = self._closed_reader_error(exc)
+            self.failure = self.failure or self._closed_reader_error(exc)
+            self.write_failed = True
             raise self.failure from None
 
     def flush(self) -> None:
         try:
             self._stream.flush()
         except OSError as exc:
-            self.failure = self._closed_reader_error(exc)
-        if self.failure is not None:
+            self.failure = self.failure or self._closed_reader_error(exc)
+        if self.failure is not None:  # also from before: output has been lost
             raise self.failure from None
 
     @staticmethod
@@ -439,7 +444,8 @@ def _discard_stdout() -> None:
     the error once more and print "Exception ignored ..." on stderr. Redirecting the
     file descriptor to :data:`os.devnull` makes that last flush succeed, as the Python
     documentation recommends for SIGPIPE. A stdout without a file descriptor (a test double)
-    is left alone.
+    is left alone. The descriptor stays on the null device: a Python caller of :func:`main`
+    whose stdout failed gets no more output there either.
     """
     try:
         fd = sys.stdout.fileno()

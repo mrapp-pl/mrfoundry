@@ -1562,7 +1562,8 @@ to stdout. A command that has nothing to write on stderr runs as usual. The line
 running stage do not count: one that cannot be written is dropped, and the command goes on.
 
 A stdout that cannot be written for another reason, such as a full disk, is an error: one
-`error:` line and exit code 1, also for `mrf --help` and `mrf --version`.
+`error:` line and exit code 1, also for `mrf --help` and `mrf --version`. What the command had
+done before that error, such as creating the project of `mrf import`, stays done.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the

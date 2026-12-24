@@ -13,6 +13,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import NoReturn, TextIO
 
 import numpy as np
 import pytest
@@ -44,6 +45,10 @@ class _ClosedStdout(io.TextIOBase):
 
     def close(self) -> None:
         """Do not flush when garbage-collected, so the test leaves no unraisable exception."""
+
+
+def _broken_pipe() -> NoReturn:
+    raise BrokenPipeError(errno.EPIPE, "Broken pipe")
 
 
 @pytest.fixture(scope="module")
@@ -267,6 +272,9 @@ def test_help_and_version_without_a_reader_exit_quietly(argv: list[str], unbuffe
     [
         pytest.param(["info", "{project}"], id="info"),
         pytest.param(["info", "{step_project}"], id="info-step"),
+        # ``mrf profile`` catches the error of its own write and reports it itself.
+        pytest.param(["profile", "show", str(PROFILE_DIR)], id="profile-show"),
+        pytest.param(["profile", "check", str(PROFILE_DIR)], id="profile-check"),
         *_HELP_AND_VERSION,
     ],
 )
@@ -277,7 +285,9 @@ def test_a_full_stdout_is_one_error_line_with_code_1(
     with open("/dev/full", "wb") as full:
         result = _run_mrf(argv, full.fileno(), unbuffered)
     assert result.returncode == cli.EXIT_ERROR
-    assert result.stderr == f"error: [Errno {errno.ENOSPC}] {os.strerror(errno.ENOSPC)}\n"
+    # The profile of the fixture is a draft, which is a warning of its own.
+    lines = [line for line in result.stderr.splitlines() if not line.startswith("warning: ")]
+    assert lines == [f"error: [Errno {errno.ENOSPC}] {os.strerror(errno.ENOSPC)}"]
 
 
 def test_a_broken_stderr_is_an_error_after_a_library_met_a_closed_stdout(
@@ -292,6 +302,26 @@ def test_a_broken_stderr_is_an_error_after_a_library_met_a_closed_stdout(
     monkeypatch.setattr(cli, "_dispatch", flush_then_write_to_closed_stderr)
     monkeypatch.setattr(sys, "stdout", _ClosedStdout())
     assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_ERROR
+
+
+def test_a_failed_write_and_a_flush_during_clean_up_are_the_same_closed_stdout(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def write_then_flush(args: object, out: TextIO) -> int:
+        try:
+            print("result", file=out)
+        finally:
+            sys.stdout.flush()
+        return cli.EXIT_OK
+
+    # A new error object for every failed call, as from a real stream.
+    closed = _ClosedStdout()
+    monkeypatch.setattr(closed, "write", lambda s: _broken_pipe())
+    monkeypatch.setattr(closed, "flush", _broken_pipe)
+    monkeypatch.setattr(cli, "_dispatch", write_then_flush)
+    monkeypatch.setattr(sys, "stdout", closed)
+    assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_OK
+    assert capsys.readouterr().err == ""
 
 
 def test_main_leaves_sys_stdout_as_it_found_it(
