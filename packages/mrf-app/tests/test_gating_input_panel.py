@@ -907,10 +907,10 @@ _COMMENTS = "in.toml has comments."
 
 
 def _edit_outside(path: Path, old: str = "metal_level_m = 0.2", new: str = "") -> bytes:
-    """Change the file as another program does; return its new content."""
+    """Change the file as another program does, with the same line ends; return its content."""
     text = path.read_text("utf-8")
     assert old in text
-    path.write_text(text.replace(old, new or "metal_level_m = 0.5"), "utf-8")
+    path.write_text(text.replace(old, new or "metal_level_m = 0.5"), "utf-8", newline="\n")
     return path.read_bytes()
 
 
