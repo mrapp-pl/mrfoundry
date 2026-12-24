@@ -228,7 +228,11 @@ class ResolvedAnswer:
         It quotes nothing but the answer: the model must not see texts of the log this way.
         """
         shown = self.findings[:MAX_EXPLAINED]
-        return "\n".join(f"{f.text!r} {_EXPLANATIONS[f.problem]}" for f in shown)
+        return "\n".join(
+            f"{f.text!r} {_EXPLANATIONS[f.problem]}"
+            + (f"; {f.hint}" if isinstance(f, TextFinding) and f.hint else "")
+            for f in shown
+        )
 
 
 class _RejectedError(Exception):

@@ -184,3 +184,67 @@ def test_the_model_cannot_write_like_the_program(text: str) -> None:
 )
 def test_only_the_form_of_the_program_is_an_imitation(text: str) -> None:
     assert text_findings(text, ENGLISH) == ()
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        (
+            "The thickness of the thinnest wall is not entered.",
+            "The thickness of the thinnest wall is large enough.",
+        ),
+        ("The uncertainty of the thinnest wall is not available.", "This is the thinnest wall."),
+        (
+            "The grid sets the voxels across the thinnest wall.",
+            "The voxels across the thinnest wall exceed what is needed.",
+        ),
+        ("The height above the gate drives the flow.", "The metal level is above the gate."),
+        ("The level above the gate level is entered.", "The head is above the limit."),
+        ("The heat of a place inside the metal is kept.", "The velocity is inside the limit."),
+        ("The solidification times are not available.", "The modulus is ten times the other."),
+        ("Here is an overview of the casting.", "The casting is oversized."),
+    ],
+)
+def test_a_fixed_phrase_allows_no_judgment(right: str, wrong: str) -> None:
+    assert text_findings(right, ENGLISH) == ()
+    assert TextProblem.JUDGMENT in _problems(wrong)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Zone A has the thinnest wall.",
+        "The wall is thinner than the thickness of the thinnest wall.",
+        "The thickness of the thinnest walls is fine.",
+        "The heights are above the gate.",
+        "The heights over the gate are entered.",
+        "The solidification of the riser times the other is known.",
+    ],
+)
+def test_a_claim_with_words_of_a_fixed_phrase_is_rejected(text: str) -> None:
+    assert TextProblem.JUDGMENT in _problems(text)
+
+
+def test_a_number_inside_a_fixed_phrase_is_still_found() -> None:
+    assert TextProblem.NUMBER in _problems("The solidification times are twelve.")
+    assert TextProblem.NUMBER in _problems("The heights above the gate: twelve.")
+
+
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [("A place that is hard to see from outside.", "outside"), ("There is Nothing.", "Nothing")],
+)
+def test_a_word_that_is_hard_to_avoid_comes_with_a_rewording(text: str, word: str) -> None:
+    hints = {finding.text: finding.hint for finding in text_findings(text, ENGLISH)}
+    assert hints[word] == ENGLISH.rewordings[word.lower()]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The frozen walls block the way, and no metal reaches it.",
+        "Please check the places that are hard to see at the surface.",
+    ],
+)
+def test_the_suggested_rewordings_are_accepted(text: str) -> None:
+    assert text_findings(text, ENGLISH) == ()

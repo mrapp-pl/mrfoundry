@@ -55,6 +55,8 @@ class TextFinding:
 
     problem: TextProblem
     text: str
+    hint: str = ""
+    """What to write instead, for a few words."""
 
 
 _BEFORE_LIST_RE: Final = re.compile(r"(?:\A|\n *\n *|[.:!?][ *_]*\n? *)\Z")
@@ -102,6 +104,7 @@ class _Patterns:
         self.number_in_pieces = re.compile(rf"(?:{wording.number_words})", re.IGNORECASE)
         self.number_with_unit = _whole(rf"(?:{wording.number_words})(?:{wording.unit_words})")
         self.known_word = _whole(wording.known_words)
+        self.fixed_phrase = _whole(wording.fixed_phrases)
         self.glued_number = _whole(rf"(?:{wording.known_words})(?P<number>{wording.number_words})")
         self.lists = {
             TextProblem.NUMBER: _whole(wording.number_words),
@@ -202,7 +205,13 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
     ]
     for reading in sorted(readings):
         for problem, words in patterns.lists.items():
-            found += [TextFinding(problem, match[0]) for match in words.finditer(reading)]
+            checked = reading
+            if problem is TextProblem.JUDGMENT:
+                checked = patterns.fixed_phrase.sub("\x00", reading)
+            found += [
+                TextFinding(problem, match[0], wording.rewordings.get(match[0].lower(), ""))
+                for match in words.finditer(checked)
+            ]
         for numeral in (_ROMAN_RE, _LOOK_ALIKE_RE, patterns.spelled, patterns.number_with_unit):
             found += [TextFinding(TextProblem.NUMBER, m[0]) for m in numeral.finditer(reading)]
         found += [

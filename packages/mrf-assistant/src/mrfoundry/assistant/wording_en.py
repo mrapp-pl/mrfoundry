@@ -177,4 +177,13 @@ ENGLISH: Final = Wording(
         r"inside|enlarg\w+|shorten\w*|beats?|(?:un)?acceptabl\w+|(?:und|ov)er\w+|drops?|"
         r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
     ),
+    fixed_phrases=(
+        r"(?:thickness|uncertainty) of the thinnest wall|voxels across the thinnest wall|"
+        r"(?:heights?|levels?) above the (?:reference )?gate(?: level)?|"
+        r"inside the (?:metal|casting)|solidification times|overview"
+    ),
+    rewordings={
+        "nothing": "say what is missing, such as 'no metal reaches it'",
+        "outside": "for a place write 'at the surface'",
+    },
 )

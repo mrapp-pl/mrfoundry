@@ -83,6 +83,8 @@ INVENTED = Wording(
     number_words="unu|duu|trii",
     unit_words="metru|mm",
     judging_words="pli",
+    fixed_phrases="pli mora",
+    rewordings={"pli": "skribu mora"},
     warning_words="atentu",
 )
 """An invented language: the program takes every word from its wording."""
@@ -570,6 +572,13 @@ def test_the_explanation_quotes_only_the_answer() -> None:
     assert len(explanation.splitlines()) == 10
     for part in ("[[call-1:/name]]", "[[call-7:/x]]", "twelve", "mm", "'7'", "larger"):
         assert part in explanation
+
+
+def test_the_explanation_suggests_other_words() -> None:
+    answer = "And nothing feeds it."
+    explanation = resolve_answer(answer, log=LOGS["plain"], wording=ENGLISH).explanation()
+    assert explanation.startswith("'nothing' is a number")
+    assert explanation.endswith(ENGLISH.rewordings["nothing"])
 
 
 def test_no_recorded_answer_gets_a_number_into_the_text_of_the_model() -> None:

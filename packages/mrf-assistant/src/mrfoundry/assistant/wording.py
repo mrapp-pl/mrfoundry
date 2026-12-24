@@ -78,5 +78,11 @@ class Wording:
     unit_words: str
     judging_words: str
     """Words that compare, limit or calculate: only a tool may do that."""
+    fixed_phrases: str
+    """Names of quantities and positions that hold a judging word but judge nothing, in full. A
+    claim must stay out: "of the thinnest wall" is a name, "this is the thinnest wall" is not."""
+    rewordings: Mapping[str, str]
+    """What to write in place of a rejected word that is hard to avoid, by the word in lower
+    case. The model gets it with the reason."""
     warning_words: str
     """Words on warnings, which the program writes itself."""
