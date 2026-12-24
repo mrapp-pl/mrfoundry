@@ -484,14 +484,16 @@ class _Resolver:
             )
             if references
         ]
-        if view.record.warnings:
+        # Values of one field of one list, so one path stands for all of them.
+        own_warnings = self._call_warnings(view, split_reference(result.ascending[0].reference)[1])
+        if own_warnings:
             marks.append(words.see_warning)
         if marks:
             title += f" ({'; '.join(marks)})"
         # All values that were compared, because a warning about one can change the order.
         values = {x.reference: self._compared_value(x.reference) for x in result.ascending}
         warnings = [
-            *self._call_warnings(view),
+            *own_warnings,
             *(warning for value in values.values() for warning in self.warnings.get(value, ())),
         ]
 
@@ -656,7 +658,10 @@ class _Resolver:
         return segment
 
     def _call_warnings(self, view: CallView, path: str) -> list[Segment]:
-        """Return the warnings of the call that concern the entry at ``path``."""
+        """Return the warnings of the call that concern the entry at ``path``.
+
+        For a comparison, ``path`` is that of a compared value in the call it comes from.
+        """
         about_neck = path.startswith("/necks") or path.endswith(
             ("/contact_area_m2", "/prominence_m")
         )

@@ -9,6 +9,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from mrfoundry.analysis.hot_spots import NECK_VOXELS_ACROSS_QUANTITY
 from mrfoundry.assistant import answer_references
 from mrfoundry.assistant.answer_references import ReferenceProblem, ResolvedAnswer, resolve_answer
 from mrfoundry.assistant.call_log import (
@@ -203,6 +204,18 @@ def test_the_warnings_and_sources_of_the_values_are_carried_on(chat: Chat) -> No
     text = chat.shown("[[call-2:/smallest]]")
     assert "(see the warning)" in text
     assert text.count("The grid is coarse.") == 1
+
+
+def test_moduli_are_not_marked_for_a_thin_neck_alone(chat: Chat) -> None:
+    neck = LoggedWarning(
+        code="out_of_range", message="A neck is thin.", quantity=NECK_VOXELS_ACROSS_QUANTITY
+    )
+    chat.zones(0.012, 0.02, warnings=(neck,))
+    record = chat.compare(*moduli(1, 2))
+    assert record.warnings == (neck,)  # an answer adds it at its end
+    assert chat.shown("[[call-2:/smallest]]") == (
+        "smallest of 2 compared values: modulus of zone 1 = 12.0 mm"
+    )
 
 
 def test_a_value_outside_its_range_keeps_its_warning(chat: Chat) -> None:

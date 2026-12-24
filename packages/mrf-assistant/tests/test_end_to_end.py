@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from mrfoundry.analysis.hot_spots import NECK_WARNING_QUANTITIES
 from mrfoundry.app.cli import main
 from mrfoundry.assistant import answering
 from mrfoundry.assistant.answer_references import resolve_answer
@@ -69,9 +70,9 @@ CASTING = "[[call-2:/casting/modulus_m]]"
 ZONE_1, ZONE_2 = "[[call-3:/zones/0/modulus_m]]", "[[call-3:/zones/1/modulus_m]]"
 
 
-def _project(folder: Path, spacing_mm: str) -> ToolContext:
+def _project(folder: Path, spacing_mm: str, boxes_mm: Any = BOXES_MM) -> ToolContext:
     """Import and analyze the casting with the command line."""
-    mesh = t0.boxes_union_mesh(BOXES_MM)
+    mesh = t0.boxes_union_mesh(boxes_mm)
     lines = ["solid part"]
     for corners in mesh.vertices[mesh.faces].tolist():
         lines += ["facet normal 0 0 0", "outer loop"]
@@ -240,6 +241,55 @@ def test_thin_neck_marks_the_prominence_and_not_the_radius(thin_neck: ToolContex
     lines = conversation.shown.splitlines()
     assert [ENGLISH.see_warning in line for line in lines[:4]] == [False, False, False, True]
     assert conversation.shown.count("the neck between zones 1 and 2 is only 3.00") == 1
+
+
+@pytest.fixture(scope="module")
+def two_thin_necks(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    """Three cubes in a row, joined by two bars of the same thickness."""
+    boxes = [
+        *BOXES_MM,
+        ((240.0, 40.0, 40.0), (300.0, 60.0, 60.0)),
+        ((300.0, 0.0, 0.0), (400.0, 100.0, 100.0)),
+    ]
+    return _project(tmp_path_factory.mktemp("two_thin_necks"), "5", boxes)
+
+
+def _compared(context: ToolContext, *paths: str) -> tuple[CallLog, Answer]:
+    log = CallLog()
+    references = [f"[[call-1:{path}]]" for path in paths]
+    result = _ask(
+        context,
+        _call("feeding_zones"),
+        AssistantMessage("", (ToolRequest("c", "compare_values", {"references": references}),)),
+        AssistantMessage("[[call-2:/ascending]]"),
+        log=log,
+        registry=read_only_registry(log),
+    )
+    assert result.answer is not None
+    return log, result.answer
+
+
+@pytest.mark.parametrize(
+    ("paths", "is_marked"),
+    [
+        (("/necks/0/neck_radius_m", "/necks/1/neck_radius_m"), True),
+        (("/zones/0/contact_area_m2", "/zones/1/contact_area_m2"), True),
+        (("/zones/0/modulus_m", "/zones/1/modulus_m"), False),
+    ],
+)
+def test_thin_neck_warns_in_a_comparison_of_necks_and_not_of_moduli(
+    two_thin_necks: ToolContext, paths: tuple[str, str], is_marked: bool
+) -> None:
+    log, answer = _compared(two_thin_necks, *paths)
+    source, comparison = log.records
+    messages = [w.message for w in source.warnings if w.quantity in NECK_WARNING_QUANTITIES]
+    assert messages
+    assert all(warning in comparison.warnings for warning in source.warnings)
+    # What stands at the comparison itself, without what the answer adds at its end.
+    at_comparison = resolve_answer("[[call-2:/ascending]]", log=log, wording=ENGLISH).text
+    for message in messages:
+        assert (message in at_comparison) is is_marked
+        assert answer.text.count(message) == 1
 
 
 def test_warning_about_a_neck_is_not_left_out_without_a_neck(thin_neck: ToolContext) -> None:
