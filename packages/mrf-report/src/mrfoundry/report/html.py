@@ -1114,27 +1114,40 @@ def _wall_not_determined(record: AnalysisRecord) -> bool:
 # Mirrors mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY (the report does not depend on
 # mrf-mesh); a test compares them.
 _VOXELS_ACROSS_WALL_QUANTITY: Final = "voxels_across_thinnest_wall"
+# Significant digits of a voxel count, and the decimals a flagged count starts with where these
+# digits would show it as the minimum. Both mirror mrfoundry.app.wall_text (this package must not
+# import the app); a test in mrf-app compares the texts.
 _VOXEL_COUNT_DIGITS: Final = 3
+_VOXEL_COUNT_DECIMALS: Final = 2
 
 
 def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
-    """The voxels across the thinnest wall, with three significant digits or more.
+    """The voxels across the thinnest wall: three significant digits, more when too few.
 
-    As in the app and the CLI (mrfoundry.app.wall_text.voxels_across_wall_text): a count that
-    the analysis flags as too few never reads as the required minimum, so it gets more digits
-    until the shown number is below it (``3.996`` against 4, not ``4``). A count without that
-    warning passed the check and is only rounded, also a hair below the minimum (``3.9999999``
-    reads ``4``).
+    The same digits as in the ``mrf`` command and the mesh figures of the app
+    (mrfoundry.app.wall_text.voxels_across_significant_text): a count that the analysis flags
+    as too few never reads as the required minimum. Where three significant digits would show
+    it so, it has two decimals, or more until the shown number is below the minimum (``3.996``
+    against 4, not ``4``; ``999.92`` against 1000). A count without that warning passed the
+    check and is only rounded, also a hair below the minimum (``3.9999999`` reads ``4``).
+
+    The info line of the app differs on purpose: it has one decimal
+    (mrfoundry.app.wall_text.voxels_across_wall_text), so 10 voxels read ``10`` here and
+    ``10.0`` there, and a flagged count below the minimum always has at least two decimals
+    (3.5 reads ``3.50`` there).
     """
+    text = format_significant(voxels, _VOXEL_COUNT_DIGITS)
     minimum = record.min_voxels_across_wall
     flagged = any(w.quantity == _VOXELS_ACROSS_WALL_QUANTITY for w in record.warnings)
-    if flagged and voxels < minimum:
-        for digits in range(_VOXEL_COUNT_DIGITS, _ROUND_TRIP_DIGITS):
-            text = format_significant(voxels, digits)
-            if float(text) < minimum:
-                return text
-        return format_significant(voxels, _ROUND_TRIP_DIGITS)
-    return format_significant(voxels, _VOXEL_COUNT_DIGITS)
+    if not (flagged and voxels < minimum):
+        return text
+    # This ends: with enough decimals the text is the exact value of the float. A count above
+    # zero does not read as zero either, which a minimum far below 0.01 would allow.
+    decimals = _VOXEL_COUNT_DECIMALS
+    while not float(text) < minimum or (voxels > 0.0 and float(text) == 0.0):
+        text = f"{voxels:.{decimals}f}"
+        decimals += 1
+    return text
 
 
 def _wall(record: AnalysisRecord) -> str:
