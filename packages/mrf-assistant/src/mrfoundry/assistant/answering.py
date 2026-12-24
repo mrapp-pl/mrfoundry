@@ -32,7 +32,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Container, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -40,7 +40,13 @@ from typing import Final
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.languages import wording_for
-from mrfoundry.assistant.provider import LLMProvider, Message, ToolMessage, UserMessage
+from mrfoundry.assistant.provider import (
+    LLMProvider,
+    Message,
+    ToolMessage,
+    ToolReply,
+    UserMessage,
+)
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
@@ -50,6 +56,7 @@ __all__ = [
     "LINE_LENGTH",
     "MAX_ANSWER_LINES",
     "MAX_FILE_TEXT_LENGTH",
+    "MAX_SHOWN_LENGTH",
     "MAX_STORED_WARNINGS",
     "Answer",
     "AnswerPart",
@@ -64,6 +71,9 @@ MAX_ANSWER_LINES: Final = 100
 LINE_LENGTH: Final = 100
 """A longer line counts as several ones."""
 
+MAX_SHOWN_LENGTH: Final = 20_000
+"""An answer with more characters is rejected, counted with its values and quotes."""
+
 MAX_FILE_TEXT_LENGTH: Final = 500
 """A longer text from a file is cut, so that it cannot push the rest of the answer away."""
 
@@ -73,7 +83,9 @@ MAX_STORED_WARNINGS: Final = 20
 One that the program gave again counts as stored too, but the tools name it before the others.
 """
 
-_INGATE_RE: Final = re.compile(r"/(?:ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)")
+_INGATE_RE: Final = re.compile(
+    r"/(?:(?:entered/)?ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)"
+)
 """The path of an ingate or of a value of one ingate."""
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
@@ -195,8 +207,9 @@ def answer_question(
             return f"{glued[0]!r}: a stand-in needs a space or a mark before and after it"
         given = {
             stand_in
-            for content in _replies(conversation)
-            for stand_in in _STAND_IN_RE.findall(content)
+            for reply in _replies(conversation)
+            if not reply.is_error  # an error repeats what the model wrote
+            for stand_in in _STAND_IN_RE.findall(reply.content)
             if stand_in in stand_ins
         }
         resolved = resolve_answer(
@@ -204,6 +217,10 @@ def answer_question(
         )
         if not resolved.is_accepted:
             return resolved.explanation()
+        # Without the warnings, which the model cannot make shorter; they have their own limits.
+        written = (segment.text for segment in resolved.segments if segment.warning is None)
+        if sum(map(len, written)) > MAX_SHOWN_LENGTH:
+            return "the answer is too long with its values and quotes; write a shorter one"
         current = {record.call_id for record in log.records[first_call:]}
         old = {part.call_id for part in resolved.segments} - current - {None}
         if old:
@@ -214,9 +231,11 @@ def answer_question(
         accepted = resolved
         return None
 
-    stored: Counter[LoggedWarning] = Counter()
-    for analysis in context.loaded.project.analyses:
-        stored |= Counter(logged_warning(warning) for warning in analysis.warnings)
+    stored = {
+        logged_warning(warning)
+        for analysis in context.loaded.project.analyses
+        for warning in analysis.warnings
+    }
     result = run_tool_loop(
         provider,
         registry,
@@ -239,36 +258,49 @@ def answer_question(
             log.records[first_call:],
             stand_ins,
             stored,
-            _moved_points(accepted, log, wording),
+            _moved_points(accepted, log, wording, user_texts),
             {definition["name"] for definition in registry.definitions()},
         ),
     )
 
 
-def _replies(conversation: Sequence[Message]) -> list[str]:
+def _replies(conversation: Sequence[Message]) -> list[ToolReply]:
     """Return the replies of the tools since the last message of the engineer."""
-    contents: list[str] = []
+    replies: list[ToolReply] = []
     for message in reversed(conversation):
         if isinstance(message, UserMessage):
             break
         if isinstance(message, ToolMessage):
-            contents += (reply.content for reply in message.replies)
-    return contents
+            replies += message.replies
+    return replies
 
 
 def _first_call(conversation: Sequence[Message], log: CallLog) -> int:
     """Return the index in ``log`` of the first call for the last message of the engineer.
 
-    There are such calls already when the application goes on after an exception.
+    There are such calls already when the application goes on after an exception. The reply to an
+    interrupted call has no id, so as many calls before the first known one count as well, but
+    none that an earlier question got a reply to.
     """
-    replies = _replies(conversation)
-    known = {json.loads(content).get("call_id") for content in replies}
-    for index, record in enumerate(log):
-        if record.call_id in known:
-            return index
-    # The reply to an interrupted call has no id, but the call is in the log.
-    was_interrupted = bool(replies) and len(log) > 0 and log.records[-1].output is None
-    return len(log) - was_interrupted
+    present = _ids(_replies(conversation))
+    asked = [i for i, message in enumerate(conversation) if isinstance(message, UserMessage)]
+    earlier = _ids(
+        reply
+        for message in conversation[: asked[-1] if asked else 0]
+        if isinstance(message, ToolMessage)
+        for reply in message.replies
+    )
+    records = log.records
+    first = next((i for i, record in enumerate(records) if record.call_id in present), len(log))
+    for _ in range(present.count(None)):
+        if first and records[first - 1].call_id not in earlier:
+            first -= 1
+    return first
+
+
+def _ids(replies: Iterable[ToolReply]) -> list[str | None]:
+    """Return the ids of the calls; ``None`` for one that was interrupted or not run."""
+    return [json.loads(reply.content).get("call_id") for reply in replies]
 
 
 def _words(text: str) -> str:
@@ -320,28 +352,27 @@ class _Warnings:
 
     ``stored`` has the warnings of the analyses in the project. A project can hold any text, also
     that of a warning of the program. So a text is the program's own as soon as one call has a
-    warning with it that is not stored, or has it more often than an analysis.
+    warning with it that is not stored in the same way.
     """
 
-    def __init__(
-        self, calls: Sequence[ToolCallRecord], stored: Mapping[LoggedWarning, int]
-    ) -> None:
+    def __init__(self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning]) -> None:
         self._times: Counter[str] = Counter()
         self._own: set[str] = set()
         for record in calls:  # two calls often have the same warning, which is not a second one
             self._times |= Counter(_one_line(warning.message) for warning in record.warnings)
             self._own |= {
-                _one_line(warning.message)
-                for warning, times in Counter(record.warnings).items()
-                if times > stored.get(warning, 0)
+                _one_line(warning.message) for warning in record.warnings if warning not in stored
             }
+        # A tool names its own warnings first, also those that the project has a copy of.
+        ranked = sorted(
+            (index, _one_line(warning.message))
+            for record in calls
+            for index, warning in enumerate(record.warnings)
+        )
+        others = dict.fromkeys(text for _, text in ranked if text not in self._own)
+        self._listed = self._own | set(list(others)[:MAX_STORED_WARNINGS])
         self._told: set[str] = set()
-        self._stored_told = 0
         self.left_out = 0
-
-    def is_own(self, warning: LoggedWarning) -> bool:
-        """Return whether the program gave the warning in one of the calls."""
-        return _one_line(warning.message) in self._own
 
     def part(self, warning: LoggedWarning, call_id: str | None) -> AnswerPart | None:
         """Return the part for a warning, or ``None`` if it was told or is left out."""
@@ -350,13 +381,12 @@ class _Warnings:
             return None
         self._told.add(text)
         times = self._times[text]
+        if text not in self._listed:
+            self.left_out += times
+            return None
         source = "from the program"
-        if not self.is_own(warning):
+        if text not in self._own:
             source = "stored in the project"
-            if self._stored_told == MAX_STORED_WARNINGS:
-                self.left_out += times
-                return None
-            self._stored_told += 1
             text = _file_text(warning.message)
         count = f", {times} times" if times > 1 else ""
         # In quotes and without its quantity: a stored warning comes from the project, and both
@@ -369,11 +399,11 @@ def _shown(
     resolved: ResolvedAnswer,
     calls: Sequence[ToolCallRecord],
     stand_ins: StandIns,
-    stored: Mapping[LoggedWarning, int],
+    stored: Container[LoggedWarning],
     moved_points: Sequence[AnswerPart],
     tool_names: Container[str],
 ) -> Answer:
-    """Return the parts of an answer; ``stored`` counts the warnings of the project."""
+    """Return the parts of an answer; ``stored`` has the warnings of the project."""
     *segments, note = resolved.segments
     parts: list[AnswerPart | None] = []
     warnings = _Warnings(calls, stored)
@@ -392,11 +422,11 @@ def _shown(
             kind = AnswerPartKind(segment.kind.value)
             parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
     parts += moved_points
-    others = [(warning, record.call_id) for record in calls for warning in record.warnings]
-    others.sort(key=lambda other: not warnings.is_own(other[0]))  # those of the program first
-    parts += (warnings.part(warning, call_id) for warning, call_id in others)
+    parts += (
+        warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
+    )
     if warnings.left_out:
-        text = f"{warnings.left_out} more warnings stored in the project are not listed here."
+        text = f"Warnings stored in the project that are not listed here: {warnings.left_out}"
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
     failed = {record.tool_name: record.call_id for record in calls if record.output is None}
@@ -410,7 +440,9 @@ def _shown(
     return Answer(tuple(part for part in parts if part is not None))
 
 
-def _moved_points(resolved: ResolvedAnswer, log: CallLog, wording: Wording) -> list[AnswerPart]:
+def _moved_points(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
     """Say for every ingate in an answer how far its point was moved to the casting.
 
     The calculation gives no warning for a large distance, so the answer has to show it.
@@ -425,7 +457,10 @@ def _moved_points(resolved: ResolvedAnswer, log: CallLog, wording: Wording) -> l
     for call_id, path in paths:
         if (call_id, path) in shown:
             continue
-        phrases = resolve_answer(f"[[{call_id}:{path}]]", log=log, wording=wording)
+        # The numbers of the engineer are limits for the rounding.
+        phrases = resolve_answer(
+            f"[[{call_id}:{path}]]", log=log, wording=wording, user_texts=user_texts
+        )
         parts += [
             AnswerPart(
                 AnswerPartKind.REMARK,

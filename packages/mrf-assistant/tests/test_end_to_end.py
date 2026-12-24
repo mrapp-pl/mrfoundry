@@ -36,6 +36,8 @@ from mrfoundry.assistant.provider import (
     ProgramMessage,
     ScriptedProvider,
     ScriptExhaustedError,
+    ToolMessage,
+    ToolReply,
     ToolRequest,
     UserMessage,
 )
@@ -272,7 +274,7 @@ def test_many_stored_warnings_do_not_bury_those_of_the_program(coarse: ToolConte
     assert own
     assert len(listed) == MAX_STORED_WARNINGS
     assert listed[0] == "Warning stored in the project, 2 times: \u201ctwice\u201d"
-    last = f"{more + 1} more warnings stored in the project are not listed here."
+    last = f"Warnings stored in the project that are not listed here: {more + 1}"
     assert texts == [*own, *listed, last]
 
 
@@ -622,6 +624,32 @@ def test_stored_copy_does_not_hide_a_warning_of_the_program(coarse: ToolContext)
             )
 
 
+def test_warning_about_a_changed_modulus_is_never_left_out(fine: ToolContext) -> None:
+    project = fine.loaded.project
+    modulus = project.analyses[0].modulus
+    assert modulus is not None
+    changed = modulus.model_copy(update={"modulus_m": 0.042})
+    text = "the stored modulus of the casting is not its stored volume"
+    notes = [AnalysisWarning(code="x", message=f"note {n}") for n in range(MAX_STORED_WARNINGS)]
+
+    def ask(warnings: list[AnalysisWarning], log: CallLog, *names: str) -> list[str]:
+        analysis = project.analyses[0].model_copy(update={"modulus": changed, "warnings": warnings})
+        loaded = dataclasses.replace(
+            fine.loaded, project=project.model_copy(update={"analyses": [analysis]})
+        )
+        context = dataclasses.replace(fine, loaded=loaded)
+        calls = [_call(name) for name in (*names, "modulus_and_hot_spots")]
+        return _warning_texts(_ask(context, *calls, DONE, log=log))
+
+    log = CallLog()
+    assert text in ask([], log)[0]
+    (own,) = log.records[0].warnings
+    copy = AnalysisWarning(code=own.code, message=own.message)
+    assert text in ask([*notes, copy], CallLog())[0]
+    # The notes of the first call do not take its place either.
+    assert any(text in shown for shown in ask([*notes, copy], CallLog(), "feeding_zones"))
+
+
 def _finite(limit: float | None) -> float | None:
     return limit if limit is not None and math.isfinite(limit) else None
 
@@ -633,6 +661,14 @@ def test_warnings_that_look_the_same_are_shown_once(fine: ToolContext) -> None:
     assert _warning_texts(_ask(context, _call("feeding_zones"), DONE)) == [
         "Warning stored in the project, 3 times: \u201ca b\u201d",
         "Warning stored in the project, 3 times: it has no text",
+    ]
+
+
+@pytest.mark.parametrize("answer", [DONE.text, "The result: [[call-1:/zones/0/modulus_m]]."])
+def test_long_stored_warnings_are_cut_and_block_no_answer(fine: ToolContext, answer: str) -> None:
+    context = _with_stored(fine, [AnalysisWarning(code="x", message="x" * 200_000)])
+    assert _warning_texts(_ask(context, _call("feeding_zones"), AssistantMessage(answer))) == [
+        f"Warning stored in the project: \u201c{'x' * MAX_FILE_TEXT_LENGTH}\u2026\u201d"
     ]
 
 
@@ -654,25 +690,76 @@ def test_failed_tool_is_named_when_another_one_worked(fine: ToolContext) -> None
     assert part.call_id == "call-2"
 
 
-def test_interrupted_tool_is_named_after_going_on(fine: ToolContext) -> None:
-    def interrupt(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
-        raise KeyboardInterrupt
-
-    tool = Tool(
-        name="wait",
+def _interrupting(function: Any, name: str = "wait") -> Tool[Any, Any]:
+    return Tool(
+        name=name,
         version="1",
         description="Waits.",
         input_model=NoInput,
         output_model=NoOutput,
-        function=interrupt,
+        function=function,
         side_effects=False,
     )
+
+
+def test_interrupted_tools_are_named_after_going_on(fine: ToolContext) -> None:
+    def interrupt(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        raise KeyboardInterrupt
+
+    def work(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        return ToolResult(output=NoOutput())
+
+    registry = ToolRegistry(
+        [_interrupting(interrupt), _interrupting(interrupt, "stay"), _interrupting(work, "work")]
+    )
     conversation: list[Message] = [UserMessage(QUESTION)]
-    log, registry = CallLog(), ToolRegistry([tool])
-    with pytest.raises(KeyboardInterrupt):
-        _ask(fine, _call("wait"), conversation=conversation, log=log, registry=registry)
+    log = CallLog()
+    for name in ("wait", "stay"):
+        with pytest.raises(KeyboardInterrupt):
+            _ask(fine, _call(name), conversation=conversation, log=log, registry=registry)
+    with pytest.raises(ScriptExhaustedError):
+        _ask(fine, _call("work"), conversation=conversation, log=log, registry=registry)
     result = _ask(fine, DONE, conversation=conversation, log=log, registry=registry)
-    assert _warning_texts(result) == ["Warning from the program: wait gave no result"]
+    assert _warning_texts(result) == [
+        "Warning from the program: wait gave no result",
+        "Warning from the program: stay gave no result",
+    ]
+
+
+def test_failed_tool_of_an_earlier_question_is_not_named_again(fine: ToolContext) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    failed = _call("gating_calculation")
+    assert _warning_texts(_ask(fine, failed, DONE, conversation=conversation, log=log))
+    # The next question is interrupted before its call is in the log.
+    conversation += [
+        UserMessage("And now?"),
+        _call("model_summary"),
+        ToolMessage((ToolReply("x", '{"error": {}}', is_error=True),)),
+    ]
+    assert not _warning_texts(_ask(fine, DONE, conversation=conversation, log=log))
+
+
+def test_error_does_not_bring_back_an_old_text(fine: ToolContext) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log, stand_ins = CallLog(), StandIns()
+    named = AssistantMessage("The part is [text A].")
+    options: dict[str, Any] = {
+        "conversation": conversation,
+        "log": log,
+        "stand_ins": stand_ins,
+    }
+    assert _ask(fine, _call("model_summary"), named, **options).answer is not None
+    conversation.append(UserMessage("And now?"))
+    assert _ask(_named(fine, "New"), _call("[text A]"), named, named, **options) == REJECTED
+
+
+def test_quotes_count_for_the_length(fine: ToolContext) -> None:
+    sentence = "Is the wall 12 mm" + " or more" * 30 + "?"
+    for count, is_accepted in ((10, True), (90, False)):
+        answer = AssistantMessage("[[quote:12 mm]]\n" * count)
+        result = _ask(fine, answer, answer, conversation=[UserMessage(sentence)])
+        assert (result.answer is not None) is is_accepted
 
 
 @pytest.mark.parametrize(

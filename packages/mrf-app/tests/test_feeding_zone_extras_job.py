@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mrfoundry.analysis.hot_spots import find_hot_spots
+from mrfoundry.app import feeding_zone_extras_job
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
@@ -88,3 +89,19 @@ def test_unknown_riser_zone_raises_before_any_work(bad: int) -> None:
     with pytest.raises(ValueError, match="not a zone label"):
         run_feeding_routes(analysis, [1, bad], stages)
     assert stages.names == []
+
+
+def test_convergence_passes_the_number_of_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def study(mesh: SurfaceMesh, spacing_m: object, **options: object) -> None:
+        parallel = options["parallel"]
+        assert isinstance(parallel, int)
+        seen.append(parallel)
+
+    monkeypatch.setattr(feeding_zone_extras_job, "hot_spot_convergence", study)
+    monkeypatch.setattr(feeding_zone_extras_job, "analysis_threads", lambda: 7)
+    shown = _shown()
+    run_hot_spot_convergence(shown, MESH, None, _Stages(), threads=3)
+    run_hot_spot_convergence(shown, MESH, None, _Stages())  # all available, as mrf hot-spots
+    assert seen == [3, 7]

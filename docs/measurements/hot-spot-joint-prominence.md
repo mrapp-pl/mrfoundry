@@ -27,9 +27,10 @@ numbers. No threshold, constant or source file was changed.** Whether 0.5 stays 
   units of `t`, and its depth along the joint as a fraction of the depth.
 - Limits: the grids are cubic and placed at a random sub-voxel offset. The sweep does not cover the layout of the
   default grid generator (bounding-box faces on voxel faces, so the spacing can differ slightly between the axes); see
-  the production check under "Result". The values hold for the current distance field (c0, the distance to the
-  nearest outside voxel center; hot-spot method version 3). Rerun the sweep when issue #1067 replaces it with the exact
-  distance to the surface.
+  the production check under "Result". The values hold for the field of a bare voxel grid (c0, the
+  distance to the nearest outside voxel center; hot-spot method version 3). Since issue #1067 a generated grid gives the
+  exact distance to the surface instead, whose spurious prominence is at most half the default threshold (module
+  docstring of `mrfoundry.analysis.hot_spots`, "Threshold"). The threshold stays as it is until issue #1069 decides it.
 - Cost: 200 s for the whole sweep under `prlimit --as=5000000000`; the largest grid has 2.6e6 cells; that case alone,
   in its own process, had a peak RSS of 281 MiB. Machine: Linux container, 4 CPU, Python 3.13.18, NumPy 2.5.5,
   SciPy 1.18.1, `origin/main` at fd248559 plus the new test module. A rerun after the review changes to the test
@@ -67,10 +68,10 @@ Worst spurious prominence per joint and thickness, in voxel edges (and in units 
   With `min_prominence_m = 0`: 5 regional maxima, worst spurious prominence 0.945 voxel edges
   (largest spacing), **0.556 of the default threshold**, on the mid-plane of a plain plate (within 0.2 mm of it). The
   worst known value is therefore 0.556, not 0.551.
-- **Later finding (issue #2381).** On the automatic grid (3.04, 3.04 and 3.05 mm) the same plate gives 0.578 of the
-  threshold: one voxel edge, as on this plate at every measured spacing with an even whole number of voxels across it
-  (module docstring, "Warnings"). The largest value of that sweep is 0.579, at a requested 2.35 mm (2.33, 2.33 and
-  2.34 mm). The values 0.556 below are those of this measurement.
+- **Later finding (issue #2381), on the same field of a bare grid.** On the automatic grid (3.04, 3.04 and 3.05 mm) the
+  same plate gives 0.578 of the threshold: one voxel edge, as on this plate at every measured spacing with an even
+  whole number of voxels across it (module docstring, "Warnings"). The largest value of that sweep is 0.579, at a
+  requested 2.35 mm (2.33, 2.33 and 2.34 mm). The values 0.556 below are those of this measurement.
 - Production check of the worst T rotation: the T0 T junction of `test_hot_spots.py` (20 mm plates) rotated by
   (83.6, 45.6, 86.9) degrees with the default grid generator gives 0.215 of the threshold at a requested 2.5 mm, and
   0.533 with a false warning at a requested 1.67 mm (spacing 1.655, 1.669 and 1.665 mm). So the exceedance on joints
