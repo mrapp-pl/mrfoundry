@@ -150,9 +150,9 @@ class ToolContext:
         readers: Readers for the casting model of the project.
         gating: What the engineer entered for the gating calculation, or ``None``.
         risers: Which feeding zones carry a riser, or ``None``. The project does not store it.
-        max_grid_check_voxels: Most voxels inside the casting that the finer grid of a grid check
-            may have, or ``None`` for no grid check. The engineer cannot be asked during a call,
-            and a large grid takes minutes and much memory.
+        max_grid_check_voxels: Most voxels that the finer grid of a grid check may have, inside
+            and outside the casting, or ``None`` for no grid check. The time and the memory go
+            with it, and the engineer cannot be asked during a call.
         check_cancelled: Raises an exception when the engineer wants to stop, or ``None``. It is
             called before every turn of the model, before every call and between the stages of a
             slow tool.
@@ -365,7 +365,9 @@ def _utc_now() -> datetime:
 
 def _tool_error(exc: BaseException) -> ToolError:
     if isinstance(exc, _Stop):
-        return ToolError(type=STOPPED, message="the engineer stopped the call")
+        return ToolError(
+            type=STOPPED, message="the engineer stopped the call; it may have run in part"
+        )
     try:
         message = str(exc)
     except Exception:
@@ -480,7 +482,7 @@ def execute(
                 except Exception:  # the warnings can be what the log refuses
                     append(error=lost)
         if isinstance(exc, _Stop):
-            raise exc.reason from None
+            raise exc.reason from exc.reason.__cause__
         if isinstance(exc, Exception):
             return log.records[-1]
         raise

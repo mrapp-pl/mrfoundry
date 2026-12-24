@@ -63,6 +63,7 @@ from mrfoundry.assistant.provider import (
 from mrfoundry.assistant.read_tools import PROGRAM_QUANTITIES, PROGRAM_WARNING_CODES
 from mrfoundry.assistant.tools import (
     RESULT_NOT_LOGGED,
+    STOPPED,
     Confirmation,
     ConfirmationRequiredError,
     PendingCall,
@@ -147,7 +148,9 @@ _MAY_HAVE_RUN: Final = (
     "the program was interrupted during this call: it may have run; do not repeat a call that "
     "changes something before the engineer has checked"
 )
-_PROGRAM_ERRORS: Final = frozenset({ToolRefusedError.__name__, ConfirmationRequiredError.__name__})
+_PROGRAM_ERRORS: Final = frozenset(
+    {ToolRefusedError.__name__, ConfirmationRequiredError.__name__, STOPPED}
+)
 _STAND_IN_RE: Final = re.compile(r"(\[text [A-Z]+\])")
 
 
@@ -440,9 +443,18 @@ def run_tool_loop(
                 if report_tool is not None and request.name in tool_names:
                     report_tool(request.name)
                 _set_reply(conversation, index, _placeholder(request, _MAY_HAVE_RUN))
-                record = execute(
-                    registry, log, context, request.name, request.arguments, confirm=confirm
-                )
+                try:
+                    record = execute(
+                        registry, log, context, request.name, request.arguments, confirm=confirm
+                    )
+                except Exception:
+                    # With its id, a call that was stopped stays with the question it was for.
+                    last = log.records[-1] if len(log) else None
+                    if last is not None and last.error is not None and last.error.type == STOPPED:
+                        content = reply_content(last, stand_ins)
+                        reply = ToolReply(request.request_id, content, is_error=True)
+                        _set_reply(conversation, index, reply)
+                    raise
             else:
                 record = not_run(request, why_not_the_rest)
             content = reply_content(record, stand_ins)

@@ -6,7 +6,7 @@ exception is the change of a value between the two grids of ``grid_check``, a di
 """
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Final, Literal, cast
 
 from pydantic import Field
@@ -73,7 +73,7 @@ from mrfoundry.geometry.surface_mesh import (
     ImportWarning,
     ImportWarningCode,
 )
-from mrfoundry.mesh import CellLimitError
+from mrfoundry.mesh import MAX_CELLS, CellLimitError, VoxelGrid
 from mrfoundry.mesh import fill_check as mesh_fill_check
 from mrfoundry.mesh import generate as mesh_generate
 from mrfoundry.mesh import resolution as mesh_resolution
@@ -428,7 +428,9 @@ def _select_analysis(
 
 
 def _hot_spots(
-    inputs: AnalysisInput, context: ToolContext
+    inputs: AnalysisInput,
+    context: ToolContext,
+    check_grid: Callable[[VoxelGrid], None] | None = None,
 ) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
@@ -442,7 +444,11 @@ def _hot_spots(
             "in the project; run the analysis again"
         )
     field = load_distance_field(context.loaded, record)
+    if check_grid is not None:  # before the slow part
+        check_grid(field.grid)
+    context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
+    context.raise_if_cancelled()
     # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
         imported.warnings,
@@ -1013,18 +1019,24 @@ def _length_change_m(change_m: float | None, check: HotSpotConvergence) -> float
     return 0.0 if abs(change_m) <= rounding_m else change_m
 
 
-def _check_size(result: FeedingZoneAnalysis, context: ToolContext) -> None:
-    """Refuse a check that is too large for the application, before any slow step."""
-    where = "the engineer can run the check in the Feeding zones panel of the program"
-    limit = context.max_grid_check_voxels
-    if limit is None:
-        raise ToolRefusedError(f"no grid check is allowed from here; {where}")
-    inside = result.hot_spots.field.grid.inside_count
-    estimate = round(inside * REFINEMENT_FACTOR**3)
+_CHECK_IN_PROGRAM: Final = (
+    "the engineer can run the check in the Feeding zones panel of the program"
+)
+
+
+def _check_size(grid: VoxelGrid, max_voxels: int) -> None:
+    """Refuse a check that is too large for the application, before any slow step.
+
+    All voxels count, not only those inside the casting: the time and the memory of a sparse
+    casting go with the box around it, and a thin wall can have many more voxels inside on the
+    finer grid than on the other one.
+    """
+    limit = min(MAX_CELLS, max_voxels)
+    estimate = round(math.prod(grid.shape) * REFINEMENT_FACTOR**3)
     if estimate > limit:
         raise ToolRefusedError(
-            f"the grid with half the voxel spacing would have about {estimate} voxels inside the "
-            f"casting, and at most {limit} are allowed from here; {where}"
+            f"the grid with half the voxel spacing would have about {estimate} voxels, and at "
+            f"most {limit} are allowed from here; {_CHECK_IN_PROGRAM}"
         )
 
 
@@ -1162,8 +1174,12 @@ def _checked_routes(
 
 def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridCheck]:
     _model_reference(context)
-    number, record, result, _, stored_warnings = _hot_spots(inputs, context)
-    _check_size(result, context)
+    limit = context.max_grid_check_voxels
+    if limit is None:
+        raise ToolRefusedError(f"no grid check is allowed from here; {_CHECK_IN_PROGRAM}")
+    number, record, result, _, stored_warnings = _hot_spots(
+        inputs, context, lambda grid: _check_size(grid, limit)
+    )
     feeding: FeedingAnalysis | None = None
     own_warnings: list[LoggedWarning] = []
     if context.risers is not None and context.risers.zones:

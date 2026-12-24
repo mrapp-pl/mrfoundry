@@ -8,7 +8,7 @@
 [setup]
 analysis_spacings_m = [0.005]
 selected_riser_zones = [1]
-max_grid_check_voxels = 1000000
+max_grid_check_voxels = 10000000
 [setup.solid]
 shape = "boxes"
 boxes_m = [

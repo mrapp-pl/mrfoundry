@@ -449,6 +449,7 @@ def test_a_running_tool_can_be_stopped() -> None:
         run()
     assert run.error_types == [STOPPED]
     stopped, waiting = run.replies
+    assert stopped["call_id"] == "call-1"
     assert "may have run" in stopped["error"]["message"]
     assert waiting["error"]["message"].startswith("not run")
 
