@@ -298,7 +298,8 @@ def convergence_study(
             with the finer grid. Converted as ``reference_max_distance_m``.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads, at least 1. The distance transform does not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
 
     Returns:
         The study with both analyses (their timings include the grid generation).

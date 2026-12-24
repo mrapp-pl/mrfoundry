@@ -16,7 +16,8 @@ Commands::
                   [--convergence] [--riser-zone N ...]
     mrf size-riser --zone-modulus-mm M --margin X --margin-basis modulus|time
                    --height-to-diameter R --cooling-faces none|top|bottom|both [...]
-    mrf gating <project.mrcast> --inputs <inputs.toml> [--json <result.json>] [--force]
+    mrf gating <project.mrcast> --inputs <inputs.toml> [--json <result.json>]
+               [--html <result.html>] [--pdf <result.pdf>] [--force]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]

@@ -346,10 +346,11 @@ _WARNINGS_FRAME = "border:3px solid #b00020"
 _WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
 
 
-def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
+def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No warnings.") -> str:
+    """The warnings in full, or ``none_text`` when there are none."""
     items = list(warnings)
     if not items:
-        return '<p class="ok">No warnings.</p>'
+        return f'<p class="ok">{_e(none_text)}</p>'
     # A one-cell table, not a div: Qt rich text (the PDF renderer) draws borders on tables and
     # cells but not on divs. The inline style repeats the class rule for that renderer.
     lines = [

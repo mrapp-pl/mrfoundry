@@ -59,6 +59,7 @@ MIN_FIXED_WORD_LETTERS = 4  # shorter ones are units and signs (mm, GiB, min) or
 DOCS = (
     "docs/desktop-app.md",
     "docs/user/computer-resources.md",
+    "docs/user/gating.md",
     "docs/user/getting-started.md",
     "docs/user/keyboard-shortcuts.md",
     "docs/user/troubleshooting.md",

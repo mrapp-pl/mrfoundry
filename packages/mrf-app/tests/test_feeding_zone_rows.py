@@ -11,9 +11,11 @@ from mrfoundry.app.feeding_zone_rows import (
     length_mm_text,
     neck_rows,
     position_mm_texts,
+    without_repeated_wall,
     zone_row,
     zone_rows,
 )
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZone
 
@@ -231,3 +233,19 @@ def test_position_that_is_not_finite_is_missing() -> None:
     position_m = (float("nan"), float("-inf"), 1e306)
     assert position_mm_texts(position_m, _SPACING_M) == (MISSING,) * 3
     assert position_mm_texts(position_m, _SPACING_M, missing=MISSING_ASCII) == ("-",) * 3
+
+
+def test_stored_wall_warning_is_left_out_only_for_the_same_count_and_requirement() -> None:
+    def wall(value: float, valid_min: float) -> AnalysisWarning:
+        return AnalysisWarning(
+            code="out_of_range",
+            message="thin wall",
+            quantity=VOXELS_ACROSS_WALL_QUANTITY,
+            value=value,
+            valid_min=valid_min,
+        )
+
+    other = AnalysisWarning(code="out_of_range", message="other", quantity="other", value=2.0)
+    stored = [wall(2.0, 4.0), wall(3.0, 4.0), wall(2.0, 6.0), other]
+    assert without_repeated_wall(stored, [wall(2.0, 4.0), other]) == stored[1:]
+    assert without_repeated_wall(stored, []) == stored
