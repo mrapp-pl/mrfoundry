@@ -33,16 +33,20 @@ NOT_RETURNED = {
     "mrfoundry.analysis.hot_spot_convergence": _TWO_GRIDS,
     "mrfoundry.mesh.material_domain": _SOLIDIFICATION,
     "mrfoundry.rules.riser": "no tool sizes a riser",
-    "mrfoundry.solid.grid_check": _SOLIDIFICATION,
-    "mrfoundry.solid.liquid_regions": _SOLIDIFICATION,
-    "mrfoundry.solid.niyama": _SOLIDIFICATION,
-    "mrfoundry.solid.run_setup": _SOLIDIFICATION,
-    "mrfoundry.solid.solver": _SOLIDIFICATION,
+    "mrfoundry.solid": _SOLIDIFICATION,
     "mrfoundry.workflow.hot_spot_check": _SOLIDIFICATION,
     "mrfoundry.workflow.solidification": _SOLIDIFICATION,
 }
-"""Modules whose warnings no tool can return, each with the reason. Take a module out when a tool
+"""Modules and packages whose warnings no tool can return, with the reason. Take a module out when a tool
 starts to use it, and add it to ``PROGRAM_QUANTITIES``."""
+
+
+def _exception(module_name: str) -> str | None:
+    """Return the entry of ``NOT_RETURNED`` that a module falls under."""
+    return next(
+        (one for one in NOT_RETURNED if f"{module_name}.".startswith(f"{one}.")),
+        None,
+    )
 
 
 def _sources() -> dict[str, Path]:
@@ -103,7 +107,7 @@ def missing() -> dict[str, set[str]]:
 
 
 def test_every_quantity_that_a_tool_can_return_is_known(missing: dict[str, set[str]]) -> None:
-    unknown = {name: sorted(new) for name, new in missing.items() if name not in NOT_RETURNED}
+    unknown = {name: sorted(new) for name, new in missing.items() if _exception(name) is None}
     assert unknown == {}, (
         "the assistant drops the names of these warnings: add the module to PROGRAM_QUANTITIES "
         "in read_tools.py, or to NOT_RETURNED here if no tool can return them"
@@ -111,16 +115,19 @@ def test_every_quantity_that_a_tool_can_return_is_known(missing: dict[str, set[s
 
 
 def test_every_exception_is_needed(missing: dict[str, set[str]]) -> None:
-    assert NOT_RETURNED.keys() <= missing.keys()
+    assert set(map(_exception, missing)) - {None} == NOT_RETURNED.keys()
 
 
 def test_no_tool_uses_a_module_of_an_exception() -> None:
     """It covers what the tools import themselves, not what those functions call."""
+    modules = {
+        name: getattr(value, "__module__", None) or getattr(value, "__name__", None)
+        for name, value in vars(read_tools).items()
+    }
     used = {
         name: module
-        for name, value in vars(read_tools).items()
-        if (module := getattr(value, "__module__", None) or getattr(value, "__name__", None))
-        in NOT_RETURNED
+        for name, module in modules.items()
+        if isinstance(module, str) and _exception(module) is not None
     }
     assert used == {}
 
