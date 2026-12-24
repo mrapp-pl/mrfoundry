@@ -36,8 +36,9 @@ pouring and mold temperature before all metal is solid:
 * **The given temperatures act on the mold** when the change stays between the mold temperature and
   those given. It can come from them, but an effect of the metal can hide in it.
 
-A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
-get hot.
+The mold beside the empty shaft above an open metal surface does not count: it is warm because the
+metal is near. A side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the
+sand there may get hot.
 """
 
 from __future__ import annotations
@@ -597,7 +598,10 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
             "plane of symmetry, give that side as a SymmetryPlane"
         )
         if open_metal:
-            text += "; next to an open metal surface the sand changes in a box of any size"
+            text += (
+                "; where a side of the box passes next to an open metal surface, the sand there "
+                "changes in a box of any size"
+            )
         found.append((max(by_metal, key=abs), text))
     if by_given:
         given = ", ".join(f"{at_k:.6g} K" for at_k in given_k)

@@ -109,7 +109,18 @@ Limits, both software safety limits and not physical constants:
 
 What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
 
-## 6. Not in the file
+## 6. Opening it in a viewer
 
-- No XDMF description for viewers such as ParaView.
+`save_xdmf_description("results.h5")` writes `results.h5.xdmf` next to the results file: a small XML file (XDMF 2) with the grid, the times, the fields and their units, for viewers such as ParaView. It holds no field values and refers to the datasets of the results file.
+
+- Open the `.xdmf` file in ParaView and choose **XDMF Reader** when it asks for a reader. The two readers called Xdmf3 leave out `temperature_k` and `solid_fraction`. ParaView 5.11.2 was tested.
+- **Keep both files in one folder, do not rename them, and call the function again after the results file has been replaced.** Otherwise the viewer shows wrong values, often without an error: new temperatures in the wrong cells or at the old times, or random numbers if it does not find the results file.
+- The name of the results file has to end with `.h5`. Before that it may have only the letters A to Z and a to z, digits, spaces and `_ . ( ) + -`, and may not start with a space. With some other names, such as one with Polish letters, viewers do not find the file, so the function refuses all others. The folder can have any name, but on Linux and macOS no backslash.
+- Writing the description does not read the fields, and viewers do not check them. Only loading the file finds damage inside a field.
+- The fields have the names of the datasets, so the unit is in the name; the description also gives it as `Information`. Lengths are in m, temperatures in K, times in s. NaN means that there is no value, as in the results file.
+- mrFOUNDRY never reads the description: a missing or outdated one does not matter for loading.
+- XDMF has its origin and spacing in the order z, y, x, unlike `origin_m` and `spacing_m`.
+
+## 7. Not in the file
+
 - No link to a `.mrcast` project; how a project refers to a results file is not defined yet.

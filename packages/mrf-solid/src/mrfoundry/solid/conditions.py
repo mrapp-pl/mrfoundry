@@ -55,14 +55,14 @@ __all__ = [
 DEFAULT_SAFETY_FACTOR: Final = 0.5
 """Time step over the step limit, when the caller gives neither. A numerical parameter.
 
-Derived: up to the limit itself (factor 1) no temperature leaves the range of its neighbors,
-but near factor 1 a cell can still swing about them from step to step. With conductances frozen
-over a step, a disturbance of the temperatures is multiplied by a matrix whose eigenvalues are
-real. By the Gershgorin circles they lie from ``1 - 2 * factor`` to 1, because the conductances
-of a cell add up to at most ``factor`` times its heat capacity over the step. Up to 0.5 none is
-negative, so no disturbance changes its sign from one step to the next. The tests show the swing
-at 1, its absence at 0.5, and that halving the factor again changes the solidification times by
-less than halving the voxel does."""
+Derived: up to factor 1 a cell stays in the range of its own old temperature, those of its
+neighbors and the outer temperatures, but near 1 it can swing inside that range from step to step.
+With the conductances held constant over a step, the eigenvalues that multiply a disturbance are
+real and lie from ``1 - 2 * factor`` to 1 (Gershgorin circles, TODO(source)), so up to 0.5 none is
+negative. This does not cover a conductivity that changes several times over within the temperature
+difference of two neighboring cells: such a cell can swing at 0.5 too, still inside the range. The
+tests show the swing at 1, its absence at 0.5, and that halving the factor again changes the
+solidification times by less than halving the voxel does."""
 
 
 class Side(StrEnum):

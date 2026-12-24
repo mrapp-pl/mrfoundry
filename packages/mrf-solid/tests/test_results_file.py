@@ -479,7 +479,7 @@ def test_a_field_in_the_order_of_the_memory_is_refused(tmp_path: Path) -> None:
 def test_the_axis_order_needs_no_second_copy_of_the_run(tmp_path: Path) -> None:
     """One field at a time is turned: that much more memory than the run, not twice as much."""
     path = tmp_path / "results.h5"
-    given = in_three_directions(output_count=20, shape=(20, 30, 40))
+    given = in_three_directions(output_count=20, shape=(40, 50, 60))
     field_bytes = given.outputs[0].temperature_k.nbytes
     run_bytes = 42 * field_bytes  # two fields for each output, and two times
     tracemalloc.start()
