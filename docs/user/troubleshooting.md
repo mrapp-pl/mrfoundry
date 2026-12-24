@@ -351,8 +351,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   to the file was denied." or "A file operation failed (disk, permissions, or the file is in use)."
 - **Cause:** the distance field was computed, but the project file could not be written, for example
   because its folder is read-only, the disk is full or, on Windows, the project file itself is
-  read-only. With the reason "Not enough memory. ..." the memory ran out while the result was being
-  stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+  read-only. The file may also have been removed or damaged during the calculation; the app then
+  leaves it as it is. With the reason "Not enough memory. ..." the memory ran out while the result
+  was being stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
 - **What to do:** remove the cause (make the folder or the file writable, free some disk space or
   memory), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
