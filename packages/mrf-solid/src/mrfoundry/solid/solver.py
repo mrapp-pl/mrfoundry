@@ -74,7 +74,6 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
 from mrfoundry.solid.grid_check import (
-    MAX_CONDUCTIVITY_OVER_LEAST,
     MIN_HEATED_LAYER_VOXELS,
     MIN_HEATED_METAL_LAYER_VOXELS,
     heated_layer_warnings,
@@ -281,7 +280,6 @@ def simulate_solidification(
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
                 "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
                 "min_heated_metal_layer_voxels": MIN_HEATED_METAL_LAYER_VOXELS,
-                "max_conductivity_over_least": MAX_CONDUCTIVITY_OVER_LEAST,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,

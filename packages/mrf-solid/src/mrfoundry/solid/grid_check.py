@@ -9,10 +9,8 @@ time ``t`` when the last metal is solid::
 
     layer = sqrt(a * t) / voxel size,    a = k / (dH/dT)
 
-with ``a`` the thermal diffusivity of the mold material at the pouring temperature. A material that
-conducts much worse at lower temperatures holds the heat back there, so the conductivity counts with
-at most :data:`MAX_CONDUCTIVITY_OVER_LEAST` times its least value (issue #2492). All of it is known
-after a run, so nothing about the material has to be assumed. For cells that are not cubes the
+with ``a`` the thermal diffusivity of the mold material at the pouring temperature. All of it is
+known after a run, so nothing about the material has to be assumed. For cells that are not cubes the
 longest edge counts, also where it lies along the wall and does no harm.
 
 **The limit** :data:`MIN_HEATED_LAYER_VOXELS` is a numerical parameter, not a property of any
@@ -53,6 +51,12 @@ chill are checked.
   one voxel. The layer does not show this: a plate of 5.5 voxels that got 6 had a layer of 4.0
   voxels and a time 18 % too long, and one of 8.5 voxels that got 8 a time 8 % too short
   (docs/measurements/solid-convergence.md).
+* A mold material that conducts several times better near the pouring temperature than below it was
+  not among the measured cases. The layer then comes out too thick here, and the largest errors
+  above do not hold. With a conductivity that rose from 0.6 to 4 W/(m K) between 1000 K and 1800 K
+  the time was 15 % too long without a warning, and 30 % too long with one that said 12 %. In
+  random plates and bars in such molds it was up to 34 % too long without a warning, and for a cube
+  of 2 voxels in a mold that conducts 10 times better when hot 26.6 % (issue #2492).
 * A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
 """
 
@@ -73,7 +77,6 @@ __all__ = [
     "LARGEST_ERROR_NEXT_TO_A_CHILL",
     "LARGEST_ERROR_WITH_A_THIN_METAL_LAYER",
     "LARGEST_MEASURED_ERRORS",
-    "MAX_CONDUCTIVITY_OVER_LEAST",
     "MIN_HEATED_LAYER_VOXELS",
     "MIN_HEATED_METAL_LAYER_VOXELS",
     "heated_layer_warnings",
@@ -83,12 +86,7 @@ MIN_HEATED_LAYER_VOXELS: Final = 4.0
 """Thickness of the heated layer of the mold in voxels, when the last metal is solid, from which on
 the run gives no warning. A numerical parameter (module docstring)."""
 
-MAX_CONDUCTIVITY_OVER_LEAST: Final = 1.5
-"""How many times its least conductivity over its mean heat capacity, between the lowest temperature
-of the run and the pouring temperature, the diffusivity of a mold material counts at most. A
-numerical parameter as well (module docstring)."""
-
-LARGEST_MEASURED_ERRORS: Final = ((3.0, 0.3), (2.0, 0.4), (1.0, 1.0), (0.0, 4.0))
+LARGEST_MEASURED_ERRORS: Final = ((3.0, 0.12), (2.0, 0.22), (1.5, 0.32), (1.0, 0.66), (0.0, 1.9))
 """Largest error of the last solidification time that was measured with a layer of at least so many
 voxels, and less than the row before: pairs of voxels and share of the time. Numerical results
 for fictitious materials (module docstring). The thinnest layer measured had 0.59 voxels."""
@@ -142,10 +140,7 @@ def heated_layer_warnings(
             continue
         capacity = problem.enthalpy_tables[number].minimum_heat_capacity_j_per_m3_k(pour_k, pour_k)
         conductivity = problem.conductivity_tables[number].maximum_w_per_m_k(pour_k, pour_k)
-        diffusivity[entry] = min(
-            conductivity / capacity,
-            MAX_CONDUCTIVITY_OVER_LEAST * _least_diffusivity_m2_per_s(problem, number, pour_k),
-        )
+        diffusivity[entry] = conductivity / capacity
     if not diffusivity:
         return []
     thinnest = min(diffusivity, key=lambda entry: diffusivity[entry])
@@ -176,7 +171,8 @@ def _mold_warnings(
         error = (
             f"too long by up to {100.0 * share:.0f} %. On curved or oblique walls, next to a "
             "chill and where a wall is not a whole number of voxels it can also be too short. In "
-            "the last case the error can be larger"
+            "the last case, and in a mold that conducts several times better when hot, the error "
+            "can be larger"
         )
     return [
         RuleWarning(
@@ -204,7 +200,7 @@ def _metal_warnings(
     pour_k: float,
     last_solid_s: float,
 ) -> list[RuleWarning]:
-    diffusivity = _least_diffusivity_m2_per_s(problem, metal.material_id, pour_k)
+    diffusivity = _metal_diffusivity_m2_per_s(problem, metal.material_id, pour_k)
     layer_m = math.sqrt(diffusivity * last_solid_s)
     voxels = layer_m / max(domain.spacing_m)
     if voxels >= MIN_HEATED_METAL_LAYER_VOXELS:
@@ -223,15 +219,15 @@ def _metal_warnings(
                 "with fictitious materials the last solidification time was then wrong by up to "
                 f"{100.0 * LARGEST_ERROR_WITH_A_THIN_METAL_LAYER:.0f} %, too short or too long. "
                 "Try voxels of about "
-                f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g} m or smaller, and see whether this "
-                "warning is gone"
+                f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g} m or smaller. A run without "
+                "this warning can still be inexact: compare the times of two voxel sizes"
             ),
         )
     ]
 
 
-def _least_diffusivity_m2_per_s(problem: ConductionProblem, material: int, pour_k: float) -> float:
-    """The least conductivity of a material over its mean heat capacity without latent heat, from
+def _metal_diffusivity_m2_per_s(problem: ConductionProblem, metal: int, pour_k: float) -> float:
+    """The least conductivity of the metal over its mean heat capacity without latent heat, from
     the lowest temperature of the run to the pouring temperature.
 
     The mean keeps a narrow peak of the heat capacity from counting like a wide one. The slope of
@@ -239,8 +235,8 @@ def _least_diffusivity_m2_per_s(problem: ConductionProblem, material: int, pour_
     that is steep beyond the solidus or the liquidus makes the layer too thin here, so the warning
     can be needless then.
     """
-    enthalpy = problem.enthalpy_tables[material]
-    conductivity = problem.conductivity_tables[material]
+    enthalpy = problem.enthalpy_tables[metal]
+    conductivity = problem.conductivity_tables[metal]
     low_k = min(problem.temperature_range_k[0], pour_k)
     inside = (conductivity.temperature_k > low_k) & (conductivity.temperature_k < pour_k)
     ends = conductivity.at(np.array([low_k, pour_k]))

@@ -62,7 +62,6 @@ from mrfoundry.solid import (
 from mrfoundry.solid.conduction import ConductivityTable, step_limit
 from mrfoundry.solid.grid_check import (
     LARGEST_MEASURED_ERRORS,
-    MAX_CONDUCTIVITY_OVER_LEAST,
     MIN_HEATED_METAL_LAYER_VOXELS,
     heated_layer_warnings,
 )
@@ -1588,15 +1587,15 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert warning.valid_range is not None
     assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
     assert "about 2.5 voxels" in warning.message
-    assert "up to 40 %" in warning.message
+    assert "up to 22 %" in warning.message
     assert "too long" in warning.message
     assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
     # Just below the limit the text does not say that the layer has the 4 voxels it needs.
     [warning] = layer_warnings([METAL, SAND], 15.99)
     assert "about 3.9 voxels" in warning.message
-    assert "too long by up to 30 %" in warning.message
+    assert "too long by up to 12 %" in warning.message
     assert "can also be too short" in warning.message
-    assert "the error can be larger" in warning.message
+    assert "conducts several times better when hot" in warning.message
     assert layer_warnings([METAL, SAND], 16.01) == []
     # The largest edge of a cell counts.
     [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
@@ -1605,24 +1604,10 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
 
 def test_the_heated_layer_takes_the_diffusivity_at_the_pouring_temperature() -> None:
     # k = 40 and c_p = 250 at 1000 K: 40 / 2.5e5 = 1.6e-4 m2/s, so 4 voxels after 10 s.
-    sand = mold(k={200.0: 30.0, 1000.0: 40.0, 1300.0: 5.0}, c_p={200.0: 90.0, 1300.0: 310.0})
+    sand = mold(k={200.0: 5.0, 1000.0: 40.0, 1300.0: 5.0}, c_p={200.0: 90.0, 1300.0: 310.0})
     assert layer_warnings([METAL, SAND], 9.9, sand) != []
     [warning] = layer_warnings([METAL, SAND], 2.5, sand)
     assert warning.value == pytest.approx(2.0)
-
-
-def test_the_heated_layer_counts_a_steep_conductivity_by_its_least_value() -> None:
-    # k is 40 at the pouring temperature and 5 below it, so it counts as 7.5: with a heat capacity
-    # of 1e5 J/(m3 K) the layer is sqrt(0.75 * t) voxels thick, 4 of them after 21.3 s.
-    steep = mold(k={300.0: 5.0, 900.0: 5.0, 1000.0: 40.0, 1300.0: 1.0})
-    [warning] = layer_warnings([METAL, SAND], 6.25, steep)
-    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
-    assert layer_warnings([METAL, SAND], 21.3, steep) != []
-    assert layer_warnings([METAL, SAND], 21.4, steep) == []
-    # The same where the sand conducts worst in the middle of the range.
-    dip = mold(k={300.0: 40.0, 600.0: 5.0, 1000.0: 40.0, 1300.0: 40.0})
-    [warning] = layer_warnings([METAL, SAND], 6.25, dip)
-    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
 
 
 def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() -> None:
@@ -1654,6 +1639,7 @@ def test_the_layer_of_the_metal_counts_next_to_a_chill() -> None:
     assert "about 1.5 voxels thick" in warning.message
     assert "wrong by up to 20 %, too short or too long" in warning.message
     assert "about 0.006 m or smaller" in warning.message  # the layer of 0.015 m over 2.5
+    assert "can still be inexact" in warning.message
     [warning] = layer_warnings([METAL, CHILL], 6.24, chill, contact)
     assert "about 2.4 voxels" in warning.message
     assert layer_warnings([METAL, CHILL], 6.26, chill, contact) == []
@@ -1747,7 +1733,6 @@ def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() 
     settings = result.provenance["settings"]
     assert settings["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
     assert settings["min_heated_metal_layer_voxels"] == MIN_HEATED_METAL_LAYER_VOXELS
-    assert settings["max_conductivity_over_least"] == MAX_CONDUCTIVITY_OVER_LEAST
     # One cell is still liquid, so the last solidification time is not known.
     result, warnings = run(0.9 * last_s)
     assert np.count_nonzero(~np.isnan(result.solidification_time_s)) == 1
