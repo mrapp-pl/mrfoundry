@@ -18,8 +18,8 @@ The result is a permanent label in the status bar: the profile name and revision
 loads, a draft warning when it is a draft, and the problem when it does not load. Only a chosen
 directory that cannot be stored (its path is not valid UTF-8) gets a message box, because the
 status bar goes on showing the profile stored before.
-Material > Alloy (:mod:`mrfoundry.app.alloy_dialog`) offers the alloys of this profile; nothing
-else in the app uses it yet.
+Material > Alloy (:mod:`mrfoundry.app.alloy_dialog`) offers the alloys of this profile, and the
+panel Gating inputs (:mod:`mrfoundry.app.gating_profile_picker`) its values.
 """
 
 import logging
@@ -81,6 +81,7 @@ def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
         check = None
     window._profile_check = check
     update_profile_status(window)
+    window._update_gating()
     return check
 
 

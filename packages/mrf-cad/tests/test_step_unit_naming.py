@@ -15,7 +15,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import StepReader, read_step_with_unit, write_step
-from mrfoundry.cad.step_io import _read_step_in_process
+from mrfoundry.cad.step_read import _read_step_in_process
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 
 BOX_M = (0.12, 0.08, 0.04)

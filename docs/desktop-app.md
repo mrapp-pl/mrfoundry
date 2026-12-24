@@ -198,8 +198,9 @@ of the label shows the whole text and the chosen directory. The profile is read 
 starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
 moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
 network share delays the window for that time.
-Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
-[Alloy](#alloy)). The analyses and the report do not use the profile yet.
+**Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
+inputs" offers its values (see
+[Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -531,7 +532,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v2, current v3); run the analysis again."
+  modulus method (v3, current v4); run the analysis again."
 - **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
   percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -611,6 +612,12 @@ for the 3D view, the Workflow steps panel is closed; the View menu shows it agai
   time, the choke area and the yield), the ingates with their velocities, and the warnings. It needs
   a project with a mold top and complete inputs. Until then it is disabled, and the "Gating inputs"
   panel says what to do.
+- **Analysis > Export gating calculation...** writes the shown result with its inputs to an HTML page
+  or a draft PDF, the ones of [`mrf gating --html` and `--pdf`](cli.md#mrf-gating) and in English
+  like them. Nothing is calculated again. The file types and names work as in [Report](#report); the
+  suggested name is the project file name with `-gating.html`. The status bar says "Gating
+  calculation written: \<file>". Without a result it is disabled. It never replaces a project or the
+  file of the gating inputs.
 
 Two limits apply:
 
@@ -786,12 +793,12 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export and gating inputs) ask before they
-replace an existing file. The system dialog asks about the name you typed. When the app adds a
-suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
-it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
-(preselected answer: No). Declining writes nothing. A name that was not changed gets no second
-question, except for the gating inputs in the cases below.
+The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
+ask before they replace an existing file. The system dialog asks about the name you typed. When the
+app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
+file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
+replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
+second question, except for the gating inputs in the cases below.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -806,11 +813,11 @@ the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
-project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Computation
-settings, Save, Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation
-menu, Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence
-(h/2)" and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on
-the window are refused. A job cannot be interrupted.
+project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export gating
+calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top
+choices of the Orientation menu, Material > Alloy, the Parting plane panel, the analyses list and
+the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
+disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

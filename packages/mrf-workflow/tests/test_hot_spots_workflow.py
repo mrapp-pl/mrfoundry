@@ -316,6 +316,21 @@ def test_a_mesh_inside_the_solid_voxels_is_rejected() -> None:
         analyze_hot_spots(casting.analysis.field, small)
 
 
+def test_a_voxel_just_outside_the_mesh_reads_farther_out_than_allowed() -> None:
+    # Issue #1765: "0.001 m outside ... (at most 0.001 m ... allowed)" contradicts itself.
+    grid = VoxelGrid(
+        mask=np.ones((10, 10, 10), dtype=bool), origin_m=(0.0,) * 3, spacing_m=(0.002,) * 3
+    )
+    field = distance_field_m(grid)
+    # The last voxel center is at x = 0.019 m.
+    for x_max_m, outside in ((0.0179999997, "0.0010000003"), (0.015, "0.004")):
+        mesh = _boxes(((0.0, 0.0, 0.0), (x_max_m, 0.02, 0.02)))
+        with pytest.raises(ValueError, match="not the one the distance field") as error:
+            analyze_hot_spots(field, mesh)
+        assert f"center {outside} m outside the bounding box" in str(error.value)
+        assert "along x (at most 0.001 m, half a voxel edge, allowed)" in str(error.value)
+
+
 def test_a_larger_mesh_warns_about_the_voxel_volume() -> None:
     casting = analyze_casting_model(SHAPE_SOLIDS["sphere"].mesh, 0.005)
     large = t0.sphere(0.08).mesh

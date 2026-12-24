@@ -71,8 +71,31 @@ layer_count  H / P from 1.02 up  H / P from 0.5 to 1.02
 ===========  ==================  ======================
 
 These shapes need levels of step 2 only with less than 100 layers. A box is exact with any
-number of layers. The error of a smooth shape falls with the square of the number of layers, and
-with its power 1.5 when the metal level lies in the casting or at its top, where the flow stops.
+number of layers. The error of the sphere and the cones falls with the square of the number of
+layers, and with its power 1.5 when the metal level lies in the casting or at its top, where the
+flow stops.
+
+A shape with a rounded top along a line, such as a shaft or a pipe on its side, has a larger error
+when it fills just to its top, because its cross-section grows steeply below the top. This was
+measured on a solid lying cylinder with the gate at its bottom and no metal level given, against
+the exact integral. From about 160 layers up it needs no levels of step 2, and the error at the
+top falls only in proportion to the number of layers:
+
+===========  ==================  ======================
+layer_count  H / P from 1.02 up  H / P from 0.5 to 1.02
+===========  ==================  ======================
+50           0.054 %             0.61 %
+100          0.031 %             0.57 %
+200          0.013 %             0.53 %
+400          0.004 %             0.26 %
+800          0.0009 %            0.13 %
+===========  ==================  ======================
+
+From 100 layers up the largest errors are those at ``H / P = 1``, where the effective head is too
+low. With fewer than 200 layers the error can reach 0.7 % between these layer counts, or just
+below the top when the metal level is given. A lying pipe with a thin wall can still have an error
+of about 0.6 % at its top or just below it with 400 layers.
+
 Only the layers below the metal level count, so the error grows as it falls: with 400 layers and
 the cone with the point down it is 1.6 % at ``H / P = 0.05`` when the caller does not give the
 metal level. The default is 400 layers.
