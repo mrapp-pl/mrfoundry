@@ -1241,6 +1241,154 @@ def test_only_a_side_of_the_box_can_be_a_symmetry_plane(arguments: dict[str, Any
         OuterConditions(**arguments)
 
 
+# --- sides of the mold box with a temperature of their own (issue #2498) ----------------------
+
+
+def _box_warnings_with_sides(sand: int, mold_k: float = MOLD_K, **sides: float) -> list[Any]:
+    result = simulate_solidification(
+        box((4, 4, 4), sand),
+        cube_materials(),
+        initial=InstantFill(POUR_K, mold_k),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=held(**sides),
+    )
+    quantity = "outer_mold_temperature_rise_k"
+    return [w for w in result.warnings if w.quantity == quantity]
+
+
+BOX_SIDES = [side for side in Side if side is not Side.OUTSIDE]
+SIX_SIDES = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
+
+
+def test_a_mold_that_cools_from_its_sides_warns() -> None:
+    # A mold at 700 K with its sides at 300 K: the outer cells cool by almost 400 K.
+    [warning] = _box_warnings_with_sides(2, mold_k=700.0, **dict.fromkeys(SIX_SIDES, 300.0))
+    assert warning.value is not None
+    assert warning.valid_range is not None
+    assert -400.0 < warning.value < -200.0
+    assert warning.valid_range.min == pytest.approx(-0.01 * (POUR_K - 700.0))
+    assert "cooled by up to" in warning.message
+    assert "(300 K; the mold starts at 700 K)" in warning.message
+    assert "too small" not in warning.message
+
+
+def test_one_cold_side_warns_although_the_other_sides_stay_as_they_were() -> None:
+    [warning] = _box_warnings_with_sides(6, z_max=250.0)
+    assert -50.0 < warning.value < -3.0 * warning.valid_range.max
+    assert "too small" not in warning.message
+
+
+def test_a_side_held_warm_on_purpose_does_not_call_the_box_too_small() -> None:
+    [warning] = _box_warnings_with_sides(6, z_max=400.0)
+    assert 0.0 < warning.value < 100.0
+    assert "warmed by up to" in warning.message
+    assert "(400 K; the mold starts at 300 K)" in warning.message
+    assert "part of the input" in warning.message
+    assert "too small" not in warning.message
+
+
+@pytest.mark.parametrize("side_k", [MOLD_K - 1.0, MOLD_K, MOLD_K + 1.0])
+def test_a_side_near_the_mold_temperature_does_not_hide_a_small_box(side_k: float) -> None:
+    # Two cells of sand, insulated on the other sides: only the metal can warm them that much.
+    [warning] = _box_warnings_with_sides(2, z_max=side_k)
+    assert warning.value > 10.0 * warning.valid_range.max
+    assert "the mold box is too small" in warning.message
+    assert "in a box of any size" not in warning.message
+
+
+def test_convection_to_cooler_air_does_not_hide_a_small_box() -> None:
+    result = simulate_solidification(
+        box((4, 4, 4), 2),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(
+            dict.fromkeys(BOX_SIDES, Convection(10.0, MOLD_K - 5.0, "fictitious"))
+        ),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert "too small" in warning.message
+
+
+def test_a_cold_side_and_a_small_box_give_a_warning_each() -> None:
+    small, cold = _box_warnings_with_sides(2, mold_k=450.0, z_max=205.0)
+    assert small.value > 0.0
+    assert "too small" in small.message
+    assert cold.value < 0.0
+    assert "part of the input" in cold.message
+
+
+@pytest.mark.parametrize(
+    "open_metal", [PrescribedTemperature(MOLD_K), PrescribedTemperature(700.0)]
+)
+def test_sand_next_to_open_metal_warms_in_a_box_of_any_size(
+    open_metal: PrescribedTemperature,
+) -> None:
+    # Neither can warm the sand: both are colder than the metal.
+    whole = box((4, 4, 4), 5)
+    result = simulate_solidification(
+        grid(whole.material_ids[7:]),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=open_metal),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert "the mold box may be too small" in warning.message
+    assert "in a box of any size" in warning.message
+
+
+def test_open_metal_colder_than_a_hot_mold_can_cool_the_sand() -> None:
+    whole = box((4, 4, 4), 5)
+    result = simulate_solidification(
+        grid(whole.material_ids[7:]),
+        cube_materials(),
+        initial=InstantFill(POUR_K, 700.0),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=PrescribedTemperature(300.0)),
+    )
+    cooled = [
+        w
+        for w in result.warnings
+        if w.quantity == "outer_mold_temperature_rise_k" and w.value is not None and w.value < 0.0
+    ]
+    assert len(cooled) == 1
+    assert "(300 K; the mold starts at 700 K)" in cooled[0].message
+    assert "too small" not in cooled[0].message
+
+
+@pytest.mark.parametrize(
+    ("mold_k", "open_k", "sides_k"), [(MOLD_K, 700.0, {}), (700.0, 300.0, {"x_min": 650.0})]
+)
+def test_an_open_riser_leaves_only_the_real_sides_of_the_box(
+    mold_k: float, open_k: float, sides_k: dict[str, float]
+) -> None:
+    # A shaft through the sand above the metal, with a temperature given for the open metal. The
+    # sand beside the shaft changes more than the outer sides do, and it must not count.
+    whole = box((4, 4, 4), 6)
+    ids = whole.material_ids.copy()
+    ids[6:10, 6:10, 10:] = 0
+    result = simulate_solidification(
+        replace(whole, material_ids=ids),
+        cube_materials(),
+        initial=InstantFill(POUR_K, mold_k),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=replace(held(**sides_k), open_metal=PrescribedTemperature(open_k)),
+    )
+    limit_k = 0.01 * (POUR_K - mold_k)
+    beside_k = abs(result.outputs[-1].temperature_k[5, 8, 10] - mold_k)
+    found = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert beside_k > 5.0 * limit_k
+    if not sides_k:
+        assert found == []
+        return
+    [warning] = found
+    assert warning.value is not None
+    assert -50.0 < warning.value < -limit_k  # from the side at 650 K, not from the shaft
+    assert "cooled by up to" in warning.message
+    assert "part of the input" in warning.message
+
+
 def test_the_sides_of_the_mold_may_warm_once_all_metal_is_solid() -> None:
     result = simulate_solidification(
         box((4, 4, 4), 5),  # the accepted box of the test above
