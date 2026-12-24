@@ -178,13 +178,16 @@ ENGLISH: Final = Wording(
         r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
     ),
     fixed_phrases=(
-        r"(?:(?:thickness|uncertainty) of|across|check) the thinnest wall|"
-        r"the thinnest wall was (?:estimated|entered)|basin above the gate|"
-        r"(?:heights?|levels?) above the (?:reference )?gate(?: level)?|"
-        r"inside the (?:metal|casting)|solidification times|overview"
+        # The name of a quantity, only where the sentence says whether there is a value.
+        r"(?:(?:thickness|uncertainty) of the thinnest wall|"
+        r"(?:heights?|levels?)(?: of the casting| reached)? above the (?:reference )?gate"
+        r"(?: level)?|"
+        r"(?:solidification|freezing|liquidus|pour) times)"
+        r"(?= (?:is|are|was|were) (?:not )?(?:entered|estimated|available|known)\b)|"
+        r"overview"
     ),
     rewordings={
-        "nothing": "say what is missing, such as 'no metal reaches it'",
-        "outside": "for a place write 'at the surface'",
+        "nothing": "name what is not available, or leave the sentence out",
+        "outside": "leave the place out; for a limit use a reference to a yes/no result",
     },
 )

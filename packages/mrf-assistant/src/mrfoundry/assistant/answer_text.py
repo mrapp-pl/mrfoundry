@@ -15,7 +15,9 @@ of its words, all from a :class:`~mrfoundry.assistant.wording.Wording`:
   its unit "tenmm".
 * **Unit words:** "mm", "hours". Without numbers an answer needs none.
 * **Judging words:** what compares ("larger", "enough", "limit") or calculates ("twice", "per",
-  "reduce"). A comparison comes from a tool, as a reference to a yes/no result.
+  "reduce"). A comparison comes from a tool, as a reference to a yes/no result. A few fixed
+  phrases may hold such a word, e.g. the name of a quantity in "the thickness of the thinnest
+  wall is not entered". They count only as they stand there, without markup or a line break.
 * **Warning words:** the program adds the warnings itself, so the model cannot deny them or
   call a value valid.
 
@@ -56,7 +58,7 @@ class TextFinding:
     problem: TextProblem
     text: str
     hint: str = ""
-    """What to write instead, for a few words."""
+    """What to write instead. Empty for most words."""
 
 
 _BEFORE_LIST_RE: Final = re.compile(r"(?:\A|\n *\n *|[.:!?][ *_]*\n? *)\Z")
@@ -192,26 +194,31 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
         TextFinding(TextProblem.CHARACTER, match[0].strip())
         for match in _TALLY_RE.finditer(_RULE_RE.sub("", text))
     ]
+
     # A word can be split by markup, a line break or a hyphen: "tw**el**ve", "twenty-one".
-    readings = {
-        re.sub(r"\s+", " ", reading)
-        for source in (text, _MARKUP_RE.sub("", text))
-        for plain in (patterns.suffix.sub("", source),)
-        for reading in (_MARKUP_RE.sub(" ", plain), re.sub(r"-\s*", "", plain))
-    }
+    def readings(source: str) -> list[str]:
+        return sorted(
+            {
+                re.sub(r"\s+", " ", reading)
+                for unmarked in (source, _MARKUP_RE.sub("", source))
+                for plain in (patterns.suffix.sub("", unmarked),)
+                for reading in (_MARKUP_RE.sub(" ", plain), re.sub(r"-\s*", "", plain))
+            }
+        )
+
+    # Before a reading is made: "the level's above the gate" would read like a name.
+    without_phrases = patterns.fixed_phrase.sub("\x00", text)
     found += [
         TextFinding(TextProblem.IMITATION, match[0].strip())
         for match in patterns.imitation.finditer(re.sub(r"[*_#]+", "", text))
     ]
-    for reading in sorted(readings):
-        for problem, words in patterns.lists.items():
-            checked = reading
-            if problem is TextProblem.JUDGMENT:
-                checked = patterns.fixed_phrase.sub("\x00", reading)
-            found += [
-                TextFinding(problem, match[0], wording.rewordings.get(match[0].lower(), ""))
-                for match in words.finditer(checked)
-            ]
+    for problem, words in patterns.lists.items():
+        found += [
+            TextFinding(problem, match[0], wording.rewordings.get(match[0].lower(), ""))
+            for reading in readings(without_phrases if problem is TextProblem.JUDGMENT else text)
+            for match in words.finditer(reading)
+        ]
+    for reading in readings(text):
         for numeral in (_ROMAN_RE, _LOOK_ALIKE_RE, patterns.spelled, patterns.number_with_unit):
             found += [TextFinding(TextProblem.NUMBER, m[0]) for m in numeral.finditer(reading)]
         found += [

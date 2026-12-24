@@ -79,8 +79,10 @@ class Wording:
     judging_words: str
     """Words that compare, limit or calculate: only a tool may do that."""
     fixed_phrases: str
-    """Names of quantities and positions that hold a judging word but judge nothing, in full. A
-    claim must stay out: "of the thinnest wall" is a name, "this is the thinnest wall" is not."""
+    """Phrases that hold a judging word but judge nothing, as a regular expression like the
+    ``_words`` fields. Only the check for judging words skips them. What follows must be part of
+    the expression: "the level above the gate is not entered" names a quantity, "is the level
+    above the gate? Yes." compares."""
     rewordings: Mapping[str, str]
     """What to write in place of a rejected word that is hard to avoid, by the word in lower
     case. The model gets it with the reason."""

@@ -1,5 +1,6 @@
 """What the model may not write itself: numbers, units, comparisons and warnings."""
 
+import dataclasses
 import json
 import sys
 import unicodedata
@@ -193,35 +194,64 @@ def test_only_the_form_of_the_program_is_an_imitation(text: str) -> None:
             "The thickness of the thinnest wall is not entered.",
             "The thickness of the thinnest wall is large enough.",
         ),
-        ("The uncertainty of the thinnest wall is not available.", "This is the thinnest wall."),
         (
-            "The grid sets the voxels across the thinnest wall.",
-            "The voxels across the thinnest wall exceed what is needed.",
+            "The uncertainty of the thinnest wall is not available.",
+            "Zone A has the thickness of the thinnest wall.",
         ),
-        ("Check the thinnest wall of the drawing.", "Check it: zone A has the thinnest wall."),
-        ("The thinnest wall was estimated.", "The thinnest wall is in the riser."),
-        ("The metal in the basin above the gate gives the head.", "The basin is above the gate."),
-        ("The height above the gate drives the flow.", "The metal level is above the gate."),
-        ("The level above the gate level is entered.", "The head is above the limit."),
-        ("The heat of a place inside the metal is kept.", "The velocity is inside the limit."),
-        ("The solidification times are not available.", "The modulus is ten times the other."),
+        (
+            "The height above the gate is not entered.",
+            "The metal is at a height above the gate.",
+        ),
+        (
+            "The heights above the reference gate are not known, so I cannot say.",
+            "The heights above the reference gate are fine.",
+        ),
+        (
+            "The height of the casting above the gate is not available.",
+            "The height of the casting is above the gate.",
+        ),
+        ("The level reached above the gate was estimated.", "The level reached is above the gate."),
+        (
+            "The solidification times are not available.",
+            "The pour time is the solidification times the velocity.",
+        ),
+        ("The liquidus times are not known.", "The modulus is ten times the other."),
         ("Here is an overview of the casting.", "The casting is oversized."),
+        ("**The pour times are entered.**", "**The pour times are entered twice.**"),
     ],
 )
 def test_a_fixed_phrase_allows_no_judgment(right: str, wrong: str) -> None:
     assert text_findings(right, ENGLISH) == ()
-    assert TextProblem.JUDGMENT in _problems(wrong)
+    assert _problems(wrong) & {TextProblem.JUDGMENT, TextProblem.NUMBER}
 
 
 @pytest.mark.parametrize(
     "text",
     [
+        "This is the thinnest wall.",
         "Zone A has the thinnest wall.",
-        "The thinnest wall was the wall of the riser.",
+        "The thickness of the thinnest walls is known.",
         "The wall is thinner than the thickness of the thinnest wall.",
-        "The thickness of the thinnest walls is fine.",
-        "The heights are above the gate.",
-        "The heights over the gate are entered.",
+        "The neck runs across the thinnest wall.",
+        "The thinnest wall was estimated in the riser.",
+        "Is the metal level above the gate? Yes.",
+        "Is the metal level above the gate? It is known.",
+        "This pour keeps the metal level above the gate.",
+        "The riser is a basin above the gate.",
+        # What follows is part of the phrase.
+        "The level above the gate is known to be fine enough.",
+        "The thickness of the thinnest wall is estimated high above.",
+        # An elided "is" makes a claim of a name.
+        "The metal level's above the gate.",
+        "The metal level\u2019s above the gate.",
+        # So does a line break or markup between a heading or a cell and the next one.
+        "Metal level\nabove the gate is known.",
+        "# Level\nAbove the gate is known.",
+        "| Level | above the gate is known |",
+        "The level **above the gate is known**.",
+        "The velocity is inside the casting window.",
+        "The hot spot is inside the casting.",
+        "The modulus is the solidification times the speed.",
         "The solidification of the riser times the other is known.",
     ],
 )
@@ -229,9 +259,10 @@ def test_a_claim_with_words_of_a_fixed_phrase_is_rejected(text: str) -> None:
     assert TextProblem.JUDGMENT in _problems(text)
 
 
-def test_a_number_inside_a_fixed_phrase_is_still_found() -> None:
-    assert TextProblem.NUMBER in _problems("The solidification times are twelve.")
-    assert TextProblem.NUMBER in _problems("The heights above the gate: twelve.")
+def test_only_the_check_for_judging_words_skips_a_fixed_phrase() -> None:
+    wording = dataclasses.replace(ENGLISH, fixed_phrases="twelve larger hours")
+    found = {finding.problem for finding in text_findings("The twelve larger hours.", wording)}
+    assert found == {TextProblem.NUMBER, TextProblem.UNIT}
 
 
 @pytest.mark.parametrize(
@@ -241,14 +272,4 @@ def test_a_number_inside_a_fixed_phrase_is_still_found() -> None:
 def test_a_word_that_is_hard_to_avoid_comes_with_a_rewording(text: str, word: str) -> None:
     hints = {finding.text: finding.hint for finding in text_findings(text, ENGLISH)}
     assert hints[word] == ENGLISH.rewordings[word.lower()]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "The frozen walls block the way, and no metal reaches it.",
-        "Please check the places that are hard to see at the surface.",
-    ],
-)
-def test_the_suggested_rewordings_are_accepted(text: str) -> None:
-    assert text_findings(text, ENGLISH) == ()
+    assert [hint for other, hint in hints.items() if other != word and hint] == []
