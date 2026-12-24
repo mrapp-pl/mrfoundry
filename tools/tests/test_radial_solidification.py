@@ -89,7 +89,7 @@ def test_heat_balance_of_a_known_field(shape: str) -> None:
         rate = shells.rate(0.0, 1e5 * (700.0 + wave - 200.0))
         inner = slice(1, -1)  # heat passes the outer end of this field, but not of the program
         share = ((rate + 10.0 * q**2 * wave) / (10.0 * q**2 * 100.0))[inner]
-        weights = shells.volumes[inner]
+        weights = shells.volume_factors[inner]
         errors.append(math.sqrt(float(np.average(share**2, weights=weights))))
     # The mean over the volume; at the innermost shells alone it stays, over a volume that vanishes.
     assert errors[0] < 1e-3
@@ -99,23 +99,23 @@ def test_heat_balance_of_a_known_field(shape: str) -> None:
 @pytest.mark.parametrize(("shape", "exponent"), [("plate", 0), ("cylinder", 1), ("sphere", 2)])
 def test_freezing_of_a_body_of_one_temperature(shape: str, exponent: int) -> None:
     """Very conductive metal in a mold that stays cold: the time has a closed form."""
-    half, h = 0.02, 200.0
+    half_m, h = 0.02, 200.0
     metal = medium(conductivity=1e4, latent_heat_j_per_kg=50e3, solidus_k=800.0, liquidus_k=900.0)
     mold = medium(density=1e10, conductivity=1e4)
-    case = tool.RadialCase(shape, half, 0.02, h, 1000.0, 300.0)
+    case = tool.RadialCase(shape, half_m, 0.02, h, 1000.0, 300.0)
     solution = tool.solve(
         case,
         metal,
         mold,
-        tool.uniform_edges_m(0.0, half, 20),
-        tool.uniform_edges_m(half, half + 0.02, 20),
+        tool.uniform_edges_m(0.0, half_m, 20),
+        tool.uniform_edges_m(half_m, half_m + 0.02, 20),
         end_time_s=1e4,
         probes_m=(0.0, 0.03),
         output_times_s=(0.2, 1e3),
     )
-    # The metal is not quite of one temperature: h * half / (2 * k) = 2e-4 of the difference.
-    # rho * V / (h * A) * (c * ln + (c + L / range) * ln) with V / A = half / (exponent + 1)
-    lead = 1000.0 * half / ((exponent + 1) * h)
+    # The metal is not quite of one temperature: h * half_m / (2 * k) = 2e-4 of the difference.
+    # rho * V / (h * A) * (c * ln + (c + L / range) * ln) with V / A = half_m / (exponent + 1)
+    lead = 1000.0 * half_m / ((exponent + 1) * h)
     liquid = 100.0 * math.log(700.0 / 600.0)
     freezing = (100.0 + 50e3 / 100.0) * math.log(600.0 / 500.0)
     assert solution.solidification_time_s == pytest.approx(lead * (liquid + freezing), rel=5e-4)

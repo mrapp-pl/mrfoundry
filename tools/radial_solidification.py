@@ -30,8 +30,11 @@ The solution
   safety factor.
 * **T(H)** is read from a table of the integral with a fine temperature step.
 
-What it shares with the solver of ``mrfoundry.solid`` is the physical model and the idea of
-storing the enthalpy. The grid, the time integration, the curve H(T) and the code are others.
+What it shares with the solver of ``mrfoundry.solid`` is the physical model, the idea of storing
+the enthalpy, and the formula of the heat flow between two cells: the two half cells and the
+contact in series, each half cell with the conductivity at the temperature of its center. On a
+plate this formula is the same; an error in it would not show as a difference on equal cells. The
+grid, the time integration, the curve H(T) and the code are others.
 
 All values are in SI units. This module holds no material data.
 """
@@ -175,15 +178,17 @@ class _Shells:
         mold_edges_m: FloatArray,
     ) -> None:
         exponent = GEOMETRIES[case.shape]
-        edges = np.concatenate([metal_edges_m, mold_edges_m[1:]])
+        edges_m = np.concatenate([metal_edges_m, mold_edges_m[1:]])
         self.metal_count = metal_edges_m.size - 1
-        self.centers_m = (edges[1:] + edges[:-1]) / 2.0
-        self.volumes = np.diff(edges ** (exponent + 1)) / (exponent + 1)
-        self._inner_path = _half_shell_path_m(case.shape, edges[:-1], self.centers_m)
-        self._outer_path = _half_shell_path_m(case.shape, self.centers_m, edges[1:])
+        self.centers_m = (edges_m[1:] + edges_m[:-1]) / 2.0
+        # Volume and area without the angle and the endless lengths, which cancel in the balance:
+        # in m**(exponent + 1) and m**exponent, so no one unit fits in the names.
+        self.volume_factors = np.diff(edges_m ** (exponent + 1)) / (exponent + 1)
+        self._inner_path = _half_shell_path_m(case.shape, edges_m[:-1], self.centers_m)
+        self._outer_path = _half_shell_path_m(case.shape, self.centers_m, edges_m[1:])
         self._contact = np.zeros(self.centers_m.size - 1)
-        area = case.metal_half_width_m**exponent
-        self._contact[self.metal_count - 1] = 1.0 / (case.contact_w_per_m2_k * area)
+        area_factor = case.metal_half_width_m**exponent
+        self._contact[self.metal_count - 1] = 1.0 / (case.contact_w_per_m2_k * area_factor)
         self._media = (metal, mold)
         self._tables = (metal.enthalpy_table(), mold.enthalpy_table())
         self._parts = (slice(None, self.metal_count), slice(self.metal_count, None))
@@ -230,7 +235,7 @@ class _Shells:
         gain = np.zeros(enthalpy.shape)
         gain[:-1] += flow
         gain[1:] -= flow
-        return gain / self.volumes
+        return gain / self.volume_factors
 
 
 def solve(
@@ -266,8 +271,8 @@ def solve(
     from scipy.integrate import solve_ivp
 
     ends = (metal_edges_m[0], metal_edges_m[-1], mold_edges_m[0], mold_edges_m[-1])
-    half = case.metal_half_width_m
-    if not np.allclose(ends, (0.0, half, half, half + case.mold_thickness_m), rtol=1e-12):
+    half_m = case.metal_half_width_m
+    if not np.allclose(ends, (0.0, half_m, half_m, half_m + case.mold_thickness_m), rtol=1e-12):
         raise ValueError(f"the edges {ends} do not fit the metal and mold widths of the case")
     shells = _Shells(case, metal, mold, metal_edges_m, mold_edges_m)
     start = shells.enthalpy(case.pour_temperature_k, case.mold_temperature_k)
@@ -300,10 +305,10 @@ def solve(
     for row, at in enumerate(times):
         temperature = shells.temperature_k(run.sol(at))
         for column, probe in enumerate(probes_m):
-            part = slice(None, count) if probe < half else slice(count, None)
+            part = slice(None, count) if probe < half_m else slice(count, None)
             values[row, column] = np.interp(probe, shells.centers_m[part], temperature[part])
 
-    change = (final - start) * shells.volumes
+    change = (final - start) * shells.volume_factors
     return RadialSolution(
         solidification_time_s=solid_s,
         time_s=times,
