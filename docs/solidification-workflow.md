@@ -50,12 +50,13 @@ inputs = SolidificationInputs(
 )
 ```
 
-- The times are those of the whole casting on the same grid. Volumes, areas and heat are those of the given part.
+- The times are those of the whole casting on the same grid with the same time step. The grid is the same when the plane lies on a cell face of the whole, so not when the whole has an odd number of cells across it. The automatic time step of the part can be longer, because a cell at the plane has fewer neighbors; give `time_step_s` to compare exactly.
+- Volumes, areas and heat are those of the given part.
 - The plane lies across an axis of the model. Two or three planes are possible, for a quarter or an eighth.
-- Cut the risers and the gating as well. Every metal body that reaches the plane must end there with a flat face, otherwise the run stops with an error. An uncut body that reaches past the plane moves the side of the box, and the cut casting then has sand beside its cut face. `domain.cut_faces` of the result lists the bodies that are cut.
-- A chill, a sleeve or a core that reaches past the plane is cut there; for a chill or a sleeve a warning says so.
+- Cut the risers and the gating as well. Every metal body that reaches the plane must end there with a flat face, otherwise the run stops with an error. An uncut body with a flat end, such as a straight runner, moves the side of the box, and the cut casting then has sand beside its cut face. The run warns when the casting does not reach the side (`casting_not_at_symmetry_plane`). `domain.cut_faces` of the result lists the bodies that are cut.
+- A chill, a sleeve or a core that reaches past the plane is cut there without a warning.
 - An open top cannot point to a cut side.
-- The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and a warning can say that the grid is too coarse. `spacing_m` and `thinnest_wall_m` avoid that.
+- The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and warnings can say that the grid is too coarse. `spacing_m` or `thinnest_wall_m` avoids the finer spacing, but not all of the warnings.
 
 ## Estimate and limits
 
@@ -85,6 +86,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
+| Only other metal reaches a side without sand, not the casting | `mrfoundry.workflow.solidification` | `casting_not_at_symmetry_plane` | `test_an_uncut_runner_through_the_plane_gives_a_warning` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 

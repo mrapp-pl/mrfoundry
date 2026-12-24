@@ -149,6 +149,7 @@ __all__ = [
     "STAGE_SOLIDIFICATION",
     "SYMMETRY_PLANE_QUANTITY",
     "TRIAL_STEPS",
+    "UNCUT_CASTING_QUANTITY",
     "WORKFLOW_NAME",
     "WORKFLOW_VERSION",
     "BodyRole",
@@ -226,8 +227,11 @@ PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
 
 SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
-"""Quantity of the warning that a side of the mold box is a symmetry plane, which cannot cut the
+"""Quantity of the warning that a symmetry plane has mold before it, so it does not cut the
 casting."""
+
+UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
+"""Quantity of the warning that a side has no sand, but the casting does not reach it."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -680,6 +684,7 @@ def prepare_solidification(
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -1304,6 +1309,35 @@ def _symmetry_warnings(
                 "there, the cut face gives off heat to that mold and the calculated times can be "
                 "much too short; give the side a sand thickness of 0. The plane is right only "
                 "where the mold holds the mirror image of the casting on the other side of it"
+            ),
+        ),
+    )
+
+
+def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
+    """Another metal body reaches a side without sand, and the casting ends before it (#2482)."""
+    cut = {(face.name, face.axis, face.at_maximum) for face in domain.cut_faces}
+    sides = [
+        (pair[at_maximum], [name for name, *where in sorted(cut) if where == [axis, at_maximum]])
+        for axis, pair in enumerate(_SIDES)
+        for at_maximum in (False, True)
+        if domain.sand_cells[axis][at_maximum] == 0
+        and (CASTING_BODY_NAME, axis, at_maximum) not in cut
+    ]
+    if not sides:
+        return ()
+    found = "; ".join(f"{side.value}: {', '.join(names)}" for side, names in sides)
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=UNCUT_CASTING_QUANTITY,
+            message=(
+                "the casting does not reach a side with a sand thickness of 0, only other metal "
+                f"does ({found}), so there is mold between the casting and the plane of symmetry. "
+                "If the casting is cut in half at that plane, cut these bodies there too: the cut "
+                "face of the casting now gives off heat to the mold, and the calculated times can "
+                "be much too short. The run is right only if the plane passes beside the casting "
+                "and cuts these bodies alone"
             ),
         ),
     )

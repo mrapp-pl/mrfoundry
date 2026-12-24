@@ -68,8 +68,10 @@ the box says that the model is cut there: the box ends at the outermost metal ce
 beside them. Every metal body with a cell in that last layer must end there with a flat face
 across the axis, by the rule of an open top; otherwise it is an error, because a round or sloping
 end is no cut. A metal body that ends before that layer has mold between it and the plane. Chills,
-sleeves and sand bodies are cut by the side as by any other. An open top cannot point to a cut
-side, and at least one side must have sand.
+sleeves and sand bodies that reach past the side are cut there without a warning. The box ends at
+the outermost metal, so a metal body that is not cut moves the side away from the others;
+:attr:`GeneratedMaterialDomain.cut_faces` says which bodies are cut. An open top cannot point to a
+cut side, and at least one side must have sand.
 
 :class:`CutFace` gives the area of each cut face. It is no surface towards the mold, so
 :class:`MetalInterface` does not count it. The run must give such a side a condition without heat
@@ -129,8 +131,8 @@ Warnings (rule 11)
   :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across them: the checks of
   :mod:`mrfoundry.mesh.fill_check`, taken for every body before the overlaps are decided.
 * A body has no cell in the domain.
-* The domain cuts off part of a chill or a sleeve. Sand is cut without a warning, because the
-  sand thickness states where the mold ends.
+* The domain cuts off part of a chill or a sleeve, other than at a cut side. Sand is cut
+  without a warning, because the sand thickness states where the mold ends.
 * Bodies of the same priority with different materials overlap.
 * The triangles of a body are not consistently oriented, so the parity rule fills it. For a
   metal body the surface areas and ratios are then not known (see above).
@@ -1086,8 +1088,35 @@ def _cells_text(count: int) -> str:
     return f"{count} cell" if count == 1 else f"{count} cells"
 
 
-def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[RuleWarning]:
-    """The warnings of one body (module docstring, "Warnings")."""
+def _cut_by_the_box(
+    fill: _Fill,
+    cells: BodyCells,
+    low: NDArray[np.int64],
+    shape: Sequence[int],
+    cut_sides: Sequence[tuple[int, bool]],
+) -> int:
+    """Cells of the body outside the box, without those behind a cut side: they belong to the
+    other part of the model."""
+    if not cut_sides or not cells.outside_count:
+        return cells.outside_count
+    first = np.zeros(3, dtype=np.int64)
+    last = np.array(fill.mask.shape, dtype=np.int64)
+    for axis, at_maximum in cut_sides:
+        if at_maximum:
+            last[axis] = np.clip(low[axis] + shape[axis] - fill.low[axis], 0, last[axis])
+        else:
+            first[axis] = np.clip(low[axis] - fill.low[axis], 0, last[axis])
+    kept = fill.mask[tuple(slice(int(a), int(b)) for a, b in zip(first, last, strict=True))]
+    return int(np.count_nonzero(kept)) - (cells.voxel_count - cells.outside_count)
+
+
+def _body_warnings(
+    body: DomainBody, fill: _Fill, cells: BodyCells, cut_off: int
+) -> list[RuleWarning]:
+    """The warnings of one body (module docstring, "Warnings").
+
+    ``cut_off`` is the number of its cells that the mold box cuts off (:func:`_cut_by_the_box`).
+    """
     name = f"body {body.name!r}"
     warnings: list[RuleWarning] = []
     if cells.voxel_count == 0:
@@ -1107,9 +1136,9 @@ def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[Rule
                 message=text,
             )
         )
-    elif cells.outside_count and body.category is not MaterialCategory.SAND:
+    elif cut_off and body.category is not MaterialCategory.SAND:
         text = (
-            f"the domain cuts off {_cells_text(cells.outside_count)} of the {cells.voxel_count} "
+            f"the domain cuts off {_cells_text(cut_off)} of the {cells.voxel_count} "
             f"cells of {name}, a {body.category.value}; give a larger sand thickness on that "
             "side"
         )
@@ -1117,7 +1146,7 @@ def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[Rule
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=CUT_BODY_QUANTITY,
-                value=float(cells.outside_count),
+                value=float(cut_off),
                 valid_range=_numbers(0.0, 0.0),
                 message=text,
             )
@@ -1300,7 +1329,8 @@ def generate_material_domain(
             at = fill.low - (metal_low - 1)
             region = tuple(slice(int(a), int(a) + n) for a, n in zip(at, free.shape, strict=True))
             tags[region][free] = tag_of[index]
-        warnings[index] = _body_warnings(body, fill, cells[index])
+        cut_off = _cut_by_the_box(fill, cells[index], np.array(low), shape, cut_sides)
+        warnings[index] = _body_warnings(body, fill, cells[index], cut_off)
         if index in opened:
             assert direction is not None
             tops[index] = _Top.of(body, fill, free, direction, grid, _OPEN_TOP)

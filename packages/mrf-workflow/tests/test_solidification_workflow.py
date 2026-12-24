@@ -88,6 +88,7 @@ from mrfoundry.workflow.solidification import (
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
+    UNCUT_CASTING_QUANTITY,
     _step_count,
 )
 
@@ -1563,3 +1564,44 @@ def test_a_cut_side_must_be_a_plane_of_symmetry() -> None:
     [warning] = [w for w in run.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
     assert "y_min" in warning.message
     assert "x_min" not in warning.message
+
+
+def test_an_uncut_runner_through_the_plane_gives_a_warning() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+
+    def run_with(low_x_m: float) -> tuple[float, SolidificationRun]:
+        runner = box((low_x_m, -0.01, 0.02), (0.1, 0.01, 0.04))
+        run = run_solidification(
+            half,
+            inputs(
+                settings=settings,
+                bodies=(MoldAssemblyBody("runner", BodyRole.GATING, runner),),
+                **_cut(Side.X_MIN),
+            ),
+        )
+        [time_s] = [
+            region.last_solidification_time_s
+            for region in run.regions
+            if region.category is MaterialCategory.CASTING
+        ]
+        assert time_s is not None
+        return time_s, run
+
+    cut_s, cut = run_with(0.0)
+    uncut_s, uncut = run_with(-0.1)
+    assert uncut_s < 0.9 * cut_s
+    assert UNCUT_CASTING_QUANTITY not in quantities(cut)
+    [warning] = [w for w in uncut.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert "x_min: runner" in warning.message
+
+
+@pytest.mark.parametrize("zero", [0, 0.0, -0.0, np.int64(0), np.float32(0.0)])
+def test_any_number_zero_cuts_the_casting(zero: float) -> None:
+    given = _cut(Side.X_MIN)
+    given["sand_thickness_m"][0][0] = zero
+    run = run_solidification(CUBE.mesh, inputs(**given))
+    assert [face.name for face in run.domain.cut_faces] == ["casting"]
+    assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+    with pytest.raises(ValueError, match="x_min is 0"):
+        run_solidification(CUBE.mesh, inputs(**{**given, "outer": None}))

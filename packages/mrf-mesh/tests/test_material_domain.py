@@ -1790,3 +1790,21 @@ def test_an_open_top_cannot_point_to_a_cut_side() -> None:
     # 2 * (16 + 24 + 24) = 128 faces without the top (16) and the cut (24).
     assert interface.surface_area_m2 == pytest.approx(88 * H * H)
     assert result.warnings == ()
+
+
+def test_a_chill_past_the_plane_is_cut_without_a_warning() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    chill = _body("chill", CHILL, _box((-5, 0, 4), (5, 6, 8)), CHILL_METAL)
+    result = _cut(casting, chill)
+    assert result.warnings == ()
+    assert result.bodies[1].outside_count == 5 * 6 * 4
+    assert _cells(result, CHILL, CHILL_METAL) == 5 * 6 * 4
+    # The box ends 4 cells above the casting: 2 of the 6 layers of a higher chill are cut there.
+    high = _body("chill", CHILL, _box((-5, 0, 4), (5, 6, 10)), CHILL_METAL)
+    [warning] = _cut(casting, high).warnings
+    assert warning.quantity == material_domain.CUT_BODY_QUANTITY
+    assert warning.value == 5 * 6 * 2
+    # The same at a cut on the maximum side.
+    other = _body("chill", CHILL, _box((1, 0, 4), (11, 6, 10)), CHILL_METAL)
+    [warning] = _cut(casting, other, sides=((0, True),)).warnings
+    assert warning.value == 5 * 6 * 2

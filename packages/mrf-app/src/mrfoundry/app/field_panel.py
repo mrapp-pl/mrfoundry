@@ -118,6 +118,7 @@ from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
+    UNCUT_CASTING_QUANTITY,
 )
 
 __all__ = [
@@ -712,6 +713,12 @@ class FieldPanel(QDockWidget):
                 "metal. If the model is a casting cut in half there, the calculated times can be "
                 "much too short: give that side a sand thickness of 0. The plane is right only "
                 "where the mold holds the mirror image of the casting on the other side of it."
+            )
+        if warning.quantity == UNCUT_CASTING_QUANTITY:
+            return self.tr(
+                "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "
+                "not the casting. If the casting is cut in half there, cut the risers and the "
+                "gating at the same plane; otherwise the calculated times can be much too short."
             )
         if warning.quantity == SURFACE_BODIES_QUANTITY:
             return self.tr(
