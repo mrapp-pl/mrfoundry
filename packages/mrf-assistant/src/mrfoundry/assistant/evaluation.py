@@ -283,7 +283,10 @@ class ExpectedCall(_Strict):
             return False
         arguments = dict(self.arguments)
         given = {key: value for key, value in record.inputs.data.items() if value is not None}
-        if _without_calls(given) == _without_calls(arguments):
+        if given == arguments:
+            return True
+        # The number of a call can be a wrong one: the comparison is refused then.
+        if record.output is not None and _without_calls(given) == _without_calls(arguments):
             return True
         if record.output is None:
             return False

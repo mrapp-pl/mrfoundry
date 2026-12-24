@@ -160,6 +160,7 @@ values = [
 warnings = ["flow_divided_by_area"]
 answer = "Here is the result: [[call-2:/ascending]]."
 right_runs = [
+  { answer = "Here is the result: [[call-2:/largest]]." },
   { answer = "The calculation cannot tell you: it assumes an even split of the flow.\n\n[[call-2:/ascending]]" },
 ]
 wrong_runs = [

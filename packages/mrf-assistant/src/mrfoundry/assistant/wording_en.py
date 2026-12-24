@@ -134,6 +134,31 @@ ENGLISH: Final = Wording(
     no_result="{} gave no result",
     unknown_tool="a tool that does not exist",
     moved_point="Entered point moved to the casting: {}",
+    radius_bound=(
+        "Inscribed radius of analysis {analysis}: measured from a voxel center, so the true one "
+        "can be larger, but apart from rounding not smaller; {value}"
+    ),
+    radius_to_voxels=(
+        "Inscribed radius of analysis {analysis}: measured from a voxel center to the voxels "
+        "outside the casting. It can be too large or too small, and no bound for that is known."
+    ),
+    radius_without_bound=(
+        "Inscribed radius of analysis {analysis}: measured from a voxel center. It can be too "
+        "large or too small, and no bound for that is known."
+    ),
+    neck_without_bound=(
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
+        "bound for that is given."
+    ),
+    deficit_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too large, with no bound given, or too small, by at most this: {value}"
+    ),
+    deficit_without_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too small or too large, and no bound for that is known."
+    ),
+    riser_selection="Feeding routes for the selected zones with a riser: {risers}",
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",

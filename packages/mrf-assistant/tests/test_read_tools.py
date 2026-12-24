@@ -39,6 +39,7 @@ from mrfoundry.assistant.read_tools import (
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, reply_content
 from mrfoundry.assistant.tools import EnteredGating, SelectedRisers, ToolContext, execute
+from mrfoundry.assistant.wording import Wording
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
@@ -1049,10 +1050,10 @@ def _log_with_radii(
     return log
 
 
-def _radius_remarks(log: CallLog) -> list[str]:
+def _radius_remarks(log: CallLog, wording: Wording = ENGLISH) -> list[str]:
     text = "\n".join(f"[[call-{i}:/zones/0/inscribed_radius_m]]" for i in range(1, len(log) + 1))
-    resolved = resolve_answer(text, log=log, wording=ENGLISH)
-    return [part.text for part in answering._radius_errors(resolved, log, ENGLISH, ())]
+    resolved = resolve_answer(text, log=log, wording=wording)
+    return [part.text for part in answering._radius_errors(resolved, log, wording, ())]
 
 
 def test_every_remark_about_radii_names_its_analysis(
@@ -1060,6 +1061,7 @@ def test_every_remark_about_radii_names_its_analysis(
 ) -> None:
     without_bound, with_bound = _radius_remarks(_log_with_radii(dumbbell, monkeypatch, None, 0.004))
     assert "no bound" in without_bound
+    assert "to the voxels outside the casting" in without_bound
     assert "analysis 1" in without_bound
     assert "4.00 mm" in with_bound
     assert with_bound.startswith("Inscribed radius of analysis 2: ")
@@ -1094,10 +1096,45 @@ def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
     assert read_tools._max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
 
 
+def test_the_bound_of_a_radius_is_not_rounded_onto_a_number_of_the_engineer(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = _log_with_radii(dumbbell, monkeypatch, 0.00399999)
+    text = "[[call-1:/zones/0/inscribed_radius_m]]"
+    for user_texts, shown in (([], "4.00 mm"), (["Is it below 4 mm?"], "3.99999 mm")):
+        resolved = resolve_answer(text, log=log, wording=ENGLISH, user_texts=user_texts)
+        (remark,) = answering._radius_errors(resolved, log, ENGLISH, user_texts)
+        assert f": {shown}" in remark.text
+
+
+def test_remarks_about_radii_are_in_the_words_of_the_language(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(
+        ENGLISH,
+        radius_bound="B {analysis} {value}",
+        radius_to_voxels="V {analysis}",
+        radius_without_bound="U {analysis}",
+        neck_without_bound="N",
+    )
+    log = _log_with_radii(dumbbell, monkeypatch, 0.004, None)
+    old = json.loads(_log_with_radii(dumbbell, monkeypatch, None).to_json())
+    del old["records"][0]["output"]["data"]["max_radius_shortfall_m"]
+    with_bound, to_voxels = _radius_remarks(log, wording)
+    assert with_bound.startswith("B 1 ")
+    assert "4.00 mm" in with_bound
+    assert to_voxels == "V 2"
+    assert _radius_remarks(CallLog.from_json(json.dumps(old)), wording) == ["U 1"]
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    answer = _answer_about_radii(dumbbell, "The result: [[call-2:/necks/0/neck_radius_m]].")
+    assert [part.text for part in _remarks(answer)] == ["N"]
+
+
 def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> None:
     neck = "[[call-2:/necks/0/neck_radius_m]]"
     (remark,) = _remarks(_answer_about_radii(dumbbell, f"The result: {neck}.\nAgain: {neck}."))
-    assert remark.text.startswith("Radius of a neck: ")
+    assert remark.text.startswith("Radius of a neck: taken from the voxel grid. ")
+    assert (remark.call_id, remark.path) == ("call-2", "/necks/0/neck_radius_m")
     assert "too small or too large, and no bound for that is given" in remark.text
     both = f"The results: {neck}, [[call-2:/zones/0/inscribed_radius_m]]."
     starts = [part.text.split(":")[0] for part in _remarks(_answer_about_radii(dumbbell, both))]
@@ -1356,7 +1393,10 @@ def test_a_changed_selection_is_named_with_every_value(four_cubes: ToolContext) 
     # Zone 3 is the last with the riser on zone 4, and the second with the riser on zone 1.
     paths = ("call-1:/routes/1/is_connected_to_riser", "call-2:/routes/2/is_connected_to_riser")
     resolved = resolve_answer("\n".join(f"[[{path}]]" for path in paths), log=log, wording=ENGLISH)
-    assert [part.text[-3:] for part in answering._riser_selections(resolved, log)] == [": 1", ": 4"]
+    assert [part.text[-3:] for part in answering._riser_selections(resolved, log, ENGLISH)] == [
+        ": 1",
+        ": 4",
+    ]
 
 
 def test_a_comparison_of_radii_carries_their_remarks(dumbbell: ToolContext) -> None:
@@ -1404,3 +1444,18 @@ def test_compared_deficits_say_how_far_off_each_can_be(four_cubes: ToolContext) 
         assert remark.startswith("Deficit of radius (zones with a riser: 1): ")
         assert f"on the route of zone {zone}: " in remark
     assert "without a value: 1 more" in answer.text  # no route reaches zone 4
+
+
+def test_remarks_about_routes_are_in_the_words_of_the_language(four_cubes: ToolContext) -> None:
+    wording = dataclasses.replace(
+        ENGLISH, deficit_bound="D {risers} {value}", riser_selection="R {risers}"
+    )
+    log = CallLog()
+    execute(read_only_registry(), log, _with_risers(four_cubes, 1, 4), "feeding_routes", {})
+    deficit, radius = (
+        resolve_answer(f"[[call-1:/routes/0/{key}]]", log=log, wording=wording)
+        for key in ("max_deficit_m", "bottleneck_radius_m")
+    )
+    (remark,) = answering._deficit_errors(deficit, log, wording, ())
+    assert remark.text.startswith("D 1, 4 largest shortfall ")
+    assert [part.text for part in answering._riser_selections(radius, log, wording)] == ["R 1, 4"]

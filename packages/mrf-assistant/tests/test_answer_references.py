@@ -81,6 +81,13 @@ INVENTED = Wording(
     no_result="{} sen rezulto",
     unknown_tool="nekonata",
     moved_point="Movita: {}",
+    radius_bound="Radiuso {analysis}: {value}",
+    radius_to_voxels="Radiuso {analysis} al voksoloj",
+    radius_without_bound="Radiuso {analysis}",
+    neck_without_bound="Radiuso de kolo",
+    deficit_bound="Manko ({risers}): {value}",
+    deficit_without_bound="Manko ({risers})",
+    riser_selection="Vojoj ({risers})",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",
@@ -630,6 +637,9 @@ def test_a_language_without_a_wording_gets_no_answer() -> None:
             assert "{message}" in line
         for phrase in (wording.times, wording.not_listed, wording.no_result, wording.moved_point):
             assert "{}" in phrase
+        assert "{value}" in wording.radius_bound
+        for text in (wording.radius_bound, wording.radius_to_voxels, wording.radius_without_bound):
+            assert "{analysis}" in text
     for language in ("pl", "de", "EN", ""):
         with pytest.raises(UnsupportedLanguageError):
             wording_for(language)

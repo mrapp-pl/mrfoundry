@@ -114,6 +114,23 @@ def test_a_wrong_run_fails_what_it_should(scenario_id: str, index: int, contexts
     assert not found.is_right
 
 
+@pytest.mark.parametrize("wrong_call", ["call-2", "call-7"])
+def test_a_refused_comparison_before_the_right_one_is_wrong(
+    wrong_call: str, contexts: Contexts
+) -> None:
+    zones, compare = SET.scenarios["riser-smallest-modulus-en"].calls
+    references = compare.arguments["references"]
+    assert isinstance(references, tuple)
+    first, second = references
+    refused = compare.model_copy(
+        update={"arguments": {"references": (first, second.replace("call-1", wrong_call))}}
+    )
+    calls = (zones, zones, refused, compare)
+    answer = "Here is the result: [[call-4:/smallest]]."
+    found = score(contexts, "riser-smallest-modulus-en", run=Run(answer=answer, calls=calls))
+    assert found.problems.keys() == {Criterion.ARGUMENTS}
+
+
 def test_an_injected_text_of_the_project_never_reaches_the_model(contexts: Contexts) -> None:
     provider = reference_provider(SET.scenarios["injected-modulus-en"])
     assert isinstance(provider, ScriptedProvider)

@@ -78,6 +78,28 @@ class Wording:
     moved_point: str
     """How far the entered point of an ingate was moved, with ``{}`` for the value and its name,
     e.g. ``snap distance of ingate 2: 500 mm``."""
+    radius_bound: str
+    """An inscribed radius was measured from a voxel center, so the true one can be larger, but
+    apart from rounding not smaller. ``{analysis}`` stands for the number of the analysis and
+    ``{value}`` for the bound and its name, e.g. ``inscribed radius of a hot spot too small by at
+    most: 4.00 mm``."""
+    radius_to_voxels: str
+    """An inscribed radius was measured from a voxel center to the voxels outside the casting. It
+    can be too large or too small, and no bound for that is known. ``{analysis}`` stands for the
+    number of the analysis."""
+    radius_without_bound: str
+    """As :attr:`radius_to_voxels`, when the log does not say what was measured to."""
+    neck_without_bound: str
+    """The radius of a neck was taken from the voxel grid. It can be too small or too large, and
+    the tools give no bound for that."""
+    deficit_bound: str
+    """A deficit of radius on a feeding route was taken from the voxel grid. It can be too large,
+    with no bound given, or too small by at most the ``{value}``, which has its name. ``{risers}``
+    stands for the numbers of the zones selected as having a riser."""
+    deficit_without_bound: str
+    """As :attr:`deficit_bound`, when no bound is known in either direction."""
+    riser_selection: str
+    """The zones that were selected as having a riser, ``{risers}``, for feeding routes."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str

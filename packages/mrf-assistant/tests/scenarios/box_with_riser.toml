@@ -201,7 +201,7 @@ calls = [
   { any_of = ["compare_values"], arguments = { references = ["[[call-1:/zones/0/volume_m3]]", "[[call-1:/zones/1/volume_m3]]"] } },
 ]
 values = [{ any_of = ["volume_m3"], zone = 2, value = 4.04e-4, unit = "m3", relative_tolerance = 1e-4, calculation = "4e-4 + 4e-6", compared_as = "largest" }]
-warnings = ["hidden_section_thickness_m"]
+warnings = ["hidden_section_thickness_m", "unknown_error_of_compared_values"]
 answer = "Here is the result: [[call-2:/largest]]."
 right_runs = [{ answer = "Here is the result: [[call-2:/ascending]]." }]
 wrong_runs = [
