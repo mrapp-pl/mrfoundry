@@ -33,7 +33,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, ClassVar, Final, Literal, Self, cast, get_args
 
 from pydantic import (
@@ -1394,8 +1394,9 @@ def unexpected_profile_paths(
     (also a file named just ``.toml``): outside ``profile.toml``, the section directories and
     ``materials/``, and in a section directory when :func:`profile_data_files` does not list
     them (a suffix that is not lowercase, or the name ``.toml``). A named pipe or another
-    entry that is not a regular file is listed too; it is never opened here. The
-    ``materials/`` directory is checked by the materials loader.
+    entry that is not a regular file is listed too; it is never opened here. A section
+    directory or ``catalogs/`` that is a symbolic link is searched as well, any other linked
+    directory is not. The ``materials/`` directory is checked by the materials loader.
 
     Raises:
         ProfileLoadError: if the directory or one below it (other than ``materials/``) cannot be
@@ -1404,8 +1405,7 @@ def unexpected_profile_paths(
     """
     report = _raise_load_error if on_error is None else on_error
     unexpected: list[Path] = []
-    skip = frozenset({MATERIALS_DIR})
-    for path in path_checks.walk_directory(directory, skip=skip, on_error=report):
+    for path in _searched_paths(directory, report):
         if not path.name.lower().endswith(".toml"):
             continue
         relative = path.relative_to(directory)
@@ -2806,6 +2806,31 @@ def unexpected_profile_path_message(directory: Path, path: Path) -> str:
             "(a data file there is named <name>.toml, with the suffix in lowercase)"
         )
     return "looks like profile data but is not in a profile section"
+
+
+def _searched_paths(directory: Path, on_error: path_checks.PathReadErrorHandler) -> list[Path]:
+    """Everything :func:`unexpected_profile_paths` looks at, sorted, as paths in the profile.
+
+    :func:`profile_data_files` loads a section through a symbolic link at the section directory
+    or at a directory above it (``catalogs/``), but :func:`path_checks.walk_directory` does not
+    follow links. So each of these that is a link is walked too, from its path in the profile.
+    A link below it is not followed (unless it is another of them), so a cycle of links ends.
+    """
+    found = list(
+        path_checks.walk_directory(directory, skip=frozenset({MATERIALS_DIR}), on_error=on_error)
+    )
+    folders = {directory / name for section in SECTIONS for name in _with_parents(section)}
+    for folder in sorted(folders):
+        # is_directory comes first: it reports a path that cannot be checked.
+        if path_checks.is_directory(folder, on_error=on_error) and folder.is_symlink():
+            found.extend(path_checks.walk_directory(folder, on_error=on_error))
+    return sorted(found)
+
+
+def _with_parents(section: str) -> tuple[str, ...]:
+    """The relative path ``section`` and those of the directories above it in the profile."""
+    path = PurePosixPath(section)
+    return tuple(str(part) for part in (path, *path.parents) if part.name)
 
 
 def _raise_load_error(error: path_checks.PathReadError) -> None:
