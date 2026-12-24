@@ -1022,6 +1022,9 @@ def _length_change_m(change_m: float | None, check: HotSpotConvergence) -> float
 _CHECK_IN_PROGRAM: Final = (
     "the engineer can run the check in the Feeding zones panel of the program"
 )
+_TOO_MANY_CELLS: Final = (
+    "too many for the program; run the analysis with a larger voxel spacing first"
+)
 
 
 def _check_size(grid: VoxelGrid, max_voxels: int) -> None:
@@ -1031,12 +1034,13 @@ def _check_size(grid: VoxelGrid, max_voxels: int) -> None:
     casting go with the box around it, and a thin wall can have many more voxels inside on the
     finer grid than on the other one.
     """
-    limit = min(MAX_CELLS, max_voxels)
     estimate = round(math.prod(grid.shape) * REFINEMENT_FACTOR**3)
-    if estimate > limit:
+    size = f"the grid with half the voxel spacing would have about {estimate} voxels"
+    if estimate > MAX_CELLS:  # the panel of the program has this limit as well
+        raise ToolRefusedError(f"{size}, and more than {MAX_CELLS} are {_TOO_MANY_CELLS}")
+    if estimate > max_voxels:
         raise ToolRefusedError(
-            f"the grid with half the voxel spacing would have about {estimate} voxels, and at "
-            f"most {limit} are allowed from here; {_CHECK_IN_PROGRAM}"
+            f"{size}, and at most {max_voxels} are allowed from here; {_CHECK_IN_PROGRAM}"
         )
 
 
@@ -1196,8 +1200,7 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         )
     except CellLimitError:
         raise ToolRefusedError(
-            "the grid with half the voxel spacing would have too many cells for the program; run "
-            "the analysis with a larger voxel spacing first"
+            f"the voxels of the grid with half the voxel spacing are {_TOO_MANY_CELLS}"
         ) from None
     context.raise_if_cancelled()
     volume_m3 = result.reference_volume_m3

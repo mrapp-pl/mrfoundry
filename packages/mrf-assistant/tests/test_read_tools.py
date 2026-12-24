@@ -1967,7 +1967,9 @@ def test_grid_check_keeps_to_the_limit_of_the_program(
     monkeypatch.setattr(read_tools, "analyze_hot_spots", _fail_if_called)
     error = _run(_checking(dumbbell), "grid_check").error
     assert error is not None
-    assert "at most 1000 are allowed" in error.message
+    assert "more than 1000 are too many for the program" in error.message
+    assert "larger voxel spacing" in error.message
+    assert "panel" not in error.message
 
 
 @pytest.mark.parametrize(
@@ -2001,7 +2003,7 @@ def test_grid_check_beyond_the_cell_limit_is_refused(
     found = _run(_checking(dumbbell), "grid_check").error
     assert found is not None
     assert found.type == "ToolRefusedError"
-    assert "too many cells" in found.message
+    assert "too many for the program" in found.message
 
 
 def test_grid_check_can_be_stopped_at_every_stage(dumbbell: ToolContext) -> None:

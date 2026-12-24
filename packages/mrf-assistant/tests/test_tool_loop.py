@@ -466,6 +466,24 @@ def test_every_call_of_a_known_tool_is_reported_before_it_runs() -> None:
     assert reported == [("part", 0), ("fail", 2)]
 
 
+def test_an_earlier_stop_is_not_given_to_a_call_without_a_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = Run(_ask("slow"), _ask("part"))
+    run.context = dataclasses.replace(run.context, check_cancelled=Stop(2))
+    with pytest.raises(StopWanted):
+        run()
+
+    def fail(*_args: Any, **_fields: Any) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(tool_loop, "execute", fail)
+    run.context = dataclasses.replace(run.context, check_cancelled=None)
+    with pytest.raises(MemoryError):
+        run()
+    assert [reply.get("call_id") for reply in run.replies] == ["call-1", None]
+
+
 def test_a_call_whose_report_fails_has_not_run() -> None:
     def fail(_name: str) -> None:
         raise OSError("no window")

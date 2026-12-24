@@ -443,13 +443,14 @@ def run_tool_loop(
                 if report_tool is not None and request.name in tool_names:
                     report_tool(request.name)
                 _set_reply(conversation, index, _placeholder(request, _MAY_HAVE_RUN))
+                length_before = len(log)
                 try:
                     record = execute(
                         registry, log, context, request.name, request.arguments, confirm=confirm
                     )
                 except Exception:
                     # With its id, a call that was stopped stays with the question it was for.
-                    last = log.records[-1] if len(log) else None
+                    last = log.records[-1] if len(log) > length_before else None
                     if last is not None and last.error is not None and last.error.type == STOPPED:
                         content = reply_content(last, stand_ins)
                         reply = ToolReply(request.request_id, content, is_error=True)
