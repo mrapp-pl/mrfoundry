@@ -42,8 +42,9 @@ Method
    labels of the two zones, so the result is deterministic; among routes with the same
    bottleneck, the one in this forest is reported. Every route ends at the first riser
    zone it reaches, and the routes form a tree: the route of a zone continues with the
-   route of the next zone on it. A zone whose connected body has no riser zone is
-   **unfed**.
+   route of the next zone on it. No neck joins two bodies with mold between them that
+   the grid separates (:mod:`.hot_spots`, "Bodies"), so a zone whose body has no riser
+   zone is **unfed**.
 
    The widest path is our own choice: no literature was found for how to choose the route,
    and like the partition into zones (:mod:`.hot_spots`) it needs validation on the T0 and
@@ -62,7 +63,20 @@ Method
 4. **Monotonicity.** The route is also checked for an **inversion**: a zone farther from
    the riser with a larger hot spot than a zone nearer to it. Padding the necks alone does
    not remove an inversion: the thinner zone nearer to the riser needs padding too.
-5. **Neck position.** Every neck on a route is located on the grid: the pair of
+5. **Grid error of the deficit.** Both radii of a deficit come from voxel centers, and both
+   errors can make the deficit too small. On a field measured to the surface each is bounded.
+   With ``g`` the voxel diagonal ``|spacing|``, the hot spot radius is low by at most ``g / 2``,
+   because some voxel center lies that close to the center of the largest sphere. The true radius
+   of a neck of radius ``k`` is smaller by at most ``k - sqrt(k^2 - g^2 / 4)``, and by ``k`` for
+   ``k < g / 2`` (:attr:`NeckCheck.neck_radius_uncertainty_m`; derived in :mod:`.hot_spots`, "Neck
+   radius"). So the true deficit is larger than the reported one by at most ``g / 2`` plus this
+   value (:attr:`NeckCheck.deficit_error_m`). The deficit
+   itself is not changed. The field of a bare grid has no such bound (``None``): it can be high
+   by more where the solid has narrow gaps ("Threshold" in :mod:`.hot_spots`). The bound holds
+   for the necks of the reported route. The grid can also change which route is the widest when
+   two routes have necks of nearly the same radius, and the other route can pass a much larger
+   hot spot; the bound does not cover that.
+6. **Neck position.** Every neck on a route is located on the grid: the pair of
    neighboring voxels (26-connected), one in each zone, whose smaller distance value is
    the neck radius. Among several such pairs, the one with the lowest voxel index in the
    zone with the smaller label is taken, then the lowest index in the other zone. The
@@ -97,11 +111,12 @@ Warnings (rule 11)
 ------------------
 
 - An unfed zone (:data:`FEEDING_UNFED_ZONE_QUANTITY`, the inscribed radius of its hot
-  spot in meters): its connected body has no riser zone.
+  spot in meters): its body has no riser zone.
 - An isolated hot spot (:data:`FEEDING_HEUVERS_DEFICIT_QUANTITY`, the largest deficit of
   the necks of its route in meters; given whenever that deficit is larger than zero, which
   is every fed zone of a :func:`find_hot_spots` analysis): the message names the worst
-  neck and its voxel, and the inversion, if any.
+  neck and its voxel, the inversion, if any, and how much larger the deficit can be because of
+  the grid (step 5), if that is bounded.
 
 The warnings are recorded in the provenance of every route and of the whole analysis, in the
 same form as those of :mod:`.hot_spots`.
@@ -121,7 +136,12 @@ from typing import Any, Final, NamedTuple
 import numpy as np
 
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, HotSpotAnalysis
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_METHOD,
+    HOT_SPOT_METHOD_VERSION,
+    HotSpotAnalysis,
+    ZoneConnection,
+)
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, WarningCode
 
@@ -134,13 +154,14 @@ __all__ = [
     "FeedingAnalysis",
     "FeedingRoute",
     "NeckCheck",
+    "deficit_error_mm",
     "feeding_routes",
 ]
 
 FEEDING_METHOD: Final = "mrfoundry.analysis.feeding.widest_path_heuvers"
 """Name of the feeding-route method recorded in the provenance."""
 
-FEEDING_METHOD_VERSION: Final = "1"
+FEEDING_METHOD_VERSION: Final = "2"
 """Version of the method. Bump it whenever the same hot spot analysis and risers would give
 different routes, checks or warnings."""
 
@@ -185,6 +206,13 @@ class NeckCheck:
         deficit_m: ``max(0, far_peak_radius_m - neck_radius_m)``: the padding the neck
             would need to satisfy the Heuvers criterion. Larger than
             ``min_prominence_m`` at the first neck of every route (module docstring).
+        deficit_error_m: How much larger than ``deficit_m`` the true deficit can be at most,
+            because of the voxel grid (module docstring, step 5); ``None`` on the field of a
+            bare grid.
+        neck_radius_uncertainty_m: How much smaller than ``neck_radius_m`` the true radius can
+            be at most (:attr:`ZoneConnection.neck_radius_uncertainty_m`).
+        neck_radius_uncertainty_above_m: How much larger it can be at most
+            (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`).
     """
 
     near_zone: int
@@ -196,6 +224,17 @@ class NeckCheck:
     far_peak_zone: int
     far_peak_radius_m: float
     deficit_m: float
+    deficit_error_m: float | None = None
+    neck_radius_uncertainty_m: float | None = None
+    neck_radius_uncertainty_above_m: float | None = None
+
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here
+        (:attr:`ZoneConnection.connection_shown`)."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the check."""
@@ -209,6 +248,10 @@ class NeckCheck:
             "far_peak_zone": self.far_peak_zone,
             "far_peak_radius_m": self.far_peak_radius_m,
             "deficit_m": self.deficit_m,
+            "deficit_error_m": self.deficit_error_m,
+            "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
+            "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
         }
 
 
@@ -228,6 +271,9 @@ class FeedingRoute:
             unfed.
         max_deficit_m: Largest deficit of the necks (0 when unfed): the padding the route
             would need to satisfy the Heuvers criterion.
+        max_deficit_error_m: How much larger than ``max_deficit_m`` the true largest deficit
+            on this route can be at most, because of the voxel grid (module docstring, step 5);
+            ``None`` when unfed or on the field of a bare grid.
         inversion: ``(farther, nearer)``: the pair of zones on the route where a zone
             farther from the riser has the largest excess of inscribed radius over a zone
             nearer to it, beyond the inversion tolerance; ``None`` when the radii grow
@@ -245,11 +291,19 @@ class FeedingRoute:
     inversion: tuple[int, int] | None
     inversion_m: float
     warnings: tuple[RuleWarning, ...] = ()
+    max_deficit_error_m: float | None = None
 
     @property
     def fed(self) -> bool:
         """Whether a riser zone can be reached from the zone."""
         return self.riser_zone is not None
+
+    @property
+    def bottleneck(self) -> NeckCheck | None:
+        """The check at the narrowest neck, the first of equal ones; ``None`` when unfed. Its
+        two uncertainties are those of :attr:`bottleneck_radius_m` as well: both limits of a
+        neck on a route grow with its radius, so the narrowest neck has the lowest ones."""
+        return min(self.necks, key=lambda neck: neck.neck_radius_m, default=None)
 
     @property
     def monotone(self) -> bool:
@@ -259,13 +313,21 @@ class FeedingRoute:
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the route and its warnings."""
+        narrowest = self.bottleneck
         return {
             "zone": self.zone,
             "status": "fed" if self.fed else "unfed",
             "riser_zone": self.riser_zone,
             "zones": list(self.zones),
             "bottleneck_radius_m": self.bottleneck_radius_m,
+            "bottleneck_radius_uncertainty_m": (
+                None if narrowest is None else narrowest.neck_radius_uncertainty_m
+            ),
+            "bottleneck_radius_uncertainty_above_m": (
+                None if narrowest is None else narrowest.neck_radius_uncertainty_above_m
+            ),
             "max_deficit_m": self.max_deficit_m,
+            "max_deficit_error_m": self.max_deficit_error_m,
             "inversion": None if self.inversion is None else list(self.inversion),
             "inversion_m": self.inversion_m,
             "necks": [neck.to_provenance() for neck in self.necks],
@@ -556,6 +618,20 @@ def _difference_text_mm(difference_m: float) -> str:
     return text
 
 
+def _deficit_error_m(analysis: HotSpotAnalysis, neck: ZoneConnection) -> float | None:
+    """How much larger the true deficit at a neck can be than the one from the voxel centers
+    (module docstring, step 5)."""
+    if neck.neck_radius_uncertainty_m is None:
+        return None
+    return math.hypot(*analysis.field.grid.spacing_m) / 2 + neck.neck_radius_uncertainty_m
+
+
+def deficit_error_mm(error_m: float) -> float:
+    """``error_m`` (:attr:`FeedingRoute.max_deficit_error_m`) in millimeters, rounded up to two
+    decimals: a text says "at most"."""
+    return math.ceil(error_m * 1e5) / 100
+
+
 def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> FeedingAnalysis:
     """Feeding routes and the Heuvers check for every zone without a riser (module
     docstring).
@@ -607,6 +683,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             f"zones and distance field"
         )
     geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
+    connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
     # One check per neck and far peak, shared by all the routes through that neck that see
     # the same far peak (the checks are immutable).
     checks_by_peak: dict[tuple[int, int], NeckCheck] = {}
@@ -652,6 +729,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             check = checks_by_peak.get((far, peak_zone))
             if check is None:
                 neck = geometry[far]
+                connection = connections[(min(far, parent[far]), max(far, parent[far]))]
                 check = NeckCheck(
                     near_zone=parent[far],
                     far_zone=far,
@@ -662,11 +740,20 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     far_peak_zone=peak_zone,
                     far_peak_radius_m=radius[peak_zone],
                     deficit_m=max(0.0, radius[peak_zone] - neck.radius_m),
+                    deficit_error_m=_deficit_error_m(analysis, connection),
+                    neck_radius_uncertainty_m=connection.neck_radius_uncertainty_m,
+                    neck_radius_uncertainty_above_m=connection.neck_radius_uncertainty_above_m,
                 )
                 checks_by_peak[(far, peak_zone)] = check
             checks.append(check)
         inversion, inversion_m = _inversion(path, radius, inversion_tolerance_m)
         max_deficit_m = max(check.deficit_m for check in checks)
+        bounds = [
+            check.deficit_m + check.deficit_error_m
+            for check in checks
+            if check.deficit_error_m is not None
+        ]
+        max_deficit_error_m = max(bounds) - max_deficit_m if bounds else None
         warnings: list[RuleWarning] = []
         if max_deficit_m > 0.0:
             worst = max(checks, key=lambda check: check.deficit_m)  # first of equal ones
@@ -690,6 +777,11 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 f": give the zone its own riser, pad the necks on its route by up to "
                 f"{_difference_text_mm(max_deficit_m)} mm of radius, or put a chill on it"
             )
+            if max_deficit_error_m is not None:
+                message += (
+                    f" (because of the voxel grid the deficit on this route can be larger, by at "
+                    f"most {deficit_error_mm(max_deficit_error_m):.2f} mm)"
+                )
             warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
@@ -710,6 +802,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 inversion=inversion,
                 inversion_m=inversion_m,
                 warnings=tuple(warnings),
+                max_deficit_error_m=max_deficit_error_m,
             )
         )
     return FeedingAnalysis(

@@ -29,7 +29,10 @@ Size of the mold box
 The outer sides of the mold are adiabatic unless the caller says otherwise. That is no
 disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
 than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
-all metal is solid, the box is too small for the result, and the run warns.
+all metal is solid, the box is too small for the result, and the run warns. The mold beside the
+empty shaft above an open metal surface does not count: it is warm because the metal is near. A
+side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
+get hot.
 """
 
 from __future__ import annotations
@@ -81,8 +84,9 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "1"
-"""Version of the method. Bump it whenever the same input would give other results."""
+SOLVER_VERSION: Final = "2"
+"""Version of the method. Bump it whenever the same input would give other results. Since version 2
+every cell of a metal poured just above its liquidus has a liquidus time."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
@@ -119,6 +123,7 @@ ASSUMPTIONS: Final = (
 """What the model leaves out, one sentence each. Every report of a run states them."""
 
 type FloatArray = NDArray[np.float64]
+type IndexArray = NDArray[np.intp]
 
 
 def simulate_solidification(
@@ -291,15 +296,28 @@ class _Crossing:
         """Cells that were at or below it before and rose above it again."""
         self.time_s = np.full(cells, np.nan)
 
-    def record(self, start_s: float, step_s: float, old: FloatArray, new: FloatArray) -> None:
-        """Take in one step from ``old`` to ``new``."""
-        now = new <= self._threshold
-        falling = now & ~self.reached
-        above = old[falling] - self._threshold
-        self.time_s[falling] = start_s + step_s * (above / (old[falling] - new[falling]))
-        rising = self.reached & ~now
+    def record(
+        self, start_s: float, step_s: float, old: FloatArray, cells: IndexArray, after: FloatArray
+    ) -> None:
+        """Take in one step.
+
+        ``old`` holds the enthalpy of all cells of the grid before the step, ``after`` that of the
+        metal ``cells`` alone after it. Only few cells cross the threshold in a step, and only
+        those are looked up in ``old``: collecting the values of all metal cells is what costs
+        the time here.
+        """
+        now = after <= self._threshold
+        changed = np.flatnonzero(now != self.reached)
+        falling, rising = changed[now[changed]], changed[~now[changed]]
+        before = old[cells[falling]]
+        above = before - self._threshold
+        # A cell poured so little above the threshold that rounding puts it there is at it from the
+        # start, also when its enthalpy did not change in the step.
+        fallen = before - after[falling]
+        share = np.divide(above, fallen, out=np.zeros_like(above), where=above > 0.0)
+        self.time_s[falling] = start_s + step_s * share
         self.time_s[rising] = np.nan
-        self.undone |= rising
+        self.undone[rising] = True
         self.reached = now
 
 
@@ -408,10 +426,10 @@ class _Run:
         was_solid = self.is_solid
         heat_j = self._step.advance(old, new, span.length_s)
 
-        before = old.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
+        before = old.enthalpy_j_per_m3.reshape(-1)
         after = new.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
-        self.liquidus.record(span.start_s, span.length_s, before, after)
-        self.solidus.record(span.start_s, span.length_s, before, after)
+        self.liquidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
+        self.solidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
 
         while self._pending and self._pending[0] <= span.end_s:
             at_s = self._pending.pop(0)
@@ -534,7 +552,8 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
             message=(
                 f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
                 f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
-                "too small, so its outer sides change the result"
+                "too small, so its outer sides change the result; if the box ends at a plane "
+                "of symmetry, give that side as a SymmetryPlane"
             ),
         )
     ]

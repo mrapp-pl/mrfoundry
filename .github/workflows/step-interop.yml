@@ -24,6 +24,7 @@ on:
       - "packages/mrf-native/**"
       - "packages/mrf-workflow/**"
       - "packages/mrf-analysis/**"
+      - "packages/mrf-solid/**"
       - "packages/mrf-project/**"
       - "packages/mrf-geometry/**"
       - "uv.lock"

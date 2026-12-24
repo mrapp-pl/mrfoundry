@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -897,6 +898,10 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
     for route, en, pl in zip(result.routes, english, polish, strict=True):
         assert en.startswith(f"Zone {route.zone}, worst neck between zones ")
         assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
+        assert route.max_deficit_error_m is not None
+        error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
+        assert en.endswith(f" the deficit on this route can be larger, by at most {error} mm.")
+        assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
 
 
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
@@ -1622,3 +1627,52 @@ def test_a_typed_parting_height_is_kept_when_alt_and_a_letter_press_a_button(
     key = getattr(Qt.Key, f"Key_{letter.upper()}")
     _press_in_height_field(window, key, Qt.KeyboardModifier.AltModifier, job)
     _assert_height_taken_over(window)
+
+
+def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.hot_spot_convergence import (
+        NECK_RADIUS_CHANGE_QUANTITY,
+        NECK_RADIUS_UNCHECKED_QUANTITY,
+        NECK_UNMATCHED_QUANTITY,
+    )
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    assert "Result: every hot spot has a counterpart" in panel.convergence_label.text()
+    (neck,) = result.comparison.necks
+    warnings = tuple(
+        RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (NECK_RADIUS_CHANGE_QUANTITY, 0.0025),
+            (NECK_UNMATCHED_QUANTITY, 0.0035),
+            (NECK_RADIUS_UNCHECKED_QUANTITY, 3.0),
+        )
+    )
+    lost = replace(neck, fine_way_m=0.0, fine_radius_m=None, warning=warnings[1])
+    panel.set_convergence(
+        replace(result, comparison=replace(result.comparison, necks=(lost,), warnings=warnings))
+    )
+    text = panel.convergence_label.text()
+    assert "Result: the necks depend on the grid." in text
+    changed, unmatched, unchecked = _warning_items(text)
+    assert changed.startswith(
+        "When the voxel spacing is halved, the radius of a neck changes by 2.5 mm, "
+    )
+    assert unmatched.startswith(
+        "A neck with a radius of 3.5 mm found at one voxel spacing does not exist at the other"
+    )
+    assert "was not checked (necks: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    text = panel.convergence_label.text()
+    assert "Wynik: przewężenia zależą od siatki." in text
+    changed, unmatched, unchecked = _warning_items(text)
+    assert "promień przewężenia zmienia się o 2,5 mm" in changed
+    assert "Przewężenie o promieniu 3,5 mm" in unmatched
+    assert "(przewężenia: 3)" in unchecked
