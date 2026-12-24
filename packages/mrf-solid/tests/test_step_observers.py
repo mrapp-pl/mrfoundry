@@ -1,0 +1,273 @@
+"""Tests of the look at every step of a solidification run.
+
+The two materials are fictitious, with round values, and must not be copied into data/materials.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
+from mrfoundry.solid import (
+    InstantFill,
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
+    RunSettings,
+    SolidificationResult,
+    simulate_solidification,
+)
+
+METAL, SAND = 1, 2
+TABLE = MaterialTable(
+    (
+        MaterialEntry(METAL, "fictitious_alloy", MaterialCategory.CASTING),
+        MaterialEntry(SAND, "fictitious_sand", MaterialCategory.SAND),
+    )
+)
+
+
+def entry(prop: str, unit: str, value: float | None = None, **extra: Any) -> dict[str, Any]:
+    given: dict[str, Any] = {
+        "property": prop,
+        "unit": unit,
+        "description": "Fictitious.",
+        "confidence": "low",
+        "origin": "literature",
+        "source": {"bibtex_key": "Fixture2000", "page": "1"},
+        **extra,
+    }
+    if value is not None:
+        given |= {"value": value, "valid_range": {"min": 0.0, "max": math.inf, "unit": unit}}
+    return given
+
+
+def table(prop: str, unit: str, value: float) -> dict[str, Any]:
+    return entry(prop, unit, temperature_k=[200.0, 1300.0], values=[value, value])
+
+
+def material(name: str, *entries: dict[str, Any], **fields: Any) -> ResolvedMaterial:
+    model = Material.model_validate(
+        {
+            "id": name,
+            "description": "Fictitious material for tests, not a real one.",
+            "properties": [e for e in entries if "value" in e],
+            "tables": [e for e in entries if "values" in e],
+            **fields,
+        }
+    )
+    return ResolvedMaterial(
+        model, {e.key: ResolvedEntry(e, Layer.PUBLIC, Path(f"{name}.toml")) for e in model.entries}
+    )
+
+
+def materials() -> dict[str, ResolvedMaterial]:
+    common = (
+        entry("density_solid_kg_per_m3", "kg/m3", 1000.0, at_temperature_k=300.0),
+        table("specific_heat_j_per_kg_k", "J/(kg*K)", 100.0),
+        table("thermal_conductivity_w_per_m_k", "W/(m*K)", 10.0),
+    )
+    given = [
+        material(
+            "fictitious_alloy",
+            *common,
+            entry("latent_heat_j_per_kg", "J/kg", 20000.0),
+            entry("melting_temperature_k", "K", 800.0),
+            kind="alloy",
+            family="cast_steel",
+            thermal_model="cp_latent",
+        ),
+        material("fictitious_sand", *common, kind="mold"),
+        material(
+            "fictitious_contact",
+            entry("heat_transfer_coefficient_w_per_m2_k", "W/(m2*K)", 1000.0),
+            kind="interface",
+            alloy_id="fictitious_alloy",
+            mold_id="fictitious_sand",
+        ),
+    ]
+    return {m.id: m for m in given}
+
+
+def run(*observers: Any, end_time_s: float = 5.0, **settings: Any) -> SolidificationResult:
+    ids = np.full((7, 6, 5), SAND, dtype=np.uint8)
+    ids[2:5, 2:4, 2:3] = METAL
+    return simulate_solidification(
+        MaterialDomain(ids, (0.0, 0.0, 0.0), (0.01, 0.01, 0.01), TABLE),
+        materials(),
+        initial=InstantFill(1000.0, 300.0),
+        settings=RunSettings(end_time_s=end_time_s, **settings),
+        observers=observers,
+    )
+
+
+class Recorder:
+    """Keeps copies of what it sees."""
+
+    def __init__(self, name: str = "recorder", warnings: tuple[RuleWarning, ...] = ()) -> None:
+        self.name = name
+        self.warnings = warnings
+        self.calls: list[str] = []
+
+    def start(self, run: ObservedRun) -> None:
+        self.calls = ["start"]
+        self.run = run
+        self.spans: list[tuple[float, float, float]] = []
+        self.temperatures: list[tuple[Any, Any]] = []
+
+    def observe(self, step: ObservedStep) -> None:
+        self.calls.append("observe")
+        self.spans.append((step.start_s, step.length_s, step.end_s))
+        self.temperatures.append((step.old.temperature_k.copy(), step.new.temperature_k.copy()))
+
+    def finish(self) -> ObserverReport:
+        self.calls.append("finish")
+        return ObserverReport(self.warnings, {"setting": 3})
+
+
+def test_an_observer_sees_every_step_once_and_in_order() -> None:
+    seen = Recorder()
+    result = run(seen)
+    steps = result.time_step.step_count
+    assert steps > 5
+    assert seen.calls == ["start", *["observe"] * steps, "finish"]
+    assert seen.spans[0][0] == 0.0
+    assert seen.spans[-1][2] == result.end_time_s
+    for (_, _, end_s), (start_s, _, _) in zip(seen.spans, seen.spans[1:], strict=False):
+        assert start_s == end_s
+    # One step ends where the next begins; the first starts from the filled mold and the last
+    # ends at the state of the result.
+    for (_, new), (old, _) in zip(seen.temperatures, seen.temperatures[1:], strict=False):
+        np.testing.assert_array_equal(old, new)
+    first = seen.temperatures[0][0]
+    np.testing.assert_array_equal(np.unique(first), [300.0, 1000.0])
+    np.testing.assert_array_equal(seen.temperatures[-1][1], result.outputs[-1].temperature_k)
+
+
+def test_an_observer_gets_the_metal_and_its_material() -> None:
+    seen = Recorder()
+    result = run(seen)
+    ids = result.domain.material_ids
+    np.testing.assert_array_equal(seen.run.metal_cells, np.flatnonzero(ids == METAL))
+    assert seen.run.alloy.id == seen.run.metal_table.material_id == "fictitious_alloy"
+    assert seen.run.domain is result.domain
+
+
+def test_observers_do_not_change_the_run() -> None:
+    with_observers, without = run(Recorder("a"), Recorder("b")), run()
+    np.testing.assert_array_equal(
+        with_observers.outputs[-1].temperature_k, without.outputs[-1].temperature_k
+    )
+    np.testing.assert_array_equal(
+        with_observers.solidification_time_s, without.solidification_time_s
+    )
+    assert with_observers.warnings == without.warnings
+
+
+def test_the_report_of_an_observer_reaches_the_result() -> None:
+    warning = RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity="fictitious", message="Test.")
+    result = run(Recorder("a", (warning,)), Recorder("b", (warning,)))
+    assert result.warnings.count(warning) == 1
+    assert result.provenance["observers"] == {"a": {"setting": 3}, "b": {"setting": 3}}
+    assert any(w["quantity"] == "fictitious" for w in result.provenance["warnings"])
+    assert run().provenance["observers"] == {}
+
+
+@pytest.mark.parametrize("settings", [{"end_time_s": 1.0}, {"end_time_s": 1e4}])
+def test_a_run_finishes_its_observers_however_it_ends(settings: dict[str, float]) -> None:
+    # Cut off with liquid metal left, or stopped when all metal is solid.
+    seen = Recorder()
+    result = run(seen, stop_when_solid=True, **settings)
+    assert (result.end_time_s == 1.0) == bool(np.isnan(result.solidification_time_s[3, 2, 2]))
+    assert seen.calls.count("finish") == 1
+
+
+@pytest.mark.parametrize("where", ["start", "observe", "finish"])
+def test_an_error_of_an_observer_ends_the_run_with_that_error(where: str) -> None:
+    class Failing(Recorder):
+        pass
+
+    def fail(*_: Any) -> None:
+        raise RuntimeError("from the observer")
+
+    failing, other = Failing(), Recorder("other")
+    setattr(failing, where, fail)
+    with pytest.raises(RuntimeError, match="from the observer"):
+        run(failing, other)
+    assert "finish" not in other.calls
+
+
+def test_an_observer_cannot_write_into_the_states() -> None:
+    class Writer(Recorder):
+        def observe(self, step: ObservedStep) -> None:
+            for state in (step.old, step.new):
+                for values in (state.enthalpy_j_per_m3, state.temperature_k):
+                    with pytest.raises(ValueError, match="read-only"):
+                        values[0, 0, 0] = 1.0
+            super().observe(step)
+
+    writer = Writer()
+    run(writer)
+    assert writer.calls.count("observe") > 5
+    with pytest.raises(ValueError, match="read-only"):
+        writer.run.metal_cells[0] = 1
+
+
+def test_every_observer_needs_its_own_name() -> None:
+    with pytest.raises(ValueError, match="every observer needs its own name"):
+        run(Recorder("a"), Recorder("a"))
+
+
+def test_an_observer_can_serve_one_run_after_the_other() -> None:
+    seen = Recorder()
+    first = run(seen).time_step.step_count
+    second = run(seen, end_time_s=1.0).time_step.step_count
+    assert second < first
+    assert seen.calls.count("observe") == second
+
+
+def test_the_steps_have_their_true_length_also_the_last_one() -> None:
+    class Lengths(Recorder):
+        def observe(self, step: ObservedStep) -> None:
+            super().observe(step)
+            assert step.end_s - step.start_s == pytest.approx(step.length_s, rel=1e-9)
+            lengths.append(step.length_s)
+
+    lengths: list[float] = []
+    step_s = run().time_step.time_step_s
+    result = run(Lengths("a"), end_time_s=3.4 * step_s)
+    assert lengths == pytest.approx([step_s, step_s, step_s, 0.4 * step_s])
+    assert result.end_time_s == pytest.approx(3.4 * step_s)
+
+
+def test_observers_may_come_from_a_generator() -> None:
+    seen = Recorder("a")
+    ids = np.full((3, 3, 3), SAND, dtype=np.uint8)
+    ids[1, 1, 1] = METAL
+    given: Any = (observer for observer in [seen])
+    result = simulate_solidification(
+        MaterialDomain(ids, (0.0, 0.0, 0.0), (0.01, 0.01, 0.01), TABLE),
+        materials(),
+        initial=InstantFill(1000.0, 300.0),
+        settings=RunSettings(end_time_s=1.0),
+        observers=given,
+    )
+    assert "a" in result.provenance["observers"]
+
+
+def test_a_name_that_changes_during_the_run_loses_no_report() -> None:
+    class Renamed(Recorder):
+        def finish(self) -> ObserverReport:
+            report = super().finish()
+            self.name = "b"
+            return report
+
+    result = run(Renamed("a"), Recorder("b"))
+    assert list(result.provenance["observers"]) == ["a", "b"]
