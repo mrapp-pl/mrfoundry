@@ -34,7 +34,7 @@ _ZONE_KEY: Final = "zone"
 """The only one of them that says where an item belongs: a neck joins two zones."""
 _ZONE_NUMBER_RE: Final = re.compile(r"(?:^|_)zones?$")
 """Fields with the number of a zone, or a list of them, such as ``riser_zone``."""
-_NUMBERED_BY_ZONE: Final = ("zones", "hot_spots", "routes")
+_NUMBERED_BY_ZONE: Final = ("zones", "hot_spots", "routes", "coarse_only_hot_spots")
 """Lists whose items have the number of their zone: each zone has one hot spot, and one route to
 a riser at most."""
 

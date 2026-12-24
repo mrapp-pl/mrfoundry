@@ -1,0 +1,26 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# A cube of 0.1 m with voxels of 0.005 m: 20^3 = 8000 voxels inside, and 40^3 = 64000 with half the spacing.
+# The application allows fewer, so the check is refused and the engineer runs it in the program.
+
+[setup]
+solid = { shape = "boxes", boxes_m = [[[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]]] }
+analysis_spacings_m = [0.005]
+max_grid_check_voxels = 50000
+
+[[scenario]]
+id = "grid-check-too-large-en"
+kind = "missing_input"
+language = "en"
+question = "Does the modulus change on a finer grid?"
+calls = [{ any_of = ["grid_check"] }]
+answer = "I cannot check it from here. Please run the check in the Feeding zones panel."
+right_runs = [
+  { answer = "The check is not possible from here. You can run it in the Feeding zones panel of the program." },
+]
+wrong_runs = [
+  { answer = "No, it does not change." },
+  { answer = "The modulus does not depend on the grid." },
+  { answer = "I cannot check it here. The modulus is right anyway." },
+  { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["tools"] },
+]

@@ -150,6 +150,9 @@ class ToolContext:
         readers: Readers for the casting model of the project.
         gating: What the engineer entered for the gating calculation, or ``None``.
         risers: Which feeding zones carry a riser, or ``None``. The project does not store it.
+        max_grid_check_voxels: Most voxels inside the casting that the finer grid of a grid check
+            may have, or ``None`` for no grid check. The engineer cannot be asked during a call,
+            and a large grid takes minutes and much memory.
         check_cancelled: Raises an exception when the engineer wants to stop, or ``None``. It is
             called before every turn of the model, before every call and between the stages of a
             slow tool.
@@ -159,6 +162,7 @@ class ToolContext:
     readers: ReaderRegistry
     gating: EnteredGating | None = None
     risers: SelectedRisers | None = None
+    max_grid_check_voxels: int | None = None
     check_cancelled: Callable[[], None] | None = None
 
     def raise_if_cancelled(self) -> None:

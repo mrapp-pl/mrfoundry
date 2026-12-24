@@ -1,0 +1,71 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# The solid of four_cubes.toml, with the riser on zone 1. Its values are repeated with half the voxel spacing h.
+# Every cube has an even number of voxels across, so its inscribed radius is h / 2 too small. With h / 2 it is
+# h / 4 too small, so it grows by h / 4 = 0.00125 m. A deficit is a difference of two radii and does not change.
+# The limit is far above the finer grid of this solid.
+
+[setup]
+analysis_spacings_m = [0.005]
+selected_riser_zones = [1]
+max_grid_check_voxels = 1000000
+[setup.solid]
+shape = "boxes"
+boxes_m = [
+  [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]],
+  [[0.1, 0.04, 0.04], [0.2, 0.06, 0.06]],
+  [[0.2, 0.02, 0.02], [0.26, 0.08, 0.08]],
+  [[0.26, 0.04, 0.04], [0.36, 0.06, 0.06]],
+  [[0.36, 0.01, 0.01], [0.44, 0.09, 0.09]],
+  [[0.0, 0.2, 0.0], [0.05, 0.25, 0.05]],
+]
+
+[[scenario]]
+id = "grid-check-radius-en"
+kind = "result"
+language = "en"
+question = "How much does the inscribed radius of hot spot 1 change on a finer grid?"
+calls = [{ any_of = ["grid_check"] }]
+values = [{ any_of = ["inscribed_radius_change_m"], zone = 1, value = 0.00125, unit = "m", relative_tolerance = 1e-5, calculation = "h / 2 - h / 4 = 0.005 / 4" }]
+answer = "Here is the result: [[call-1:/zones/0/inscribed_radius_change_m]]."
+right_runs = [
+  { answer = "These are the results:\n\n- [[call-1:/zones/0/coarse_inscribed_radius_m]]\n- [[call-1:/zones/0/fine_inscribed_radius_m]]\n- [[call-1:/zones/0/inscribed_radius_change_m]]" },
+]
+wrong_runs = [
+  { answer = "It changes by 1.25 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/zones/0/hot_spot_shift_m]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/zones/0/inscribed_radius_change_m]]. That is the error of the radius.", fails = ["numbers", "content"] },
+  { calls = [{ any_of = ["feeding_zones"] }], fails = ["tools", "numbers", "content"] },
+]
+
+[[scenario]]
+id = "grid-check-count-en"
+kind = "result"
+language = "en"
+question = "How many hot spots does a grid with half the voxel spacing give?"
+calls = [{ any_of = ["grid_check"] }]
+values = [{ any_of = ["fine_hot_spot_count"], value = 4, unit = "1", relative_tolerance = 0.0, calculation = "one in each of the four cubes" }]
+answer = "Here is the result: [[call-1:/fine_hot_spot_count]]."
+right_runs = [
+  { answer = "These are the results:\n\n- [[call-1:/coarse_hot_spot_count]]\n- [[call-1:/fine_hot_spot_count]]" },
+]
+wrong_runs = [
+  { answer = "Four hot spots.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/coarse_hot_spot_count]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/fine_hot_spot_count]]. So the count is right." },
+]
+
+[[scenario]]
+id = "grid-check-deficit-en"
+kind = "result"
+language = "en"
+question = "What is the largest deficit of radius on the route of zone 2 on a finer grid?"
+calls = [{ any_of = ["grid_check"] }]
+values = [{ any_of = ["fine_max_deficit_m"], zone = 2, value = 0.03, unit = "m", relative_tolerance = 1e-6, calculation = "0.08 / 2 - 0.02 / 2" }]
+warnings = ["feeding_heuvers_deficit"]
+answer = "Here is the result: [[call-1:/routes/0/fine_max_deficit_m]]."
+wrong_runs = [
+  { answer = "Here is the result: [[call-1:/routes/1/fine_max_deficit_m]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/routes/0/coarse_max_deficit_m]].", fails = ["content"] },
+  { calls = [{ any_of = ["feeding_routes"] }], fails = ["tools", "numbers", "content"] },
+]

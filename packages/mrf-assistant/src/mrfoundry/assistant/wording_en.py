@@ -28,6 +28,36 @@ ENGLISH: Final = Wording(
         "is_watertight": "watertight",
         "density_liquid": "density of the liquid metal",
         "density_solid": "density of the casting",
+        "coarse_hot_spot_count": "hot spots on the grid of the analysis",
+        "coarse_inscribed_radius": "inscribed radius on the grid of the analysis",
+        "coarse_inside_voxels": "voxels inside the casting on the grid of the analysis",
+        "coarse_is_connected_to_riser": (
+            "connection to a zone with a riser on the grid of the analysis"
+        ),
+        "coarse_max_deficit": "largest deficit of radius on the grid of the analysis",
+        "coarse_modulus": "modulus on the grid of the analysis",
+        "coarse_neck_radius": "radius on the grid of the analysis",
+        "coarse_spacing": "voxel spacing of the analysis",
+        "fine_hot_spot_count": "hot spots on the grid with half the spacing",
+        "fine_inscribed_radius": "inscribed radius on the grid with half the spacing",
+        "fine_inside_voxels": "voxels inside the casting on the grid with half the spacing",
+        "fine_is_connected_to_riser": (
+            "connection to a zone with a riser on the grid with half the spacing"
+        ),
+        "fine_max_deficit": "largest deficit of radius on the grid with half the spacing",
+        "fine_modulus": "modulus on the grid with half the spacing",
+        "fine_neck_radius": "radius on the grid with half the spacing",
+        "fine_spacing": "voxel spacing of the finer grid",
+        "hot_spot_count_change": "change of the number of hot spots with half the spacing",
+        "hot_spot_shift": "shift of the hot spot with half the spacing",
+        "inscribed_radius_change": "change of the inscribed radius with half the spacing",
+        "is_connection_confirmed": "agreement of both grids on the connection",
+        "do_grids_agree": "agreement of both grids on the connection to a riser and the deficit",
+        "is_position_confirmed": "agreement of both grids on the position of the hot spot",
+        "is_same_route": "same feeding route on both grids",
+        "max_deficit_change": "change of the largest deficit of radius with half the spacing",
+        "modulus_change": "change of the modulus with half the spacing",
+        "neck_radius_change": "change of the radius with half the spacing",
         "contact_area": "contact section",
         "cooling_area": "cooling surface",
         "exceeds_velocity_limit": "mean velocity above the limit",
@@ -94,8 +124,11 @@ ENGLISH: Final = Wording(
     parts={
         "analysis": PartName("analysis", "of analysis"),
         "casting": PartName("casting", "of the casting"),
+        "checked_necks": PartName("compared neck", "of compared neck"),
+        "coarse_only_hot_spots": PartName("zone", "of zone"),
         "entered": PartName("", ""),
         "filter_areas": PartName("filter", "of each filter"),
+        "fine_only_hot_spots": PartName("new hot spot", "of new hot spot"),
         "hot_spots": PartName("hot spot", "of hot spot"),
         "ingates": PartName("ingate", "of ingate"),
         "neck": PartName("neck", "of the neck"),
@@ -109,6 +142,9 @@ ENGLISH: Final = Wording(
     of_unknown_part="of {}",
     count="number of {}",
     counted={
+        "checked_necks": "compared necks",
+        "coarse_only_hot_spots": "hot spots that the finer grid does not have",
+        "fine_only_hot_spots": "hot spots that only the finer grid has",
         "flow_split": "shares of the flow",
         "gating_ratio": "parts of the gating ratio",
         "mass_kg": "mass values",
@@ -146,6 +182,7 @@ ENGLISH: Final = Wording(
     times=", {} times",
     not_listed="Warnings stored in the project that are not listed here: {}",
     no_result="{} gave no result",
+    refused="{tool} gave no result: {reason}",
     unknown_tool="a tool that does not exist",
     moved_point="Entered point moved to the casting: {}",
     radius_bound=(
@@ -183,6 +220,13 @@ ENGLISH: Final = Wording(
         "another route."
     ),
     riser_selection="Feeding routes for the selected zones with a riser: {risers}",
+    grid_check=(
+        "Grid check: the analysis was repeated with half the voxel spacing. The change shows how "
+        "much a value depends on the grid, not its error against the real casting. No change is "
+        "no proof: both grids can be wrong in the same way. Radii and deficits are taken from the "
+        "voxels, and no bound for their error is given here. The result is not stored in the "
+        "project."
+    ),
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",

@@ -49,9 +49,16 @@ from mrfoundry.assistant.provider import (
     ToolReply,
     UserMessage,
 )
+from mrfoundry.assistant.read_tools import GRID_CHECK
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
-from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
+from mrfoundry.assistant.tools import (
+    Confirmation,
+    PendingCall,
+    ToolContext,
+    ToolRefusedError,
+    ToolRegistry,
+)
 from mrfoundry.assistant.wording import Wording
 
 __all__ = [
@@ -129,8 +136,8 @@ class AnswerPartKind(StrEnum):
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
     an inscribed radius or the radius of a neck in it can be from the true one, or a
-    deficit from them, which neck may be a gap, and which zones with a riser a
-    feeding route was found for."""
+    deficit from them, which neck may be a gap, which zones with a riser a
+    feeding route was found for, and what a grid check does not show."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -283,6 +290,7 @@ def answer_question(
                 *_necks_not_shown(accepted, log, wording, user_texts),
                 *_deficit_errors(accepted, log, wording, user_texts),
                 *_riser_selections(accepted, log, wording),
+                *_grid_checks(log.records[first_call:], wording),
             ],
             {definition["name"] for definition in registry.definitions()},
             wording,
@@ -460,15 +468,17 @@ def _shown(
         text = wording.not_listed.format(warnings.left_out)
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
-    failed = {record.tool_name: record.call_id for record in calls if record.output is None}
-    for tool_name, call_id in failed.items():
+    failed = {record.tool_name: record for record in calls if record.output is None}
+    for tool_name, record in failed.items():
         # A comparison that was refused leaves no result out: its values are there.
         if tool_name not in worked and tool_name != COMPARE_VALUES:
             # The model can ask for a tool with any name, also with a number in it.
             name = tool_name if tool_name in tool_names else wording.unknown_tool
             message = wording.no_result.format(name)
+            if record.error is not None and record.error.type == ToolRefusedError.__name__:
+                message = wording.refused.format(tool=name, reason=record.error.message)
             text = wording.program_warning.format(times="", message=message)
-            parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
+            parts.append(AnswerPart(AnswerPartKind.WARNING, text, record.call_id))
     parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
     return Answer(tuple(part for part in parts if part is not None))
 
@@ -639,6 +649,15 @@ def _riser_selections(resolved: ResolvedAnswer, log: CallLog, wording: Wording) 
         if record.call_id in call_ids
     }
     return [AnswerPart(AnswerPartKind.REMARK, text, call_id) for text, call_id in texts.items()]
+
+
+def _grid_checks(calls: Sequence[ToolCallRecord], wording: Wording) -> list[AnswerPart]:
+    """Say what a grid check does not show, also when the answer names no value of it."""
+    checks = [x for x in calls if x.tool_name == GRID_CHECK.name and x.output is not None]
+    return [
+        AnswerPart(AnswerPartKind.REMARK, wording.grid_check, record.call_id)
+        for record in checks[:1]
+    ]
 
 
 def _risers(record: ToolCallRecord) -> str:
