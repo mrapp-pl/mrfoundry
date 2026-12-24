@@ -468,7 +468,8 @@ class GatingCalculation:
         heights: Heights of the casting along ``up`` and the reference gate level.
         metal_level_m: Metal level along ``up``, as given.
         head_m: Metal head ``H``: the metal level above the reference gate level.
-        volume_profile: Volume of the casting, without its risers, below a series of levels.
+        volume_profile: Volume of the casting, without its risers, below a series of levels. Its
+            error is checked for ``metal_level_m`` only.
         fill_head: Effective head from ``volume_profile``, the share of the casting that fills
             and the ratio of the peak flow to the mean flow.
         literature_effective_head_m: The literature head ``G1``, for comparison only.

@@ -303,7 +303,7 @@ def test_the_model_extent_warnings_show_the_wall_the_extent_and_the_count() -> N
 def test_the_head_error_of_the_fill_profile_can_have_either_sign() -> None:
     from PySide6.QtCore import QCoreApplication, QTranslator
 
-    from mrfoundry.app.languages import translation_binary
+    from mrfoundry.app.languages import ensure_translation_binary
 
     warning = AnalysisWarning(
         code="low_confidence",
@@ -319,7 +319,7 @@ def test_the_head_error_of_the_fill_profile_can_have_either_sign() -> None:
         "can be too high or too low by up to 4.8 %, and the choke too small or too large."
     )
     translator = QTranslator()
-    assert translator.load(str(translation_binary("pl")))
+    assert translator.load(str(ensure_translation_binary("pl")))
     assert QCoreApplication.installTranslator(translator)
     try:
         panel.decimal_point = lambda: ","
