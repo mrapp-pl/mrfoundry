@@ -76,7 +76,7 @@ from mrfoundry.core.materials import (
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import invalid_value_message, load_toml_file
-from mrfoundry.core.units import is_si_unit
+from mrfoundry.core.units import is_si_unit, si_unit_exponents
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
 __all__ = [
@@ -178,7 +178,8 @@ POUR_TIME_UNIT: Final = "s"
 
 SQRT_MASS_COEFFICIENT_UNIT: Final = "s/kg^0.5"
 """Unit of the pour time coefficient s in tau = s * sqrt(m); such a parameter needs
-``mass_basis``."""
+``mass_basis``. Code recognizes s by this text, so a parameter or project override in another
+spelling of the unit (``s*kg^-0.5``) is refused."""
 
 APPLIES_TO_KEYS: Final = (
     "alloy_id",
@@ -266,6 +267,20 @@ def _si_unit(unit: str) -> str:
     return unit
 
 
+_S_EXPONENTS: Final = si_unit_exponents(SQRT_MASS_COEFFICIENT_UNIT)
+
+
+def _one_spelling_of_s(unit: str) -> str:
+    """Refuse s and kg written in another way than ``s/kg^0.5``: the checks of s compare text and
+    would skip it. An equal unit in other symbols (``1/(Hz*kg^0.5)``) is not recognized."""
+    if unit != SQRT_MASS_COEFFICIENT_UNIT and si_unit_exponents(unit) == _S_EXPONENTS:
+        raise ValueError(
+            f"unit {unit!r} is {SQRT_MASS_COEFFICIENT_UNIT!r} in another spelling; "
+            f"write it as {SQRT_MASS_COEFFICIENT_UNIT!r}"
+        )
+    return unit
+
+
 def _date_from_toml(value: object) -> object:
     # A TOML local date (date = 2026-01-31) arrives as datetime.date; keep the ISO string.
     if isinstance(value, datetime.datetime):
@@ -296,6 +311,7 @@ NonNegativeNumber = Annotated[
 ]
 Text = Annotated[str, AfterValidator(_not_blank)]
 SiUnit = Annotated[str, AfterValidator(_si_unit)]
+ValueUnit = Annotated[SiUnit, AfterValidator(_one_spelling_of_s)]
 IsoDate = Annotated[str, BeforeValidator(_date_from_toml), AfterValidator(_iso_date)]
 EntryId = Annotated[str, Field(pattern=_ID_PATTERN)]
 Count = Annotated[int, Strict()]
@@ -606,7 +622,8 @@ class Parameter(_Entry):
     ``foundry_calibration`` needs ``dataset``, ``sample_count`` (at least two), ``spread``,
     ``input_domain`` and ``pour_time_definition`` (the id of the pour time method record whose
     definition the pours used). ``dataset``, ``sample_count`` and ``spread`` are accepted only for
-    that origin. A parameter in ``s/kg^0.5`` (the pour time coefficient s) needs ``mass_basis``.
+    that origin. A parameter in ``s/kg^0.5`` (the pour time coefficient s) needs ``mass_basis``;
+    another spelling of that unit (``s*kg^-0.5``) is refused.
 
     A parameter with ``mass_range_kg`` in ``applies_to`` or ``mass_kg`` in ``input_domain``
     states in ``mass_basis`` which mass that is (casting or gross poured). One without it,
@@ -626,7 +643,7 @@ class Parameter(_Entry):
     id: EntryId
     entry_id: EntryId | None = None
     value: Number
-    unit: SiUnit
+    unit: ValueUnit
     valid_range: Annotated[ValidityRange, BeforeValidator(_bounds_are_numbers)]
     applies_to: AppliesTo = AppliesTo()
     input_domain: Annotated[dict[str, ValidityRange] | None, BeforeValidator(_input_domain)] = None
@@ -1875,6 +1892,7 @@ class ProjectOverride(_Model):
     ``mass_basis`` and ``pour_time_definition`` are checked against the query like those of a
     profile entry. An override of the pour time coefficient s (a value in ``s/kg^0.5``) or of
     the loss coefficient mu (id ``loss_coefficient``) must state both, or it fails validation.
+    Another spelling of ``s/kg^0.5`` (``s*kg^-0.5``) is refused, as in a profile entry.
     The mass of mu is the gross poured mass. With a profile, ``pour_time_definition`` must be a
     pour time method record of it, and an override of s must name a ``sqrt_mass`` method with
     its ``mass_basis``, as the profile checker requires of a profile entry (both checked by
@@ -1886,7 +1904,7 @@ class ProjectOverride(_Model):
 
     parameter_id: EntryId
     value: Number
-    unit: SiUnit
+    unit: ValueUnit
     reason: Text
     author: Text
     date: IsoDate

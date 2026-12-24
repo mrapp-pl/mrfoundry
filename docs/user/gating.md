@@ -7,7 +7,8 @@ ingates in the 3D view, the panel with the result, and the file that holds the i
 Read this first:
 
 - **The model is not validated against measured pours.** It is a quasi-steady hydraulic
-  calculation, not a filling simulation.
+  calculation, not a filling simulation. [Limits of the model](#limits-of-the-model) lists what it
+  leaves out.
 - **The program has no default for any physical value.** Densities, the loss coefficient, the
   gravitational acceleration, the gating ratio, the velocity limit and the filter data are yours to
   enter, each with the key of its source. The program suggests none of them and does not judge
@@ -123,7 +124,9 @@ opens with the result:
    "Choke", "Areas by the gating ratio" and, with a filter, "Filters". A row marked "(for comparison
    only)" comes from the literature formula for the effective head; nothing is sized with it.
 4. The table of ingates. The flow and the velocity are means over the pour, and the column "Velocity
-   check" reads "within the limit" or "above the limit".
+   check" reads "within the limit" or "above the limit". An ingate at the metal level or above it
+   reads "left out" there and has no area, flow or velocity; see
+   [below](#an-ingate-that-the-metal-does-not-reach).
 5. The warnings. Read them all: a warning does not stop the calculation, and it can say that a number
    above it has low confidence.
 
@@ -134,6 +137,55 @@ Some inputs are checked only when you calculate, so the panel can say that nothi
 dialog "Gating calculation failed" still opens. It gives the reason, and there is no result. This
 happens, for example, when the gating ratio does not agree with the system type, when the fractions
 of the flow do not add up to 1, or when the metal level does not reach the casting.
+
+### An ingate that the metal does not reach
+
+No metal flows through an ingate that lies at the metal level or above it. The calculation leaves it
+out, and a warning names it:
+
+- The whole flow is divided among the other ingates: by their areas, or by the fractions you
+  entered, scaled so that they add up to 1 again. With the fractions 0.2, 0.5 and 0.3 and the second
+  ingate left out, the first gets 0.4 of the flow and the third 0.6.
+- The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
+  that is left out keeps its share of the total ingate area.
+- When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
+  no ingate velocities.
+
+Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
+the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
+
+### Limits of the model
+
+The panels do not show this list. Keep it in mind when you use a result:
+
+- The loss coefficient μ and the metal level in the pouring basin are constant during the pour.
+- Freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and the time
+  to fill the gating system are left out.
+- The flow and the ingate velocities are means over the pour. The flow is larger when the metal enters
+  the casting, by the "Peak-to-mean flow ratio", and the velocities are not raised by it.
+- The risers fill together with the casting, but only their volume is known, not their shape. Their
+  mass is in the poured mass; the volume profile, and so the effective head, covers the casting alone.
+  Whether the metal level reaches the riser tops is not checked.
+- With a metal level below the top of the casting the effective head is that of the part that fills,
+  but the poured mass is still that of the whole casting. The choke, the flow and the velocities are
+  then larger than those that fill that part in the pour time.
+- The effective head and the choke use the reference gate level alone, also when the ingates lie at
+  another level or at several levels. A warning says so.
+- An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
+  is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
+  to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
+  are not adjusted: the left-out ingate keeps its share of the total ingate area.
+- The layout checks that need more than these inputs (velocity reducer, filter in free fall,
+  one-sided runner) and the sprue taper (G5) are not made.
+
+There is also a warning when you enter risers, when the metal level is below the top of the casting,
+and when the mold is a "permanent mold": "The choke formula is stated for gravity pouring into sand
+molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
+not checked, and no warning reminds you of the other limits.
+
+To keep the list with a result, write the calculation to a file with `mrf gating` (see
+[The same example with `mrf gating`](#the-same-example-with-mrf-gating)): the option `--html` writes
+an HTML page and `--pdf` a draft PDF, both with the inputs, the result, the warnings and this list.
 
 ### What removes a result
 
@@ -301,3 +353,7 @@ warnings: 0
 The lines `...` stand for lines left out here: the command prints the inputs and all values of the
 result. Its count of warnings also includes those of reading the casting model. It is described in
 [cli.md](../cli.md#mrf-gating).
+
+To write the calculation with the [limits of the model](#limits-of-the-model) as an HTML page and as a
+PDF too, run `mrf gating block.mrcast --inputs gating.toml --html gating.html --pdf gating.pdf`.
+Add `--force` to overwrite files that exist.

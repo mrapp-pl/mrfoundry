@@ -72,8 +72,11 @@ and not a filling simulation:
   fills, but the poured mass is still that of the whole casting. The choke, the flow and the
   velocities are then larger than those that fill that part in the pour time;
 * the effective head and the choke use the reference gate level alone, also when the ingates
-  lie at another level or at several levels. The flow is split over all ingates, also over one
-  that lies above the metal level. A warning says so in both cases;
+  lie at another level or at several levels. A warning says so;
+* an ingate at the metal level or above it is left out: it gets no flow and no velocity, and the
+  flow is divided among the other ingates, by their areas or by the engineer's fractions scaled
+  to add up to 1 again. A warning says so. The element areas from the gating ratio, the choke and
+  the pour time are not adjusted: the left-out ingate keeps its share of the total ingate area;
 * the layout checks of the rules that need more than these inputs (velocity reducer, filter in
   free fall, one-sided runner) and the sprue taper (``G5``) are not called.
 
@@ -112,12 +115,14 @@ from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningC
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.rules.fill_profile import FillProfileHead, effective_head_from_fill_profile
 from mrfoundry.rules.gating import (
+    INGATE_VELOCITY_QUANTITY,
     MAX_COUNT,
     FilterAreas,
     FilterPosition,
     GatingAreas,
     GatingElement,
     GatingRatio,
+    IngateFlow,
     IngateVelocities,
     MassBasis,
     MoldClass,
@@ -410,10 +415,13 @@ class IngatePlacement:
     Attributes:
         snapped: The given point, the nearest point of the surface and their distance.
         level_above_gate_m: Level of the snapped point relative to the reference gate level.
+        left_out: Whether the ingate lies at the metal level or above it, so that no metal flows
+            through it and it has no entry in :attr:`GatingSizing.velocities`.
     """
 
     snapped: SnappedIngate
     level_above_gate_m: float
+    left_out: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -430,8 +438,9 @@ class GatingSizing:
             head makes the choke too small for this shape.
         areas: Element areas from the gating ratio.
         flow_m3_per_s: Mean volume flow ``Q`` of the pour.
-        velocities: Flow and mean velocity at every ingate, for the entered ingate areas, or
-            for those of ``areas`` when none were entered.
+        velocities: Flow and mean velocity at every ingate that is not left out
+            (:attr:`IngatePlacement.left_out`), in input order, for the entered ingate areas, or
+            for those of ``areas`` when none were entered; ``None`` when every ingate is left out.
         filters: Filter areas; ``None`` without filter data.
         loss_coefficient_head_method: The effective-head method that the ``mu`` used here
             states; ``None`` when it states none.
@@ -443,7 +452,7 @@ class GatingSizing:
     choke_to_literature_choke_ratio: float
     areas: GatingAreas
     flow_m3_per_s: float
-    velocities: IngateVelocities
+    velocities: IngateVelocities | None
     filters: FilterAreas | None
     loss_coefficient_head_method: EffectiveHeadMethod | None = None
 
@@ -479,6 +488,28 @@ class GatingCalculation:
     ingates: tuple[IngatePlacement, ...]
     pour_time_method: PourTimeMethod
     sizing: GatingSizing | None
+
+    @property
+    def ingate_flows(self) -> tuple[IngateFlow | None, ...]:
+        """Flow and velocity of every ingate, in the order of :attr:`ingates`.
+
+        ``None`` for an ingate that is left out, and for all of them without a :attr:`sizing`.
+
+        Raises:
+            ValueError: The velocities are not one for each ingate that is not left out.
+        """
+        if self.sizing is None:
+            return (None,) * len(self.ingates)
+        velocities = self.sizing.velocities
+        flows = () if velocities is None else velocities.ingates
+        open_count = sum(not placement.left_out for placement in self.ingates)
+        if len(flows) != open_count:
+            raise ValueError(
+                f"the calculation has {len(flows)} ingate velocities for {open_count} ingates "
+                "that are not left out"
+            )
+        remaining = iter(flows)
+        return tuple(None if placement.left_out else next(remaining) for placement in self.ingates)
 
 
 class _Steps:
@@ -557,12 +588,13 @@ def calculate_gating(
         * ``low_confidence`` on :data:`INGATE_LEVEL_QUANTITY` when an ingate does not lie at the
           reference gate level; the value is the largest offset, with its sign;
         * ``out_of_range`` on :data:`INGATE_ABOVE_METAL_QUANTITY` for every ingate at the metal
-          level or above it: no metal flows through it;
+          level or above it: no metal flows through it, so it is left out of the flow split;
         * ``out_of_range`` on :data:`LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY` when ``mu`` states
           another effective-head method than ``fill_profile``, or none;
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_QUANTITY` when, with the entered ingate
           areas, the smallest element of the system is not the calculated choke. The check that
-          a filter needs the choke at the sprue bottom takes this smallest element.
+          a filter needs the choke at the sprue bottom takes this smallest element. Both count
+          only the ingates that are not left out.
 
     Raises:
         ValueError: The metal level is not above the gate level or reaches no part of the
@@ -616,15 +648,17 @@ def calculate_gating(
 
     snapped = steps.take(snap_ingates(mesh, [ingate.point_m for ingate in ingates]))
     direction = np.asarray(up, dtype=np.float64)
+    tolerance = _LEVEL_FRACTION * float(np.abs(mesh.vertices_m).max())
+    levels = [
+        float(np.asarray(ingate.snapped_point_m) @ direction) - heights.reference_level_m
+        for ingate in snapped
+    ]
     placements = tuple(
         IngatePlacement(
-            snapped=ingate,
-            level_above_gate_m=float(np.asarray(ingate.snapped_point_m) @ direction)
-            - heights.reference_level_m,
+            snapped=ingate, level_above_gate_m=level, left_out=level - head >= -tolerance
         )
-        for ingate in snapped
+        for ingate, level in zip(snapped, levels, strict=True)
     )
-    tolerance = _LEVEL_FRACTION * float(np.abs(mesh.vertices_m).max())
     steps.warn(*_level_warnings(placements, head_m=head, tolerance_m=tolerance))
 
     method, pour_time_result = _pour_time(inputs.pour_time, masses)
@@ -636,6 +670,7 @@ def calculate_gating(
             steps,
             inputs,
             ingates,
+            left_out=[placement.left_out for placement in placements],
             pour_time_s=pour_time,
             poured_mass_kg=masses.gross_poured_mass_kg,
             head_m=fill_head.effective_head_m,
@@ -752,23 +787,31 @@ def _level_warnings(
                 ),
             )
         )
+    # Without a pour time no flow is calculated, so the sentence is conditional.
+    effect = (
+        "no ingate lies below the metal level, so there are no ingate velocities"
+        if all(placement.left_out for placement in placements)
+        else "a calculated flow is divided among the ingates below the metal level"
+    )
     warnings.extend(
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=INGATE_ABOVE_METAL_QUANTITY,
-            value=level - head_m,
+            value=placement.level_above_gate_m - head_m,
             valid_range=ValidityRange(
                 min=-math.inf, max=math.nextafter(-tolerance_m, -math.inf), unit="m"
             ),
             message=(
-                f"ingate {number} of {len(levels)} lies {format_significant(level)} m above the "
-                "reference gate level, at or above the metal level, "
-                f"{format_significant(head_m)} m above it: no metal flows through this ingate, "
-                "but the flow and the ingate velocities are calculated as if it did"
+                f"ingate {number} of {len(placements)} lies "
+                f"{format_significant(placement.level_above_gate_m)} m above the reference gate "
+                f"level, at or above the metal level, {format_significant(head_m)} m above it: no "
+                f"metal flows through this ingate, so it is left out, and {effect}; the pour "
+                "time, the choke and the element areas from the gating ratio do not take this into "
+                "account"
             ),
         )
-        for number, level in enumerate(levels, start=1)
-        if level - head_m >= -tolerance_m
+        for number, placement in enumerate(placements, start=1)
+        if placement.left_out
     )
     return warnings
 
@@ -846,11 +889,77 @@ def _head_method_warnings(method: EffectiveHeadMethod | None) -> list[RuleWarnin
     ]
 
 
+def _velocities(
+    flow_m3_per_s: float,
+    *,
+    areas_m2: tuple[float, ...],
+    left_out: Sequence[bool],
+    limit: VelocityLimitInput,
+    flow_split: Sequence[float] | None,
+) -> Result[IngateVelocities] | None:
+    """Return the velocities at the ingates that are not left out; ``None`` without any."""
+
+    def velocities(
+        areas: Sequence[float], split: Sequence[float] | None
+    ) -> Result[IngateVelocities]:
+        return ingate_velocities(
+            flow_m3_per_s,
+            ingate_areas_m2=areas,
+            velocity_limit_m_per_s=limit.velocity_limit_m_per_s.value,
+            velocity_limit_source_keys=limit.velocity_limit_m_per_s.source_keys,
+            velocity_limit_verified=limit.verified,
+            flow_split=split,
+        )
+
+    # With all ingates first: this checks the area and the fraction of a left-out one too. When
+    # one is left out, only the fractions that the rule accepted are taken from this result; its
+    # warnings are not.
+    result = velocities(areas_m2, flow_split)
+    if not any(left_out):
+        return result
+    kept = [index for index, out in enumerate(left_out) if not out]
+    if not kept:
+        return None
+    split = None
+    if flow_split is not None:
+        # The rule accepts positive fractions only, so the total is above 0.
+        flows = [result.value.ingates[index].flow_m3_per_s for index in kept]
+        total = math.fsum(flows)
+        split = [flow / total for flow in flows]
+    result = velocities([areas_m2[index] for index in kept], split)
+
+    # The rule gives one warning per ingate above the limit, in their order, and numbers the
+    # ingates it was given. The number in the message is replaced by that of the input.
+    above_limit = iter(
+        [
+            (position, index)
+            for position, index in enumerate(kept, start=1)
+            if result.value.ingates[position - 1].exceeds_limit
+        ]
+    )
+    warnings = []
+    for warning in result.warnings:
+        if warning.quantity == INGATE_VELOCITY_QUANTITY:
+            position, index = next(above_limit)
+            text = warning.message.removeprefix(f"ingate {position} of {len(kept)}: ")
+            warning = warning.model_copy(
+                update={"message": f"ingate {index + 1} of {len(areas_m2)}: {text}"}
+            )
+        warnings.append(warning)
+    return Result[IngateVelocities](
+        value=result.value,
+        unit=result.unit,
+        warnings=tuple(warnings),
+        source_keys=result.source_keys,
+    )
+
+
 def _sizing(
     steps: _Steps,
     inputs: GatingInputs,
     ingates: tuple[IngateInput, ...],
     *,
+    left_out: Sequence[bool],
     pour_time_s: float,
     poured_mass_kg: float,
     head_m: float,
@@ -894,22 +1003,23 @@ def _sizing(
             poured_mass_kg, liquid_density_kg_per_m3=density_liquid, pour_time_s=pour_time_s
         )
     )
-    limit = inputs.velocity_limit
-    velocities = steps.take(
-        ingate_velocities(
-            flow,
-            ingate_areas_m2=entered or areas.ingate_areas_m2,
-            velocity_limit_m_per_s=limit.velocity_limit_m_per_s.value,
-            velocity_limit_source_keys=limit.velocity_limit_m_per_s.source_keys,
-            velocity_limit_verified=limit.verified,
-            flow_split=inputs.flow_split,
-        )
+    velocities_result = _velocities(
+        flow,
+        areas_m2=entered or areas.ingate_areas_m2,
+        left_out=left_out,
+        limit=inputs.velocity_limit,
+        flow_split=inputs.flow_split,
     )
+    velocities = None if velocities_result is None else steps.take(velocities_result)
     smallest_element = areas.choke
-    if entered:
+    if velocities is not None:
         # The areas are checked by ingate_velocities.
-        steps.warn(*_entered_area_warnings(areas, velocities, choke))
-        smallest_element = _smallest_element(areas, velocities)
+        if entered:
+            steps.warn(
+                *_entered_area_warnings(areas, velocities, choke, some_left_out=any(left_out))
+            )
+        if entered or any(left_out):
+            smallest_element = _smallest_element(areas, velocities)
 
     filters = None
     if inputs.filters is not None:
@@ -941,19 +1051,20 @@ def _sizing(
     )
 
 
-def _entered_total_m2(velocities: IngateVelocities) -> float:
+def _open_total_m2(velocities: IngateVelocities) -> float:
+    """Return the total area of the ingates that are not left out."""
     return math.fsum(ingate.area_m2 for ingate in velocities.ingates)
 
 
 def _smallest_element(areas: GatingAreas, velocities: IngateVelocities) -> GatingElement:
-    """Return the smallest element with the entered ingate areas.
+    """Return the smallest element with the areas of the ingates that are not left out.
 
     On a tie the order is that of :func:`~mrfoundry.rules.gating.choke_location`: the sprue
     bottom, then the ingates.
     """
     sizes = (
         (GatingElement.SPRUE_BOTTOM, areas.sprue_bottom_m2),
-        (GatingElement.INGATE, _entered_total_m2(velocities)),
+        (GatingElement.INGATE, _open_total_m2(velocities)),
         (GatingElement.RUNNER, areas.runner_m2),
     )
     smallest = min(size for _element, size in sizes)
@@ -963,15 +1074,16 @@ def _smallest_element(areas: GatingAreas, velocities: IngateVelocities) -> Gatin
 
 
 def _entered_area_warnings(
-    areas: GatingAreas, velocities: IngateVelocities, choke_m2: float
+    areas: GatingAreas, velocities: IngateVelocities, choke_m2: float, *, some_left_out: bool
 ) -> list[RuleWarning]:
     """Warn when the entered ingates move or resize the choke, the smallest element."""
-    total = _entered_total_m2(velocities)
+    total = _open_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)
     if math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL):
         return []
     side = "narrower" if smallest < choke_m2 else "wider"
     effect = "more" if smallest < choke_m2 else "less"
+    counted = " of the ingates below the metal level" if some_left_out else ""
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
@@ -983,10 +1095,11 @@ def _entered_area_warnings(
                 unit="m2",
             ),
             message=(
-                f"with the entered ingate areas, {format_significant(total)} m2 in total, the "
-                f"smallest element of the gating system has {format_significant(smallest)} m2 and "
-                f"is {side} than the calculated choke, {format_significant(choke_m2)} m2: the "
-                f"pour takes {effect} time than the requested pour time, for which the flow and "
+                f"with the entered ingate areas{counted}, {format_significant(total)} m2 in "
+                "total, the smallest element of the gating system has "
+                f"{format_significant(smallest)} m2 and is {side} than the calculated choke, "
+                f"{format_significant(choke_m2)} m2: the pour takes {effect} time than the "
+                "requested pour time, for which the flow and "
                 "the ingate velocities are given"
             ),
         )
