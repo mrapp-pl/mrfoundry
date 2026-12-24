@@ -74,7 +74,13 @@ if TYPE_CHECKING:
         SourcedValue,
     )
 
-__all__ = ["add_solidify_parser", "estimate_lines", "run_solidify", "solidification_lines"]
+__all__ = [
+    "add_solidify_parser",
+    "estimate_lines",
+    "run_solidify",
+    "solidification_lines",
+    "warning_texts",
+]
 
 NOT_VALIDATED: Final = "simulation of the heat flow, not compared with measured castings"
 NOT_STORED: Final = "nothing is stored in the project"
@@ -91,6 +97,14 @@ _ORIGINS: Final[Mapping[str, str]] = {
     "profile": "from the foundry profile",
 }
 """Where a temperature comes from, by its origin in the provenance."""
+
+_CLASS_NAMES: Final[Mapping[str, str]] = {
+    "SymmetryPlane": 'condition of kind "symmetry_plane"',
+    "Convection": 'condition of kind "convection"',
+}
+"""Python classes that a text of the workflow can name, as the input file calls them."""
+
+_KELVIN: Final = re.compile(r"\d K\b")
 
 _INPUT_DIGITS: Final = 12
 """Significant digits of an input: enough to show it as it was entered, few enough to hide the
@@ -205,7 +219,11 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     except ImportError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.solidification_rows import estimate_rows, solidification_rows
+    from mrfoundry.app.solidification_rows import (
+        estimate_rows,
+        solidification_rows,
+        spacing_mm_texts,
+    )
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import (
         MissingInputsError,
@@ -265,12 +283,19 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     except CellLimitError as exc:
         # The rest of its text is about an argument that the command does not have.
         reason = str(exc).split(";", 1)[0]
-        raise ValueError(f"{reason}; give a larger spacing_m in {inputs_path}") from exc
+        raise ValueError(
+            f"{reason}; give a larger spacing_m or a smaller sand_thickness_m in {inputs_path} "
+            "(both are in meters)"
+        ) from exc
     except (ValueError, ProfileResolutionError) as exc:
-        raise ValueError(f"solidification run with {inputs_path}: {exc}") from exc
+        text = _in_file_words(str(exc))
+        if _KELVIN.search(text):  # degrees Celsius in the file are the usual reason
+            text += " (temperatures in the input file are in K, not in degC)"
+        raise ValueError(f"solidification run with {inputs_path}: {text}") from exc
 
     for line in [
         *input_lines(given),
+        f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
         *estimate_lines(estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid),
     ]:
         print(line, file=out)
@@ -290,17 +315,18 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             save_solidification_result(run.result, output)
         except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
             not_saved = exc  # the summary of a long run is printed all the same
-    lines = solidification_lines(run, solidification_rows(run))
+    warnings = tuple(dict.fromkeys([*bodies.warnings, *warning_texts(run)]))
+    lines = [*solidification_lines(run, solidification_rows(run)), f"warnings: {len(warnings)}"]
     if output is not None and not_saved is None:
         lines.append(f"wrote {output}")
     for line in lines:
         print(line, file=out)
-    for text in (*bodies.warnings, *(warning.message for warning in run.warnings)):
+    for text in warnings:
         print(f"warning: {text}", file=err)
     if not_saved is not None:
         raise ValueError(f"the results file was not written: {not_saved}") from not_saved
     if output is not None:
-        _print_warnings_not_in_file(run, len(bodies.warnings), err)
+        _print_warnings_not_in_file(run, warnings, err)
     if run.result.stopped_by_caller:
         out.flush()
         raise KeyboardInterrupt  # cli.main ends the program as for any other Ctrl-C
@@ -359,13 +385,11 @@ def _resolver(args: argparse.Namespace) -> ProfileResolver | None:
 
 def _missing_text(missing: tuple[str, ...], inputs_path: Path, args: argparse.Namespace) -> str:
     materials = (
-        "give the foundry profile that has the materials with --profile"
+        "materials come from a foundry profile, given with --profile"
         if args.profile is None
-        else f"the data of materials to the foundry profile {args.profile}"
+        else f"material data belongs in the foundry profile {args.profile}"
     )
-    head = (
-        f"inputs are missing (there are no defaults); add them to {inputs_path}, and {materials}:"
-    )
+    head = f"inputs are missing in {inputs_path} (there are no defaults; {materials}):"
     return "\n".join([head, *(f"- {line}" for line in missing)])
 
 
@@ -376,6 +400,13 @@ def _in_megabytes(text: str) -> str:
         lambda found: f"{format_significant(int(found[1]) / _BYTES_PER_MB)} MB",
         text,
     )
+
+
+def _in_file_words(text: str) -> str:
+    """``text`` of the workflow with the kinds of the input file instead of its Python classes."""
+    for name, kind in _CLASS_NAMES.items():
+        text = re.sub(rf"\b{name}\b", kind, text)
+    return text
 
 
 # --- the run --------------------------------------------------------------------------------
@@ -450,17 +481,24 @@ class _ProgressLine:
         print_progress(text, self._err, end="")
 
 
-def _print_warnings_not_in_file(run: SolidificationRun, body_warnings: int, err: TextIO) -> None:
-    """Say how many warnings the results file does not hold (issue #2551)."""
-    held = {(warning.quantity, warning.message) for warning in run.result.warnings}
-    lost = body_warnings + sum(
-        (warning.quantity, warning.message) not in held for warning in run.warnings
-    )
+def warning_texts(run: SolidificationRun) -> tuple[str, ...]:
+    """The warnings of ``run`` in the words of the input file, each once.
+
+    Two inputs can have the same warning, such as two temperatures of one draft profile.
+    """
+    return tuple(dict.fromkeys(_in_file_words(warning.message) for warning in run.warnings))
+
+
+def _print_warnings_not_in_file(
+    run: SolidificationRun, printed: tuple[str, ...], err: TextIO
+) -> None:
+    """Say how many of the ``printed`` warnings the results file does not hold (issue #2551)."""
+    held = {_in_file_words(warning.message) for warning in run.result.warnings}
+    lost = sum(text not in held for text in printed)
     if lost:
-        total = body_warnings + len(run.warnings)
         print(
-            f"note: warnings above that the results file does not hold: {lost} of {total}; keep "
-            "this output with the file",
+            f"note: warnings above that the results file does not hold: {lost} of {len(printed)}; "
+            "keep this output with the file",
             file=err,
         )
 
@@ -546,7 +584,7 @@ def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
 
 
 def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> list[str]:
-    """The printed lines of a result, without its warnings (only counted)."""
+    """The printed lines of a result, without its warnings and the voxel size."""
     inputs = run.provenance["inputs"]
     lines = [
         f"model: {NOT_VALIDATED}",
@@ -560,7 +598,6 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
             f"{label} temperature: {_temperature(used['value_k'])}, {origin}, "
             f"{_source_keys(tuple(used['source_keys']))}"
         )
-    lines.append(f"voxel size: {' x '.join(rows.spacing_mm)} mm")
     if rows.stopped:
         lines.append(f"stopped by Ctrl-C at: {_time(rows.end)}")
     if rows.solid_after is not None:
@@ -585,5 +622,4 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         )
     if rows.remelted_cells:
         lines.append(f"voxels that melted again after they were solid: {rows.remelted_cells}")
-    lines.append(f"warnings: {rows.warning_count}")
     return lines

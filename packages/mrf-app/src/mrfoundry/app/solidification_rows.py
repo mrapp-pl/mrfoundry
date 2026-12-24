@@ -31,7 +31,7 @@ import numpy as np
 from mrfoundry.app.feeding_zone_rows import MISSING, position_mm_texts
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.core.units import format_significant, m3_to_cm3, s_to_min
-from mrfoundry.mesh import MaterialCategory
+from mrfoundry.mesh import MaterialCategory, MaterialDomain
 from mrfoundry.workflow import RunEstimate, RunProgress, SolidificationRun, format_megabytes
 
 __all__ = [
@@ -44,6 +44,7 @@ __all__ = [
     "estimate_rows",
     "progress_row",
     "solidification_rows",
+    "spacing_mm_texts",
     "time_cell",
 ]
 
@@ -101,7 +102,7 @@ class SolidificationRows:
         last_place: the last place to freeze; ``None`` when not all metal was solid.
         remelted_cells: voxels that were solid and melted again.
         spacing_mm: voxel edges along x, y and z.
-        warning_count: number of warnings of the run.
+        warning_count: number of different warning texts of the run.
     """
 
     solid_after: TimeCell | None
@@ -186,7 +187,6 @@ def solidification_rows(
     all_solid = len(known) == len(times)
     volume_m3 = math.fsum(region.volume_m3 for region in run.regions)
     unfinished_m3 = math.fsum(region.unfinished_volume_m3 for region in run.regions)
-    grid = result.domain
     return SolidificationRows(
         solid_after=time_cell(max(known), decimal_point) if all_solid else None,
         end=time_cell(result.end_time_s, decimal_point),
@@ -195,9 +195,16 @@ def solidification_rows(
         kinds=kinds,
         last_place=_last_place(run, decimal_point) if all_solid else None,
         remelted_cells=result.remelted_cells,
-        spacing_mm=position_mm_texts(grid.spacing_m, grid.spacing_m, decimal_point),
-        warning_count=len(run.warnings),
+        spacing_mm=spacing_mm_texts(result.domain, decimal_point),
+        warning_count=len({warning.message for warning in run.warnings}),
     )
+
+
+def spacing_mm_texts(
+    domain: MaterialDomain, decimal_point: str = C_DECIMAL_POINT
+) -> tuple[str, str, str]:
+    """The voxel edges of ``domain`` along x, y and z in millimeters."""
+    return position_mm_texts(domain.spacing_m, domain.spacing_m, decimal_point)
 
 
 def _last_place(run: SolidificationRun, decimal_point: str) -> LastPlace:
