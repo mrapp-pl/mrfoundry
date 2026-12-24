@@ -416,6 +416,7 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
             f"{limit_text} % higher, up to {more_text} % in zone {worst}; a riser sized from the "
             "modulus of the zone can freeze before the thick part, so use the modulus of the thick "
             "part for the riser; that is usually on the safe side and can make the riser larger "
-            "than needed, much larger where walls join the thick part on several sides; the volume to feed stays that of the whole zone"
+            "than needed, much larger where walls join the thick part on several sides; "
+            "the volume to feed stays that of the whole zone"
         ),
     )
