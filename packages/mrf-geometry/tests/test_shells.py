@@ -12,7 +12,10 @@ from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mes
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     MaterialBoundary,
+    Shell,
     ShellRole,
+    ShellStructure,
+    covered_by_own_shell,
     find_shells,
     on_material_boundary,
     overlapping_shells,
@@ -405,7 +408,7 @@ def test_an_edge_passes_through_a_border_only_from_one_side_to_the_other(
 ) -> None:
     # Issue #2254: every line here meets the surface on an edge or a corner of its triangles.
     vertices, faces = _box_with_face_centers()
-    box = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    box = shells_module._ShellGeometry(vertices, faces, vertices[faces], 1.0)
     for ends in ((start_m, end_m), (end_m, start_m)):
         segments = np.repeat(np.array([ends], dtype=np.float64), len(faces), axis=0)
         every_face = np.arange(len(faces))
@@ -423,7 +426,7 @@ def test_a_crossing_at_a_corner_of_many_triangles_is_tested_once(
     vertices = np.vstack([[[0.0, 0.0, 0.1]], rim])
     index = np.arange(count)
     faces = np.column_stack([np.zeros_like(index), 1 + index, 1 + (index + 1) % count])
-    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces], 1.0)
     segments = np.repeat(np.array([[[-0.1, 0.0, 0.15], [0.1, 0.0, 0.05]]]), count, axis=0)
     tested = []
     original = shells_module._sides
@@ -743,6 +746,48 @@ def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
     np.testing.assert_array_equal(boundary, ~internal)
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["outwards", "inwards"])
+def test_a_shell_that_crosses_itself_encloses_the_overlap_twice(reverse: bool) -> None:
+    # Issue #2461: two overlapping boxes taken as one shell. Odd and even crossings would
+    # take the overlap for the outside.
+    vertices, faces = _box_100mm()
+    both = np.vstack([vertices, vertices + np.array([0.05, 0.0, 0.0])])
+    joined = np.vstack([faces, faces + len(vertices)])
+    if reverse:
+        joined = joined[:, ::-1]
+    volume_m3 = (-2.0 if reverse else 2.0) * 1e-3
+    shell = shells_module._ShellGeometry(both, joined, both[joined], volume_m3)
+    points = np.array([[x, 0.05, 0.05] for x in (-0.01, 0.02, 0.07, 0.13, 0.16)])
+    np.testing.assert_array_equal(shells_module._enclosures(points, shell, 1.0), [0, 1, 2, 1, 0])
+
+    mesh = SurfaceMesh.from_arrays(both, joined, merge_vertices=False)
+    one = Shell(face_indices=np.arange(24), volume_m3=volume_m3, role=ShellRole.BODY)
+    structure = ShellStructure((one,), np.zeros(24, dtype=np.int64), oriented=True)
+    centroids = mesh.triangles_m.mean(axis=1)
+    covered = covered_by_own_shell(mesh, structure, centroids, np.arange(24))
+    inner = np.isclose(centroids[:, 0], 0.1) | np.isclose(centroids[:, 0], 0.05)
+    inner &= np.ptp(mesh.triangles_m[:, :, 0], axis=1) == 0.0
+    np.testing.assert_array_equal(covered, inner)
+    assert inner.sum() == 4
+
+
+def test_a_void_in_one_of_two_bodies_in_one_shell_is_filled_by_the_other() -> None:
+    # Issue #2461: both boxes hold the void, but it is a void of only one of them. The material
+    # count in it is 2 - 1, as for boxes with shells of their own and as in the voxel grid.
+    boxes = [_box_100mm(), _box_100mm(dx_m=0.05)]
+    mesh = _mesh(*boxes, _box([0.06, 0.03, 0.03], [0.09, 0.07, 0.07], inward=True))
+    apart = find_shells(mesh)
+    assert [shell.role for shell in apart.shells] == [ShellRole.BODY] * 2 + [ShellRole.VOID]
+    one = Shell(np.arange(24), 2e-3, ShellRole.BODY)
+    void = apart.shells[2]
+    joined = ShellStructure((one, void), np.repeat([0, 1], [24, 12]), oriented=True)
+    index = np.arange(36)
+    centroids = mesh.triangles_m.mean(axis=1)
+    on_void = on_material_boundary(mesh, joined, centroids, index)[24:]
+    np.testing.assert_array_equal(on_void, on_material_boundary(mesh, apart, centroids, index)[24:])
+    assert not on_void.any()
+
+
 def test_a_kept_material_boundary_prepares_the_shells_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -793,7 +838,9 @@ def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
     ball = t0.sphere(0.05).mesh
 
     def columns() -> shells_module._Columns | None:
-        return shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m).columns
+        return shells_module._ShellGeometry(
+            ball.vertices_m, ball.faces, ball.triangles_m, 1.0
+        ).columns
 
     first = columns()
     assert first is not None
@@ -810,14 +857,14 @@ def test_a_fine_patch_of_a_coarse_shell_gets_a_broad_phase_of_its_own() -> None:
     strips = np.tile(strips * [1.0, 0.01, 1.0], (2 * len(ball.faces) // 100 + 1, 1, 1))
     corners = np.concatenate([ball.triangles_m, strips])
     faces = np.arange(3 * len(corners)).reshape(-1, 3)
-    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners)
+    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners, 1.0)
     points = np.random.default_rng(2329).uniform(-0.005, 0.005, (500, 3))
     points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
     boxes = np.repeat((points * [1.0, 1.0, 0.0])[:, None, :], 2, axis=1)
     assert shell.columns is not None
     assert shell.columns.pairs(boxes) is None
-    kept = shells_module._inside(points, shell, 1.0, keep_columns=True)
-    np.testing.assert_array_equal(kept, shells_module._inside(points, shell, 1.0))
+    kept = shells_module._enclosures(points, shell, 1.0, keep_columns=True)
+    np.testing.assert_array_equal(kept, shells_module._enclosures(points, shell, 1.0))
     assert 0 < np.count_nonzero(kept) < len(points)
 
 
@@ -828,11 +875,11 @@ def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
     ball = t0.sphere(0.05).mesh
     if max_entries is not None:
         monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", max_entries)
-    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m)
+    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m, 1.0)
     points = np.random.default_rng(2329).uniform(-0.06, 0.06, (2000, 3))
     points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
-    plain = shells_module._inside(points, shell, ball.diagonal_m)
-    kept = shells_module._inside(points, shell, ball.diagonal_m, keep_columns=True)
+    plain = shells_module._enclosures(points, shell, ball.diagonal_m)
+    kept = shells_module._enclosures(points, shell, ball.diagonal_m, keep_columns=True)
     assert 0 < np.count_nonzero(plain) < len(points)
     np.testing.assert_array_equal(kept, plain)
     assert (shell.columns is None) == (max_entries is not None)
@@ -1200,11 +1247,11 @@ def test_open_shell_with_a_second_body_says_that_overlaps_were_not_checked(
 
 def test_body_next_to_an_open_sphere_is_not_reported_as_overlapping() -> None:
     # The small box lies outside the sphere, in a lower corner of its bounding box. The rays
-    # of the point test leave the sphere through the hole above the box, so the test takes
+    # of the point test enter the sphere through the hole above the box, so the test takes
     # the box for overlapping when it is run on this open shell. The import must not run it.
     vertices, faces = _fine_sphere(0.05)
     centroids = vertices[faces].mean(axis=1)
-    hole = (centroids[:, 2] > 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
+    hole = (centroids[:, 2] < 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
     mesh = _mesh((vertices, faces[~hole]), _box([0.029, 0.029, -0.049], [0.031, 0.031, -0.045]))
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
     (warning,) = check_surface_mesh(mesh, source_unit="m")
