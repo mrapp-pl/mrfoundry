@@ -1010,14 +1010,28 @@ name = "mrf-assistant"
 version = "0.0.0"
 source = { editable = "packages/mrf-assistant" }
 dependencies = [
+    { name = "mrf-analysis" },
     { name = "mrf-core" },
+    { name = "mrf-geometry" },
+    { name = "mrf-mesh" },
+    { name = "mrf-project" },
+    { name = "mrf-rules" },
+    { name = "mrf-workflow" },
     { name = "pydantic" },
+    { name = "pydantic-core" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "mrf-analysis", editable = "packages/mrf-analysis" },
     { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-mesh", editable = "packages/mrf-mesh" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "mrf-rules", editable = "packages/mrf-rules" },
+    { name = "mrf-workflow", editable = "packages/mrf-workflow" },
     { name = "pydantic", specifier = ">=2.10" },
+    { name = "pydantic-core", specifier = ">=2.27" },
 ]
 
 [[package]]
@@ -1164,6 +1178,7 @@ dependencies = [
     { name = "mrf-core" },
     { name = "mrf-mesh" },
     { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -1171,6 +1186,7 @@ requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "scipy", specifier = ">=1.14" },
 ]
 
 [[package]]

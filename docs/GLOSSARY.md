@@ -64,6 +64,16 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
+| TODO(term) | liquid region | `LiquidRegion` | Connected metal cells that are not fully solid at one time of a solidification run (`mrfoundry.solid.liquid_regions`). |
+| TODO(term) | split (of a liquid region) | `RegionSplit` | A liquid region falls apart into two or more parts while it freezes. |
+| TODO(term) | isolated liquid region | `Isolation`, `isolated_regions` | A liquid region without a riser cell that is not fully solid: a split cut it off, its riser froze first, it never had one, its metal melted again, or it came from an isolated region (`IsolationCause`). A thermal result, not a verdict on porosity. Not the isolated hot spot below, which comes from the geometry alone. |
+| TODO(term) | last-to-freeze region | `LastToFreeze` | The cells of a liquid region that were not fully solid the last time the region was seen. |
+| TODO(term) | connectivity | `connectivity` | Which neighbors count as connected: 6 (shared face) or 26 (shared edge or corner as well). |
+| gradient temperatury | thermal gradient | `gradient_k_per_m` | In the metal, when a cell passes the evaluation point of the Niyama value. |
+| TODO(term) | cooling rate | `cooling_rate_k_per_s` | How fast a cell cools at that moment, above zero. |
+| kryterium Niyamy | Niyama value (criterion) | `niyama_sqrt_k_sqrt_s_per_m` | Thermal gradient over the square root of the cooling rate, in K^0.5*s^0.5/m. The literature uses (degC*s)^0.5/mm, which is 1000 times larger as a unit. A value, not a porosity verdict (`mrfoundry.solid.niyama`). |
+| TODO(term) | freezing width | `freezing_width_k` | Heat released from liquid to solid over the largest slope of H(T) on the way; the freezing range for a straight curve. Compared with the temperature step from cell to cell. |
+| TODO(term) | evaluation point | `EvaluationTemperature`, `EvaluationSolidFraction` | Temperature or solid fraction at which the Niyama value is taken. No agreed source yet, so always an input. |
 | wirtualna termopara | virtual thermocouple | `Thermocouple` | Point where a solidification run records the temperature of every step. |
 | moduł krzepnięcia | solidification modulus | `modulus_m` | Volume-to-cooling-surface ratio, in meters. |
 | powierzchnia oddawania ciepła | cooling surface | `cooling_area_m2` | The part of the casting surface a region (zone) gives off heat through; the area A in the modulus V/A. |
