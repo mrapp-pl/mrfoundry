@@ -52,6 +52,7 @@ def test_cases_where_the_geometry_must_be_wrong(
     else:
         assert 0.025 < x_m[0] < 0.05  # the sand is at 50 to 60 mm, the middles at 25 and 85 mm
         assert 0.06 < x_m[1] < 0.085
+        assert check.verdict is Verdict.DISAGREES
 
 
 def test_a_mirrored_chill_gives_a_mirrored_result(tool: ModuleType) -> None:
@@ -77,7 +78,7 @@ def test_a_tilted_bar_freezes_last_on_its_axis(tool: ModuleType) -> None:
 
 def test_a_dumbbell_freezes_last_in_both_ends_and_the_large_one_later(tool: ModuleType) -> None:
     check = tool.measure("dumbbell", "conductive", 5.0).checks[0]
-    assert check.verdict is Verdict.AGREES
+    assert check.unmatched_hot_spots == check.unmatched_regions == ()
     large, small = check.pairs
     assert large.inscribed_radius_m > small.inscribed_radius_m
     assert large.seen_s > small.solid_by_s

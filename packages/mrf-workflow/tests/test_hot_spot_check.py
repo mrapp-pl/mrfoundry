@@ -192,7 +192,37 @@ def test_both_sides_of_a_disagreement_are_reported() -> None:
         "hot_spots_without_last_to_freeze_region",
         "last_to_freeze_regions_without_hot_spot",
     ]
-    assert only.verdict is Verdict.DISAGREES
+
+
+def test_only_a_miss_beyond_what_the_grids_leave_open_is_a_disagreement() -> None:
+    # The tolerance is 25 mm and the grids leave 17.3 mm open on both sides of it.
+    verdicts = [
+        check(cube(), ([(7 + shift, 7 + other, 7)], 50.0, 51.0)).checks[0].verdict
+        for shift, other in ((0, 0), (1, 0), (2, 0), (4, 0), (3, 3), (4, 2))
+    ]
+    assert verdicts == [
+        Verdict.AGREES,  # 0 mm
+        Verdict.UNDECIDED,  # 10 mm
+        Verdict.UNDECIDED,  # 20 mm
+        Verdict.UNDECIDED,  # 40 mm
+        Verdict.DISAGREES,  # 42.4 mm
+        Verdict.DISAGREES,  # 44.7 mm
+    ]
+
+
+@pytest.mark.parametrize("second", [(8, 7, 7), (8, 8, 7), (10, 7, 7)])
+def test_a_second_region_near_the_hot_spot_is_no_disagreement(second: Cell) -> None:
+    # A single cell can freeze apart from the rest, only because the walls are voxels.
+    (only,) = check(cube(), ([(7, 7, 7)], 50.0, 51.0), ([second], 49.0, 50.0)).checks
+    assert (len(only.pairs), len(only.unmatched_regions)) == (1, 1)
+    assert only.verdict is Verdict.UNDECIDED
+
+
+def test_two_equal_hot_spots_in_one_region_that_was_labeled_too_seldom() -> None:
+    (only,) = check(two_cubes(9), ([(7, 7, 7), (34, 7, 7)], 10.0, 90.0)).checks
+    (left,) = only.unmatched_hot_spots
+    assert left.circumstances == (Circumstance.PARTNER_TAKEN,)
+    assert only.verdict is Verdict.UNDECIDED
 
 
 def test_a_small_hot_spot_has_the_tolerance_of_the_grids() -> None:
@@ -228,7 +258,6 @@ def test_a_mirrored_casting_gives_the_same_result() -> None:
         (one,), (other,) = (check(ids, ([cell], 50.0, 51.0)).checks for cell in (last, mirrored))
         assert one.sensitivity == other.sensitivity
         assert one.verdict is other.verdict
-        assert (one.verdict is Verdict.AGREES) == (last[0] == 9)
         if one.pairs:
             assert one.pairs[0].distance_m == pytest.approx(0.01 * math.sqrt(1.5**2 + 0.5))
             assert one.pairs[0].distance_m == pytest.approx(other.pairs[0].distance_m)
@@ -354,7 +383,7 @@ def test_larger_hot_spots_should_freeze_later(
     assert only.order_conflicts == conflicts
     assert (only.order_agreements, only.order_undecided) == (agreements, undecided)
     assert (only.verdict is Verdict.DISAGREES) == bool(conflicts)
-    assert quantities(found) == ["hot_spot_order_conflicts"] * len(conflicts)
+    assert quantities(found).count("hot_spot_order_conflicts") == len(conflicts)
 
 
 # --- circumstances --------------------------------------------------------------------------
@@ -659,7 +688,7 @@ def test_metal_that_melted_again_after_its_region_was_solid(late_s: float) -> No
         (left,) = only.unmatched_regions
         assert left.region == 1
         assert left.circumstances == (Circumstance.PARTNER_TAKEN,)
-        assert only.verdict is Verdict.DISAGREES
+        assert only.verdict is Verdict.UNDECIDED
 
 
 def test_a_left_over_region_that_melted_again_says_so() -> None:

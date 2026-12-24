@@ -66,12 +66,13 @@ What a pair is worth
 
 A pair says something only where metal could have frozen last elsewhere. ``covered_share`` is the
 share of the feeding zone that lies within the tolerance: how much of the metal would have been a
-pair. A pair is **tested** (:attr:`HotSpotPair.tested`) when the hot spot is not extended and no
-more than :data:`MAX_COVERED_SHARE` is covered. On an extended hot spot a pair at best shows that
-the metal froze last deep in the wall. It says nothing about the place along it, which a chill at
-one edge can move far.
+pair. A pair is **tested** (:attr:`HotSpotPair.tested`) when the hot spot is not extended, no more
+than :data:`MAX_COVERED_SHARE` is covered, and the size of the cells does not decide that it is a
+pair. On an extended hot spot a pair at best shows that the metal froze last deep in the wall. It
+says nothing about the place along it, which a chill at one edge can move far.
 
-So there are three verdicts (:class:`Verdict`). What is not known is never counted as agreement.
+So there are three verdicts (:class:`Verdict`). What the cells or the labeling decide is neither
+agreement nor disagreement.
 
 Order
 -----
@@ -181,11 +182,11 @@ class Verdict(StrEnum):
     """Every hot spot and every region has a partner, every pair is tested, and no two pairs are
     in the wrong order."""
     DISAGREES = "disagrees"
-    """A hot spot or a region has no partner although the run could show one, or two pairs are in
-    the wrong order."""
+    """A hot spot or a region has no partner within the tolerance and what the grids leave open, and
+    the run could show one; or two pairs are in the wrong order."""
     UNDECIDED = "undecided"
-    """Nothing disagrees, but not all of it was tested: a pair that nearly any place in the metal
-    would have made, more than one region on an extended hot spot, metal that was not solid at the
+    """Anything else: a pair that is not tested, a miss that a finer grid could turn into a pair,
+    two regions at one hot spot or two hot spots at one region, metal that was not solid at the
     end, or regions labeled too seldom."""
 
 
@@ -280,8 +281,8 @@ class HotSpotPair:
 
     @property
     def tested(self) -> bool:
-        """Whether metal could well have frozen last at a place that is no pair."""
-        return not self.extended and self.covered_share <= MAX_COVERED_SHARE
+        """Whether metal could well have frozen last at a place that is no pair, on any grid."""
+        return not (self.extended or self.limited_by_grid or self.covered_share > MAX_COVERED_SHARE)
 
 
 @dataclass(frozen=True)
@@ -793,6 +794,7 @@ def _sand_gaps(domain: MaterialDomain, zones: NDArray[np.int32], count: int) -> 
     round bodies.
 
     Only sand in the middle counts: a chill there separates the two, one beside the middle does not.
+    The narrow end of a pocket or of a groove can still count as a gap of one or two cells.
     """
     from scipy import ndimage  # heavy: keep it off the import path
 
@@ -893,6 +895,10 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
     zone_of = [_zone_of(case, region) for region in solid]
     labeled = _zones_held(case, [_cells_at_last_labeling(region) for region in solid])
     last = _zones_held(case, [_last_cells(case, region) for region in solid])
+    unmatched_regions = tuple(
+        _unmatched_region(case, solid[j], distance_m[:, j], zone_of[j], open_count > 0)
+        for j in regions_left
+    )
     unmatched_spots = tuple(
         _unmatched_hot_spot(case, i, solid, distance_m[i], labeled, last, open_count > 0)
         for i in spots_left
@@ -904,10 +910,7 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
         connectivity=given.connectivity,
         pairs=pairs,
         unmatched_hot_spots=unmatched_spots,
-        unmatched_regions=tuple(
-            _unmatched_region(case, solid[j], distance_m[:, j], zone_of[j], open_count > 0)
-            for j in regions_left
-        ),
+        unmatched_regions=unmatched_regions,
         order_conflicts=conflicts,
         order_agreements=agreements,
         order_undecided=undecided,
@@ -917,37 +920,26 @@ def _compare(case: _Case, given: LiquidRegionsResult) -> HotSpotCheck:
             for count in [len(_match(distance_m, scale * case.tolerance_m))]
         ),
         regions_not_solid=open_count,
-        verdict=_verdict(
-            pairs,
-            unmatched_spots,
-            # A region at an extended hot spot that has a partner is where the geometry has it.
-            sum(
-                not np.any(case.extended & (distance_m[:, j] <= case.tolerance_m))
-                for j in regions_left
-            ),
-            len(regions_left),
-            bool(conflicts),
-            open_count > 0,
-        ),
+        verdict=_verdict(pairs, unmatched_spots, unmatched_regions, bool(conflicts), open_count),
     )
 
 
 def _verdict(
     pairs: tuple[HotSpotPair, ...],
     unmatched_spots: tuple[UnmatchedHotSpot, ...],
-    regions_elsewhere: int,
-    regions_left: int,
+    unmatched_regions: tuple[UnmatchedRegion, ...],
     conflicts: bool,
-    metal_left: bool,
+    open_count: int,
 ) -> Verdict:
-    unseen = {Circumstance.NOT_SOLID_AT_END, Circumstance.NOT_SEPARATED}
+    near = {Circumstance.RESOLUTION, Circumstance.PARTNER_TAKEN}
+    unseen = near | {Circumstance.NOT_SOLID_AT_END, Circumstance.NOT_SEPARATED}
     if (
         conflicts
-        or regions_elsewhere
+        or any(near.isdisjoint(left.circumstances) for left in unmatched_regions)
         or any(unseen.isdisjoint(left.circumstances) for left in unmatched_spots)
     ):
         return Verdict.DISAGREES
-    if metal_left or unmatched_spots or regions_left or not all(pair.tested for pair in pairs):
+    if open_count or unmatched_spots or unmatched_regions or not all(pair.tested for pair in pairs):
         return Verdict.UNDECIDED
     return Verdict.AGREES
 
@@ -1171,9 +1163,9 @@ def _warnings(checks: tuple[HotSpotCheck, ...], matters: bool | None) -> tuple[R
             warn(
                 UNTESTED_QUANTITY,
                 float(len(untested)),
-                f"the comparison cannot show a disagreement {of} at hot spot "
-                f"{', '.join(untested)}: the geometry gives a plane or an axis there, or most of "
-                "the metal is within the tolerance",
+                f"the pair at hot spot {', '.join(untested)} {of} is no proof: the geometry gives "
+                "a plane or an axis there, most of the metal is within the tolerance, or the size "
+                "of the cells decides that it is a pair",
             )
         if check.regions_not_solid:
             warn(
