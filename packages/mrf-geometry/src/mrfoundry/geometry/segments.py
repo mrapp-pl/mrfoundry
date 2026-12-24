@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Final
 
 import numpy as np
@@ -15,6 +16,11 @@ __all__ = ["segment_crossings"]
 # slip between two triangles that share an edge: such a crossing is reported on both. A
 # numerical tolerance, not a physical constant.
 _EDGE_TOLERANCE: Final = 1e-9
+# Largest number of (segment, triangle) pairs whose boxes are compared one by one, and how
+# many of them at once. The broad phase on a grid takes less time only above that; on a few
+# large triangles and many short segments its cells took 180 MB. Software limits.
+_MAX_DIRECT_PAIRS: Final = 4_000_000
+_DIRECT_CHUNK: Final = 100_000
 
 
 def segment_crossings(
@@ -46,7 +52,7 @@ def segment_crossings(
     segment_boxes = np.stack([np.minimum(starts_m, ends_m), np.maximum(starts_m, ends_m)], axis=1)
     triangle_boxes = np.stack([triangles_m.min(axis=1), triangles_m.max(axis=1)], axis=1)
     found = [(np.empty(0, np.int64), np.empty(0, np.int64), np.empty(0))]
-    for segment, triangle in _box_pairs(segment_boxes, triangle_boxes, 0.0):
+    for segment, triangle in _near_pairs(segment_boxes, triangle_boxes):
         start, direction = starts_m[segment], ends_m[segment] - starts_m[segment]
         corner = triangles_m[triangle, 0]
         e1, e2 = triangles_m[triangle, 1] - corner, triangles_m[triangle, 2] - corner
@@ -71,3 +77,25 @@ def segment_crossings(
     new = np.ones(len(segments), dtype=bool)
     new[1:] = (np.diff(segments) != 0) | (np.diff(triangles) != 0)
     return segments[new], triangles[new], positions[new]
+
+
+def _near_pairs(
+    segment_boxes: NDArray[np.float64], triangle_boxes: NDArray[np.float64]
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """Pairs of a segment and a triangle whose boxes meet, in chunks."""
+    if len(segment_boxes) * len(triangle_boxes) > _MAX_DIRECT_PAIRS:
+        yield from _box_pairs(segment_boxes, triangle_boxes, 0.0)
+        return
+    for boxes in (segment_boxes, triangle_boxes):
+        if not np.all(np.isfinite(boxes)):
+            raise ValueError("box coordinates must be finite")
+    step = max(1, _DIRECT_CHUNK // len(triangle_boxes))
+    for start in range(0, len(segment_boxes), step):
+        block = segment_boxes[start : start + step, None]
+        meet = np.all(
+            (block[:, :, 0] <= triangle_boxes[None, :, 1])
+            & (triangle_boxes[None, :, 0] <= block[:, :, 1]),
+            axis=2,
+        )
+        segment, triangle = np.nonzero(meet)
+        yield segment + start, triangle

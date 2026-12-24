@@ -209,6 +209,8 @@ _NORMAL_CELLS = 5
 # get one each. Software parameters.
 _BALL_LINES = 128
 _MAX_BALL_SAMPLES = 1_000
+# Pairs of :data:`_SECTION_PAIR_CHUNK` that one such line counts as, for its larger memory.
+_PAIRS_PER_LINE = 4
 # Margin for rounding on the angles that rule a group of normals out. A numerical parameter.
 _ANGLE_MARGIN_RAD = 1e-6
 # Generator of the R2 sequence: the plastic number, the real root of x**3 = x + 1 (a
@@ -485,7 +487,8 @@ class _Material:
             tree = cKDTree(samples_m)
             counts = np.asarray(tree.query_ball_point(centers, radius, return_length=True))
         spread = _spread_directions(_BALL_LINES)
-        for chunk in _pair_chunks(np.arange(len(at)), counts.astype(np.int64) + _BALL_LINES):
+        lines = counts.astype(np.int64) + _BALL_LINES
+        for chunk in _pair_chunks(np.arange(len(at)), _PAIRS_PER_LINE * lines):
             near = tree.query_ball_point(centers[chunk], radius)
             samples = np.fromiter(itertools.chain.from_iterable(near), np.int64)
             query = np.concatenate([np.repeat(chunk, counts[chunk]), np.repeat(chunk, len(spread))])

@@ -3,8 +3,9 @@
 import numpy as np
 import pytest
 
+from mrfoundry.geometry import segments
 from mrfoundry.geometry.segments import segment_crossings
-from mrfoundry.geometry.t0 import cube
+from mrfoundry.geometry.t0 import cube, sphere
 
 TRIANGLE = np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]])
 
@@ -51,3 +52,15 @@ def test_lines_from_the_center_leave_a_cube_once_whatever_their_direction() -> N
 def test_coordinates_that_are_not_finite_are_refused() -> None:
     with pytest.raises(ValueError, match="finite"):
         segment_crossings(TRIANGLE, np.array([[np.nan, 0.0, 0.0]]), np.zeros((1, 3)))
+
+
+def test_the_broad_phase_does_not_change_the_crossings(monkeypatch: pytest.MonkeyPatch) -> None:
+    triangles = sphere(0.05).mesh.triangles_m
+    rng = np.random.default_rng(2247)
+    starts, ends = rng.uniform(-0.08, 0.08, size=(2, 300, 3))
+    direct = segment_crossings(triangles, starts, ends)
+    monkeypatch.setattr(segments, "_MAX_DIRECT_PAIRS", 0)
+    on_grid = segment_crossings(triangles, starts, ends)
+    assert len(direct[0]) > 100
+    for one, other in zip(direct, on_grid, strict=True):
+        assert np.array_equal(one, other)
