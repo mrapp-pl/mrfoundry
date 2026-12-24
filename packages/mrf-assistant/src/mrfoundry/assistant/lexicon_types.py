@@ -227,6 +227,12 @@ class Lexicon:
     number_words: Mapping[str, NumberWord]
     both: str
     """Words for two of two, which stand for the parts themselves without a noun."""
+    and_words: str
+    """Words between the last two items of a list."""
+    to_words: str
+    """The word between the two ends of a range: ``zones 1 to 3``."""
+    per_words: str
+    """The word before the lower unit of a ratio: ``meters per second``."""
     one: str
     """Words for 1 that are also pronouns; they count only before a unit or a part."""
     decimal_words: str

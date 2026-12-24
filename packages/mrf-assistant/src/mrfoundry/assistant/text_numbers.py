@@ -126,7 +126,9 @@ _WORD_DATE_RES: Final = (
 
 _LIST_MARKER_RE: Final = re.compile(r"(?m)^[ ]*(?:[-+•>] )?(?P<number>\d{1,2})[.)](?= +\S)")
 _SIGNS: Final = "|".join(lexicon.label_signs for lexicon in LEXICONS.values())
-_AND: Final = r"(?:, | ?[-\u2013] ?|,? (?:and|or|to|i|oraz|lub|do) )"
+_AND_WORDS: Final = "|".join(lexicon.and_words for lexicon in LEXICONS.values())
+_TO_WORDS: Final = "|".join(lexicon.to_words for lexicon in LEXICONS.values())
+_AND: Final = rf"(?:, | ?[-\u2013] ?|,? (?:{_AND_WORDS}|{_TO_WORDS}) )"
 _LABEL_NUMBER: Final = r"\d{1,3}(?![\w%])(?![.,]\d)"
 _ROMAN: Final = {
     text: number
@@ -180,7 +182,7 @@ _CONNECTOR_RE: Final = re.compile(
     rf"(?:{'|'.join(lexicon.connectors for lexicon in LEXICONS.values())})(?!\w)) ?",
     re.IGNORECASE,
 )
-_TIME_GAP_RE: Final = re.compile(r" ?(?:,|and|i|oraz)? ?")
+_TIME_GAP_RE: Final = re.compile(rf" ?(?:,|{_AND_WORDS})? ?")
 _WORD_RE: Final = re.compile(rf"{_LETTER}+\.?")
 _TOKEN_RE: Final = re.compile(rf"\S*(?:\d|{UNREADABLE})\S*")
 _CHUNK_END: Final = ".,;:!?)]}\"'»”"

@@ -159,7 +159,7 @@ _AFTER_CUT_RE: Final = re.compile(
 )
 _PART_AFTER_RE: Final = re.compile(r" \([^()\n]{1,60}\)")
 _AND_GAP_RE: Final = re.compile(
-    r"(?: \d+)? ?(?:,|/|&)? ?(?:(?:and|or|i|oraz|lub|x) (?:of )?)?(?:the |its |a |an )?",
+    rf"(?: \d+)? ?(?:,|/|&)? ?(?:(?:{_of_all('and_words')}|x) (?:of )?)?(?:the |its |a |an )?",
     re.IGNORECASE,
 )
 _OF_GAP_RE: Final = re.compile(rf"(?:[ :]|(?<!\w)(?:{_of_all('of_words')})(?!\w))*+", re.IGNORECASE)
