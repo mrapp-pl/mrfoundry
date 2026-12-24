@@ -751,7 +751,7 @@ class FieldPanel(QDockWidget):
                 "the grid cannot tell to which one it is joined best. Equal parts of the casting "
                 "can get different zones, so do not rely on the volume and the modulus of these "
                 "zones. A finer voxel spacing may not change that."
-            ).format(share=self.number(f"{warning.value * 100.0:.0f}"))
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "

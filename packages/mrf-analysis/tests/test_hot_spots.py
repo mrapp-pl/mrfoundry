@@ -1297,7 +1297,7 @@ def test_a_wall_that_joins_equal_bosses_and_goes_to_one_of_them_warns() -> None:
     assert 0.5 < warning.value < 1.0
     others = [str(spot.zone) for spot in analysis.hot_spots if spot.zone != owner.zone]
     assert f"of the volume of zone {owner.zone} (" in warning.message
-    assert f"belong to zone {', '.join(others)}:" in warning.message
+    assert f"belong to zones {', '.join(others)}:" in warning.message
 
 
 def test_zones_that_share_a_floor_evenly_do_not_warn() -> None:
@@ -1329,3 +1329,38 @@ def test_undecided_basins_follow_the_widest_ways() -> None:
     # Just outside the tolerance.
     assert _undecided_basins([(0, 2, 5.0), (1, 2, 6.001)], hot, [0, 1, 1]) == {}
     assert _undecided_basins([(0, 2, 5.0), (1, 2, 6.0)], hot, [0, 1, 1]) == {2: {0}}
+    # A narrow pass on the way counts, however wide the one after it: basin 3 reaches zone 1 over 5
+    # only, although its own neighbor 2 is joined to hot spot 1 over 9.
+    assert _undecided_basins([(0, 3, 8.0), (3, 2, 5.0), (2, 1, 9.0)], hot, [0, 1, 1, 0]) == {}
+    # Basin 3 hangs by a narrow root on basin 2, which clearly belongs to zone 0.
+    assert _undecided_basins([(0, 2, 9.0), (1, 2, 5.0), (2, 3, 3.0)], hot, [0, 1, 0, 0]) == {}
+
+
+def test_many_undecided_zones_are_counted() -> None:
+    hot = {b: b for b in range(12)}
+    found = _undecided_basins([(b, 12, 5.0) for b in range(12)], hot, [*range(12), 0])
+    assert found == {12: set(range(1, 12))}
+    warning = hot_spots_module._undecided_warning(1, 0.5, sorted(found[12]))
+    assert "belong to zones 2, 3, 4, 5, 6, 7, 8, 9 and 3 more:" in warning.message
+
+
+def _lump_between_blocks(second_bar_mm: int) -> HotSpotAnalysis:
+    """Block 60, bar 20, lump 24, a second bar and block 60 (mm), in a row."""
+    parts = [(0, 60, 60), (60, 100, 20), (100, 124, 24), (124, 164, second_bar_mm), (164, 224, 60)]
+    boxes = [((x0 / 1e3, -w / 2e3, -w / 2e3), (x1 / 1e3, w / 2e3, w / 2e3)) for x0, x1, w in parts]
+    mesh = t0.boxes_union_mesh(boxes)
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    return find_hot_spots(distance_field_m(generate_voxel_grid(surface, 2e-3)))
+
+
+def test_the_tolerance_is_half_a_voxel_diagonal() -> None:
+    # Radii of 10 and 9 mm differ by less than half a diagonal (1.73 mm), 10 and 8 mm by more.
+    (warning,) = _undecided(_lump_between_blocks(18))
+    assert warning.value is not None
+    assert hot_spots_module.UNDECIDED_VOLUME_FRACTION < warning.value < 0.13
+    assert not _undecided(_lump_between_blocks(16))
+
+
+def test_a_small_undecided_share_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hot_spots_module, "UNDECIDED_VOLUME_FRACTION", 0.13)
+    assert not _undecided(_lump_between_blocks(18))

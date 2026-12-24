@@ -250,16 +250,6 @@ hot spot whose zone holds it carries a warning
 (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters):
 its zone, and the zone modulus, may cover two hot spots.
 
-Metal without a hot spot of its own, such as a bar between two blocks or a wall that joins
-several bosses, goes as a whole to the zone it reaches over the widest pass. When it reaches
-several zones over passes that differ by at most :data:`UNDECIDED_PASS_DIAGONALS` voxel
-diagonals, the grid cannot tell which one that is, and equal parts of a casting can get very
-different zones. A zone with more than :data:`UNDECIDED_VOLUME_FRACTION` of such undecided
-volume carries a warning (:data:`HOT_SPOT_UNDECIDED_VOLUME_QUANTITY`, the share) that names the
-other zones. The modulus of the zone, and those of the others, then depend on the split. No
-warning is no proof that the split is right: metal that the steepest ascent leads to a hot spot
-directly is not checked, and a pass that is clearly wider can still give an uneven split.
-
 On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
 against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
 at others, where ``n`` is the whole part of the thickness along that line in voxel edges ``h``.
@@ -275,6 +265,19 @@ for an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate,
 stayed below the limit. The exact field does not have this false alarm: a spurious prominence
 is at most half a voxel diagonal there (see "Threshold"), which is not above the limit. On the
 same plate and spacings it was at most 0.28 voxel diagonals.
+
+Metal without a hot spot of its own, such as a wall that joins several bosses or a bar between
+two blocks, can go as a whole to the zone it reaches over the widest pass. (A bar along the grid
+axes has a flat ridge and is shared by proximity, see step 1; tilted, it gets a maximum of its
+own.) When other zones are reached over passes at most :data:`UNDECIDED_PASS_DIAGONALS` voxel
+diagonals narrower, the grid cannot tell which one is the right one, and equal parts of a casting
+can get very different zones. A zone with more than :data:`UNDECIDED_VOLUME_FRACTION` of such
+undecided volume carries a warning (:data:`HOT_SPOT_UNDECIDED_VOLUME_QUANTITY`, the share) that
+names the other zones. The modulus of the zone, and those of the others, then depend on the split.
+No warning is no proof that the split is right: metal that the steepest ascent leads to a hot spot
+directly is not checked. Four equal bosses on the walls of an open housing got zones of 106 to 193
+cm3 that way without this warning. On the field of a bare grid a pass can be off by a whole voxel
+diagonal, so undecided metal can be missed there.
 
 Memory and time
 ---------------
@@ -343,6 +346,8 @@ __all__ = [
     "HOT_SPOT_UNDECIDED_VOLUME_QUANTITY",
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
+    "UNDECIDED_PASS_DIAGONALS",
+    "UNDECIDED_VOLUME_FRACTION",
     "UNRESOLVED_PROMINENCE_FRACTION",
     "HotSpot",
     "HotSpotAnalysis",
@@ -382,20 +387,23 @@ meters."""
 
 UNDECIDED_PASS_DIAGONALS: Final = 0.5
 """Two passes that differ by at most this many voxel diagonals count as equally wide in the
-warning about undecided metal (module docstring, "Warnings"). A numerical tolerance: the bound
-of the error of a radius on a field measured to the surface; not a physical constant."""
+warning about undecided metal (module docstring, "Warnings"). A numerical tolerance: a radius
+read at the voxel centers of a field measured to the surface is up to half a voxel diagonal too
+small, so the difference of two of them is off by at most as much. (A very short neck can also
+read too wide.) Not a physical constant."""
 
 UNDECIDED_VOLUME_FRACTION: Final = 0.1
 """Largest share of the volume of a zone that may be undecided without a warning (module
-docstring, "Warnings"). Our own choice for a numerical tolerance; not a physical constant."""
+docstring, "Warnings"). Our own choice, not a physical constant: the volume to feed is then
+uncertain by up to a tenth. The modulus can change by more, since the undecided metal is mostly
+thin: with a share of 15 % two equal blocks had 9.1 and 10.3 mm."""
 
 HOT_SPOT_UNDECIDED_VOLUME_QUANTITY: Final = "hot_spot_undecided_volume"
 """Quantity name of the warning about metal that several zones reach equally well; its value is
 the share of it in the volume of the zone that got it."""
 
 _NAMED_ZONES: Final = 8
-"""Zones that the search of the undecided metal follows per basin, the nearest in pass first:
-enough to name them; the warning itself needs two."""
+"""Most zones that the warning about undecided metal names; it counts the rest."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
 _OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
@@ -697,43 +705,48 @@ def _undecided_zones(
     basin_zone: NDArray[np.int64],
     tolerance_m: float,
 ) -> dict[int, set[int]]:
-    """The basins without a hot spot that reach other zones over a pass at most ``tolerance_m``
-    narrower than the one to their own zone, each with those zones (0-based).
+    """The basins without a hot spot that could as well belong to other zones, each with those
+    zones (0-based).
 
     ``edges`` are the touching basins and their passes, ``zone_of_hot`` the zone of every basin
-    with a hot spot. The width of a way is its narrowest pass, and a way does not lead through
-    another hot spot. The zones reach a basin in the order of decreasing width.
+    with a hot spot. The width of a way is its narrowest pass. From every basin, a step to a
+    neighbor counts as equally good when its pass is at most ``tolerance_m`` narrower than the
+    widest way from that basin to any hot spot; the zones are those of the hot spots that such
+    steps reach. The comparison is made at every basin again, so metal that hangs by a narrow
+    root on clearly decided metal is decided too.
     """
     links: dict[int, list[tuple[int, float]]] = {}
     for a, b, width in zip(*(column.tolist() for column in edges), strict=True):
         links.setdefault(a, []).append((b, width))
         links.setdefault(b, []).append((a, width))
-    reached: dict[int, dict[int, float]] = {}
-    # (-width, zone, basin), widest first.
+    # The widest way from every basin to any hot spot, widest first.
+    widest: dict[int, float] = {}
     queue = [
-        (-width, zone, other)
-        for basin, zone in zone_of_hot.items()
+        (-width, other)
+        for basin in zone_of_hot
         for other, width in links.get(basin, ())
         if other not in zone_of_hot
     ]
     heapq.heapify(queue)
     while queue:
-        negative, zone, basin = heapq.heappop(queue)
-        widths = reached.setdefault(basin, {})
-        if zone in widths or len(widths) == _NAMED_ZONES:
+        negative, basin = heapq.heappop(queue)
+        if basin in widest:
             continue
-        widths[zone] = -negative
+        widest[basin] = -negative
         for other, width in links[basin]:
-            if other not in zone_of_hot and zone not in reached.get(other, ()):
-                heapq.heappush(queue, (max(negative, -width), zone, other))
-    undecided = {}
-    for basin, widths in reached.items():
-        limit = max(widths.values()) - tolerance_m
-        others = {zone for zone, width in widths.items() if width >= limit}
-        others.discard(int(basin_zone[basin]))
-        if others:
-            undecided[basin] = others
-    return undecided
+            if other not in zone_of_hot and other not in widest:
+                heapq.heappush(queue, (max(negative, -width), other))
+    # The zones that the steps reach: spread each zone against the steps until nothing changes.
+    zones: dict[int, set[int]] = {basin: set() for basin in widest}
+    changed = [(basin, zone) for basin, zone in zone_of_hot.items()]
+    while changed:
+        reached, zone = changed.pop()
+        for basin, width in links.get(reached, ()):
+            if basin in zones and zone not in zones[basin] and width >= widest[basin] - tolerance_m:
+                zones[basin].add(zone)
+                changed.append((basin, zone))
+    undecided = {basin: found - {int(basin_zone[basin])} for basin, found in zones.items()}
+    return {basin: others for basin, others in undecided.items() if others}
 
 
 def _triple(index: NDArray[np.int64]) -> tuple[int, int, int]:
@@ -827,7 +840,10 @@ def _too_few_voxels_texts(count: float) -> tuple[str, str]:
 
 def _undecided_warning(zone: int, share: float, others: list[int]) -> RuleWarning:
     """The warning that ``share`` of ``zone`` could as well belong to ``others`` (0-based)."""
-    names = ", ".join(str(other + 1) for other in others)
+    names = ", ".join(str(other + 1) for other in others[:_NAMED_ZONES])
+    if len(others) > _NAMED_ZONES:
+        names += f" and {len(others) - _NAMED_ZONES} more"
+    word = "zone" if len(others) == 1 else "zones"
     share_text, limit_text = outside_limit_texts(
         share * 100.0, UNDECIDED_VOLUME_FRACTION * 100.0, side="above", value_spec=".0f"
     )
@@ -838,10 +854,10 @@ def _undecided_warning(zone: int, share: float, others: list[int]) -> RuleWarnin
         valid_range=ValidityRange(min=0.0, max=UNDECIDED_VOLUME_FRACTION, unit="1"),
         message=(
             f"{share_text} % of the volume of zone {zone} (at most {limit_text} % allowed) could "
-            f"as well belong to zone {names}: it has no hot spot of its own, and the grid cannot "
-            "tell which zone it is joined to best; equal parts of the casting can get different "
-            "zones, so the volume and the modulus of these zones are unreliable, and a finer grid "
-            "may not change that"
+            f"as well belong to {word} {names}: this metal has no hot spot of its own, and the "
+            "grid cannot tell which zone it is joined to best; equal parts of the casting can get "
+            "different zones, so the volume and the modulus of these zones are unreliable, and a "
+            "finer grid may not change that"
         ),
     )
 
