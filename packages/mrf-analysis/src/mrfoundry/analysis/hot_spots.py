@@ -61,9 +61,11 @@ or from the tip of a corner tilted against the grid, whose voxels touch in the s
 surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_mesh`):
 
 * Voxels connected through voxel faces are one body. Bodies closer together than the grid can
-  separate are therefore joined, as before, and can have a neck between them; the warning
+  separate are therefore joined, as before, and can have a neck between them. Where faces of the
+  bodies lie opposite each other, the warning
   :data:`~mrfoundry.analysis.distance_analysis.BODY_GAP_QUANTITY` of the distance field names
-  that gap. Only a finer grid tells them apart.
+  that gap. Where only their edges come close, nothing warns: 4 of 24 tilted grids of two cubes,
+  with gaps of 0.13 to 0.5 voxels, gave such a neck (issue #2190). A finer grid tells them apart.
 * Two voxels that touch only at an edge or a corner are in the same body when they lie in the
   same body of the surface mesh (:func:`mrfoundry.geometry.separate_bodies.separate_bodies`:
   shells that touch or overlap are one body, a cavity belongs to the body around it). The body
@@ -336,7 +338,8 @@ the rest of the analysis:
 * a tilted cylinder in a sleeve, whose long thin triangles lie side by side: 0.5 s with 4320
   triangles. The search for the bodies alone takes 2.4 s with 12000 triangles and 9 s with 24000.
 
-A field without its nearest triangles (one read from a file) takes up to 0.7 s more.
+A field without its nearest triangles (one read from a file, or one of bodies that nearly touch)
+takes up to 0.7 s more.
 
 Feeding-zone moduli
 -------------------
