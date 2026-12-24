@@ -17,6 +17,7 @@ import json
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ from cases import (  # type: ignore[import-not-found]
     RISER,
     SAND,
     SAND_CONTACT_W_PER_M2_K,
-    SLEEVE,
+    TABLE,
     Case,
     make_domain,
     make_materials,
@@ -50,7 +51,18 @@ from graded_grid import (  # type: ignore[import-not-found]
 )
 from outcome import Outcome, compare, run_case  # type: ignore[import-not-found]
 
-from mrfoundry.solid import ConductionProblem, NativeUpdateStep, ThermalState
+from mrfoundry.mesh import MaterialDomain
+from mrfoundry.solid import (
+    ConductionProblem,
+    NativeUpdateStep,
+    OuterConditions,
+    RunSettings,
+    Side,
+    SymmetryPlane,
+    ThermalState,
+    Thermocouple,
+    simulate_solidification,
+)
 from mrfoundry.solid.conduction import step_limit
 from mrfoundry.solid.run_setup import set_up_run
 
@@ -63,7 +75,12 @@ def problem_of(case: Case) -> ConductionProblem:
 
 
 def run_graded(
-    case: Case, grading: Grading, *, threads: int = 1, safety_factor: float = SAFETY, **settings: Any
+    case: Case,
+    grading: Grading,
+    *,
+    threads: int = 1,
+    safety_factor: float = SAFETY,
+    **settings: Any,
 ) -> Outcome:
     """Freeze ``case`` on the graded grid, with the thermocouples read on that grid."""
     made: list[GradedUpdateStep] = []
@@ -157,7 +174,7 @@ def doubled_widths_m(sand_m: float, voxel_m: float, layers: Sequence[int]) -> li
     widths: list[float] = []
     left, size = round(sand_m / voxel_m), 1
     for count in [*layers, None]:
-        while left >= size and count != 0:
+        while left >= size and count != 0:  # None: all that is left
             widths.append(size * voxel_m)
             left -= size
             count = None if count is None else count - 1
@@ -181,7 +198,7 @@ def plate(
     metal_voxel_m: float,
     widths_m: Sequence[float],
     contact_w_per_m2_k: float = SAND_CONTACT_W_PER_M2_K,
-    times_s: Sequence[float] = (),
+    times_s: Any = (),
     shells: int = 0,
 ) -> Any:
     """A plate in sand of the given cells, with an implicit integrator: no error of the step."""
@@ -193,9 +210,7 @@ def plate(
         sand = radial.graded_edges_m(half_m, half_m + sand_m, shells, study.REFERENCE_GRADING)
     sand_m = sand[-1] - half_m
     return radial.solve(
-        radial.RadialCase(
-            "plate", half_m, sand_m, contact_w_per_m2_k, study.POUR_K, study.MOLD_K
-        ),
+        radial.RadialCase("plate", half_m, sand_m, contact_w_per_m2_k, study.POUR_K, study.MOLD_K),
         study.METAL,
         study.SAND,
         metal,
@@ -212,6 +227,7 @@ def plate_part(args: argparse.Namespace) -> None:
         (0.020, 0.0050, 800.0),
         (0.020, 0.0025, 800.0),
         (0.020, 0.00125, 800.0),
+        (0.020, 0.000625, 800.0),
         (0.060, 0.0025, 800.0),
         (0.020, 0.0025, 1e12),
         (0.060, 0.0025, 1e12),
@@ -231,7 +247,15 @@ def plate_part(args: argparse.Namespace) -> None:
         rows: list[tuple[str, list[float]]] = [("uniform", uniform)]
         rows += [
             (f"double {layers}", doubled_widths_m(sand_m, voxel_m, layers))
-            for layers in ((1, 1), (2, 1), (2, 2), (3, 2), (4, 2), (6, 2), (8, 2), (8, 4), (12, 4))
+            for layers in ((2, 2), (4, 2), (4, 4), (6, 4), (8, 4), (8, 8), (12, 8))
+        ]
+        rows += [
+            (f"double {layers}, 2 levels", doubled_widths_m(sand_m, voxel_m, (*layers, 10**6)))
+            for layers in ((2,), (4,), (6,), (8,))
+        ]
+        rows += [
+            (f"double, always {count}", doubled_widths_m(sand_m, voxel_m, (count,) * 9))
+            for count in (4, 6, 8, 12, 16)
         ]
         rows += [
             (f"grow {fine} x{ratio}", growing_widths_m(sand_m, voxel_m, fine, ratio))
@@ -286,14 +310,14 @@ def rectilinear_count(case: Case, fine: int, ratio: float) -> int:
 def voxel_for(cells: float, case: Case) -> float:
     """The voxel size that gives the box of ``case`` about this many cells, a part of 40 mm."""
     box_m3 = (0.120 + 2 * case.sand_m) * (0.080 + 2 * case.sand_m) * (0.128 + 2 * case.sand_m)
-    return 0.040 / round(0.040 / (box_m3 / cells) ** (1.0 / 3.0))
+    return float(0.040 / round(0.040 / (box_m3 / cells) ** (1.0 / 3.0)))
 
 
 def count_part(args: argparse.Namespace) -> None:
     """Cells of both variants, and the updates if each level took steps of its own."""
     print("| cells asked | sand, mm | voxel, mm | uniform | metal | grid | cells | saved |")
     print("|---|" + "---:|" * 4 + "---|" + "---:|" * 2)
-    for sand_mm in (40.0, 100.0):
+    for sand_mm in args.sands:
         for cells in args.cells:
             case = Case("", 1.0, sand_m=sand_mm / 1e3)
             case = Case("", voxel_for(cells, case), sand_m=sand_mm / 1e3)
@@ -316,42 +340,234 @@ def count_part(args: argparse.Namespace) -> None:
 # ---- the reverse idea ----------------------------------------------------------------------
 
 
-def finer_part(args: argparse.Namespace) -> None:
-    """Sand finer than the metal in 3D, against ever finer uniform grids of the same staircase."""
-    case = next(c for c in variants(args.voxel_mm / 1e3) if c.name == args.case[0])
-    print("| grid | cells | steps | step wall, s | last time, s | mean time, s | curves at 100 s |")
-    print("|---|" + "---:|" * 6)
-    everything = 10**6  # more layers than there are: a uniform grid
-    for text in args.layers:
-        head, _, tail = text.partition(":")
-        p = int(head)
-        if tail == "all":
-            # Metal stays at level p, all sand at level 0.
-            grading = Grading((everything,) * p, p)
-        else:
-            grading = Grading(tuple(int(n) for n in tail.split(",") if n), p)
-        start = time.perf_counter()
-        ours = run_graded(case, grading, observe=False, safety_factor=args.safety)
-        if args.out:
-            ours.save(Path(args.out) / f"finer_{args.voxel_mm:g}_{text.replace(':', '_')}.npz")
-        levels = ours.extra["graded_cells"]
-        curves = {
-            k: round(float(np.interp(100.0, ours.curve_time_s, v)), 1)
-            for k, v in ours.curves_k.items()
-        }
-        solid = ours.solidification_time_s
+@dataclass(frozen=True)
+class Solid:
+    """A domain with what a run needs, for grids that ``run_case`` cannot make."""
+
+    domain: MaterialDomain
+    materials: Any
+    outer: OuterConditions
+    points: tuple[Thermocouple, ...]
+
+
+def cube(voxels: int, contact_w_per_m2_k: float) -> Solid:
+    """One eighth of the cube of 40 mm of the accuracy study, in 30 mm of sand."""
+    half = voxels // 2
+    voxel_m = 0.020 / half
+    cells = half + round(0.030 / voxel_m)
+    ids = np.full((cells,) * 3, SAND, dtype=np.uint8)
+    ids[(slice(None, half),) * 3] = CASTING
+    middle = 1e-6  # beside the axis: the nearest cells, without a choice between two
+    points = {
+        "center": (middle,) * 3,
+        "sand, 5 mm": (0.025, middle, middle),
+        "sand, 12 mm": (0.032, middle, middle),
+    }
+    return Solid(
+        MaterialDomain(ids, (0.0, 0.0, 0.0), (voxel_m,) * 3, TABLE),
+        study.solver_materials(study.METAL, study.SAND, contact_w_per_m2_k),
+        OuterConditions({side: SymmetryPlane() for side in (Side.X_MIN, Side.Y_MIN, Side.Z_MIN)}),
+        tuple(Thermocouple(name, at) for name, at in points.items()),
+    )
+
+
+def bracket(case: Case, split: int) -> Solid:
+    """A bracket with every cell cut into ``split`` cells per edge: the same staircase."""
+    domain = make_domain(case)
+    ids = domain.material_ids
+    for axis in range(3):
+        ids = np.repeat(ids, split, axis=axis)
+    domain = MaterialDomain(ids, domain.origin_m, (case.voxel_m / split,) * 3, TABLE)
+    return Solid(domain, make_materials(case), make_outer(case), tuple(make_thermocouples(case)))
+
+
+def freeze(solid: Solid, grading: Grading, safety_factor: float) -> tuple[Any, Any, float]:
+    """The result of the solver, the graded step and the time step used."""
+    problem = set_up_run(solid.domain, solid.materials, FILL, solid.outer).problem
+    limit_s = float(GradedGrid(problem, [SAND], grading).step_limits_s().min())
+    step_s = safety_factor * min(limit_s, step_limit(problem).time_step_s)
+    made: list[GradedUpdateStep] = []
+
+    def factory(problem: ConductionProblem) -> GradedUpdateStep:
+        made.append(
+            GradedUpdateStep(
+                problem,
+                domain=solid.domain,
+                sand_ids=[SAND],
+                grading=grading,
+                thermocouples=solid.points,
+            )
+        )
+        return made[-1]
+
+    result = simulate_solidification(
+        solid.domain,
+        solid.materials,
+        initial=FILL,
+        settings=RunSettings(1e4, time_step_s=step_s, stop_when_solid=True),
+        outer=solid.outer,
+        update_step=factory,
+    )
+    return result, made[0], step_s
+
+
+def _grading(text: str) -> Grading:
+    """``p:4,4`` is ``Grading((4, 4), p)``; ``all`` keeps sand of the base cells everywhere."""
+    head, _, tail = text.rpartition(":")
+    p = int(head or 0)
+    if tail == "all":
+        return Grading((10**4,) * p, p)
+    return Grading(tuple(int(n) for n in tail.split(",") if n), p)
+
+
+CUBE_GRIDS = {
+    4: ("", "1:all", "1:2,2", "1:4,2", "2:all", "2:4,2", "2:4,4", "2:8,4", "3:4,4,4", "3:8,4,2"),
+    8: ("", "4", "1:all", "1:4", "1:4,2", "1:8,2", "2:all", "2:4,4", "2:8,4", "3:8,4,4"),
+    16: ("", "1:4,4", "1:8,4", "2:8,4,4"),
+    32: ("",),
+}
+CUBE_REFERENCES_S = {300.0: 149.9, 3000.0: 95.1, 1e12: 88.0}
+"""Extrapolated uniform grids, docs/measurements/solid-convergence.md. Not independent."""
+
+
+def cube_part(args: argparse.Namespace) -> None:
+    """Sand finer than the metal around a cube, against the accuracy study."""
+    for contact, exact_s in CUBE_REFERENCES_S.items():
+        print(f"\nh = {contact:g} W/(m2 K), reference {exact_s} s")
         print(
-            f"| {text} | {sum(levels)} {levels} | {ours.steps} | {ours.step_wall_s:.1f} | "
-            f"{np.nanmax(solid):.3f} | {np.nanmean(solid):.3f} | {json.dumps(curves)} | "
-            f"{time.perf_counter() - start:.0f} s",
+            "| voxels per edge | sand | cells | steps | cells x steps | last time, s | error | "
+            "center, K | sand 5 mm, K | sand 12 mm, K |"
+        )
+        print("|---:|---|" + "---:|" * 8)
+        _result, step, _ = freeze(cube(32, contact), Grading(()), args.safety)
+        finest = {name: (np.array(step.time_s), values) for name, values in step.curves_k.items()}
+        times = np.linspace(0.0, exact_s, 1001)
+        for voxels, gradings in CUBE_GRIDS.items():
+            for text in gradings:
+                result, step, _ = freeze(cube(voxels, contact), _grading(text), args.safety)
+                last_s = float(np.nanmax(result.solidification_time_s))
+                gaps = [
+                    np.max(
+                        np.abs(
+                            np.interp(times, step.time_s, step.curves_k[name])
+                            - np.interp(times, *finest[name])
+                        )
+                    )
+                    for name in finest
+                ]
+                steps = result.time_step.step_count
+                print(
+                    f"| {voxels} | {text or 'uniform'} | {step.grid.cells} | {steps} | "
+                    f"{step.grid.cells * steps:.2e} | {last_s:.2f} | "
+                    f"{_share(last_s / exact_s - 1.0)} | "
+                    + " | ".join(f"{gap:.0f}" for gap in gaps)
+                    + " |",
+                    flush=True,
+                )
+
+
+def finer_part(args: argparse.Namespace) -> None:
+    """Sand finer than the metal around a bracket. ``2x1:8,4``: every cell cut in 2 first."""
+    case = next(c for c in variants(args.voxel_mm / 1e3) if c.name == args.case[0])
+    print("| grid | cells | steps | cells x steps | last time, s | mean time, s | at 100 s, K |")
+    print("|---|" + "---:|" * 6)
+    for text in args.layers:
+        split, _, rest = text.rpartition("x")
+        result, step, _ = freeze(bracket(case, int(split or 1)), _grading(rest), args.safety)
+        curves = {
+            name: round(float(np.interp(100.0, step.time_s, values)), 1)
+            for name, values in step.curves_k.items()
+        }
+        solid, steps = result.solidification_time_s, result.time_step.step_count
+        print(
+            f"| {text} | {step.grid.cells} {step.grid.cells_per_level} | {steps} | "
+            f"{step.grid.cells * steps:.2e} | {np.nanmax(solid):.3f} | {np.nanmean(solid):.3f} | "
+            f"{json.dumps(curves)} | wall {step.grid.wall_s:.0f} s",
             flush=True,
         )
 
 
-def interface_test(cells: int, levels: int, *, oblique: bool) -> tuple[float, float, float]:
-    """Largest errors of a steady field that is linear and oblique, or a smooth product, in one
-    material of constant conductivity. See :func:`interface_part`."""
-    raise NotImplementedError
+# ---- the face between two levels -------------------------------------------------------------
+
+
+def interface_test(cells: int, layers: tuple[int, ...], end_s: float) -> dict[str, float]:
+    """Errors of ``cos(pi x) cos(pi y) cos(pi z)``, which decays at a known rate in a closed cube.
+
+    One material of constant properties fills a cube of 1 m. A block in one corner region counts
+    as "not sand", so that the levels lie around it. The gradient is oblique to their faces nearly
+    everywhere. Errors are in shares of the amplitude: over the volume, the largest one, and the
+    largest one in the base cells that touch a larger cell.
+    """
+    constant = radial.Medium(1600.0, (300.0, 1800.0), (1000.0, 1000.0), (1.0, 1.0))
+    materials = make_materials(Case("", 0.004))
+    materials |= {
+        name: material
+        for name, material in study.solver_materials(study.METAL, constant, 800.0).items()
+        if name == "fictitious_sand"
+    }
+    model = set_up_run(
+        make_domain(Case("", 0.004)), materials, FILL, make_outer(Case("", 0.004))
+    ).problem
+    heat, conducts = model.enthalpy_tables[SAND], model.conductivity_tables[SAND]
+    ids = np.full((cells,) * 3, SAND, dtype=np.uint8)
+    ids[(slice(cells // 4, cells // 2),) * 3] = CHILL
+    contact = np.full((256, 256), np.inf)
+    contact[1:, 1:] = 0.0
+    problem = ConductionProblem(
+        ids,
+        (1.0 / cells,) * 3,
+        {SAND: heat, CHILL: heat},
+        {SAND: conducts, CHILL: conducts},
+        contact,
+        (),
+        (300.0, 1800.0),
+    )
+    grid = GradedGrid(problem, [SAND], Grading(layers))
+    size = 1 << grid.level.astype(np.int64)
+    at_m = (grid.corner + size[:, None] / 2.0) / cells
+    shape = np.prod(np.cos(np.pi * at_m), axis=1)
+    grid.temperature_k[:] = 1050.0 + 700.0 * shape
+    capacity = 1600.0 * 1000.0
+    grid.enthalpy_j_per_m3[:] = capacity * (grid.temperature_k - 300.0)
+    steps = int(np.ceil(end_s / (0.25 * grid.step_limits_s().min())))
+    grid.advance(end_s / steps, steps)
+    decay = np.exp(-3.0 * np.pi**2 / capacity * end_s)
+    error = np.abs((grid.temperature_k - 1050.0) / 700.0 - decay * shape)
+    volume = size.astype(np.float64) ** 3
+    beside = np.zeros(grid.cells, dtype=np.bool_)
+    for run in grid.runs[grid.runs["flags"] >= 16]:
+        first = run["upper"] if run["flags"] & 4 else run["lower"]
+        beside[first : first + run["count"]] = True
+    return {
+        "cells": float(grid.cells),
+        "mean": float(np.sqrt(np.sum(volume * error**2) / np.sum(volume))),
+        "max": float(error.max()),
+        "beside a larger cell": float(error[beside].max()) if beside.any() else 0.0,
+    }
+
+
+def interface_part(_: argparse.Namespace) -> None:
+    """Order of the error with levels at fixed places."""
+    print("| base cells per edge | grid | cells | mean | order | max | order | beside | order |")
+    print("|---:|---|" + "---:|" * 7)
+    for name, share in (("uniform", ()), ("one level", (8,)), ("two levels", (16, 16))):
+        before: dict[str, float] = {}
+        last = 1
+        for cells in (16, 32, 64, 96):
+            if share and cells % (share[0] * 2) and cells < 2 * share[0]:
+                continue
+            layers = tuple(max(1, cells // part >> i) for i, part in enumerate(share))
+            found = interface_test(cells, layers, 0.02 * 1.6e6)
+            row = f"| {cells} | {name} {layers} | {found['cells']:.0f}"
+            for key in ("mean", "max", "beside a larger cell"):
+                order = (
+                    np.log(before[key] / found[key]) / np.log(cells / last)
+                    if before.get(key)
+                    else np.nan
+                )
+                row += f" | {found[key]:.2e} | {order:.2f}"
+            before, last = found, cells
+            print(row + " |", flush=True)
 
 
 # ---- speed ---------------------------------------------------------------------------------
@@ -375,9 +591,10 @@ def speed_part(args: argparse.Namespace) -> None:
         old, new = (ThermalState(a.copy(), b.copy()) for a, b in [_pair(state)] * 2)
         walls = []
         for _ in range(args.steps):
-            start = time.perf_counter()
+            start = time.process_time() if args.cpu else time.perf_counter()
             core.advance(old, new, step_s)
-            walls.append(time.perf_counter() - start)
+            end = time.process_time() if args.cpu else time.perf_counter()
+            walls.append(end - start)
             old, new = new, old
         best = float(np.median(walls))
         print(f"| native | {threads} | {size} | {best * 1e3:.2f} | {best / size * 1e9:.1f} | 33 |")
@@ -389,8 +606,9 @@ def speed_part(args: argparse.Namespace) -> None:
             grid.enthalpy_j_per_m3[:] = state.enthalpy_j_per_m3[at]
             grid.temperature_k[:] = state.temperature_k[at]
             grid.wall_s = 0.0
+            start = time.process_time()
             grid.advance(step_s, args.steps, threads)
-            wall = grid.wall_s / args.steps
+            wall = (time.process_time() - start if args.cpu else grid.wall_s) / args.steps
             print(
                 f"| blocks {text or 'none'} | {threads} | {grid.cells} | {wall * 1e3:.2f} | "
                 f"{wall / grid.cells * 1e9:.1f} | {memory:.0f} | {grid.runs.size} runs, "
@@ -406,21 +624,26 @@ def _pair(state: ThermalState) -> tuple[Any, Any]:
 def main() -> int:
     """Run one part."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("part", choices=("plate", "interface", "count", "cases", "finer", "speed"))
+    parser.add_argument(
+        "part", choices=("plate", "interface", "count", "cases", "cube", "finer", "speed")
+    )
     parser.add_argument("--voxel-mm", type=float, default=4.0)
     parser.add_argument("--sand-mm", type=float, default=40.0)
+    parser.add_argument("--sands", type=float, nargs="+", default=[40.0, 100.0], help="mm")
     parser.add_argument("--layers", nargs="+", default=["4,2"])
     parser.add_argument("--case", nargs="*", default=[])
     parser.add_argument("--cells", type=float, nargs="+", default=[1e6, 1e7])
     parser.add_argument("--threads", type=int, nargs="+", default=[1])
     parser.add_argument("--steps", type=int, default=20)
+    parser.add_argument("--cpu", action="store_true", help="processor time, not wall time")
     parser.add_argument("--safety", type=float, default=SAFETY)
-    parser.add_argument("--out")
     args = parser.parse_args()
     {
         "plate": plate_part,
+        "interface": interface_part,
         "count": count_part,
         "cases": cases_part,
+        "cube": cube_part,
         "finer": finer_part,
         "speed": speed_part,
     }[args.part](args)

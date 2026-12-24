@@ -41,16 +41,20 @@ both directions of the face. With the gradient ``(g_n, g_1, g_2)`` the formula g
 
 * The second and third part come from the shift ``h / 2`` over the distance ``3 h / 2``. **They do
   not become smaller with h**: the flux through one small face is inconsistent, of order 0. Their
-  signs are opposite on the four small faces of a large one. So the large cell gets the right heat
-  (to first order), and heat is only moved around among the four small cells. The temperatures of
-  those change by about ``h * g_1`` over a few cells, and the pattern dies away over a distance of
-  about ``h``.
-* The part ``O(h)`` is there because the face is not in the middle between the centers. In the
-  balance of a cell it is divided by ``h``, so the local error is again of order 0, in one layer of
-  cells only. The two errors of the layer cancel each other to first order.
-* An error of order 0 in a layer whose sum is of order ``h`` leaves an error of second order far
-  from it, like the graded shells of ``tools/radial_solidification.py``, and one of first to second
-  order beside it. :func:`interface_test` in ``graded_study.py`` measures it.
+  signs are opposite on the four small faces of a large one, so the large cell gets the right heat
+  to first order, and heat is only moved around among the four small cells. Those change by about
+  ``h * g_1``, a pattern that dies away over a distance of about ``h``. It also changes the heat
+  that flows ALONG the face, by a share of order 1 in a layer of the width ``h``. Seen from afar
+  that is a source of the size ``h`` times the second derivatives along the face: an error of FIRST
+  order everywhere.
+* The part ``O(h)`` is there because the face is not in the middle between the centers. A jump of
+  the error by ``O(h**2)`` across this one face cancels it, so it stays of second order, as in the
+  graded shells of ``tools/radial_solidification.py``.
+
+``graded_study.py interface`` measures both: with an oblique gradient at all faces the error falls
+with the first order, near the face and in the mean, where the uniform grid has the second. Around
+a casting the gradient is nearly normal to the contact, so ``g_1`` is small; the runs show how
+much is left.
 
 A flux with the tangential gradient added would be consistent, but it has negative coefficients: the
 maximum principle would be lost or need a limiter. It is not used.
@@ -73,7 +77,7 @@ from scipy.ndimage import maximum_filter1d
 from scipy.sparse import csr_array
 
 from mrfoundry.mesh import MaterialDomain
-from mrfoundry.solid import ConductionProblem, Thermocouple, ThermalState
+from mrfoundry.solid import ConductionProblem, ThermalState, Thermocouple
 from mrfoundry.solid.probes import locate_probe
 
 type FloatArray = NDArray[np.float64]
@@ -214,7 +218,8 @@ class GradedGrid:
         for axis in range(3 if p else 0):
             ids = np.repeat(ids, 1 << p, axis=axis)
         self.base_ids = ids
-        self.base_spacing_m = tuple(width / (1 << p) for width in problem.spacing_m)
+        dx, dy, dz = (width / (1 << p) for width in problem.spacing_m)
+        self.base_spacing_m = (dx, dy, dz)
         blocks = whole_blocks(np.isin(ids, sand_ids), grading)
         self.levels = len(blocks)
 
@@ -245,7 +250,6 @@ class GradedGrid:
         self.cells = first
         self.cells_per_level = [len(at) for at in corners]
         self.material = ids[tuple(self.corner.T)]
-        dx, dy, dz = self.base_spacing_m
         scale = 2.0 ** np.arange(self.levels)
         self.half_width_m = dx * scale / 2.0
         self.volume_m3 = dx * dy * dz * scale**3
@@ -502,14 +506,19 @@ class GradedGrid:
         matrix.sum_duplicates()
         return matrix
 
-    def probe_weights(self, domain: MaterialDomain, at: Thermocouple) -> tuple[IntArray, FloatArray]:
+    def probe_weights(
+        self, domain: MaterialDomain, at: Thermocouple
+    ) -> tuple[IntArray, FloatArray]:
         """Cells and weights of the temperature at a point.
 
         As the thermocouple of the solver on the base cells, where a base cell inside a larger one
         gets its temperature from the gradient there, not simply the value of the larger one.
         """
         base = MaterialDomain(
-            self.base_ids, domain.origin_m, self.base_spacing_m, domain.table  # type: ignore[arg-type]
+            self.base_ids,
+            domain.origin_m,
+            self.base_spacing_m,
+            domain.table,
         )
         probe = locate_probe(at, base)
         weights: dict[int, float] = {}
