@@ -664,6 +664,13 @@ def test_warnings_that_look_the_same_are_shown_once(fine: ToolContext) -> None:
     ]
 
 
+def test_long_stored_warning_is_cut(fine: ToolContext) -> None:
+    context = _with_stored(fine, [AnalysisWarning(code="x", message="x" * 200_000)])
+    assert _warning_texts(_ask(context, _call("feeding_zones"), DONE)) == [
+        f"Warning stored in the project: \u201c{'x' * MAX_FILE_TEXT_LENGTH}\u2026\u201d"
+    ]
+
+
 def test_warning_of_an_older_analysis_is_named_as_stored(fine: ToolContext) -> None:
     context = _with_stored(fine, [AnalysisWarning(code="x", message="old")], [])
     calls = AssistantMessage("", (ToolRequest("x", "feeding_zones", {"analysis_number": 1}),))
