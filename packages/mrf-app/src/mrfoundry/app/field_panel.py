@@ -526,20 +526,21 @@ class FieldPanel(QDockWidget):
         lines += [f"• {self.warning_message(warning)}" for warning in warnings]
         return "\n".join(lines)
 
-    def _denser_spacing_text(self) -> str | None:
-        """Return the sentence with the voxel spacing the thin-section check proposes, if any."""
+    def _thin_section_advice(self) -> str:
+        """Return the advice of the thin-section warning, with the voxel spacing it proposes."""
         if self._result is None or self._result.denser_spacing_m is None:
-            return None
+            return self.tr("Give a finer voxel spacing or the thinnest wall thickness.")
         spacing_mm = m_to_mm(self._result.denser_spacing_m)
         spacing = self.number(
             _strip_zeros(_fixed_significant(spacing_mm, _PROPOSED_SPACING_SIGNIFICANT_DIGITS))
         )
         if self._result.denser_spacing_confirmed:
             return self.tr(
-                "A voxel spacing of at most {spacing} mm is within the tolerance of this check."
+                "Give a voxel spacing of at most {spacing} mm or the thinnest wall thickness."
             ).format(spacing=spacing)
         return self.tr(
-            "Try a voxel spacing of at most {spacing} mm; it may need a further refinement."
+            "Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or "
+            "the thinnest wall thickness."
         ).format(spacing=spacing)
 
     def warning_message(self, warning: AnalysisWarning) -> str:
@@ -613,10 +614,9 @@ class FieldPanel(QDockWidget):
             text = self.tr(
                 "{share} % of the surface lies on sections with fewer voxels across them than "
                 "required, so the distance field there and the thinnest-wall estimate are "
-                "unreliable. Give a finer voxel spacing or the thinnest wall thickness."
+                "unreliable."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
-            proposal = self._denser_spacing_text()
-            return text if proposal is None else f"{text} {proposal}"
+            return f"{text} {self._thin_section_advice()}"
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "

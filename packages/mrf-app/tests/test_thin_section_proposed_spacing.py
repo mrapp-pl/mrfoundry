@@ -26,13 +26,16 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
-_ADVICE = (
+_PROBLEM = (
     "{share} % of the surface lies on sections with fewer voxels across them than required, so "
-    "the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel "
-    "spacing or the thinnest wall thickness."
+    "the distance field there and the thinnest-wall estimate are unreliable."
 )
-_CONFIRMED = "A voxel spacing of at most {spacing} mm is within the tolerance of this check."
-_UNCONFIRMED = "Try a voxel spacing of at most {spacing} mm; it may need a further refinement."
+_GENERAL = "Give a finer voxel spacing or the thinnest wall thickness."
+_CONFIRMED = "Give a voxel spacing of at most {spacing} mm or the thinnest wall thickness."
+_UNCONFIRMED = (
+    "Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the "
+    "thinnest wall thickness."
+)
 _WARNING = AnalysisWarning(
     code="out_of_range", message="x", quantity=THIN_SECTION_QUANTITY, value=0.125
 )
@@ -91,7 +94,7 @@ def polish(qapp: "QApplication") -> Iterator[None]:
 def test_the_warning_of_a_stored_analysis_names_the_proposed_spacing(
     qapp: "QApplication", confirmed: bool, source: str
 ) -> None:
-    expected = f"{_ADVICE.format(share='12.5')} {source.format(spacing='0.413473')}"
+    expected = f"{_PROBLEM.format(share='12.5')} {source.format(spacing='0.413473')}"
     assert _message(_stored(_SPACING_M, confirmed)) == expected
 
 
@@ -141,11 +144,11 @@ def test_the_proposed_spacing_is_not_rounded_up(
 def test_without_a_usable_proposal_the_general_advice_stays(
     qapp: "QApplication", grid: dict[str, Any]
 ) -> None:
-    assert _message(_shown(grid)) == _ADVICE.format(share="12.5")
+    assert _message(_shown(grid)) == f"{_PROBLEM.format(share='12.5')} {_GENERAL}"
 
 
 def test_without_a_shown_analysis_the_general_advice_stays(qapp: "QApplication") -> None:
-    assert _message(None) == _ADVICE.format(share="12.5")
+    assert _message(None) == f"{_PROBLEM.format(share='12.5')} {_GENERAL}"
 
 
 def _short_web() -> SurfaceMesh:
