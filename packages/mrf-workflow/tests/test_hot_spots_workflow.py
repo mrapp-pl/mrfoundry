@@ -33,7 +33,6 @@ from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -60,11 +59,10 @@ VOXELS_PER_INSCRIBED_RADIUS = 10
 @pytest.fixture
 def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every volume counted in voxels, as for a model without usable volume fractions."""
-    for step in ("distance_analysis", "hot_spots"):
-        monkeypatch.setattr(
-            f"mrfoundry.workflow.{step}.attribute_volume",
-            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
-        )
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
 
 
 def _boxes(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]) -> SurfaceMesh:

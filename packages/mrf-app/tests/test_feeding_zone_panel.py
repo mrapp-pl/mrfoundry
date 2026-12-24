@@ -25,7 +25,6 @@ from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
-from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -1131,11 +1130,10 @@ def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
-    for step in ("distance_analysis", "hot_spots"):
-        monkeypatch.setattr(
-            f"mrfoundry.workflow.{step}.attribute_volume",
-            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
-        )
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     panel = _zones_of(window, _ANGLE, 9.0)
     shown, analysis = window.shown_analysis, panel.analysis
     assert shown is not None
