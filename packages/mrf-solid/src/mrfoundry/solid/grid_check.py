@@ -91,7 +91,7 @@ WALL_VOXELS_NEXT_TO_A_CHILL: Final = 8
 ERROR_WITH_ENOUGH_WALL_VOXELS: Final = 0.06
 """Largest error of the time with at least that many voxels, as a share of it."""
 
-MIN_HEATED_METAL_LAYER_VOXELS: Final = 2.0
+MIN_HEATED_METAL_LAYER_VOXELS: Final = 2.5
 """The same for the metal next to a chill, with the diffusivity of the metal. A numerical parameter
 as well (module docstring)."""
 

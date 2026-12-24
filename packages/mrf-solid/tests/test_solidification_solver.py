@@ -1230,10 +1230,10 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     chill = mold("fictitious_chill", k=1000.0)
     contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
     # Only the chill touches the metal: 10 * sqrt(t) voxels.
-    assert layer_warnings([METAL, CHILL, SAND], 4.41, mold(), chill, contact) == []
+    assert layer_warnings([METAL, CHILL, SAND], 6.76, mold(), chill, contact) == []
     # Now the sand touches it as well.
-    [warning] = layer_warnings([SAND, METAL, CHILL], 4.41, mold(), chill, contact)
-    assert warning.value == pytest.approx(2.1)
+    [warning] = layer_warnings([SAND, METAL, CHILL], 6.76, mold(), chill, contact)
+    assert warning.value == pytest.approx(2.6)
     assert "fictitious_sand" in warning.message
     # A thin layer in the chill itself: there the times can be too short as well as too long.
     [warning, _] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
@@ -1247,18 +1247,18 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
 def test_the_layer_of_the_metal_counts_next_to_a_chill() -> None:
     chill = mold("fictitious_chill", k=1000.0)  # its own layer has 10 * sqrt(t) voxels
     contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
-    # The metal has a = 1e-4 m2/s: sqrt(t) voxels, so 2 of them after 4 s.
+    # The metal has a = 1e-4 m2/s: sqrt(t) voxels, so 2.5 of them after 6.25 s.
     [warning] = layer_warnings([METAL, CHILL], 2.25, chill, contact)
     assert warning.quantity == "heated_metal_layer_voxels"
     assert warning.value == pytest.approx(1.5)
     assert warning.valid_range is not None
-    assert warning.valid_range.min == MIN_HEATED_METAL_LAYER_VOXELS == 2.0
+    assert warning.valid_range.min == MIN_HEATED_METAL_LAYER_VOXELS == 2.5
     assert "about 1.5 voxels thick" in warning.message
     assert "wrong by up to 20 %, too short or too long" in warning.message
-    assert "about 0.0075 m or smaller" in warning.message  # the layer of 0.015 m over 2
-    [warning] = layer_warnings([METAL, CHILL], 3.99, chill, contact)
-    assert "about 1.9 voxels" in warning.message
-    assert layer_warnings([METAL, CHILL], 4.01, chill, contact) == []
+    assert "about 0.006 m or smaller" in warning.message  # the layer of 0.015 m over 2.5
+    [warning] = layer_warnings([METAL, CHILL], 6.24, chill, contact)
+    assert "about 2.4 voxels" in warning.message
+    assert layer_warnings([METAL, CHILL], 6.26, chill, contact) == []
     # Sand on the other side has a thin layer of its own: two warnings with two reasons.
     both = layer_warnings([SAND, METAL, CHILL], 2.25, mold(), chill, contact)
     assert [w.quantity for w in both] == ["heated_mold_layer_voxels", "heated_metal_layer_voxels"]
