@@ -86,8 +86,8 @@ SOLVER_VERSION: Final = "1"
 """Version of the method. Bump it whenever the same input would give other results."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
-"""Warming of an outer mold cell that is still accepted before all metal is solid, as a share of
-the difference between pouring and mold temperature. A numerical parameter.
+"""Change of the temperature of an outer mold cell that is still accepted before all metal is
+solid, as a share of the difference between pouring and mold temperature. A numerical parameter.
 
 An adiabatic side acts like a mirror: the heat that would pass it stays inside. While little heat
 has arrived, an outer cell is therefore about twice as much warmer as it would be in an endless
@@ -98,7 +98,8 @@ largest box: up to a warming of 1 % the last solidification time changed by less
 up to 5 % by less than 0.02 %, and at 9 to 10 % by up to 0.1 %."""
 
 BOX_HEATING_QUANTITY: Final = "outer_mold_temperature_rise_k"
-"""Quantity of the warning that the mold box is too small."""
+"""Quantity of the warning that the sides of the mold box act on the result: the largest change of
+the temperature of an outer mold cell, negative where it cooled."""
 
 UNFINISHED_QUANTITY: Final = "metal_not_solid_volume_m3"
 """Quantity of the warning that the run ended before all metal was solid."""
@@ -373,12 +374,26 @@ class _Run:
         self.time_s = 0.0
         self.step_count = 0
         self.outputs: list[OutputState] = []
-        self.outer_warming_k = 0.0
-        """Largest warming of an outer mold cell while some metal was not solid."""
+        self.outer_change_k = 0.0
+        """Largest change of an outer mold cell while some metal was not solid; negative: cooled."""
         self._outer_heat_j = 0.0
         self._pending = list(settings.output_times_s)
         self._probe_times = [0.0]
         self._probe_values = [[probe.temperature_k(self._old.temperature_k)] for probe in probes]
+
+    @property
+    def mold_side_temperatures_k(self) -> tuple[float, ...]:
+        """The temperatures given for outer mold faces that differ from that of the mold."""
+        return tuple(
+            sorted(
+                {
+                    faces.temperature_k
+                    for faces in self._problem.outer_faces
+                    if faces.temperature_k != self._mold_start_k
+                    and np.any(np.isin(faces.cells, self._setup.outer_mold_cells))
+                }
+            )
+        )
 
     @property
     def is_solid(self) -> bool:
@@ -438,8 +453,8 @@ class _Run:
 
         outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
         if outer.size and not was_solid:
-            warming_k = float(np.max(outer)) - self._mold_start_k
-            self.outer_warming_k = max(self.outer_warming_k, warming_k)
+            for at_k in (float(np.max(outer)), float(np.min(outer))):
+                self.outer_change_k = max(self.outer_change_k, at_k - self._mold_start_k, key=abs)
         self._probe_times.append(span.end_s)
         for probe, values in zip(self._probes, self._probe_values, strict=True):
             values.append(probe.temperature_k(new.temperature_k))
@@ -533,21 +548,35 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
 
 def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
     difference_k = abs(initial.pour_temperature_k - initial.mold_temperature_k)
-    accepted = ValidityRange(min=0.0, max=BOX_HEATING_TOLERANCE * difference_k, unit="K")
-    if accepted.contains(run.outer_warming_k):
+    limit_k = BOX_HEATING_TOLERANCE * difference_k
+    accepted = ValidityRange(min=-limit_k, max=limit_k, unit="K")
+    if accepted.contains(run.outer_change_k):
         return []
+    change = "warmed" if run.outer_change_k > 0.0 else "cooled"
+    seen = (
+        f"the outer mold cells {change} by up to {abs(run.outer_change_k):.6g} K before all metal "
+        f"was solid, more than the accepted {limit_k:.6g} K; "
+    )
+    if given_k := run.mold_side_temperatures_k:
+        given = ", ".join(f"{at_k:.6g} K" for at_k in given_k)
+        meaning = (
+            f"sides of the mold box have a temperature of their own ({given}, the mold starts at "
+            f"{initial.mold_temperature_k:.6g} K), so they and their distance from the metal are "
+            "part of the input and change the result; if they do not stand for real surfaces of "
+            "the mold, move them farther away or leave them insulated"
+        )
+    else:
+        meaning = (
+            "the mold box is too small, so its outer sides change the result; if the box ends at "
+            "a plane of symmetry, give that side as a SymmetryPlane"
+        )
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=BOX_HEATING_QUANTITY,
-            value=run.outer_warming_k,
+            value=run.outer_change_k,
             valid_range=accepted,
-            message=(
-                f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
-                f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
-                "too small, so its outer sides change the result; if the box ends at a plane "
-                "of symmetry, give that side as a SymmetryPlane"
-            ),
+            message=seen + meaning,
         )
     ]
 

@@ -1635,3 +1635,60 @@ def test_the_result_arrays_are_read_only() -> None:
     for array in (result.solidification_time_s, result.outputs[-1].temperature_k):
         with pytest.raises(ValueError, match="read-only"):
             array[0, 0, 0] = 0.0
+
+
+# --- sides of the mold box with a temperature of their own (issue #2498) ----------------------
+
+
+def _box_warnings_with_sides(sand: int, mold_k: float = MOLD_K, **sides: float) -> list[Any]:
+    result = simulate_solidification(
+        box((4, 4, 4), sand),
+        cube_materials(),
+        initial=InstantFill(POUR_K, mold_k),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=held(**sides),
+    )
+    quantity = "outer_mold_temperature_rise_k"
+    return [w for w in result.warnings if w.quantity == quantity]
+
+
+SIX_SIDES = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
+
+
+def test_a_mold_that_cools_from_its_sides_warns() -> None:
+    # A mold at 700 K with its sides at 300 K: the outer cells cool by almost 400 K.
+    [warning] = _box_warnings_with_sides(2, mold_k=700.0, **dict.fromkeys(SIX_SIDES, 300.0))
+    assert warning.value is not None
+    assert warning.valid_range is not None
+    assert -400.0 < warning.value < -200.0
+    assert warning.valid_range.min == pytest.approx(-0.01 * (POUR_K - 700.0))
+    assert "cooled by up to" in warning.message
+    assert "300 K" in warning.message
+    assert "too small" not in warning.message
+
+
+def test_a_side_held_warm_on_purpose_does_not_call_the_box_too_small() -> None:
+    [warning] = _box_warnings_with_sides(6, z_max=400.0)
+    assert "warmed by up to" in warning.message
+    assert "400 K" in warning.message
+    assert "part of the input" in warning.message
+    assert "too small" not in warning.message
+
+
+def test_a_side_held_at_the_mold_temperature_is_an_ordinary_end_of_the_box() -> None:
+    # The other sides are insulated, and the box is as tight as in the test of the size.
+    [warning] = _box_warnings_with_sides(2, z_max=MOLD_K)
+    assert "too small" in warning.message
+
+
+def test_only_the_open_metal_with_a_condition_leaves_the_text_of_the_box() -> None:
+    whole = box((4, 4, 4), 2)
+    result = simulate_solidification(
+        grid(whole.material_ids[4:]),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=PrescribedTemperature(500.0)),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert "too small" in warning.message
