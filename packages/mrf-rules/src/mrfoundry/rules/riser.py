@@ -576,6 +576,7 @@ def size_cylindrical_riser(
             the casting with its whole base).
         contact_diameter_m: Diameter ``d`` of the round part of the bottom that is on metal,
             such as the section of a riser neck. Only with ``bottom_cools=True``.
+            See :func:`cylinder_modulus_m`.
 
     Returns:
         A :class:`CylindricalRiser`; the result unit ``"m"`` is that of its lengths (the

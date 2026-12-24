@@ -107,6 +107,8 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
     window.analysis_menu.addAction(window.gating_inputs_action)
     window.calculate_gating_action.triggered.connect(window.calculate_gating)
     window.analysis_menu.addAction(window.calculate_gating_action)
+    window.export_gating_action.triggered.connect(window.export_gating_page_dialog)
+    window.analysis_menu.addAction(window.export_gating_action)
     window.analysis_menu.addSeparator()
     window.compute_settings_action = QAction(window)
     window.compute_settings_action.triggered.connect(window.choose_compute_settings_dialog)
