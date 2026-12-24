@@ -126,7 +126,10 @@ def _is_id(number: LoggedNumber) -> bool:
         return False
     leaf = _leaf(number.path).lower()
     names = (
-        name for part in OBJECT_LOG_NAMES for name in (part, *(f"{part}_{k}" for k in _ID_KEYS))
+        name
+        for part in OBJECT_LOG_NAMES
+        # "zone_a" and "zone_b" are the two zones of a neck.
+        for name in (part, *(f"{part}_{k}" for k in (*_ID_KEYS, "a", "b")))
     )
     return leaf in _ID_KEYS or leaf in names
 

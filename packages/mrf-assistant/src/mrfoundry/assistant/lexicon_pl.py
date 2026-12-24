@@ -163,7 +163,10 @@ _OBJECTS: Final = {
     "sprue": r"wlew\w* główn\w+",
     "runner": r"bel(?:ka|ki|ce|kę|ką|ek) wlewow\w+",
     "ingate": r"wlew\w* doprowadzając\w+",
-    "hot_spot": r"(?:gorąc\w+ |ciepln\w+ )?węz(?:eł|ła|łu|łem|ły|łów|łach|le)(?: ciepln\w+)?",
+    "hot_spot": (
+        r"(?:gorąc\w+ |ciepln\w+ )?"
+        r"(?:węz(?:eł|ła|łu|łem|ły|łów|łach|łom|łami)|węźle)(?: ciepln\w+)?"
+    ),
     "zone": r"stref\w*",
     "casting": r"odlew(?:u|em|ie|y|ów|om|ach|ami)?",
     "mold": r"(?<!do )form(?:a|y|ę|ą|ie)",
