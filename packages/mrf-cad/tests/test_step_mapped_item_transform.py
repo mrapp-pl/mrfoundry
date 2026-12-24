@@ -739,3 +739,100 @@ def test_a_scaled_mapped_solid_in_a_component_of_an_assembly_is_rejected(tmp_pat
     assert replaced == 1, "write_step changed the layout this test edits"
     path.write_text(source)
     _assert_rejected(path, r".*the transformation scales by 2\.5")
+
+
+# A shell of the box as a surface model, and the map #9602 of a representation with it.
+_SURFACE_MODEL = "#9511 = SHELL_BASED_SURFACE_MODEL('',(#16));\n"
+_SURFACE = "MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#9504,#9511),#345)"
+_OUTER = "SHAPE_REPRESENTATION('',(#9504,#9604),#345)"
+_DEFINITION = "SHAPE_DEFINITION_REPRESENTATION(#4,#9605)"
+
+
+@pytest.mark.parametrize(
+    ("mapped", "outer", "tie"),
+    [
+        pytest.param(
+            _SURFACE,
+            _OUTER,
+            "( PROPERTY_DEFINITION_REPRESENTATION(#4,#9605) SHAPE_DEFINITION_REPRESENTATION() )",
+            id="complex-definition",
+        ),
+        pytest.param(
+            _SURFACE,
+            _OUTER,
+            "( GEOMETRIC_REPRESENTATION_RELATIONSHIP() REPRESENTATION_RELATIONSHIP('','',#10,#9605)"
+            " SHAPE_REPRESENTATION_RELATIONSHIP() )",
+            id="complex-relationship",
+        ),
+        pytest.param(_SURFACE, _OUTER, "PROPERTY_DEFINITION_REPRESENTATION(#4,#9605)", id="pdr"),
+        pytest.param(
+            _SURFACE, "REPRESENTATION('',(#9504,#9604),#345)", _DEFINITION, id="plain-outer"
+        ),
+        pytest.param(
+            _SURFACE,
+            "( MANIFOLD_SURFACE_SHAPE_REPRESENTATION() REPRESENTATION('',(#9504,#9604),#345) "
+            "SHAPE_REPRESENTATION() )",
+            _DEFINITION,
+            id="complex-outer",
+        ),
+        pytest.param(
+            "REPRESENTATION('',(#9504,#9511),#345)", _OUTER, _DEFINITION, id="plain-mapped"
+        ),
+        pytest.param(
+            "( MANIFOLD_SURFACE_SHAPE_REPRESENTATION() REPRESENTATION('',(#9504,#9511),#345) "
+            "SHAPE_REPRESENTATION() )",
+            _OUTER,
+            _DEFINITION,
+            id="complex-mapped",
+        ),
+        pytest.param(
+            _SURFACE,
+            "SHAPE_REPRESENTATION('',(#9504,#9620),#345);\n#9620 = STYLED_ITEM('',(),#9604)",
+            _DEFINITION,
+            id="styled",
+        ),
+    ],
+)
+def test_a_scaled_surface_that_occt_may_leave_out_is_rejected(
+    tmp_path: Path, mapped: str, outer: str, tie: str
+) -> None:
+    """The product asks for the surface, but OCCT drops it without a message (#2290)."""
+    user = f"{_SURFACE_MODEL}#9605 = {outer};\n#9606 = {tie};\n"
+    path = _box_with(tmp_path, "#9602", _SCALED_3D, user)
+    _replace(path, "SHAPE_REPRESENTATION('symbol',(#9504,#9600),#345)", mapped)
+    _assert_rejected(path, r".*the transformation scales by 2\.5")
+
+
+@pytest.mark.parametrize(
+    "drawing",
+    [
+        "( CHARACTERIZED_OBJECT('','') CHARACTERIZED_REPRESENTATION() DRAUGHTING_MODEL() "
+        "REPRESENTATION('',(#9504,#9604),#345) )",
+        # A combination OCCT has no class for.
+        "( DRAUGHTING_MODEL() REPRESENTATION('',(#9504,#9604),#345) SHAPE_REPRESENTATION() "
+        "TESSELLATED_SHAPE_REPRESENTATION() )",
+    ],
+    ids=["resolved", "not-resolved"],
+)
+def test_a_scaled_view_in_a_drawing_tied_to_the_product_is_accepted(
+    tmp_path: Path, drawing: str
+) -> None:
+    """AP242 ties a drawing written as a complex entity to the product and to its shape."""
+    user = (
+        f"#9605 = {drawing};\n#9606 = PROPERTY_DEFINITION_REPRESENTATION(#4,#9605);\n"
+        "#9608 = ( MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP() "
+        "REPRESENTATION_RELATIONSHIP('','',#9605,#10) );\n"
+    )
+    path = _box_with(tmp_path, "#9607", _SCALED_3D, user)
+    _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))
+
+
+def test_a_2d_operator_in_a_2d_representation_of_the_product_is_accepted(tmp_path: Path) -> None:
+    user = (
+        "#9605 = SHAPE_REPRESENTATION('',(#9504,#9604),#345);\n"
+        "#9606 = SHAPE_DEFINITION_REPRESENTATION(#4,#9605);\n"
+        "#9700 = GEOMETRIC_REPRESENTATION_CONTEXT('','',2);\n" + _ENTITIES_2D
+    )
+    path = _box_with(tmp_path, "#9602", _OPERATOR_2D, user)
+    _replace(path, "'symbol',(#9504,#9600),#345)", "'symbol',(#9504,#9600),#9700)")
+    assert volume_m3(read_step(path)) == pytest.approx(BOX_VOLUME_M3)
