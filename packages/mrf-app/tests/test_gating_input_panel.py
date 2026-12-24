@@ -1540,6 +1540,18 @@ def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: 
     assert shown.window.focusWidget() is panel.scroll_area
 
 
+def test_the_focus_goes_to_no_field_when_the_reason_hides(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    panel.set_calculation_state(False, "Reason")
+    panel.calculate_label.setFocus()
+    assert shown.window.focusWidget() is panel.calculate_label
+    panel.set_calculation_state(True, "")
+    assert panel.calculate_label.isHidden()
+    # The next text takes the focus: a key pressed there changes no input.
+    assert shown.window.focusWidget() is panel.levels_note
+
+
 def test_the_focus_stays_in_view_when_rows_come_and_go(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
