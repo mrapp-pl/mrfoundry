@@ -198,6 +198,9 @@ def test_only_the_form_of_the_program_is_an_imitation(text: str) -> None:
             "The grid sets the voxels across the thinnest wall.",
             "The voxels across the thinnest wall exceed what is needed.",
         ),
+        ("Check the thinnest wall of the drawing.", "Check it: zone A has the thinnest wall."),
+        ("The thinnest wall was estimated.", "The thinnest wall is in the riser."),
+        ("The metal in the basin above the gate gives the head.", "The basin is above the gate."),
         ("The height above the gate drives the flow.", "The metal level is above the gate."),
         ("The level above the gate level is entered.", "The head is above the limit."),
         ("The heat of a place inside the metal is kept.", "The velocity is inside the limit."),
@@ -214,6 +217,7 @@ def test_a_fixed_phrase_allows_no_judgment(right: str, wrong: str) -> None:
     "text",
     [
         "Zone A has the thinnest wall.",
+        "The thinnest wall was the wall of the riser.",
         "The wall is thinner than the thickness of the thinnest wall.",
         "The thickness of the thinnest walls is fine.",
         "The heights are above the gate.",

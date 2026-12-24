@@ -178,7 +178,8 @@ ENGLISH: Final = Wording(
         r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
     ),
     fixed_phrases=(
-        r"(?:thickness|uncertainty) of the thinnest wall|voxels across the thinnest wall|"
+        r"(?:(?:thickness|uncertainty) of|across|check) the thinnest wall|"
+        r"the thinnest wall was (?:estimated|entered)|basin above the gate|"
         r"(?:heights?|levels?) above the (?:reference )?gate(?: level)?|"
         r"inside the (?:metal|casting)|solidification times|overview"
     ),
