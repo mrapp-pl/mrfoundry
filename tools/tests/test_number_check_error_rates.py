@@ -1,10 +1,31 @@
 """Tests for tools/number_check_error_rates.py."""
 
-import random
-from decimal import Decimal
+from __future__ import annotations
 
-import number_check_error_rates as rates_tool
+import importlib.util
+import random
+import sys
+from decimal import Decimal
+from pathlib import Path
+from types import ModuleType
+
 import pytest
+
+TOOL = Path(__file__).parents[1] / "number_check_error_rates.py"
+
+
+def load_tool() -> ModuleType:
+    """Load the script as a module; tools/ is no package."""
+    spec = importlib.util.spec_from_file_location("number_check_error_rates", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+rates_tool = load_tool()
 
 
 def test_no_wrong_answer_is_accepted_in_a_small_run() -> None:
