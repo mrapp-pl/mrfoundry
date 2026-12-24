@@ -1632,3 +1632,35 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     assert "promień przewężenia zmienia się o 2,5 mm" in changed
     assert "Przewężenie o promieniu 3,5 mm" in unmatched
     assert "(przewężenia: 3)" in unchecked
+
+
+def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_QUANTITY,
+        FEEDING_FED_ON_ONE_GRID_QUANTITY,
+        FEEDING_ROUTES_UNCHECKED_QUANTITY,
+    )
+    from mrfoundry.project import AnalysisWarning
+
+    warnings = [
+        AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
+            (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
+        )
+    ]
+    message = analyzed.field_panel.warning_message
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "feeding route of a zone changes by 12.5 mm, more than" in changed
+    assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
+    assert "was not checked (zones: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
+    assert "(strefy: 3)" in unchecked

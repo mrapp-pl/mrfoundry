@@ -27,7 +27,7 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
     DomainBody,
@@ -40,6 +40,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.solid import (
     DEFAULT_SAFETY_FACTOR,
+    MIN_HEATED_LAYER_VOXELS,
     Adiabatic,
     ConductionProblem,
     Convection,
@@ -59,6 +60,8 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.solid.conduction import ConductivityTable, step_limit
+from mrfoundry.solid.grid_check import LARGEST_MEASURED_ERRORS, heated_layer_warnings
+from mrfoundry.solid.run_setup import set_up_run
 
 type Points = dict[float, float]
 type Array = NDArray[np.float64]
@@ -485,6 +488,45 @@ def test_what_a_step_leaves_outside_the_domain_does_not_count(garbage: float) ->
         assert theirs.stored_heat_change_j == pytest.approx(theirs.outer_heat_j, rel=1e-11)
 
 
+# --- liquidus and solidus against the solid fraction table (issue #2495) ----------------------
+
+
+@pytest.mark.parametrize(
+    ("liquidus_k", "solidus_k", "warned"),
+    [
+        (None, None, set()),
+        (850.0, 750.0, set()),
+        (950.0, 900.0, {"liquidus", "solidus"}),
+        (700.0, 500.0, {"liquidus", "solidus"}),
+        (851.0, 750.0, {"liquidus"}),
+        (850.0, 749.0, {"solidus"}),
+        (850.001, 750.0, {"liquidus"}),
+        (850.0 + 1e-10, 750.0, set()),
+    ],
+)
+def test_a_freezing_range_that_contradicts_the_table_warns(
+    liquidus_k: float | None, solidus_k: float | None, warned: set[str]
+) -> None:
+    given = {"liquidus": liquidus_k, "solidus": solidus_k}
+    metal = alloy(
+        *(entry(f"{name}_temperature_k", at) for name, at in given.items() if at is not None),
+        freezing={750.0: 1.0, 850.0: 0.0},
+    )
+    result = simulate_solidification(
+        box((1, 1, 1), 1),
+        by_id(metal, mold(), interface(1000.0)),
+        initial=FILL,
+        settings=RunSettings(end_time_s=0.1),
+    )
+    found = {w.quantity: w for w in result.warnings if w.quantity.endswith("us_temperature_k")}
+    assert set(found) == {f"{metal.id}.{name}_temperature_k" for name in warned}
+    for name in warned:
+        warning = found[f"{metal.id}.{name}_temperature_k"]
+        assert warning.value == given[name]
+        assert f"{given[name]:g} K" in warning.message
+        assert {"liquidus": "begins at 850 K", "solidus": "ends at 750 K"}[name] in warning.message
+
+
 # --- conservation, bounds, symmetry -------------------------------------------------------
 
 
@@ -747,7 +789,8 @@ def test_the_freezing_of_one_cell_by_hand() -> None:
 def test_the_times_inside_a_long_step_by_hand() -> None:
     # The cell of the test above in steps of 2 s; the heat flow is constant during each.
     # Step 1: 4e4 * 700 = 2.8e7 W/m3. The 200 K down to 800 K are 2e7 J/m3, reached after
-    # 5/7 s. By the end 5.6e7 are gone, so 3.6e7 of the 5e7 J/m3 of latent heat.
+    # 5/7 s; freezing counts from a millionth of the latent heat, 50 J/m3, later. By the end
+    # 5.6e7 are gone, so 3.6e7 of the 5e7 J/m3 of latent heat.
     # Step 2: 4e4 * 500 = 2e7 W/m3 takes the other 1.4e7 J/m3 in 0.7 s, that is at 2.7 s.
     result = simulate_solidification(
         grid([[[METAL]]]),
@@ -760,7 +803,7 @@ def test_the_times_inside_a_long_step_by_hand() -> None:
         ),
     )
     assert result.time_step.step_count == 2
-    assert result.liquidus_time_s[0, 0, 0] == pytest.approx(5.0 / 7.0, rel=1e-12)
+    assert result.liquidus_time_s[0, 0, 0] == pytest.approx((2e7 + 50.0) / 2.8e7, rel=1e-12)
     assert result.solidification_time_s[0, 0, 0] == pytest.approx(2.7, rel=1e-12)
 
 
@@ -955,7 +998,8 @@ def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None
     solid, liquid = table.fully_solid_enthalpy_j_per_m3, table.fully_liquid_enthalpy_j_per_m3
     assert solid is not None
     assert liquid is not None
-    values = np.array([solid - 5e6, solid, solid + 1e6, liquid - 1e6, liquid, liquid + 5e6])
+    begun = liquid - 1e-6 * (liquid - solid)  # the alloy freezes at one temperature
+    values = np.array([solid - 5e6, solid, solid + 1e6, begun, liquid, liquid + 5e6])
     histories: list[Array] = []
 
     class Scripted(NumpyUpdateStep):
@@ -981,7 +1025,7 @@ def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None
     for cell in zip(*np.nonzero(is_metal), strict=True):
         for threshold, times in (
             (solid, result.solidification_time_s),
-            (liquid, result.liquidus_time_s),
+            (begun, result.liquidus_time_s),
         ):
             expected, reached, undone = math.nan, False, False
             for n in range(steps):
@@ -1241,6 +1285,154 @@ def test_only_a_side_of_the_box_can_be_a_symmetry_plane(arguments: dict[str, Any
         OuterConditions(**arguments)
 
 
+# --- sides of the mold box with a temperature of their own (issue #2498) ----------------------
+
+
+def _box_warnings_with_sides(sand: int, mold_k: float = MOLD_K, **sides: float) -> list[Any]:
+    result = simulate_solidification(
+        box((4, 4, 4), sand),
+        cube_materials(),
+        initial=InstantFill(POUR_K, mold_k),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=held(**sides),
+    )
+    quantity = "outer_mold_temperature_rise_k"
+    return [w for w in result.warnings if w.quantity == quantity]
+
+
+BOX_SIDES = [side for side in Side if side is not Side.OUTSIDE]
+SIX_SIDES = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
+
+
+def test_a_mold_that_cools_from_its_sides_warns() -> None:
+    # A mold at 700 K with its sides at 300 K: the outer cells cool by almost 400 K.
+    [warning] = _box_warnings_with_sides(2, mold_k=700.0, **dict.fromkeys(SIX_SIDES, 300.0))
+    assert warning.value is not None
+    assert warning.valid_range is not None
+    assert -400.0 < warning.value < -200.0
+    assert warning.valid_range.min == pytest.approx(-0.01 * (POUR_K - 700.0))
+    assert "cooled by up to" in warning.message
+    assert "(300 K; the mold starts at 700 K)" in warning.message
+    assert "too small" not in warning.message
+
+
+def test_one_cold_side_warns_although_the_other_sides_stay_as_they_were() -> None:
+    [warning] = _box_warnings_with_sides(6, z_max=250.0)
+    assert -50.0 < warning.value < -3.0 * warning.valid_range.max
+    assert "too small" not in warning.message
+
+
+def test_a_side_held_warm_on_purpose_does_not_call_the_box_too_small() -> None:
+    [warning] = _box_warnings_with_sides(6, z_max=400.0)
+    assert 0.0 < warning.value < 100.0
+    assert "warmed by up to" in warning.message
+    assert "(400 K; the mold starts at 300 K)" in warning.message
+    assert "part of the input" in warning.message
+    assert "too small" not in warning.message
+
+
+@pytest.mark.parametrize("side_k", [MOLD_K - 1.0, MOLD_K, MOLD_K + 1.0])
+def test_a_side_near_the_mold_temperature_does_not_hide_a_small_box(side_k: float) -> None:
+    # Two cells of sand, insulated on the other sides: only the metal can warm them that much.
+    [warning] = _box_warnings_with_sides(2, z_max=side_k)
+    assert warning.value > 10.0 * warning.valid_range.max
+    assert "the mold box is too small" in warning.message
+    assert "in a box of any size" not in warning.message
+
+
+def test_convection_to_cooler_air_does_not_hide_a_small_box() -> None:
+    result = simulate_solidification(
+        box((4, 4, 4), 2),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(
+            dict.fromkeys(BOX_SIDES, Convection(10.0, MOLD_K - 5.0, "fictitious"))
+        ),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert "too small" in warning.message
+
+
+def test_a_cold_side_and_a_small_box_give_a_warning_each() -> None:
+    small, cold = _box_warnings_with_sides(2, mold_k=450.0, z_max=205.0)
+    assert small.value > 0.0
+    assert "too small" in small.message
+    assert cold.value < 0.0
+    assert "part of the input" in cold.message
+
+
+@pytest.mark.parametrize(
+    "open_metal", [PrescribedTemperature(MOLD_K), PrescribedTemperature(700.0)]
+)
+def test_sand_next_to_open_metal_warms_in_a_box_of_any_size(
+    open_metal: PrescribedTemperature,
+) -> None:
+    # Neither can warm the sand: both are colder than the metal.
+    whole = box((4, 4, 4), 5)
+    result = simulate_solidification(
+        grid(whole.material_ids[7:]),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=open_metal),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert "the mold box may be too small" in warning.message
+    assert "in a box of any size" in warning.message
+
+
+def test_open_metal_colder_than_a_hot_mold_can_cool_the_sand() -> None:
+    whole = box((4, 4, 4), 5)
+    result = simulate_solidification(
+        grid(whole.material_ids[7:]),
+        cube_materials(),
+        initial=InstantFill(POUR_K, 700.0),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=PrescribedTemperature(300.0)),
+    )
+    cooled = [
+        w
+        for w in result.warnings
+        if w.quantity == "outer_mold_temperature_rise_k" and w.value is not None and w.value < 0.0
+    ]
+    assert len(cooled) == 1
+    assert "(300 K; the mold starts at 700 K)" in cooled[0].message
+    assert "too small" not in cooled[0].message
+
+
+@pytest.mark.parametrize(
+    ("mold_k", "open_k", "sides_k"), [(MOLD_K, 700.0, {}), (700.0, 300.0, {"x_min": 650.0})]
+)
+def test_an_open_riser_leaves_only_the_real_sides_of_the_box(
+    mold_k: float, open_k: float, sides_k: dict[str, float]
+) -> None:
+    # A shaft through the sand above the metal, with a temperature given for the open metal. The
+    # sand beside the shaft changes more than the outer sides do, and it must not count.
+    whole = box((4, 4, 4), 6)
+    ids = whole.material_ids.copy()
+    ids[6:10, 6:10, 10:] = 0
+    result = simulate_solidification(
+        replace(whole, material_ids=ids),
+        cube_materials(),
+        initial=InstantFill(POUR_K, mold_k),
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=replace(held(**sides_k), open_metal=PrescribedTemperature(open_k)),
+    )
+    limit_k = 0.01 * (POUR_K - mold_k)
+    beside_k = abs(result.outputs[-1].temperature_k[5, 8, 10] - mold_k)
+    found = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert beside_k > 5.0 * limit_k
+    if not sides_k:
+        assert found == []
+        return
+    [warning] = found
+    assert warning.value is not None
+    assert -50.0 < warning.value < -limit_k  # from the side at 650 K, not from the shaft
+    assert "cooled by up to" in warning.message
+    assert "part of the input" in warning.message
+
+
 def test_the_sides_of_the_mold_may_warm_once_all_metal_is_solid() -> None:
     result = simulate_solidification(
         box((4, 4, 4), 5),  # the accepted box of the test above
@@ -1366,6 +1558,99 @@ def small_run(
 
 def quantities(result: SolidificationResult) -> set[str]:
     return {warning.quantity for warning in result.warnings}
+
+
+# --- the grid check (issue #2409) ---------------------------------------------------------
+
+
+def layer_warnings(
+    ids: Sequence[int], last_solid_s: float, *materials: ResolvedMaterial, dx: float = 0.01
+) -> list[RuleWarning]:
+    """The warnings for a bar whose last metal was solid at a given time."""
+    given = by_id(alloy(), interface(1000.0), *(materials or (mold(),)))
+    setup = set_up_run(bar(ids, dx), given, FILL, held())
+    return heated_layer_warnings(bar(ids, dx), setup.problem, POUR_K, last_solid_s)
+
+
+def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
+    # sqrt(1e-4 m2/s * t) over 0.01 m is sqrt(t) voxels.
+    [warning] = layer_warnings([METAL, SAND], 6.25)
+    assert warning.value == pytest.approx(2.5)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
+    assert "about 2.5 voxels" in warning.message
+    assert "up to 22 %" in warning.message
+    assert "too long" in warning.message
+    assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
+    # Just below the limit the text does not say that the layer has the 4 voxels it needs.
+    [warning] = layer_warnings([METAL, SAND], 15.99)
+    assert "about 3.9 voxels" in warning.message
+    assert "too long by up to 12 %" in warning.message
+    assert "can also be too short" in warning.message
+    assert "conducts several times better when hot" in warning.message
+    assert layer_warnings([METAL, SAND], 16.01) == []
+    # The largest edge of a cell counts.
+    [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
+    assert warning.value == pytest.approx(1.25)
+
+
+def test_the_heated_layer_takes_the_diffusivity_at_the_pouring_temperature() -> None:
+    # k = 40 and c_p = 250 at 1000 K: 40 / 2.5e5 = 1.6e-4 m2/s, so 4 voxels after 10 s.
+    sand = mold(k={200.0: 5.0, 1000.0: 40.0, 1300.0: 5.0}, c_p={200.0: 90.0, 1300.0: 310.0})
+    assert layer_warnings([METAL, SAND], 9.9, sand) != []
+    [warning] = layer_warnings([METAL, SAND], 2.5, sand)
+    assert warning.value == pytest.approx(2.0)
+
+
+def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() -> None:
+    chill = mold("fictitious_chill", k=1000.0)
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    # Only the chill touches the metal: 10 * sqrt(t) voxels.
+    assert layer_warnings([METAL, CHILL, SAND], 1.0, mold(), chill, contact) == []
+    # Now the sand touches it as well.
+    [warning] = layer_warnings([SAND, METAL, CHILL], 1.0, mold(), chill, contact)
+    assert warning.value == pytest.approx(1.0)
+    assert "fictitious_sand" in warning.message
+    # A thin layer in the chill itself: there the times can be too short as well as too long.
+    [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    assert warning.value == pytest.approx(3.0)
+    assert "wrong by up to 60 %, too short or too long" in warning.message
+    # Metal without a mold has no such layer.
+    assert layer_warnings([METAL, METAL], 1.0) == []
+
+
+def test_every_thin_layer_has_a_measured_error() -> None:
+    limits = [least for least, _ in LARGEST_MEASURED_ERRORS]
+    errors = [error for _, error in LARGEST_MEASURED_ERRORS]
+    assert limits == sorted(limits, reverse=True)
+    assert errors == sorted(errors)
+    assert limits[0] < MIN_HEATED_LAYER_VOXELS
+    assert limits[-1] == 0.0
+
+
+def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() -> None:
+    # At the pouring temperature k = 2.5, so a = 2.5e-5 m2/s: the layer has sqrt(t) / 2 voxels.
+    sand = mold(k={MOLD_K: 10.0, POUR_K: 2.5})
+
+    def run(end_time_s: float) -> tuple[SolidificationResult, list[RuleWarning]]:
+        result = small_run(
+            alloy(),
+            sand,
+            interface(1000.0),
+            ids=[METAL, METAL, *[SAND] * 20],
+            settings=RunSettings(end_time_s=end_time_s, stop_when_solid=True),
+        )
+        return result, [w for w in result.warnings if w.quantity == "heated_mold_layer_voxels"]
+
+    result, [warning] = run(1e3)
+    last_s = float(np.nanmax(result.solidification_time_s))
+    assert last_s < 64.0
+    assert warning.value == pytest.approx(math.sqrt(last_s) / 2.0)
+    assert result.provenance["settings"]["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
+    # One cell is still liquid, so the last solidification time is not known.
+    result, warnings = run(0.9 * last_s)
+    assert np.count_nonzero(~np.isnan(result.solidification_time_s)) == 1
+    assert warnings == []
 
 
 def test_a_missing_interface_is_refused_only_where_metal_and_mold_touch() -> None:
@@ -1604,6 +1889,7 @@ def test_a_dry_cast_steel_run_that_finishes_has_only_the_warnings_of_its_inputs(
         "domain_checks",
         "open_metal_surface_area_m2",
         "outer_mold_temperature_rise_k",  # the sand of a bar reaches the sides at once
+        "heated_mold_layer_voxels",  # and its cells are large for so short a time
         "fictitious_contact.heat_transfer_coefficient_w_per_m2_k",  # low confidence
     }
     assert result.source_keys == ("Fixture2000",)
@@ -1720,3 +2006,53 @@ def test_the_result_arrays_are_read_only() -> None:
     for array in (result.solidification_time_s, result.outputs[-1].temperature_k):
         with pytest.raises(ValueError, match="read-only"):
             array[0, 0, 0] = 0.0
+
+
+# The liquidus time of an alloy that freezes at one temperature (issue #2494)
+
+
+def _isothermal_block(c_p: float, cells: int = 7) -> SolidificationResult:
+    """A cube of metal cells of 5 mm in sand. Fictitious materials."""
+    ids = box((cells, cells, cells), 3).material_ids
+    return simulate_solidification(
+        grid(ids, (0.005, 0.005, 0.005)),
+        by_id(
+            alloy(latent=250e3, c_p=c_p),
+            mold(k=1.0, c_p=1000.0),
+            interface(500.0),
+        ),
+        initial=FILL,
+        settings=RunSettings(end_time_s=800.0, stop_when_solid=True),
+    )
+
+
+def test_a_small_change_of_the_specific_heat_changes_the_time_little() -> None:
+    # c_p grows in steps of 1 %, and with it the superheat, which is a small part of the heat of
+    # the metal. Rounding made some of the times jump by 13 %.
+    runs = [_isothermal_block(100.0 + step) for step in range(9)]
+    for one, other in pairwise(runs):
+        change = np.abs(other.liquidus_time_s / one.liquidus_time_s - 1.0)
+        assert np.nanmax(change) < 0.03
+
+
+def test_an_inner_cell_begins_to_freeze_when_a_neighbor_is_solid() -> None:
+    # Between neighbors at the melting temperature a cell can give off no heat. The first one
+    # that lets it is a neighbor that is fully solid and cools below that temperature.
+    result = _isothermal_block(107.0)
+    middle = 3 + 3
+    solid = result.solidification_time_s
+    first_neighbor_s = min(
+        solid[middle + 1, middle, middle],
+        solid[middle, middle + 1, middle],
+        solid[middle, middle, middle + 1],
+    )
+    began_s = result.liquidus_time_s[middle, middle, middle]
+    assert first_neighbor_s <= began_s <= solid[middle, middle, middle]
+    assert began_s == pytest.approx(first_neighbor_s, rel=0.01)
+
+
+def test_a_cell_next_to_the_sand_begins_when_its_superheat_is_gone() -> None:
+    # One metal cell in sand: no inner cell, so the time is that of the superheat alone, and the
+    # share of the latent heat that must be gone first does not show.
+    result = _isothermal_block(100.0, cells=1)
+    assert 0.0 < result.liquidus_time_s[3, 3, 3] < 0.1 * result.solidification_time_s[3, 3, 3]

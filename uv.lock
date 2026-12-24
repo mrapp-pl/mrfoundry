@@ -1250,6 +1250,7 @@ dependencies = [
     { name = "mrf-rules" },
     { name = "mrf-solid" },
     { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -1262,6 +1263,7 @@ requires-dist = [
     { name = "mrf-rules", editable = "packages/mrf-rules" },
     { name = "mrf-solid", editable = "packages/mrf-solid" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "scipy", specifier = ">=1.14" },
 ]
 
 [[package]]
