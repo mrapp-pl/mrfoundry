@@ -184,6 +184,22 @@ def test_the_warning_message_shows_rounded_numbers() -> None:
     assert "[0, 0.3] m" in warning.message
 
 
+def test_the_warning_message_places_a_level_far_from_the_origin() -> None:
+    # Six digits of the level would read 1234.54 m, and the casting is only 0.3 m high.
+    mesh = boxes_union_mesh([((0.0, 0.0, 1234.0), (0.1, 0.2, 1234.3))])
+    far = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    message = casting_heights(far, UP_Z, gate_level_m=1234.5378).warnings[0].message
+    assert "the reference gate level 1234.5378 m lies above the top" in message
+    message = casting_heights(far, UP_Z, gate_level_m=-1234.5378).warnings[0].message
+    assert "the reference gate level -1234.5378 m lies below the bottom" in message
+
+
+def test_the_warning_message_does_not_round_the_height_onto_the_casting_height() -> None:
+    message = casting_heights(_box(), UP_Z, gate_level_m=-1e-8).warnings[0].message
+    assert "above it, 0.30000001 m, is outside [0, 0.3] m" in message
+    assert message.endswith("clamped to 0.3 m")
+
+
 def test_the_quantity_matches_the_gating_rules() -> None:
     gating = pytest.importorskip("mrfoundry.rules.gating")
 

@@ -107,6 +107,7 @@ lengths are in meters, volumes in m3, masses in kg (rule 1).
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable, Sequence
 from typing import Any, Final, Literal
 
@@ -162,6 +163,9 @@ _NUMERIC_KINDS: Final = "iuf"
 and unsigned integers and floats (not bools, strings, complex numbers or objects)."""
 
 _NOT_NUMBERS: Final = "must hold int or float components"
+
+_USUAL_DIGITS: Final = 6
+"""Significant digits of a length in a warning message. For display only."""
 
 Point3 = tuple[float, float, float]
 
@@ -427,6 +431,30 @@ def _point3(values: NDArray[np.float64]) -> Point3:
 # ---------------------------------------------------------------------------
 
 
+def _level_text(level_m: float, height_m: float) -> str:
+    """A level for a message, to about six digits of the casting height.
+
+    Far from the origin six digits of the level itself would hide where it lies: 1234.5378 m
+    next to a casting 0.1 m high would read 1234.54 m.
+    """
+    extra = math.floor(math.log10(abs(level_m) / height_m)) + 1 if abs(level_m) > height_m else 0
+    return format_significant(level_m, min(_USUAL_DIGITS + extra, sys.float_info.dig))
+
+
+def _outside_height_texts(above_m: float, height_m: float) -> tuple[str, str]:
+    """A height above the gate level outside ``[0, height_m]`` and that height, for a message.
+
+    With the usual digits, or as many more as it takes for a value above ``height_m`` to read
+    as one.
+    """
+    digits = _USUAL_DIGITS
+    texts = format_significant(above_m, digits), format_significant(height_m, digits)
+    while above_m > height_m and texts[0] == texts[1]:
+        digits += 1
+        texts = format_significant(above_m, digits), format_significant(height_m, digits)
+    return texts
+
+
 def casting_heights(
     mesh: SurfaceMesh,
     up: ArrayLike,
@@ -494,6 +522,7 @@ def casting_heights(
     warnings: tuple[RuleWarning, ...] = ()
     if clamped != above:
         side = "above the top" if above < 0.0 else "below the bottom"
+        above_text, height_text = _outside_height_texts(above, height)
         warnings = (
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -501,11 +530,11 @@ def casting_heights(
                 value=above,
                 valid_range=ValidityRange(min=0.0, max=height, unit="m"),
                 message=(
-                    f"the reference gate level {format_significant(level)} m lies {side} of "
+                    f"the reference gate level {_level_text(level, height)} m lies {side} of "
                     f"the casting, so the casting height above it, "
-                    f"{format_significant(above)} m, is outside "
-                    f"[0, {format_significant(height)}] m (the casting height) and was "
-                    f"clamped to {format_significant(clamped)} m"
+                    f"{above_text} m, is outside "
+                    f"[0, {height_text}] m (the casting height) and was "
+                    f"clamped to {height_text if above > 0.0 else '0'} m"
                 ),
             ),
         )
