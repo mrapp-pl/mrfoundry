@@ -1569,6 +1569,12 @@ def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
     assert "needs at most 12000 time steps" in message
     assert "take at most about" in message
     assert "up to the end time of 1000 s" in message
+    # The memory does not depend on the end time.
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(
+            CUBE.mesh, inputs(settings=open_end), limits=RunLimits(max_memory_bytes=1000)
+        )
+    assert "end time" not in str(caught.value)
     with pytest.raises(RunRefusedError) as caught:
         run_solidification(CUBE.mesh, inputs(), limits=limits)
     message = str(caught.value)

@@ -411,7 +411,9 @@ class MissingInputsError(ValueError):
         )
 
 
-def _remedy(settings: RunSettings) -> str:
+def _remedy(estimate: RunEstimate, settings: RunSettings) -> str:
+    if estimate.time_steps is None:  # refused for its memory, before the steps were known
+        return "A coarser grid or less sand takes less memory"
     if settings.time_step_s is None:
         text = "A coarser grid, less sand or an earlier end time makes it smaller"
         if settings.safety_factor is not None and settings.safety_factor < 1.0:
@@ -423,8 +425,8 @@ def _remedy(settings: RunSettings) -> str:
     )
 
 
-def _early_stop(settings: RunSettings) -> str:
-    if not settings.stop_when_solid:
+def _early_stop(estimate: RunEstimate, settings: RunSettings) -> str:
+    if not settings.stop_when_solid or estimate.time_steps is None:
         return ""
     return (
         f". The estimate is for all steps up to the end time of {settings.end_time_s:.6g} s, but "
@@ -446,8 +448,8 @@ class RunRefusedError(ValueError):
         self.estimate = estimate
         self.exceeded = tuple(exceeded)
         super().__init__(
-            f"the solidification run was not started: {'; '.join(exceeded)}. {_remedy(settings)}"
-            f"{_early_stop(settings)}"
+            f"the solidification run was not started: {'; '.join(exceeded)}. "
+            f"{_remedy(estimate, settings)}{_early_stop(estimate, settings)}"
         )
 
 
