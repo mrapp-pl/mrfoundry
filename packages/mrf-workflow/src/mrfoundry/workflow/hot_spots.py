@@ -57,6 +57,14 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   volume, there is no reference, and a warning with the quantity
   :data:`~mrfoundry.analysis.modulus.MODULUS_REFERENCE_VOLUME_QUANTITY` says so.
 
+Thin walls in a zone
+--------------------
+
+A zone also holds the thin walls and bars that drain into its hot spot, and they lower its
+modulus. When the thick part of the zone alone has a clearly higher modulus, the zone warns with
+the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
+(:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
+
 Shape-factor descriptor
 -----------------------
 
@@ -128,6 +136,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     RegionModulus,
 )
+from mrfoundry.analysis.zone_block import block_moduli, block_modulus_warning
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import count_shells, find_shells
@@ -349,13 +358,22 @@ def analyze_hot_spots(
     start = time.perf_counter()
     reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid)
     moduli = zone_moduli(hot_spots, mesh, reference_volume_m3=reference_volume_m3)
+    thick_parts = {
+        modulus.region: warning
+        for modulus, block in zip(moduli, block_moduli(hot_spots, mesh), strict=True)
+        if (warning := block_modulus_warning(modulus.region, modulus.modulus_m, block.modulus_m))
+    }
     moduli_s = time.perf_counter() - start
 
     voxel_volume_m3 = checked_total_volume_m3(
         int(np.count_nonzero(hot_spots.zones)), field.grid.voxel_volume_m3, "voxel_volume_m3"
     )
     zones = tuple(
-        _feeding_zone(spot, modulus, volume_warnings)
+        _feeding_zone(
+            spot,
+            modulus,
+            (*volume_warnings, *([thick_parts[spot.zone]] if spot.zone in thick_parts else [])),
+        )
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )
     # The unattributed-surface and voxel-volume warnings are the same for every zone (the
@@ -365,6 +383,7 @@ def analyze_hot_spots(
             *hot_spots.warnings,
             *(w for modulus in moduli for w in modulus.warnings),
             *volume_warnings,
+            *thick_parts.values(),
         )
     )
     return FeedingZoneAnalysis(
@@ -468,11 +487,11 @@ def _reference_volume(
 
 
 def _feeding_zone(
-    spot: HotSpot, modulus: RegionModulus, volume_warnings: tuple[RuleWarning, ...]
+    spot: HotSpot, modulus: RegionModulus, other_warnings: tuple[RuleWarning, ...]
 ) -> FeedingZone:
     if modulus.region != spot.zone:  # pragma: no cover - zone_moduli keeps the zone order
         raise RuntimeError(f"modulus of region {modulus.region} given for zone {spot.zone}")
-    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *volume_warnings)
+    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *other_warnings)
     shape_factor = (
         spot.inscribed_radius_m / modulus.modulus_m
         if modulus.modulus_m is not None and modulus.modulus_m > 0.0

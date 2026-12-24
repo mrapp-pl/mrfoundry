@@ -46,6 +46,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -744,6 +745,12 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The modulus of a feeding zone includes thin walls or bars: its thick part alone "
+                "has a modulus {percent} % higher. A riser sized from the modulus of the zone can "
+                "freeze before the thick part, so size it from the thick part."
+            ).format(percent=self.number(f"{(warning.value - 1.0) * 100.0:.0f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "

@@ -944,7 +944,8 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
         zone_items = _warning_items(panel.warnings_label.text())
         assert len(zone_items) == len(set(zone_items)) == len(analysis.warnings)
         for zone in analysis.zones:
-            own = [w for w in analysis.warnings if f"hot spot {zone.zone} " in w.message]
+            names = (f"hot spot {zone.zone} ", f"modulus of zone {zone.zone},")
+            own = [w for w in analysis.warnings if any(name in w.message for name in names)]
             named = [i for i in zone_items if i.startswith(f"{zone_word} {zone.zone}: ")]
             assert len(named) == len(own)
 

@@ -141,6 +141,18 @@ the hot spot threshold; it may be a separate hot spot that the grid does not res
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
 
+**A zone holds a thick part and thin walls.** The modulus of a zone counts everything that drains
+into its hot spot, thin walls and bars too, and they pull it down. A block of 40 mm in the middle of
+a plate of 120 x 120 x 8 mm is one zone with a modulus of 4.4 mm, although the block alone has about
+7 mm. When the thick part has a modulus more than 10 % higher than the zone, the zone warns: "The
+modulus of a feeding zone includes thin walls or bars: its thick part alone has a modulus N %
+higher. A riser sized from the modulus of the zone can freeze before the thick part, so size it from
+the thick part." [`mrf hot-spots`](../cli.md#mrf-hot-spots) gives both moduli. The thick part is what
+lies around the hot spot up to the place where the metal becomes a wall or a bar of even thickness.
+The program does not split off a wall that is more than half as thick as the thick part, and then
+does not warn, although the modulus can still be too low: 13 % in the example with a plate of 24 mm.
+For such a casting, calculate the modulus of the thick part by hand.
+
 **The voxel volume does not match the model.** The zone moduli take their volume from voxels
 and their cooling area from the surface. If the voxel volume of all zones together differs
 from the volume enclosed by the surface by more than 8 %, the moduli and `k` are unreliable.

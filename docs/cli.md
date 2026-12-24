@@ -892,7 +892,10 @@ has low confidence. A source key for a value that is not given is a usage error.
   contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
   modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
   figures are volume over cooling area only, without the side of the neck.
-- `--zone-modulus-mm`: used as given. The contact with the riser takes cooling surface from the
+- `--zone-modulus-mm`: used as given. The `M` of a zone that `mrf hot-spots` lists includes the thin
+  walls and bars of the zone, so for a boss on a thin wall it is too low, and the riser can freeze
+  before the boss. `mrf hot-spots` warns about such a zone and gives the modulus of its thick part:
+  enter that one. This command does not know the casting, so it cannot warn. The contact with the riser takes cooling surface from the
   zone, so with the riser on it the zone has a higher modulus than the `M` of the casting alone that
   `mrf hot-spots` lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm
   diameter on one face. The command does not correct for this, so the real margin is smaller than the
