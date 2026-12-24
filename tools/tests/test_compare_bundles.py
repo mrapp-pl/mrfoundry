@@ -312,8 +312,8 @@ def test_main_reports_links_to_folders_with_different_targets(
 ) -> None:
     for root, target in zip(twins, ("one", "two"), strict=True):
         _put(tmp_path, f"{target}/x", target.encode())
-        _link(root / "dir", f"../{target}", to_folder=True)
-        _link(root / "same", "../one", to_folder=True)
+        _link(root / "dir", os.path.join("..", target), to_folder=True)
+        _link(root / "same", os.path.join("..", "one"), to_folder=True)
     out = tmp_path / "out"
     args = [str(p) for p in (*twins, out)]
     assert tool.main(args) == 0
@@ -338,8 +338,6 @@ def test_main_reports_links_to_folders_with_different_targets(
 def test_a_link_without_a_target_in_one_bundle_is_a_difference(
     tool: ModuleType, twins: tuple[Path, Path], in_a: bool, target: str
 ) -> None:
-    if target == "l" and os.name == "nt":
-        pytest.skip("Windows reports a link to itself with another error")
     _link(twins[0 if in_a else 1] / "l", target)
     result = tool.compare(*twins)
     targets = (target, None) if in_a else (None, target)
@@ -347,6 +345,27 @@ def test_a_link_without_a_target_in_one_bundle_is_a_difference(
     assert not result.is_identical
     cells = [f"`{t}`" if t else "(no such link)" for t in targets]
     assert f"| `l` | {cells[0]} | {cells[1]} |" in tool.render_markdown(result)
+
+
+@pytest.mark.parametrize("winerror", [123, 1921])
+def test_a_windows_error_for_a_link_without_a_target_is_a_difference(
+    tool: ModuleType, twins: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, winerror: int
+) -> None:
+    """Windows gives these two codes with EINVAL; simulated so that it runs everywhere."""
+    link = twins[0] / "l"
+    _link(link, "gone")
+    real_stat = Path.stat
+
+    def stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == link and follow_symlinks:
+            error = OSError(errno.EINVAL, "simulated", str(self))
+            error.winerror = winerror  # type: ignore[attr-defined,unused-ignore]
+            raise error
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    result = tool.compare(*twins)
+    assert result.different_links == [tool.LinkDifference("l", "gone", None)]
 
 
 def test_equal_links_are_identical_and_a_link_to_a_file_counts_as_a_file(
@@ -361,10 +380,11 @@ def test_equal_links_are_identical_and_a_link_to_a_file_counts_as_a_file(
     assert result.identical_links == ["gone"]
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 def test_main_refuses_an_entry_that_is_not_a_file_a_folder_or_a_link(
     tool: ModuleType, twins: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    if sys.platform == "win32":  # also tells mypy that os.mkfifo exists below
+        pytest.skip("needs named pipes")
     a, b = twins
     os.mkfifo(a / "pipe")
     assert tool.main([str(a), str(b), str(tmp_path / "out"), "--fail-on-diff"]) == 2

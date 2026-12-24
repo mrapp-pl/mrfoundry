@@ -44,6 +44,11 @@ JSON_NAME = "bundle-comparison.json"
 MARKDOWN_NAME = "bundle-comparison.md"
 NO_SUFFIX = "(no extension)"
 CHUNK = 1 << 20
+# stat() errors that mean "a link without a target": no such entry, or a link back to itself.
+# Windows gives the last case (1921, ERROR_CANT_RESOLVE_FILENAME) and a target that is no valid
+# name (123, ERROR_INVALID_NAME) as EINVAL, so they are known by their Windows code only.
+NO_TARGET_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+NO_TARGET_WINERRORS = frozenset({123, 1921})
 
 
 @dataclass(frozen=True)
@@ -109,8 +114,10 @@ def is_regular_file(path: Path) -> bool:
     try:
         mode = path.stat().st_mode
     except OSError as exc:
-        # No target, or a link that leads back to itself.
-        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and path.is_symlink():
+        no_target = (
+            exc.errno in NO_TARGET_ERRNOS or getattr(exc, "winerror", None) in NO_TARGET_WINERRORS
+        )
+        if no_target and path.is_symlink():
             return False
         raise
     if stat.S_ISREG(mode):
