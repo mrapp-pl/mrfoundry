@@ -22,8 +22,9 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
-The report describes the project **as saved in its file**. In the desktop app, an analysis that
-was run but not saved yet is not in it.
+The report describes the project **as saved in its file**. In the desktop app, a change of the mold
+top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
+asks "Save them before exporting?" and leaves the change out only after "Export saved version".
 
 ## Sections
 
