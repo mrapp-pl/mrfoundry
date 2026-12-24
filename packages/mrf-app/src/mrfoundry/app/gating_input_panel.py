@@ -52,6 +52,13 @@ rounding noise. As long as the text of a field is the one that stands for the lo
 field gives that value itself, not the one the text would read as. Loading a file and saving it
 again therefore changes no value.
 
+Values of the foundry profile
+-----------------------------
+
+With a loaded foundry profile (:meth:`GatingInputPanel.set_profile`) the panel offers the values
+that fit above the fields that they belong to. The engineer picks each one;
+:mod:`mrfoundry.app.gating_profile_picker` has the rules.
+
 Saving over a file
 ------------------
 
@@ -101,6 +108,9 @@ from mrfoundry.app.gating_input_file import (
     same_mold_top,
     write_gating_input_file,
 )
+from mrfoundry.app.gating_profile_offers import OfferedValue
+from mrfoundry.app.gating_profile_picker import OfferBox, ProfilePicker
+from mrfoundry.app.gating_profile_values import FilterCriteria
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.parting_range import parting_height_text
@@ -118,6 +128,7 @@ from mrfoundry.core.profile import (
     EffectiveHeadMethod,
     MassBasis,
     MoldClass,
+    Profile,
     SystemType,
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
@@ -838,7 +849,14 @@ class GatingInputPanel(QDockWidget):
         self.gating_mass = _NumberEntry(body, allowed=_Allowed.NOT_NEGATIVE)
         self._add(*self.density_liquid, *self.density_solid, *self.gravity, self.gating_mass)
 
+        self._profile_picker = ProfilePicker(self, _WRAP_WIDTH_PX)
+        self.profile_heading = self._section(body)
+        self.profile_label = WrapAnywhereLabel(body)
+        self.profile_label.wrap_width_px = _WRAP_WIDTH_PX
+        self._body_layout.addWidget(self.profile_label)
+
         self.loss_heading = self._section(body)
+        self.loss_offer = self._add_offer(body)
         self.loss = _SourcedEntries(body, allowed=_Allowed.ABOVE_0_TO_1)
         self.loss_min = _NumberEntry(body, allowed=_Allowed.ANY, required=False)
         self.loss_max = _NumberEntry(body, allowed=_Allowed.ANY, required=False)
@@ -846,6 +864,7 @@ class GatingInputPanel(QDockWidget):
         self._add(*self.loss, self.loss_min, self.loss_max, self.head_method)
 
         self.pour_time_heading = self._section(body)
+        self.pour_time_offer = self._add_offer(body)
         self.pour_time_method = _ChoiceEntry(body, tuple(PourTimeMethod))
         self._add(self.pour_time_method)
         self.pour_time_note = self._wrapped_label(body)
@@ -861,12 +880,14 @@ class GatingInputPanel(QDockWidget):
         self._add(self.manual_time)
 
         self.ratio_heading = self._section(body)
+        self.ratio_offer = self._add_offer(body)
         self.ratio = (_NumberEntry(body), _NumberEntry(body), _NumberEntry(body))
         self.ratio_source = _SourceEntry(body)
         self.system_type = _ChoiceEntry(body, get_args(SystemType))
         self._add(*self.ratio, self.ratio_source, self.system_type)
 
         self.velocity_heading = self._section(body)
+        self.velocity_offer = self._add_offer(body)
         self.velocity_limit = _SourcedEntries(body)
         self.verified = _ChoiceEntry(body, (_VERIFIED, _NOT_VERIFIED))
         self._add(*self.velocity_limit, self.verified)
@@ -887,6 +908,7 @@ class GatingInputPanel(QDockWidget):
         self._body_layout.addWidget(self.risers)
 
         self.filters_heading = self._section(body)
+        self.filter_offer = self._add_offer(body)
         self.filters_check = QCheckBox(body)
         self._body_layout.addWidget(self.filters_check)
         self.filters_note = self._wrapped_label(body)
@@ -920,6 +942,11 @@ class GatingInputPanel(QDockWidget):
     def _add(self, *entries: _Entry) -> None:
         for entry in entries:
             self._body_layout.addWidget(entry)
+
+    def _add_offer(self, body: QWidget) -> OfferBox:
+        box = self._profile_picker.add_box(body)
+        self._body_layout.addWidget(box)
+        return box
 
     def _wrapped_label(self, body: QWidget) -> QLabel:
         label = QLabel(body)
@@ -1043,6 +1070,11 @@ class GatingInputPanel(QDockWidget):
     def _on_changed(self) -> None:
         if self._loading:
             return
+        self._loading = True
+        try:
+            self._profile_picker.drop_changed_keys()
+        finally:
+            self._loading = False
         self._refresh()
         self.inputs_changed.emit()
 
@@ -1083,6 +1115,8 @@ class GatingInputPanel(QDockWidget):
         self.gate_level_note.setVisible(self.takes_offered_gate_level)
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
+        self._profile_picker.refresh()
+        self.profile_label.set_full_text(self._profile_picker.text())
         self._fit_width()
 
     def _fit_width(self) -> None:
@@ -1316,6 +1350,56 @@ class GatingInputPanel(QDockWidget):
         self._former_levels.pop(self._levels, None)
         self._on_changed()
 
+    def set_profile(
+        self, profile: Profile | None, alloy_id: str | None, casting_volume_m3: float | None
+    ) -> None:
+        """Offer the values of ``profile`` for the alloy of the project and this casting.
+
+        ``None`` for the profile offers nothing; for the others it is not known. The fields stay
+        as they are.
+        """
+        if self._profile_picker.set_source(profile, alloy_id, casting_volume_m3):
+            self._refresh()
+
+    def show_profile_value(self, value: OfferedValue) -> tuple[_SourceEntry, ...]:
+        """Put ``value`` into its fields; return the source fields that belong to it.
+
+        The fields of another pour time method keep what was entered. Call
+        :meth:`profile_value_shown` afterwards.
+        """
+        point = self.decimal_point()
+        self._loading = True
+        try:
+            match value:
+                case LossCoefficientInput():
+                    self._show_loss_coefficient(value, point)
+                    return (self.loss.source,)
+                case SqrtMassPourTime():
+                    self.pour_time_method.set_choice(PourTimeMethod.SQRT_MASS)
+                    self._show_coefficient(value, point)
+                    return (self.coefficient.source,)
+                case ChartPourTime():
+                    self.pour_time_method.set_choice(PourTimeMethod.CHART)
+                    self._show_chart(value, point)
+                    return (self.chart_source,)
+                case GatingRatioInput():
+                    self._show_ratio(value, point)
+                    return (self.ratio_source,)
+                case VelocityLimitInput():
+                    self._show_velocity_limit(value, point)
+                    return (self.velocity_limit.source,)
+                case FilterCriteria():
+                    self.filters_check.setChecked(True)
+                    self.filter_capacity.show(value.capacity_kg_per_m2, point)
+                    self.filter_ratio.show(value.filter_to_choke_ratio, point)
+                    return (self.filter_capacity.source, self.filter_ratio.source)
+        finally:
+            self._loading = False
+
+    def profile_value_shown(self) -> None:
+        """Bring the rest of the panel in line with a value that was picked from the profile."""
+        self._after_rows_changed_outside(relabel=True)
+
     def set_calculation_state(self, enabled: bool, reason: str) -> None:
         """Enable the button that calculates, and show ``reason`` why it cannot (or no text)."""
         self.calculate_button.setEnabled(enabled)
@@ -1406,6 +1490,7 @@ class GatingInputPanel(QDockWidget):
         self._file_levels = ("", "")
         self._levels_mold_top = self._mold_top
         self._former_levels.clear()
+        self._profile_picker.forget()
         self._saved_state = self._state()
         self._set_tab_order()
         self.scroll_area.verticalScrollBar().setValue(0)
@@ -1559,14 +1644,8 @@ class GatingInputPanel(QDockWidget):
             self.gating_mass.set_value(content.gating_mass_kg, point)
             self._show_loss_coefficient(content.loss_coefficient, point)
             self._show_pour_time(content.pour_time, point)
-            for entry, value in zip(self.ratio, content.gating_ratio.ratio, strict=True):
-                entry.set_value(value, point)
-            self.ratio_source.set_keys(content.gating_ratio.source_keys)
-            self.system_type.set_choice(content.gating_ratio.system_type)
-            self.velocity_limit.show(content.velocity_limit.velocity_limit_m_per_s, point)
-            self.verified.set_choice(
-                _VERIFIED if content.velocity_limit.verified else _NOT_VERIFIED
-            )
+            self._show_ratio(content.gating_ratio, point)
+            self._show_velocity_limit(content.velocity_limit, point)
             self.ingates.set_count(len(content.ingates))
             split = content.flow_split or (None,) * len(content.ingates)
             for row, ingate, fraction in zip(
@@ -1598,20 +1677,38 @@ class GatingInputPanel(QDockWidget):
         self.loss_max.set_value(None if bounds is None else bounds.max, point)
         self.head_method.set_choice(loss.effective_head_method)
 
+    def _show_ratio(self, ratio: GatingRatioInput, point: str) -> None:
+        for entry, value in zip(self.ratio, ratio.ratio, strict=True):
+            entry.set_value(value, point)
+        self.ratio_source.set_keys(ratio.source_keys)
+        self.system_type.set_choice(ratio.system_type)
+
+    def _show_velocity_limit(self, limit: VelocityLimitInput, point: str) -> None:
+        self.velocity_limit.show(limit.velocity_limit_m_per_s, point)
+        self.verified.set_choice(_VERIFIED if limit.verified else _NOT_VERIFIED)
+
     def _show_pour_time(self, pour_time: PourTimeInput, point: str) -> None:
-        coefficient = basis = chart = manual = None
+        """Show ``pour_time`` and empty the fields of the other methods."""
+        coefficient = chart = manual = None
         match pour_time:
             case SqrtMassPourTime():
-                method = PourTimeMethod.SQRT_MASS
-                coefficient, basis = pour_time.coefficient_s_per_sqrt_kg, pour_time.mass_basis
+                method, coefficient = PourTimeMethod.SQRT_MASS, pour_time
             case ChartPourTime():
                 method, chart = PourTimeMethod.CHART, pour_time
             case ManualPourTime():
                 method, manual = PourTimeMethod.MANUAL, pour_time.pour_time_s
         self.pour_time_method.set_choice(method)
-        self.coefficient.show(coefficient, point)
-        self.coefficient_basis.set_choice(basis)
+        self._show_coefficient(coefficient, point)
+        self._show_chart(chart, point)
         self.manual_time.set_value(manual, point)
+
+    def _show_coefficient(self, pour_time: SqrtMassPourTime | None, point: str) -> None:
+        self.coefficient.show(
+            None if pour_time is None else pour_time.coefficient_s_per_sqrt_kg, point
+        )
+        self.coefficient_basis.set_choice(None if pour_time is None else pour_time.mass_basis)
+
+    def _show_chart(self, chart: ChartPourTime | None, point: str) -> None:
         self.chart_source.set_keys(() if chart is None else chart.source_keys)
         self.chart_basis.set_choice(None if chart is None else chart.mass_basis)
         masses: Sequence[float | None] = (None,) * _MIN_CHART_POINTS
@@ -1663,6 +1760,7 @@ class GatingInputPanel(QDockWidget):
             self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
         self._show_content(content)
+        self._profile_picker.keep_loaded_keys()
         # Without a mold top in the file, levels known from another one can come back with it:
         # loading them is no answer to whether they are right for the present one.
         self._file_mold_top = content.mold_top
@@ -1938,6 +2036,8 @@ class GatingInputPanel(QDockWidget):
         self._label_sourced(self.density_solid, self.tr("Density of the solid metal (kg/m³)"))
         self._label_sourced(self.gravity, self.tr("Gravitational acceleration (m/s²)"))
         self.gating_mass.set_label(self.tr("Mass of the gating system (kg)"))
+
+        self.profile_heading.setText(self.tr("Foundry profile"))
 
         self.loss_heading.setText(self.tr("Loss coefficient"))
         self._label_sourced(self.loss, self.tr("Loss coefficient μ"))

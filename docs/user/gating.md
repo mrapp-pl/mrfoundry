@@ -11,8 +11,9 @@ Read this first:
   leaves out.
 - **The program has no default for any physical value.** Densities, the loss coefficient, the
   gravitational acceleration, the gating ratio, the velocity limit and the filter data are yours to
-  enter, each with the key of its source. The program suggests none of them and does not judge
-  whether a value is plausible.
+  enter, each with the key of its source. The program suggests none of its own; it
+  can offer [those of your foundry profile](#values-of-the-foundry-profile). It does not judge whether
+  a value is plausible.
 - **Neither the inputs nor the result are stored in the project.** Save the inputs to a file of their
   own (see [Save the inputs to a file](#save-the-inputs-to-a-file)). The result is gone when you
   close the window; calculate it again from the file.
@@ -42,6 +43,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | --- | --- |
 | "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
 | "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
+| "Foundry profile" | Which foundry profile is loaded, and the alloy and the masses its values are looked up for. See [Values of the foundry profile](#values-of-the-foundry-profile). |
 | "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
 | "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
@@ -57,6 +59,29 @@ velocity limit marked "verified": it needs the key of its source.
 The loss coefficient belongs to the way the effective head was determined. This calculation takes
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
 determined with" is "from the real shape".
+
+### Values of the foundry profile
+
+With a foundry profile (**File > Foundry profile**) the panel offers the values of the profile that fit
+the alloy of the project and the inputs entered so far: loss coefficients, pour time coefficients and
+charts, gating ratio presets, velocities and filters. They stand under "From the foundry profile" above
+the fields that they fill. Choose one and press "Use this value"; nothing is filled in before that. The
+button replaces what is in these fields, also a value that you typed.
+
+- **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
+  there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
+  so read them again when a mass has changed.
+- **Not offered.** The panel names values that need a mass that is not known yet, that belong to one of
+  the mold types of the profile, or that the calculation cannot take. The casting mass needs the
+  density of the solid metal; the gross poured mass also needs the mass of the gating system and the
+  volume of every riser.
+- **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
+  every parameter in m/s is listed. A value taken from the profile is marked "not verified".
+- **Filters.** The profile gives the filter data. Enter the number of filters yourself.
+- **Changes by hand.** When you change a number that came from the profile, its source key is removed,
+  because the number is no longer that of the profile.
+
+Without a profile the panel says so, and you enter every value yourself.
 
 ### The pour time
 

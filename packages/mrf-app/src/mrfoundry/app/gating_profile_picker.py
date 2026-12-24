@@ -1,0 +1,593 @@
+"""The values of the foundry profile in the gating input panel (ADR 0016, ADR 0017).
+
+:class:`ProfilePicker` shows, above the fields of each input that a profile can give, a list of the
+values that :func:`~mrfoundry.app.gating_profile_offers.gating_offers` finds for what is entered so
+far. The engineer chooses one and presses a button; only that fills fields. The panel shows nothing
+of this without a profile, except that there is none.
+
+What stands next to the fields
+------------------------------
+
+Which value is "in the fields" is not remembered but compared: the numbers and the source keys of a
+candidate stand there. So it also holds for a loaded file, and it ends with the first change. While
+it holds, all warnings of the profile for the value stand there, because the calculation does not
+repeat them. They follow the inputs: with another mass the same value may get another warning. When
+the fields name a foundry profile as the source and no candidate stands in them, the panel says so.
+
+A changed number
+----------------
+
+A source key of a profile must not stay next to a number that is not the profile's. The picker
+remembers the numbers that a key came with, from a picked value or a loaded file
+(:class:`_KeptKeys`), and takes the key out of its field when the user changes one of them. A key
+that the user typed is left alone: it may be typed before its number.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, cast
+
+from PySide6.QtCore import QCoreApplication, Qt, Signal
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from mrfoundry.app.gating_profile_offers import (
+    GatingOffers,
+    KnownInputs,
+    Offer,
+    OfferedValue,
+    gating_offers,
+    known_masses_kg,
+)
+from mrfoundry.app.gating_profile_values import FilterCriteria, ProfileCandidate
+from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.side_panel import WrapAnywhereLabel
+from mrfoundry.core.constants import Confidence
+from mrfoundry.core.profile import MoldClass, Profile, SystemType
+from mrfoundry.core.units import format_significant
+from mrfoundry.workflow import (
+    ChartPourTime,
+    GatingRatioInput,
+    LossCoefficientInput,
+    PourTimeMethod,
+    SourcedValue,
+    SqrtMassPourTime,
+    VelocityLimitInput,
+)
+
+if TYPE_CHECKING:
+    from mrfoundry.app.gating_input_panel import GatingInputPanel, _SourceEntry
+
+__all__ = ["OfferBox", "ProfilePicker"]
+
+_PROFILE_KEY_PREFIX: Final = "profile:"
+"""How :func:`mrfoundry.core.profile.profile_source_key` starts the key of a profile entry."""
+_MIN_LIST_CHARS: Final = 24
+"""Characters the list has room for; the text below it holds the whole name."""
+_MASS_DIGITS: Final = 4
+_VALUE_DIGITS: Final = 15
+"""As in the fields of the panel, so that the list and a filled field show the same number."""
+
+
+class _List(QComboBox):
+    """List that does not widen the panel and that the mouse wheel, which scrolls it, ignores."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(_MIN_LIST_CHARS)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        event.ignore()
+
+
+class OfferBox(QWidget):
+    """The values that the profile offers for one input: a list, a button and what to know."""
+
+    picked = Signal(object)
+    """The user pressed the button: the :class:`ProfileCandidate` to fill in."""
+
+    def __init__(self, parent: QWidget, wrap_width_px: int) -> None:
+        super().__init__(parent)
+        self.offer: Offer[OfferedValue] = Offer()
+        self.keys_removed = False
+        """Whether a hand-made change has just taken the profile's key away."""
+        self._in_fields: ProfileCandidate[OfferedValue] | None = None
+        self._names_profile = False
+        self._decimal_point: str = "."
+        self.heading = QLabel(self)
+        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.heading.setWordWrap(True)
+        self.list = _List(self)
+        self.list.addItem("")  # stands for no choice
+        self.heading.setBuddy(self.list)
+        self.button = QPushButton(self)
+        self.text_label = WrapAnywhereLabel(self)
+        self.text_label.wrap_width_px = wrap_width_px
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for widget in (self.heading, self.list, self.button, self.text_label):
+            layout.addWidget(widget)
+        self.list.currentIndexChanged.connect(self._show_state)
+        self.button.clicked.connect(self._pick)
+
+    @property
+    def chosen(self) -> ProfileCandidate[OfferedValue] | None:
+        """The value chosen in the list, which need not be in the fields."""
+        index = self.list.currentIndex()
+        return self.offer.candidates[index - 1] if index > 0 else None
+
+    def choose(self, candidate_id: str | None) -> None:
+        """Choose the value ``candidate_id`` in the list, or none if it is not offered."""
+        ids = [candidate.id for candidate in self.offer.candidates]
+        self.list.setCurrentIndex(1 + ids.index(candidate_id) if candidate_id in ids else 0)
+
+    def _pick(self) -> None:
+        if self.chosen is not None:
+            self.picked.emit(self.chosen)
+
+    def set_state(
+        self,
+        offer: Offer[OfferedValue],
+        in_fields: ProfileCandidate[OfferedValue] | None,
+        *,
+        names_profile: bool,
+        input_name: str,
+        decimal_point: str,
+    ) -> None:
+        """Show ``offer``, keeping the choice in the list if it is still offered.
+
+        Args:
+            offer: What the profile offers.
+            in_fields: The candidate that the fields hold, if any.
+            names_profile: Whether a source key in the fields is that of a foundry profile.
+            input_name: What the values are for, translated.
+            decimal_point: Decimal separator of the UI language.
+        """
+        chosen = self.chosen
+        self.offer, self._in_fields, self._names_profile = offer, in_fields, names_profile
+        self._decimal_point = decimal_point
+        items = [self.tr("(not chosen)"), *map(self._item_text, offer.candidates)]
+        if items != [self.list.itemText(index) for index in range(self.list.count())]:
+            blocked = self.list.blockSignals(True)
+            self.list.clear()
+            self.list.addItems(items)
+            self.list.blockSignals(blocked)
+        blocked = self.list.blockSignals(True)
+        self.choose(None if chosen is None else chosen.id)
+        self.list.blockSignals(blocked)
+        self.heading.setText(self.tr("From the foundry profile"))
+        self.list.setAccessibleName(f"{input_name}: {self.heading.text()}")
+        self.button.setText(self.tr("Use this value"))
+        self.button.setAccessibleName(f"{input_name}: {self.button.text()}")
+        for widget in (self.heading, self.list, self.button):
+            widget.setVisible(bool(offer.candidates))
+        self._show_state()
+
+    def _show_state(self) -> None:
+        # Enabled also for the value in the fields: Qt would pass the focus of a button that is
+        # disabled by its own click to the next field, and select the text there.
+        self.button.setEnabled(self.chosen is not None)
+        text = self.text()
+        self.text_label.set_full_text(text)
+        self.text_label.setVisible(bool(text))
+        self.list.setAccessibleDescription(text)
+
+    # -- texts -------------------------------------------------------------------------
+
+    def text(self) -> str:
+        """Return what to know about the values, one paragraph for each thing."""
+        paragraphs = []
+        chosen, in_fields = self.chosen, self._in_fields
+        if self.keys_removed:
+            paragraphs.append(
+                self.tr(
+                    "The value was changed by hand, so the source key of the profile was removed."
+                )
+            )
+        if in_fields is not None:
+            paragraphs.append(
+                self.tr("In the fields: {value}").format(value=self._item_text(in_fields))
+            )
+            paragraphs.append(self._details(in_fields))
+        elif self._names_profile:
+            paragraphs.append(
+                self.tr(
+                    "The source key in the fields names a foundry profile, but the loaded profile "
+                    "does not offer this value for the present inputs. Check whether it still "
+                    "holds."
+                )
+            )
+        if chosen is not None and (in_fields is None or chosen.id != in_fields.id):
+            paragraphs.append(
+                self.tr("Chosen, not in the fields: {value}").format(value=self._item_text(chosen))
+            )
+            paragraphs.append(self._details(chosen))
+        if any(isinstance(c.value, VelocityLimitInput) for c in self.offer.candidates):
+            paragraphs.append(
+                self.tr(
+                    "The profile does not say which of its velocities is the limit for the "
+                    "ingates: every parameter in m/s is listed. Pick one only if it is this limit."
+                )
+            )
+        if not self.offer.candidates:
+            paragraphs.append(
+                self.tr("The foundry profile has no value here that fits the present inputs.")
+            )
+        if self.offer.left_out:
+            lines = [self.tr("Not offered:")]
+            lines += [f"• {item.message}" for item in self.offer.left_out]
+            paragraphs.append("\n".join(lines))
+        if self.offer.for_mold_type:
+            paragraphs.append(
+                self.tr(
+                    "Not offered, because the profile states it for one of its mold types, which "
+                    "cannot be chosen here: {entries}"
+                ).format(entries=", ".join(self.offer.for_mold_type))
+            )
+        return "\n\n".join(paragraphs)
+
+    def _details(self, candidate: ProfileCandidate[OfferedValue]) -> str:
+        confidence = {
+            Confidence.HIGH: self.tr("high"),
+            Confidence.MEDIUM: self.tr("medium"),
+            Confidence.LOW: self.tr("low"),
+        }[candidate.confidence]
+        lines = [
+            candidate.description,
+            self.tr("Confidence: {confidence}").format(confidence=confidence),
+        ]
+        if candidate.warnings:
+            lines.append(self.tr("Warnings of the profile:"))
+            lines += [f"• {warning.message}" for warning in candidate.warnings]
+        else:
+            lines.append(self.tr("The profile gives no warning for it."))
+        return "\n".join(lines)
+
+    def _item_text(self, candidate: ProfileCandidate[OfferedValue]) -> str:
+        """The value and the id of its entry, which tells it from every other one."""
+        entry = candidate.id.rpartition("#")[2]
+        return f"{self._value_text(candidate.value)} ({entry})"
+
+    def _value_text(self, value: OfferedValue) -> str:
+        match value:
+            case LossCoefficientInput():
+                return self._number(value.value)
+            case SqrtMassPourTime():
+                return f"{self._number(value.coefficient_s_per_sqrt_kg.value)} s/√kg"
+            case ChartPourTime():
+                return self.tr("chart, {count} points").format(count=len(value.chart.x))
+            case GatingRatioInput():
+                return " : ".join(map(self._number, value.ratio))
+            case VelocityLimitInput():
+                return f"{self._number(value.velocity_limit_m_per_s.value)} m/s"
+            case FilterCriteria():
+                parts = []
+                if value.capacity_kg_per_m2 is not None:
+                    parts.append(f"{self._number(value.capacity_kg_per_m2.value)} kg/m²")
+                if value.filter_to_choke_ratio is not None:
+                    parts.append(f"{self._number(value.filter_to_choke_ratio.value)} : 1")
+                return ", ".join(parts)
+
+    def _number(self, value: float) -> str:
+        return localize_number(format_significant(value, _VALUE_DIGITS), self._decimal_point)
+
+
+@dataclass(frozen=True)
+class _KeptKeys:
+    """Source keys with the numbers they came with."""
+
+    keys: tuple[str, ...]
+    numbers: tuple[object, ...]
+
+
+class ProfilePicker:
+    """Connects the offers of a profile with the fields of a :class:`GatingInputPanel`.
+
+    The panel creates the boxes with :meth:`add_box` while it builds itself. It calls
+    :meth:`drop_changed_keys` after a change by the user, :meth:`keep_loaded_keys` after it loaded
+    a file, :meth:`forget` when it empties the fields, and :meth:`refresh` whenever it refreshes.
+    """
+
+    def __init__(self, panel: GatingInputPanel, wrap_width_px: int) -> None:
+        self._panel = panel
+        self._wrap_width_px = wrap_width_px
+        self._profile: Profile | None = None
+        self._alloy_id: str | None = None
+        self._casting_volume_m3: float | None = None
+        self._asked: tuple[Profile, KnownInputs] | None = None
+        self._offers = GatingOffers()
+        self._kept: dict[_SourceEntry, _KeptKeys] = {}
+        self._boxes: list[OfferBox] = []
+
+    def add_box(self, body: QWidget) -> OfferBox:
+        """Create the box of the next input."""
+        box = OfferBox(body, self._wrap_width_px)
+        box.hide()
+        box.picked.connect(lambda candidate: self._take(box, candidate))
+        self._boxes.append(box)
+        return box
+
+    def set_source(
+        self, profile: Profile | None, alloy_id: str | None, casting_volume_m3: float | None
+    ) -> bool:
+        """Take the loaded profile and what the project knows; return whether anything changed."""
+        if (
+            profile is self._profile
+            and alloy_id == self._alloy_id
+            and casting_volume_m3 == self._casting_volume_m3
+        ):
+            return False
+        self._profile, self._alloy_id = profile, alloy_id
+        self._casting_volume_m3 = casting_volume_m3
+        return True
+
+    # -- state -------------------------------------------------------------------------
+
+    def refresh(self) -> None:
+        """Look the values up again if something they depend on changed, and show them."""
+        panel, profile = self._panel, self._profile
+        for box in self._boxes:
+            box.setVisible(profile is not None and not self._offers_problem())
+        if profile is None:
+            return
+        offers = self._offers
+        for box, offer, name, sources in (
+            (panel.loss_offer, offers.loss_coefficient, panel.loss_heading, (panel.loss.source,)),
+            (
+                panel.pour_time_offer,
+                offers.pour_time,
+                panel.pour_time_heading,
+                self._pour_time_sources(),
+            ),
+            (panel.ratio_offer, offers.gating_ratio, panel.ratio_heading, (panel.ratio_source,)),
+            (
+                panel.velocity_offer,
+                offers.velocity_limit,
+                panel.velocity_heading,
+                (panel.velocity_limit.source,),
+            ),
+            (
+                panel.filter_offer,
+                offers.filters,
+                panel.filters_heading,
+                (panel.filter_capacity.source, panel.filter_ratio.source)
+                if panel.filters_check.isChecked()
+                else (),
+            ),
+        ):
+            shown = cast(Offer[OfferedValue], offer)
+            box.set_state(
+                shown,
+                next((c for c in shown.candidates if self._is_in_fields(c.value)), None),
+                names_profile=any(map(_profile_keys, sources)),
+                input_name=name.text(),
+                decimal_point=panel.decimal_point(),
+            )
+
+    def _offers_problem(self) -> str:
+        """Bring the offers up to date; return why the profile cannot be asked, or no text."""
+        if self._profile is None:
+            return ""
+        asked = (self._profile, self.known_inputs())
+        if self._asked is None or asked[0] is not self._asked[0] or asked[1] != self._asked[1]:
+            self._offers = gating_offers(*asked)
+            self._asked = asked
+        return self._offers.problem
+
+    def known_inputs(self) -> KnownInputs:
+        """What the panel and the project know of the calculation at the moment."""
+        panel = self._panel
+        entries = (
+            panel.density_solid.number,
+            panel.gating_mass,
+            *(row.volume for row in panel.risers.rows),
+        )
+        density, gating_mass, *risers = (
+            entry.value if entry.value is not None and entry.allowed.holds(entry.value) else None
+            for entry in entries
+        )
+        casting_mass, gross_mass = known_masses_kg(
+            casting_volume_m3=self._casting_volume_m3,
+            density_solid_kg_per_m3=density,
+            riser_volumes_m3=risers,
+            gating_mass_kg=gating_mass,
+        )
+        return KnownInputs(
+            alloy_id=self._alloy_id,
+            mold=cast(MoldClass | None, panel.mold_class.choice),
+            system=cast(SystemType | None, panel.system_type.choice),
+            filter="required" if panel.filters_check.isChecked() else "none",
+            casting_mass_kg=casting_mass,
+            gross_poured_mass_kg=gross_mass,
+        )
+
+    def _pour_time_sources(self) -> tuple[_SourceEntry, ...]:
+        match self._panel.pour_time_method.choice:
+            case PourTimeMethod.SQRT_MASS:
+                return (self._panel.coefficient.source,)
+            case PourTimeMethod.CHART:
+                return (self._panel.chart_source,)
+        return ()
+
+    def _numbers(self) -> dict[_SourceEntry, Callable[[], tuple[object, ...]]]:
+        """For every source field that a profile can fill, the numbers its keys stand for."""
+        panel = self._panel
+        rows = panel.chart_points.rows
+        return {
+            panel.loss.source: lambda: (
+                panel.loss.number.value,
+                panel.loss_min.value,
+                panel.loss_max.value,
+            ),
+            panel.coefficient.source: lambda: (
+                panel.coefficient.number.value,
+                panel.coefficient_basis.choice,
+            ),
+            panel.chart_source: lambda: (
+                tuple(row.mass.value for row in rows),
+                tuple(row.pour_time.value for row in rows),
+                panel.chart_basis.choice,
+            ),
+            panel.ratio_source: lambda: tuple(entry.value for entry in panel.ratio),
+            panel.velocity_limit.source: lambda: (panel.velocity_limit.number.value,),
+            panel.filter_capacity.source: lambda: (panel.filter_capacity.number.value,),
+            panel.filter_ratio.source: lambda: (panel.filter_ratio.number.value,),
+        }
+
+    def _is_in_fields(self, value: OfferedValue) -> bool:
+        """Whether the fields in use hold the numbers and the source keys of ``value``."""
+        panel, numbers = self._panel, self._numbers()
+
+        def holds(source: _SourceEntry, keys: Sequence[str], *expected: object) -> bool:
+            return source.keys == tuple(keys) and numbers[source]() == expected
+
+        def holds_criterion(source: _SourceEntry, criterion: SourcedValue | None) -> bool:
+            if criterion is None:
+                return holds(source, (), None)
+            return holds(source, criterion.source_keys, criterion.value)
+
+        method = panel.pour_time_method.choice
+        match value:
+            case LossCoefficientInput():
+                bounds = value.valid_range
+                ends = (None, None) if bounds is None else (bounds.min, bounds.max)
+                return holds(panel.loss.source, value.source_keys, value.value, *ends)
+            case SqrtMassPourTime(coefficient_s_per_sqrt_kg=coefficient):
+                return method == PourTimeMethod.SQRT_MASS and holds(
+                    panel.coefficient.source,
+                    coefficient.source_keys,
+                    coefficient.value,
+                    value.mass_basis,
+                )
+            case ChartPourTime(chart=chart):
+                return method == PourTimeMethod.CHART and holds(
+                    panel.chart_source, value.source_keys, chart.x, chart.y, value.mass_basis
+                )
+            case GatingRatioInput():
+                return holds(panel.ratio_source, value.source_keys, *value.ratio)
+            case VelocityLimitInput(velocity_limit_m_per_s=limit):
+                return holds(panel.velocity_limit.source, limit.source_keys, limit.value)
+            case FilterCriteria():
+                return (
+                    panel.filters_check.isChecked()
+                    and holds_criterion(panel.filter_capacity.source, value.capacity_kg_per_m2)
+                    and holds_criterion(panel.filter_ratio.source, value.filter_to_choke_ratio)
+                )
+
+    # -- source keys -------------------------------------------------------------------
+
+    def _box_of(self, source: _SourceEntry) -> OfferBox:
+        panel = self._panel
+        return {
+            panel.loss.source: panel.loss_offer,
+            panel.coefficient.source: panel.pour_time_offer,
+            panel.chart_source: panel.pour_time_offer,
+            panel.ratio_source: panel.ratio_offer,
+            panel.velocity_limit.source: panel.velocity_offer,
+            panel.filter_capacity.source: panel.filter_offer,
+            panel.filter_ratio.source: panel.filter_offer,
+        }[source]
+
+    def drop_changed_keys(self) -> None:
+        """Take a key of the profile out of its field when its numbers are other ones now."""
+        numbers = self._numbers()
+        for source, kept in tuple(self._kept.items()):
+            if numbers[source]() == kept.numbers:
+                continue
+            del self._kept[source]
+            left = tuple(key for key in source.keys if key not in kept.keys)
+            if left != source.keys:
+                source.set_keys(left)
+                self._box_of(source).keys_removed = True
+
+    def keep_loaded_keys(self) -> None:
+        """Remember the numbers of a loaded file that have a key of a profile."""
+        self.forget()
+        for source, numbers in self._numbers().items():
+            keys = _profile_keys(source)
+            if keys:
+                self._kept[source] = _KeptKeys(keys, numbers())
+
+    def forget(self) -> None:
+        """Forget what the keys in the fields came with, and the choices in the lists."""
+        self._kept.clear()
+        for box in self._boxes:
+            box.keys_removed = False
+            box.choose(None)
+
+    # -- filling in --------------------------------------------------------------------
+
+    def _take(self, box: OfferBox, candidate: ProfileCandidate[OfferedValue]) -> None:
+        """Put the value that the user picked into its fields."""
+        filled = self._panel.show_profile_value(candidate.value)
+        numbers = self._numbers()
+        for source in filled:
+            self._kept.pop(source, None)
+            if source.keys:
+                self._kept[source] = _KeptKeys(source.keys, numbers[source]())
+        box.keys_removed = False
+        self._panel.profile_value_shown()
+
+    # -- texts -------------------------------------------------------------------------
+
+    def text(self) -> str:
+        """Return which profile is loaded and what its values are looked up for."""
+        profile = self._profile
+        if profile is None:
+            return QCoreApplication.translate(
+                "ProfilePicker",
+                "No foundry profile is loaded, so no value is offered. Choose one with File > "
+                "Foundry profile, or enter the values yourself.",
+            )
+        problem = self._offers_problem()
+        name = QCoreApplication.translate(
+            "ProfilePicker", "Foundry profile: {name} (r{revision})"
+        ).format(name=profile.manifest.name, revision=profile.revision)
+        if problem:
+            reason = QCoreApplication.translate(
+                "ProfilePicker", "It offers no value: {problem}"
+            ).format(problem=problem)
+            return f"{name}\n{reason}"
+        return "\n".join((name, *self._known_lines()))
+
+    def _known_lines(self) -> Iterable[str]:
+        known = self.known_inputs()
+        yield QCoreApplication.translate(
+            "ProfilePicker",
+            "Its values are offered below, above the fields, for the inputs known so far. Nothing "
+            "is filled in until you press the button.",
+        )
+        if known.alloy_id is None:
+            yield QCoreApplication.translate(
+                "ProfilePicker",
+                "Alloy: not chosen. Values for one alloy or alloy family are missing until you "
+                "choose it with Material > Alloy.",
+            )
+        else:
+            yield QCoreApplication.translate("ProfilePicker", "Alloy: {alloy}").format(
+                alloy=known.alloy_id
+            )
+        if known.casting_mass_kg is None:
+            yield QCoreApplication.translate("ProfilePicker", "Casting mass: not known yet")
+        else:
+            yield QCoreApplication.translate("ProfilePicker", "Casting mass: {mass} kg").format(
+                mass=self._mass_text(known.casting_mass_kg)
+            )
+        if known.gross_poured_mass_kg is None:
+            yield QCoreApplication.translate("ProfilePicker", "Gross poured mass: not known yet")
+        else:
+            yield QCoreApplication.translate(
+                "ProfilePicker", "Gross poured mass: {mass} kg"
+            ).format(mass=self._mass_text(known.gross_poured_mass_kg))
+
+    def _mass_text(self, mass_kg: float) -> str:
+        return localize_number(
+            format_significant(mass_kg, _MASS_DIGITS), self._panel.decimal_point()
+        )
+
+
+def _profile_keys(source: _SourceEntry) -> tuple[str, ...]:
+    return tuple(key for key in source.keys if key.startswith(_PROFILE_KEY_PREFIX))
