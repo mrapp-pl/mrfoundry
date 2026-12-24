@@ -1,7 +1,7 @@
 """Calls into OCCT that reading and writing STEP files share.
 
 Holds the block that keeps OCCT from printing (:func:`_occt_messages_silenced`) and the call that
-gives OCCT a file by its name or, when OCCT cannot take the name, from memory
+gives OCCT a file by its name or, when OCCT cannot take the name or the whole file, from memory
 (:func:`_read_by_name_or_stream`).
 """
 
@@ -14,6 +14,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from OCP.Message import Message, Message_Printer
+
+from mrfoundry.cad.step_sections import _without_optional_sections
 
 # Guards the detached printers of the default OCCT messenger, which is process-wide. The
 # printers are detached when the first silenced block starts and attached again when the
@@ -63,17 +65,22 @@ def _read_by_name_or_stream[Status](
     by_name: Callable[[str], Status],
     by_stream: Callable[[str, io.BytesIO], Status],
 ) -> Status:
-    """Let OCCT read ``file_path`` by its name, or from memory if OCCT cannot take the name.
+    """Let OCCT read ``file_path`` by its name, or from memory if it cannot read it that way.
 
     OCP passes a path to OCCT as UTF-8 and raises ``TypeError`` for a string with a lone
     surrogate, which is how Python spells a file name that is not valid UTF-8 (#1873). The
     content of such a file is given to OCCT as a stream instead; the name OCCT gets with it
-    is only a label.
+    is only a label. A file with an ``ANCHOR`` or a ``REFERENCE`` section, which OCCT's parser
+    does not know, is given as a stream without them (#2293).
     """
     name = str(file_path)
+    data = file_path.read_bytes()
+    content = _without_optional_sections(data)
     try:
         name.encode("utf-8")
     except UnicodeEncodeError:
         label = name.encode("utf-8", "replace").decode("utf-8")
-        return by_stream(label, io.BytesIO(file_path.read_bytes()))
+        return by_stream(label, io.BytesIO(content))
+    if content is not data:
+        return by_stream(name, io.BytesIO(content))
     return by_name(name)
