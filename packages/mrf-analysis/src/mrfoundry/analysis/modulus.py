@@ -106,14 +106,14 @@ internal-surface test are computed for at most ``_CHUNK`` samples at a time (a p
 after the other. The label array is used as given, without a copy (a boolean mask as a
 ``uint8`` view, so :func:`casting_modulus` copies nothing); checking it and counting the
 contact area take a few one-byte arrays of the grid.
-So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and
-the strips of long, thin triangles (some 10 MB), plus the surface mesh rebuilt for the
-internal-surface test, which grows with the triangles, not with the samples (and the answers handed on for the tested voxels of a piece
-of a triangle split over several blocks, 9 bytes each, and the pairs of triangles of
-different shells in one plane, 8 bytes each, found and tested at most ``_CHUNK`` pairs at a
-time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
-0.55e6 cells): 13 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that
-the internal-surface test runs: 14 MB.
+So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
+strips of long, thin triangles (some 20 MB), plus the surface mesh rebuilt for the
+internal-surface test, which grows with the triangles, not with the samples (and the answers
+handed on for the tested voxels of a piece of a triangle split over several blocks, 9 bytes
+each, and the pairs of triangles of different shells in one plane, 8 bytes each, found and
+tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x
+300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 13 MB; the same plate as two touching bodies of
+150 x 300 x 4 voxels, so that the internal-surface test runs: 14 MB.
 
 The moduli of several regions of one label array (the feeding zones of
 :func:`mrfoundry.analysis.hot_spots.zone_moduli`) check the labels once and count the
