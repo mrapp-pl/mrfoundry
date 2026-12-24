@@ -87,7 +87,7 @@ Add new terms here in the same PR that first uses them.
 | kula wpisana | inscribed sphere | `inscribed_radius_m` | Largest sphere inside the casting around a point; its radius is the distance field there. |
 | przewężenie | neck | `neck_radius_m` | Narrowest passage between two touching feeding zones: the highest pass of the distance field between them. Not the riser neck. |
 | strefa z nadlewem | riser zone | `riser_zone` | The feeding zone a riser is assumed to sit in (at its hot spot); the zone a `FeedingRoute` ends at. Column "Riser zone" in the routes table. |
-| niedobór | deficit | `deficit_m`, `max_deficit_m` | Of a neck on a feeding route: `max(0, r_far_peak - r_neck)`, how much thinner the neck is than the thickest hot spot it has to feed, i.e. the padding it would need. A value, not a pass/fail check. |
+| niedobór | deficit | `deficit_m`, `max_deficit_m` | Of a neck on a feeding route: `max(0, r_far_peak - r_neck)`, how much thinner the neck is than the thickest hot spot it has to feed, i.e. the padding it would need. A value, not a pass/fail check. The voxel grid can make it too small, by at most `deficit_error_m` (`None` when the distances were not measured to the surface). |
 | odwrócenie | inversion | `inversion`, `inversion_m` | On a feeding route: a zone farther from the riser has a larger hot spot than a zone nearer to it. `inversion_m` is that excess of radius. |
 | kryterium Heuversa | Heuvers criterion | — | The inscribed spheres must grow toward the riser (Heuvers' circle method). |
 | izolowany gorący węzeł | isolated hot spot | — | A hot spot that cannot be fed by the Heuvers criterion: it needs its own riser, padding or a chill. |

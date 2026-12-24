@@ -220,7 +220,13 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   criterion). Give the zone its own riser, pad the necks by that much, or put a chill on
   it." This warning is given for every fed zone, because two touching zones are always two
   hot spots whose neck is thinner than the lower one. It is not a pass/fail test; its number
-  is how much padding the weakest neck would need.
+  is how much padding the weakest neck would need. The app adds: "Because of the voxel grid the
+  missing radius can be larger, by at most N mm." The radii are read at voxel centers, so the hot
+  spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
+  between half a voxel diagonal and a whole one, so a finer grid makes it smaller. The sentence is
+  left out when the distances were not measured to the surface (see [the shape
+  factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
+  then.
 
 ## In the desktop app
 
