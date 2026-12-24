@@ -108,15 +108,16 @@ with a constant cross-section and the same volume is wrong by at most::
 up to the factor ``1 / (mu A_ch sqrt(2 g))`` that all the times share. That is the error for the
 worst shape: a cross-section that jumps by ``B`` at the level where the root of the head is
 ``(r_0 + r_1) / 2``. A cross-section that changes evenly gives two thirds of it. With ``e`` the
-sum over the layers over the fill time of the profile, the effective head is too high by at most
-``(1 + e)^2 - 1``.
+sum over the layers over the fill time of the profile, the effective head is too high or too low
+by at most ``(1 + e)^2 - 1``.
 
-The largest bound over a series of metal levels counts: the levels of the profile in the upper
-half of the casting above the gate, and as far above its top. A metal level inside the casting is
-not fully covered by them. One below the upper half is not checked, and just above a nearly flat
-plate the effective head can then be several times too high. One between two levels in the upper
-half is not checked separately, and the error can be a little above the limit there. So a caller
-that knows the metal level gives it, and the bound is checked at that level too.
+Without a given metal level the largest bound over a series of metal levels counts: the levels of
+the profile in the upper half of the casting above the gate, and as far above its top. A metal
+level inside the casting is not fully covered by them. One below the upper half is not checked,
+and just above a nearly flat plate the effective head can then be several times too high. One
+between two levels in the upper half is not checked separately, and the error can be a little
+above the limit there. So a caller that knows the metal level gives it, and the bound at that
+level alone counts then.
 
 Error bound at a given metal level
 ----------------------------------
@@ -143,17 +144,26 @@ counts is cut:
 
 A metal level within rounding of a level of the profile counts as that level. When the profile
 has all the levels it can have, the metal level takes the place of the nearest level of the equal
-layers. Levels are added for the given metal level first, and for the others when it needs no
+layers. Levels are added for the given metal level first, and for the series when it needs no
 more. A metal level at or below the gate, or below the casting, fills nothing: there is no
-effective head to check, and the profile is that without a metal level.
+effective head to check, and the profile and its warning are those without a metal level.
+
+The warning depends on the bound at the given metal level alone. A profile without a warning is
+then checked for that level only: do not evaluate it at another metal level, but compute it again
+for that one.
+
+For a metal level low in the casting the effective head with the given metal level is not always
+closer to the exact one than that from a profile without it, because errors of the cut layer and
+of the others can cancel there. It stays within the limit. With 400 layers and ``H / P`` around
+0.05 the largest error for the cone with the point down is 0.7 % with the metal level given and
+1.6 % without.
 
 The limit of 1 % on the bound is a numerical parameter. On the nearly flat plates above, at
 ``H / P = 1``, limits of 3 %, 1 % and 0.3 % leave errors of 2.7 %, 0.9 % and 0.3 % and take up
 to 464, 533 and 720 levels. When no more levels fit and the bound is still above the limit, the
-result carries one ``low_confidence`` warning with the bound (rule 11 in AGENTS.md). It is about
-the given metal level when the bound is above the limit there, and otherwise about the worst of
-the series. It is an upper bound, so the real error can be much smaller. A lower ``layer_count``
-leaves more levels for the parts that need them.
+result carries a ``low_confidence`` warning with the bound (rule 11 in AGENTS.md). It is an upper
+bound, so the real error can be much smaller. A lower ``layer_count`` leaves more levels for the
+parts that need them.
 
 Limits
 ------
@@ -471,17 +481,17 @@ class _Refined(NamedTuple):
 
     Attributes:
         sections: The sections.
-        head_error: Bound on the relative error of the effective head, the largest of a
-            series of metal levels.
-        at_head_m: The metal level above the gate where it is the largest.
-        metal_head_error: The bound at the metal level of the caller; 0 when there is none, or
-            when nothing fills at it.
+        head_error: Bound on the relative error of the effective head: that at the metal level
+            of the caller, or the largest of a series of metal levels when there is none or
+            nothing fills at it.
+        at_head_m: The metal level above the gate that the bound is for.
+        at_given_metal_level: Whether that is the metal level of the caller.
     """
 
     sections: _Sections
     head_error: float
     at_head_m: float
-    metal_head_error: float
+    at_given_metal_level: bool
 
 
 def _layers_to_cut(
@@ -531,21 +541,17 @@ def _refined(
         )
         heads, errors = _head_errors(levels - gate_m, sections.volumes_m3, variations, metal_head_m)
         if len(heads) == 0:
-            return _Refined(sections, 0.0, 0.0, 0.0)
+            return _Refined(sections, 0.0, 0.0, False)
         # H_eff goes with the time to the power -2.
         head_errors = (1.0 + np.sum(errors, axis=1)) ** 2 - 1.0
-        worst = int(np.argmax(head_errors))
         at_metal = (
             np.zeros(len(heads), dtype=np.bool_)
             if metal_head_m is None
             else (heads == metal_head_m)
         )
-        refined = _Refined(
-            sections,
-            float(head_errors[worst]),
-            float(heads[worst]),
-            float(np.max(head_errors[at_metal], initial=0.0)),
-        )
+        given = bool(np.any(at_metal))
+        worst = int(np.argmax(np.where(at_metal, head_errors, -np.inf) if given else head_errors))
+        refined = _Refined(sections, float(head_errors[worst]), float(heads[worst]), given)
 
         # The metal level of the caller first: the levels can run out.
         need = head_errors > _HEAD_ERROR_LIMIT
@@ -605,35 +611,17 @@ def _with_metal_level(
 
 
 def _resolution_warning(
-    refined: _Refined, *, layer_count: int, metal_level_m: float | None, metal_head_m: float | None
+    refined: _Refined, *, layer_count: int, metal_level_m: float | None
 ) -> RuleWarning:
-    """Return the warning that the levels do not resolve the shape of the casting.
-
-    It is about the given metal level when the bound is above the limit there, and otherwise
-    about the worst of the metal levels checked.
-    """
-    metal = ""
-    if metal_level_m is not None and metal_head_m is not None:
-        metal = (
-            f"the given metal level, {format_significant(metal_level_m)} m along up and "
-            f"{format_significant(metal_head_m)} m above the gate"
-        )
-    if refined.metal_head_error > _HEAD_ERROR_LIMIT:
-        # At one metal level the head can also be too low, by less than the bound.
-        error = refined.metal_head_error
-        effect = "wrong by up to {percent} % in either direction, and the choke with it"
-        where = f"at {metal}"
-    else:
-        error = refined.head_error
-        effect = "too high by up to {percent} %, and the choke too small"
+    """Return the warning that the levels do not resolve the shape of the casting."""
+    head = f"{format_significant(refined.at_head_m)} m above the gate"
+    if refined.at_given_metal_level and metal_level_m is not None:
         where = (
-            f"with the metal level {format_significant(refined.at_head_m)} m above the gate, the "
-            "worst of those checked"
+            f"at the given metal level, {format_significant(metal_level_m)} m along up and {head}"
         )
-        if metal:
-            at_metal = format_significant(100.0 * refined.metal_head_error, 2)
-            where += f"; at {metal}, it is at most {at_metal} %"
-    effect = effect.format(percent=format_significant(100.0 * error, 2))
+    else:
+        where = f"with the metal level {head}, the worst of those checked"
+    percent = format_significant(100.0 * refined.head_error, 2)
     advice = (
         f"; fewer equal layers than {layer_count} would leave more levels for these parts"
         if layer_count > 1
@@ -642,12 +630,13 @@ def _resolution_warning(
     return RuleWarning(
         code=WarningCode.LOW_CONFIDENCE,
         quantity=FILL_HEAD_ERROR_QUANTITY,
-        value=error,
+        value=refined.head_error,
         valid_range=ValidityRange(min=0.0, max=_HEAD_ERROR_LIMIT, unit="1"),
         message=(
             "flat or nearly flat parts of the casting change its cross-section faster than the "
             f"{len(refined.sections.levels_m)} levels of the fill volume profile resolve: an "
-            f"effective head from it can be {effect}, {where}{advice}"
+            f"effective head from it can be too high or too low by up to {percent} %, and the "
+            f"choke too small or too large, {where}{advice}"
         ),
     )
 
@@ -684,9 +673,9 @@ def fill_volume_profile(
             takes precedence over the parting plane offset.
         metal_level_m: The metal level along ``up``, in the same frame as ``gate_level_m`` and
             not relative to it, when the caller knows it. The profile then has a level there
-            and is also checked, and refined, for this metal level: see "Error bound at a given
-            metal level" in the module docstring. It may lie anywhere; one that fills nothing
-            changes nothing.
+            and is checked for this metal level only: do not evaluate it at another one, but
+            compute it again. See "Error bound at a given metal level" in the module docstring.
+            The metal level may lie anywhere; one that fills nothing changes nothing.
         layer_count: Number of layers of equal height, from 1 to :data:`MAX_LAYER_COUNT`. The
             profile can have more levels than that, up to :data:`MAX_LAYER_COUNT` + 2.
 
@@ -694,9 +683,9 @@ def fill_volume_profile(
         :class:`FillVolumeProfile` in ``"m3"``, the unit of the volumes. When bodies of the
         mesh overlap, a ``low_confidence`` warning on :data:`FILL_VOLUME_QUANTITY` says that
         their overlap counts more than once. When the levels do not resolve flat or nearly
-        flat parts, one ``low_confidence`` warning on :data:`FILL_HEAD_ERROR_QUANTITY` holds the
-        bound on the relative error of the effective head: that at the given metal level when it
-        is above the limit there, otherwise the largest of the series of metal levels.
+        flat parts, a ``low_confidence`` warning on :data:`FILL_HEAD_ERROR_QUANTITY` holds the
+        bound on the relative error of the effective head: that at the given metal level, or the
+        largest of a series of metal levels when none is given or it fills nothing.
 
     Raises:
         ValueError: The surface is open, inconsistently oriented or has a body that faces
@@ -761,11 +750,7 @@ def fill_volume_profile(
     added = np.setdiff1d(refined.sections.levels_m, base)
     above_gate = np.union1d(above_gate, added - (gate - bottom))
     if refined.head_error > _HEAD_ERROR_LIMIT:
-        warnings += (
-            _resolution_warning(
-                refined, layer_count=count, metal_level_m=metal, metal_head_m=metal_head
-            ),
-        )
+        warnings += (_resolution_warning(refined, layer_count=count, metal_level_m=metal),)
     profile = FillVolumeProfile(
         reference_level_m=gate,
         levels_above_gate_m=tuple(above_gate.tolist()),

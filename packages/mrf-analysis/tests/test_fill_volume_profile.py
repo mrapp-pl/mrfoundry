@@ -985,9 +985,9 @@ def test_the_bound_at_the_metal_level_is_an_upper_bound(
         bound = 0.0
         if result.warnings:
             (warning,) = result.warnings
+            assert "at the given metal level" in warning.message
             assert warning.value is not None
-            if "with the metal level" not in warning.message:
-                bound = warning.value
+            bound = warning.value
         error = _head_of(result.value, metal - gate) / _exact_head(mesh, metal - gate, gate) - 1.0
         # Rounding of a level counts with its root.
         assert abs(error) <= bound * (1.0 + 1e-9) + 1e-6, metal
@@ -1023,7 +1023,8 @@ def test_a_bound_above_the_limit_gives_one_warning_that_names_the_metal_level() 
     assert "at the given metal level, 0.050202 m along up and 0.016902 m above the gate" in (
         warning.message
     )
-    assert "in either direction" in warning.message
+    assert "too high or too low by up to" in warning.message
+    assert "the choke too small or too large, at the given" in warning.message
     assert "fewer equal layers than 998" in warning.message
     assert "worst of those checked" not in warning.message
     assert warning.valid_range is not None
@@ -1057,22 +1058,35 @@ def test_the_metal_level_takes_the_place_of_a_level_when_all_are_in_use() -> Non
     assert result.value.cumulative_volumes_m3 == pytest.approx(volumes, rel=1e-12, abs=1e-18)
 
 
-def test_the_given_metal_level_gets_its_levels_before_the_others() -> None:
-    # The plates need more levels than there are, but the given metal level lies far above them.
+def test_the_given_metal_level_alone_decides_about_the_warning() -> None:
+    # The plates need more levels than there are for all the metal levels in the upper half.
     mesh, _ = _nearly_flat_plates(60)
-    (warning,) = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0).warnings
-    assert "given metal level" not in warning.message
-    (with_metal,) = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=0.6).warnings
-    # The profile is still coarse for other metal levels, and the message says which is which.
-    assert "the worst of those checked; at the given metal level, 0.6 m along up" in (
-        with_metal.message
-    )
-    # Just above one of them it is refined there.
-    metal = 0.11 + 5e-5 + 2e-9
-    result = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=metal)
-    (other,) = result.warnings
-    assert "the worst of those checked; at the given metal level" in other.message
-    assert _head_of(result.value, metal) == pytest.approx(_exact_head(mesh, metal), rel=0.01)
+    (series,) = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0).warnings
+    assert "the worst of those checked" in series.message
+    # Far above them, and just above one of them, where the levels go first.
+    for metal in (0.6, 0.11 + 5e-5 + 2e-9):
+        result = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=metal)
+        assert not result.warnings
+        assert _head_of(result.value, metal) == pytest.approx(_exact_head(mesh, metal), rel=0.01)
+    # A metal level that fills nothing leaves the warning as it is.
+    dry = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=-0.1)
+    assert dry.warnings == (series,)
+
+
+def test_a_low_metal_level_has_the_documented_error() -> None:
+    # The cone with the point down, H / P around 0.05: 0.7 %, and 1.6 % without the metal level.
+    mesh = SHAPES["point_down"][0]()
+    without = _profile(mesh)
+    errors, errors_without = [], []
+    for head in np.linspace(0.048, 0.052, 25) * 0.2:
+        profile = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=head).value
+        exact = head * (5.0 / 16.0) ** 2
+        errors.append(abs(_head_of(profile, head) / exact - 1.0))
+        errors_without.append(abs(_head_of(without, head) / exact - 1.0))
+    assert 0.006 < max(errors) < 0.007
+    assert 0.0155 < max(errors_without) < 0.0165
+    # Not closer at every one of them.
+    assert any(new > old for new, old in zip(errors, errors_without, strict=True))
 
 
 @pytest.mark.parametrize(("gate", "metal"), [(0.0, 0.0), (0.0, -0.1), (0.1, 0.1), (0.1, 0.05)])
