@@ -527,6 +527,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   finer spacing makes the error smaller but does not bring the distance to the surface back: next to
   its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
   cut to the round of a cylinder, merge them in CAD.
+- "The voxel grid joins separate bodies of the model (pairs of bodies: N) ..." The gap between two
+  bodies is so narrow that a voxel of one touches a voxel of the other. Every analysis then takes
+  the two for one casting: a neck or a feeding route between them can run through the mold, and a
+  hot spot of one can be hidden by the other. The text gives the gap and a place in the coordinates
+  of the model for each pair, for the eight narrowest gaps at most. A voxel spacing smaller than the
+  gap surely keeps two bodies apart. If they form one casting, merge them in CAD. Bodies that touch
+  or overlap are one casting already and do not give this warning.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis

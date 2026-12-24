@@ -807,6 +807,22 @@
         <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
+        <source>The voxel grid joins separate bodies of the model (pairs of bodies: {count}), so the analyses take them for one casting, and a neck or a feeding route between them can run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies in CAD if they form one casting.</source>
+        <translation>Siatka wokseli łączy osobne bryły modelu (par brył: {count}), więc analizy traktują je jako jeden odlew, a przewężenie lub droga zasilania między nimi może przebiegać przez formę. Podaj rozmiar woksela mniejszy niż szczelina albo połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>{gap} mm apart, joined at ({place}) mm</source>
+        <translation>{gap} mm od siebie, połączone w punkcie ({place}) mm</translation>
+    </message>
+    <message>
+        <source>{text} The narrowest gaps: {pairs}.</source>
+        <translation>{text} Najwęższe szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>{text} The gaps: {pairs}.</source>
+        <translation>{text} Szczeliny: {pairs}.</translation>
+    </message>
+    <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns about such a gap.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega o takiej szczelinie.</translation>
     </message>

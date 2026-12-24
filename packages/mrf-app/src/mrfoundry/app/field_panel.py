@@ -96,6 +96,7 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.joined_bodies import JOINED_BODIES_QUANTITY, listed_pairs_mm
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
@@ -642,6 +643,27 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
+    def _joined_bodies_text(self, message: str, count: int) -> str:
+        """The text about bodies that the grid joins; ``message`` lists the pairs."""
+        text = self.tr(
+            "The voxel grid joins separate bodies of the model (pairs of bodies: {count}), so the "
+            "analyses take them for one casting, and a neck or a feeding route between them can "
+            "run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies "
+            "in CAD if they form one casting."
+        ).format(count=count)
+        listed = [
+            self.tr("{gap} mm apart, joined at ({place}) mm").format(
+                gap=self.number(gap), place="; ".join(self.number(x) for x in place)
+            )
+            for gap, place in listed_pairs_mm(message)
+        ]
+        if not listed:
+            return text
+        pairs = " | ".join(listed)
+        if count > len(listed):
+            return self.tr("{text} The narrowest gaps: {pairs}.").format(text=text, pairs=pairs)
+        return self.tr("{text} The gaps: {pairs}.").format(text=text, pairs=pairs)
+
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
@@ -720,6 +742,8 @@ class FieldPanel(QDockWidget):
                 "notch. Merge the bodies in CAD "
                 "if they form one casting."
             ).format(diagonal=self.mm(warning.valid_min))
+        if warning.quantity == JOINED_BODIES_QUANTITY and warning.value is not None:
+            return self._joined_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
