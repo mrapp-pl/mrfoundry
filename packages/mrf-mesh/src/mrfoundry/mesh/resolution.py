@@ -86,7 +86,8 @@ the junction. Both parameters were chosen from randomly rotated T0 plates and ju
 Rounding. On a grid of cubic voxels ``D / h`` is the square root of a whole number, so the
 values of ``D`` often meet a limit of the ridge test exactly: two neighbors are equally deep,
 a window ends on a voxel center, a peak lies exactly ``e h`` higher, or ``D`` falls equally
-fast on two axes. ``D`` is computed in single precision, so these comparisons allow
+fast on two axes. On other grids the depth of a hidden ridge (below) can also meet its lower
+limit exactly. ``D`` is computed in single precision, so these comparisons allow
 :data:`DISTANCE_FIELD_RTOL`; with less, rounding decides, and with it the absolute size of the
 model (issue #2233). Two equally deep points still take the order that rounding gives them,
 so where several hidden ridges (below) are equally deep, the thickness stated for them can be
@@ -809,9 +810,9 @@ def _ridges(
     flat, values = _sorted_candidates(field, grid.mask)
     h = grid.max_spacing_m
     tolerance = RIDGE_TOLERANCE_VOXELS * h
-    hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h
-    # Factor on a peak: the rounding of the field ("Rounding" in the module docstring).
+    # Factor on a limit: the rounding of the field ("Rounding" in the module docstring).
     rounded_down = 1.0 - DISTANCE_FIELD_RTOL
+    hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h * rounded_down
     hidden: int | None = None
     known: dict[int, bool] = {}
 

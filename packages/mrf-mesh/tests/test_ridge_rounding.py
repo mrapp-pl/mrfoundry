@@ -75,6 +75,13 @@ def _estimate_voxels(
             (4.0, 7.0, 0.0, 0.0),
             id="equally-steep-axes",
         ),
+        # The hidden ridge is 3 deep: exactly 1.5 of the longest edges.
+        pytest.param(
+            [((0, 0, 4), (11, 7, 11)), ((5, 0, 0), (9, 12, 11))],
+            (1.5, 1.5, 2.0),
+            (6.0, 10.5, 3.0, 6.0),
+            id="hidden-ridge-at-the-smallest-depth",
+        ),
     ],
 )
 def test_estimate_on_one_mask_does_not_depend_on_the_voxel_edge(
