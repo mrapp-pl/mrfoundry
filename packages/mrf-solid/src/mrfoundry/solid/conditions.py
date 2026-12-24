@@ -8,13 +8,17 @@ the box, or the cell behind it has the material ID 0. :class:`OuterConditions` s
 happens there, per :class:`Side`:
 
 * :class:`Adiabatic`: no heat passes. Mold cells have it on every side without a condition.
+* :class:`SymmetryPlane`: the box ends there because the other half is the mirror image. No heat
+  passes, as with :class:`Adiabatic`, but the side is not an end of the mold box and metal
+  there is not an open surface.
 * :class:`PrescribedTemperature`: the face itself is held at a temperature.
 * :class:`Convection`: heat passes to an environment through a heat transfer coefficient. The
   coefficient needs a source; there is no default.
 
 An outer face of a **metal** cell is an open metal surface, such as the top of a riser. It has
 no default at all: the run refuses it until the user gives a condition, either for the side or
-for every open metal surface at once (``open_metal``, which wins over the side).
+for every open metal surface at once (``open_metal``, which wins over the side unless that is a
+symmetry plane).
 
 Initial state
 -------------
@@ -44,6 +48,7 @@ __all__ = [
     "PrescribedTemperature",
     "RunSettings",
     "Side",
+    "SymmetryPlane",
     "Thermocouple",
 ]
 
@@ -80,6 +85,20 @@ class Adiabatic:
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record."""
         return {"kind": "adiabatic"}
+
+
+@dataclass(frozen=True)
+class SymmetryPlane:
+    """No heat passes, because the model goes on as its mirror image behind the face.
+
+    Only for a side of the box (``Side.X_MIN`` to ``Side.Z_MAX``). The run cannot check that the
+    casting is symmetric: on any other side this condition hides that the mold box is too
+    small or that metal is open.
+    """
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record."""
+        return {"kind": "symmetry_plane"}
 
 
 @dataclass(frozen=True)
@@ -128,7 +147,7 @@ class Convection:
         }
 
 
-type OuterCondition = Adiabatic | PrescribedTemperature | Convection
+type OuterCondition = Adiabatic | SymmetryPlane | PrescribedTemperature | Convection
 
 
 @dataclass(frozen=True)
@@ -137,7 +156,8 @@ class OuterConditions:
 
     Attributes:
         sides: condition per side, for the mold and the metal cells there.
-        open_metal: condition of every outer face of a metal cell, on any side.
+        open_metal: condition of every outer face of a metal cell, on any side but a symmetry
+            plane.
     """
 
     # Without a part in the hash, because a mapping has none; equality still compares it.
@@ -148,8 +168,14 @@ class OuterConditions:
         sides = {Side(side): condition for side, condition in self.sides.items()}
         given = [*sides.values(), *([] if self.open_metal is None else [self.open_metal])]
         for condition in given:
-            if not isinstance(condition, Adiabatic | PrescribedTemperature | Convection):
+            if not isinstance(
+                condition, Adiabatic | SymmetryPlane | PrescribedTemperature | Convection
+            ):
                 raise TypeError(f"{condition!r} is not a condition of an outer face")
+        if isinstance(sides.get(Side.OUTSIDE), SymmetryPlane) or isinstance(
+            self.open_metal, SymmetryPlane
+        ):
+            raise ValueError("only a side of the box can be a symmetry plane")
         object.__setattr__(self, "sides", MappingProxyType(sides))
 
     def __reduce__(self) -> tuple[Any, ...]:
@@ -158,7 +184,7 @@ class OuterConditions:
 
     def of(self, side: Side, *, metal: bool) -> OuterCondition | None:
         """The condition of the faces of one side; ``None`` for metal without a condition."""
-        if metal:
+        if metal and not isinstance(self.sides.get(side), SymmetryPlane):
             return self.open_metal if self.open_metal is not None else self.sides.get(side)
         return self.sides.get(side, Adiabatic())
 

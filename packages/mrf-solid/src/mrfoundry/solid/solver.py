@@ -37,7 +37,9 @@ The outer sides of the mold are adiabatic unless the caller says otherwise. That
 disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
 than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
 all metal is solid, the box is too small for the result, and the run warns. The mold beside the
-empty shaft above an open metal surface does not count: it is warm because the metal is near.
+empty shaft above an open metal surface does not count: it is warm because the metal is near. A
+side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
+get hot.
 """
 
 from __future__ import annotations
@@ -560,7 +562,8 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
             message=(
                 f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
                 f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
-                "too small, so its outer sides change the result"
+                "too small, so its outer sides change the result; if the box ends at a plane "
+                "of symmetry, give that side as a SymmetryPlane"
             ),
         )
     ]
