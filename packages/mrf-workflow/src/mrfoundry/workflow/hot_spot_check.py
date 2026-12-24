@@ -1172,69 +1172,99 @@ def _outcome(check: HotSpotCheck) -> tuple[Any, ...]:
 def _warnings(checks: tuple[HotSpotCheck, ...], matters: bool | None) -> tuple[RuleWarning, ...]:
     warnings: list[RuleWarning] = []
 
-    def warn(quantity: str, value: float | None, message: str) -> None:
-        warnings.append(
-            RuleWarning(
-                code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=value, message=message
-            )
-        )
-
     for check in checks:
         of = f"(liquid regions with connectivity {check.connectivity})"
         if check.unmatched_hot_spots:
             labels = ", ".join(str(left.zone) for left in check.unmatched_hot_spots)
-            warn(
-                UNMATCHED_HOT_SPOTS_QUANTITY,
-                float(len(check.unmatched_hot_spots)),
-                f"no metal froze last at hot spot {labels} {of}: the geometry and the simulation "
-                "disagree there",
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=UNMATCHED_HOT_SPOTS_QUANTITY,
+                    value=float(len(check.unmatched_hot_spots)),
+                    message=(
+                        f"no metal froze last at hot spot {labels} {of}: the geometry and the "
+                        "simulation disagree there"
+                    ),
+                )
             )
         melted = Circumstance.ALL_MELTED_AGAIN
         away = sum(melted not in left.circumstances for left in check.unmatched_regions)
         if away:
-            warn(
-                UNMATCHED_REGIONS_QUANTITY,
-                float(away),
-                f"{away} region(s) froze last away from every hot spot "
-                f"{of}: the geometry and the simulation disagree there",
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=UNMATCHED_REGIONS_QUANTITY,
+                    value=float(away),
+                    message=(
+                        f"{away} region(s) froze last away from every hot spot "
+                        f"{of}: the geometry and the simulation disagree there"
+                    ),
+                )
             )
         if check.order_conflicts:
             text = ", ".join(f"{large} before {small}" for large, small in check.order_conflicts)
-            warn(
-                ORDER_QUANTITY,
-                float(len(check.order_conflicts)),
-                f"the larger hot spot froze earlier than the smaller one {of}: {text}",
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=ORDER_QUANTITY,
+                    value=float(len(check.order_conflicts)),
+                    message=(
+                        f"the larger hot spot froze earlier than the smaller one {of}: {text}"
+                    ),
+                )
             )
         untested = [str(pair.zone) for pair in check.pairs if not pair.tested]
         if untested:
-            warn(
-                UNTESTED_QUANTITY,
-                float(len(untested)),
-                f"the pair at hot spot {', '.join(untested)} {of} is no proof: the geometry gives "
-                "a plane or an axis there, most of the metal is within the tolerance, the size of "
-                "the cells decides that it is a pair, or the metal melted again",
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=UNTESTED_QUANTITY,
+                    value=float(len(untested)),
+                    message=(
+                        f"the pair at hot spot {', '.join(untested)} {of} is no proof: the "
+                        "geometry gives a plane or an axis there, most of the metal is within the "
+                        "tolerance, the size of the cells decides that it is a pair, or the metal "
+                        "melted again"
+                    ),
+                )
             )
         again = len(check.unmatched_regions) - away
         again += sum(melted in pair.circumstances for pair in check.pairs)
         if again:
-            warn(
-                MELTED_AGAIN_QUANTITY,
-                float(again),
-                f"{again} region(s) melted again as a whole {of}: their metal was solid for good "
-                "only later or not at all, so they do not show where metal froze last",
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=MELTED_AGAIN_QUANTITY,
+                    value=float(again),
+                    message=(
+                        f"{again} region(s) melted again as a whole {of}: their metal was solid "
+                        "for good only later or not at all, so they do not show where metal "
+                        "froze last"
+                    ),
+                )
             )
         if check.regions_not_solid:
-            warn(
-                NOT_SOLID_QUANTITY,
-                float(check.regions_not_solid),
-                f"{check.regions_not_solid} region(s) were not solid when the run ended {of}: "
-                "where they freeze last is not known",
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=NOT_SOLID_QUANTITY,
+                    value=float(check.regions_not_solid),
+                    message=(
+                        f"{check.regions_not_solid} region(s) were not solid when the run ended "
+                        f"{of}: where they freeze last is not known"
+                    ),
+                )
             )
     if matters:
-        warn(
-            CONNECTIVITY_QUANTITY,
-            None,
-            "the comparison depends on whether liquid cells that touch only at an edge or a corner "
-            "are connected",
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=CONNECTIVITY_QUANTITY,
+                value=None,
+                message=(
+                    "the comparison depends on whether liquid cells that touch only at an edge or "
+                    "a corner are connected"
+                ),
+            )
         )
     return tuple(warnings)
