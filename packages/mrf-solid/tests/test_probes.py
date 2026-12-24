@@ -194,10 +194,32 @@ def test_a_point_too_near_to_a_contact_to_interpolate_gives_a_warning(ids: tuple
     }
 
 
-def test_the_near_warning_names_the_material_and_the_distance_to_the_center() -> None:
-    [warning] = placement_warnings([at(row(METAL, SAND, SAND), 1.1)])
-    assert warning.quantity == THERMOCOUPLE_NEAR_CONTACT_QUANTITY
-    assert "'a' in fictitious_sand (4 mm from the center)" in warning.message
+def test_the_warnings_name_every_point_with_its_material() -> None:
+    grid = row(METAL, METAL, SAND, SAND)
+    places = {"p": 1.9, "q": 2.0, "r": 2.1, "s": 2.2}
+    probes = [locate_probe(Thermocouple(n, (x * H, 0.015, 0.015)), grid) for n, x in places.items()]
+    probes.append(locate_probe(Thermocouple("t", (0.02, 0.012, 0.012)), grid))
+    on_contact, near = placement_warnings(probes)
+    shows = "shows fictitious_alloy, not fictitious_sand"
+    assert f": 'q' {shows}; 't' {shows}. " in on_contact.message
+    listed = ": 'p' in fictitious_alloy; 'r' in fictitious_sand; 's' in fictitious_sand. "
+    assert listed in near.message
+    assert "In the sand beside the metal this can be hundreds of kelvin too low" in near.message
+
+
+def test_the_advice_of_the_warnings_is_enough_beside_an_edge_and_a_corner() -> None:
+    # Metal beyond x = y (= z) = 2. Along the diagonal the centers around a point reach farther.
+    rng = np.random.default_rng(2558)
+    for axes in (2, 3):
+        ids = np.full((4, 4, 4), SAND)
+        ids[(slice(2, None),) * axes] = METAL
+        grid = domain(ids)
+        for _ in range(300):
+            away = rng.uniform(0.0, 1.0, size=axes)
+            away *= rng.uniform(1.001, 1.2) / np.linalg.norm(away)  # cells to the edge or corner
+            if away.max() < 1.5:
+                point = [2.0 - a for a in away] + [1.7] * (3 - axes)
+                assert at(grid, *point).interpolated
 
 
 def test_a_point_diagonal_to_another_material_or_near_an_open_surface_is_named() -> None:

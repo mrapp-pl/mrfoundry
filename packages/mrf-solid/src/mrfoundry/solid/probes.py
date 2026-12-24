@@ -7,11 +7,11 @@ neither. So when one of the eight cells has another material, or is outside the 
 point gets the value of the cell it lies in. Casting, riser and gating are one alloy and count
 as one material.
 
-That value belongs to the center of the cell, not to the point. In the sand beside the metal the
-temperature falls so steeply that a point less than half a cell from the metal can read hundreds of
-kelvin too low on a coarse grid (issue #2558), so the run names such points in a warning. A value
-extrapolated from the cells of the same material is closer on average, but near corners it can be
-worse than that of the cell, so it is not used.
+That value belongs to the center of the cell (on a face between cells of the same material it is
+their mean), not to the point. In the sand beside the metal the temperature falls so steeply that it
+can be hundreds of kelvin too low on a coarse grid (issue #2558), so the run names such points in a
+warning. A value extrapolated from the cells of the same material is closer on average, but near
+corners it can be worse than that of the cell, so it is not used.
 
 Within half a cell of a side of the box there is no center beyond the point. Along that axis
 the value of the last center is used, and the interpolation goes on along the other axes.
@@ -60,8 +60,8 @@ THERMOCOUPLE_CONTACT_QUANTITY: Final = "thermocouple_on_contact"
 """Quantity of the warning that a thermocouple lies on the contact of two materials."""
 
 THERMOCOUPLE_NEAR_CONTACT_QUANTITY: Final = "thermocouple_near_contact"
-"""Quantity of the warning that a thermocouple shows the value of its cell, because another material
-or an open surface is less than half a cell away."""
+"""Quantity of the warning that a thermocouple is not interpolated, because one of the cell centers
+around it has another material or is outside the domain."""
 
 type FloatArray = NDArray[np.float64]
 
@@ -77,7 +77,6 @@ class Probe:
         interpolated: whether the value is interpolated; ``False`` where another material is
             near and the value of the cell is used, or on a face the mean of the cells there.
         other_materials: the other materials that meet at the point, if it lies on a contact.
-        center_distance_m: distance from the point to the center of ``cell``.
     """
 
     thermocouple: Thermocouple
@@ -85,7 +84,6 @@ class Probe:
     material: str
     interpolated: bool
     other_materials: tuple[str, ...]
-    center_distance_m: float
     _cells: NDArray[np.intp]
     _weights: FloatArray
 
@@ -159,15 +157,6 @@ def locate_probe(thermocouple: Thermocouple, domain: MaterialDomain) -> Probe:
         material=material,
         interpolated=interpolated,
         other_materials=tuple(sorted(name for name in others if name is not None)),
-        center_distance_m=math.dist(
-            thermocouple.position_m,
-            [
-                origin + (index + 0.5) * spacing
-                for origin, index, spacing in zip(
-                    domain.origin_m, own[-1], domain.spacing_m, strict=True
-                )
-            ],
-        ),
         _cells=np.array(
             [np.ravel_multi_index(index, domain.shape) for index, _ in corners], dtype=np.intp
         ),
@@ -187,8 +176,7 @@ def placement_warnings(probes: Sequence[Probe]) -> list[RuleWarning]:
         if probe.other_materials
     ]
     near = [
-        f"{probe.thermocouple.name!r} in {probe.material} "
-        f"({1000.0 * probe.center_distance_m:.3g} mm from the center)"
+        f"{probe.thermocouple.name!r} in {probe.material}"
         for probe in probes
         if not probe.interpolated and not probe.other_materials
     ]
@@ -200,8 +188,8 @@ def placement_warnings(probes: Sequence[Probe]) -> list[RuleWarning]:
                 quantity=THERMOCOUPLE_CONTACT_QUANTITY,
                 message=(
                     "thermocouples lie on the contact of two materials, where the temperature "
-                    f"jumps: {'; '.join(on_contact)}. The value is that of the centers of the "
-                    "cells there. Move a point into the material it is meant for, at least half a "
+                    f"jumps: {'; '.join(on_contact)}. The value is the mean of the voxels of that "
+                    "material there. Move a point into the material it is meant for, at least one "
                     "voxel from the contact"
                 ),
             )
@@ -212,11 +200,12 @@ def placement_warnings(probes: Sequence[Probe]) -> list[RuleWarning]:
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=THERMOCOUPLE_NEAR_CONTACT_QUANTITY,
                 message=(
-                    "thermocouples lie less than half a voxel from another material or an open "
-                    "surface, so they show the temperature at the center of their voxel: "
-                    f"{'; '.join(near)}. In the sand beside the metal this can be hundreds of "
-                    "kelvin too low. Do not compare these curves with measurements; use voxels "
-                    "smaller than twice the distance to the other material"
+                    "thermocouples lie too near to another material or an open surface to "
+                    f"interpolate: {'; '.join(near)}. They show the temperature of the voxel they "
+                    "lie in, or on a voxel face the mean of the voxels of their material there. In "
+                    "the sand beside the metal this can be hundreds of kelvin too low. Do not "
+                    "compare these curves with measurements; use voxels smaller than the distance "
+                    "to the other material"
                 ),
             )
         )
