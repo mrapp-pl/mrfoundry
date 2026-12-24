@@ -271,8 +271,9 @@ column):
   0.5 % of its bounding-box diagonal, or so narrow that the test misses it: it looks along parallel
   lines, about 1 mm apart for a casting of 300 x 300 mm and farther apart for a larger one, for a
   model of many bodies or for one with very many walls behind each other. Near these limits the
-  volume in the message is rough. In a STEP file a crossing thinner than 0.1 % of the bounding-box
-  diagonal of the whole model is not reported either: the triangles can be off by as much.
+  volume in the message is rough. In a STEP file a crossing thinner than about 0.15 % of the
+  bounding-box diagonal of the whole model is not reported either, even if its volume is larger
+  than that: the triangles of a thin wall can be off by nearly as much.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The

@@ -430,25 +430,29 @@ def _self_crossing_warning(
         if count == 1
         else f"{len(crossings)} of the {count} closed shells of the surface run through themselves"
     )
-    repeated_m3, void_m3 = (
-        sum(
-            crossing.repeated_volume_m3
-            for crossing in crossings
-            if (structure.shells[crossing.shell].role is ShellRole.VOID) is void
-        )
+    bodies, voids = (
+        [c for c in crossings if (structure.shells[c.shell].role is ShellRole.VOID) is void]
         for void in (False, True)
     )
-    inside_out_m3 = sum(crossing.inside_out_volume_m3 for crossing in crossings)
-    counted = []
-    if repeated_m3 > 0.0:
-        counted.append(f"counts about {repeated_m3:.3g} m3 more than once")
-    if void_m3 > 0.0:
-        counted.append(f"subtracts about {void_m3:.3g} m3 of a void more than once")
-    if inside_out_m3 > 0.0:
-        counted.append(
-            f"subtracts about {inside_out_m3:.3g} m3 where it is turned inside out, which the "
-            "analysis leaves out"
-        )
+    # In a void the signs are the other way round. The analysis leaves out what a body encloses
+    # inside out, and fills it in a void.
+    parts = (
+        ("counts about {} m3 more than once", sum(c.repeated_volume_m3 for c in bodies)),
+        (
+            "subtracts about {} m3 of a void more than once",
+            sum(c.repeated_volume_m3 for c in voids),
+        ),
+        (
+            "subtracts about {} m3 where it is turned inside out, which the analysis leaves out",
+            sum(c.inside_out_volume_m3 for c in bodies),
+        ),
+        (
+            "adds about {} m3 where a void is turned inside out, which the analysis fills with "
+            "metal",
+            sum(c.inside_out_volume_m3 for c in voids),
+        ),
+    )
+    counted = [text.format(f"{volume_m3:.3g}") for text, volume_m3 in parts if volume_m3 > 0.0]
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
         f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "

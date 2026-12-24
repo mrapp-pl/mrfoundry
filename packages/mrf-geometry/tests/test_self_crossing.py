@@ -275,6 +275,20 @@ def test_a_crossing_thinner_than_the_deflection_is_not_reported() -> None:
     assert check_surface_mesh(mesh, source_unit="mm", deflection_m=0.003) == []
 
 
+@pytest.mark.parametrize("sunk_m", [0.0001, 0.0005])
+def test_a_thin_crossing_does_not_hide_a_thick_one(sunk_m: float) -> None:
+    # The fifth arm grazes the first one over 0.8 m, then the tail passes right through it.
+    graze = BAR_M - sunk_m
+    start: Path = ((0.0, 0.0), (1.0, 0.0), (1.0, 0.1), (-0.1, 0.1), (-0.1, graze), (0.8, graze))
+    mesh = _bar((*start, (0.8, 0.06), (0.9, 0.06), (0.9, -0.06)))
+    deflection_m = 1e-3 * mesh.diagonal_m
+    (crossing,) = find_self_crossings(mesh, find_shells(mesh), deflection_m=deflection_m)
+    assert crossing.repeated_volume_m3 > (1.0 - VOLUME_RTOL) * CUBE_M3
+    # The graze alone could be facets.
+    alone = _bar(start)
+    assert find_self_crossings(alone, find_shells(alone), deflection_m=deflection_m) == ()
+
+
 def test_the_deflection_of_the_import_is_used_later() -> None:
     mesh = _bar(((0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (-0.1, 0.1), (-0.1, 0.019), (0.15, 0.019)))
     cases: list[tuple[dict[str, str | int | float | bool | None], list[ImportWarningCode]]] = [
@@ -335,6 +349,18 @@ def test_a_void_that_runs_through_itself_is_subtracted_twice() -> None:
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert "of a void more than once" in warning.message
     assert "counts about" not in warning.message
+
+
+def test_an_end_of_a_void_that_is_turned_inside_out_is_added() -> None:
+    block = trimesh.creation.box(bounds=[[-0.05, -0.05, -0.05], [0.35, 0.05, 0.05]])
+    twisted = _bar(((0.0, 0.0), (0.1, 0.0), (0.3, 0.0)), twisted=True)
+    void = SurfaceMesh.from_arrays(twisted.vertices_m, twisted.faces[:, ::-1])
+    mesh = _joined(SurfaceMesh.from_arrays(block.vertices, block.faces), void)
+    # By hand: 60 cm3 of the void are the right way round, the last 20 cm3 are not.
+    assert mesh.volume_m3 == pytest.approx(0.004 - 6e-5 + 2e-5)
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert "adds about 2e-05 m3 where a void is turned inside out" in warning.message
+    assert "leaves out" not in warning.message
 
 
 @pytest.mark.parametrize("count", [2, 5])
