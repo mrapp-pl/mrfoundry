@@ -20,6 +20,7 @@ from OCP.TopoDS import TopoDS_Shape
 from mrfoundry.cad.step_damage import _reject_damaged_files
 from mrfoundry.cad.step_dropped_solids import _dropped_solids, _transfer_losses, _transfer_results
 from mrfoundry.cad.step_errors import StepError
+from mrfoundry.cad.step_face_sides import transfer_on_right_side
 from mrfoundry.cad.step_hidden_bodies import hidden_body_count
 from mrfoundry.cad.step_missing_bodies import external_components, lost_solids
 from mrfoundry.cad.step_occt import _occt_messages_silenced, _read_by_name_or_stream
@@ -157,6 +158,11 @@ def _read_step_in_process(
             f"STEP file has geometry OCCT could not transfer ({len(losses)} reported, "
             f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
         )
+    # Also holds the readers that are no longer used, until this function returns.
+    checked = transfer_on_right_side(reader, _SHAPE_UNIT_MM, file_path)
+    if checked.reader is not reader:
+        reader = checked.reader
+        shape = reader.OneShape()
     entities, built = _transfer_results(reader)
     if unit.partly_declared and _some_numbers_in_meters(entities, built):
         unit = replace(unit, partly_in_meters=True)
