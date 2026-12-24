@@ -482,6 +482,10 @@ def test_a_kept_material_boundary_prepares_the_shells_once(
     for i, part in enumerate(parts):
         np.testing.assert_array_equal(part, expected[i::7])
 
+    # One call does not prepare the shells for more.
+    monkeypatch.setattr(geometry, "columns", property(lambda shell: pytest.fail("kept")))
+    np.testing.assert_array_equal(on_material_boundary(mesh, structure, points, index), expected)
+
 
 def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
     monkeypatch: pytest.MonkeyPatch,

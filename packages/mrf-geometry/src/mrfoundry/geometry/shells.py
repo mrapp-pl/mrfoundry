@@ -346,7 +346,7 @@ class MaterialBoundary:
     Args:
         mesh: The surface mesh the shells were found in.
         structure: Its shells, from :func:`find_shells`.
-        single_use: Do not prepare the shells for further calls: faster for one call.
+        single_use: Do not prepare the shells for further calls: saves that work for one call.
     """
 
     def __init__(
@@ -567,7 +567,7 @@ class _Columns:
         """The pairs of :func:`_box_pairs` for these points and the boxes, without tolerance.
 
         ``None`` when the cells of the points hold so many triangles that a broad phase made
-        for these points is faster, as in a finely divided patch of a coarse shell.
+        for these points is usually faster, as in a finely divided patch of a coarse shell.
         """
         cells = _cell_ranges(point_boxes, self.lo, self.cell, self.dims, 0.0)
         keys = self.sorted_entries[0]
