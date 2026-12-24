@@ -16,6 +16,7 @@ import subprocess
 import sys
 import textwrap
 import traceback
+import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import fields, replace
@@ -242,11 +243,12 @@ def test_random_floats_and_nan_payloads_survive(tmp_path: Path) -> None:
     field = frozen(np.where(ids == 0, odd_nan, finite))
     metal_only = frozen(np.where(ids == METAL, finite, odd_nan))
     end_s = float(np.nextafter(2.0, 3.0))
+    begun_s, solid_s = np.sort(end_s * rng.random((2, *shape)), axis=0)
     expected = result(
         domain=MaterialDomain(ids, (0.0, 0.0, 0.0), (0.1, 0.1, 0.1), TABLE),
         outputs=(OutputState(end_s, field, metal_only, *rng.random(2).tolist()),),
-        liquidus_time_s=metal_only,
-        solidification_time_s=metal_only,
+        liquidus_time_s=frozen(np.where(ids == METAL, begun_s, odd_nan)),
+        solidification_time_s=frozen(np.where(ids == METAL, solid_s, odd_nan)),
         thermocouples=(),
         end_time_s=end_s,
         provenance={"floats": rng.random(500).tolist()},
@@ -263,7 +265,8 @@ def test_arrays_that_are_not_contiguous_are_saved(tmp_path: Path) -> None:
     assert not field.flags.c_contiguous
     given = result(
         domain=grid(ids),
-        outputs=(OutputState(2.0, field, None, 0.0, 0.0),),
+        outputs=(OutputState(400.0, field, None, 0.0, 0.0),),
+        end_time_s=400.0,
         liquidus_time_s=field,
         solidification_time_s=field,
         thermocouples=(),
@@ -354,11 +357,14 @@ def test_a_real_run_comes_back_bit_for_bit(tmp_path: Path) -> None:
 def test_the_layout_is_the_documented_one(saved: Path) -> None:
     with h5py.File(saved, "r") as file:
         assert file.attrs["format"] == b"mrfoundry-solidification-results"
-        assert file.attrs["format_version"] == 1
+        assert file.attrs["format_version"] == 2
         units = {
             name: file[name].attrs["units"].decode() for name in file if "units" in file[name].attrs
         }
         shapes = {name: file[name].shape for name in units}
+        axes = {
+            name: file[name].attrs["axes"].decode() for name in file if "axes" in file[name].attrs
+        }
         for dataset in file.values():
             assert dataset.compression is None
             assert dataset.chunks is None
@@ -377,11 +383,121 @@ def test_the_layout_is_the_documented_one(saved: Path) -> None:
         "thermocouple_temperature_k": "K",
     }
     assert shapes["temperature_k"] == (2, 1, 4, 1)
+    assert axes == {
+        "material_ids": "z y x",
+        "temperature_k": "output z y x",
+        "solid_fraction": "output z y x",
+        "liquidus_time_s": "z y x",
+        "solidification_time_s": "z y x",
+    }
     assert shapes["thermocouple_temperature_k"] == (2, 4)
     page = Path(__file__).parents[3] / "docs" / "solidification-results-format.md"
     text = page.read_text(encoding="utf-8")
-    for name in (*units, "run_json", "warnings_json", "provenance_json", "format_version"):
+    names = (*units, *axes.values(), "run_json", "warnings_json", "provenance_json")
+    for name in (*names, "format_version", "axes"):
         assert f"`{name}`" in text
+
+
+SHAPE = (2, 3, 4)
+"""Another number of cells along every axis: with any two axes swapped, a test fails."""
+
+
+def in_three_directions(
+    output_count: int = 2, shape: tuple[int, ...] = SHAPE
+) -> SolidificationResult:
+    """A result whose values name their cell: 100 i + 10 j + k, with other edges along each axis."""
+    i, j, k = np.indices(shape)
+    cell = 100.0 * i + 10.0 * j + k
+    ids = np.full(shape, METAL, dtype=np.uint8)
+    ids[1, 2, 0] = SAND
+    metal = ids == METAL
+    return result(
+        domain=replace(grid(), material_ids=ids),
+        outputs=tuple(
+            OutputState(
+                time_s=1000.0 * (n + 1),  # the last one after every freezing time
+                temperature_k=frozen(1000.0 * (n + 1) + cell),
+                solid_fraction=frozen(np.where(metal, cell / 1000.0 + n, NAN)),
+                stored_heat_change_j=0.0,
+                outer_heat_j=0.0,
+            )
+            for n in range(output_count)
+        ),
+        end_time_s=1000.0 * output_count,
+        liquidus_time_s=frozen(np.where(metal, cell + 0.25, NAN)),
+        solidification_time_s=frozen(np.where(metal, cell + 0.5, NAN)),
+        thermocouples=(),
+    )
+
+
+def test_the_fields_are_stored_with_x_varying_fastest(tmp_path: Path) -> None:
+    """Single cells, read without the module and written here by hand."""
+    path = tmp_path / "results.h5"
+    given = in_three_directions()
+    save_solidification_result(given, path)
+    with h5py.File(path, "r") as file:
+        assert file["material_ids"].shape == (4, 3, 2)
+        assert file["temperature_k"].shape == (2, 4, 3, 2)
+        # Cell (1, 2, 3) and its neighbor along each axis, at the second output.
+        temperature = file["temperature_k"]
+        assert temperature[1, 3, 2, 1] == 2123.0
+        assert temperature[1, 3, 2, 0] == 2023.0
+        assert temperature[1, 3, 1, 1] == 2113.0
+        assert temperature[1, 2, 2, 1] == 2122.0
+        assert temperature[0, 3, 0, 1] == 1103.0
+        assert file["solid_fraction"][1, 3, 0, 1] == 1.103
+        assert file["liquidus_time_s"][3, 0, 1] == 103.25
+        assert file["solidification_time_s"][3, 0, 1] == 103.5
+        assert np.argwhere(file["material_ids"][()] == SAND).tolist() == [[0, 2, 1]]
+        # Points stay x, y, z.
+        assert file["origin_m"][()].tolist() == [-0.1, 1.0 / 3.0, 5e-324]
+        assert file["spacing_m"][()].tolist() == [0.01, 0.02, 0.03]
+        # The bytes themselves: the first two values are neighbors along x.
+        offset = temperature.id.get_offset()
+        for dataset in file.values():
+            assert (
+                dataset.attrs["sha256"]
+                == hashlib.sha256(dataset[()].tobytes()).hexdigest().encode()
+            )
+    assert np.frombuffer(path.read_bytes(), "<f8", 3, offset).tolist() == [1000.0, 1100.0, 1010.0]
+    loaded = load_solidification_result(path)
+    assert_same(loaded, given)
+    for field in (loaded.domain.material_ids, loaded.outputs[1].temperature_k):
+        assert field.shape == SHAPE
+        assert field.flags.c_contiguous
+    assert loaded.outputs[1].temperature_k[1, 2, 3] == 2123.0
+
+
+def test_a_field_in_the_order_of_the_memory_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "results.h5"
+    given = in_three_directions()
+    save_solidification_result(given, path)
+    with changed(path) as file:
+        put(file, "liquidus_time_s", given.liquidus_time_s)
+    with pytest.raises(CorruptedResultsFileError, match="liquidus_time_s has the shape"):
+        load_solidification_result(path)
+
+
+def test_the_axis_order_needs_no_second_copy_of_the_run(tmp_path: Path) -> None:
+    """One field at a time is turned: that much more memory than the run, not twice as much."""
+    path = tmp_path / "results.h5"
+    given = in_three_directions(output_count=20, shape=(40, 50, 60))
+    field_bytes = given.outputs[0].temperature_k.nbytes
+    run_bytes = 42 * field_bytes  # two fields for each output, and two times
+    tracemalloc.start()
+    try:
+        save_solidification_result(given, path)
+        _, saving = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        loaded = load_solidification_result(path)
+        _, loading = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert_same(loaded, given)
+    # One field, and less than half of one for the masks of the checks and for h5py.
+    assert saving < 1.5 * field_bytes
+    assert loading - before < run_bytes + 1.5 * field_bytes
 
 
 def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:
@@ -417,7 +533,10 @@ def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:
         assert set(file) == {*expected, "run_json", "warnings_json", "provenance_json"}
         for name, (unit, value) in expected.items():
             assert file[name].attrs["units"] == unit.encode(), name
-            np.testing.assert_array_equal(file[name][()], np.asarray(value), err_msg=name)
+            values = file[name][()]
+            if "axes" in file[name].attrs:
+                values = np.moveaxis(values, (-1, -3), (-3, -1))
+            np.testing.assert_array_equal(values, np.asarray(value), err_msg=name)
         run = json.loads(file["run_json"][()])
         warnings = json.loads(file["warnings_json"][()])
         assert json.loads(file["provenance_json"][()]) == given.provenance
@@ -528,6 +647,35 @@ def test_the_same_result_gives_the_same_bytes(tmp_path: Path) -> None:
 
 # --- what is refused before it is written ---------------------------------------------------
 
+
+def times(first_s: float, second_s: float) -> NDArray[np.float64]:
+    """Freezing times of the two metal cells of :func:`grid`."""
+    return frozen([[[NAN], [first_s], [second_s], [NAN]]])
+
+
+@pytest.mark.parametrize(
+    ("liquidus_s", "solid_s"),
+    [
+        (0.0, 0.0),
+        (2.0, 2.0),
+        (np.nextafter(2.0, 3.0), np.nextafter(2.0, 3.0)),  # the rounding of the last step
+        (np.nextafter(1.0, 2.0), 1.0),
+        (1.0, NAN),
+        (NAN, NAN),
+    ],
+)
+def test_freezing_times_at_the_limits_are_those_of_a_run(
+    tmp_path: Path, liquidus_s: float, solid_s: float
+) -> None:
+    given = result(
+        liquidus_time_s=times(0.5, liquidus_s), solidification_time_s=times(1.5, solid_s)
+    )
+    save_solidification_result(given, tmp_path / "results.h5")
+    assert_same(load_solidification_result(tmp_path / "results.h5"), given)
+
+
+LATE = 1.0 + 8.0 * float(np.finfo(np.float64).eps)
+"""Later by more than the rounding of the solver, as a factor."""
 BAD_FIELD = frozen(np.zeros((1, 4, 1)))
 TWO_D: Any = (0.0, 0.0)
 BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
@@ -542,6 +690,27 @@ BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
     "infinite time": (
         {"solidification_time_s": frozen([[[NAN], [math.inf], [NAN], [NAN]]])},
         "infinite",
+    ),
+    "time before the start": ({"liquidus_time_s": times(-1e-9, NAN)}, "must not be negative"),
+    "solid before the start": (
+        {"solidification_time_s": times(-1.0, NAN)},
+        "solidification_time_s must not be negative",
+    ),
+    "time after the end": (
+        {"liquidus_time_s": times(NAN, LATE * 2.0)},
+        "liquidus_time_s must not be after the end",
+    ),
+    "solid after the end": (
+        {"solidification_time_s": times(LATE * 2.0, NAN)},
+        "solidification_time_s must not be after the end",
+    ),
+    "solid before it began to freeze": (
+        {"liquidus_time_s": times(LATE / 3.0, NAN)},
+        "liquidus_time_s must not be after solidification_time_s",
+    ),
+    "solid without having begun": (
+        {"liquidus_time_s": times(NAN, NAN)},
+        "needs a liquidus_time_s",
     ),
     "temperature outside the domain": (
         {"outputs": (replace(state(2.0), temperature_k=BAD_FIELD),)},
@@ -721,11 +890,11 @@ def changed(path: Path) -> Iterator[h5py.File]:
 
 def put(file: h5py.File, name: str, data: Any, **options: Any) -> None:
     """Replace a dataset by one with other data, and a digest that matches it."""
-    units = file[name].attrs.get("units", np.bytes_("1"))
+    kept = {"units": np.bytes_("1"), **file[name].attrs}
     del file[name]
     array = np.asarray(data)
     dataset = file.create_dataset(name, data=array, **options)
-    dataset.attrs["units"] = units
+    dataset.attrs.update(kept)
     dataset.attrs["sha256"] = np.bytes_(hashlib.sha256(array.tobytes()).hexdigest())
 
 
@@ -896,6 +1065,13 @@ DAMAGE: dict[str, tuple[Change, str]] = {
     "long unit": (attribute("temperature_k", "units", np.bytes_("K" * 300)), "short text"),
     "unit list": (attribute("temperature_k", "units", np.array([b"K"])), "short text"),
     "unit a number": (attribute("temperature_k", "units", 1), "short text"),
+    "axes of the memory": (
+        attribute("temperature_k", "axes", np.bytes_("output x y z")),
+        "wrong axes 'output x y z'",
+    ),
+    "axes of another field": (attribute("material_ids", "axes", np.bytes_("output z y x")), "axes"),
+    "no axes": (lambda file: file["temperature_k"].attrs.__delitem__("axes"), "damaged"),
+    "axes of a point": (attribute("origin_m", "axes", np.bytes_("x")), "these attributes and no"),
     "no unit": (lambda file: file["temperature_k"].attrs.__delitem__("units"), "damaged"),
     "version a float": (attribute("/", "format_version", 1.0), "one integer"),
     "version a list": (attribute("/", "format_version", [1]), "one integer"),
@@ -1154,6 +1330,7 @@ def huge(file: h5py.File, **options: Any) -> None:
     del file["temperature_k"]
     dataset = file.create_dataset("temperature_k", (2, 1 << 18, 1 << 18, 1 << 18), "<f8", **options)
     dataset.attrs["units"] = np.bytes_("K")
+    dataset.attrs["axes"] = np.bytes_("output z y x")
     dataset.attrs["sha256"] = np.bytes_("0" * 64)
 
 
@@ -1257,10 +1434,10 @@ def test_a_limit_that_is_not_positive_is_an_error(saved: Path, limit: int) -> No
 
 def test_a_newer_version_is_named_before_anything_else(saved: Path) -> None:
     with changed(saved) as file:
-        file.attrs["format_version"] = 2
+        file.attrs["format_version"] = 3
         del file["temperature_k"]
         file.create_group("something_new")
-    with pytest.raises(NewerResultsVersionError, match=r"version 2.*update mrFOUNDRY"):
+    with pytest.raises(NewerResultsVersionError, match=r"version 3.*update mrFOUNDRY"):
         load_solidification_result(saved)
 
 
@@ -1269,6 +1446,15 @@ def test_an_unknown_version_is_refused(saved: Path, version: int) -> None:
     with changed(saved) as file:
         file.attrs["format_version"] = version
     with pytest.raises(UnsupportedResultsVersionError, match="unknown results format") as caught:
+        load_solidification_result(saved)
+    assert not isinstance(caught.value, NewerResultsVersionError)
+
+
+def test_the_first_version_is_refused_and_says_what_to_do(saved: Path) -> None:
+    """Its fields have the opposite order of axes and would load as a mirrored casting."""
+    with changed(saved) as file:
+        file.attrs["format_version"] = 1
+    with pytest.raises(UnsupportedResultsVersionError, match=r"version 1.*run .* again") as caught:
         load_solidification_result(saved)
     assert not isinstance(caught.value, NewerResultsVersionError)
 
@@ -1446,7 +1632,7 @@ def test_the_file_is_closed_after_loading(saved: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(results_file, "open", recorded, raising=False)
     loaded = load_solidification_result(saved)
     with changed(saved) as file:
-        file.attrs["format_version"] = 2
+        file.attrs["format_version"] = results_file.RESULTS_FORMAT_VERSION + 1
     with pytest.raises(NewerResultsVersionError):
         load_solidification_result(saved)
     assert [handle.closed for handle in handles] == [True, True]
@@ -1574,7 +1760,8 @@ def result_to_fill_a_disk(cells: int) -> SolidificationResult:
     ids = np.full(field.shape, METAL, dtype=np.uint8)
     return result(
         domain=replace(grid(), material_ids=ids),
-        outputs=(OutputState(2.0, field, field, 0.0, 0.0),),
+        outputs=(OutputState(900.0, field, field, 0.0, 0.0),),
+        end_time_s=900.0,
         liquidus_time_s=field,
         solidification_time_s=field,
         thermocouples=(),

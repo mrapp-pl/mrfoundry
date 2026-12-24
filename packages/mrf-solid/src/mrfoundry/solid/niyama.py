@@ -40,9 +40,12 @@ How the numbers are taken
   instead of second). :attr:`NiyamaResult.one_sided` marks these cells.
 * **At an outer face that lets no heat pass**, for example a symmetry plane, the metal goes on as
   in a mirror: the missing neighbor has the temperature of the cell itself. This is no surface.
-* **In metal one cell thick** between two surfaces, or between a surface and a mirror, the
-  gradient is not known. It is NaN, with a warning, as leaving that axis out would make it too
-  small.
+* **In metal one or two cells thick** between two surfaces, or one cell thick between a surface
+  and a mirror, the gradient is not known. It is NaN, with a warning. Leaving that axis out would
+  make it too small, and so does the difference between two cells that both lie at a surface: it
+  is 0 in a wall that cools alike from both sides. The thickness is counted along each axis, so
+  this also happens in single cells of the outermost layer of round and oblique parts: 17 % of
+  the cells of a ball 8 cells across, 4 % at 16 and 0.3 % at 32.
 * **Cooling rate.** The fall of the cell's temperature over the step, divided by its length. How
   fast a cell cools depends on dH/dT, the heat it gives off per kelvin, which can change in a
   corner of the curve: at the start and at the end of freezing, and inside the range, for example
@@ -130,7 +133,7 @@ __all__ = [
     "NiyamaResult",
 ]
 
-NIYAMA_VERSION: Final = "1"
+NIYAMA_VERSION: Final = "2"
 """Version of the method. Bump it whenever the same run would give other values."""
 
 MAX_CELL_STEP_OVER_FREEZING_WIDTH: Final = 1.0
@@ -391,12 +394,23 @@ class Niyama:
                 (low.metal | low.mirror).astype(np.float64) + (high.metal | high.mirror)
             )
             known = (low.metal | high.metal) | (low.mirror & high.mirror)
+            known &= ~self._in_pair(cells, axis, low, high)
             slope = np.full(cells.size, np.nan)
             np.divide(high_k - low_k, distance_m, out=slope, where=known)
             squares += slope**2
             one_sided |= low.surface | high.surface
         gradient = np.sqrt(squares)
         return gradient, one_sided & np.isfinite(gradient)
+
+    def _in_pair(self, cells: IndexArray, axis: int, low: _Side, high: _Side) -> NDArray[np.bool_]:
+        """Whether the metal is two cells thick along ``axis``, with a surface on both sides."""
+        stride = _stride(self._run.problem.shape, axis)
+        pair = np.zeros(cells.size, dtype=np.bool_)
+        above = np.flatnonzero(low.surface & high.metal)
+        pair[above] = self._sides(cells[above] + stride, axis)[1].surface
+        below = np.flatnonzero(high.surface & low.metal)
+        pair[below] = self._sides(cells[below] - stride, axis)[0].surface
+        return pair
 
     def _sides(self, cells: IndexArray, axis: int) -> tuple[_Side, _Side]:
         """What lies next to ``cells`` along ``axis``, on the low and on the high side."""
@@ -605,9 +619,9 @@ class Niyama:
         warnings += self._volume_warning(
             NIYAMA_UNRESOLVED_QUANTITY,
             passed & ~known,
-            "of the metal has no Niyama value although it passed the evaluation point: it is "
-            "one cell thick, so its gradient is not known, or it cooled too slowly to give a "
-            "cooling rate",
+            "of the metal has no Niyama value although it passed the evaluation point: along "
+            "an axis it is one or two cells thick, so its gradient is not known, or it cooled too "
+            "slowly to give a cooling rate",
         )
         return warnings
 

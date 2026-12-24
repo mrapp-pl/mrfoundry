@@ -1,5 +1,8 @@
 """Tests of the solidification solver against hand calculations and conservation laws.
 
+Every test runs twice: with the NumPy step, and with the native step, whose result of every single
+step is compared with that of the NumPy step (:class:`NativeCheckedByNumpy`).
+
 Every material and value here is fictitious, chosen so that the results can be worked out by
 hand. None of it is real material data and none of it may be copied into data/materials.
 
@@ -14,6 +17,7 @@ import json
 import math
 import pickle
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from itertools import pairwise, product
 from pathlib import Path
 from typing import Any
@@ -41,6 +45,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    NativeUpdateStep,
     NumpyUpdateStep,
     OuterCondition,
     OuterConditions,
@@ -232,6 +237,47 @@ def held(**sides: float) -> OuterConditions:
 FILL = InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=MOLD_K)
 
 
+class NativeCheckedByNumpy:
+    """The native step; each of its steps is compared with a NumPy step from the same state."""
+
+    name = NativeUpdateStep.name
+
+    def __init__(self, problem: ConductionProblem) -> None:
+        self.problem = problem
+        self.native = NativeUpdateStep(problem, threads=2)
+        self.numpy = NumpyUpdateStep(problem)
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        p = self.problem
+        heat_j = self.native.advance(old, new, time_step_s)
+        reference = ThermalState.empty(p.shape)
+        reference_heat_j = self.numpy.advance(old, reference, time_step_s)
+        inside = p.material_ids != 0
+        for ours, theirs in (
+            (new.enthalpy_j_per_m3, reference.enthalpy_j_per_m3),
+            (new.temperature_k, reference.temperature_k),
+        ):
+            np.testing.assert_array_equal(ours[inside], theirs[inside])
+        # The tolerance of the heat is derived in mrfoundry.solid.native_step.
+        outer = p.outer_conductances_w_per_k(p.conductivity_w_per_m_k(old.temperature_k))
+        absolute_w = sum(
+            float(np.sum(k * np.abs(faces.temperature_k - old.temperature_k.flat[faces.cells])))
+            for faces, k in zip(p.outer_faces, outer, strict=True)
+        )
+        faces = max((faces.cells.size for faces in p.outer_faces), default=0)
+        tolerance_j = (faces + 4) * np.finfo(np.float64).eps * time_step_s * absolute_w
+        assert abs(heat_j - reference_heat_j) <= tolerance_j
+        return heat_j
+
+
+@pytest.fixture(autouse=True, params=[NumpyUpdateStep, NativeCheckedByNumpy])
+def default_update_step(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step of every run that does not name one."""
+    defaults = simulate_solidification.__kwdefaults__
+    assert defaults is not None
+    monkeypatch.setitem(defaults, "update_step", request.param)
+
+
 # --- the step and its limit ---------------------------------------------------------------
 
 
@@ -401,6 +447,15 @@ def mixed_case(update_step: Any) -> SolidificationResult:
         thermocouples=(Thermocouple("metal", (0.02, 0.024, 0.02)),),
         update_step=update_step,
     )
+
+
+def test_a_run_with_the_native_step_gives_the_same_result() -> None:
+    reference, native = mixed_case(NumpyUpdateStep), mixed_case(NativeCheckedByNumpy)
+    for ours, theirs in zip(native.outputs, reference.outputs, strict=True):
+        np.testing.assert_array_equal(ours.temperature_k, theirs.temperature_k)
+        assert ours.outer_heat_j == pytest.approx(theirs.outer_heat_j, rel=1e-12)
+    np.testing.assert_array_equal(native.solidification_time_s, reference.solidification_time_s)
+    assert native.provenance["solver"]["update_step"] == NativeUpdateStep.name
 
 
 def test_another_implementation_of_the_step_gives_the_same_result() -> None:
@@ -878,6 +933,79 @@ def test_metal_that_melts_again_only_in_part_counts_as_remelted() -> None:
     assert np.count_nonzero(np.isfinite(result.solidification_time_s)) == 3
 
 
+def test_metal_poured_just_above_the_liquidus_begins_to_freeze_at_time_zero() -> None:
+    # So little above it that the enthalpy is that at the liquidus after rounding. The middle cell
+    # has no heat flow in the first step, so its enthalpy did not fall when it reached the limit.
+    metal = alloy(freezing={750.0: 1.0, 800.0: 0.0}, latent=1e6)
+    pour_k = math.nextafter(800.0, math.inf)
+    table = build_enthalpy_table(metal)
+    assert table.enthalpy_j_per_m3(pour_k) == table.fully_liquid_enthalpy_j_per_m3
+    result = simulate_solidification(
+        bar([SAND] * 4 + [METAL] * 5 + [SAND] * 4),
+        by_id(metal, mold(), interface(1000.0)),
+        initial=InstantFill(pour_temperature_k=pour_k, mold_temperature_k=MOLD_K),
+        settings=RunSettings(end_time_s=1e6, stop_when_solid=True),
+        outer=held(x_min=MOLD_K, x_max=MOLD_K),
+    )
+    assert result.liquidus_time_s[4:9, 0, 0].tolist() == [0.0] * 5
+    assert np.all(result.solidification_time_s[4:9] > 0.0)
+
+
+def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None:
+    """A step that writes random enthalpies, against the definition for one cell at a time.
+
+    The enthalpies lie below, at and above both thresholds. The metal is mixed with sand and
+    empty cells, so its values are not next to each other in the grid.
+    """
+    rng = np.random.default_rng(7)
+    ids = rng.choice(np.array([0, METAL, RISER, SAND], np.uint8), (6, 7, 8))
+    table = build_enthalpy_table(alloy())
+    solid, liquid = table.fully_solid_enthalpy_j_per_m3, table.fully_liquid_enthalpy_j_per_m3
+    assert solid is not None
+    assert liquid is not None
+    values = np.array([solid - 5e6, solid, solid + 1e6, liquid - 1e6, liquid, liquid + 5e6])
+    histories: list[Array] = []
+
+    class Scripted(NumpyUpdateStep):
+        def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+            histories.append(old.enthalpy_j_per_m3.copy())
+            new.enthalpy_j_per_m3[...] = rng.choice(values, ids.shape)
+            new.temperature_k[...] = MELTING_K
+            histories.append(new.enthalpy_j_per_m3.copy())
+            return 0.0
+
+    step_s, steps = 0.125, 9
+    result = simulate_solidification(
+        grid(ids),
+        by_id(alloy(), mold(), interface(1000.0)),
+        initial=FILL,
+        outer=OuterConditions(open_metal=Adiabatic()),
+        settings=RunSettings(end_time_s=steps * step_s, time_step_s=step_s),
+        update_step=Scripted,
+    )
+    assert result.time_step.step_count == steps
+    is_metal = np.isin(ids, [METAL, RISER])
+    remelted = 0
+    for cell in zip(*np.nonzero(is_metal), strict=True):
+        for threshold, times in (
+            (solid, result.solidification_time_s),
+            (liquid, result.liquidus_time_s),
+        ):
+            expected, reached, undone = math.nan, False, False
+            for n in range(steps):
+                before, after = float(histories[2 * n][cell]), float(histories[2 * n + 1][cell])
+                if after <= threshold and not reached:
+                    share = (before - threshold) / (before - after)
+                    expected, reached = n * step_s + step_s * share, True
+                elif after > threshold and reached:
+                    expected, reached, undone = math.nan, False, True
+            np.testing.assert_array_equal(times[cell], expected)
+            remelted += undone and threshold == solid
+    assert remelted > 0
+    assert result.remelted_cells == remelted
+    assert np.all(np.isnan(result.solidification_time_s[~is_metal]))
+
+
 # --- time step, output times, end of the run ------------------------------------------------
 
 
@@ -997,6 +1125,72 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
         large.outputs[-1].temperature_k, 10
     )
     assert np.max(np.abs(difference)) < 0.01 * (POUR_K - MOLD_K)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box(axis: int, upwards: bool) -> None:
+    # The accepted box of the test above without the sand over the metal. The sand around this
+    # shaft warms next to the metal, which says nothing about the size of the box.
+    closed = box((4, 4, 4), 5)
+    ids = closed.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    turned = np.moveaxis(ids if upwards else ids[:, :, ::-1], 2, axis)
+    result = simulate_solidification(
+        replace(closed, material_ids=turned),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+        outer=OuterConditions(open_metal=Adiabatic()),
+    )
+    beside_k = np.moveaxis(result.outputs[-1].temperature_k, axis, 2)[4, 6, 9 if upwards else 4]
+    assert beside_k > MOLD_K + 0.1 * (POUR_K - MOLD_K)
+    assert "outer_mold_temperature_rise_k" not in quantities(result)
+    [warning] = [w for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert "Radiation is not modeled" in warning.message
+    # Empty cells on the other side of the sand do not make a small box large: the same shaft in
+    # sand of two cells, with a layer of empty cells around the box, still gets the warning.
+    small = box((4, 4, 4), 2)
+    ids = small.material_ids.copy()
+    ids[2:6, 2:6, 6:] = 0
+    for padded in (ids, np.pad(ids, 1)):
+        result = simulate_solidification(
+            replace(small, material_ids=padded),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
+            outer=OuterConditions(open_metal=Adiabatic()),
+        )
+        assert "outer_mold_temperature_rise_k" in quantities(result)
+
+
+def test_an_open_top_may_be_cut_by_a_symmetry_plane() -> None:
+    whole = box((4, 4, 4), 5)
+    ids = whole.material_ids.copy()
+    ids[5:9, 5:9, 9:] = 0
+    open_metal = Convection(50.0, MOLD_K, "fictitious")
+
+    def run(ids: NDArray[np.uint8], sides: dict[Side, SymmetryPlane]) -> SolidificationResult:
+        return simulate_solidification(
+            grid(ids),
+            cube_materials(),
+            initial=FILL,
+            settings=RunSettings(end_time_s=300.0, time_step_s=0.01, stop_when_solid=True),
+            outer=OuterConditions(sides, open_metal=open_metal),
+        )
+
+    result, half = run(ids, {}), run(ids[7:], {Side.X_MIN: SymmetryPlane()})
+    np.testing.assert_allclose(
+        half.solidification_time_s, result.solidification_time_s[7:], rtol=1e-9
+    )
+    assert half.outputs[-1].outer_heat_j == pytest.approx(0.5 * result.outputs[-1].outer_heat_j)
+    [area] = [w.value for w in half.warnings if w.quantity == "open_metal_surface_area_m2"]
+    [both] = [w.value for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
+    assert area is not None
+    assert both is not None
+    assert area == pytest.approx(0.5 * both)
+    assert quantities(half) == quantities(result)
+    assert "outer_mold_temperature_rise_k" not in quantities(half)
 
 
 @pytest.mark.parametrize("side", [side for side in Side if side is not Side.OUTSIDE])
@@ -1205,14 +1399,15 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert warning.valid_range is not None
     assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
     assert "about 2.5 voxels" in warning.message
-    assert "up to 50 %" in warning.message
+    assert "up to 40 %" in warning.message
     assert "too long" in warning.message
     assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
     # Just below the limit the text does not say that the layer has the 4 voxels it needs.
     [warning] = layer_warnings([METAL, SAND], 15.99)
     assert "about 3.9 voxels" in warning.message
-    assert "too long by up to 12 %" in warning.message
+    assert "too long by up to 30 %" in warning.message
     assert "can also be too short" in warning.message
+    assert "the error can be larger" in warning.message
     assert layer_warnings([METAL, SAND], 16.01) == []
     # The largest edge of a cell counts.
     [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
@@ -1227,16 +1422,18 @@ def test_the_heated_layer_takes_the_diffusivity_at_the_pouring_temperature() -> 
     assert warning.value == pytest.approx(2.0)
 
 
-def test_the_heated_layer_counts_a_steep_conductivity_at_most_twice_its_least_value() -> None:
-    # k is 40 at the pouring temperature and 5 below it, so it counts as 10: sqrt(t) voxels.
+def test_the_heated_layer_counts_a_steep_conductivity_by_its_least_value() -> None:
+    # k is 40 at the pouring temperature and 5 below it, so it counts as 7.5: with a heat capacity
+    # of 1e5 J/(m3 K) the layer is sqrt(0.75 * t) voxels thick, 4 of them after 21.3 s.
     steep = mold(k={300.0: 5.0, 900.0: 5.0, 1000.0: 40.0, 1300.0: 1.0})
     [warning] = layer_warnings([METAL, SAND], 6.25, steep)
-    assert warning.value == pytest.approx(MAX_CONDUCTIVITY_OVER_LEAST * 0.5 * 2.5)
-    assert layer_warnings([METAL, SAND], 16.01, steep) == []
+    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
+    assert layer_warnings([METAL, SAND], 21.3, steep) != []
+    assert layer_warnings([METAL, SAND], 21.4, steep) == []
     # The same where the sand conducts worst in the middle of the range.
     dip = mold(k={300.0: 40.0, 600.0: 5.0, 1000.0: 40.0, 1300.0: 40.0})
     [warning] = layer_warnings([METAL, SAND], 6.25, dip)
-    assert warning.value == pytest.approx(MAX_CONDUCTIVITY_OVER_LEAST * 0.5 * 2.5)
+    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
 
 
 def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() -> None:

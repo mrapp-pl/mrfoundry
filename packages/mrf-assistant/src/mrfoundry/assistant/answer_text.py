@@ -15,7 +15,8 @@ of its words, all from a :class:`~mrfoundry.assistant.wording.Wording`:
   its unit "tenmm".
 * **Unit words:** "mm", "hours". Without numbers an answer needs none.
 * **Judging words:** what compares ("larger", "enough", "limit") or calculates ("twice", "per",
-  "reduce"). A comparison comes from a tool, as a reference to a yes/no result.
+  "reduce"). A comparison comes from a tool, as a reference to a yes/no result or
+  to a result of :mod:`.comparison`.
 * **Warning words:** the program adds the warnings itself, so the model cannot deny them or
   call a value valid.
 

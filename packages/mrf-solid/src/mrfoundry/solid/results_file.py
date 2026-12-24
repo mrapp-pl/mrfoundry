@@ -13,6 +13,11 @@ and compression to use is still an open question of ADR 0014. Every dataset carr
 of its bytes: HDF5 checks its own structures but not contiguous data, so a damaged field would
 otherwise load as other temperatures.
 
+The arrays of the grid are ``(nx, ny, nz)`` in memory and ``(nz, ny, nx)`` in the file. There x
+varies fastest, which is the order that XDMF and VTK expect: a viewer would show a file with the
+order of the memory as a mirrored casting, without any error. One array at a time is turned, so a
+save needs memory for one more field, and a load for one more than it returns.
+
 Reading a file that nobody vouches for
 --------------------------------------
 
@@ -33,8 +38,9 @@ import json
 import math
 import os
 import stat
-from collections.abc import Iterator
-from dataclasses import dataclass
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
 
@@ -94,17 +100,19 @@ __all__ = [
 RESULTS_FORMAT_NAME: Final = "mrfoundry-solidification-results"
 """Value of the root attribute ``format``; it tells the file from any other HDF5 file."""
 
-RESULTS_FORMAT_VERSION: Final = 1
+RESULTS_FORMAT_VERSION: Final = 2
 """Value of the root attribute ``format_version``. Raise it with every change of the layout: the
-reader refuses anything it does not know."""
+reader refuses anything it does not know. Version 1 had the fields in the order of the memory; no
+release wrote it."""
 
 DEFAULT_MAX_RESULTS_BYTES: Final = 8 * 1024**3
 """Default cap on the bytes of all datasets together (8 GiB).
 
 A software safety limit, not a physical constant. Everything that is read stays in memory, so it
-also bounds the memory of a load. It holds four output states with a solid fraction on the
-largest grid that ``mrfoundry.mesh`` builds by default (1e8 cells, 8 bytes per cell and field).
-Callers can pass another ``max_uncompressed_bytes``.
+also bounds the memory of a load, apart from one more field while its axes are turned. It holds
+four output states with a solid fraction on the largest grid that ``mrfoundry.mesh`` builds by
+default (1e8 cells, 8 bytes per cell and field). Callers can pass another
+``max_uncompressed_bytes``.
 """
 
 MAX_JSON_BYTES: Final = 16 * 1024**2
@@ -117,6 +125,11 @@ requested output times, which the provenance lists, but not with the grid or the
 an ordinary run take kilobytes; a million output times take more than the cap, so such a result
 is refused when it is saved.
 """
+
+_TIME_ROUNDING: Final = 4.0 * float(np.finfo(np.float64).eps)
+"""How far a freezing time may be late, as a part of it. The solver adds a part of a step to the
+start of the step, so its rounding can put a time just after the end of that step: after the end
+of the run, or after a time in the next step."""
 
 _HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 # The oldest HDF5 file format that protects its own structures with checksums. Fixed, so that the
@@ -188,19 +201,24 @@ class _ArrayKind:
 
     unit: str
     dtype: str = "<f8"
+    axes: str | None = None
+    """The attribute ``axes`` of an array of the grid, whose axes are turned in the file."""
 
+
+_GRID: Final = "z y x"
+_GRID_PER_OUTPUT: Final = f"output {_GRID}"
 
 _ARRAYS: Final = {
-    "material_ids": _ArrayKind("1", "|u1"),
+    "material_ids": _ArrayKind("1", "|u1", _GRID),
     "origin_m": _ArrayKind("m"),
     "spacing_m": _ArrayKind("m"),
     "output_time_s": _ArrayKind("s"),
-    "temperature_k": _ArrayKind("K"),
-    "solid_fraction": _ArrayKind("1"),
+    "temperature_k": _ArrayKind("K", axes=_GRID_PER_OUTPUT),
+    "solid_fraction": _ArrayKind("1", axes=_GRID_PER_OUTPUT),
     "stored_heat_change_j": _ArrayKind("J"),
     "outer_heat_j": _ArrayKind("J"),
-    "liquidus_time_s": _ArrayKind("s"),
-    "solidification_time_s": _ArrayKind("s"),
+    "liquidus_time_s": _ArrayKind("s", axes=_GRID),
+    "solidification_time_s": _ArrayKind("s", axes=_GRID),
     "thermocouple_time_s": _ArrayKind("s"),
     "thermocouple_temperature_k": _ArrayKind("K"),
 }
@@ -387,6 +405,7 @@ def _check_result(result: SolidificationResult) -> None:
         field = getattr(result, name)
         _check_array(field, name, domain.shape)
         _check_field(field, name, metal, unknown=True)
+    _check_freezing_times(result)
     _require(
         0 <= result.remelted_cells <= np.count_nonzero(metal),
         "remelted_cells must be a number of metal cells",
@@ -407,6 +426,29 @@ def _check_result(result: SolidificationResult) -> None:
         f"the limiting material {step.limiting_material!r} is not in the material table",
     )
     _check_thermocouples(result)
+
+
+def _check_freezing_times(result: SolidificationResult) -> None:
+    """The known times lie within the run, and no cell is solid before it began to freeze.
+
+    The solver takes both times back when a cell melts again, so this also holds then.
+    """
+    liquidus_s, solid_s = result.liquidus_time_s, result.solidification_time_s
+    # A comparison with NaN, a time that is not known, is false.
+    for name, field in (("liquidus_time_s", liquidus_s), ("solidification_time_s", solid_s)):
+        _require(not (field < 0.0).any(), f"{name} must not be negative")
+        _require(
+            not (field > result.end_time_s * (1.0 + _TIME_ROUNDING)).any(),
+            f"{name} must not be after the end of the run ({result.end_time_s} s)",
+        )
+    _require(
+        not (np.isnan(liquidus_s) & ~np.isnan(solid_s)).any(),
+        "a cell with a solidification_time_s needs a liquidus_time_s",
+    )
+    _require(
+        not (liquidus_s > solid_s * (1.0 + _TIME_ROUNDING)).any(),
+        "liquidus_time_s must not be after solidification_time_s",
+    )
 
 
 def _check_thermocouples(result: SolidificationResult) -> None:
@@ -560,6 +602,10 @@ def save_solidification_result(
 ) -> None:
     """Write ``result`` to an HDF5 file at ``path`` (``docs/solidification-results-format.md``).
 
+    The results of observers, such as the regions of ``LiquidRegions`` or the fields of ``Niyama``,
+    are not part of ``result`` and so not in the file, although its warnings and its provenance
+    name them. Store them separately if you need them.
+
     The file is written under a temporary name next to ``path``, synced and then moved into
     place, so an existing file is replaced as a whole or not at all. The same result gives the
     same bytes with the same version of the HDF5 library.
@@ -662,7 +708,13 @@ def _arrays_of(result: SolidificationResult) -> dict[str, _Array]:
         arrays["thermocouple_temperature_k"] = _Array(
             [record.temperature_k for record in records], stacked=True
         )
-    return arrays
+    # The reader turns the same ones back. Only views: each is copied when it is written.
+    return {
+        name: array
+        if _ARRAYS[name].axes is None
+        else replace(array, parts=[part.T for part in array.parts])
+        for name, array in arrays.items()
+    }
 
 
 def _documents_of(result: SolidificationResult) -> dict[str, bytes]:
@@ -765,7 +817,10 @@ def _write(
             dataset[index if array.stacked else ...] = data
             stream.raise_error()  # a full disk ends the save at once
             digest.update(data.data)
+            del data  # before the next one is turned
         dataset.attrs["units"] = np.bytes_(kind.unit)
+        if kind.axes is not None:
+            dataset.attrs["axes"] = np.bytes_(kind.axes)
         dataset.attrs["sha256"] = np.bytes_(digest.hexdigest())
     for name, text in documents.items():
         dtype = h5py.string_dtype("utf-8", len(text))
@@ -872,11 +927,47 @@ def load_solidification_result(
             regular file (a named pipe, a device), or it is damaged, incomplete or changed.
         ResultsFileTooLargeError: the file declares more than ``max_uncompressed_bytes`` of data,
             or a JSON document above :data:`MAX_JSON_BYTES`. Nothing of it was read.
-        UnsupportedResultsVersionError: the format version is unknown or, as the subclass
+        UnsupportedResultsVersionError: the format version is 1, unknown or, as the subclass
             :class:`NewerResultsVersionError`, newer than this version of mrFOUNDRY.
     """
     _require_h5py()
     _check_limit(max_uncompressed_bytes)
+    return _read_file(path, lambda reader, size: reader.read(size, max_uncompressed_bytes))
+
+
+@dataclass(frozen=True)
+class ResultsLayout:
+    """Where a viewer finds the fields of a results file: the grid, the times and the names."""
+
+    shape: tuple[int, int, int]
+    """Numbers of cells along x, y and z."""
+    origin_m: tuple[float, float, float]
+    spacing_m: tuple[float, float, float]
+    output_time_s: tuple[float, ...]
+    fields: Mapping[str, FieldLayout]
+
+
+@dataclass(frozen=True)
+class FieldLayout:
+    """A dataset over the cells of the grid."""
+
+    unit: str
+    dtype: str
+    per_output: bool
+    """Whether it has a first axis with the output states."""
+
+
+def read_results_layout(path: str | os.PathLike[str]) -> ResultsLayout:
+    """Read what :mod:`mrfoundry.solid.results_xdmf` describes, without reading any field.
+
+    Raises the errors of :func:`load_solidification_result`. Damage inside a field is not found.
+    """
+    return _read_file(path, _Reader.layout)
+
+
+def _read_file[T](path: str | os.PathLike[str], read: Callable[[_Reader, int], T]) -> T:
+    """Open a results file and return ``read(reader, bytes of the file)``."""
+    _require_h5py()
     name = os.fspath(path)
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name)
@@ -891,7 +982,7 @@ def load_solidification_result(
             if stream.read(len(_HDF5_SIGNATURE)) != _HDF5_SIGNATURE:
                 raise CorruptedResultsFileError(f"{name} is not a results file: it is not HDF5")
             with h5py.File(stream, "r") as file:
-                result = _Reader(file, name).read(status.st_size, max_uncompressed_bytes)
+                result = read(_Reader(file, name), status.st_size)
             stream.raise_error()
         except (*_CONTENT_ERRORS, ResultsFileError) as error:
             if stream.error is not None:
@@ -928,6 +1019,32 @@ class _Reader:
         self._datasets: dict[str, h5py.Dataset] = {}
 
     def read(self, file_bytes: int, max_uncompressed_bytes: int) -> SolidificationResult:
+        result = self._result(self._open(file_bytes, max_uncompressed_bytes))
+        _check_result(result)
+        return result
+
+    def layout(self, file_bytes: int) -> ResultsLayout:
+        self._open(file_bytes, sys.maxsize)  # no field is read, so its size does not matter
+        nz, ny, nx = self._shape("material_ids")
+        origin, spacing = (_three(self._array(name).tolist()) for name in ("origin_m", "spacing_m"))
+        _require(all(map(math.isfinite, origin)), "origin_m must be finite")
+        _require(all(0 < edge < math.inf for edge in spacing), "spacing_m must be positive")
+        times = self._array("output_time_s")
+        _check_increasing(times, "output_time_s")
+        return ResultsLayout(
+            shape=(nx, ny, nz),
+            origin_m=origin,
+            spacing_m=spacing,
+            output_time_s=tuple(times.tolist()),
+            fields={
+                name: FieldLayout(kind.unit, kind.dtype, kind.axes == _GRID_PER_OUTPUT)
+                for name, kind in _ARRAYS.items()
+                if kind.axes is not None and name in self._datasets
+            },
+        )
+
+    def _open(self, file_bytes: int, max_uncompressed_bytes: int) -> _RunDocument:
+        """Check everything that the file declares, before any field is read."""
         # The version first: a newer file may differ in everything else.
         self._check_version()
         _check_attributes(self._file, "the root group", ("format", "format_version"))
@@ -943,9 +1060,7 @@ class _Reader:
         )
         run = self._validated(_RUN, _RUN_DOCUMENT)
         self._check_shapes(run)
-        result = self._result(run)
-        _check_result(result)
-        return result
+        return run
 
     def _check_version(self) -> None:
         if not h5py.h5a.exists(self._file.id, b"format") or (
@@ -968,6 +1083,12 @@ class _Reader:
                 f"{self._name} has the results format version {version}, but this version of "
                 f"mrFOUNDRY reads up to version {RESULTS_FORMAT_VERSION}; update mrFOUNDRY to "
                 "open it"
+            )
+        if version == 1:
+            raise UnsupportedResultsVersionError(
+                f"{self._name} has the results format version 1 of a development version of "
+                f"mrFOUNDRY; this one reads version {RESULTS_FORMAT_VERSION}, so run the "
+                "simulation again and save it"
             )
         if version != RESULTS_FORMAT_VERSION:
             raise UnsupportedResultsVersionError(
@@ -998,11 +1119,17 @@ class _Reader:
                 f"{name} is not stored as one block in the file",
             )
             kind = dataset.id.get_type()
+            attributes = ["sha256"]
             if name in _ARRAYS:
                 expected = h5py.h5t.py_create(np.dtype(_ARRAYS[name].dtype))
                 _require(kind.equal(expected), f"{name} has the wrong data type")
                 unit = self._text_attribute(dataset, "units")
                 _require(unit == _ARRAYS[name].unit, f"{name} has the wrong unit {unit!r}")
+                attributes.append("units")
+                if _ARRAYS[name].axes is not None:
+                    axes = self._text_attribute(dataset, "axes")
+                    _require(axes == _ARRAYS[name].axes, f"{name} has the wrong axes {axes!r}")
+                    attributes.append("axes")
             else:
                 _require(
                     isinstance(kind, h5py.h5t.TypeStringID)
@@ -1010,9 +1137,7 @@ class _Reader:
                     and _is_scalar(dataset.id),
                     f"{name} must be one text of fixed length",
                 )
-            _check_attributes(
-                dataset, name, ("sha256", "units") if name in _ARRAYS else ("sha256",)
-            )
+            _check_attributes(dataset, name, tuple(attributes))
             self._datasets[name] = dataset
 
     def _check_shapes(self, run: _RunDocument) -> None:
@@ -1150,11 +1275,14 @@ class _Reader:
 
     def _parts(self, name: str, selections: list[Any], shape: Shape) -> list[NDArray[Any]]:
         dataset, digest = self._datasets[name], hashlib.sha256()
+        turned = _ARRAYS[name].axes is not None
         parts = []
         for selection in selections:
             part = np.empty(shape, dtype=_ARRAYS[name].dtype)
             dataset.read_direct(part, source_sel=np.s_[selection])
             digest.update(part.data)
+            if turned:
+                part = np.ascontiguousarray(part.T)
             # The dtype of the solver's arrays; a copy only where that is not little-endian.
             part = part.astype(part.dtype.newbyteorder("="), copy=False)
             part.setflags(write=False)

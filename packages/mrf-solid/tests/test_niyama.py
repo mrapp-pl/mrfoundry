@@ -351,6 +351,54 @@ def test_metal_one_cell_thick_has_no_gradient(axis: int) -> None:
     assert set(quantities(stage.report.warnings)) == {"niyama_unresolved_volume_m3"}
 
 
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_metal_two_cells_thick_has_no_gradient(axis: int) -> None:
+    # Both cells would take the difference between the two. In a wall that cools alike from both
+    # sides that is 0, whatever the gradient in its halves is (#2506).
+    ids = np.full((4, 4, 4), METAL)
+    np.moveaxis(ids, axis, 0)[[0, 3]] = SAND
+    stage = Stage(ids, alloy(HOT_FREEZING), AT_800)
+    stage.step(820.0, 780.0, 1.0)
+    result = stage.close()
+    assert np.all(np.isnan(result.gradient_k_per_m))
+    assert np.all(np.isnan(result.niyama_sqrt_k_sqrt_s_per_m))
+    assert not np.any(result.one_sided)
+    (warning,) = [w for w in stage.report.warnings if w.quantity == "niyama_unresolved_volume_m3"]
+    assert warning.value == pytest.approx(2 * 4 * 4 * 1e-6)
+    assert "one or two cells thick" in warning.message
+
+
+@pytest.mark.parametrize("flipped", [False, True])
+def test_an_open_side_of_the_box_is_a_surface_of_a_wall_of_two_cells(flipped: bool) -> None:
+    ids = np.array([METAL, METAL, SAND]).reshape(3, 1, 1)
+    cold = {Side.X_MAX if flipped else Side.X_MIN: 300.0}
+    stage = Stage(ids[::-1] if flipped else ids, alloy(HOT_FREEZING), AT_800, cold_side=cold)
+    stage.step(820.0, 780.0, 1.0)
+    assert np.all(np.isnan(stage.close().gradient_k_per_m))
+
+
+def test_a_wall_and_its_half_agree_that_the_gradient_is_not_known() -> None:
+    def in_sand(*ids: int) -> NiyamaResult:
+        niyama = Niyama(AT_800)
+        simulate(np.array(ids).reshape(-1, 1, 1), alloy(MUSHY), niyama, end_s=2000.0)
+        return niyama.result
+
+    whole = in_sand(SAND, SAND, METAL, METAL, SAND, SAND).niyama_sqrt_k_sqrt_s_per_m[2:4, 0, 0]
+    half = in_sand(METAL, SAND, SAND).niyama_sqrt_k_sqrt_s_per_m[0, 0, 0]
+    assert np.all(np.isnan([*whole, half]))
+
+
+@pytest.mark.parametrize("ids", [(SAND, METAL, METAL, METAL, SAND), (METAL, METAL, SAND, SAND)])
+def test_metal_three_cells_thick_or_two_beside_a_mirror_has_a_gradient(
+    ids: tuple[int, ...],
+) -> None:
+    stage = Stage(np.array(ids).reshape(-1, 1, 1), alloy(HOT_FREEZING), AT_800)
+    stage.step(820.0, 780.0, 1.0)
+    result = stage.close()
+    metal = np.array(ids) == METAL
+    np.testing.assert_allclose(result.gradient_k_per_m[metal, 0, 0], 0.0, atol=1e-9)
+
+
 def test_metal_that_warms_again_gets_its_last_passage() -> None:
     stage = Stage(np.full((2, 2, 2), METAL), alloy(HOT_FREEZING), AT_800)
     stage.step(820.0, 780.0, 1.0)  # 40 K/s

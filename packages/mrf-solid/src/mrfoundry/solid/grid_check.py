@@ -49,6 +49,10 @@ chill are checked.
   time was still 14 % too long in one case.
 * Cylinders in a chill were less exact than plates and bars: without a warning their times were
   between 7 % too short and 14 % too long, with the larger area of the voxel faces taken out.
+* A wall that is not a whole number of voxels comes out too thick or too thin on the grid, by up to
+  one voxel. The layer does not show this: a plate of 5.5 voxels that got 6 had a layer of 4.0
+  voxels and a time 18 % too long, and one of 8.5 voxels that got 8 a time 8 % too short
+  (docs/measurements/solid-convergence.md).
 * A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
 """
 
@@ -79,12 +83,12 @@ MIN_HEATED_LAYER_VOXELS: Final = 4.0
 """Thickness of the heated layer of the mold in voxels, when the last metal is solid, from which on
 the run gives no warning. A numerical parameter (module docstring)."""
 
-MAX_CONDUCTIVITY_OVER_LEAST: Final = 2.0
+MAX_CONDUCTIVITY_OVER_LEAST: Final = 1.5
 """How many times its least conductivity over its mean heat capacity, between the lowest temperature
 of the run and the pouring temperature, the diffusivity of a mold material counts at most. A
 numerical parameter as well (module docstring)."""
 
-LARGEST_MEASURED_ERRORS: Final = ((3.0, 0.12), (2.0, 0.5), (1.0, 1.0), (0.0, 2.2))
+LARGEST_MEASURED_ERRORS: Final = ((3.0, 0.3), (2.0, 0.4), (1.0, 1.0), (0.0, 4.0))
 """Largest error of the last solidification time that was measured with a layer of at least so many
 voxels, and less than the row before: pairs of voxels and share of the time. Numerical results
 for fictitious materials (module docstring). The thinnest layer measured had 0.59 voxels."""
@@ -170,8 +174,9 @@ def _mold_warnings(
     else:
         share = next(share for least, share in LARGEST_MEASURED_ERRORS if voxels >= least)
         error = (
-            f"too long by up to {100.0 * share:.0f} %. On curved or oblique walls and next to a "
-            "chill it can also be too short, for other reasons"
+            f"too long by up to {100.0 * share:.0f} %. On curved or oblique walls, next to a "
+            "chill and where a wall is not a whole number of voxels it can also be too short. In "
+            "the last case the error can be larger"
         )
     return [
         RuleWarning(
@@ -185,8 +190,8 @@ def _mold_warnings(
                 f"and at least {MIN_HEATED_LAYER_VOXELS:g} are needed. In test cases with "
                 f"fictitious materials the last solidification time was then {error}. Regions "
                 "that are solid earlier are less exact. Try voxels of about "
-                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or smaller, and see whether this "
-                "warning is gone"
+                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or smaller. A run without "
+                "this warning can still be inexact: compare the times of two voxel sizes"
             ),
         )
     ]

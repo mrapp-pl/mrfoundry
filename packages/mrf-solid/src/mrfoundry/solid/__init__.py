@@ -35,6 +35,7 @@ from mrfoundry.solid.liquid_regions import (
     RegionOrigin,
     RegionSplit,
 )
+from mrfoundry.solid.native_step import NativeUpdateStep
 from mrfoundry.solid.niyama import (
     EvaluationSolidFraction,
     EvaluationTemperature,
@@ -65,6 +66,7 @@ from mrfoundry.solid.results_file import (
     load_solidification_result,
     save_solidification_result,
 )
+from mrfoundry.solid.results_xdmf import save_xdmf_description
 from mrfoundry.solid.solid_fraction import (
     mass_from_volume_solid_fraction,
     volume_from_mass_solid_fraction,
@@ -98,6 +100,7 @@ __all__ = [
     "LiquidRegion",
     "LiquidRegions",
     "LiquidRegionsResult",
+    "NativeUpdateStep",
     "NewerResultsVersionError",
     "Niyama",
     "NiyamaResult",
@@ -130,6 +133,7 @@ __all__ = [
     "load_solidification_result",
     "mass_from_volume_solid_fraction",
     "save_solidification_result",
+    "save_xdmf_description",
     "simulate_solidification",
     "volume_from_mass_solid_fraction",
 ]

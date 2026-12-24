@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from itertools import pairwise
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import LoggedData, LoggedNumber, ToolCallRecord
@@ -86,6 +87,11 @@ class Entry:
         return tuple(level.key for level in self.levels[:-1])
 
     @property
+    def field(self) -> tuple[str, ...]:
+        """The keys with every index left empty: the same for all items of a list."""
+        return tuple("" if level.is_index else level.key for level in self.levels)
+
+    @property
     def key(self) -> str:
         """The last key that is no index."""
         return next((x.key for x in reversed(self.levels) if not x.is_index), "")
@@ -102,6 +108,15 @@ class CallView:
     def __init__(self, record: ToolCallRecord) -> None:
         self.record = record
         self._shown_names: set[str] | None = None
+
+    def field(self, field: tuple[str, ...]) -> Iterator[Entry]:
+        """Yield all entries of the output with this :attr:`Entry.field`, also the empty ones."""
+        assert self.record.output is not None
+        for path in _statements(self.record.output.data):
+            entry = self.entry(path)
+            assert entry is not None
+            if entry.field == field:
+                yield entry
 
     def entry(self, path: str) -> Entry | None:
         """Return the entry at a JSON Pointer in the output, ``None`` without one."""
@@ -464,6 +479,22 @@ def part_name(entry: Entry, wording: Wording) -> str | None:
     if part is None and names_its_item(entry):
         part = entry.levels[-3].key
     return None if part is None else f"{_part(part, wording).name} {entry.value}"
+
+
+def has_clear_parts(entry: Entry) -> bool:
+    """Return whether every item on the way to an entry has a number that can be shown."""
+    try:
+        for outer, level in pairwise(entry.levels):
+            if level.is_index and isinstance(level.value, Mapping):
+                _own_key(outer.value, int(level.key), outer.key)
+    except UnclearPartError:
+        return False
+    return True
+
+
+def is_part_number(entry: Entry) -> bool:
+    """Return whether the entry is the number of a part and no value."""
+    return entry.key in _PART_KEYS or names_its_item(entry)
 
 
 def names_its_item(entry: Entry) -> bool:
