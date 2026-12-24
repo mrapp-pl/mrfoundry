@@ -1057,9 +1057,12 @@ def test_sand_thickness_is_required_and_checked() -> None:
             sand_material=FILLING_SAND,
         )
 
-    for value in (0.0, -0.01, math.nan, math.inf, [(1.0, 1.0), (1.0, 0.0), (1.0, 1.0)]):
-        with pytest.raises(ValueError, match="positive and finite"):
+    for value in (-0.01, math.nan, math.inf, [(1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]):
+        with pytest.raises(ValueError, match="finite and not negative"):
             build(value)
+    for zeros in (0.0, np.zeros((3, 2))):
+        with pytest.raises(ValueError, match="0 on every side"):
+            build(zeros)
     for wrong_shape in ([0.01, 0.01, 0.01], [0.01, 0.01], [[0.01] * 3] * 2):
         with pytest.raises(ValueError, match="a pair"):
             build(wrong_shape)
@@ -1678,3 +1681,112 @@ def test_the_open_tops_are_in_the_order_of_the_bodies() -> None:
     bodies = [_body(n, RISER, _box((8 * k, 0, 0), (8 * k + 4, 4, 4))) for k, n in enumerate("ab")]
     for names in [("a", "b"), ("b", "a")]:
         assert [top.name for top in _open(*bodies, names=names).open_tops] == ["a", "b"]
+
+
+# Cut faces -----------------------------------------------------------------------------
+
+
+def _cut(
+    *bodies: DomainBody,
+    sides: tuple[tuple[int, bool], ...] = ((0, False),),
+    lattice: VoxelGrid | GridLayout | None = None,
+    **more: Any,
+) -> GeneratedMaterialDomain:
+    """Four cells of sand, but none on the given sides (axis, whether the maximum side)."""
+    sand = np.full((3, 2), 4 * H)
+    for axis, at_maximum in sides:
+        sand[axis, int(at_maximum)] = 0.0
+    return generate_material_domain(
+        bodies,
+        _lattice() if lattice is None else lattice,
+        sand_thickness_m=sand,
+        sand_material=FILLING_SAND,
+        **more,
+    )
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("at_maximum", [True, False])
+def test_the_box_ends_at_a_cut_face(axis: int, at_maximum: bool) -> None:
+    # A box of 4 x 5 x 6 cells; 148 faces in all, those of the cut do not meet the mold.
+    size = (4, 5, 6)
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4.0, 5.0, 6.0)))
+    result = _cut(casting, sides=((axis, at_maximum),))
+    shape = [n + 8 for n in size]
+    shape[axis] -= 4
+    assert result.domain.shape == tuple(shape)
+    layer = np.take(result.domain.mask_of(CASTING), -1 if at_maximum else 0, axis=axis)
+    cut_cells = 4 * 5 * 6 // size[axis]
+    assert np.count_nonzero(layer) == cut_cells
+    assert result.sand_cells[axis] == ((4, 0) if at_maximum else (0, 4))
+    [face] = result.cut_faces
+    assert (face.name, face.axis, face.at_maximum) == ("casting", axis, at_maximum)
+    assert face.voxel_area_m2 == pytest.approx(cut_cells * H * H)
+    assert face.surface_area_m2 == pytest.approx(cut_cells * H * H)
+    [interface] = result.interfaces
+    assert interface.voxel_area_m2 == pytest.approx((148 - cut_cells) * H * H)
+    assert interface.surface_area_m2 == pytest.approx((148 - cut_cells) * H * H)
+    assert result.warnings == ()
+    record = result.to_provenance()["generation"]["cut_faces"][0]
+    assert record["side"] == f"{'xyz'[axis]}_{'max' if at_maximum else 'min'}"
+
+
+def test_half_a_domain_is_half_of_the_whole() -> None:
+    def parts(x: float) -> list[DomainBody]:
+        return [
+            _body("casting", CASTING, _box((x, -4, 0), (6, 4, 4))),
+            _body("riser", RISER, _box((max(x, -2.0), -2, 4), (2, 2, 9))),
+            _body("chill", CHILL, _box((max(x, -3.0), -3, -2), (3, 3, 0)), CHILL_METAL),
+        ]
+
+    whole, half = _domain(*parts(-6.0)), _cut(*parts(0.0))
+    np.testing.assert_array_equal(half.domain.material_ids, whole.domain.material_ids[10:])
+    assert [face.name for face in half.cut_faces] == ["casting", "riser"]
+    for one, two in zip(half.interfaces, whole.interfaces, strict=True):
+        assert one.voxel_area_m2 == pytest.approx(two.voxel_area_m2 / 2)
+        # The split of the surface between the regions is known to this tolerance only.
+        assert one.surface_area_m2 is not None
+        assert two.surface_area_m2 is not None
+        tolerance_m2 = one.surface_tolerance_m2 + two.surface_tolerance_m2 / 2
+        assert one.surface_area_m2 == pytest.approx(two.surface_area_m2 / 2, abs=tolerance_m2)
+    assert half.cut_faces[1].surface_area_m2 == pytest.approx(4 * 5 * H * H)
+    # The riser and its half are 4 and 2 cells wide, so the half counts as a thin section.
+    assert set(_quantities(half)) == set(_quantities(whole)) == {"thin_section_fraction"}
+
+
+def test_a_metal_body_that_ends_before_the_plane_has_mold_beside_it() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    riser = _body("riser", RISER, _box((2, 2, 4), (5, 5, 8)))
+    result = _cut(casting, riser)
+    assert [face.name for face in result.cut_faces] == ["casting"]
+    assert np.all(result.domain.material_ids[0, 4:10, 8:] != 0)
+    assert not result.domain.mask_of(RISER)[0].any()
+
+
+def test_a_body_that_is_not_cut_flat_is_an_error() -> None:
+    solid = t0.cylinder(0.05, 0.06)  # its axis is z
+    grid = generate_voxel_grid(solid.mesh, H).grid
+    with pytest.raises(ValueError, match="cut face on x_min of body 'riser' is not flat across x"):
+        _cut(_body("riser", RISER, solid.mesh), lattice=grid)
+    assert _cut(_body("riser", RISER, solid.mesh), sides=((2, False),), lattice=grid).cut_faces
+
+
+def test_two_metal_bodies_may_not_share_a_cut_face() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 4)))
+    riser = _body("riser", RISER, _box((0, 1, 2), (4, 5, 8)))
+    with pytest.raises(ValueError, match="holds part of the cut face on x_min of 'riser'"):
+        _cut(casting, riser)
+
+
+def test_an_open_top_cannot_point_to_a_cut_side() -> None:
+    riser = _body("riser", RISER, _box((0, 0, 0), (4, 4, 6)))
+    opened: dict[str, Any] = {"open_tops": ["riser"], "up": (0, 0, 1)}
+    with pytest.raises(ValueError, match="points to z_max"):
+        _cut(riser, sides=((2, True),), **opened)
+    # Beside the shaft a cut side is fine: 16 columns of 4 cells above the metal are open.
+    result = _cut(riser, **opened)
+    assert result.domain.cells_of(0) == 16 * 4
+    [interface] = result.interfaces
+    # 2 * (16 + 24 + 24) = 128 faces without the top (16) and the cut (24).
+    assert interface.surface_area_m2 == pytest.approx(88 * H * H)
+    assert result.warnings == ()

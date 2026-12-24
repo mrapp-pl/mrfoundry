@@ -38,6 +38,25 @@ The mold covers all metal unless `open_top` of a riser or gating body, or `open_
 
 Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
 
+## Half a casting
+
+A casting with a plane of symmetry can be cut there, which halves the cells of the run. Give the part on one side of the plane as the model, set the sand thickness of the cut side to 0 and its condition to `SymmetryPlane`:
+
+```python
+inputs = SolidificationInputs(
+    # ... as above ...
+    sand_thickness_m=[(0.0, 0.06), (0.06, 0.06), (0.06, 0.06)],
+    outer=OuterConditions({Side.X_MIN: SymmetryPlane()}),
+)
+```
+
+- The times are those of the whole casting on the same grid. Volumes, areas and heat are those of the given part.
+- The plane lies across an axis of the model. Two or three planes are possible, for a quarter or an eighth.
+- Cut the risers and the gating as well. Every metal body that reaches the plane must end there with a flat face, otherwise the run stops with an error. An uncut body that reaches past the plane moves the side of the box, and the cut casting then has sand beside its cut face. `domain.cut_faces` of the result lists the bodies that are cut.
+- A chill, a sleeve or a core that reaches past the plane is cut there; for a chill or a sleeve a warning says so.
+- An open top cannot point to a cut side.
+- The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and a warning can say that the grid is too coarse. `spacing_m` and `thinnest_wall_m` avoid that.
+
 ## Estimate and limits
 
 | Figure | How it is found |
@@ -65,14 +84,14 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Open metal surface: covers and radiation are left out | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | `test_a_plate_cools_through_its_open_top_as_calculated_by_hand` |
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
-| Symmetry plane in the mold, so it cannot cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning` |
+| Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
 ## Limits of the model
 
-- A casting cannot be cut in half at a plane of symmetry. There is always mold between the metal and the sides of the box, so the cut face gives off heat to it and the calculated time is too short. How much depends on the shape: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. Model the whole casting. A run with a `SymmetryPlane` in `outer.sides` warns. Half a model without one gives no such warning, because the program cannot tell that it is a half.
-- `SymmetryPlane` in `outer.sides` is only for a plane in the mold, with the mirror image of the casting at the same distance on its other side. The warning about a small mold box suggests such a plane; it does not mean half a casting.
+- Half a casting in a box with sand on all sides gives a time that is too short, because the cut face gives off heat to that sand: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. The program cannot tell that a model is a half, so it warns only when `outer.sides` has a `SymmetryPlane` for a side with sand. Give half a casting as described in "Half a casting".
+- A `SymmetryPlane` on a side with sand is right only when the mold holds the mirror image of the casting at the same distance on the other side of the plane.
 - Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
 - The staircase area ratio is reported but not corrected.
 - The results stay in memory; nothing is stored in the project.

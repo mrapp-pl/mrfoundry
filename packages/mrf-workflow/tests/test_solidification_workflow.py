@@ -1471,7 +1471,7 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert set(run.source_keys) == {"FakePour2000", "FakeMold2000", "Fixture2000"}
 
 
-def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
+def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MAX: Adiabatic()})
     both = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: SymmetryPlane()})
@@ -1490,7 +1490,7 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     [warning] = [w for w in half.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
     assert "x_min" in warning.message
     assert "y_max" not in warning.message
-    assert "model the whole casting" in warning.message
+    assert "sand thickness of 0" in warning.message
     recorded = [w["quantity"] for w in half.provenance["warnings"]]
     assert recorded.count(SYMMETRY_PLANE_QUANTITY) == 1
     run = run_solidification(CUBE.mesh, inputs(outer=both))
@@ -1501,3 +1501,65 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
     run = run_solidification(CUBE.mesh, inputs(outer=adiabatic))
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+
+
+def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
+    """Inputs for a casting that is cut on these sides."""
+    order = [Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX]
+    thickness = [0.0 if side in sides else sand_m for side in order]
+    return {
+        "sand_thickness_m": np.reshape(thickness, (3, 2)).tolist(),
+        "outer": OuterConditions({side: SymmetryPlane() for side in sides}),
+    }
+
+
+@pytest.mark.parametrize(
+    ("low", "sides"),
+    [
+        ((0.0, -0.03, -0.02), [Side.X_MIN]),
+        ((0.0, 0.0, -0.02), [Side.X_MIN, Side.Y_MIN]),
+        ((0.0, 0.0, 0.0), [Side.X_MIN, Side.Y_MIN, Side.Z_MIN]),
+    ],
+    ids=["half", "quarter", "eighth"],
+)
+def test_a_cut_casting_freezes_like_the_whole(
+    low: tuple[float, float, float], sides: list[Side]
+) -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    high = (0.04, 0.03, 0.02)
+    whole = run_solidification(box((-0.04, -0.03, -0.02), high), inputs(settings=settings))
+    part = run_solidification(box(low, high), inputs(settings=settings, **_cut(*sides)))
+    [whole_s] = [region.last_solidification_time_s for region in whole.regions]
+    [part_s] = [region.last_solidification_time_s for region in part.regions]
+    assert whole_s is not None
+    assert part_s == pytest.approx(whole_s, rel=1e-9)
+    # Every cell of the part has the time of the same cell of the whole.
+    shapes = zip(whole.domain.domain.shape, part.domain.domain.shape, strict=True)
+    corner = tuple(slice(n - m, None) for n, m in shapes)
+    np.testing.assert_allclose(
+        part.result.solidification_time_s,
+        whole.result.solidification_time_s[corner],
+        rtol=1e-9,
+    )
+    # The checks of the grid see only half of a wall that is cut along its middle.
+    extra = {
+        "thin_section_fraction",
+        "voxels_across_smallest_extent",
+        "voxels_across_thinnest_wall",
+    }
+    assert quantities(part) - extra == quantities(whole) - extra
+    assert [face.name for face in part.domain.cut_faces] == ["casting"] * len(sides)
+
+
+def test_a_cut_side_must_be_a_plane_of_symmetry() -> None:
+    given = _cut(Side.X_MIN, Side.Z_MAX)
+    for outer in (None, OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: Adiabatic()})):
+        with pytest.raises(ValueError, match=r"(z_max|x_min) is 0") as error:
+            run_solidification(CUBE.mesh, inputs(**{**given, "outer": outer}))
+        assert "SymmetryPlane" in str(error.value)
+    # A plane on another side still lies in the mold.
+    outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MIN: SymmetryPlane()})
+    run = run_solidification(CUBE.mesh, inputs(**{**_cut(Side.X_MIN), "outer": outer}))
+    [warning] = [w for w in run.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
+    assert "y_min" in warning.message
+    assert "x_min" not in warning.message
