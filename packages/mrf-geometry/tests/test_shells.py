@@ -465,12 +465,56 @@ def test_a_kept_material_boundary_prepares_the_shells_once(
         built += 1
         return geometry(*args)  # type: ignore[arg-type]
 
+    sorted_grids = 0
+    sort = shells_module._sorted_entries
+
+    def counted_sort(*args: object) -> object:
+        nonlocal sorted_grids
+        sorted_grids += 1
+        return sort(*args)  # type: ignore[arg-type]
+
     monkeypatch.setattr(shells_module, "_ShellGeometry", counted)
+    monkeypatch.setattr(shells_module, "_sorted_entries", counted_sort)
     boundary = MaterialBoundary(mesh, structure)
     parts = [boundary(points[i::7], index[i::7]) for i in range(7)]
     assert built == len(structure.shells) == 3
+    assert sorted_grids == 2  # no point lies in the box of the separate body
     for i, part in enumerate(parts):
         np.testing.assert_array_equal(part, expected[i::7])
+
+
+def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ball = t0.sphere(0.05).mesh
+
+    def columns() -> shells_module._Columns | None:
+        return shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m).columns
+
+    first = columns()
+    assert first is not None
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", len(first.sorted_entries[0]) - 1)
+    second = columns()
+    assert second is not None
+    np.testing.assert_array_equal(second.cell, 2.0 * first.cell)
+
+
+def test_a_fine_patch_of_a_coarse_shell_gets_a_broad_phase_of_its_own() -> None:
+    # Most triangles are long strips, so the cells are far larger than those of the ball.
+    ball = t0.sphere(0.005).mesh
+    strips = np.array([[[0.0, y, 1.0], [1.0, y, 1.0], [1.0, y + 0.1, 1.0]] for y in range(-50, 50)])
+    strips = np.tile(strips * [1.0, 0.01, 1.0], (2 * len(ball.faces) // 100 + 1, 1, 1))
+    corners = np.concatenate([ball.triangles_m, strips])
+    faces = np.arange(3 * len(corners)).reshape(-1, 3)
+    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners)
+    points = np.random.default_rng(2329).uniform(-0.005, 0.005, (500, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    boxes = np.repeat((points * [1.0, 1.0, 0.0])[:, None, :], 2, axis=1)
+    assert shell.columns is not None
+    assert shell.columns.pairs(boxes) is None
+    kept = shells_module._inside(points, shell, 1.0, keep_columns=True)
+    np.testing.assert_array_equal(kept, shells_module._inside(points, shell, 1.0))
+    assert 0 < np.count_nonzero(kept) < len(points)
 
 
 @pytest.mark.parametrize("max_entries", [None, 50], ids=["grid", "no-grid"])

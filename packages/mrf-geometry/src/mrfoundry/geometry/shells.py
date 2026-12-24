@@ -101,6 +101,9 @@ _MAX_CELL_ENTRIES: Final = 4_000_000
 # Test points of a shell that the overlap test tries first, before all the others: most
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
+# Candidate triangles per point, beyond one per triangle of the shell, up to which a kept
+# broad phase is used. A software limit, for speed only.
+_KEPT_CANDIDATES_PER_POINT: Final = 64
 
 # First cell, cells per axis and cell count of every box of a broad phase.
 type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
@@ -337,17 +340,21 @@ class MaterialBoundary:
     not consistently oriented: the parity rule then decides, and every triangle separates
     the inside from the outside.
 
-    What the test needs of the whole surface is computed once, at the first call: keep the
-    object when a surface is asked about more than once.
-    """
+    What the test needs of the whole surface is computed when it is first needed and kept:
+    keep the object when a surface is asked about more than once.
 
-    def __init__(self, mesh: SurfaceMesh, structure: ShellStructure) -> None:
-        """Args:
+    Args:
         mesh: The surface mesh the shells were found in.
         structure: Its shells, from :func:`find_shells`.
-        """
+        single_use: Do not prepare the shells for further calls: faster for one call.
+    """
+
+    def __init__(
+        self, mesh: SurfaceMesh, structure: ShellStructure, *, single_use: bool = False
+    ) -> None:
         self._mesh = mesh
         self._structure = structure
+        self._single_use = single_use
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
@@ -401,7 +408,7 @@ class MaterialBoundary:
         off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
         count = np.zeros(len(points), dtype=np.int64)
         for role_sign, geometry in self._shells:
-            count += role_sign * _inside(off, geometry, diagonal, keep_columns=True)
+            count += role_sign * _inside(off, geometry, diagonal, keep_columns=not self._single_use)
         boundary: NDArray[np.bool_] = count <= 0
         return boundary
 
@@ -417,7 +424,7 @@ def on_material_boundary(
     One call of :class:`MaterialBoundary`, which describes the test, the arguments, the
     result and the errors.
     """
-    return MaterialBoundary(mesh, structure)(points_m, face_index)
+    return MaterialBoundary(mesh, structure, single_use=True)(points_m, face_index)
 
 
 def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:
@@ -528,8 +535,9 @@ class _ShellGeometry:
     def columns(self) -> _Columns | None:
         """Broad phase in the xy plane for many point-in-shell tests of the same shell.
 
-        ``None`` when the triangles take up too many cells, also of larger ones: the test
-        then makes a broad phase of its own at every call.
+        ``None`` when the triangles take more than ``_MAX_CELL_ENTRIES`` cell entries even
+        with cells four times as large: the test then makes a broad phase of its own at
+        every call.
         """
         boxes = self.triangle_boxes.copy()
         boxes[:, :, 2] = 0.0
@@ -555,9 +563,18 @@ class _Columns:
 
     def pairs(
         self, point_boxes: NDArray[np.float64]
-    ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
-        """The pairs of :func:`_box_pairs` for these points and the boxes, without tolerance."""
+    ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]] | None:
+        """The pairs of :func:`_box_pairs` for these points and the boxes, without tolerance.
+
+        ``None`` when the cells of the points hold so many triangles that a broad phase made
+        for these points is faster, as in a finely divided patch of a coarse shell.
+        """
         cells = _cell_ranges(point_boxes, self.lo, self.cell, self.dims, 0.0)
+        keys = self.sorted_entries[0]
+        wanted, _ = _cell_entries(*cells, self.dims)
+        candidates = np.searchsorted(keys, wanted, "right") - np.searchsorted(keys, wanted)
+        if candidates.sum() > len(self.boxes) + _KEPT_CANDIDATES_PER_POINT * len(point_boxes):
+            return None
         return _grid_pairs(
             point_boxes, self.boxes, cells, self.sorted_entries, self.dims, 0.0, True
         )
@@ -623,11 +640,9 @@ def _inside(
     # The broad phase rejects rays that are not finite even when no triangle is near them.
     _require_finite(point_boxes, "box coordinates")
     crossings = np.zeros(len(points), dtype=np.int64)
-    pairs: Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]
     columns = shell.columns if keep_columns else None
-    if columns is not None:
-        pairs = columns.pairs(point_boxes)
-    else:
+    pairs = None if columns is None else columns.pairs(point_boxes)
+    if pairs is None:
         # Only the triangles whose xy boxes meet the xy box of all the rays can be hit: the
         # broad phase gets those alone, not the whole shell. The comparisons are those of the
         # broad phase, so no pair it would find is lost.
