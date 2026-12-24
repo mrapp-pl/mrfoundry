@@ -1625,7 +1625,7 @@ def test_a_riser_that_just_misses_the_plane_gives_a_warning() -> None:
     riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.006, -0.02, 0.02), (0.04, 0.02, 0.06)))
     run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
     assert [face.name for face in run.domain.cut_faces] == ["casting"]
-    assert "cut_face_gap_voxels" in quantities(run)
+    assert "cut_face_gap" in quantities(run)
     assert UNCUT_CASTING_QUANTITY not in quantities(run)
 
 
@@ -1666,3 +1666,13 @@ def test_the_mold_can_end_level_with_an_open_top() -> None:
 
     with pytest.raises(ValueError, match="no body has an open top"):
         run_solidification(CUBE.mesh, inputs(mold_above_open_top_m=0.0))
+
+
+def test_a_whole_casting_beside_a_cut_riser_gives_a_warning() -> None:
+    whole = box((-0.04, -0.02, -0.02), (0.04, 0.02, 0.02))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, -0.02, 0.02), (0.02, 0.02, 0.06)))
+    run = run_solidification(whole, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert "whole_body_at_cut_side" in quantities(run)
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert "whole_body_at_cut_side" not in quantities(run)
