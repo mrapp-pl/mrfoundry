@@ -466,6 +466,19 @@ def test_every_call_of_a_known_tool_is_reported_before_it_runs() -> None:
     assert reported == [("part", 0), ("fail", 2)]
 
 
+def test_a_call_whose_report_fails_has_not_run() -> None:
+    def fail(_name: str) -> None:
+        raise OSError("no window")
+
+    run = Run(_ask("part"), AssistantMessage("done"))
+    run.changes["report_tool"] = fail
+    with pytest.raises(OSError, match="no window"):
+        run()
+    assert len(run.log) == 0
+    (reply,) = run.replies
+    assert reply["error"]["message"].startswith("not run")
+
+
 def test_interrupt_at_any_line_leaves_true_replies() -> None:
     """Interrupt the loop at every line it runs, once per run."""
     files = {tool_loop.__file__, tools.__file__}

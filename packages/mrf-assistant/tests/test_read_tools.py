@@ -2257,3 +2257,53 @@ def test_the_program_shows_which_tool_starts(dumbbell: ToolContext) -> None:
     assert started == ["grid_check", "grid_check"]
     assert result.answer is not None
     assert result.answer.text.count(ENGLISH.grid_check) == 1
+
+
+def test_a_change_just_above_the_rounding_errors_is_kept(dumbbell: ToolContext) -> None:
+    check = hot_spot_convergence(dumbbell.imported.mesh, SPACING_M)
+    rounding_m = 2 * sum(
+        one.max_distance_m * one.field.rounding_rtol(one.max_distance_m)
+        for one in (check.study.coarse, check.study.fine)
+    )
+    assert read_tools._length_change_m(0.99 * rounding_m, check) == 0.0
+    assert read_tools._length_change_m(-1.01 * rounding_m, check) == -1.01 * rounding_m
+
+
+def test_a_stored_analysis_with_other_hot_spots_is_noticed(dumbbell: ToolContext) -> None:
+    (record,) = dumbbell.loaded.project.analyses
+    result = _expected(dumbbell).hot_spots
+    modulus = casting_modulus(result.field.grid, dumbbell.imported.mesh)
+    record = record.model_copy(update={"modulus": None})
+    first, *others = result.hot_spots
+    larger = dataclasses.replace(first, inscribed_radius_m=1.01 * first.inscribed_radius_m)
+    for spots, codes in (
+        ((first, *others), []),
+        ((larger, *others), [OTHER_VALUES_CODE]),
+        (tuple(others), [OTHER_VALUES_CODE]),
+        ((first, *others, larger), [OTHER_VALUES_CODE]),
+    ):
+        stored = dataclasses.replace(result, hot_spots=spots)
+        warnings = read_tools._other_values_warnings(record, stored, result, modulus)
+        assert [warning.code for warning in warnings] == codes
+
+
+def test_a_route_that_only_one_grid_has_is_told_apart(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cut(*args: Any) -> Any:
+        found = compare_feeding_routes(*args)
+        routes = [
+            dataclasses.replace(one, fine=dataclasses.replace(one.fine, riser_zone=None))
+            for one in found.routes
+        ]
+        return dataclasses.replace(found, routes=tuple(routes))
+
+    monkeypatch.setattr(read_tools, "compare_feeding_routes", cut)
+    data = _output(_run(_checking(_with_risers(dumbbell, 1)), "grid_check"))
+    assert data["checked_routes"]
+    for route in data["checked_routes"]:
+        assert route["coarse_is_connected_to_riser"] is True
+        assert route["fine_is_connected_to_riser"] is False
+        assert route["fine_max_deficit_m"] is None
+        assert route["is_same_route"] is None
+        assert route["do_grids_agree"] is False
