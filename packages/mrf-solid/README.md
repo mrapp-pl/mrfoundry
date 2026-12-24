@@ -13,20 +13,19 @@ What is here today:
   metal cell, the thermocouple curves, the heat balance, the warnings and the provenance.
 - `mrfoundry.solid.conduction`: the discrete problem, the step limit and why no temperature
   leaves the range of the initial and outer temperatures.
-- `mrfoundry.solid.update_step`: one explicit time step, in NumPy. It is the reference and the
-  default. Another implementation can replace it (`update_step=`); the rest of the run stays the
-  same.
-- `mrfoundry.solid.native_step`: the same step in C++20 (`mrf-native`), chosen with
-  `update_step=NativeUpdateStep` or, for four threads,
-  `update_step=functools.partial(NativeUpdateStep, threads=4)`. The enthalpies and temperatures
-  have the same bits as those of the NumPy step, for every number of threads. The module says why,
-  and derives the bound for the outer heat.
+- `mrfoundry.solid.update_step`: one explicit time step, in NumPy. Another implementation can
+  replace it (`update_step=`); the rest of the run stays the same.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
   one temperature (`melting_temperature_k`).
 - `mrfoundry.solid.solid_fraction`: conversion of a solid fraction between the volume and the
   mass basis.
+- `mrfoundry.solid.native_step`: the time step in C++20 (`mrf-native`), chosen with
+  `update_step=NativeUpdateStep` or, for four threads,
+  `update_step=functools.partial(NativeUpdateStep, threads=4)`. The enthalpies and temperatures
+  have the same bits as those of the NumPy step, for every number of threads. The module says why,
+  and derives the bound for the outer heat. The NumPy step stays the default and the reference.
 
 ```python
 result = simulate_solidification(
@@ -59,3 +58,7 @@ The package holds no property values: they come from the material files (format:
 
 The NumPy step is written for readability, not speed. Every test of the solver also runs with the
 native step and compares each single step with the NumPy one.
+
+`tools/bench_solidification_step.py` measures the time and the resident memory of both steps, alone
+and in a whole run. The liquidus and solidification times are taken between the steps, in NumPy
+for both. The benchmark shows that time as well.

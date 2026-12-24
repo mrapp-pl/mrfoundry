@@ -55,6 +55,8 @@ where its accuracy is derived.
   step.
 - The grid is divided among the threads along x, so a grid of one cell along x uses one thread.
 
+`tools/bench_solidification_step.py` measures its time and memory next to those of the NumPy step.
+
 ## Layout
 
 | Path | What |
