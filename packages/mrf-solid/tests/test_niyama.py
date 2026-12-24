@@ -521,6 +521,16 @@ def test_a_step_that_also_holds_a_corner(
     assert np.all(stage.close().mixed_rate == mixed)
 
 
+def test_looking_back_exactly_to_the_melting_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The table refuses the enthalpy at 800 K, which is not unique. The cell itself stays below.
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(800.0), EvaluationTemperature(790.0, SOURCE))
+    for reach_k, mixed in ((9.0, False), (10.0, True), (1e6, True)):
+        monkeypatch.setattr(stage, "_look_back_k", lambda cells, at=reach_k: np.full(8, at))
+        stage.step(785.0, 795.0, 1.0)
+        stage.step(795.0, 785.0, 1.0)
+        assert np.all(stage.close().mixed_rate == mixed)
+
+
 @pytest.mark.parametrize(
     ("fraction", "mixed"),
     # (1e5 + 5e5 * f) / (1e5 + 5e5 * (1 - f)) is 4e5 / 3e5 = 1.33 and 4.25e5 / 2.75e5 = 1.55.
@@ -685,6 +695,21 @@ def test_a_corner_inside_the_freezing_range_gives_a_warning(solid_fraction: floa
     assert not np.all(result.unusable[known])
     (warning,) = [w for w in result.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
     assert "up to about 53% too low" in warning.message
+
+
+@pytest.mark.parametrize("below_k", [0.5, 1.0, 3.0])
+def test_an_alloy_that_freezes_at_one_temperature_in_sand(below_k: float) -> None:
+    # A cell leaves its melting temperature, where H is not unique, and passes the point in the
+    # same step.
+    ids = np.full((8, 8, 8), SAND)
+    ids[2:6, 2:6, 2:6] = METAL
+    observer = Niyama(EvaluationTemperature(800.0 - below_k, SOURCE))
+    run = simulate(ids, alloy(800.0), observer, dx=0.005, end_s=4000.0, stop_when_solid=True)
+    known = np.isfinite(observer.result.niyama_sqrt_k_sqrt_s_per_m)
+    assert np.any(known)
+    np.testing.assert_array_equal(observer.result.mixed_rate, known)
+    (warning,) = [w for w in run.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
+    assert "freezes at one temperature" in warning.message
 
 
 def test_much_heat_in_a_small_part_of_the_range_gives_a_warning() -> None:

@@ -76,9 +76,11 @@ method, not of the data.
 
   That is the freezing range where H(T) is a straight line, and less for an alloy that releases
   much of its heat in a small part of its range, such as a eutectic remainder. The measured
-  errors were -24 to +35 % up to a ratio of 1, in cells without a mixed cooling rate and below
-  the outermost layer; with much superheat and a straight line they were -7 to +14 %. They reached
-  +125 % up to a ratio of 4 and about +380 % beyond 10. Cells above
+  errors were -24 to +19 % up to a ratio of 1, in cells without a mixed cooling rate and below
+  the outermost layer; with much superheat and a straight line they were -7 to +14 %. For alloys
+  that release much of their heat within a few kelvin a check in a sand mold found up to about
+  50 % either way in single cells without a warning. The errors reached +125 % up to a ratio of 4
+  and about +380 % beyond 10. Cells above
   :data:`MAX_CELL_STEP_OVER_FREEZING_WIDTH` are marked in :attr:`NiyamaResult.unusable`, and the
   run warns. They keep their value, because the error grows evenly with the ratio and has no
   second limit from which on it would be of another kind.
@@ -87,8 +89,7 @@ method, not of the data.
   and too high where the freezing zone is not resolved. A curved or oblique wall is a staircase of
   cell faces in this model, and cells that should have one value scatter: from 19 % below to 24 %
   above the mean of their ring in the outermost layer of a cylinder in sand, and up to 10 % to
-  either side in the third and
-  fourth. A finer grid makes the layer thinner, not better.
+  either side in the third and fourth. A finer grid makes the layer thinner, not better.
   :attr:`NiyamaResult.surface_layer` marks these cells, so that a display can leave them out, and
   the run warns about them (:data:`SURFACE_LAYER_COUNT`).
 """
@@ -137,7 +138,7 @@ MAX_CELL_STEP_OVER_FREEZING_WIDTH: Final = 1.0
 
 A numerical parameter of the method, not a physical constant. At 1 the freezing zone is as wide
 as a cell. The error of the cells up to this limit, without those at the surface and those of
-:attr:`NiyamaResult.mixed_rate`, was -24 to +35 % in docs/measurements/niyama.md."""
+:attr:`NiyamaResult.mixed_rate`, was -24 to +19 % in docs/measurements/niyama.md."""
 
 SURFACE_LAYER_COUNT: Final = 4
 """Number of cell layers at the surface of the metal whose values are marked as uncertain.
@@ -151,7 +152,7 @@ MAX_SLOPE_CHANGE: Final = 1.5
 A numerical parameter of the method. ``Ny`` goes with the square root of dH/dT, so that a factor
 of 1.5 is an error of up to about 20 %; see docs/measurements/niyama.md."""
 
-LOOK_BACK_CELL_STEPS: Final = 0.3
+LOOK_BACK_CELL_STEPS: Final = 0.5
 """How far above the evaluation point a change of dH/dT counts for :data:`MAX_SLOPE_CHANGE`.
 
 In temperature differences from cell to cell. A numerical parameter of the method, from
@@ -341,22 +342,28 @@ class Niyama:
             old_k = step.old.temperature_k.reshape(-1)[at]
             new_k = step.new.temperature_k.reshape(-1)[at]
             self._rate[passed] = (old_k - new_k) / step.length_s
-            above_k = np.maximum(old_k, self._temperature_k + self._look_back_k(passed))
             self._slope_change[passed] = _slope_change(
                 self._run.metal_table,
                 step.new.enthalpy_j_per_m3.reshape(-1)[at],
                 np.maximum(
                     step.old.enthalpy_j_per_m3.reshape(-1)[at],
-                    self._run.metal_table.enthalpy_j_per_m3(above_k),
+                    self._enthalpy_above(self._look_back_k(passed)),
                 ),
             )
 
     def _look_back_k(self, passed: IndexArray) -> FloatArray:
         """How far above the point a corner of H(T) still acts on the cooling rate."""
         step_k = np.nan_to_num(self._gradient[passed]) * max(self._run.problem.spacing_m)
-        highest_k = self._run.metal_table.temperature_range_k[1]
-        reach_k = np.minimum(LOOK_BACK_CELL_STEPS * step_k, highest_k - self._temperature_k)
-        return np.asarray(reach_k, dtype=np.float64)
+        return np.asarray(LOOK_BACK_CELL_STEPS * step_k, dtype=np.float64)
+
+    def _enthalpy_above(self, by_k: FloatArray) -> FloatArray:
+        """H ``by_k`` above the point; that of the liquid at a melting temperature."""
+        table = self._run.metal_table
+        above_k = self._temperature_k + by_k
+        at_plateau = above_k == table.plateau_temperature_k
+        # H is not unique there, and the table refuses it: take the next number above.
+        above_k = np.where(at_plateau, np.nextafter(above_k, np.inf), above_k)
+        return table.enthalpy_j_per_m3(np.minimum(above_k, table.temperature_range_k[1]))
 
     def _gradient_at(
         self, step: ObservedStep, cells: IndexArray
@@ -557,7 +564,7 @@ class Niyama:
                     "the temperature differs from cell to cell by up to "
                     f"{float(np.max(ratio[unusable])):.3g} times the freezing width of {alloy.id} "
                     f"({width_k:.4g} K), and the grid resolves the freezing zone only up to "
-                    f"{MAX_CELL_STEP_OVER_FREEZING_WIDTH:g} times. Measured errors: up to 35 % at "
+                    f"{MAX_CELL_STEP_OVER_FREEZING_WIDTH:g} times. Measured errors: up to 25 % at "
                     "1 times, 125 % at 4, 200 % at 10 and 380 % at 40. Use smaller cells"
                 )
             else:
@@ -569,17 +576,21 @@ class Niyama:
         if np.any(mixed):
             counted = mixed & ~unusable if np.any(mixed & ~unusable) else mixed
             change = math.sqrt(float(np.max(self._slope_change[counted])))
-            high = f"up to about {change - 1.0:.0%}" if math.isfinite(change) else "far"
+            if math.isfinite(change):
+                size = (
+                    f"up to about {1.0 - 1.0 / change:.0%} too low where less heat is released "
+                    f"below that place, up to about {change - 1.0:.0%} too high where more is"
+                )
+            else:
+                size = f"by any amount, as {alloy.id} freezes at one temperature"
             warnings += self._volume_warning(
                 NIYAMA_MIXED_RATE_QUANTITY,
                 mixed,
                 "of the metal passed the evaluation point where the heat released per kelvin "
                 "changes, for example at the end of freezing or at a corner of the solid fraction "
                 "curve, so its cooling rate mixes slow and fast cooling and its Niyama value "
-                f"scatters from cell to cell: up to about {1.0 - 1.0 / change:.0%} too low where "
-                f"less heat is released below that place, {high} too high where more "
-                "is. Shorter time steps do not help; an evaluation point further away from such a "
-                "place does",
+                f"scatters from cell to cell, {size}. Shorter time steps do not help; an "
+                "evaluation point further away from such a place does",
             )
         warnings += self._volume_warning(
             NIYAMA_SURFACE_QUANTITY,
