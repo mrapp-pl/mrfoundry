@@ -699,7 +699,7 @@ def _slope_change(table: EnthalpyTable, low: FloatArray, high: FloatArray) -> Fl
     start, end = nodes[:-1][rising], nodes[1:][rising]
     kelvin = np.diff(table.node_temperature_k)[rising] / (end - start)  # dT/dH
     largest, smallest = np.zeros(low.size), np.full(low.size, np.inf)
-    # One part of the curve at a time: many cells can pass the point in one step.
+    # One part of the curve at a time, so that memory does not grow with cells times parts.
     near = (start < np.max(high, initial=-np.inf)) & (end > np.min(low, initial=np.inf))
     for part in np.flatnonzero(near):
         met = (start[part] < high) & (end[part] > low)

@@ -521,6 +521,19 @@ def test_a_step_that_also_holds_a_corner(
     assert np.all(stage.close().mixed_rate == mixed)
 
 
+@pytest.mark.parametrize(
+    ("point_k", "old_k", "new_k"),
+    [(705.0, [710.0, 710.0], [701.0, 695.0]), (690.0, [695.0, 705.0], [685.0, 685.0])],
+)
+def test_only_the_cells_whose_own_step_holds_the_corner_count(
+    point_k: float, old_k: list[float], new_k: list[float]
+) -> None:
+    corner = alloy({600.0: 1.0, 700.0: 0.95, 800.0: 0.0})
+    stage = Stage(np.full((2, 2, 2), METAL), corner, EvaluationTemperature(point_k, SOURCE))
+    stage.step(along_x(old_k), along_x(new_k), 1.0)
+    assert stage.close().mixed_rate[:, 0, 0].tolist() == [False, True]
+
+
 def test_looking_back_exactly_to_the_melting_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
     # The table refuses the enthalpy at 800 K, which is not unique. The cell itself stays below.
     stage = Stage(np.full((2, 2, 2), METAL), alloy(800.0), EvaluationTemperature(790.0, SOURCE))
