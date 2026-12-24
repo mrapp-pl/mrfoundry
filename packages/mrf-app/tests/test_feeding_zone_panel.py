@@ -21,6 +21,7 @@ from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -961,6 +962,7 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
         MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        SURFACE_BODIES_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     ],
 )
