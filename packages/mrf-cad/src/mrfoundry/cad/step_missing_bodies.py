@@ -12,21 +12,30 @@ and are a part of it kept in a module of its own. Entities are named by their po
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from OCP.StepAP214 import (
-    StepAP214_AppliedDocumentReference,
-    StepAP214_AppliedExternalIdentificationAssignment,
-)
+from OCP.StepAP214 import StepAP214_AppliedExternalIdentificationAssignment
 from OCP.StepBasic import (
+    StepBasic_Document,
     StepBasic_DocumentFile,
     StepBasic_DocumentProductEquivalence,
+    StepBasic_DocumentReference,
+    StepBasic_Product,
+    StepBasic_ProductDefinition,
     StepBasic_ProductDefinitionFormation,
     StepBasic_ProductDefinitionWithAssociatedDocuments,
 )
+from OCP.StepGeom import (
+    StepGeom_GeometricRepresentationItem,
+    StepGeom_Placement,
+    StepGeom_Point,
+    StepGeom_Vector,
+)
 from OCP.StepRepr import (
     StepRepr_NextAssemblyUsageOccurrence,
+    StepRepr_ProductDefinitionShape,
     StepRepr_PropertyDefinition,
     StepRepr_PropertyDefinitionRepresentation,
     StepRepr_RepresentationRelationship,
@@ -36,12 +45,10 @@ from OCP.StepRepr import (
 )
 from OCP.StepShape import (
     StepShape_ContextDependentShapeRepresentation,
-    StepShape_FaceBasedSurfaceModel,
-    StepShape_GeometricCurveSet,
     StepShape_GeometricSet,
     StepShape_ShapeDefinitionRepresentation,
-    StepShape_ShellBasedSurfaceModel,
     StepShape_TopologicalRepresentationItem,
+    StepShape_Vertex,
 )
 from OCP.StepVisual import StepVisual_TessellatedItem
 from OCP.TCollection import TCollection_HAsciiString
@@ -68,15 +75,22 @@ _RELATIONSHIP_NAMES = frozenset(
     }
 )
 
-# Files that hold text, tables or pictures. A component without a shape that refers only to such
-# files, for example an adhesive with its data sheet, has no body that could be missing.
+# Files that hold text, tables, pictures or drawings. A component without a shape that refers only
+# to such files, for example an adhesive with its data sheet, has no body that could be missing.
 _DOCUMENT_SUFFIXES = frozenset(
     {
-        *(".pdf", ".txt", ".rtf", ".htm", ".html", ".md"),
-        *(".doc", ".docx", ".odt", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".odp"),
-        *(".bmp", ".gif", ".jpg", ".jpeg", ".png", ".svg", ".tif", ".tiff"),
+        *(".pdf", ".txt", ".rtf", ".htm", ".html", ".md", ".json"),
+        *(".doc", ".docx", ".docm", ".odt", ".xls", ".xlsx", ".xlsm", ".ods", ".csv"),
+        *(".ppt", ".pptx", ".odp", ".dwg", ".dxf"),
+        *(".bmp", ".gif", ".jpg", ".jpeg", ".png", ".svg", ".tif", ".tiff", ".webp"),
     }
 )
+# One of these names tells that a file is a model, also when another name looks like a document.
+_STEP_SUFFIXES = frozenset({".stp", ".step", ".p21", ".stpz"})
+
+# The ``DOCUMENT_TYPE`` of a ``DOCUMENT`` that stands for a CAD file: OCCT writes a component in
+# another file so with the AP203 schema.
+_CAD_FILE_TYPE = "cad_filename"
 
 
 def distant_solids(graph: _ShapeGraph) -> dict[int, str]:
@@ -86,6 +100,9 @@ def distant_solids(graph: _ShapeGraph) -> dict[int, str]:
     ``REPRESENTATION_RELATIONSHIP``. Here both are followed to the end. The way stops at a
     representation that has a definition of its own: it is the shape of another product or of a
     feature. A representation that only repeats solids OCCT built has lost nothing.
+
+    Only solids are looked for: a surface model with a closed shell at the end of such a chain is
+    still left out without a message.
     """
     related = _relationships(graph)
     defined = _defined_representations(graph)
@@ -106,7 +123,7 @@ def distant_solids(graph: _ShapeGraph) -> dict[int, str]:
                 lost[relationship] = graph._description(
                     relationship, _relationship_type(graph, relationship)
                 )
-            elif not graph._with_transformation(relationship):
+            else:
                 following.append(other)
         for other in following:
             if other not in seen:
@@ -170,6 +187,7 @@ def external_components(graph: _ShapeGraph) -> list[str]:
     A component counts when neither it nor a component below it has a shape in this file, and it
     refers to a file that is no text or picture (:data:`_DOCUMENT_SUFFIXES`). A component without
     a shape and without such a file is not reported: nothing in the file says that it has a body.
+    An assembly node without components here counts like a part: they can be in its file.
     Neither is an entry of a parts list, one that no ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION``
     places, when an assembly above it holds geometry itself.
     """
@@ -189,7 +207,15 @@ def external_components(graph: _ShapeGraph) -> list[str]:
         assemblies_of.setdefault(component, []).append(assembly)
         components_of.setdefault(assembly, []).append(component)
     with_geometry = _representations_with_geometry(graph)
-    own_shape = [path[2] for path, shape in graph._definitions if shape in with_geometry]
+    # Two definitions of one version of a product, for example two views of it, share its shape.
+    definitions_of = _definitions_of_formations(graph)
+    siblings = {one: own for own in definitions_of.values() for one in own}
+    own_shape = [
+        sibling
+        for path, shape in graph._definitions
+        if shape in with_geometry
+        for sibling in siblings.get(path[2], [path[2]])
+    ]
     complete = _reached(own_shape, assemblies_of)
     in_parts_list = _reached(own_shape, components_of)
     placed = _placed_components(graph, uses)
@@ -205,7 +231,7 @@ def external_components(graph: _ShapeGraph) -> list[str]:
         [assembly for component in absent for assembly in assemblies_of[component]], assemblies_of
     )
     return [
-        f"{_product_name(graph, component)}in {files[component]!r}, "
+        f"{_component_name(graph, component, files[component])}"
         f"{graph._description(component, 'PRODUCT_DEFINITION')}"
         for component in sorted(absent - above or absent)
     ]
@@ -214,7 +240,7 @@ def external_components(graph: _ShapeGraph) -> list[str]:
 def _files_of_products(graph: _ShapeGraph) -> dict[int, str]:
     """The products that refer to a file with geometry, each with the name of the first one.
 
-    Four ways lead from a ``DOCUMENT_FILE`` to a product: an ``APPLIED_DOCUMENT_REFERENCE`` to
+    Four ways lead from a file (:func:`_geometry_files`) to a product: a document reference to
     the file; one to a ``DOCUMENT`` whose ``DOCUMENT_PRODUCT_EQUIVALENCE`` leads to the product
     that stands for the file (OCCT writes this one and reads both); the product is a
     ``PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS`` itself; and a property of the file is
@@ -224,11 +250,16 @@ def _files_of_products(graph: _ShapeGraph) -> dict[int, str]:
     if not names:
         return {}
     files = set(names)
+    # A reference can name the definition, its version, its shape or the product itself.
+    products_of = {product: [product] for product in graph._products}
+    products_of.update(_definitions_of_formations(graph))
     formations = graph._of_kind(StepBasic_ProductDefinitionFormation)
-    products_of: dict[int, list[int]] = {}  # of a formation
-    for product in sorted(graph._products):
-        for formation in graph._targets(product, formations):
-            products_of.setdefault(formation, []).append(product)
+    names_of_product = graph._of_kind(StepBasic_Product)
+    for formation in sorted(formations):
+        for product in graph._targets(formation, names_of_product):
+            products_of.setdefault(product, []).extend(products_of.get(formation, ()))
+    for shape in graph._of_kind(StepRepr_ProductDefinitionShape):
+        products_of[shape] = graph._targets(shape, graph._products)
 
     found: dict[int, str] = {}
     # The file of each document: the file itself, or the one of the product it is equivalent to.
@@ -247,13 +278,13 @@ def _files_of_products(graph: _ShapeGraph) -> dict[int, str]:
                 if target not in file_of_formation:
                     file_of.setdefault(target, linked)
 
-    for reference in sorted(graph._of_kind(StepAP214_AppliedDocumentReference)):
+    for reference in sorted(graph._of_kind(StepBasic_DocumentReference)):
         targets = graph._references[reference]
         linked = next((file_of[target] for target in targets if target in file_of), None)
         if linked is None:
             continue
         for target in targets:
-            for product in [target] if target in graph._products else products_of.get(target, ()):
+            for product in products_of.get(target, ()):
                 found.setdefault(product, names[linked])
 
     file_of_property = {
@@ -274,9 +305,26 @@ def _files_of_products(graph: _ShapeGraph) -> dict[int, str]:
     return found
 
 
+def _definitions_of_formations(graph: _ShapeGraph) -> dict[int, list[int]]:
+    """The product definitions of each version of a product (``PRODUCT_DEFINITION_FORMATION``)."""
+    formations = graph._of_kind(StepBasic_ProductDefinitionFormation)
+    found: dict[int, list[int]] = {}
+    for product in sorted(graph._products):
+        for formation in graph._targets(product, formations):
+            found.setdefault(formation, []).append(product)
+    return found
+
+
 def _geometry_files(graph: _ShapeGraph) -> dict[int, str]:
-    """The name of each ``DOCUMENT_FILE`` that is not known to hold only text or pictures."""
-    files = graph._of_kind(StepBasic_DocumentFile)
+    """The name of each file that is not known to hold only text, pictures or drawings.
+
+    A complex entity has no attributes here, so it is not looked at.
+    """
+    files = {
+        index
+        for index in graph._of_kind(StepBasic_Document)
+        if _is_file(graph._entities[index - 1])
+    }
     if not files:
         return {}
     names: dict[int, list[str]] = {file: [] for file in files}
@@ -288,24 +336,50 @@ def _geometry_files(graph: _ShapeGraph) -> dict[int, str]:
     for file, own in names.items():
         document = graph._entities[file - 1]
         own.extend([_text(document.Id()), _text(document.Name())])  # type: ignore[attr-defined]
-        suffixes = {PurePosixPath(name.replace("\\", "/")).suffix.lower() for name in own}
-        if suffixes.isdisjoint(_DOCUMENT_SUFFIXES):
+        suffixes = {_suffix(name) for name in own}
+        if suffixes.isdisjoint(_DOCUMENT_SUFFIXES) or not suffixes.isdisjoint(_STEP_SUFFIXES):
             found[file] = next((name for name in own if name), "")
     return found
 
 
+def _is_file(entity: object) -> bool:
+    """Whether a document is a file: by its class, its type or a name like that of a STEP file."""
+    if isinstance(entity, StepBasic_DocumentFile):
+        return True
+    if not isinstance(entity, StepBasic_Document):
+        return False
+    kind = entity.Kind()
+    return (kind is not None and _text(kind.ProductDataType()) == _CAD_FILE_TYPE) or any(
+        _suffix(_text(name)) in _STEP_SUFFIXES for name in (entity.Id(), entity.Name())
+    )
+
+
+def _suffix(name: str) -> str:
+    """The suffix of a file name, also of one with a version (``;1``) or of a URL with a query."""
+    return PurePosixPath(re.split("[?#;]", name.replace("\\", "/"))[0].strip()).suffix.lower()
+
+
 def _representations_with_geometry(graph: _ShapeGraph) -> set[int]:
-    """The representations with a solid, face or surface, also a mapped or related one."""
+    """The representations with a shape, also a mapped or related one.
+
+    Curves count too: the component has its shape in this file, even if it is no body. Points and
+    placements do not: a component in another file has them as well.
+    """
     geometry = graph._solids | graph._of_kind(
         (
-            StepShape_FaceBasedSurfaceModel,
-            StepShape_GeometricSet,
-            StepShape_ShellBasedSurfaceModel,
+            StepGeom_GeometricRepresentationItem,
             StepShape_TopologicalRepresentationItem,
             StepVisual_TessellatedItem,
         )
     )
-    geometry -= graph._of_kind(StepShape_GeometricCurveSet)
+    geometry -= graph._of_kind(
+        (StepGeom_Placement, StepGeom_Point, StepGeom_Vector, StepShape_Vertex)
+    )
+    geometry -= {
+        points
+        for points in graph._of_kind(StepShape_GeometricSet)
+        if not graph._targets(points, geometry)
+    }
     # Of a complex entity or of a type OCCT has no class for.
     geometry.update(
         index
@@ -351,12 +425,15 @@ def _reached(start: list[int], following: dict[int, list[int]]) -> set[int]:
     return found
 
 
-def _product_name(graph: _ShapeGraph, definition: int) -> str:
-    """The quoted name of a product and a space, or nothing when the file gives no name."""
-    formation = graph._entities[definition - 1].Formation()  # type: ignore[attr-defined]
+def _component_name(graph: _ShapeGraph, definition: int, file: str) -> str:
+    """The names of a component and its file, as far as the file gives them."""
+    entity = graph._entities[definition - 1]
+    # A complex entity has no attributes here.
+    formation = entity.Formation() if isinstance(entity, StepBasic_ProductDefinition) else None
     product = formation.OfProduct() if formation is not None else None
     name = _text(product.Name()) or _text(product.Id()) if product is not None else ""
-    return f"{name!r} " if name else ""
+    words = [repr(name) if name else "a component", *([f"in {file!r}"] if file else [])]
+    return f"{' '.join(words)}, "
 
 
 def _text(string: TCollection_HAsciiString | None) -> str:

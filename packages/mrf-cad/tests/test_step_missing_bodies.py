@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Trsf, gp_Vec
+from OCP.Interface import Interface_Static
 from OCP.STEPCAFControl import STEPCAFControl_Writer
 from OCP.STEPControl import STEPControl_StepModelType
 from OCP.TCollection import TCollection_ExtendedString
@@ -180,6 +181,18 @@ def test_a_chain_that_ends_in_a_transformation_is_rejected(tmp_path: Path, part:
     _assert_relationship_rejected(tmp_path, part.text, 9301, SRR)
 
 
+@pytest.mark.parametrize("kind", [SRR, RR])
+def test_a_chain_that_starts_with_a_transformation_is_rejected(
+    tmp_path: Path, part: _Part, kind: str
+) -> None:
+    part.add(
+        part.representation(9251, "SHAPE_REPRESENTATION", "#9005"),
+        f"#9300 = ({RR}('','',#9251,{part.box}){RR}_WITH_TRANSFORMATION(#9007){SRR}());",
+        f"#9301 = {kind}('','',#9251,#9200);",
+    )
+    _assert_relationship_rejected(tmp_path, part.text, 9301, kind)
+
+
 def test_a_chain_to_a_solid_occt_builds_reads(tmp_path: Path, part: _Part) -> None:
     # The representation at the end repeats the solid of the box.
     part.add(part.representation(9210, BREP, f"#9005,{part.solid}"))
@@ -229,7 +242,12 @@ def _placed(x_mm: float) -> TopLoc_Location:
 
 
 def _assembly(
-    folder: Path, *, external: bool = False, nested: bool = False, housing: str = HOUSING
+    folder: Path,
+    *,
+    external: bool = False,
+    nested: bool = False,
+    housing: str = HOUSING,
+    schema: str | None = None,
 ) -> str:
     """The text of the assembly, with the components in files of their own when ``external``."""
     folder.mkdir()
@@ -255,11 +273,15 @@ def _assembly(
             shapes.AddComponent(top, assembly, _placed(x_mm))
     shapes.UpdateAssemblies()
     writer = STEPCAFControl_Writer()
+    previous = Interface_Static.CVal_s("write.step.schema")
+    if schema is not None:
+        assert Interface_Static.SetCVal_s("write.step.schema", schema)
     mode = STEPControl_StepModelType.STEPControl_AsIs
     # A prefix, here an empty one, makes OCCT write each part to a file of its own.
     assert writer.Transfer(document, mode, "") if external else writer.Transfer(document, mode)
     path = folder / "assembly.step"
     writer.Write(str(path))
+    Interface_Static.SetCVal_s("write.step.schema", previous)
     return path.read_text(encoding="latin-1")
 
 
@@ -306,6 +328,14 @@ def test_components_in_other_files_are_rejected(tmp_path: Path, nested: bool) ->
     _assert_external(tmp_path, text, 2, HOUSING, "housing.stp")
 
 
+def test_components_in_other_files_are_rejected_in_ap203(tmp_path: Path) -> None:
+    # With this schema OCCT writes a DOCUMENT of the type "cad_filename", not a DOCUMENT_FILE.
+    text = _assembly(tmp_path / "written", external=True, schema="AP203")
+    assert "DOCUMENT_FILE" not in text
+    with pytest.raises(StepError, match=r"\(2 found, first: 'housing' in 'housing.stp', PROD"):
+        read_step(_saved(tmp_path, text))
+
+
 def _emptied(text: str, name: str) -> str:
     """The assembly with the solid of one component taken out of its representation."""
     shape = _found(rf"(#\d+) = PRODUCT_DEFINITION_SHAPE\('','',{_product(text, name)}\)", text)[1]
@@ -343,6 +373,55 @@ def test_a_component_that_is_the_document_itself_is_rejected(tmp_path: Path, com
     )
     with pytest.raises(StepError, match=r"\(1 found, first: 'cover' in 'cover.stp', PRODUCT_DEF"):
         read_step(_saved(tmp_path, _with(changed, _file(9500, "cover.stp"))))
+
+
+def test_a_component_written_as_a_complex_entity_is_rejected(tmp_path: Path, complete: str) -> None:
+    text = _with_file(_emptied(complete, COVER), COVER, "cover.stp")
+    text = _replaced(
+        text,
+        rf"{_product(text, COVER)} = (PRODUCT_DEFINITION\([^;]*\));",
+        rf"{_product(text, COVER)} = (CHARACTERIZED_OBJECT('','')\1);",
+    )
+    with pytest.raises(StepError, match=r"\(1 found, first: a component in 'cover.stp', PROD"):
+        read_step(_saved(tmp_path, text))
+
+
+@pytest.mark.parametrize("referred", ["formation", "product", "shape"])
+def test_a_reference_from_another_entity_of_the_component_is_rejected(
+    tmp_path: Path, complete: str, referred: str
+) -> None:
+    text = _emptied(complete, COVER)
+    definition = _product(text, COVER)
+    name = {
+        "formation": _found(rf"{definition} = PRODUCT_DEFINITION\('[^']*','[^']*',(#\d+)", text)[1],
+        "product": _found(rf"(#\d+) = PRODUCT\('{COVER}'", text)[1],
+        "shape": _found(rf"(#\d+) = PRODUCT_DEFINITION_SHAPE\('','',{definition}\)", text)[1],
+    }[referred]
+    text = _with(
+        text, _file(9500, "cover.stp"), f"#9502 = APPLIED_DOCUMENT_REFERENCE(#9500,'',({name}));"
+    )
+    _assert_external(tmp_path, text, 1, COVER, "cover.stp")
+
+
+@pytest.mark.parametrize("item", ["#9004", "#9510", "#9511"])
+def test_a_point_is_no_shape_of_a_component(tmp_path: Path, complete: str, item: str) -> None:
+    text = _with_file(_with_own_item(complete, item), COVER, "cover.stp")
+    _assert_external(tmp_path, text, 1, COVER, "cover.stp")
+
+
+def _with_own_item(text: str, item: str) -> str:
+    """The assembly whose cover holds ``item`` in place of its solid."""
+    text = _emptied(text, COVER)
+    shape = _found(rf"(#\d+) = PRODUCT_DEFINITION_SHAPE\('','',{_product(text, COVER)}\)", text)[1]
+    representation = _found(rf"SHAPE_DEFINITION_REPRESENTATION\({shape},(#\d+)\)", text)[1]
+    return _with(
+        _replaced(text, rf"({representation} = SHAPE_REPRESENTATION\('',\()", rf"\g<1>{item},"),
+        _AXES,
+        "#9510 = GEOMETRIC_SET('',(#9004));",
+        "#9511 = VERTEX_POINT('',#9004);",
+        "#9512 = POLYLINE('',(#9001,#9004));",
+        "#9513 = GEOMETRIC_CURVE_SET('',(#9512));",
+    )
 
 
 @pytest.mark.parametrize("kind", ["PROPERTY", "SHAPE"])
@@ -398,7 +477,9 @@ def test_an_assembly_node_may_refer_to_a_file(tmp_path: Path) -> None:
     _assert_reads(tmp_path, _with_file(text, "assembly", "assembly.stp"), 2 * ASSEMBLY_BOXES)
 
 
-@pytest.mark.parametrize("file", [None, "adhesive.pdf", "ADHESIVE.PDF", "adhesive.jpg"])
+@pytest.mark.parametrize(
+    "file", [None, "adhesive.pdf", "ADHESIVE.PDF", "adhesive.dwg", "adhesive.pdf;1", "a.pdf?rev=2"]
+)
 def test_a_component_meant_to_have_no_shape_reads(
     tmp_path: Path, complete: str, file: str | None
 ) -> None:
@@ -406,6 +487,29 @@ def test_a_component_meant_to_have_no_shape_reads(
     if file is not None:
         text = _with_file(text, COVER, file)
     _assert_reads(tmp_path, text, 2)
+
+
+@pytest.mark.parametrize("item", ["#9512", "#9513"])
+def test_a_component_with_curves_may_refer_to_a_file(
+    tmp_path: Path, complete: str, item: str
+) -> None:
+    text = _with_file(_with_own_item(complete, item), COVER, "skeleton.CATPart")
+    _assert_reads(tmp_path, text, 2)
+
+
+def test_another_view_of_a_component_with_a_shape_reads(tmp_path: Path, complete: str) -> None:
+    # The file belongs to the version of the cover, which has its shape in the first view.
+    definition = _product(complete, COVER)
+    attributes = _found(rf"{definition} = PRODUCT_DEFINITION\(([^;]*)\);", complete)[1]
+    text = _with(
+        complete,
+        f"#9600 = PRODUCT_DEFINITION({attributes});",
+        "#9601 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('9','','',"
+        f"{_product(complete, 'assembly')},#9600,$);",
+        _file(9500, "cover.CATPart"),
+        f"#9502 = APPLIED_DOCUMENT_REFERENCE(#9500,'',({attributes.split(',')[2]}));",
+    )
+    _assert_reads(tmp_path, text, ASSEMBLY_BOXES)
 
 
 def test_a_parts_list_of_an_assembly_with_its_own_solids_reads(
