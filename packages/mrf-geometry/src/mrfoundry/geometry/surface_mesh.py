@@ -298,28 +298,22 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
         from mrfoundry.geometry.shells import find_shells
 
         structure = find_shells(mesh)
-        inverted = _inverted_body_warning(mesh, structure)
+        inverted = _inverted_warning(mesh, structure)
         if inverted is not None:
             found.append(inverted)
-        elif _signed_volume_m3(tri) <= 0.0:
-            found.append(
-                ImportWarning(
-                    ImportWarningCode.INVERTED,
-                    "the surface is closed but its normals point inwards (volume is not positive)",
-                )
-            )
         overlap = _overlap_warning(mesh, structure)
         if overlap is not None:
             found.append(overlap)
     return found
 
 
-def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
-    """Warning that some bodies are inverted, ``None`` when none or all of them are.
+def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
+    """Warning that the bodies of a closed surface, all or some of them, are inverted.
 
-    When all are, the normals of the whole surface point inwards, and the caller says so.
-    When only some are, that advice would turn the correct bodies inside out, even if the
-    inverted ones are larger and the signed volume of the surface is negative (issue #2252).
+    The advice for the whole surface would turn the correct bodies inside out when only some
+    are inverted, even if those are larger and the signed volume of the surface is negative
+    (issue #2252). The whole surface is also named when no body is inverted but the surface
+    encloses no volume, for example because its voids are larger than the bodies.
 
     A shell that faces inwards and lies inside no body is an inverted body, not a void
     (:mod:`mrfoundry.geometry.shells`), so the signed volume of the surface subtracts it.
@@ -332,7 +326,12 @@ def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> Impo
         if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
     ]
     bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
-    if len(inverted) in (0, bodies):
+    if len(inverted) == bodies or (not inverted and mesh.volume_m3 <= 0.0):
+        return ImportWarning(
+            ImportWarningCode.INVERTED,
+            "the surface is closed but its normals point inwards (volume is not positive)",
+        )
+    if not inverted:
         return None
     verb = "has" if len(inverted) == 1 else "have"
     return ImportWarning(
