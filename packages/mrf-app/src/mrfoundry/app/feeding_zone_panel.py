@@ -940,7 +940,7 @@ class FeedingZonePanel(QDockWidget):
                 self.tr("Inversion (mm)"),
                 self.tr(
                     "How much thicker a zone farther from the riser is than a zone nearer to "
-                    "it; empty when the hot spots grow toward the riser"
+                    "it; empty when the grid shows no such difference"
                 ),
             ),
         ]

@@ -21,7 +21,6 @@ from mrfoundry.analysis.feeding import (
     FEEDING_METHOD_VERSION,
     FEEDING_RISER_POSITION,
     FEEDING_UNFED_ZONE_QUANTITY,
-    FeedingAnalysis,
     FeedingRoute,
     NeckCheck,
     feeding_routes,
@@ -450,6 +449,8 @@ def _reference_route_records(
                     "max_deficit_error_m": None,
                     "inversion": None,
                     "inversion_m": 0.0,
+                    "undecided_inversion": None,
+                    "undecided_inversion_m": 0.0,
                     "necks": [],
                 }
             )
@@ -481,9 +482,8 @@ def _reference_route_records(
                     "deficit_error_m": feeding_module._deficit_error_m(analysis, tree[edge]),
                 }
             )
-        inversion, inversion_m = feeding_module._inversion(
-            tuple(path), radius, analysis.min_prominence_m
-        )
+        excess, excess_m = feeding_module._largest_excess(tuple(path), radius)
+        real = excess_m > feeding_module._inversion_tolerance_m(analysis)
         records.append(
             {
                 "zone": zone,
@@ -493,8 +493,10 @@ def _reference_route_records(
                 "bottleneck_radius_m": min(n["neck_radius_m"] for n in necks),
                 "max_deficit_m": max(n["deficit_m"] for n in necks),
                 "max_deficit_error_m": _route_error(necks),
-                "inversion": None if inversion is None else list(inversion),
-                "inversion_m": inversion_m,
+                "inversion": list(excess) if excess and real else None,
+                "inversion_m": excess_m if real else 0.0,
+                "undecided_inversion": list(excess) if excess and not real else None,
+                "undecided_inversion_m": 0.0 if real else excess_m,
                 "necks": necks,
             }
         )
@@ -632,34 +634,90 @@ def test_a_neck_as_thick_as_the_hot_spot_behind_it_gives_no_warning() -> None:
     assert not feeding.has_warnings
 
 
-def test_the_inversion_tolerance_is_the_hot_spot_threshold() -> None:
+HALF_DIAGONAL = math.hypot(H, H, H) / 2
+
+
+@pytest.mark.parametrize("threshold_m", [0.5 * H, 2 * H, 6 * H])
+def test_the_inversion_tolerance_is_the_error_of_a_radius_not_the_threshold(
+    threshold_m: float,
+) -> None:
+    """Issue #2524: a larger threshold hid an inversion that the grid can tell."""
+    field = distance_field_m(generate_voxel_grid(DUMBBELL, H))
+    analysis = find_hot_spots(field, min_prominence_m=threshold_m)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    small_m = _radius(analysis, small)
+    assert feeding_routes(analysis, {small}).inversion_tolerance_m == HALF_DIAGONAL
+
+    # Thicker by just more than the tolerance: an inversion.
+    beyond = feeding_routes(_with_radius(analysis, big, small_m + 1.01 * HALF_DIAGONAL), {small})
+    (route,) = beyond.routes
+    assert route.inversion == (big, small)
+    assert route.inversion_m == pytest.approx(1.01 * HALF_DIAGONAL)
+    assert route.undecided_inversion is None
+    assert route.undecided_inversion_m == 0.0
+    assert "is thicker than zone" in route.warnings[0].message
+
+    # By just less: undecided, recorded and named.
+    within = feeding_routes(_with_radius(analysis, big, small_m + 0.99 * HALF_DIAGONAL), {small})
+    (route,) = within.routes
+    assert route.monotone
+    assert route.inversion_m == 0.0
+    assert route.undecided_inversion == (big, small)
+    assert route.undecided_inversion_m == pytest.approx(0.99 * HALF_DIAGONAL)
+    record = route.to_provenance()
+    assert record["undecided_inversion"] == [big, small]
+    assert record["undecided_inversion_m"] == route.undecided_inversion_m
+    _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
+    message = route.warnings[0].message
+    assert "is thicker than zone" not in message
+    assert f"measures {0.99 * HALF_DIAGONAL * 1e3:.2f} mm thicker than zone {small}" in message
+    assert f"(limit {HALF_DIAGONAL * 1e3:.2f} mm)" in message
+
+
+@pytest.mark.parametrize("excess_m", [-H, 0.0, 1e-9])
+def test_no_undecided_inversion_is_named_without_a_readable_difference(excess_m: float) -> None:
+    analysis = _analyze(DUMBBELL)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    equal = _with_radius(analysis, big, _radius(analysis, small) + excess_m)
+    (route,) = feeding_routes(equal, {small}).routes
+    assert route.monotone
+    assert (route.undecided_inversion is None) == (excess_m <= 0.0)
+    assert "thicker" not in route.warnings[0].message
+
+
+def test_on_a_bare_grid_the_inversion_tolerance_is_the_threshold() -> None:
     analysis = _analyze(DUMBBELL, min_prominence_m=2 * H)
     big = _zone_at(analysis, 0.0, 0.1)
     small = _zone_at(analysis, 0.2, 0.26)
     small_m = _radius(analysis, small)
+    assert analysis.field.reference is not DistanceReference.SURFACE
 
-    feeding = feeding_routes(analysis, {small})
-    assert isinstance(feeding, FeedingAnalysis)
-    assert feeding.inversion_tolerance_m == 2 * H
-    assert feeding.to_provenance()["inversion_tolerance_m"] == 2 * H
-    (route,) = feeding.routes
-    assert route.inversion == (big, small)
-
-    # The big cube thicker than the riser zone by exactly the tolerance: no inversion.
-    within = feeding_routes(_with_radius(analysis, big, small_m + 2 * H), {small})
-    (route,) = within.routes
-    assert route.monotone
-    assert route.inversion_m == 0.0
-    # The zone is still an isolated hot spot.
-    _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
-    assert "thicker" not in route.warnings[0].message
-
-    # Thicker by more than the tolerance: an inversion, named in the warning.
+    within = feeding_routes(_with_radius(analysis, big, small_m + 1.9 * H), {small})
+    assert within.inversion_tolerance_m == 2 * H
+    assert within.routes[0].inversion is None
+    assert within.routes[0].undecided_inversion == (big, small)
     beyond = feeding_routes(_with_radius(analysis, big, small_m + 3 * H), {small})
-    (route,) = beyond.routes
-    assert route.inversion == (big, small)
-    assert route.inversion_m == pytest.approx(3 * H)
-    assert "thicker" in route.warnings[0].message
+    assert beyond.routes[0].inversion == (big, small)
+
+
+def test_a_pin_thinner_than_the_journal_behind_it_is_an_inversion_on_a_coarse_grid() -> None:
+    """Issue #2524: a journal fed through a pin 5 mm thinner in radius. At 3 mm spacing the
+    difference is below the voxel diagonal (5.2 mm), and it was not reported."""
+    crank = _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.05, 0.05)),
+        ((0.06, 0.02, 0.02), (0.1, 0.03, 0.03)),
+        ((0.1, 0.005, 0.005), (0.15, 0.045, 0.045)),
+    )
+    spacing_m = 0.003
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(crank, spacing_m)))
+    journal = _zone_at(analysis, 0.0, 0.06)
+    pin = _zone_at(analysis, 0.1, 0.15)
+    (route,) = feeding_routes(analysis, {pin}).routes
+    assert route.inversion == (journal, pin)
+    assert route.inversion_m < analysis.min_prominence_m
+    assert abs(route.inversion_m - 0.005) <= math.hypot(*(3 * [spacing_m])) / 2
 
 
 def test_a_riser_zone_is_fed_at_its_hot_spot() -> None:

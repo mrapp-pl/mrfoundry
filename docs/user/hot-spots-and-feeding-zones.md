@@ -335,8 +335,9 @@ the route ends at, empty for an unfed zone; the route is the zones from this zon
 zone, written "2 → 1"; the narrowest neck is the radius of the narrowest neck on the route; the
 largest deficit is how much thinner the worst neck of the route is than the thickest hot spot
 it has to feed, the padding it would need; the inversion is how much thicker a zone farther
-from the riser is than a zone nearer to it, empty when the hot spots grow toward the riser. An
-unfed zone shows an em dash in the last five columns.
+from the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
+is at most half a voxel diagonal: the grid cannot tell then which zone is thicker. The
+warnings of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
