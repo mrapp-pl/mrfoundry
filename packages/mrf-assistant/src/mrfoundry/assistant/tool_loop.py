@@ -344,6 +344,9 @@ def run_tool_loop(
 ) -> LoopResult:
     """Let the model call tools until it answers or a limit is reached.
 
+    An application calls :func:`mrfoundry.assistant.answering.answer_question` instead, which
+    brings the check of the answer.
+
     Args:
         provider: The language model.
         registry: The tools it may call.

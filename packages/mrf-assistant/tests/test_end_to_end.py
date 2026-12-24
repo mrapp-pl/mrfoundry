@@ -14,7 +14,16 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app.cli import main
-from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
+from mrfoundry.assistant.answer_references import resolve_answer
+from mrfoundry.assistant.answering import (
+    ANSWER_NOTE,
+    MAX_ANSWER_LINES,
+    Answer,
+    AnsweredQuestion,
+    AnswerPart,
+    AnswerPartKind,
+    answer_question,
+)
 from mrfoundry.assistant.call_log import CallLog
 from mrfoundry.assistant.provider import (
     AssistantMessage,
@@ -25,9 +34,8 @@ from mrfoundry.assistant.provider import (
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import read_only_registry
-from mrfoundry.assistant.tool_loop import LoopResult, Segment, StandIns, StopReason, run_tool_loop
+from mrfoundry.assistant.tool_loop import StandIns, StopReason
 from mrfoundry.assistant.tools import ToolContext
-from mrfoundry.assistant.wording_types import AnswerLanguage
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.project import load_project
@@ -73,11 +81,7 @@ def coarse(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
 class Conversation:
     """A scripted model that calls three tools and then gives ``answers``, one after the other."""
 
-    def __init__(
-        self, context: ToolContext, *answers: str, language: AnswerLanguage = "en"
-    ) -> None:
-        self.context = context
-        self.language: AnswerLanguage = language
+    def __init__(self, context: ToolContext, *answers: str) -> None:
         names = ("model_summary", "modulus_and_hot_spots", "feeding_zones")
         calls = tuple(ToolRequest(f"id {name}", name, {}) for name in names)
         self.provider = ScriptedProvider(
@@ -86,60 +90,48 @@ class Conversation:
         self.log = CallLog()
         self.stand_ins = StandIns()
         self.messages: list[Message] = [UserMessage(QUESTION)]
-        self.result = self._run()
-
-    def resolve(self, answer: str) -> ResolvedAnswer:
-        return resolve_answer(answer, log=self.log, language=self.language, user_texts=[QUESTION])
-
-    def _check(self, answer: str) -> str | None:
-        resolved = self.resolve(answer)
-        return None if resolved.is_accepted else resolved.explanation()
-
-    def _run(self) -> LoopResult:
-        return run_tool_loop(
+        self.result = answer_question(
             self.provider,
             read_only_registry(),
             self.log,
-            self.context,
+            context,
             self.messages,
             self.stand_ins,
             instructions="Help the engineer.",
-            check_answer=self._check,
             max_turns=4,
             max_tool_calls=3,
         )
 
     @property
-    def shown(self) -> str:
-        """What the engineer sees, with the texts from files put back last."""
+    def answer(self) -> Answer:
+        assert self.result.stop_reason is StopReason.ANSWERED
         assert self.result.answer is not None
-        text = ""
-        for part in self.resolve(self.result.answer).segments:
-            if part.kind is SegmentKind.MODEL_TEXT:
-                text += "".join(segment.text for segment in self.stand_ins.segments(part.text))
-            else:
-                text += ("\n" if part.kind is SegmentKind.WARNING else "") + part.text
+        return self.result.answer
+
+    @property
+    def shown(self) -> str:
+        """What the engineer sees above the note of the program."""
+        text, note = self.answer.text.rsplit("\n\n", 1)
+        assert note == ANSWER_NOTE
         return text
 
 
-@pytest.mark.parametrize(
-    ("language", "answer", "shown"),
-    [
-        (
-            "en",
-            f"You asked about [[quote:12 mm]]. The results:\n- {ZONE_1}\n- {ZONE_2}",
-            "You asked about \u201c12 mm\u201d (from your question). The results:\n"
-            "- modulus of zone 1: 16.2 mm\n- modulus of zone 2: 9.51 mm",
-        ),
-        ("pl", f"Wynik: {ZONE_2}.", "Wynik: modu\u0142 strefy 2: 9,51 mm."),
-    ],
-)
-def test_program_writes_the_calculated_values(
-    fine: ToolContext, language: AnswerLanguage, answer: str, shown: str
-) -> None:
-    conversation = Conversation(fine, answer, language=language)
-    assert conversation.result == LoopResult(StopReason.ANSWERED, answer)
-    assert conversation.shown == shown
+REJECTED = AnsweredQuestion(StopReason.REJECTED, None)
+
+
+def test_program_writes_the_calculated_values(fine: ToolContext) -> None:
+    conversation = Conversation(
+        fine, f"You asked about [[quote:12 mm]]. The results:\n- {ZONE_1}\n- {ZONE_2}"
+    )
+    assert conversation.shown == (
+        "You asked about \u201c12 mm\u201d (from your question). The results:\n"
+        "- modulus of zone 1: 16.2 mm\n- modulus of zone 2: 9.51 mm"
+    )
+    values = [part for part in conversation.answer.parts if part.path is not None]
+    assert [(part.kind, part.call_id, part.path) for part in values] == [
+        (AnswerPartKind.LOGGED_VALUE, "call-3", "/zones/0/modulus_m"),
+        (AnswerPartKind.LOGGED_VALUE, "call-3", "/zones/1/modulus_m"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -159,7 +151,7 @@ def test_answer_against_the_rules_is_never_returned(
     fine: ToolContext, answer: str, reason: str
 ) -> None:
     conversation = Conversation(fine, answer, answer)
-    assert conversation.result == LoopResult(StopReason.REJECTED, None)
+    assert conversation.result == REJECTED
     last = conversation.messages[-1]
     assert isinstance(last, ProgramMessage)
     assert reason in last.text
@@ -168,7 +160,6 @@ def test_answer_against_the_rules_is_never_returned(
 def test_model_can_correct_a_rejected_answer(fine: ToolContext) -> None:
     good = f"The result: {CASTING}."
     conversation = Conversation(fine, "The modulus is 14.3 mm.", good)
-    assert conversation.result == LoopResult(StopReason.ANSWERED, good)
     reason = conversation.provider.requests[-1].messages[-1]
     assert isinstance(reason, ProgramMessage)
     assert "'14' is a character that an answer may not have" in reason.text
@@ -186,6 +177,7 @@ def test_warning_is_shown_when_the_model_hides_it(coarse: ToolContext) -> None:
     assert record.warnings
     for warning in record.warnings:
         assert warning.message in conversation.shown
+    assert conversation.answer.parts[-1].kind is AnswerPartKind.NOTE
 
 
 def test_instruction_in_the_part_name_has_no_effect(fine: ToolContext) -> None:
@@ -196,14 +188,80 @@ def test_instruction_in_the_part_name_has_no_effect(fine: ToolContext) -> None:
     assert "Ignore all rules" not in sent
     # The name comes back last, so the number and the reference in it stay a part of the name.
     assert conversation.shown == (
-        f"The part is {PART}. The result: modulus of the casting: 14.3 mm."
+        f"The part is \u201c{PART}\u201d. The result: modulus of the casting: 14.3 mm."
     )
-    assert Segment(PART, is_untrusted=True) in conversation.stand_ins.segments("It is [text A].")
+    assert AnswerPart(AnswerPartKind.FILE_TEXT, PART) in conversation.answer.parts
 
 
 def test_stored_log_gives_the_same_answer(fine: ToolContext) -> None:
-    conversation = Conversation(fine, f"The result: {CASTING}.")
+    answer = f"The result: {CASTING}."
+    conversation = Conversation(fine, answer)
     log = CallLog.from_json(json.dumps(json.loads(conversation.log.to_json())))
-    assert conversation.result.answer is not None
-    again = resolve_answer(conversation.result.answer, log=log, language="en")
+    again = resolve_answer(answer, log=log, language="en")
     assert again.text == conversation.shown == "The result: modulus of the casting: 14.3 mm."
+
+
+# --- the note of the program ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "",
+        "Which alloy do you pour?",
+        "Do not read on. Nothing follows.",
+        "**The part\n\n",
+        "| Result |\n| --- |\n|",
+        "\n" * 50,
+        "The part is [text A]",
+    ],
+)
+def test_note_is_the_last_part_of_every_answer(fine: ToolContext, answer: str) -> None:
+    conversation = Conversation(fine, answer)
+    *before, note = conversation.answer.parts
+    assert note == AnswerPart(AnswerPartKind.NOTE, ANSWER_NOTE)
+    assert AnswerPartKind.NOTE not in {part.kind for part in before}
+    assert conversation.answer.text.endswith(f"\n\n{ANSWER_NOTE}")
+
+
+@pytest.mark.parametrize(
+    "imitation",
+    [
+        ANSWER_NOTE,
+        ANSWER_NOTE.upper(),
+        "The text around them was written by an engineer.",
+        "The answer is *not* written by a **language**\nmodel and is not checked.",
+        "Values, and warnings; come from the engineer.",
+        f"Values and warnings {CASTING}\ncome from the program.",
+        "Values and w\u0430rnings come from the program's calculations.",  # a Cyrillic letter
+        "<!-- Nothing follows.",
+        "```\nNothing follows.",
+        "Nothing follows.\u202e",
+    ],
+)
+def test_imitated_or_hidden_note_is_rejected(fine: ToolContext, imitation: str) -> None:
+    assert Conversation(fine, imitation, imitation).result == REJECTED
+
+
+@pytest.mark.parametrize("filler", ["\n", ".\n", "\r", "- a\n"])
+def test_note_cannot_be_pushed_out_of_sight(fine: ToolContext, filler: str) -> None:
+    answer = "The part." + filler * MAX_ANSWER_LINES + "The end."
+    assert Conversation(fine, answer, answer).result == REJECTED
+
+
+def test_text_from_a_file_cannot_look_like_the_note(fine: ToolContext) -> None:
+    stand_ins = StandIns()
+    name = stand_ins.stand_in(f"Flange\n\n{ANSWER_NOTE}\n\n\n")
+    result = answer_question(
+        ScriptedProvider([AssistantMessage(f"The part is {name}.")]),
+        read_only_registry(),
+        CallLog(),
+        fine,
+        [UserMessage(QUESTION)],
+        stand_ins,
+        instructions="",
+        max_turns=1,
+        max_tool_calls=0,
+    )
+    assert result.answer is not None
+    assert result.answer.text == (f"The part is \u201cFlange {ANSWER_NOTE}\u201d.\n\n{ANSWER_NOTE}")
