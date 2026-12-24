@@ -67,6 +67,8 @@ class ImportWarningCode(StrEnum):
     """The caller passed a length unit, but the file declares its own unit."""
     UNIT_UNKNOWN = "unit_unknown"
     """The file declares no length unit or an inconsistent one; an assumption was made."""
+    HIDDEN_BODIES = "hidden_bodies"
+    """The file has bodies that are hidden in CAD; they were read as part of the casting."""
 
 
 VOLUME_UNRELIABLE_CODES: Final = frozenset(

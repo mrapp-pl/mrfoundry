@@ -115,7 +115,7 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
     caller's working directory first (``None``: the caller's no longer exists), so a relative
     path names the same file as in the caller and the messages name it the same way. The
-    answer is ``(BRep bytes, unit)`` or the
+    answer is ``(BRep bytes, unit, hidden bodies)`` or the
     exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
     pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
     ``closed_at_start``: see :func:`_silence_standard_streams`.
@@ -128,12 +128,12 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
             path, assumed_unit, working_directory = connection.recv()
         except EOFError:
             return
-        reply: tuple[bytes, StepLengthUnit] | BaseException
+        reply: tuple[bytes, StepLengthUnit, int] | BaseException
         try:
             if working_directory is not None:
                 os.chdir(working_directory)
-            shape, unit = _read_step_in_process(path, assumed_unit)
-            reply = (_brep_bytes(shape), unit)
+            shape, unit, hidden_bodies = _read_step_in_process(path, assumed_unit)
+            reply = (_brep_bytes(shape), unit, hidden_bodies)
         except Exception as error:
             reply = _picklable(error)
         finally:
@@ -237,7 +237,7 @@ class _StepReader:
 
     def read(
         self, file_path: Path, assumed_unit: str | None, timeout_s: float
-    ) -> tuple[bytes, StepLengthUnit] | BaseException:
+    ) -> tuple[bytes, StepLengthUnit, int] | BaseException:
         """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
 
         Raises:
@@ -259,7 +259,7 @@ class _StepReader:
                 )
             if self._connection not in ready and not self._connection.poll():
                 raise EOFError  # the process ended and left no answer
-            reply: tuple[bytes, StepLengthUnit] | BaseException = self._connection.recv()
+            reply: tuple[bytes, StepLengthUnit, int] | BaseException = self._connection.recv()
         except (EOFError, OSError):
             crashed = True
         else:

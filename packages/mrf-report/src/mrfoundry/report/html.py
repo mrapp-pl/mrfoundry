@@ -508,6 +508,11 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
         "unit_unknown": (
             "The file declares no length unit or inconsistent units; an assumption was made."
         ),
+        "hidden_bodies": (
+            "The file has bodies that are hidden in CAD; they were read as part of the "
+            "casting. If they do not belong to it, delete them in CAD and export the model "
+            "again."
+        ),
     }
 )
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
