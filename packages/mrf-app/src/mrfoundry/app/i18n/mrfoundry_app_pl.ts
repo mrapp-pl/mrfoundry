@@ -604,8 +604,8 @@
         <translation>Odwrócenie (mm)</translation>
     </message>
     <message>
-        <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when the grid shows no such difference</source>
-        <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy siatka nie pokazuje takiej różnicy</translation>
+        <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
+        <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
     </message>
 </context>
 <context>

@@ -106,14 +106,16 @@ a chill. Its value, the largest deficit, is how much padding that would take.
 
 The inversion, by contrast, compares the hot spots of two zones, which can differ by any
 amount. On a field measured to the surface each of the two radii is low by at most ``g / 2``
-(step 5), so a difference larger than ``g / 2`` has the right sign whatever the threshold
-``analysis.min_prominence_m`` is. That is the tolerance there (issue #2524: with the threshold,
-twice as large by default, a measured one of 4.94 mm was dropped at 3 mm spacing). The field
-of a bare grid has no such bound; there the tolerance is the threshold, which
-:func:`find_hot_spots` uses to tell two values of the field apart. A difference not larger than
-the tolerance is no inversion, but it is not hidden: the route records it
-(:attr:`FeedingRoute.undecided_inversion`), and the warning names it unless it reads
-0.00 mm. The tolerance is recorded in the provenance.
+(step 5), so a difference larger than ``g / 2`` has the right sign, apart from rounding,
+whatever the threshold ``analysis.min_prominence_m`` is. That is the tolerance there (issue
+#2524: with the threshold, twice as large by default, a measured one of 4.94 mm was dropped at
+3 mm spacing). The field of a bare grid has no such bound; there the tolerance is the threshold,
+which :func:`find_hot_spots` uses to tell two values of the field apart, but at most its default
+(:data:`~.hot_spots.DEFAULT_MIN_PROMINENCE_DIAGONALS`), so that a larger one hides nothing. A
+difference not larger than the tolerance is no inversion, but it is not hidden: the route records
+it (:attr:`FeedingRoute.undecided_inversion`), and the warning names it unless it reads 0.00 mm.
+A small inversion that the grid measures as 0 or the other way round is not seen. The tolerance
+is recorded in the provenance.
 
 Warnings (rule 11)
 ------------------
@@ -145,7 +147,12 @@ import numpy as np
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceReference
-from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, HotSpotAnalysis
+from mrfoundry.analysis.hot_spots import (
+    DEFAULT_MIN_PROMINENCE_DIAGONALS,
+    HOT_SPOT_METHOD,
+    HOT_SPOT_METHOD_VERSION,
+    HotSpotAnalysis,
+)
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, WarningCode
 
@@ -327,8 +334,8 @@ class FeedingAnalysis:
             its hot spot (:data:`FEEDING_RISER_POSITION`).
         routes: One route per zone without a riser, in the order of the zone labels.
         inversion_tolerance_m: A difference of the hot spot radii not larger than this is
-            undecided, not an inversion: half a voxel diagonal, or ``analysis.min_prominence_m``
-            on the field of a bare grid (module docstring).
+            undecided, not an inversion: half a voxel diagonal, or on the field of a bare grid
+            ``analysis.min_prominence_m``, at most its default (module docstring).
         warnings: All warnings of the routes (rule 11).
     """
 
@@ -581,11 +588,12 @@ def _largest_excess(
 
 
 def _inversion_tolerance_m(analysis: HotSpotAnalysis) -> float:
-    """The largest difference of two hot spot radii that the grid cannot tell from 0 (module
+    """The largest difference of two hot spot radii that does not count as an inversion (module
     docstring)."""
+    diagonal_m = math.hypot(*analysis.field.grid.spacing_m)
     if analysis.field.reference is not DistanceReference.SURFACE:
-        return analysis.min_prominence_m
-    return math.hypot(*analysis.field.grid.spacing_m) / 2
+        return min(analysis.min_prominence_m, DEFAULT_MIN_PROMINENCE_DIAGONALS * diagonal_m)
+    return diagonal_m / 2
 
 
 def _neck_texts_mm(neck_radius_m: float, peak_radius_m: float) -> tuple[str, str]:

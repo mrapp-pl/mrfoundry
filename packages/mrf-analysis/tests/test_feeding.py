@@ -687,19 +687,25 @@ def test_no_undecided_inversion_is_named_without_a_readable_difference(excess_m:
     assert "thicker" not in route.warnings[0].message
 
 
-def test_on_a_bare_grid_the_inversion_tolerance_is_the_threshold() -> None:
-    analysis = _analyze(DUMBBELL, min_prominence_m=2 * H)
+@pytest.mark.parametrize("threshold_m", [H, 6 * H])
+def test_on_a_bare_grid_the_inversion_tolerance_is_at_most_a_voxel_diagonal(
+    threshold_m: float,
+) -> None:
+    """A larger threshold must not call a difference of several voxels too small to tell."""
+    analysis = _analyze(DUMBBELL, min_prominence_m=threshold_m)
     big = _zone_at(analysis, 0.0, 0.1)
     small = _zone_at(analysis, 0.2, 0.26)
     small_m = _radius(analysis, small)
     assert analysis.field.reference is not DistanceReference.SURFACE
+    limit_m = min(threshold_m, math.hypot(H, H, H))
 
-    within = feeding_routes(_with_radius(analysis, big, small_m + 1.9 * H), {small})
-    assert within.inversion_tolerance_m == 2 * H
+    within = feeding_routes(_with_radius(analysis, big, small_m + 0.9 * limit_m), {small})
+    assert within.inversion_tolerance_m == pytest.approx(limit_m)
     assert within.routes[0].inversion is None
     assert within.routes[0].undecided_inversion == (big, small)
-    beyond = feeding_routes(_with_radius(analysis, big, small_m + 3 * H), {small})
+    beyond = feeding_routes(_with_radius(analysis, big, small_m + 1.1 * limit_m), {small})
     assert beyond.routes[0].inversion == (big, small)
+    assert beyond.routes[0].undecided_inversion is None
 
 
 def test_a_pin_thinner_than_the_journal_behind_it_is_an_inversion_on_a_coarse_grid() -> None:
