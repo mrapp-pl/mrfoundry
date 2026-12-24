@@ -51,14 +51,25 @@ A field shows up to 15 significant digits, so a loaded value such as ``0.1 + 0.2
 rounding noise. As long as the text of a field is the one that stands for the loaded value, the
 field gives that value itself, not the one the text would read as. Loading a file and saving it
 again therefore changes no value.
+
+Saving over a file
+------------------
+
+The file is meant to be written by hand too, and a save writes the whole text anew. So the panel
+asks before it replaces a file when that would lose something the file dialog does not tell: what
+another program changed in the file of the panel since it was loaded or saved, or comments that the
+panel did not write. It asks once for all of them, and also when it cannot read the file to find
+out.
 """
 
 from __future__ import annotations
 
+import errno
 import itertools
 import logging
 import math
 import re
+import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from enum import Enum, auto
 from pathlib import Path
@@ -85,6 +96,7 @@ from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
     GatingInputFileError,
+    _text,
     read_gating_input_file,
     same_mold_top,
     write_gating_input_file,
@@ -170,6 +182,65 @@ _COUNT_RE: Final = re.compile(r"[0-9]{1,9}")
 _MAX_COUNT = 999_999_999
 """The largest count that :data:`_COUNT_RE` reads, far above what a calculation accepts."""
 _VERIFIED, _NOT_VERIFIED = "verified", "not_verified"
+
+_TOML_STRING_OR_COMMENT_RE: Final = re.compile(
+    r"""
+    \"{3}(?:\\.|[^\\])*?\"{3,5}   # multi-line basic string; it may end with two quotes of its own
+    | \'{3}.*?\'{3,5}              # multi-line literal string
+    | "(?:\\.|[^"\\\n])*"        # basic string
+    | '[^'\n]*'                   # literal string
+    | (?P<comment>\#[^\r\n]*)
+    """,
+    re.DOTALL | re.VERBOSE,
+)
+"""A ``#`` inside a string starts no comment, so the strings of a TOML text are matched too."""
+
+
+class _Unreadable(str):
+    """Why a file that is there cannot be read."""
+
+
+class _Replace(Enum):
+    """The answer to whether a file may be replaced."""
+
+    YES = auto()
+    CANCEL = auto()
+    OTHER_FILE = auto()
+
+
+def _present_bytes(path: Path) -> bytes | _Unreadable | None:
+    """The content of the file ``path``, or ``None`` without a file there that could be lost."""
+    try:
+        return path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return None
+    except OSError as error:
+        if error.errno == errno.ENAMETOOLONG:  # no such file can exist
+            return None
+        return _Unreadable(error.strerror or str(error))
+    except ValueError:  # a NUL character in the path: writing fails too, and says why
+        return None
+
+
+def _is_same_file(first: Path, second: Path) -> bool:
+    """Whether two paths name the same file, also through a link."""
+    try:
+        return first == second or first.samefile(second)
+    except OSError:
+        return False
+
+
+def _toml_comments(text: str) -> set[str]:
+    """The comments of a TOML text, each from its ``#`` to the end of the line.
+
+    In a text that is not valid TOML the strings cannot be told, so every ``#`` counts.
+    """
+    try:
+        tomllib.loads(text)
+    except (ValueError, RecursionError):
+        return {comment.rstrip() for comment in re.findall(r"#[^\r\n]*", text)}
+    matches = _TOML_STRING_OR_COMMENT_RE.finditer(text)
+    return {comment.rstrip() for match in matches if (comment := match["comment"]) is not None}
 
 
 class _Allowed(Enum):
@@ -693,6 +764,10 @@ class GatingInputPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._path: Path | None = None
+        self._file_bytes: bytes | _Unreadable | None = None
+        """The content of the file when it was loaded or saved last."""
+        self._changed_outside = False
+        """Whether a save found the file changed by another program and has not replaced it."""
         self._loading = False
         self._offered_gate_level_m: float | None = None
         self._mold_top: MoldOrientation | None = None
@@ -1155,7 +1230,9 @@ class GatingInputPanel(QDockWidget):
     @property
     def is_modified(self) -> bool:
         """Whether something was entered that is in no file."""
-        return self._state() != self._saved_state or self._mold_top_is_unsaved
+        return (
+            self._state() != self._saved_state or self._mold_top_is_unsaved or self._changed_outside
+        )
 
     @property
     def _mold_top_is_unsaved(self) -> bool:
@@ -1173,6 +1250,7 @@ class GatingInputPanel(QDockWidget):
             self.is_modified
             and self._state(in_file=True) == self._saved_state
             and not self._mold_top_is_unsaved
+            and not self._changed_outside
         )
 
     def inputs(self) -> GatingInputs | None:
@@ -1322,6 +1400,8 @@ class GatingInputPanel(QDockWidget):
         finally:
             self._loading = False
         self._path = None
+        self._file_bytes = None
+        self._changed_outside = False
         self._file_mold_top = None
         self._file_levels = ("", "")
         self._levels_mold_top = self._mold_top
@@ -1570,6 +1650,8 @@ class GatingInputPanel(QDockWidget):
             return False
         title = self.tr("Cannot load gating inputs")
         unchanged = self.tr("{name} was not loaded. The inputs in the panel did not change.")
+        # Read before the inputs: a change in between leads to a question too many, not to a loss.
+        file_bytes = _present_bytes(path)
         try:
             content = read_gating_input_file(path)
         except GatingInputFileError as error:
@@ -1589,6 +1671,8 @@ class GatingInputPanel(QDockWidget):
             self._former_levels[self._levels] = content.mold_top
         self._levels_mold_top = self._former_levels.get(self._levels, self._mold_top)
         self._path = path
+        self._file_bytes = file_bytes
+        self._changed_outside = False
         self._saved_state = self._state()
         self.retranslate_ui()
         self._set_tab_order()
@@ -1609,30 +1693,60 @@ class GatingInputPanel(QDockWidget):
         if not chosen:
             return False
         path = Path(chosen)
-        if _FILE_SUFFIX not in (file_suffix(path).lower(), path.name.lower()):
-            # The dialog asked about the name without the suffix only.
-            path = path.with_name(path.name + _FILE_SUFFIX)
-            if not self._may_replace(path):
-                return False
-        return self.save_file(path)
+        if _FILE_SUFFIX in (file_suffix(path).lower(), path.name.lower()):
+            return self.save_file(path)
+        # The dialog asked about the name without the suffix only.
+        return self._save(path.with_name(path.name + _FILE_SUFFIX), ask_if_exists=True)
 
     def save_file(self, path: Path) -> bool:
         """Save the inputs to ``path``, replacing it; return whether that was done.
 
         With a missing or wrong value nothing is written, and a message says so. Only the gate
-        level may be missing, because the file may leave it out.
+        level may be missing, because the file may leave it out. The user is asked first when the
+        file holds changes of another program or comments that would be lost, and may then choose
+        another file.
         """
+        return self._save(path, ask_if_exists=False)
+
+    def _save(self, path: Path, *, ask_if_exists: bool) -> bool:
+        """As :meth:`save_file`; with ``ask_if_exists`` every existing file needs a question."""
         if not self._can_save():
             return False
         content = self._content(path)
+        text = _text(content)
+        present = _present_bytes(path)
+        while True:
+            if self._is_changed_outside(path, present) and not self._changed_outside:
+                # Until a save, the inputs in the panel are in no file.
+                self._changed_outside = True
+                self._refresh()
+            losses = self._losses(path, present, text)
+            if losses:
+                if ask_if_exists:
+                    losses.insert(0, self._exists_question(path))
+                answer = self._ask_about_losses(losses)
+            elif ask_if_exists and not self._may_replace(path):
+                answer = _Replace.CANCEL
+            else:
+                answer = _Replace.YES
+            if answer is _Replace.CANCEL:
+                return False
+            if answer is _Replace.OTHER_FILE:
+                return self.save_dialog()
+            # The file may have changed while the question was open.
+            asked_about, present = present, _present_bytes(path)
+            if present == asked_about:
+                break
         try:
             write_gating_input_file(content)
         except GatingInputFileError as error:
             _log.warning("cannot save gating inputs: %s", error)
-            text = self.tr("{name} was not saved.").format(name=path.name)
-            self._show_error(self.tr("Cannot save gating inputs"), f"{text}\n\n{error.message}")
+            problem = self.tr("{name} was not saved.").format(name=path.name)
+            self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{error.message}")
             return False
         self._path = path
+        self._file_bytes = text.encode("utf-8")
+        self._changed_outside = False
         self._file_mold_top = content.mold_top
         self._file_levels = self._levels
         self._saved_state = self._state(in_file=True)
@@ -1655,6 +1769,69 @@ class GatingInputPanel(QDockWidget):
         self._focus_timer.start()
         return False
 
+    def _is_changed_outside(self, path: Path, present: bytes | _Unreadable | None) -> bool:
+        """Whether ``path`` is the file of the panel and another program changed its content."""
+        return (
+            self._path is not None
+            and isinstance(present, bytes)
+            and present != self._file_bytes
+            and _is_same_file(path, self._path)
+        )
+
+    def _exists_question(self, path: Path) -> str:
+        return self.tr("{name} already exists. Do you want to replace it?").format(name=path.name)
+
+    def _losses(self, path: Path, present: bytes | _Unreadable | None, text: str) -> list[str]:
+        """What is lost, for the user, when ``text`` replaces the content ``present`` of ``path``.
+
+        Empty when nothing is: the file is not there, or holds only what the panel read or wrote.
+        """
+        if present is None:
+            return []
+        if isinstance(present, _Unreadable):
+            return [
+                self.tr(
+                    "{name} cannot be read, so changes by another program or comments in it may "
+                    "be lost: {reason}"
+                ).format(name=path.name, reason=present)
+            ]
+        # A lone surrogate cannot be written; the writer says so.
+        if present == text.encode("utf-8", "surrogatepass"):
+            return []
+        losses = []
+        if self._is_changed_outside(path, present):
+            losses.append(
+                self.tr(
+                    "Another program changed {name} after it was loaded or saved here. Saving "
+                    "replaces those changes with the inputs in the panel."
+                ).format(name=path.name)
+            )
+        if _toml_comments(present.decode("utf-8", "replace")) - _toml_comments(text):
+            losses.append(
+                self.tr(
+                    "{name} has comments. Saving removes them, because the panel writes only the "
+                    "inputs."
+                ).format(name=path.name)
+            )
+        return losses
+
+    def _ask_about_losses(self, losses: Sequence[str]) -> _Replace:
+        """Ask whether to replace the file although ``losses`` are lost; Cancel is the default."""
+        consequence = self.tr("Cancel writes nothing and keeps the inputs in the panel.")
+        box = self._message_box(self.tr("Replace file"), "\n\n".join((*losses, consequence)))
+        replace_button = box.addButton(self.tr("Replace"), QMessageBox.ButtonRole.AcceptRole)
+        other_button = box.addButton(
+            self.tr("Choose another file..."), QMessageBox.ButtonRole.ActionRole
+        )
+        cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setEscapeButton(cancel_button)
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is replace_button:
+            return _Replace.YES
+        return _Replace.OTHER_FILE if clicked is other_button else _Replace.CANCEL
+
     def _may_replace(self, path: Path) -> bool:
         """Whether ``path`` does not exist, or the user agrees to replace it."""
         try:
@@ -1665,7 +1842,7 @@ class GatingInputPanel(QDockWidget):
         answer = QMessageBox.question(
             self,
             self.tr("Replace file"),
-            self.tr("{name} already exists. Do you want to replace it?").format(name=path.name),
+            self._exists_question(path),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1700,13 +1877,16 @@ class GatingInputPanel(QDockWidget):
         return answer == buttons.Discard
 
     def _show_error(self, title: str, text: str) -> None:
+        self._message_box(title, text).exec()
+
+    def _message_box(self, title: str, text: str) -> QMessageBox:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         # A file name or a source key may contain "<": never read it as rich text.
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setWindowTitle(title)
         box.setText(text)
-        box.exec()
+        return box
 
     # -- texts -------------------------------------------------------------------------
 
