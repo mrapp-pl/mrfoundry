@@ -32,6 +32,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
+    QFont,
     QFontDatabase,
     QFontMetricsF,
     QGuiApplication,
@@ -55,6 +56,8 @@ _PAGE_NUMBER_GAP_PT = 5.0
 _POINTS_PER_INCH = 72.0
 _MM_PER_INCH = 25.4
 _DEFAULT_TITLE = "mrFOUNDRY report"
+_CONTEXTUAL_ALTERNATES = "calt"
+"""The OpenType feature with which a font replaces characters by their context."""
 
 
 def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
@@ -80,6 +83,12 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
     # The document has the margins, not the writer: see _paint_pages.
     writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
     document = QTextDocument()
+    # Contextual alternates off: Inter, for example, replaces the hyphen of "SHA-256" by a glyph
+    # with a private-use code, and the text of the PDF can then not be searched or copied. All
+    # text takes this from the default font, also where the HTML names another font family.
+    font = document.defaultFont()
+    font.setFeature(QFont.Tag(_CONTEXTUAL_ALTERNATES), 0)
+    document.setDefaultFont(font)
     document.setHtml(html)
     if title is None:
         title = document.metaInformation(QTextDocument.MetaInformation.DocumentTitle)

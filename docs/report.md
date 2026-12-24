@@ -296,6 +296,9 @@ HTML report; the look is plainer. Known limitations:
   bottom margin, at the right.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
+- The contextual alternates of the font (OpenType feature `calt`) are off. With them, a font such
+  as Inter puts private-use characters into the text of the PDF, so that "SHA-256" or "(0.04 m)"
+  cannot be searched or copied.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
   the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
