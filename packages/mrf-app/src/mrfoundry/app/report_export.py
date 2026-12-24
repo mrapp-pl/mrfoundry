@@ -1,8 +1,9 @@
 """Write the HTML (or draft PDF) report of a ``.mrcast`` project to a file.
 
-Shared by ``mrf report`` and the main window so both write the same bytes the same way. This
-module does not import Qt at import time; the PDF renderer (:mod:`mrfoundry.app.report_pdf`,
-Qt) is imported only when a PDF is written.
+Shared by ``mrf report`` and the main window so both write the same bytes the same way.
+``mrf gating`` makes its PDF with :func:`render_pdf_bytes` too. This module does not import Qt
+at import time; the PDF renderer (:mod:`mrfoundry.app.report_pdf`, Qt) is imported only when a
+PDF is written.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ __all__ = [
     "check_report_arguments",
     "read_project_once",
     "render_loaded_report_html",
+    "render_pdf_bytes",
     "render_report_html",
     "report_format",
     "write_project_report",
@@ -67,11 +69,11 @@ class OutputIsProjectFileError(ValueError):
 
 
 class PdfFontsMissingError(RuntimeError):
-    """The PDF report cannot be rendered: the Qt platform has no fonts installed."""
+    """The PDF cannot be rendered: the Qt platform has no fonts installed."""
 
 
 class PdfQtMissingError(RuntimeError):
-    """The PDF report cannot be rendered: a Qt library, or a system library it needs, is missing."""
+    """The PDF cannot be rendered: a Qt library, or a system library it needs, is missing."""
 
 
 class ProjectReplacedError(RuntimeError):
@@ -105,20 +107,27 @@ def write_project_report(
     """
     kind = report_format(output, fmt)
     html = render_report_html(project, output, overwrite=overwrite, fmt=fmt)
-    content = html.encode("utf-8")
-    if kind == "pdf":
-        try:
-            from mrfoundry.app.report_pdf import html_to_pdf_bytes
-        except ImportError as exc:
-            if (exc.name or "").startswith("mrfoundry"):
-                raise  # our own module is broken: a program error, not the environment
-            detail = " ".join(str(exc).split())  # one line, whatever the loader printed
-            raise PdfQtMissingError(
-                f"the PDF report needs the Qt libraries, and one could not be loaded: {detail}"
-            ) from exc
-
-        content = html_to_pdf_bytes(html)
+    content = render_pdf_bytes(html) if kind == "pdf" else html.encode("utf-8")
     write_report_bytes(output, content)
+
+
+def render_pdf_bytes(html: str, *, subject: str = "the PDF report") -> bytes:
+    """Return the draft PDF of ``html`` (:func:`mrfoundry.app.report_pdf.html_to_pdf_bytes`).
+
+    Raises :class:`PdfQtMissingError` when the Qt renderer cannot be imported; its message
+    starts with ``subject``. Raises :class:`PdfFontsMissingError` when Qt has no fonts. An
+    ``ImportError`` from a module of mrFOUNDRY is a program error and is raised unchanged.
+    """
+    try:
+        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+    except ImportError as exc:
+        if (exc.name or "").startswith("mrfoundry"):
+            raise  # our own module is broken: a program error, not the environment
+        detail = " ".join(str(exc).split())  # one line, whatever the loader printed
+        raise PdfQtMissingError(
+            f"{subject} needs the Qt libraries, and one could not be loaded: {detail}"
+        ) from exc
+    return html_to_pdf_bytes(html)
 
 
 def render_report_html(

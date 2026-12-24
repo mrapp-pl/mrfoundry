@@ -10,6 +10,7 @@ import html
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -1361,6 +1362,18 @@ def test_without_fonts_no_file_is_written(
     assert not json_output.exists()
 
 
+def test_the_error_without_fonts_is_one_line_and_not_an_unexpected_error(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, qapp: object
+) -> None:
+    from PySide6.QtGui import QFontDatabase
+
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output = project.with_name("out.pdf")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--pdf", output]
+    message = "the PDF report needs fonts, and this Qt platform has none installed"
+    assert _main(capsys, *argv) == (cli.EXIT_ERROR, "", f"error: {message}\n")
+
+
 @pytest.mark.parametrize("module", ["QtGui", "mrfoundry.app.report_export"])
 def test_a_pdf_without_the_qt_libraries_is_an_error_and_our_own_broken_import_is_not_hidden(
     project: Path,
@@ -1386,6 +1399,19 @@ def test_a_pdf_without_the_qt_libraries_is_an_error_and_our_own_broken_import_is
     assert (f"error: {needed}cannot open shared object file\n" == err) is not ours
     assert not output.exists()
     assert not json_output.exists()
+
+
+def test_the_usage_line_of_the_cli_module_has_every_option_of_the_help(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["gating", "--help"])
+    option = re.compile(r"--[a-z]+")
+    usage = capsys.readouterr().out.split("\n\n")[0]
+    assert cli.__doc__ is not None
+    (line,) = re.findall(r"^    mrf gating .*(?:\n {5,}.*)*", cli.__doc__, re.MULTILINE)
+    assert option.findall(line) == option.findall(usage)
+    assert "--pdf" in line
 
 
 def test_when_the_json_file_fails_the_html_file_is_not_written(
