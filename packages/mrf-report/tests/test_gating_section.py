@@ -432,11 +432,13 @@ _LEVEL_LABELS = (
 )
 
 
-def _box_at(offset_m: float) -> tuple[GatingInputs, Result[GatingCalculation]]:
-    """:data:`BOX` moved by ``offset_m`` along every axis, with the gate 3 mm above its bottom."""
+def _box_at(
+    offset_m: float, gate_above_bottom_m: float = 0.003
+) -> tuple[GatingInputs, Result[GatingCalculation]]:
+    """:data:`BOX` moved by ``offset_m`` along every axis."""
     low, high = (offset_m,) * 3, (offset_m + 0.2, offset_m + 0.1, offset_m + 0.1)
     mesh = boxes_union_mesh([(low, high)])
-    gate_m = offset_m + 0.003
+    gate_m = offset_m + gate_above_bottom_m
     inputs = _inputs(
         gate_level_m=gate_m,
         metal_level_m=offset_m + 0.2,
@@ -499,6 +501,29 @@ def test_print_shows_the_levels_far_from_the_origin_with_their_exact_values() ->
         f"1234570.8 mm ({inputs.gate_level_m!r} m)",
         f"1234767.8 mm ({inputs.metal_level_m!r} m)",
     ]
+
+
+def test_levels_and_points_one_step_of_the_casting_height_apart_do_not_read_the_same() -> None:
+    # The casting height, 100 mm, counts in steps of 0.1 mm. Rounding to that step, which is that
+    # of six digits here, writes some of these pairs the same, so they need one more digit.
+    needed = 0
+    for tie in range(10):
+        bottom_m = 12.0 + 1e-4 * tie + 5e-5
+        gate_m = bottom_m + 1e-4
+        needed += f"{bottom_m * 1000:.6g}" == f"{gate_m * 1000:.6g}"
+        inputs, result = _box_at(bottom_m, gate_above_bottom_m=1e-4)
+        first, second = result.value.ingates
+        # As if the first point had been moved down to the bottom of the casting.
+        point = (*first.snapped.given_point_m[:2], bottom_m)
+        snapped = first.snapped.model_copy(update={"snapped_point_m": point})
+        ingates = (dataclasses.replace(first, snapped=snapped), second)
+        value = dataclasses.replace(result.value, ingates=ingates)
+        out = render_gating_section(inputs, result.model_copy(update={"value": value}))
+        bottom, _, gate, _ = _level_texts(out)
+        assert bottom != gate, bottom_m
+        given, on_casting = _ingate_points(out)[0]
+        assert given != on_casting, bottom_m
+    assert needed > 0
 
 
 def test_the_levels_and_points_near_the_origin_keep_six_digits() -> None:
