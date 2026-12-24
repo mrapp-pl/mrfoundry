@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Final
 
+from mrfoundry.assistant.call_log import LoggedNumber
 from mrfoundry.assistant.wording import Wording
 from mrfoundry.core import units
 from mrfoundry.core.validity import ValidityRange
@@ -93,11 +94,16 @@ def _display_unit(name: str, unit: str) -> _Unit:
     )
 
 
+def _step(exact: Decimal, digits: int) -> Decimal:
+    """Return the value of the last digit of ``exact`` when it is shown with ``digits`` digits."""
+    last = exact.adjusted() - digits + 1
+    return Decimal(1).scaleb(min(last, 0) if exact.adjusted() in _PLAIN_EXPONENTS else last)
+
+
 def _rounded(exact: Decimal, digits: int) -> Decimal:
     if exact == 0:
         return Decimal(0)
-    last = exact.adjusted() - digits + 1
-    step = Decimal(1).scaleb(min(last, 0) if exact.adjusted() in _PLAIN_EXPONENTS else last)
+    step = _step(exact, digits)
     rounded = exact.quantize(step, rounding=ROUND_HALF_EVEN)
     if rounded.adjusted() > exact.adjusted() and step < 1:  # 9.996 is 10.0, not 10.00
         rounded = rounded.quantize(step.scaleb(1), rounding=ROUND_HALF_EVEN)
@@ -116,6 +122,41 @@ def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) ->
     return _side(rounded, _rounded(limit, digits)) == side and (
         not is_exact or _side(rounded, limit) == side
     )
+
+
+def is_beyond_rounding(first: LoggedNumber, second: LoggedNumber, name: str) -> bool:
+    """Return whether two values differ by more than one step of the last digit shown.
+
+    The larger step of the two counts. Integers of a unit that is not converted are exact.
+
+    Args:
+        first: A finite value.
+        second: Another one with the same unit.
+        name: The key of the quantity without its unit suffix.
+    """
+    _, convert = _display_unit(name, first.unit)
+    shown = [_shown(number.value, convert) for number in (first, second)]
+    if any(x is None for x in shown):  # below absolute zero
+        convert = _same
+        shown = [_shown(number.value, convert) for number in (first, second)]
+    steps = [Decimal(0)]
+    for number, exact in zip((first, second), shown, strict=True):
+        assert exact is not None
+        if exact != 0 and not (isinstance(number.value, int) and convert is _same):
+            steps.append(_step(exact, EXACT_DIGITS if number.origin == "entered" else DIGITS))
+    low, high = shown
+    assert low is not None
+    assert high is not None
+    return abs(high - low) > max(steps)
+
+
+def _shown(value: float, convert: Callable[[float], float]) -> Decimal | None:
+    """Return a value in its display unit with all digits, ``None`` if it has none there."""
+    try:
+        exact = Decimal(repr(units.display_zero(convert(float(value)))))
+    except ValueError:
+        return None
+    return exact if exact.is_finite() else None
 
 
 def write_value(

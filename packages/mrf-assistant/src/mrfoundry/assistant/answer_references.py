@@ -9,6 +9,8 @@ The model writes no number. It writes references, and the program writes the phr
 ``[[call-2:/zones/0/modulus_m:min]]``  ``modulus of zone 1, lower validity limit: 5 mm``
 ``[[call-3:/exceeds_limit]]``          ``exceeds limit: yes``
 ``[[quote:12 mm]]``                    ``you wrote: "Is it 12 mm?"``
+``[[call-4:/smallest]]``               ``smallest of 2 compared values: modulus of zone 1 =
+                                       16.2 mm``, for a call of the comparison tool
 =====================================  ==================================================
 
 The part before the colon is the id of a successful call, then comes the JSON Pointer of an
@@ -46,6 +48,13 @@ from typing import Final
 
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
+from mrfoundry.assistant.comparison import (
+    COMPARE_VALUES,
+    COMPARISON_PATHS,
+    Comparison,
+    logged_comparison,
+    split_reference,
+)
 from mrfoundry.assistant.display_value import Limit, is_finite, write_range, write_value
 from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.logged_phrase import (
@@ -291,7 +300,7 @@ def resolve_answer(
             try:
                 before = f"\x00{text}" if index else text
                 after = texts[index + 1] + ("\x00" if index + 1 < len(references) else "")
-                lines[-1].append(resolver.segment(references[index], before, after))
+                lines[-1] += resolver.segments(references[index], before, after)
             except _RejectedError as error:
                 findings.append(ReferenceFinding(error.problem, f"[[{references[index]}]]"))
     typed = _STAND_IN_RE.sub(
@@ -412,8 +421,67 @@ class _Resolver:
             self._views[call_id] = CallView(record)
         return self._views[call_id]
 
-    def segment(self, reference: str, before: str, after: str) -> Segment:
+    def segments(self, reference: str, before: str, after: str) -> list[Segment]:
         """Return the phrase for a reference; a zero byte around it stands for another one."""
+        match = _LOG_RE.fullmatch(reference)
+        if match is not None:
+            view = self._view(match["call"])
+            if view.record.tool_name == COMPARE_VALUES:
+                self._named_part = None
+                if match["path"] not in COMPARISON_PATHS or match["what"] is not None:
+                    raise _RejectedError(ReferenceProblem.NOT_SHOWABLE)
+                self._require_place(before, after)
+                try:
+                    return self._comparison(view, match["path"])
+                except UnclearPartError:
+                    raise _RejectedError(ReferenceProblem.UNCLEAR_PART) from None
+        return [self._segment(reference, before, after)]
+
+    def _comparison(self, view: CallView, path: str) -> list[Segment]:
+        """Return a comparison, with each value as if the answer referred to it itself."""
+        # Calculated again: the record could belong to another log.
+        result = logged_comparison(self._records.values(), view.record)
+        if result is None:
+            raise _RejectedError(ReferenceProblem.UNKNOWN_PATH)
+        words, count = self._wording, len(result.ascending)
+        title = {
+            "/smallest": words.smallest_of,
+            "/largest": words.largest_of,
+            "/ascending": words.ascending_of,
+        }[path].format(count)
+        if result.not_compared:
+            title += f" ({words.not_compared.format(len(result.not_compared))})"
+
+        def own(text: str) -> Segment:
+            return Segment(SegmentKind.LOGGED_VALUE, text, view.record.call_id, path)
+
+        segments = [own(f"{title}: ")]
+        for index, (reference, mark) in enumerate(self._ranked(result, path)):
+            if index:
+                segments.append(own(f"; {mark}: " if mark else "; "))
+            call_id, source_path = split_reference(reference)
+            source = self._view(call_id)
+            entry = source.entry(source_path)
+            assert entry is not None
+            phrase = self._phrase(source, entry, None, " = ")
+            segments.append(self._with_marks(phrase, source, entry, source_path, None))
+        return segments
+
+    def _ranked(self, result: Comparison, path: str) -> list[tuple[str, str]]:
+        """Return the references of an entry in their order, with the mark before each."""
+        words = self._wording
+        if path == "/ascending":
+            return [
+                (value.reference, words.like_previous if value.is_like_previous else "")
+                for value in result.ascending
+            ]
+        references = result.smallest if path == "/smallest" else result.largest
+        return [
+            (reference, words.like_it if index == 1 else "")
+            for index, reference in enumerate(references)
+        ]
+
+    def _segment(self, reference: str, before: str, after: str) -> Segment:
         named, self._named_part = self._named_part, None
         if match := _QUOTE_RE.fullmatch(reference):
             self._require_place(before, after)

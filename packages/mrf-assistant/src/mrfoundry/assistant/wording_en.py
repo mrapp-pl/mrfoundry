@@ -110,6 +110,12 @@ ENGLISH: Final = Wording(
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",
+    smallest_of="smallest of {} compared values",
+    largest_of="largest of {} compared values",
+    ascending_of="{} compared values, the smallest first",
+    not_compared="not compared: {} more of this name",
+    like_it="not distinguishable from it",
+    like_previous="not distinguishable from the one before",
     note=(
         "Values and warnings come from the program's calculations. The text around them was "
         "written by a language model and is not checked."

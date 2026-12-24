@@ -63,6 +63,16 @@ class Wording:
     """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
     other_text: str
     """An input text that is not that of the first calculation, with ``{}`` for its name."""
+    smallest_of: str
+    """The result of a comparison, with ``{}`` for the number of values compared."""
+    largest_of: str
+    ascending_of: str
+    not_compared: str
+    """The mark of a comparison that left out ``{}`` values of the same name."""
+    like_it: str
+    """Before the values that are not distinguishable from the smallest or largest one."""
+    like_previous: str
+    """The mark of a value that is not distinguishable from the one before it in the order."""
     note: str
     """The last line of every answer: what was checked and what was not."""
 

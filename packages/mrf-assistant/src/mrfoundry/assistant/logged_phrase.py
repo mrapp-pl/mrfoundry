@@ -103,6 +103,20 @@ class CallView:
         self.record = record
         self._shown_names: set[str] | None = None
 
+    @property
+    def data(self) -> Mapping[str, Any]:
+        """The data of the output."""
+        assert self.record.output is not None
+        return self.record.output.data
+
+    def leaves(self, key: str) -> Iterator[Entry]:
+        """Yield the single values of the output under a key, also the empty ones."""
+        for path in _statements(self.data):
+            entry = self.entry(path)
+            assert entry is not None
+            if entry.key == key and not isinstance(entry.value, tuple):
+                yield entry
+
     def entry(self, path: str) -> Entry | None:
         """Return the entry at a JSON Pointer in the output, ``None`` without one."""
         assert self.record.output is not None
@@ -464,6 +478,11 @@ def part_name(entry: Entry, wording: Wording) -> str | None:
     if part is None and names_its_item(entry):
         part = entry.levels[-3].key
     return None if part is None else f"{_part(part, wording).name} {entry.value}"
+
+
+def is_part_number(entry: Entry) -> bool:
+    """Return whether the entry is the number of a part and no value."""
+    return entry.key in _PART_KEYS or names_its_item(entry)
 
 
 def names_its_item(entry: Entry) -> bool:

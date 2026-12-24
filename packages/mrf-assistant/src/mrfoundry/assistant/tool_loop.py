@@ -47,6 +47,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord, ToolError
+from mrfoundry.assistant.comparison import COMPARE_VALUES, COMPARISON_PATHS
 from mrfoundry.assistant.logged_phrase import is_vector
 from mrfoundry.assistant.provider import (
     AssistantMessage,
@@ -117,8 +118,8 @@ ANSWER_NOTICE: Final = (
     "answer; describe it without the number. To repeat a number or a name that the engineer "
     "wrote, quote it exactly and on its own, such as [[quote:12 mm]]; the program shows the whole "
     "sentence of the engineer. Do not calculate, estimate, judge or compare, and use no words "
-    "that do, such as larger, above, compare, enough, limit, total or too: when a result says yes "
-    "or no to a comparison, put the reference of that yes or no; when none does, write 'No tool "
+    "that do, such as larger, above, compare, enough, limit, total or too: when a result has a "
+    "comparison, or says yes or no to one, put its reference; when none does, write 'No tool "
     "answers this question.' and give the values. If no tool gives a value, say that it is not "
     "available. Results hold for the inputs of the project only: when the engineer asks about "
     "another input, say that no tool calculates it. If there is none of something, put the "
@@ -306,7 +307,12 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
         return value
 
     content: dict[str, Any] = {"call_id": record.call_id}
-    if record.output is not None:
+    if record.output is not None and record.tool_name == COMPARE_VALUES:
+        data = plain["output"]["data"]
+        content["output"] = data | {
+            path[1:]: {"ref": reference(path), "items": data[path[1:]]} for path in COMPARISON_PATHS
+        }
+    elif record.output is not None:
         content["output"] = marked(plain["output"]["data"])
     if record.error is not None:
         content["error"] = _shown_error(record.error, hidden, repeats_model=record.inputs is None)
