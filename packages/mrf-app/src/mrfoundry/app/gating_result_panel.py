@@ -733,63 +733,33 @@ class GatingResultPanel(QDockWidget):
         # narrower than the choke, above it wider. Its own area is only in the English message.
         # The total has only the ingates that are not left out.
         some_left_out = self._rows is not None and any(row.left_out for row in self._rows.ingates)
-        # When a part of the poured mass may stay out of the mold, the pour time is not known.
-        whole_mass_can_fill = (
-            self._result is not None and self._result.value.whole_poured_mass_can_fill
-        )
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value < valid.min:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))
-            if not whole_mass_can_fill:
-                if some_left_out:
-                    return self.tr(
-                        "With the entered areas of the ingates below the metal level, {total} cm² "
-                        "in total, the smallest element of the gating system is narrower than the "
-                        "calculated choke of {choke} cm², so at the calculated effective head the "
-                        "flow is smaller than the calculated flow."
-                    ).format(total=total, choke=choke)
-                return self.tr(
-                    "With the entered ingate areas, {total} cm² in total, the smallest element of "
-                    "the gating system is narrower than the calculated choke of {choke} cm², so at "
-                    "the calculated effective head the flow is smaller than the calculated flow."
-                ).format(total=total, choke=choke)
             if some_left_out:
                 return self.tr(
-                    "With the entered areas of the ingates below the metal level, {total} cm² in "
-                    "total, the smallest element of the gating system is narrower than the "
-                    "calculated choke of {choke} cm², so the pour takes more time than the "
-                    "requested pour time."
+                    "With the entered areas of the ingates below the metal level, {total} cm² "
+                    "in total, the smallest element of the gating system is narrower than the "
+                    "calculated choke of {choke} cm², so at the calculated effective head the "
+                    "flow is smaller than the calculated flow."
                 ).format(total=total, choke=choke)
             return self.tr(
-                "With the entered ingate areas, {total} cm² in total, the smallest element of the "
-                "gating system is narrower than the calculated choke of {choke} cm², so the pour "
-                "takes more time than the requested pour time."
+                "With the entered ingate areas, {total} cm² in total, the smallest element of "
+                "the gating system is narrower than the calculated choke of {choke} cm², so at "
+                "the calculated effective head the flow is smaller than the calculated flow."
             ).format(total=total, choke=choke)
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value > valid.max:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
-            if not whole_mass_can_fill:
-                if some_left_out:
-                    return self.tr(
-                        "With the entered areas of the ingates below the metal level, {total} cm² "
-                        "in total, the smallest element of the gating system is wider than the "
-                        "calculated choke of {choke} cm², so at the calculated effective head the "
-                        "flow is larger than the calculated flow."
-                    ).format(total=total, choke=choke)
-                return self.tr(
-                    "With the entered ingate areas, {total} cm² in total, the smallest element of "
-                    "the gating system is wider than the calculated choke of {choke} cm², so at "
-                    "the calculated effective head the flow is larger than the calculated flow."
-                ).format(total=total, choke=choke)
             if some_left_out:
                 return self.tr(
-                    "With the entered areas of the ingates below the metal level, {total} cm² in "
-                    "total, the smallest element of the gating system is wider than the "
-                    "calculated choke of {choke} cm², so the pour takes less time than the "
-                    "requested pour time."
+                    "With the entered areas of the ingates below the metal level, {total} cm² "
+                    "in total, the smallest element of the gating system is wider than the "
+                    "calculated choke of {choke} cm², so at the calculated effective head the "
+                    "flow is larger than the calculated flow."
                 ).format(total=total, choke=choke)
             return self.tr(
-                "With the entered ingate areas, {total} cm² in total, the smallest element of the "
-                "gating system is wider than the calculated choke of {choke} cm², so the pour "
-                "takes less time than the requested pour time."
+                "With the entered ingate areas, {total} cm² in total, the smallest element of "
+                "the gating system is wider than the calculated choke of {choke} cm², so at "
+                "the calculated effective head the flow is larger than the calculated flow."
             ).format(total=total, choke=choke)
         return None
 
@@ -805,13 +775,13 @@ class GatingResultPanel(QDockWidget):
         if sizing.velocities is None:
             return self.tr(
                 "The metal level is too low to fill the casting, but the poured mass is that of "
-                "the whole casting. The choke and the flow are larger than needed to fill the part "
-                "that fills in the pour time."
+                "the whole casting. At the calculated effective head the choke and the flow are "
+                "larger than needed to fill the part that fills in the pour time."
             )
         return self.tr(
             "The metal level is too low to fill the casting, but the poured mass is that of "
-            "the whole casting. The choke, the flow and the ingate velocities are larger than "
-            "needed to fill the part that fills in the pour time."
+            "the whole casting. At the calculated effective head the choke, the flow and the "
+            "ingate velocities are larger than needed to fill the part that fills in the pour time."
         )
 
     def parameter_text(self, quantity: str, value: float | None) -> str | None:

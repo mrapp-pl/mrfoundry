@@ -93,7 +93,8 @@ the filter area to the choke area (one criterion is enough)". With both, the lar
 With a filter the sprue bottom must be the choke, that is, the smallest area of the gating system. A
 "pressurized" system with a filter is therefore calculated with a warning, unless you enter areas for
 the ingates: then the warning depends on whether the entered areas make the ingates the smallest
-element.
+element. Any other system gets the warning too when the ingates that are left below the metal level
+are the smallest element.
 
 ### The gate level
 
@@ -194,10 +195,10 @@ out, and a warning names it:
   that is left out keeps its share of the total ingate area.
 - The ingates that remain can together be narrower than the calculated choke. They are then the smallest
   element of the gating system, and less metal flows than calculated: the calculated flow, for which
-  the velocities are given, does not pass through them. A warning gives both areas. With areas from
-  the gating ratio it does not say that the pour takes longer, because a casting that fills only in
-  part needs less metal. With entered areas it says so only when the casting fills completely and has
-  no risers.
+  the velocities are given, does not pass through them. A warning gives both areas. It
+  compares the flow at the calculated effective head and does not say that the pour takes longer:
+  a casting that fills only in part needs less metal, and an ingate at another level than the
+  reference gate level has another head.
 - When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
   no ingate velocities.
 
@@ -238,8 +239,8 @@ The panels do not show this list. Keep it in mind when you use a result:
   mass is in the poured mass; the volume profile, and so the effective head, covers the casting alone.
   Whether the metal level reaches the riser tops is not checked.
 - With a metal level below the top of the casting the effective head is that of the part that fills,
-  but the poured mass is still that of the whole casting. The choke, the flow and the velocities are
-  then larger than those that fill that part in the pour time.
+  but the poured mass is still that of the whole casting. At the calculated effective head the
+  choke, the flow and the velocities are then larger than those that fill that part in the pour time.
 - The effective head and the choke use the reference gate level alone, also when the ingates lie at
   another level or at several levels. A warning says so.
 - An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
