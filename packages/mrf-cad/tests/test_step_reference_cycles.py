@@ -15,12 +15,8 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.STEPControl import STEPControl_Reader
 
 from mrfoundry.cad import read_step, write_step
-from mrfoundry.cad.step_io import (
-    _instance_references,
-    _parsed_model,
-    _reference_cycle,
-    _shape_reference_cycle,
-)
+from mrfoundry.cad.step_damage import _parsed_model, _reference_cycle, _shape_reference_cycle
+from mrfoundry.cad.step_entities import _instance_references
 
 BOX_M = (0.1, 0.2, 0.3)
 
