@@ -221,7 +221,7 @@ about 24 bytes more per voxel face, which is not counted; it matters only for a 
 thick. The process can hold 15 % more than all this for a while, because the C library keeps freed
 memory. The metal cells and the stored fields take the
 same as with the NumPy step, and the number of threads makes no difference. With outputs and more
-than 90 % metal the arrays take up to 5 % more than estimated. An alloy described by an
+than 70 % metal the arrays take up to 5 % more than estimated. An alloy described by an
 enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
 
 METAL_BYTES_PER_CELL: Final = 28
