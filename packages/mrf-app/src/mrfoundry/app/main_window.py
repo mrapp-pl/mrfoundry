@@ -33,8 +33,8 @@ foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kep
 project until File > Save.
 
 Analysis > Computation settings chooses a number of threads
-(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. No step of
-the analysis uses the number at present.
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. The
+distance field of the analysis and of the convergence check runs on that many threads.
 
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
@@ -96,6 +96,7 @@ from mrfoundry.app import (
     main_window_display,
     main_window_drop,
     main_window_gating,
+    main_window_gating_page,
     main_window_help,
     main_window_jobs,
     main_window_menus,
@@ -297,6 +298,7 @@ class MainWindow(QMainWindow):
     gating_result_panel: GatingResultPanel
     gating_inputs_action: QAction
     calculate_gating_action: QAction
+    export_gating_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -613,11 +615,11 @@ class MainWindow(QMainWindow):
         main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
-            self.tr(
-                "Choose a number of processor threads; it has no effect on the analysis at present"
-            )
+            self.tr("Choose how many processor threads the distance field of the analysis uses")
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        if self.plotter is not None:
+            self.plotter.setAccessibleName(self.tr("3D view"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))
         self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))
@@ -1106,8 +1108,8 @@ class MainWindow(QMainWindow):
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
-        This is the one save dialog of the window (new project, Save as, report and STEP
-        export).
+        This is the one save dialog of the window (new project, Save as, and the exports of the
+        report, the STEP solid and the gating calculation).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled, the final path is an existing folder, or the user declines to replace
@@ -1404,6 +1406,14 @@ class MainWindow(QMainWindow):
     def calculate_gating(self) -> bool:
         """Calculate the gating system with the inputs of the panel, in the background."""
         return main_window_gating.calculate(self)
+
+    def export_gating_page_dialog(self) -> bool:
+        """Ask for an HTML or PDF file and write the shown gating calculation to it."""
+        return main_window_gating_page.export_gating_page_dialog(self)
+
+    def export_gating_page(self, output: Path) -> bool:
+        """Write the shown gating calculation to ``output``, as HTML or PDF."""
+        return main_window_gating_page.export_gating_page(self, output)
 
     def _update_gating(self) -> None:
         main_window_gating.update_gating(self)

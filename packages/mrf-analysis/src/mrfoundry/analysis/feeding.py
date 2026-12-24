@@ -89,9 +89,9 @@ a chill. Its value, the largest deficit, is how much padding that would take.
 The inversion, by contrast, compares the hot spots of two zones, which can differ by any
 amount. A difference of two values of the distance field is only taken as real when it is
 larger than ``analysis.min_prominence_m``, the threshold that :func:`find_hot_spots` uses
-for the same purpose (by default one voxel diagonal, the bound on how much the distance
-field overestimates the true distance). An inversion not larger than that tolerance is not
-reported. The tolerance is recorded in the provenance.
+for the same purpose (by default one voxel diagonal; see "Threshold" in :mod:`.hot_spots`).
+An inversion not larger than that tolerance is not reported. The tolerance is recorded in the
+provenance.
 
 Warnings (rule 11)
 ------------------
@@ -122,6 +122,7 @@ import numpy as np
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, HotSpotAnalysis
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, WarningCode
 
 __all__ = [
@@ -534,6 +535,27 @@ def _inversion(
     return worst, worst_m
 
 
+def _neck_texts_mm(neck_radius_m: float, peak_radius_m: float) -> tuple[str, str]:
+    """The radius of a neck and the larger one of the hot spot behind it, in millimeters, for
+    a message: two decimals, or more where these would not write the neck as the thinner.
+    Both get the same decimals, so that their difference agrees with the deficit."""
+    peak_mm = peak_radius_m * 1e3
+    # The conversion can round a neck radius just below that of the hot spot onto it.
+    neck_mm = min(neck_radius_m * 1e3, math.nextafter(peak_mm, -math.inf))
+    decimals = 2
+    # Ends: every float has a finite decimal expansion.
+    while (neck_text := f"{neck_mm:.{decimals}f}") == (peak_text := f"{peak_mm:.{decimals}f}"):
+        decimals += 1
+    return neck_text, peak_text
+
+
+def _difference_text_mm(difference_m: float) -> str:
+    """A difference of radii above 0, in millimeters, for a message: two decimals, or more
+    where these would write it as 0."""
+    text, _ = outside_limit_texts(difference_m * 1e3, 0.0, side="above", value_spec=".2f")
+    return text
+
+
 def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> FeedingAnalysis:
     """Feeding routes and the Heuvers check for every zone without a riser (module
     docstring).
@@ -649,24 +671,24 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         if max_deficit_m > 0.0:
             worst = max(checks, key=lambda check: check.deficit_m)  # first of equal ones
             x, y, z = (value * 1e3 for value in worst.position_m)
+            neck_text, peak_text = _neck_texts_mm(worst.neck_radius_m, worst.far_peak_radius_m)
             message = (
                 f"zone {zone} has no riser of its own and is an isolated hot spot: from the "
                 f"riser on zone {path[-1]} it can only be fed through necks thinner than the "
                 f"hot spot behind them (Heuvers criterion); the worst, between zones "
                 f"{worst.far_zone} and {worst.near_zone} at voxel {worst.far_index} "
                 f"({x:.1f}, {y:.1f}, {z:.1f}) mm, has a radius of "
-                f"{worst.neck_radius_m * 1e3:.2f} mm against "
-                f"{worst.far_peak_radius_m * 1e3:.2f} mm of hot spot {worst.far_peak_zone}"
+                f"{neck_text} mm against {peak_text} mm of hot spot {worst.far_peak_zone}"
             )
             if inversion is not None:
                 message += (
                     f"; zone {inversion[0]}, farther from the riser, is thicker than zone "
-                    f"{inversion[1]} by {inversion_m * 1e3:.2f} mm, so padding the necks "
-                    f"alone is not enough"
+                    f"{inversion[1]} by {_difference_text_mm(inversion_m)} mm, so padding the "
+                    f"necks alone is not enough"
                 )
             message += (
                 f": give the zone its own riser, pad the necks on its route by up to "
-                f"{max_deficit_m * 1e3:.2f} mm of radius, or put a chill on it"
+                f"{_difference_text_mm(max_deficit_m)} mm of radius, or put a chill on it"
             )
             warnings.append(
                 RuleWarning(

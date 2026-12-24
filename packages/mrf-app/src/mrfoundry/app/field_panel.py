@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
+from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
@@ -38,6 +40,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -67,6 +70,7 @@ from mrfoundry.app.wall_text import (
     voxels_across_wall_text,
     wall_not_determined,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -87,12 +91,17 @@ from mrfoundry.mesh.material_domain import (
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
+    OPEN_TOP_AREA_RATIO_QUANTITY,
 )
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
+)
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
 )
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
@@ -101,10 +110,12 @@ from mrfoundry.workflow.gating import (
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
+from mrfoundry.workflow.solidification import PROFILE_MATERIALS_QUANTITY
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -616,9 +627,27 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them is too large. Give a finer voxel "
+                "closed and the distance field next to them can be too large. Give a finer voxel "
                 "spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
+            return self.tr(
+                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
+                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
+                "the whole casting is measured to voxel centers "
+                "outside it and not to its surface: distances can be too large by up to about "
+                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
+                "if they form one casting."
+            ).format(diagonal=self.mm(warning.valid_min))
+        if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
+            return self.tr(
+                "The distance fields at h and h/2 are not measured the same way: separate bodies "
+                "lie less than one voxel diagonal apart on one of the two grids only, so part of "
+                "the difference between the grids comes from that and not from the voxel size. "
+                "Use a voxel spacing at which neither grid warns about such a gap."
+            )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(
                 "{share} % of the surface lies on sections with fewer voxels across them than "
@@ -648,12 +677,39 @@ class FieldPanel(QDockWidget):
                 "inverted, so it gives no reference volume for the voxel volume of the zones. "
                 "Repair the model."
             )
+        if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The solidification modulus cannot be checked: it is not known how much the "
+                "bodies of the model overlap, or the voxel grid counts more overlap than the "
+                "bodies have volume, so the voxel volume has no reference volume. Repair the "
+                "model or give a finer voxel spacing."
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
                 "has no voxel of the casting nearby, so its cooling area is not counted. Give "
                 "a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == SURFACE_BORDER_WIDTH_QUANTITY and warning.value is not None:
+            width, _ = outside_limit_texts(warning.value, 1.0, side="above", value_spec=".3g")
+            return self.tr(
+                "The surface of the casting is large for this voxel spacing: the borders "
+                "between the parts of the surface are resolved to {width} voxel edges instead "
+                "of 1, so the cooling area and the modulus of a small feeding zone can be wrong. "
+                "A finer voxel spacing does not help."
+            ).format(width=self.number(width))
+        if warning.quantity == PROFILE_MATERIALS_QUANTITY:
+            return self.tr(
+                "The materials come from a foundry profile that is a draft: its values are not "
+                "reviewed and released."
+            )
+        if warning.quantity == SURFACE_BODIES_QUANTITY:
+            return self.tr(
+                "The bodies of the surface mesh cannot be told apart. Where they touch or "
+                "overlap, faces inside the casting count as casting surface, so the cooling "
+                "area can be too large and the solidification modulus too small. Join the "
+                "bodies into one in the CAD program, or repair the orientation of the triangles."
+            )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."
@@ -754,6 +810,12 @@ class FieldPanel(QDockWidget):
                 "there wrong by this factor. A finer voxel spacing does not change the factor for "
                 "an oblique or curved surface."
             ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        if warning.quantity == OPEN_TOP_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces of an open riser or casting top have {ratio} times its area, so "
+                "a solidification simulation takes the heat lost through it wrong by about this "
+                "factor. A finer voxel spacing makes the difference smaller."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
         if warning.quantity == INTERFACE_RATIO_UNCERTAINTY_QUANTITY and warning.value is not None:
             return self.tr(
                 "Where metal bodies meet, the metal surface is known only to {percent} %, so the "
@@ -799,10 +861,11 @@ class FieldPanel(QDockWidget):
                 "shape. Their mass is in the poured mass."
             )
         if warning.quantity == POURED_MASS_QUANTITY:
+            # What is too large because of it depends on what the result has: the panel with the
+            # gating result says that.
             return self.tr(
                 "The metal level is too low to fill the casting, but the poured mass is that of "
-                "the whole casting. The choke, the flow and the ingate velocities are larger than "
-                "needed to fill the part that fills in the pour time."
+                "the whole casting."
             )
         if warning.quantity == INGATE_LEVEL_QUANTITY and warning.value is not None:
             return self.tr(
@@ -826,7 +889,16 @@ class FieldPanel(QDockWidget):
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
             return self.tr(
                 "With the entered ingate areas the smallest element of the gating system is not "
-                "the calculated choke, so the pour does not take the requested pour time."
+                "the calculated choke, so at the calculated effective head the flow is not the "
+                "calculated flow."
+            )
+        if warning.quantity == OPEN_INGATE_AREA_QUANTITY:
+            return self.tr(
+                "The ingates below the metal level, with their areas from the gating ratio, are "
+                "together narrower than the calculated choke. They are the smallest element of the "
+                "gating system, because the choke by the gating ratio counts all ingates, also "
+                "those left out. At the calculated effective head the flow is smaller than the "
+                "calculated flow, for which the ingate velocities are given."
             )
         if warning.quantity == ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
             return self.tr(

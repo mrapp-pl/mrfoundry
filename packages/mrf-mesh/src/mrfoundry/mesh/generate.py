@@ -188,9 +188,10 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.shells import find_shells, on_material_boundary
+from mrfoundry.geometry.shells import MaterialBoundary, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
@@ -233,6 +234,7 @@ from mrfoundry.mesh.resolution import (
     wall_count_band_voxels,
     wall_resolution_check,
 )
+from mrfoundry.mesh.surface_distance import require_mesh_in_grid
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelization import MaterialFill, fill_material, require_watertight
 
@@ -391,6 +393,10 @@ class GeneratedVoxelGrid:
             :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
             of the provenance, and left out of equality, hash and ``repr``: a result
             compares as its grid and parameters alone.
+        surface_mesh: The surface mesh the grid was generated from, for the analyses that
+            measure to the surface itself (:func:`~mrfoundry.mesh.surface_distance.
+            surface_distance`); ``None`` for a result built without it. Not part of the
+            provenance, and left out of equality, hash and ``repr``.
         denser_spacing_m: Largest voxel edge of the denser grid that the thin-section
             warning in :attr:`warnings` proposes, exactly as its message states it (rounded
             down to six significant digits); ``None`` when no denser grid is proposed.
@@ -416,6 +422,7 @@ class GeneratedVoxelGrid:
     located_fill_check: LocatedFillCheck | None = dataclasses.field(
         default=None, compare=False, repr=False
     )
+    surface_mesh: SurfaceMesh | None = dataclasses.field(default=None, compare=False, repr=False)
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool | None = None
 
@@ -665,12 +672,7 @@ class _FillSource:
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
         if len(structure.shells) > 1:
-
-            def on_boundary(
-                points: NDArray[np.float64], index: NDArray[np.int64]
-            ) -> NDArray[np.bool_]:
-                return on_material_boundary(surface_mesh, structure, points, index)
-
+            on_boundary = MaterialBoundary(surface_mesh, structure)
         return cls(triangles, weights, volume, inward, on_boundary)
 
     def fill(self, layout: GridLayout) -> MaterialFill:
@@ -690,8 +692,7 @@ class _FillSource:
 
         def is_edge(index: tuple[int, int, int]) -> bool:
             center_m = origin_m + (np.asarray(index) + 0.5) * spacing_m
-            rate = contacts.growth_rate(center_m, grid.max_spacing_m)
-            return rate is not None and rate > EDGE_GROWTH_RATE
+            return contacts.grows_faster(center_m, grid.max_spacing_m, EDGE_GROWTH_RATE)
 
         return estimate_thinnest_wall(grid, parallel=parallel, is_edge=is_edge)
 
@@ -938,9 +939,11 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
         f"voxels) is unreliable: {stop}"
     ]
     if change is not None:
+        change_text, allowed_text = outside_limit_texts(
+            change, ESTIMATE_STABILITY_VOXELS, side="above", value_spec=".2f"
+        )
         details.append(
-            f"it changed by {change:.2f} voxels in the last pass "
-            f"(at most {ESTIMATE_STABILITY_VOXELS:g} allowed)"
+            f"it changed by {change_text} voxels in the last pass (at most {allowed_text} allowed)"
         )
     hidden = estimate.hidden_thickness_m
     if hidden is not None and _hidden_ridge_open(estimate):
@@ -958,6 +961,7 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
 
 
 def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleWarning:
+    used_text, target_text = outside_limit_texts(used_m, target_m, side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity="spacing_m",
@@ -965,7 +969,7 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
         valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
         message=(
             f"the cell limit of {max_cells} cells forces a voxel spacing of "
-            f"{used_m:.6g} m instead of {target_m:.6g} m"
+            f"{used_text} m instead of {target_text} m"
         ),
     )
 
@@ -1250,6 +1254,7 @@ def generate_voxel_grid(
         fill_check=fill,
         thinnest_wall_uncertainty_m=uncertainty,
         located_fill_check=located,
+        surface_mesh=surface_mesh,
         denser_spacing_m=denser,
         denser_spacing_confirmed=confirmed,
     )
@@ -1294,15 +1299,7 @@ def locate_grid_quality(
     """
     require_watertight(surface_mesh)
     grid = generated.grid
-    low = np.asarray(grid.origin_m)
-    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
-    bounds = surface_mesh.bounds_m
-    if np.any(bounds[0] < low) or np.any(bounds[1] > high):
-        raise ValueError(
-            "the surface mesh does not fit in the voxel grid: the grid was not generated "
-            f"from it (mesh bounds {bounds.tolist()}, grid from {low.tolist()} to "
-            f"{high.tolist()} m)"
-        )
+    require_mesh_in_grid(surface_mesh, grid)
     fill = generated.fill_check
     if fill is not None:
         thin_section_m = fill.thin_section_m

@@ -17,9 +17,20 @@ Surface attribution
 Every triangle of the surface mesh is split into ``s x s`` congruent sub-triangles, with
 ``s`` chosen so that a sub-triangle edge is at most the smallest voxel edge
 (:data:`SURFACE_SAMPLES_PER_VOXEL_EDGE` per edge); the centroid of each sub-triangle carries
-its area. The areas of all sub-triangles add up to the triangle area exactly, so a region
+its area. A long, thin triangle would get far more sub-triangles than its area needs, because
+``s`` follows from its length alone. A triangle whose squared longest edge is more than
+:data:`_SLENDER_RATIO` times its area is therefore cut across that edge into strips first,
+about as wide as they are high or, for a lower triangle, as long as a voxel edge
+(:func:`_strips`); the triangles of the strips are then split in the same way. So the number of
+samples follows the area, or the length where a triangle is thinner than a voxel edge.
+The areas of all sub-triangles add up to the triangle area exactly, so a region
 that owns the whole surface gets exactly the mesh area: the only discretization error of
 ``A`` is the attribution along the borders between regions, at most about one voxel wide.
+When this takes more than :data:`MAX_SURFACE_SAMPLES` samples, all of them are made larger
+alike, and the borders are resolved to the edge of the larger samples
+(``SurfaceAttribution.border_width_voxels``); :func:`coarse_samples_warning` then gives a
+warning.
+
 A sample point is attributed to the region of the nearest voxel center with a nonzero
 label among the 27 voxels around it. A point with no labeled voxel among them lies on a
 part of the solid the grid does not resolve (a wall thinner than a voxel, compare
@@ -41,13 +52,21 @@ twice, once per body, and the faces of a body that reach into another body once.
 is casting surface. A sample point counts as cooling surface only when it lies on the
 boundary of the material (:func:`mrfoundry.geometry.shells.on_material_boundary`, the test
 the voxel grid generation uses for its unresolved-surface check); its area is otherwise
-*internal* (``internal_area_m2``) and enters neither ``A`` nor the unattributed area. For
-this the triangles are joined into a surface mesh again (equal vertices merged, touching
-bodies separated as on import, :mod:`mrfoundry.geometry.mesh_cleanup`) and split into
-closed shells. Two bodies that share a whole triangle cannot be told apart after that: the
-surface then has no usable shells, and all of it counts as casting surface. A caller that
-knows the bodies gives a surface mesh in which each of them has vertices of its own
-(:func:`attribute_surface_mesh`); its shells are taken as they are.
+*internal* (``internal_area_m2``) and enters neither ``A`` nor the unattributed area.
+
+For this the bodies must be told apart. A closed surface mesh in which every body has
+vertices of its own, as after an import, gives them: its shells are taken as they are. Bare
+triangles, or a mesh that is not closed vertex by vertex, are joined into a surface mesh first
+(equal vertices merged, touching bodies separated as on import,
+:mod:`mrfoundry.geometry.mesh_cleanup`). Two overlapping bodies that share a complete edge or
+a whole triangle cannot always be told apart after that, so a caller that has the mesh gives
+the mesh, not its triangles. Where the bodies stay unknown, all of the surface counts as
+casting surface. If two of them can then have surface inside each other,
+``SurfaceAttribution.bodies_known`` is false, and :func:`unknown_bodies_warning` gives a
+warning. All of this needs a closed surface; an open one is not detected here.
+Limit: joined triangles of two bodies with inner corners at a shared loop of edges can be
+separated the wrong way round. The area is then wrong without this warning; a mesh whose bodies
+have vertices of their own is not affected.
 
 A surface with one shell has no internal surface, and only the sample points of triangles
 near another shell are tested. Example: a 100 mm cube with a riser of the same footprint,
@@ -70,13 +89,14 @@ those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both outer surfac
 Memory
 ------
 
-The attribution keeps two numbers per surface sample: the area it carries and the region
-it goes to (8 bytes each); while the areas are built, their parts and the joined array are
-alive together (16 bytes). The sample points, their voxels, the labels around them and the
-internal-surface test are computed for at most ``_CHUNK`` samples at a time, and the 27
-voxels around a point are visited one after the other. The label array is used as given,
-without a copy (a boolean mask as a ``uint8`` view); checking it takes a few one-byte arrays
-of the grid. The measured memory is in :mod:`mrfoundry.analysis.modulus`, "Memory".
+The attribution keeps nothing per surface sample. The sample points, their areas, their
+voxels, the labels around them and the internal-surface test are computed for at most
+``_CHUNK`` samples at a time, and the 27 voxels around a point are visited one after the
+other; only a running sum of the area is kept per region. The strips of the long, thin
+triangles are built for about ``_SPLIT_PIECES`` pieces at a time, or for one triangle.
+The label array is used as given, without a copy (a boolean mask as a ``uint8`` view);
+checking it takes a few one-byte arrays of the grid. The measured memory is in
+:mod:`mrfoundry.analysis.modulus`, "Memory".
 
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
@@ -92,20 +112,25 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
-from mrfoundry.geometry.shells import ShellStructure, find_shells, on_material_boundary
+from mrfoundry.geometry.shells import ShellRole, ShellStructure, find_shells, on_material_boundary
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "MAX_SURFACE_SAMPLES",
+    "SURFACE_BODIES_QUANTITY",
+    "SURFACE_BORDER_WIDTH_QUANTITY",
     "SURFACE_SAMPLES_PER_VOXEL_EDGE",
     "SurfaceAttribution",
     "attribute_labels",
     "attribute_surface",
-    "attribute_surface_mesh",
     "checked_labels",
     "checked_triangles",
+    "coarse_samples_warning",
+    "unknown_bodies_warning",
 ]
 
 SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
@@ -113,19 +138,35 @@ SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
 parameter, not a physical constant."""
 
 MAX_SURFACE_SAMPLES: Final = 4_000_000
-"""Target number of surface sample points; above it the subdivision is made coarser (the
-total area stays exact, only the attribution along region borders gets coarser). It is not
-a hard bound: every subdivision is scaled by one common factor and rounded down, but every
-triangle keeps at least one sample, so the samples are at most this many plus the number of
-triangles kept at one sample. A mesh with more triangles than this gets at least one sample
-per triangle, so its samples grow with the triangle count, up to the number of triangles
-plus this many, because large triangles still keep a coarser subdivision. A software limit,
-not a physical constant."""
+"""Largest number of surface sample points beyond the one that every triangle takes; above it
+all samples are made larger alike (the total area stays exact, only the attribution along
+region borders gets coarser). A software limit, not a physical constant."""
+
+SURFACE_BORDER_WIDTH_QUANTITY: Final = "surface_border_width_voxels"
+"""Quantity of the warning that the limit on the surface samples makes the borders of the
+regions on the surface coarser than the grid."""
+
+SURFACE_BODIES_QUANTITY: Final = "surface_bodies"
+"""Quantity of the warning that the bodies of the surface cannot be told apart."""
 
 # Number of surface sample points attributed at once: it bounds the working memory of the
 # attribution that does not grow with the surface (module docstring, "Memory"). A software
 # parameter.
 _CHUNK: Final = 65_536
+# Squared longest edge over the area of a triangle above which it is slender. Splitting a
+# triangle into ``s x s`` takes at most this many samples per squared edge of area; the value
+# is 2.3 for an equilateral triangle, 4 for half a square and 5 for half a 1 x 2 rectangle.
+# A software parameter.
+_SLENDER_RATIO: Final = 8.0
+# About how many pieces the slender triangles cut at once have. A software parameter for
+# memory; the order of the samples, and so the last digits of the sums, depend on it.
+_SPLIT_PIECES: Final = 32_768
+# How much narrower than its largest width a strip of a slender triangle is made: above the
+# rounding of its diagonal. A numerical tolerance.
+_WIDTH_RTOL: Final = 1e-9
+# Relative accuracy of the sample edge that keeps the samples to the limit. A software
+# parameter.
+_EDGE_RTOL: Final = 1e-3
 # Owner of a sample point on internal surface (module docstring, "Internal surface") while
 # the attribution runs; region labels are never negative. A marker, not a number.
 _INTERNAL: Final = -1
@@ -168,12 +209,22 @@ class SurfaceAttribution:
             material (faces where separate bodies touch or overlap, and the second copy of
             a face that two overlapping bodies share, module docstring); not casting
             surface.
+        border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
+            :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
+            regions and around the internal surface are resolved to this width. 1 also when
+            one region is the whole casting and no two bodies are near each other, because
+            then there is no such border.
+        bodies_known: Whether the bodies of the surface could be told apart (module docstring,
+            "Internal surface"). If not, the internal surface is part of the areas above. Also
+            true for bodies that are apart from each other, which have no internal surface.
     """
 
     area_by_label_m2: dict[int, float]
     unattributed_area_m2: float
     total_area_m2: float
     internal_area_m2: float = 0.0
+    border_width_voxels: float = 1.0
+    bodies_known: bool = True
 
     @property
     def casting_area_m2(self) -> float:
@@ -187,6 +238,45 @@ class SurfaceAttribution:
         if casting <= 0.0:
             return 0.0
         return self.unattributed_area_m2 / casting
+
+
+def coarse_samples_warning(attribution: SurfaceAttribution) -> RuleWarning | None:
+    """The warning that the borders on the surface are coarser than the grid (rule 11), or
+    ``None``."""
+    width = attribution.border_width_voxels
+    if width <= 1.0:
+        return None
+    width_text, limit_text = outside_limit_texts(width, 1.0, side="above", value_spec=".3g")
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=SURFACE_BORDER_WIDTH_QUANTITY,
+        value=width,
+        valid_range=ValidityRange(min=0.0, max=1.0, unit="1"),
+        message=(
+            f"the surface of the casting is large for this voxel spacing: the limit of "
+            f"{MAX_SURFACE_SAMPLES} surface samples resolves the borders between the parts of "
+            f"the surface to {width_text} voxel edges instead of {limit_text}, so the cooling "
+            f"area of a small region can be wrong; a finer voxel spacing does not help"
+        ),
+    )
+
+
+def unknown_bodies_warning(attribution: SurfaceAttribution) -> RuleWarning | None:
+    """The warning that the surface inside other bodies is counted too, because the bodies
+    cannot be told apart (rule 11), or ``None``."""
+    if attribution.bodies_known:
+        return None
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=SURFACE_BODIES_QUANTITY,
+        message=(
+            "the bodies of the surface mesh cannot be told apart, because their triangles are "
+            "not consistently oriented or share edges; where bodies touch or overlap, the "
+            "faces inside the casting count as casting surface, so the cooling area can be too "
+            "large and the modulus too small; join the bodies into one in the CAD program, or "
+            "repair the orientation of the triangles"
+        ),
+    )
 
 
 def checked_triangles(triangles_m: ArrayLike) -> NDArray[np.float64]:
@@ -249,75 +339,270 @@ def _barycentric_centroids(s: int, low: int, high: int) -> NDArray[np.float64]:
 
 
 @dataclass(frozen=True)
+class _Pieces:
+    """Triangles whose sub-triangles are the samples: ordinary triangles of the surface as
+    they are, slender ones in the pieces of :func:`_strips`."""
+
+    corners: NDArray[np.float64]
+    """Shape ``(pieces, 3, 3)``."""
+    areas: NDArray[np.float64]
+    face: NDArray[np.int64]
+    """Triangle of the surface that each piece belongs to."""
+    subdivision: NDArray[np.int64]
+
+
+@dataclass(frozen=True)
+class _SampleBlock:
+    """Consecutive sample points (:meth:`_SurfaceSamples.blocks`)."""
+
+    points: NDArray[np.float64]
+    weights: NDArray[np.float64]
+    """Area carried by each point."""
+    face: NDArray[np.int64]
+    """Triangle of the surface each point lies on."""
+    batch: NDArray[np.int64]
+    """Number of the batch of each point: an ordinary triangle, or the slender triangles cut
+    into strips at once. The points of a batch are consecutive, also over several blocks, and
+    no other batch has points of its triangles."""
+
+
+@dataclass(frozen=True)
+class _Slenderness:
+    """What the number of samples of the triangles depends on."""
+
+    longest: NDArray[np.float64]
+    areas: NDArray[np.float64]
+    height: NDArray[np.float64]
+    """Height over the longest edge."""
+    share: NDArray[np.float64]
+    """Where the foot of that height divides the longest edge, from 0 to 1."""
+
+    @classmethod
+    def of(cls, triangles: NDArray[np.float64]) -> _Slenderness:
+        sides = triangles[:, [1, 2, 0]] - triangles
+        areas = 0.5 * np.linalg.norm(np.cross(sides[:, 0], sides[:, 1]), axis=1)
+        lengths = np.linalg.norm(sides, axis=2)
+        rows, side = np.arange(len(triangles)), np.argmax(lengths, axis=1)
+        longest = lengths[rows, side]
+        with_area = areas > 0.0
+        height = np.zeros(len(triangles))
+        np.divide(2.0 * areas, longest, out=height, where=with_area)
+        # From the start of the longest edge to the opposite corner.
+        to_apex = -sides[rows, (side + 2) % 3]
+        share = np.zeros(len(triangles))
+        along = np.einsum("ij,ij->i", to_apex, sides[rows, side])
+        np.divide(along, longest**2, out=share, where=with_area)
+        return cls(longest, areas, height, np.clip(share, 0.0, 1.0))
+
+    def counts(self, edge_m: float) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+        """Samples of every triangle, and which are cut into strips first.
+
+        A slender triangle longer than ``edge_m`` is cut when that takes fewer samples. The
+        count is exact for the others and at most this many for a triangle that is cut.
+        """
+        split = np.where(self.areas > 0.0, np.maximum(np.ceil(self.longest / edge_m), 1.0), 1.0)
+        counts = split**2
+        candidates = np.flatnonzero((split > 1.0) & (self.longest**2 > _SLENDER_RATIO * self.areas))
+        longest, height = self.longest[candidates], self.height[candidates]
+        width = _strip_width(height, edge_m)
+        pieces = np.zeros(len(candidates))
+        for part in (self.share[candidates], 1.0 - self.share[candidates]):
+            # The strip at the tip is one triangle, every other one two.
+            strips = np.maximum(np.ceil(part * longest / width), 1.0)
+            pieces += np.where(part > 0.0, 2.0 * strips - 1.0, 0.0)
+        cut = pieces * np.maximum(np.ceil(np.hypot(width, height) / edge_m), 1.0) ** 2
+        fewer = cut < counts[candidates]
+        slender = np.zeros(len(split), dtype=bool)
+        slender[candidates[fewer]] = True
+        counts[candidates[fewer]] = cut[fewer]
+        return counts, slender
+
+
+@dataclass(frozen=True)
 class _SurfaceSamples:
     """Sample points of the surface (module docstring), produced in bounded blocks.
 
-    The points are ordered by subdivision, then by triangle, then by sub-triangle; the
-    areas they carry (``weights``, in the same order) add up to the mesh area. The points of
-    one triangle are therefore consecutive.
+    First come those of the ordinary triangles, the most finely divided first, then by
+    triangle, then by sub-triangle. Those of the slender triangles follow, a group of
+    triangles at a time (:data:`_SPLIT_PIECES`), in the order of their pieces
+    (:func:`_strips`). The areas they carry add
+    up to the mesh area.
     """
 
-    a: NDArray[np.float64]
-    e1: NDArray[np.float64]
-    e2: NDArray[np.float64]
-    subdivision: NDArray[np.int64]
-    weights: NDArray[np.float64]
+    triangles: NDArray[np.float64]
+    areas: NDArray[np.float64]
+    longest: NDArray[np.float64]
+    counts: NDArray[np.float64]
+    """Samples of each triangle (:meth:`_Slenderness.counts`)."""
+    slender: NDArray[np.bool_]
+    """The triangles that are cut into strips."""
+    edge_m: float
+    """Largest edge of a sub-triangle: the edge asked for, or a longer one that keeps the
+    samples to :data:`MAX_SURFACE_SAMPLES`."""
 
     @classmethod
     def of(cls, triangles: NDArray[np.float64], edge_m: float) -> _SurfaceSamples:
-        a = triangles[:, 0]
-        e1 = triangles[:, 1] - a
-        e2 = triangles[:, 2] - a
-        areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
-        longest = np.max(
-            np.linalg.norm(np.stack([e1, e2, triangles[:, 2] - triangles[:, 1]]), axis=2), axis=0
-        )
-        subdivision = np.maximum(np.ceil(longest / edge_m), 1.0)
-        total = float(np.sum(subdivision**2))
-        if total > MAX_SURFACE_SAMPLES:
-            subdivision = np.maximum(
-                np.floor(subdivision * math.sqrt(MAX_SURFACE_SAMPLES / total)), 1.0
-            )
-        counts = subdivision.astype(np.int64)
-        # Every sub-triangle carries an equal share of its triangle's area.
-        weights = [
-            np.repeat(areas[counts == s] / float(s * s), int(s * s)) for s in np.unique(counts)
-        ]
-        return cls(a, e1, e2, counts, np.concatenate(weights) if weights else np.zeros(0))
+        shape = _Slenderness.of(triangles)
 
-    def blocks(self, size: int) -> Iterator[tuple[int, NDArray[np.float64], NDArray[np.int64]]]:
-        """``(index of the first point, points, triangle of each point)`` in blocks of at
-        most ``size`` points.
+        def beyond_one_each(edge: float) -> float:
+            return float(np.sum(shape.counts(edge)[0] - 1.0))
 
-        The sub-triangles of a triangle with more of them than ``size`` are split over
-        several blocks.
+        if beyond_one_each(edge_m) > MAX_SURFACE_SAMPLES:
+            # No triangle takes a second sample at an edge as long as its longest one, here
+            # a little longer against rounding.
+            low, high = 1.0, float(shape.longest.max()) / edge_m * (1.0 + _EDGE_RTOL)
+            while high > low * (1.0 + _EDGE_RTOL):
+                middle = math.sqrt(low * high)
+                if beyond_one_each(middle * edge_m) > MAX_SURFACE_SAMPLES:
+                    low = middle
+                else:
+                    high = middle
+            edge_m *= high
+        counts, slender = shape.counts(edge_m)
+        return cls(triangles, shape.areas, shape.longest, counts, slender, edge_m)
+
+    def blocks(self, size: int) -> Iterator[_SampleBlock]:
+        """The sample points in blocks of at most ``size`` points.
+
+        The sub-triangles of a piece with more of them than ``size`` are split over
+        several blocks. The order of the points does not depend on ``size``.
         """
-        begin = 0
-        for s in np.unique(self.subdivision).tolist():
-            index = np.flatnonzero(self.subdivision == s)
-            count = s * s
-            if count <= size:
-                # Whole triangles, as many as fit in a block.
-                parts = [
-                    (index[f : f + size // count], 0, count)
-                    for f in range(0, len(index), size // count)
-                ]
-            else:
-                # One triangle at a time, its sub-triangles in several blocks.
-                parts = [
-                    (index[f : f + 1], low, min(low + size, count))
-                    for f in range(len(index))
-                    for low in range(0, count, size)
-                ]
-            for part, low, high in parts:
-                uv = _barycentric_centroids(s, low, high)
-                points = (
-                    self.a[part, None, :]
-                    + uv[None, :, :1] * self.e1[part, None, :]
-                    + uv[None, :, 1:] * self.e2[part, None, :]
-                ).reshape(-1, 3)
-                yield begin, points, np.repeat(part, high - low)
-                begin += len(points)
+        ordinary = np.flatnonzero(~self.slender)
+        yield from _piece_blocks(
+            _Pieces(
+                self.triangles[ordinary],
+                self.areas[ordinary],
+                ordinary,
+                _subdivision(self.longest[ordinary], self.areas[ordinary], self.edge_m),
+            ),
+            ordinary,
+            size,
+        )
+        slender = np.flatnonzero(self.slender)
+        cumulative = np.cumsum(self.counts[slender])
+        start, batch = 0, len(self.triangles)
+        while start < len(slender):
+            before = float(cumulative[start - 1]) if start > 0 else 0.0
+            stop = int(np.searchsorted(cumulative, before + _SPLIT_PIECES, side="right"))
+            part = slender[start : max(stop, start + 1)]
+            pieces = _strips(self.triangles[part], self.areas[part], part, self.edge_m)
+            yield from _piece_blocks(pieces, np.full(len(pieces.face), batch), size)
+            start += len(part)
+            batch += 1
+
+
+def _subdivision(
+    longest: NDArray[np.float64], areas: NDArray[np.float64], edge_m: float
+) -> NDArray[np.int64]:
+    """``s`` of each triangle; 1 for one without area, whose samples carry nothing."""
+    split = np.where(areas > 0.0, np.ceil(longest / edge_m), 1.0)
+    result: NDArray[np.int64] = np.maximum(split, 1.0).astype(np.int64)
+    return result
+
+
+def _strip_width(height: NDArray[np.float64], edge_m: float) -> NDArray[np.float64]:
+    """Largest width of the strips of a slender triangle of this height over its longest edge.
+
+    The diagonal of a strip is no longer than ``edge_m`` where the height allows it; a higher
+    triangle gets strips as wide as they are high.
+    """
+    narrow = np.sqrt(np.maximum(edge_m**2 - height**2, 0.0))
+    # A little less, so that rounding does not make the diagonal longer than the edge.
+    width: NDArray[np.float64] = (1.0 - _WIDTH_RTOL) * np.maximum(height, narrow)
+    return width
+
+
+def _strips(
+    corners: NDArray[np.float64],
+    areas: NDArray[np.float64],
+    face: NDArray[np.int64],
+    edge_m: float,
+) -> _Pieces:
+    """Slender triangles cut across their longest edge into strips, and those into triangles.
+
+    The height on the longest edge cuts a triangle into two right triangles. Each of them is
+    cut parallel to the height into ``n`` strips of equal width. Strip ``k`` (from 0 at the
+    tip) consists of two triangles with the shares ``(k + 1) / n^2`` and ``k / n^2`` of the
+    area of the right triangle.
+
+    The foot of the height can lie next to a corner. The sliver between them is then so close
+    to the edge of the triangle that its sample may count as a point of a neighbor. Such
+    slivers come last, so that they do not speak for a voxel that also has other pieces
+    (:meth:`_MaterialBoundary.test`).
+    """
+    rows = np.arange(len(corners))
+    sides = corners[:, [1, 2, 0]] - corners
+    lengths = np.linalg.norm(sides, axis=2)
+    side = np.argmax(lengths, axis=1)
+    longest = lengths[rows, side]
+    start, end, apex = (corners[rows, (side + k) % 3] for k in range(3))
+    along = end - start
+    share = np.clip(np.einsum("ij,ij->i", apex - start, along) / longest**2, 0.0, 1.0)
+    foot = start + share[:, None] * along
+    width = _strip_width(2.0 * areas / longest, edge_m)
+    found = []
+    for tip, part in ((start, share), (end, 1.0 - share)):
+        count = np.maximum(np.ceil(part * longest / width), 1.0).astype(np.int64)
+        of = np.repeat(rows, count)
+        k = np.arange(len(of)) - np.repeat(np.cumsum(count) - count, count)
+        n = count[of]
+        base = (foot - tip)[of]
+        top = (apex - tip)[of]
+        origin = tip[of]
+        low, high = (k / n)[:, None], ((k + 1) / n)[:, None]
+        near, far, upper = origin + low * base, origin + high * base, origin + high * top
+        unit = (areas * part)[of] / n.astype(np.float64) ** 2
+        narrow = (part * longest < 0.5 * width)[of]
+        found.append((np.stack([near, far, upper], axis=1), unit * (k + 1), of, narrow))
+        found.append((np.stack([near, upper, origin + low * top], axis=1), unit * k, of, narrow))
+    pieces, shares, owner, sliver = (np.concatenate(parts) for parts in zip(*found, strict=True))
+    # The strip at a tip is one triangle, and a right triangle has no second part.
+    order = np.concatenate(
+        [np.flatnonzero((shares > 0.0) & ~sliver), np.flatnonzero((shares > 0.0) & sliver)]
+    )
+    pieces, shares, owner = pieces[order], shares[order], owner[order]
+    piece_sides = pieces[:, [1, 2, 0]] - pieces
+    piece_longest = np.linalg.norm(piece_sides, axis=2).max(axis=1, initial=0.0)
+    return _Pieces(pieces, shares, face[owner], _subdivision(piece_longest, shares, edge_m))
+
+
+def _piece_blocks(pieces: _Pieces, batch: NDArray[np.int64], size: int) -> Iterator[_SampleBlock]:
+    """The samples of pieces, each of the batch given for it, at most ``size`` in a block.
+
+    The most finely divided pieces come first, and otherwise the order of the pieces stays.
+    """
+    for s in np.unique(pieces.subdivision)[::-1].tolist():
+        index = np.flatnonzero(pieces.subdivision == s)
+        count = s * s
+        if count <= size:
+            # Whole pieces, as many as fit in a block.
+            parts = [
+                (index[f : f + size // count], 0, count)
+                for f in range(0, len(index), size // count)
+            ]
+        else:
+            # One piece at a time, its sub-triangles in several blocks.
+            parts = [
+                (index[f : f + 1], low, min(low + size, count))
+                for f in range(len(index))
+                for low in range(0, count, size)
+            ]
+        for part, low, high in parts:
+            uv = _barycentric_centroids(s, low, high)
+            a = pieces.corners[part, 0]
+            e1 = pieces.corners[part, 1] - a
+            e2 = pieces.corners[part, 2] - a
+            points = (
+                a[:, None, :] + uv[None, :, :1] * e1[:, None, :] + uv[None, :, 1:] * e2[:, None, :]
+            ).reshape(-1, 3)
+            repeats = high - low
+            yield _SampleBlock(
+                points,
+                # Every sub-triangle carries an equal share of the area of its piece.
+                np.repeat(pieces.areas[part] / float(count), repeats),
+                np.repeat(pieces.face[part], repeats),
+                np.repeat(batch[part], repeats),
+            )
 
 
 @dataclass(frozen=True)
@@ -353,44 +638,48 @@ class _MaterialBoundary:
     """Distance within which a point lies on a triangle of another shell."""
 
     @classmethod
-    def of_triangles(cls, triangles: NDArray[np.float64]) -> _MaterialBoundary | None:
-        """The test for these triangles, joined where their corners are equal; ``None`` as
-        in :meth:`of_mesh`."""
-        if len(triangles) == 0:
-            return None
-        mesh = SurfaceMesh.from_arrays(
-            triangles.reshape(-1, 3), np.arange(3 * len(triangles)).reshape(-1, 3)
-        )
-        return cls.of_mesh(mesh, separate=True)
+    def of(
+        cls, surface: SurfaceMesh | NDArray[np.float64]
+    ) -> tuple[_MaterialBoundary | None, bool]:
+        """The test for a surface mesh, or for triangles, and whether the bodies are known.
 
-    @classmethod
-    def of_mesh(cls, mesh: SurfaceMesh, *, separate: bool = False) -> _MaterialBoundary | None:
-        """The test for the triangles of a surface mesh; ``None`` when every point lies on
-        the boundary (no triangle with area, one shell, or a mesh not consistently oriented).
-
-        Triangles belong to one shell when they share the vertices of an edge, not only
-        their coordinates. ``separate`` gives touching bodies vertices of their own first.
+        There is no test (``None``) when every point lies on the boundary (no triangle with
+        area, one shell) and when the bodies are not known (module docstring, "Internal
+        surface").
         """
-        faces = mesh.faces
-        face_count = len(faces)
-        # Triangles whose corners coincide carry no area, and the separation needs them
-        # gone.
-        kept = (
-            (faces[:, 0] != faces[:, 1])
-            & (faces[:, 1] != faces[:, 2])
-            & (faces[:, 0] != faces[:, 2])
+        faces = (
+            surface.faces
+            if isinstance(surface, SurfaceMesh)
+            else np.arange(3 * len(surface)).reshape(-1, 3)
         )
-        if not kept.any():
-            return None
-        if not kept.all():
-            mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
-        if separate:
+        if not len(faces):
+            return None, True
+        face_count = len(faces)
+        if isinstance(surface, SurfaceMesh) and _is_closed(faces):
+            mesh, kept = surface, np.ones(face_count, dtype=bool)
+        else:
+            corners = surface.triangles_m if isinstance(surface, SurfaceMesh) else surface
+            mesh = SurfaceMesh.from_arrays(
+                corners.reshape(-1, 3), np.arange(3 * face_count).reshape(-1, 3)
+            )
+            faces = mesh.faces
+            # Triangles whose corners coincide carry no area, and the separation needs them
+            # gone.
+            kept = (
+                (faces[:, 0] != faces[:, 1])
+                & (faces[:, 1] != faces[:, 2])
+                & (faces[:, 0] != faces[:, 2])
+            )
+            if not kept.any():
+                return None, True
+            if not kept.all():
+                mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
             mesh, _ = separate_touching_bodies(mesh)
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
-        if len(shells) < 2 or weights is None:
-            return None
+        if len(shells) < 2:
+            return None, weights is not None or not _has_shared_edge(mesh.faces)
         corners = mesh.triangles_m
         reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
         boxes = np.array(
@@ -408,6 +697,9 @@ class _MaterialBoundary:
             axis=2,
         )
         np.fill_diagonal(meeting, False)
+        if weights is None:
+            # Bodies apart from each other have no surface inside the casting.
+            return None, not meeting.any() and not _has_shared_edge(mesh.faces)
         face_map = np.full(face_count, -1, dtype=np.int64)
         face_map[np.flatnonzero(kept)] = np.arange(len(corners))
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -419,7 +711,7 @@ class _MaterialBoundary:
         partner_start, partner_faces = _coplanar_partners(
             corners, normals, weights, structure.face_shell, meeting, coincident, mesh.diagonal_m
         )
-        return cls(
+        test = cls(
             mesh,
             structure,
             face_map,
@@ -432,11 +724,20 @@ class _MaterialBoundary:
             partner_faces,
             coincident,
         )
+        return test, True
+
+    @property
+    def has_bodies(self) -> bool:
+        """Whether two bodies are near each other (their boxes meet), so that surface of one
+        can lie inside the other. The surface of a void alone cannot."""
+        body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
+        return bool(self.meeting[np.ix_(body, body)].any())
 
     def test(
         self,
         points: NDArray[np.float64],
         face_of_point: NDArray[np.int64],
+        batch_of_point: NDArray[np.int64],
         group_of_point: NDArray[np.int64],
         earlier: _TestedGroups,
     ) -> tuple[NDArray[np.bool_], _TestedGroups]:
@@ -444,11 +745,11 @@ class _MaterialBoundary:
 
         The points of one group (the samples of one triangle in one voxel) share the answer
         for their first tested point, so the boundary between casting and internal surface
-        is resolved to a voxel, as the attribution itself is. The points of a triangle are
-        consecutive, so a group can reach into the next block only through the last
-        triangle of a block: ``earlier`` holds the answers of the groups of the previous
-        block's last triangle, and the second result those of this block's last triangle
-        (with ``earlier`` when it is the same triangle). So the answers do not depend on
+        is resolved to a voxel, as the attribution itself is. The points of a batch of
+        triangles are consecutive, so a group can reach into the next block only through the
+        last batch of a block: ``earlier`` holds the answers of the groups of the previous
+        block's last batch, and the second result those of this block's last batch
+        (with ``earlier`` when it is the same batch). So the answers do not depend on
         where the blocks begin.
         """
         flags = np.ones(len(points), dtype=bool)
@@ -489,16 +790,16 @@ class _MaterialBoundary:
         flags[tested] = answer[inverse.ravel()]
         if not len(points):
             return flags, earlier
-        last_face = int(face_of_point[-1])
-        of_last = face_of_point[tested[first]] == last_face
+        last_batch = int(batch_of_point[-1])
+        of_last = batch_of_point[tested[first]] == last_batch
         groups, answer = groups[of_last], answer[of_last]
-        if earlier.face == last_face:
+        if earlier.batch == last_batch:
             kept = ~np.isin(earlier.groups, groups)
             groups = np.concatenate([groups, earlier.groups[kept]])
             answer = np.concatenate([answer, earlier.answers[kept]])
             order = np.argsort(groups)
             groups, answer = groups[order], answer[order]
-        return flags, _TestedGroups(last_face, groups, answer)
+        return flags, _TestedGroups(last_batch, groups, answer)
 
     def _second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
@@ -684,10 +985,10 @@ def _near_plane_candidates(
 
 @dataclass(frozen=True)
 class _TestedGroups:
-    """Answers of the material-boundary test for the tested groups of one triangle, the
+    """Answers of the material-boundary test for the tested groups of one batch, the
     groups sorted (see :meth:`_MaterialBoundary.test`)."""
 
-    face: int
+    batch: int
     groups: NDArray[np.int64]
     answers: NDArray[np.bool_]
 
@@ -700,7 +1001,7 @@ class _TestedGroups:
 def attribute_surface(
     grid: VoxelGrid,
     labels: ArrayLike,
-    triangles_m: ArrayLike,
+    surface: SurfaceMesh | ArrayLike,
 ) -> SurfaceAttribution:
     """Split the casting surface among the labeled regions (module docstring).
 
@@ -708,96 +1009,100 @@ def attribute_surface(
         grid: The voxel grid the labels live on.
         labels: Integer array of the grid shape; 0 is no region, a positive value the
             region of the voxel. Labeled voxels must lie inside the solid.
-        triangles_m: Triangles of the closed surface mesh of the casting, shape
-            ``(n, 3, 3)``, in meters.
+        surface: The closed surface of the casting: the surface mesh, or its triangles, shape
+            ``(n, 3, 3)``, in meters. Bodies that overlap and share edges are told apart only
+            in a mesh that gives each of them vertices of its own.
     """
-    triangles = checked_triangles(triangles_m)
-    return attribute_labels(grid, checked_labels(grid, labels), triangles)
-
-
-def attribute_surface_mesh(
-    grid: VoxelGrid, labels: ArrayLike, surface_mesh: SurfaceMesh
-) -> SurfaceAttribution:
-    """:func:`attribute_surface` of a surface mesh whose bodies are kept apart.
-
-    Args:
-        grid: The voxel grid the labels live on.
-        labels: As in :func:`attribute_surface`.
-        surface_mesh: The closed surface of the casting. Triangles belong to one shell when
-            they share the vertices of an edge, so bodies that touch, or share whole
-            triangles, need vertices of their own.
-    """
-    return _attribute(
-        grid,
-        checked_labels(grid, labels),
-        checked_triangles(surface_mesh.triangles_m),
-        _MaterialBoundary.of_mesh(surface_mesh),
-    )
+    return attribute_labels(grid, checked_labels(grid, labels), surface)
 
 
 def attribute_labels(
-    grid: VoxelGrid, label_array: NDArray[np.integer[Any]], triangles: NDArray[np.float64]
-) -> SurfaceAttribution:
-    """:func:`attribute_surface` of labels and triangles already validated."""
-    return _attribute(grid, label_array, triangles, _MaterialBoundary.of_triangles(triangles))
-
-
-def _attribute(
     grid: VoxelGrid,
     label_array: NDArray[np.integer[Any]],
-    triangles: NDArray[np.float64],
-    boundary: _MaterialBoundary | None,
+    surface: SurfaceMesh | ArrayLike,
 ) -> SurfaceAttribution:
-    """The attribution, given the test for internal surface."""
+    """:func:`attribute_surface` of labels already validated."""
+    if isinstance(surface, SurfaceMesh):
+        triangles = checked_triangles(surface.triangles_m)
+        boundary, bodies_known = _MaterialBoundary.of(surface)
+    else:
+        triangles = checked_triangles(surface)
+        boundary, bodies_known = _MaterialBoundary.of(triangles)
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
-    samples = _SurfaceSamples.of(triangles, min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE)
-    weights = samples.weights
-    total_area = float(math.fsum(weights)) if len(weights) else 0.0
-    owner = np.zeros(len(weights), dtype=np.int64)
+    edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
+    samples = _SurfaceSamples.of(triangles, edge)
+    # A running sum per owner. Each area is added in the order of the samples, so the sums do
+    # not depend on where the blocks begin.
+    sums: dict[int, float] = {}
     # A group of points shares one boundary test: the points of one triangle in one voxel,
     # cells beyond the grid clipped to one layer around it.
     padded = shape + 2
     cells_padded = int(np.prod(padded))
     tested = _TestedGroups.none()
-    for begin, points, face_of_point in samples.blocks(_CHUNK):
-        block = owner[begin : begin + len(points)]
+    for block in samples.blocks(_CHUNK):
+        points = block.points
         if boundary is None:
-            block[:] = _owners(label_array, points, origin, spacing, shape)
-            continue
-        cell = np.floor((points - origin) / spacing)
-        clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
-        del cell
-        cell_key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
-        del clipped
-        group = face_of_point * cells_padded + cell_key
-        on_boundary, tested = boundary.test(points, face_of_point, group, tested)
-        block[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
-        block[~on_boundary] = _INTERNAL
-    internal_area = float(math.fsum(weights[owner == _INTERNAL]))
-    unattributed = float(math.fsum(weights[owner == 0]))
-    # The internal samples go to no region: to bin 0, which the sums below leave out.
-    np.maximum(owner, 0, out=owner)
-    sums: dict[int, float] = {}
-    if len(owner) and int(owner.max()) <= len(owner):
-        # Labels no larger than the number of samples (zone labels count from 1): binned by
-        # the label itself, without sorting the samples. Each bin adds its samples in
-        # their order, as the sorted path below does, so both give the same sums.
-        present = np.flatnonzero(np.bincount(owner))
-        partial = np.bincount(owner, weights=weights)
-        sums = {int(k): float(partial[k]) for k in present.tolist() if k != 0}
-    elif len(owner):
-        attributed = owner != 0
-        keys, inverse = np.unique(owner[attributed], return_inverse=True)
-        partial = np.bincount(inverse, weights=weights[attributed])
-        sums = {int(k): float(v) for k, v in zip(keys.tolist(), partial.tolist(), strict=True)}
+            owner = _owners(label_array, points, origin, spacing, shape)
+        else:
+            cell = np.floor((points - origin) / spacing)
+            clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
+            del cell
+            key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
+            del clipped
+            group = block.face * cells_padded + key
+            on_boundary, tested = boundary.test(points, block.face, block.batch, group, tested)
+            owner = np.full(len(points), _INTERNAL, dtype=np.int64)
+            owner[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
+        owners, position = np.unique(owner, return_inverse=True)
+        partial = np.array([sums.get(k, 0.0) for k in owners.tolist()])
+        np.add.at(partial, position.ravel(), block.weights)
+        sums.update(zip(owners.tolist(), partial.tolist(), strict=True))
+    internal_area = sums.pop(_INTERNAL, 0.0)
+    unattributed = sums.pop(0, 0.0)
+    border_width = 1.0
+    if samples.edge_m > edge and (
+        (boundary is not None and boundary.has_bodies) or _has_regions(grid, label_array)
+    ):
+        border_width = samples.edge_m / edge
     return SurfaceAttribution(
-        area_by_label_m2=sums,
+        area_by_label_m2=dict(sorted(sums.items())),
         unattributed_area_m2=unattributed,
-        total_area_m2=total_area,
+        total_area_m2=float(math.fsum(samples.areas)),
         internal_area_m2=internal_area,
+        border_width_voxels=border_width,
+        bodies_known=bodies_known,
     )
+
+
+def _has_regions(grid: VoxelGrid, labels: NDArray[np.integer[Any]]) -> bool:
+    """Whether the labels divide the casting, so that regions have a border on its surface.
+
+    Taken from the labels, not from the samples: large samples can miss a small region.
+    """
+    top = labels.max(initial=0)
+    in_top = int(np.count_nonzero(labels == top)) if top > 0 else 0
+    return in_top != grid.inside_count or int(np.count_nonzero(labels)) != in_top
+
+
+def _directed_edges(faces: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """A number for every side of the triangles, and that of the same side reversed."""
+    count = int(faces.max()) + 1
+    start, end = faces.reshape(-1), faces[:, [1, 2, 0]].reshape(-1)
+    return start * count + end, end * count + start
+
+
+def _is_closed(faces: NDArray[np.int64]) -> bool:
+    """Whether every side of a triangle is that of exactly one other one, reversed."""
+    forward, backward = (np.sort(sides) for sides in _directed_edges(faces))
+    return bool(np.all(forward[1:] != forward[:-1])) and bool(np.array_equal(forward, backward))
+
+
+def _has_shared_edge(faces: NDArray[np.int64]) -> bool:
+    """Whether more than two triangles meet at an edge."""
+    _, uses = np.unique(np.minimum(*_directed_edges(faces)), return_counts=True)
+    return bool((uses > 2).any())
 
 
 def _owners(

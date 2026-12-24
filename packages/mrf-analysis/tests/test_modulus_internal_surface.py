@@ -101,6 +101,24 @@ def test_a_plate_split_into_two_bodies_gives_the_modulus_of_the_whole_plate() ->
     assert split.modulus_m == pytest.approx(whole.modulus_m)
 
 
+def test_the_void_surface_of_a_wholly_inverted_model_cools_the_casting() -> None:
+    # Issue #1612: a 100 mm cube with a 60 mm void has A = 600 + 216 = 816 cm2, whichever way
+    # all its normals point. With the normals reversed the void was taken for a body, so its
+    # surface was internal and the void counted as metal.
+    void = trimesh.creation.box(bounds=np.array(((20.0,) * 3, (80.0,) * 3)) * MM)
+    void.invert()
+    correct = _joined([trimesh.creation.box(bounds=np.array(CASTING) * MM), void])
+    inverted = SurfaceMesh.from_arrays(correct.vertices_m, correct.faces[:, ::-1])
+    grid = generate_voxel_grid(inverted, SPACING_M).grid
+    result = casting_modulus(grid, inverted.triangles_m, reference_volume_m3=correct.volume_m3)
+
+    assert result.cooling_area_m2 == pytest.approx(816 * CM2, rel=AREA_RTOL)
+    assert result.internal_area_m2 == 0.0
+    assert result.modulus_m == pytest.approx(_modulus(correct).modulus_m)
+    assert result.modulus_m == pytest.approx(784.0 / 816.0 * 10 * MM)
+    assert result.warnings == ()
+
+
 def test_a_riser_inside_the_top_face_leaves_out_its_footprint() -> None:
     # Pre-existing case of the review: a 50 mm cube riser on the middle of the top face of a
     # 100 mm cube. The union has 600 + 4 * 25 = 700 cm2; both copies of the 25 cm2 footprint
@@ -164,7 +182,7 @@ def test_the_internal_area_is_recorded() -> None:
     record = json.loads(json.dumps(result.to_provenance()))
 
     assert record["internal_area_m2"] == pytest.approx(200 * CM2, rel=AREA_RTOL)
-    assert record["version"] == "3"
+    assert record["version"] == "6"
 
 
 # A 50 x 50 mm riser flush with the x = 0 side of the casting, reaching 20 mm into it.

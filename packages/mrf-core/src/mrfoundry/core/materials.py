@@ -30,6 +30,7 @@ from mrfoundry.core.constants import (
     Confidence,
     SourceRef,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.path_checks import (
     PathReadError,
     PathReadErrorHandler,
@@ -864,6 +865,7 @@ def composition_sum_warning(material: Material) -> RuleWarning | None:
     total = math.fsum(fractions)
     if total <= 1.0:
         return None
+    total_text, _ = outside_limit_texts(total, 1.0, side="above", value_spec=".12g")
     quantity = f"{material.id}.{_COMPOSITION}"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
@@ -871,7 +873,7 @@ def composition_sum_warning(material: Material) -> RuleWarning | None:
         value=total,
         valid_range=ValidityRange(min=0.0, max=1.0, unit="1"),
         message=(
-            f"the mass fractions of {quantity} sum to {total:.12g}, above 1; check for a value "
+            f"the mass fractions of {quantity} sum to {total_text}, above 1; check for a value "
             "entered in wt% instead of as a mass fraction"
         ),
     )

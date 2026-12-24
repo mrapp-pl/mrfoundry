@@ -198,8 +198,9 @@ of the label shows the whole text and the chosen directory. The profile is read 
 starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
 moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
 network share delays the window for that time.
-Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
-[Alloy](#alloy)). The analyses and the report do not use the profile yet.
+**Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
+inputs" offers its values (see
+[Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -306,14 +307,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. At present the number has no effect on the analysis: no step of it uses the
-number, so its time, its load on the processor and its result stay the same
+to the number available. The distance field of the analysis runs on that many threads; fewer leave
+more of the processor to other programs, and the result is the same
 ([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
 the app; Cancel changes nothing.
 
-**Analysis > Analyze** reads the number when it starts. Find hot spots, Check convergence (h/2),
-Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), Analyze writes a
+**Analysis > Analyze** and **Check convergence (h/2)** read the number when they start. Find hot
+spots, Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), both write a
 warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
 menu item is disabled while the app works.
 
@@ -521,7 +522,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
-- **Maximum distance**: the largest distance from a point inside the casting to its surface.
+- **Maximum distance**: the largest distance from a voxel center inside the casting to its
+  surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
@@ -531,7 +533,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v2, current v3); run the analysis again."
+  modulus method (v3, current v4); run the analysis again."
 - **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
   percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -611,6 +613,12 @@ for the 3D view, the Workflow steps panel is closed; the View menu shows it agai
   time, the choke area and the yield), the ingates with their velocities, and the warnings. It needs
   a project with a mold top and complete inputs. Until then it is disabled, and the "Gating inputs"
   panel says what to do.
+- **Analysis > Export gating calculation...** writes the shown result with its inputs to an HTML page
+  or a draft PDF, the ones of [`mrf gating --html` and `--pdf`](cli.md#mrf-gating) and in English
+  like them. Nothing is calculated again. The file types and names work as in [Report](#report); the
+  suggested name is the project file name with `-gating.html`. The status bar says "Gating
+  calculation written: \<file>". Without a result it is disabled. It never replaces a project or the
+  file of the gating inputs.
 
 Two limits apply:
 
@@ -633,22 +641,28 @@ status bar and in the project list.
   the length unit); the surface is not watertight; neighboring triangles have opposite
   orientation; the surface, or one of its separate bodies, is closed but its normals point
   inwards; separate bodies overlap; the file declares its own unit and the chosen one was
-  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  ignored; the file declares no unit or inconsistent units, so an assumption was made; the
+  file has bodies that are hidden in CAD, which were read as part of the casting; the file has a
+  part with two shape representations in the same place, which were both read. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
   are checked for watertightness one by one and give no warning; the faces where they touch are
   not cooling surface in the modulus. An inverted body that shares edges with another body, and
   two overlapping bodies that share an edge, are still reported only as not watertight.
-- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
-  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
-  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
-  thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
-  voxel spacing helps); too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
-  model lies far from the origin compared with the voxel spacing, so the same model stored with
-  other precision may give a different voxel mask (move the model nearer the origin); the
-  modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
+- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
+  limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
+  (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
+  model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
+  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+  grid (the volume or surface check); a gap narrower than a voxel is closed (the gap check; use a
+  finer voxel spacing, or merge the bodies in CAD if they form one casting); separate bodies lie
+  less than one voxel diagonal apart, or touch or overlap and meet in a sharp notch, so the distance
+  field is not measured to the surface; too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  lies far from the origin compared with the voxel spacing, so the same model stored with other
+  precision may give a different voxel mask (move the model nearer the origin); the modulus is
+  unreliable, may be too large, or is undefined; the surface is so large for the voxel spacing that
+  the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
+  apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too.
@@ -786,12 +800,12 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export and gating inputs) ask before they
-replace an existing file. The system dialog asks about the name you typed. When the app adds a
-suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
-it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
-(preselected answer: No). Declining writes nothing. A name that was not changed gets no second
-question, except for the gating inputs in the cases below.
+The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
+ask before they replace an existing file. The system dialog asks about the name you typed. When the
+app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
+file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
+replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
+second question, except for the gating inputs in the cases below.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -806,11 +820,11 @@ the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
-project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Computation
-settings, Save, Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation
-menu, Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence
-(h/2)" and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on
-the window are refused. A job cannot be interrupted.
+project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export gating
+calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top
+choices of the Orientation menu, Material > Alloy, the Parting plane panel, the analyses list and
+the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
+disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

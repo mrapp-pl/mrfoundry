@@ -199,22 +199,24 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v4
+analysis: mrfoundry.analysis.distance_field v5
 created: 2026-12-23T22:36:19.097712+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 20 mm
+max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
 total time: 0.416 s
 ```
 
-Spacing, wall thickness and distances are printed in millimeters. The solidification modulus
+Spacing, wall thickness and distances are printed in millimeters. The maximum distance is taken at
+the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
+inscribed sphere: 16.67 mm here, against 20 mm for a block 40 mm high. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
@@ -301,15 +303,15 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v4
+analysis: mrfoundry.analysis.distance_field v5
 created: 2026-12-23T22:36:20.744587+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 20 mm
+max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 total time: 0.403 s
@@ -391,11 +393,12 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
   one of them.
 * Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
   the `warnings:` line, and do not change the exit code.
-* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
-  legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
-  with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
-  that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
-  has no surface: the figures are printed, then an `error:` line, with exit code 1.
+* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a legacy
+  ASCII VTK file, with the vertices in millimeters. An existing file is replaced only with `--force`
+  (else exit code 1), and the project file never. A link to a `.mrcast` file is refused too, also
+  with `--force` (exit code 1). An unknown suffix, or a path that cannot be written, is one `error:`
+  line with exit code 2. A grid with no inside voxel has no surface: the figures are printed, then
+  an `error:` line, with exit code 1.
   An STL file stores its coordinates as float32. When the model lies so far from the origin,
   compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
   the surface, no STL file is written and an existing one stays unchanged: the figures are
@@ -405,10 +408,12 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 
 ### `mrf info`
 
-Prints the project: name, schema version, units, dates, the casting model reference and its
+Prints the project: name, schema version (the one stored in the file, also when it is older than
+the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (same block as above, indented), and last the state of the eleven workflow
-steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `timings:`
+and `total time:`), and last the state of the eleven workflow steps (see below).
+A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
 `cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
 (an STL import) has no such line.
@@ -458,11 +463,11 @@ workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
-`modulus note: computed with an older modulus method (v2, current v3); run the analysis again (mrf analyze)`.
+`modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
 It is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
@@ -677,10 +682,10 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (22, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
-zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 necks: 1
-neck: zones 1-2, radius 4 mm
+neck: zones 1-2, radius 3 mm
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
@@ -703,7 +708,11 @@ grid`. From 625 000 inside voxels at h, where the window asks before the check, 
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
 memory, and says the figures come from one computer only. The time part has the meaning of the
 window's text: "the whole check took about L to H s on the measurement computer for 1 million
-voxels at h and more; fewer voxels took less". The convergence check rebuilds the grid at h from
+voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
+many triangles takes longer". For an analysis
+stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
+lines can differ from those in the zone table, because the check measures them again, to the
+surface (unless it warns about bodies less than one voxel diagonal apart). The convergence check rebuilds the grid at h from
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
@@ -714,15 +723,27 @@ $ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
 ...
 convergence: spacing h = 4 mm, h/2 = 2 mm
 hot spots: 2 at h, 2 at h/2, 2 matched
-match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
-match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
+match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
 result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
 feeding routes: riser zones 1
-route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm
-neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
+route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
+neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
 ```
+
+The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
+command then prints everything it found at h (the zones, the necks, the warnings and, with
+`--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
+exit code 1:
+
+```text
+error: the convergence check needs a finer grid (h/2), which would exceed the cell limit: the grid would have N cells, more than max_cells=100000000; the results at h are printed on stdout; for the check, run a coarser analysis first (mrf analyze --spacing-mm), or run without --convergence
+```
+
+The limit cannot be changed. To check the convergence, run `mrf analyze` with a larger
+`--spacing-mm` and then `mrf hot-spots --convergence` on that new analysis.
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
 four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
@@ -820,8 +841,9 @@ options:
                         height of the riser divided by its diameter
   --cooling-faces {none,top,bottom,both}
                         end faces of the riser that give off heat (the side
-                        always does); the bottom of a riser standing on the
-                        casting does not
+                        always does); the bottom of a riser with its whole
+                        base on the casting does not, the ring around a neck
+                        does
   --fed-volume-cm3 V    volume of the fed zone, in cm3 (feed volume check)
   --feed-efficiency E   largest fraction of the riser volume the shrinkage
                         cavity may take up, the riser's own shrinkage
@@ -863,6 +885,17 @@ has low confidence. A source key for a value that is not given is a usage error.
   `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
 - `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
   `bottom` or `both`. The side always counts.
+  `none` and `top` are exact only when the whole base of the riser is on metal. On a neck, or on a
+  pad narrower than the riser, the ring of the base around the contact cools too, and the printed
+  riser modulus is too high: by 15 % for a riser as high as its diameter, with a cooling top, on a
+  contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
+  modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
+  figures are volume over cooling area only, without the side of the neck.
+- `--zone-modulus-mm`: used as given. The contact with the riser takes cooling surface from the
+  zone, so with the riser on it the zone has a higher modulus than the `M` of the casting alone that
+  `mrf hot-spots` lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm
+  diameter on one face. The command does not correct for this, so the real margin is smaller than the
+  one entered, and counting the bottom does not always make up for it.
 
 Which values are checked against a range:
 
@@ -1142,9 +1175,12 @@ warning: the volume profile covers the casting alone: the risers fill together w
   scaled to add up to 1 again; the element areas from the gating ratio, the choke and the pour time
   are not adjusted. An entered area of such an ingate is marked `(not used)`. When every ingate is
   left out there are no ingate velocities, and the velocity limit and the flow split are marked too.
-- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
-  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
-  with its area.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio and
+  none of them is left out. When ingates are left out, the others can together be narrower than the
+  choke. They are then the smallest element, and a warning gives both areas. With a filter there is
+  also the warning that the gating system `chokes at the ingate`, even when `choke by the gating ratio`
+  names the sprue bottom. With entered ingate areas (`area_m2`) another element can be the smallest: a
+  warning then says so with its area.
 - The entered areas of all ingates together cannot be larger than the whole surface of the casting.
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
   mm2. The numbers do not change, so the velocity can then be far too low and read `within the
@@ -1169,8 +1205,10 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
-  with `--force`, and the project and the input file never. When the file cannot be written, nothing
-  is printed but the `error:` line (exit code 1).
+  with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
+  case, also with a dot or a space at the end), or a link to such a file, is refused, also with
+  `--force`, so that the result cannot replace another project. When the file cannot be written,
+  nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
   as the terminal, with the project name, the inputs with their sources and validity ranges, and
@@ -1187,11 +1225,11 @@ warning: the volume profile covers the casting alone: the risers fill together w
   it.
 - With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
   files. The content of every file is made before anything is written, and what is refused (an
-  existing file without `--force`, a missing folder, the project or the input file, a PDF on a
-  computer without fonts) stops the command before that. The files are written in the order JSON,
-  HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
-  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
-  not written: a file from before is then unchanged.
+  existing file without `--force`, a missing folder, the project or the input file, a name that ends
+  in `.mrcast`, a PDF on a computer without fonts) stops the command before that. The files are
+  written in the order JSON, HTML, PDF. When one of them fails, the files written before it are
+  complete and stay, and the `error:` line names them (exit code 1, no result printed). The failed
+  file and those after it are not written: a file from before is then unchanged.
 
 ### `mrf report`
 
@@ -1535,24 +1573,28 @@ such a character instead of the escapes above.
 | --- | --- |
 | 0 | Success (warnings allowed) |
 | 1 | Error |
-| 2 | Invalid command line (printed by the argument parser), or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
+| 2 | Invalid command line: reported by the argument parser (usage text and an `error:` line), or by the command itself (one `error:` line without the usage text, for example a `--riser-zone` of `mrf hot-spots` that is not a zone label, or a combination of `mrf size-riser` options that is not valid); or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
 | 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
 
 When the reader of stdout goes away before `mrf` has written everything (for example
 `mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
 writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
-code 0. When only the last write of a finished command fails, the command's own exit code is
-kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
-until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
-the write that failed, so what it would have done after that write (for example storing the
-solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
-not treated this way: the command stops with exit code 1. This includes a stderr that is closed
-when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
-so what it would have done after that line is not done (for example, `mrf import` of an STL file
-without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
-`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
-usual. The lines that name the running stage do not count: one that cannot be written is dropped,
-and the command goes on.
+code 0. The same holds for `mrf --help` and `mrf --version`. When only the last write of a
+finished command fails, the command's own exit code is kept. The output that had no reader is
+lost. `mrf` normally keeps its short output in a buffer until the command has finished; with
+unbuffered output (`PYTHONUNBUFFERED`) the command stops at the write that failed, so what it
+would have done after that write (for example storing the solid of a STEP import, or printing
+the warnings of an analysis) is not done. A closed stderr is not treated this way: the command
+stops with exit code 1. This includes a stderr that is closed when `mrf` starts (`2>&-`): the
+command stops at its first `warning:`, `hint:` or `note:` line, so what it would have done
+after that line is not done (for example, `mrf import` of an STL file without `--unit` stops at
+its `note:` and creates no project). No line meant for stderr, the `error:` line included, goes
+to stdout. A command that has nothing to write on stderr runs as usual. The lines that name the
+running stage do not count: one that cannot be written is dropped, and the command goes on.
+
+A stdout that cannot be written for another reason, such as a full disk, is an error: one
+`error:` line and exit code 1, also for `mrf --help` and `mrf --version`. What the command had
+done before that error, such as creating the project of `mrf import`, stays done.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the

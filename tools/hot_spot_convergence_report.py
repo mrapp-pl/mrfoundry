@@ -128,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--threads",
         type=int,
         default=1,
-        help="threads for the analysis; the edt package always runs on one",
+        help="threads for the exact distance to the surface; the edt package always runs on one",
     )
     parser.add_argument("--out", type=Path, help="write the provenance of all studies as JSON")
     return parser

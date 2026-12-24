@@ -576,21 +576,64 @@ def test_an_open_riser_on_a_casting_gets_up_from_the_project(tmp_path: Path) -> 
     loaded = load_project(path)
     assert loaded.project.casting_model is not None
     model = loaded.project.casting_model.model_copy(
-        update={"mold_orientation": MoldOrientation(up=UP)}
+        update={"mold_orientation": MoldOrientation(up=(0.0, -1.0, 0.0))}
     )
     project = loaded.project.model_copy(update={"casting_model": model})
     save_project(project, path, loaded.files, provenance=loaded.provenance)
-    riser = replace(on_cube("riser", BodyRole.RISER), open_top=True)
+    low, high = CUBE.mesh.bounds_m
+    block = box((low[0], low[1] - 0.02, low[2]), (high[0], low[1], high[2]))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, block, open_top=True)
     given = inputs(bodies=(riser,), outer=OuterConditions(open_metal=Adiabatic()))
     run = run_solidification(path, given, registry=STL_ONLY)
-    assert run.provenance["inputs"]["up"] == [0.0, 0.0, 1.0]
+    assert run.provenance["inputs"]["up"] == [0.0, -1.0, 0.0]
     [top] = run.domain.open_tops
     assert top.name == "riser"
     assert top.voxel_area_m2 == pytest.approx(0.04 * 0.04)
 
-    run_solidification(path, replace(given, up=(0.0, 0.0, 2.0)), registry=STL_ONLY)
+    run_solidification(path, replace(given, up=(0.0, -2.0, 0.0)), registry=STL_ONLY)
     with pytest.raises(ValueError, match="mold orientation of the project"):
-        run_solidification(path, replace(given, up=(0.0, 0.0, -1.0)), registry=STL_ONLY)
+        run_solidification(path, replace(given, up=(0.0, 1.0, 0.0)), registry=STL_ONLY)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_a_riser_is_open_in_every_direction(axis: int, sign: float) -> None:
+    low, high = CUBE.mesh.bounds_m.copy()
+    if sign > 0.0:
+        low[axis], high[axis] = high[axis], high[axis] + 0.02
+    else:
+        low[axis], high[axis] = low[axis] - 0.02, low[axis]
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box(tuple(low), tuple(high)), open_top=True)
+    up = np.zeros(3)
+    up[axis] = 3.0 * sign
+    outer = OuterConditions(open_metal=Convection(60.0, 300.0, "fictitious"))
+    run = run_solidification(CUBE.mesh, inputs(bodies=(riser,), up=up, outer=outer))
+    [top] = run.domain.open_tops
+    assert (top.axis, top.upwards) == (axis, sign > 0.0)
+    assert run.provenance["inputs"]["up"] == (up / 3.0).tolist()
+    # Heat leaves through 4 x 4 faces of 10 mm at h (T - T_air) <= 60 * 700 W/m2.
+    heat_j = run.result.outputs[-1].outer_heat_j
+    assert -60.0 * 700.0 * 0.0016 * run.result.end_time_s < heat_j < 0.0
+
+
+def test_the_casting_and_other_metal_can_be_open_together() -> None:
+    low, high = CUBE.mesh.bounds_m
+    beside = box((high[0] + 0.02, low[1], low[2]), (high[0] + 0.05, high[1], high[2]))
+    gating = MoldAssemblyBody("sprue", BodyRole.GATING, beside, open_top=True)
+    behind = box((low[0], high[1] + 0.02, low[2]), (high[0], high[1] + 0.05, high[2]))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, behind, open_top=True)
+    outer = OuterConditions(open_metal=Adiabatic())
+    given = inputs(bodies=(gating, riser), open_casting_top=True, up=UP, outer=outer)
+    run = run_solidification(CUBE.mesh, given)
+    assert [top.name for top in run.domain.open_tops] == ["casting", "sprue", "riser"]
+
+
+def test_a_condition_on_another_side_is_not_that_of_the_open_top() -> None:
+    for side in (Side.Z_MAX, Side.OUTSIDE):
+        outer = OuterConditions({side: Convection(60.0, 300.0, "fictitious")})
+        with pytest.raises(MissingInputsError) as caught:
+            run_solidification(CUBE.mesh, inputs(open_casting_top=True, up=UP, outer=outer))
+        assert [line.split(":")[0] for line in caught.value.missing] == ["outer.open_metal"]
 
 
 def test_an_open_top_has_no_defaults() -> None:
@@ -611,7 +654,16 @@ def test_open_tops_that_make_no_sense_are_refused() -> None:
     condition = OuterConditions(open_metal=Adiabatic())
     with pytest.raises(ValueError, match="no body has an open top"):
         run_solidification(CUBE.mesh, inputs(outer=condition))
-    for up in ((0.0, 0.0, 0.0), (0.0, 1.0), (math.nan, 0.0, 1.0)):
+    beside = OuterConditions({Side.OUTSIDE: Adiabatic()})
+    with pytest.raises(ValueError, match=r"side 'outside'.*no body has an open top"):
+        run_solidification(CUBE.mesh, inputs(outer=beside))
+    with pytest.raises(TypeError, match="open_top must be a bool"):
+        replace(chill, open_top="no")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="open_casting_top must be a bool"):
+        inputs(open_casting_top="no")
+    bad: list[Any] = [(0.0, 0.0, 0.0), (0.0, 1.0), (math.nan, 0.0, 1.0)]
+    bad += [("0", "0", "1"), (False, False, True), (0, 0, 1 + 0j), {0: 1}]
+    for up in bad:
         with pytest.raises(ValueError, match="up must be"):
             run_solidification(CUBE.mesh, inputs(outer=condition, open_casting_top=True, up=up))
 
@@ -1282,7 +1334,7 @@ def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:
             CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_duration_s=1e-9)
         )
     settings = RunSettings(end_time_s=0.25, safety_factor=0.01)
-    with pytest.raises(RunRefusedError, match=r"step limit, times the safety factor 0\.01"):
+    with pytest.raises(RunRefusedError, match=r"times the safety factor 0\.01.*a larger safety"):
         run_solidification(CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_time_steps=2))
 
 

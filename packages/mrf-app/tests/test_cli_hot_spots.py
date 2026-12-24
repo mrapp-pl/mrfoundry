@@ -2,7 +2,10 @@
 
 import argparse
 import io
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +25,7 @@ from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.mesh import CellLimitError
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -29,6 +33,7 @@ from mrfoundry.workflow import (
     load_distance_field,
 )
 
+CLI_TIMEOUT_S = 120
 # Two 40 mm cubes joined by a 10 mm bar, in meters.
 DUMBBELL = [
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -107,12 +112,12 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         f"hot spots of {dumbbell} (analysis 1, geometric method)",
         "min prominence: 6.928 mm",
         "zones: 2",
-        "zone 1: position (22, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0",
-        "zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0",
+        "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, "
+        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
+        "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, "
+        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
         "necks: 1",
-        "neck: zones 1-2, radius 4 mm",
+        "neck: zones 1-2, radius 3 mm",
         "k = r / M is a number for comparison only, not a classification",
         "warnings: 1",
     ]
@@ -143,11 +148,12 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    (line,) = _warning_lines(captured.err)
+    line, gap = _warning_lines(captured.err)
     assert "gaps narrower than a voxel are closed on the grid" in line
-    assert [line] == _stored_warning_lines(project, 1)
+    assert "separate bodies of the model lie less than one voxel diagonal" in gap
+    assert [line, gap] == _stored_warning_lines(project, 1)
     assert "zones: 1" in captured.out  # the two cubes became one
-    assert _warning_total(captured.out) == 1
+    assert _warning_total(captured.out) == 2
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
@@ -252,9 +258,10 @@ def test_warnings_are_those_of_the_chosen_analysis(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
-    assert cli.main(["analyze", str(project), "--spacing-mm", "0.9"]) == cli.EXIT_OK
+    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
+    assert cli.main(["analyze", str(project), "--spacing-mm", "0.55"]) == cli.EXIT_OK
     assert _stored_warning_lines(project, 2) == []
-    for number, expected in (("1", 1), ("2", 0)):
+    for number, expected in (("1", 2), ("2", 0)):
         capsys.readouterr()
         assert cli.main(["hot-spots", str(project), "--analysis", number]) == cli.EXIT_OK
         captured = capsys.readouterr()
@@ -393,9 +400,9 @@ def test_convergence_prints_h_and_half_h(
         "convergence: spacing h = 4 mm, h/2 = 2 mm",
         "hot spots: 2 at h, 2 at h/2, 2 matched",
         "match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, "
-        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm",
+        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, "
-        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm",
+        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm",
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
@@ -406,18 +413,99 @@ def test_convergence_prints_h_and_half_h(
     assert dumbbell.read_bytes() == before  # nothing is stored
 
 
+def test_convergence_over_the_cell_limit_keeps_the_results_at_h(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2405: the finished zones were lost and the advice was to raise ``max_cells``."""
+
+    def without_time(out: str) -> list[str]:
+        return [line for line in out.splitlines() if not line.startswith("total time: ")]
+
+    args = ["hot-spots", str(dumbbell), "--riser-zone", "1"]
+    assert cli.main(args) == cli.EXIT_OK
+    plain = capsys.readouterr()
+
+    def over_the_limit(*_args: object) -> None:
+        raise CellLimitError(
+            "the grid would have 11 cells, more than max_cells=10; "
+            "use a coarser spacing or raise max_cells"
+        )
+
+    monkeypatch.setattr(
+        "mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence", over_the_limit
+    )
+    assert cli.main([*args, "--convergence"]) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert "zones: 2" in captured.out
+    assert "feeding routes: riser zones 1" in captured.out
+    assert without_time(captured.out) == without_time(plain.out)
+    *warnings, error = captured.err.splitlines()
+    assert warnings == plain.err.splitlines()  # the warnings at h are kept too
+    assert error == (
+        "error: the convergence check needs a finer grid (h/2), which would exceed the cell "
+        "limit: the grid would have 11 cells, more than max_cells=10; the results at h are "
+        "printed on stdout; for the check, run a coarser analysis first "
+        "(mrf analyze --spacing-mm), or run without --convergence"
+    )
+
+
+_RUN_MRF_OVER_THE_CELL_LIMIT = """
+import sys
+from mrfoundry.app import cli, feeding_zone_extras_job
+from mrfoundry.mesh import CellLimitError
+
+def over_the_limit(*args):
+    raise CellLimitError("too many cells; raise max_cells")
+
+feeding_zone_extras_job.run_hot_spot_convergence = over_the_limit
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+def test_convergence_over_the_cell_limit_without_a_reader_of_stdout_exits_with_1(
+    dumbbell: Path,
+) -> None:
+    """The buffered results must not fail again in Python's flush at shutdown (exit code 120)."""
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _RUN_MRF_OVER_THE_CELL_LIMIT,
+                "hot-spots",
+                str(dumbbell),
+                "--convergence",
+            ],
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": ""},
+            timeout=CLI_TIMEOUT_S,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+    assert result.returncode == cli.EXIT_ERROR
+    assert "error: the convergence check needs a finer grid (h/2)" in result.stderr
+    assert "Exception ignored" not in result.stderr
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     """Same threshold as the window's question (625 000 inside voxels at h)."""
     small = io.StringIO()
     _print_convergence_cost(convergence_check_cost(624_999), small)
     assert small.getvalue() == ""
     large = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 934 B = 0.61 GiB
+    _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 1411 B = 0.92 GiB
     assert large.getvalue() == (
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 4.5 to 16.4 s on the measurement "
-        "computer for 1 million voxels at h and more; fewer voxels took less; memory "
-        "estimate about 0.6 GiB (the highest measured use per voxel at h, for 1 million voxels "
+        "(700 000 at h times 8); the whole check took about 4.6 to 40.5 s on the measurement "
+        "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
+        "have few triangles; a model with many triangles takes longer; memory "
+        "estimate about 0.9 GiB (the highest measured use per voxel at h, for 1 million voxels "
         "and more); the figures come from one computer only and are a rough guide\n"
     )
 
@@ -429,8 +517,8 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     start = out.index("feeding routes: riser zones 1")
     assert out[start:] == [
         "feeding routes: riser zones 1",
-        "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm",
-        "neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm",
+        "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm",
+        "neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm",
         "unfed zones: none",
     ]
     assert not any(line.startswith("convergence") for line in out)

@@ -74,7 +74,8 @@ and exits with code 0 without a command.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. When the reader of
 stdout has gone (``mrf info x.mrcast | head -1``), ``mrf`` exits quietly with code 0, or with
-the command's own code when only the final flush failed.
+the command's own code when only the final flush failed. A stdout that cannot be written for
+another reason (a full disk) is an error, for ``--help`` and ``--version`` too.
 
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
 stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
@@ -197,35 +198,64 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _main(argv: Sequence[str] | None) -> int:
     """Run the CLI with the standard streams :func:`main` has set up."""
     use_utf8_when_redirected()
+    if sys.stdout is None:  # started without a console (pythonw)
+        return _parse_and_run(argv, None)
+    out = _StdoutGuard(sys.stdout)
+    with contextlib.redirect_stdout(cast(TextIO, _GuardedSysStdout(sys.stdout, out))):
+        try:
+            return _parse_and_run(argv, out)
+        finally:
+            _flush_or_discard(out)  # what is left in the buffer must not fail at shutdown
+
+
+def _parse_and_run(argv: Sequence[str] | None, out: _StdoutGuard | None) -> int:
+    """Parse the command line and run its command, with stdout guarded by ``out``."""
     parser = _parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # --help, --version or a usage error, already printed
+        if out is None or exc.code:
+            raise
+        try:
+            out.flush()  # argparse ignores a failed write; the guard has noted it
+        except BrokenPipeError:  # only stdout is flushed here: its reader has gone
+            pass
+        except (OSError, ValueError) as failure:
+            _print_error(f"error: {failure}")
+            return EXIT_ERROR
+        raise
     configure_cli_logging(verbose=args.verbose)
     # The command imports trimesh, which catches the KeyboardInterrupt of a Ctrl-C while it
     # loads its optional dependencies: noted, so that the command ends there all the same.
     return run_noting_sigint(
-        lambda sigint: _run_command(args, sigint, started_as_program=argv is None)
+        lambda sigint: _run_command(args, out, sigint, started_as_program=argv is None)
     )
 
 
-def _run_command(args: argparse.Namespace, sigint: SigintNote, *, started_as_program: bool) -> int:
+def _run_command(
+    args: argparse.Namespace,
+    out: _StdoutGuard | None,
+    sigint: SigintNote,
+    *,
+    started_as_program: bool,
+) -> int:
     """Run the chosen command, report its error or Ctrl-C, and return the exit code.
 
     A command that returned its code has finished its work: its code stands, also when a
     library swallowed a SIGINT while it ran.
     """
-    out = _StdoutGuard(sys.stdout) if sys.stdout is not None else None
     code = EXIT_OK
     try:
         code = _dispatch(args, cast(TextIO, out))
+        if out is not None and out.write_failed and code != EXIT_OK:
+            return code  # the command caught the failed write and has reported it itself
         if out is not None:  # None when started without a console (pythonw)
             out.flush()  # a closed stdout fails here, not at interpreter shutdown
-    except BrokenPipeError:
-        if out is None or not out.reader_gone:  # another pipe (stderr) broke: a real error
-            _flush_or_discard(out)
+    except BrokenPipeError as exc:
+        if out is None or exc is not out.failure:  # another pipe (stderr) broke: a real error
             return EXIT_ERROR
         # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
         # The command's own exit code stands when only the final flush failed.
-        _discard_stdout()
         return code
     # ModelImportError is a ValueError: caught here without importing the model readers.
     except (OSError, ValueError, MemoryError, ProjectFileError) as exc:
@@ -244,18 +274,17 @@ def _run_command(args: argparse.Namespace, sigint: SigintNote, *, started_as_pro
     return code
 
 
-def _flush_or_discard(out: _StdoutGuard | None) -> None:
-    """Flush stdout after stderr broke; if its reader has gone too, discard what is buffered.
+def _flush_or_discard(out: _StdoutGuard) -> None:
+    """Flush stdout at the end of ``mrf``; if that fails, discard what is still buffered.
 
-    Otherwise Python's last flush at shutdown fails and the process exits with code 120.
+    Otherwise Python's last flush at shutdown fails again: it prints "Exception ignored ..."
+    and the process exits with code 120. The exit code already tells what went wrong.
     """
-    if out is None:
-        return
     try:
         out.flush()
-    except BrokenPipeError:
+    except OSError:
         _discard_stdout()
-    except (OSError, ValueError):  # stdout fails in another way: nothing more to do
+    except ValueError:  # stdout is closed: nothing is buffered
         return
 
 
@@ -337,7 +366,7 @@ class _ClosedStderr(io.TextIOBase):
 
 
 class _StdoutGuard(io.TextIOBase):
-    """Pass writes through to stdout and remember whether its reader has gone.
+    """Pass writes through to stdout and remember the error of one that failed.
 
     A ``BrokenPipeError`` can also come from stderr; only one raised by stdout means that the
     output has no reader and ``mrf`` may exit quietly. On Windows a write to a pipe whose
@@ -348,7 +377,10 @@ class _StdoutGuard(io.TextIOBase):
     def __init__(self, stream: TextIO) -> None:
         super().__init__()
         self._stream = stream
-        self.reader_gone = False
+        self.failure: OSError | None = None
+        """The first error of stdout; every later failure and ``flush`` raise this one again."""
+        self.write_failed = False
+        """Whether a ``write`` has raised ``failure`` to its caller."""
 
     def writable(self) -> bool:
         return True
@@ -357,21 +389,22 @@ class _StdoutGuard(io.TextIOBase):
         try:
             return self._stream.write(s)
         except OSError as exc:
-            raise self._closed_reader_error(exc) from None
+            self.failure = self.failure or self._closed_reader_error(exc)
+            self.write_failed = True
+            raise self.failure from None
 
     def flush(self) -> None:
         try:
             self._stream.flush()
         except OSError as exc:
-            raise self._closed_reader_error(exc) from None
+            self.failure = self.failure or self._closed_reader_error(exc)
+        if self.failure is not None:  # also from before: output has been lost
+            raise self.failure from None
 
-    def _closed_reader_error(self, exc: OSError) -> OSError:
-        """Return the error to raise for ``exc``, noting a reader that has gone."""
-        if isinstance(exc, BrokenPipeError):
-            self.reader_gone = True
-            return exc
+    @staticmethod
+    def _closed_reader_error(exc: OSError) -> OSError:
+        """Return the error to raise for ``exc``: one kind for a reader that has gone."""
         if sys.platform == "win32" and exc.errno == errno.EINVAL:
-            self.reader_gone = True
             return BrokenPipeError(errno.EPIPE, os.strerror(errno.EPIPE))
         return exc
 
@@ -379,14 +412,40 @@ class _StdoutGuard(io.TextIOBase):
         """Leave the real stdout open; Python closes it at shutdown."""
 
 
+class _GuardedSysStdout:
+    """Stand in for ``sys.stdout`` while ``mrf`` runs, for library code that uses it directly.
+
+    ``argparse`` prints the help and the version there, and ``multiprocessing`` flushes it
+    before it starts a process, such as the one that reads a STEP file. A flush that fails is
+    noted in the guard but not raised: in the library it would look like an error of the model
+    being read. The command goes on, and the flush at its end reports the failure. Everything
+    but ``write`` and ``flush`` is that of the real stdout.
+    """
+
+    def __init__(self, stream: TextIO, guard: _StdoutGuard) -> None:
+        self._stream = stream
+        self._guard = guard
+
+    def write(self, s: str) -> int:
+        return self._guard.write(s)
+
+    def flush(self) -> None:
+        with contextlib.suppress(OSError):
+            self._guard.flush()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream, name)
+
+
 def _discard_stdout() -> None:
-    """Point stdout at the null device after its reader closed the pipe.
+    """Point stdout at the null device after a write to it failed.
 
     Python flushes ``sys.stdout`` again at shutdown; output still in its buffer would raise
-    ``BrokenPipeError`` once more and print "Exception ignored ..." on stderr. Redirecting the
+    the error once more and print "Exception ignored ..." on stderr. Redirecting the
     file descriptor to :data:`os.devnull` makes that last flush succeed, as the Python
     documentation recommends for SIGPIPE. A stdout without a file descriptor (a test double)
-    is left alone.
+    is left alone. The descriptor stays on the null device: a Python caller of :func:`main`
+    whose stdout failed gets no more output there either.
     """
     try:
         fd = sys.stdout.fileno()
@@ -582,7 +641,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     loaded = load_project(_require_project_file(args.project))
     project = loaded.project
     print(f"project: {project.name}", file=out)
-    print(f"schema version: {project.schema_version}", file=out)
+    print(f"schema version: {loaded.stored_schema_version}", file=out)
     print(f"units: {project.units}", file=out)
     print(f"created: {project.created_at.isoformat()}", file=out)
     print(f"modified: {project.modified_at.isoformat()}", file=out)

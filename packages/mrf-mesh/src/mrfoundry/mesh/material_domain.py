@@ -49,10 +49,11 @@ along an axis of the grid. The top is the part of the surface that lies at most
 next to such a cell: under a draft or a rounded edge a center can miss the top by less than a cell.
 These are errors: a sloping or domed top, a part too thin for the grid that stands higher, a top of
 less than :data:`OPEN_TOP_MIN_AREA_SHARE` of its voxel faces, and a top so close to a plane of cell
-centers that only part of its cells reach it. A lower shoulder of the body stays under mold. Parts
-of the body that overlap at the top over a cell center are an error too, because the area would
-count twice; a narrower overlap is not found. Nothing else may lie above an open top, and no other
-metal beside the shaft.
+centers that only part of its cells reach it. A dome whose highest point is just above such a plane
+can still pass over a few cells. A lower shoulder of the body stays under mold. Parts of the body
+that overlap at the top over a cell center inside a triangle are an error too, because the area
+would count twice; other small overlaps are not found. Nothing else may lie above an open top, and
+no other metal beside the shaft.
 
 :class:`OpenTop` gives the area of the voxel faces and of the top itself. A run lets the heat
 out through the voxel faces. The open top is no surface towards the mold, so
@@ -129,6 +130,8 @@ Warnings (rule 11)
   itself and no warning is given.
 * The voxel faces of an open top differ in area from its flat face by more than rounding.
 * The bodies lie so far from the origin that float32 rounding may change their cells.
+* The limit on the surface samples makes the borders of the regions on the surface coarser
+  than the grid (:func:`~mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 
 Memory
 ------
@@ -183,7 +186,11 @@ from mrfoundry.mesh.generate import (
     _FillSource,
 )
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL
-from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_surface_mesh
+from mrfoundry.mesh.surface_attribution import (
+    SurfaceAttribution,
+    attribute_surface,
+    coarse_samples_warning,
+)
 from mrfoundry.mesh.voxel_grid import (
     _NO_ALIGNMENT,
     VoxelGrid,
@@ -1268,6 +1275,9 @@ def generate_material_domain(
     band = _coordinate_band_warning(bounds, grid.spacing_m)
     if band is not None:
         domain_warnings.append(band)
+    coarse = None if attribution is None else coarse_samples_warning(attribution)
+    if coarse is not None:
+        domain_warnings.append(coarse)
     (xa, xb), (ya, yb), (za, zb) = sand
     return GeneratedMaterialDomain(
         domain=domain,
@@ -1501,8 +1511,9 @@ def _triangles_over(
         ab, ac = corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]
         turn = np.sign(ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0])
         for kind, margin in enumerate((-near, near)):
-            low = np.full(len(i), -1.0)
-            high = np.full(len(i), float(width))
+            # Not past the tips of a sliver, where the lines of its edges stay close together.
+            low = corner[:, :, 1].min(axis=1) - near
+            high = corner[:, :, 1].max(axis=1) + near
             for number in range(3):
                 p = corner[:, number]
                 edge = corner[:, (number + 1) % 3] - p
@@ -1513,7 +1524,7 @@ def _triangles_over(
                 bound = np.divide(-rest, rise, out=np.zeros_like(rest), where=rise != 0.0)
                 low = np.where(rise > 0.0, np.maximum(low, bound), low)
                 high = np.where(rise < 0.0, np.minimum(high, bound), high)
-                high = np.where((rise == 0.0) & (rest < 0.0), -1.0, high)
+                high = np.where((rise == 0.0) & (rest < 0.0), -np.inf, high)
             begin = np.clip(np.ceil(low), 0, width).astype(np.int64)
             stop = np.clip(np.floor(high) + 1, begin, width).astype(np.int64)
             np.add.at(ends[kind], (i, begin), 1)
@@ -1688,7 +1699,7 @@ def _attribute_metal(
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
-    return attribute_surface_mesh(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
+    return attribute_surface(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
 
 
 def _metal_interfaces(

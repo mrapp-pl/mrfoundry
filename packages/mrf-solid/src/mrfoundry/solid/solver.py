@@ -29,7 +29,8 @@ Size of the mold box
 The outer sides of the mold are adiabatic unless the caller says otherwise. That is no
 disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
 than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
-all metal is solid, the box is too small for the result, and the run warns.
+all metal is solid, the box is too small for the result, and the run warns. The mold beside the
+empty shaft above an open metal surface does not count: it is warm because the metal is near.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ from mrfoundry.solid.conditions import (
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
+from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, locate_probe
 from mrfoundry.solid.result import (
     OutputState,
@@ -128,6 +130,7 @@ def simulate_solidification(
     settings: RunSettings,
     outer: OuterConditions | None = None,
     thermocouples: Sequence[Thermocouple] = (),
+    observers: Sequence[StepObserver] = (),
     update_step: UpdateStepFactory = NumpyUpdateStep,
 ) -> SolidificationResult:
     """Simulate how the casting in ``domain`` freezes.
@@ -145,28 +148,47 @@ def simulate_solidification(
         outer: conditions on the outer faces; without it the mold is adiabatic there, and open
             metal surfaces are refused.
         thermocouples: points where the temperature of every step is recorded.
+        observers: see every step and add results of their own, with their warnings
+            (:mod:`mrfoundry.solid.observers`). They do not change the run.
         update_step: makes the implementation of the time step
             (:mod:`mrfoundry.solid.update_step`).
 
     Raises:
         ValueError: for an input the run cannot use (:mod:`mrfoundry.solid.run_setup`), a time step
-            above the step limit, or a thermocouple outside the domain or with a name used
-            twice.
+            above the step limit, a thermocouple outside the domain, or a name used by two
+            thermocouples or by two observers.
     """
     outer = OuterConditions() if outer is None else outer
     grid = domain.domain if isinstance(domain, GeneratedMaterialDomain) else domain
     probes = _locate(thermocouples, grid)
+    observers = tuple(observers)
+    observer_names = [observer.name for observer in observers]
+    _require_own_names("observer", observer_names)
     setup = set_up_run(grid, materials, initial, outer)
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
 
-    run = _Run(setup, step, probes, initial, settings, step_s)
+    run = _Run(setup, step, probes, initial, settings, step_s, observers)
+    observed = ObservedRun(
+        domain=grid,
+        alloy=setup.materials[setup.metal_table.material_id],
+        problem=setup.problem,
+        metal_table=setup.metal_table,
+        metal_cells=run.metal_cells,
+    )
+    for observer in observers:
+        observer.start(observed)
     run.execute()
+    # The names from before the run, which are known to differ: no report replaces another.
+    finished = [observer.finish() for observer in observers]
+    reports = dict(zip(observer_names, finished, strict=True))
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)
     warnings += _unfinished_warnings(run)
+    for report in reports.values():
+        warnings += report.warnings
     limiting = None if limit.material_id is None else grid.table[limit.material_id].material
     record = TimeStepRecord(
         time_step_s=step_s,
@@ -217,6 +239,7 @@ def simulate_solidification(
             },
             "temperature_range_k": list(setup.problem.temperature_range_k),
             "end_time_s": run.time_s,
+            "observers": {name: dict(report.provenance) for name, report in reports.items()},
             "assumptions": list(ASSUMPTIONS),
             "warnings": [_as_json(warning) for warning in unique],
         },
@@ -235,10 +258,13 @@ def _package_version() -> str:
 
 
 def _locate(thermocouples: Sequence[Thermocouple], grid: MaterialDomain) -> list[Probe]:
-    names = [thermocouple.name for thermocouple in thermocouples]
-    if len(set(names)) != len(names):
-        raise ValueError(f"every thermocouple needs its own name, got {names}")
+    _require_own_names("thermocouple", [thermocouple.name for thermocouple in thermocouples])
     return [locate_probe(thermocouple, grid) for thermocouple in thermocouples]
+
+
+def _require_own_names(what: str, names: Sequence[str]) -> None:
+    if len(set(names)) != len(names):
+        raise ValueError(f"every {what} needs its own name, got {list(names)}")
 
 
 def _time_step(settings: RunSettings, limit: StepLimit) -> float:
@@ -298,6 +324,7 @@ class _Run:
         initial: InstantFill,
         settings: RunSettings,
         step_s: float,
+        observers: Sequence[StepObserver],
     ) -> None:
         self._setup = setup
         self._problem = setup.problem
@@ -306,6 +333,7 @@ class _Run:
         self._settings = settings
         self._mold_start_k = initial.mold_temperature_k
         self._step_s = step_s
+        self._observers = observers
         self._old = ThermalState(
             enthalpy_j_per_m3=self._problem.per_cell(
                 lambda number, _: setup.initial_enthalpy_j_per_m3[number]
@@ -315,6 +343,8 @@ class _Run:
             ),
         )
         self._new = ThermalState.empty(self._problem.shape)
+        # The same memory as the two states, for the observers; swapped together with them.
+        self._old_view, self._new_view = _read_only_view(self._old), _read_only_view(self._new)
         table = setup.metal_table
         assert table.fully_liquid_enthalpy_j_per_m3 is not None  # checked by set_up_run
         assert table.fully_solid_enthalpy_j_per_m3 is not None
@@ -327,6 +357,7 @@ class _Run:
                 ]
             )
         )
+        self.metal_cells.setflags(write=False)
         self.liquidus = _Crossing(table.fully_liquid_enthalpy_j_per_m3, self.metal_cells.size)
         self.solidus = _Crossing(table.fully_solid_enthalpy_j_per_m3, self.metal_cells.size)
         self.time_s = 0.0
@@ -405,7 +436,14 @@ class _Run:
         self._outer_heat_j += heat_j
         self.time_s = span.end_s
         self.step_count += 1
+        if self._observers:
+            seen = ObservedStep(
+                span.start_s, span.length_s, span.end_s, self._old_view, self._new_view
+            )
+            for observer in self._observers:
+                observer.observe(seen)
         self._old, self._new = new, old
+        self._old_view, self._new_view = self._new_view, self._old_view
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
@@ -459,6 +497,13 @@ class _Run:
 def _read_only(array: FloatArray) -> FloatArray:
     array.setflags(write=False)
     return array
+
+
+def _read_only_view(state: ThermalState) -> ThermalState:
+    """The same memory, which cannot be written through this state."""
+    return ThermalState(
+        _read_only(state.enthalpy_j_per_m3.view()), _read_only(state.temperature_k.view())
+    )
 
 
 def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[RuleWarning, ...]:

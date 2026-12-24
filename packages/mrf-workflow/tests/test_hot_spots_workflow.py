@@ -14,11 +14,13 @@ from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -32,11 +34,15 @@ from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
+    CastingModelAnalysis,
     FeedingZoneAnalysis,
     analyze_casting_model,
     analyze_hot_spots,
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
+
+FLOAT32_RTOL = 2.0**-24
+"""Relative rounding of a distance stored in float32."""
 
 H = 0.0025
 """Grid spacing of the dumbbell tests, in meters."""
@@ -128,12 +134,14 @@ def test_dumbbell_has_two_zones_joined_by_the_bar_section() -> None:
     assert small.prominence_m is not None
     assert 0.0 <= big.position_m[0] <= 0.1
     assert 0.2 <= small.position_m[0] <= 0.26
-    assert abs(big.inscribed_radius_m - 0.05) <= H / 2
-    assert abs(small.inscribed_radius_m - 0.03) <= H / 2
+    # The exact distance at a voxel center: at most half a voxel diagonal below the radius.
+    reach_m = _half_diagonal_m(result)
+    assert 0.05 - reach_m <= big.inscribed_radius_m <= 0.05 * (1.0 + FLOAT32_RTOL)
+    assert 0.03 - reach_m <= small.inscribed_radius_m <= 0.03 * (1.0 + FLOAT32_RTOL)
 
     (neck,) = result.necks
     assert (neck.zone_a, neck.zone_b) == (1, 2)
-    assert abs(neck.neck_radius_m - 0.01) <= H / 2
+    assert 0.01 - reach_m <= neck.neck_radius_m <= 0.01 * (1.0 + FLOAT32_RTOL)
     # The bar's 20 mm x 20 mm section, counted from voxel faces, is the contact of both.
     assert big.contact_area_m2 == pytest.approx(NECK_SECTION_M2)
     assert small.contact_area_m2 == pytest.approx(NECK_SECTION_M2)
@@ -289,9 +297,11 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
 
 
 def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
-    # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small.
+    # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small. The small block has a
+    # prominence of 19.5 mm, just below the default threshold of one voxel diagonal (19.7 mm),
+    # so by default it is only named in a warning (next test).
     casting = analyze_casting_model(DUMBBELL, 0.012)
-    result = analyze_hot_spots(casting, DUMBBELL)
+    result = analyze_hot_spots(casting, DUMBBELL, min_prominence_m=0.015)
 
     deviation = result.volume_deviation
     assert deviation is not None
@@ -305,6 +315,17 @@ def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
         assert volume_warnings[0] in zone.warnings
 
 
+def test_a_hot_spot_just_below_the_threshold_is_named_in_a_warning() -> None:
+    result = analyze_hot_spots(analyze_casting_model(DUMBBELL, 0.012), DUMBBELL)
+    assert len(result.zones) == 1
+    (warning,) = (
+        w for w in result.warnings if w.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+    )
+    assert warning.value is not None
+    assert warning.value == pytest.approx(0.0195, abs=1e-4)
+    assert warning.value < result.hot_spots.min_prominence_m
+
+
 def test_a_mesh_inside_the_solid_voxels_is_rejected() -> None:
     # The field of a 50 mm sphere with the mesh of a 30 mm sphere at the same center:
     # without the check the zone modulus was 2.8 times too large, without a warning.
@@ -314,6 +335,21 @@ def test_a_mesh_inside_the_solid_voxels_is_rejected() -> None:
         analyze_hot_spots(casting, small)
     with pytest.raises(ValueError, match="not the one the distance field was computed from"):
         analyze_hot_spots(casting.analysis.field, small)
+
+
+def test_a_voxel_just_outside_the_mesh_reads_farther_out_than_allowed() -> None:
+    # Issue #1765: "0.001 m outside ... (at most 0.001 m ... allowed)" contradicts itself.
+    grid = VoxelGrid(
+        mask=np.ones((10, 10, 10), dtype=bool), origin_m=(0.0,) * 3, spacing_m=(0.002,) * 3
+    )
+    field = distance_field_m(grid)
+    # The last voxel center is at x = 0.019 m.
+    for x_max_m, outside in ((0.0179999997, "0.0010000003"), (0.015, "0.004")):
+        mesh = _boxes(((0.0, 0.0, 0.0), (x_max_m, 0.02, 0.02)))
+        with pytest.raises(ValueError, match="not the one the distance field") as error:
+            analyze_hot_spots(field, mesh)
+        assert f"center {outside} m outside the bounding box" in str(error.value)
+        assert "along x (at most 0.001 m, half a voxel edge, allowed)" in str(error.value)
 
 
 def test_a_larger_mesh_warns_about_the_voxel_volume() -> None:
@@ -374,11 +410,19 @@ def test_inscribed_radius_between_voxel_centers_is_biased_low(shape: Shape) -> N
     solid = SHAPE_SOLIDS[shape]
     r = solid.inscribed_radius_m
     assert r is not None
+    # The radius inside the triangles, a little below that of the round solid (both solids are
+    # convex and centered at the origin).
+    corners = solid.mesh.triangles_m
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    r_mesh = float(np.abs(np.einsum("ij,ij->i", normals, corners[:, 0])).min())
+    assert 0.998 * r < r_mesh < r
     result = analyze_hot_spots(
         analyze_casting_model(solid.mesh, r / VOXELS_PER_INSCRIBED_RADIUS), solid.mesh
     )
     (zone,) = result.zones
-    assert r - _half_diagonal_m(result) <= zone.inscribed_radius_m < r
+    assert r_mesh * (1.0 - FLOAT32_RTOL) - _half_diagonal_m(result) <= zone.inscribed_radius_m
+    assert zone.inscribed_radius_m < r_mesh
     assert zone.shape_factor is not None
     assert zone.shape_factor < r / solid.modulus_m
     assert not result.warnings
@@ -465,3 +509,205 @@ def test_invalid_input() -> None:
     for bad in (-1e-3, math.nan, math.inf):
         with pytest.raises(ValueError, match="min_prominence_m"):
             analyze_hot_spots(casting, solid.mesh, min_prominence_m=bad)
+
+
+# Issue #1941: overlapping bodies, each a separate closed shell. The volume enclosed by the
+# surface counts an overlap once per body, the voxels count it once.
+type _Box = tuple[tuple[float, float, float], tuple[float, float, float]]
+
+
+def _separate_bodies(*boxes: _Box, inward: tuple[int, ...] = ()) -> SurfaceMesh:
+    """One closed shell per box; the boxes listed in ``inward`` face into the box."""
+    vertices, faces, offset = [], [], 0
+    for number, box in enumerate(boxes):
+        part = _boxes(box)
+        vertices.append(part.vertices_m)
+        part_faces = part.faces[:, ::-1] if number in inward else part.faces
+        faces.append(part_faces + offset)
+        offset += len(part.vertices_m)
+    return SurfaceMesh.from_arrays(np.vstack(vertices), np.vstack(faces), merge_vertices=False)
+
+
+OVERLAP = _separate_bodies(
+    ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)), ((0.03, 0.01, 0.01), (0.09, 0.04, 0.04))
+)
+OVERLAP_BODIES_M3 = 1.79e-4
+OVERLAP_UNION_M3 = 1.61e-4
+
+
+def _checked_the_same(mesh: SurfaceMesh, spacing_m: float | None) -> FeedingZoneAnalysis:
+    """The hot spot step after an analysis of ``mesh``, checked to use the reference of the
+    whole-casting modulus, from the analysis and from its distance field alone."""
+    casting = analyze_casting_model(mesh, spacing_m)
+    result = analyze_hot_spots(casting, mesh)
+    from_field = analyze_hot_spots(casting.analysis.field, mesh)
+    for other in (result, from_field):
+        assert other.reference_volume_m3 == pytest.approx(casting.modulus.reference_volume_m3)
+        assert other.volume_deviation == pytest.approx(casting.modulus.volume_deviation, abs=1e-12)
+        for quantity in (MODULUS_VOLUME_DEVIATION_QUANTITY, MODULUS_REFERENCE_VOLUME_QUANTITY):
+            assert [w.quantity for w in other.warnings].count(quantity) == [
+                w.quantity for w in casting.warnings
+            ].count(quantity)
+    return result
+
+
+def _volume_quantities(result: FeedingZoneAnalysis) -> list[str | None]:
+    checks = {
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
+        ZONE_REFERENCE_VOLUME_QUANTITY,
+    }
+    return [w.quantity for w in result.warnings if w.quantity in checks]
+
+
+def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
+    # Was -10.1 % on every spacing, with a warning that the moduli are unreliable.
+    assert OVERLAP.volume_m3 == pytest.approx(OVERLAP_BODIES_M3)
+    result = _checked_the_same(OVERLAP, 0.001)
+    assert result.voxel_volume_m3 == pytest.approx(OVERLAP_UNION_M3)
+    assert result.reference_volume_m3 == pytest.approx(OVERLAP_UNION_M3)
+    assert result.volume_deviation == pytest.approx(0.0, abs=1e-9)
+    assert _volume_quantities(result) == []
+
+
+def test_overlapping_bodies_on_the_default_grid_give_no_false_warning() -> None:
+    # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+    result = _checked_the_same(OVERLAP, None)
+    assert result.voxel_volume_m3 / OVERLAP_UNION_M3 - 1.0 == pytest.approx(-0.034, abs=0.001)
+    assert result.volume_deviation is not None
+    assert -MODULUS_VOLUME_DEVIATION_RTOL < result.volume_deviation < 0.0
+    assert _volume_quantities(result) == []
+
+
+def test_an_overlap_does_not_hide_a_real_volume_error() -> None:
+    # At 25 mm the 80 mm riser is 4 voxels wide, 100 mm: the voxel volume is 13.6 % above the
+    # union. The overlap counted twice brought the deviation down to +1.4 %, without a warning.
+    riser = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.01, 0.01, 0.075), (0.09, 0.09, 0.15))
+    )
+    union_m3 = 0.1**3 + 0.08**2 * 0.05
+    result = _checked_the_same(riser, 0.025)
+    assert result.voxel_volume_m3 / union_m3 - 1.0 == pytest.approx(0.136, abs=0.001)
+    assert abs(result.voxel_volume_m3 / riser.volume_m3 - 1.0) < MODULUS_VOLUME_DEVIATION_RTOL
+    assert result.volume_deviation is not None
+    assert result.volume_deviation > MODULUS_VOLUME_DEVIATION_RTOL
+    assert _volume_quantities(result) == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+
+
+def test_voids_and_bodies_apart_keep_the_enclosed_volume_as_reference() -> None:
+    hollow = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.03, 0.03, 0.03), (0.07, 0.07, 0.07)), inward=(1,)
+    )
+    apart = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.1, 0.04, 0.04))
+    )
+    for mesh in (hollow, apart):
+        result = _checked_the_same(mesh, 0.01)
+        assert result.reference_volume_m3 == pytest.approx(mesh.volume_m3, rel=1e-12)
+        assert _volume_quantities(result) == []
+
+
+def test_a_body_inside_another_can_still_warn_on_a_coarse_grid() -> None:
+    # The known limit of the reference: it takes the overlap as the grid counts it. The outer
+    # cube is exact on both grids, so the true deviation is 0. The body inside it is filled
+    # with 0.64 dm3 instead of 0.48 dm3 at 10 mm, and that error counts. A finer grid clears it.
+    inside = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.014, 0.014, 0.004), (0.086, 0.086, 0.096))
+    )
+    body_m3 = 0.072 * 0.072 * 0.092
+    coarse = _checked_the_same(inside, 0.01)
+    assert coarse.voxel_volume_m3 == pytest.approx(1e-3)
+    assert coarse.reference_volume_m3 == pytest.approx(1e-3 + body_m3 - 6.4e-4)
+    assert coarse.volume_deviation == pytest.approx(0.195, abs=0.001)
+    assert _volume_quantities(coarse) == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+
+    fine = _checked_the_same(inside, 0.005)
+    assert fine.voxel_volume_m3 == pytest.approx(1e-3)
+    assert fine.volume_deviation is not None
+    assert abs(fine.volume_deviation) < 0.04
+    assert _volume_quantities(fine) == []
+
+
+@pytest.mark.parametrize("inward", [(0,), (1,), (0, 1)])
+def test_inverted_bodies_that_overlap_have_the_reference_of_the_correct_ones(
+    inward: tuple[int, ...],
+) -> None:
+    # The voxel fill takes an inverted body as a body, whichever sign the whole surface has:
+    # with the larger box inverted (or both) the signed volume of the mesh is negative.
+    inverted = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
+        ((0.03, 0.01, 0.01), (0.09, 0.04, 0.04)),
+        inward=inward,
+    )
+    assert (inverted.volume_m3 < 0.0) == (0 in inward)
+    result = _checked_the_same(inverted, 0.0025)
+    expected = _checked_the_same(OVERLAP, 0.0025)
+    assert result.reference_volume_m3 == pytest.approx(expected.reference_volume_m3)
+    assert _volume_quantities(result) == []
+
+
+def test_an_unknown_overlap_warns_that_the_volume_was_not_checked() -> None:
+    # One triangle turned over: the surface is closed, but which side of it is material, and
+    # so the overlap of the two bodies, is not known.
+    faces = OVERLAP.faces.copy()
+    faces[0] = faces[0, ::-1]
+    turned = SurfaceMesh.from_arrays(OVERLAP.vertices_m, faces, merge_vertices=False)
+    assert turned.is_watertight
+    casting = analyze_casting_model(turned, 0.0025)
+    assert casting.modulus.reference_volume_m3 is None
+    assert casting.modulus.volume_deviation is None
+    result = _checked_the_unavailable(casting, turned)
+    (warning,) = (w for w in result.warnings if w.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY)
+    assert "not consistently oriented" in warning.message
+
+
+def test_more_overlap_on_the_grid_than_body_volume_warns() -> None:
+    # The same 60 mm x 60 mm x 100 mm bar twice, between two small cubes that set the
+    # bounding box: at 50 mm the grid makes the bar 100 mm x 100 mm wide.
+    bar = ((0.02, 0.02, 0.0), (0.08, 0.08, 0.1))
+    twice = _separate_bodies(
+        bar, bar, ((0.0, 0.0, 0.0), (0.001, 0.001, 0.001)), ((0.099, 0.099, 0.099), (0.1, 0.1, 0.1))
+    )
+    casting = analyze_casting_model(twice, 0.05)
+    assert casting.modulus.reference_volume_m3 is None
+    result = _checked_the_unavailable(casting, twice)
+    (warning,) = (w for w in result.warnings if w.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY)
+    assert "more overlap" in warning.message
+    assert warning.value is not None
+    assert warning.value <= 0.0
+
+
+def _checked_the_unavailable(
+    casting: CastingModelAnalysis, mesh: SurfaceMesh
+) -> FeedingZoneAnalysis:
+    """The hot spot step without a reference volume: both steps say so (rule 11)."""
+    assert [w.quantity for w in casting.warnings].count(MODULUS_REFERENCE_VOLUME_QUANTITY) == 1
+    assert [w.quantity for w in casting.modulus.warnings].count(
+        MODULUS_REFERENCE_VOLUME_QUANTITY
+    ) == 1
+    result = analyze_hot_spots(casting, mesh)
+    assert result.reference_volume_m3 is None
+    assert result.volume_deviation is None
+    assert _volume_quantities(result) == [MODULUS_REFERENCE_VOLUME_QUANTITY]
+    for zone in result.zones:
+        assert MODULUS_REFERENCE_VOLUME_QUANTITY in {w.quantity for w in zone.warnings}
+    json.dumps(result.to_provenance(), allow_nan=False)
+    return result
+
+
+def test_overlapping_bodies_that_share_an_edge_are_kept_apart() -> None:
+    # An L of two boxes, 60 mm legs with 20 mm walls, 40 mm high (issue #2192).
+    parts = [
+        _boxes(((0.0, 0.0, 0.0), (0.06, 0.02, 0.04))),
+        _boxes(((0.0, 0.0, 0.0), (0.02, 0.06, 0.04))),
+    ]
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([part.vertices_m for part in parts]),
+        np.concatenate([parts[0].faces, parts[1].faces + len(parts[0].vertices_m)]),
+        merge_vertices=False,
+    )
+    exact_m2 = 0.24 * 0.04 + 2 * 0.002
+    casting = analyze_casting_model(mesh, thinnest_wall_m=0.02)
+    assert casting.modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=0.02)
+    zones = analyze_hot_spots(casting, mesh).zones
+    assert sum(zone.cooling_area_m2 for zone in zones) == pytest.approx(exact_m2, rel=0.02)

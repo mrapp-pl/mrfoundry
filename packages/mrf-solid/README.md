@@ -15,6 +15,14 @@ What is here today:
   leaves the range of the initial and outer temperatures.
 - `mrfoundry.solid.update_step`: one explicit time step, in NumPy. Another implementation can
   replace it (`update_step=`); the rest of the run stays the same.
+- `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
+  output times are too coarse for.
+- `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
+  is not fully solid. It records every split with the volume of the parts, when and why a region
+  was without a riser (isolated regions), and the cells of each region that froze last.
+- `mrfoundry.solid.niyama`: the thermal gradient, the cooling rate and the Niyama value
+  G / sqrt(cooling rate) of every metal cell, as an observer. The evaluation point is a required
+  input with a source; there is no threshold and no verdict.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
@@ -32,6 +40,66 @@ result = simulate_solidification(
 result.solidification_time_s  # one value per cell; NaN outside the metal
 result.warnings  # must be shown with the result (rule 11)
 ```
+
+The regions come from an observer passed to the same call:
+
+```python
+regions = LiquidRegions()  # connectivity=6, every_steps=1
+simulate_solidification(..., observers=[regions])
+for region in regions.result.isolated_regions:
+    for event in region.isolations:
+        event.cause, event.seen_s, event.time_s, event.volume_m3
+    region.last_to_freeze
+```
+
+A region is isolated while it holds no riser cell that is not fully solid: because a split cut it
+off, because its riser froze first, or because it never had one (`IsolationCause`). If a riser
+cell melts again, the record stays and says when (`fed_again_s`). An isolated region is a result
+of the thermal calculation, not a verdict on porosity. Regions of a few cells can be an effect of
+the voxel grid; they are reported with their cell count and not filtered. An event is known to the
+time between two labelings, not better: `seen_s` is the last time the old state was seen.
+
+A riser that is too small shows up without any split. In a test with fictitious materials the
+riser of a block is solid after 3.17 s, while 244 of the 544 metal cells are not:
+
+```python
+(region,) = regions.result.regions
+(event,) = region.isolations
+event.cause  # IsolationCause.RISER_FROZE
+event.cell_count  # 244, with volume_m3 and centroid_m
+```
+
+`isolated_regions` lists a region and also the parts it split into later. They hold the same
+metal at different times, so do not add up their volumes. It also keeps a region that was fed
+again later.
+
+One riser cell that is not fully solid is enough for a region not to count as isolated, however
+little liquid is left in it. An empty list therefore does not show that the casting is fed, and is
+no sign of a sound casting.
+
+The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
+
+```python
+niyama = Niyama(EvaluationTemperature(temperature_k=..., source=...))
+simulate_solidification(..., observers=[niyama])
+niyama.result.niyama_sqrt_k_sqrt_s_per_m  # NaN where it is not known
+```
+
+Not every value is a good one, and the run warns about each of these:
+
+- `unusable` marks cells where the grid does not resolve the freezing zone. Their value is as a
+  rule too high, which understates the risk of porosity.
+- `surface_layer` marks the four cell layers at the surface of the metal, which are uncertain,
+  above all at curved walls.
+- With an evaluation point at a corner of the solid fraction curve, or just below one, the values
+  scatter and are as a rule too low. The end of freezing is such a corner. `mixed_rate` marks the
+  cells.
+
+A value without any of these marks is not exact either. In measurements with fictitious materials it
+was 24 % too low to 19 % too high, and for alloys that release much of their heat within a few
+kelvin up to about 60 % too low or 45 % too high in single cells.
+
+The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
 Limits of the solver:
 

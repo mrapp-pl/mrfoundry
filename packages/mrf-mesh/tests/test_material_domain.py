@@ -39,6 +39,7 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
     material_domain,
+    surface_attribution,
 )
 from mrfoundry.mesh.fill_check import THIN_SECTION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
@@ -615,6 +616,16 @@ def test_ratio_is_withheld_when_the_shells_of_one_body_cannot_be_told_apart() ->
     assert interface.area_ratio is None
     assert _interface_warnings(broken) == []
     assert "not known" in " ".join(warning.message for warning in broken.warnings)
+
+
+def test_large_surface_samples_give_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A casting and its riser share the surface of the metal, so the samples decide a border.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    riser = _body("riser", RISER, _box((2, 2, 10), (8, 8, 15)))
+    quantity = surface_attribution.SURFACE_BORDER_WIDTH_QUANTITY
+    assert quantity not in _quantities(_domain(casting, riser))
+    monkeypatch.setattr(surface_attribution, "MAX_SURFACE_SAMPLES", 100)
+    assert quantity in _quantities(_domain(casting, riser))
 
 
 def _interface_warnings(result: GeneratedMaterialDomain) -> list[RuleWarning]:
@@ -1477,10 +1488,27 @@ def test_the_triangles_over_the_columns(monkeypatch: pytest.MonkeyPatch, block: 
             normal *= np.sign(normal @ (other - p))
             distance[row, side] = normal[0] * (i - p[0]) + normal[1] * (j - p[1])
     within = distance.min(axis=1)
+    # Nor beyond the extent of a triangle, where a sharp corner ends.
+    low, high = triangles.min(axis=1)[:, :, None, None], triangles.max(axis=1)[:, :, None, None]
+    beyond = np.maximum(low - np.stack([i, j]), np.stack([i, j]) - high).max(axis=1)
+    within = np.where(beyond > material_domain._COLUMN_EDGE_VOXELS, -np.inf, within)
     near = material_domain._COLUMN_EDGE_VOXELS
     under, inside = material_domain._triangles_over(triangles, (9, 7))
     assert under.tolist() == np.sum(within >= -near, axis=0).tolist()
     assert inside.tolist() == np.sum(within >= near, axis=0).tolist()
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_a_sliver_does_not_reach_past_its_tip(axis: int) -> None:
+    # 0.02 degrees wide, from 3.5 to 0.5; the center at 0 lies in line with it.
+    sliver = np.array([[[2.0, 0.5], [2.0, 3.5], [2.001, 3.5]]])
+    if axis == 0:
+        sliver = sliver[:, :, ::-1]
+    under, inside = material_domain._triangles_over(sliver, (5, 5))
+    expected = np.zeros((5, 5), dtype=int)
+    expected[2, 1:4] = 1
+    assert under.tolist() == (expected if axis == 1 else expected.T).tolist()
+    assert not inside.any()
 
 
 def test_shells_that_overlap_at_the_top_are_refused_and_touching_ones_are_not() -> None:
