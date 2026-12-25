@@ -78,9 +78,17 @@ time grows with the fifth power of the fineness).
 
 **Build the implicit step as an option, in the six small parts of [the design](implicit-design.md), and
 offer it when the explicit run would take more than about 10 000 steps.** The program knows that
-number before the run. For walls like those of the bracket that means voxels finer than 2 mm, or a few
-million cells; with a copper-like chill it means every grid. Below that the explicit step is fast
-enough and more exact. It stays the reference and the default.
+number before the run. In terms of the casting (scaled from the runs at 2 mm):
+
+| | Voxel at 10 000 steps | Voxels across the 16 mm rib / the 45 mm riser | Cells |
+|---|---:|---:|---:|
+| Bracket in sand | 1.85 mm | 9 / 24 | 1 million |
+| The same with a copper-like chill | 5 mm | 3 / 8 | 50 thousand |
+
+So in sand: more than about 24 voxels across the thickest part. This should hold for larger castings
+too, because the time to freeze and the explicit step both grow with the square of the size (reasoned,
+not run). With a copper-like chill: always. Below that the explicit step is fast enough and closer to
+the reference. It stays the reference and the default.
 
 For partner A to decide:
 
