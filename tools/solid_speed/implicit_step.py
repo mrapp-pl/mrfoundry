@@ -106,7 +106,7 @@ class Method:
     tolerance_k: float = 0.1
     levels: int = 3
     plain_sweeps: int = 2
-    coarse_sweeps: int = 1
+    coarse_sweeps: int = 2
     max_cycles: int = 200
     threads: int = 1
     extrapolate: bool = True
@@ -259,6 +259,8 @@ class ImplicitStep:
                 self._lib.advance(
                     self._solver, *states, ctypes.byref(settings), ctypes.byref(report)
                 )
+        if m.scheme != "lines" and report.cycles >= m.max_cycles:
+            raise RuntimeError(f"no solution of step {self.steps} in {m.max_cycles} cycles")
         heat_j = (
             history * self._last_heat_j
             + settings.weight_s * report.outer_heat_w

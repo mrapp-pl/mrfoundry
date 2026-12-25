@@ -23,6 +23,7 @@
 namespace {
 
 using std::size_t;
+constexpr size_t kManyCells = 20000;  // fewer are not worth starting threads for
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
 // One segment of an enthalpy curve: H = h + linear * s + quadratic * s^2, T = t + width * s.
@@ -115,8 +116,8 @@ public:
     }
 
     template <class F>
-    void planes(size_t count, const F& work) {
-        const size_t used = std::min<size_t>(static_cast<size_t>(threads), count);
+    void planes(size_t count, const F& work, size_t cells_in_all = kManyCells) {
+        const size_t used = cells_in_all < kManyCells ? 1 : std::min<size_t>(static_cast<size_t>(threads), count);
         if (used <= 1) {
             work(size_t{0}, count, size_t{0});
             return;
@@ -319,6 +320,9 @@ public:
 
     // Conductances of a coarse grid: through each pair of fine cells at the common face, the heat
     // passes half of the fine link behind it, the link across the face and half of the one beyond.
+    // Not less than half of the link itself: a correction that is constant in each coarse cell
+    // would need the whole of it (Galerkin), and with less than half of that it can overshoot by
+    // more than it corrects, as it did where a thin layer of sand lay behind copper.
     void coarsen(const float* fine[3], size_t fx, size_t fy, size_t fz, Level& level) {
         const size_t n[3] = {fx, fy, fz};
         const size_t stride[3] = {fy * fz, fz, 1};
@@ -345,13 +349,13 @@ public:
                                         double r = 1.0 / across;
                                         if (behind > 0.0) r += 0.5 / behind;
                                         if (beyond > 0.0) r += 0.5 / beyond;
-                                        total += 1.0 / r;
+                                        total += std::max(1.0 / r, 0.5 * across);
                                     }
                             }
                             to[a][cc] = static_cast<float>(total);
                         }
                     }
-        });
+        }, level.cells());
     }
 
     void build_coarse(size_t count) {
@@ -412,7 +416,7 @@ public:
                         }
                     }
                 }
-        });
+        }, g.cells());
     }
 
     void coarse_cycle(size_t l, int sweeps) {
@@ -435,7 +439,7 @@ public:
                     for (size_t z = 0; z < g.nz; ++z)
                         g.delta[(x * g.ny + y) * g.nz + z] +=
                             next.delta[((x / 2) * next.ny + y / 2) * next.nz + z / 2];
-        });
+        }, g.cells());
         for (int i = 0; i < sweeps; ++i) {
             coarse_pass(g, 1, nullptr);
             coarse_pass(g, 0, nullptr);
@@ -588,7 +592,7 @@ public:
             }
             // Where cells pass corners of their curves, the linear correction can undo what the
             // sweeps gain. The sweeps alone always converge, so a cycle without it follows.
-            const bool stalled = left > 0.5 * before;
+            const bool stalled = left > 0.8 * before;
             before = stalled ? kInfinity : left;
             if (!count || stalled || report.cycles <= set.plain_sweeps) continue;
             if (!built) build_coarse(count);
