@@ -71,7 +71,7 @@ def shown(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         texts.append(re.sub("&(.)", r"\1", _as_shown(label, automatic)))
         return "", False
 
-    for kind in ("question", "warning", "information"):
+    for kind in ("question", "warning", "information", "critical"):
         monkeypatch.setattr(QMessageBox, kind, staticmethod(static_box))
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(get_item))
     monkeypatch.setattr(
@@ -125,6 +125,35 @@ def test_the_save_dialog_boxes_keep_the_name(
         f"{file.name} already exists. Do you want to replace it?",
         f"A folder named {folder.name} already exists. Choose another name.",
     ]
+
+
+def test_the_gating_inputs_replace_question_keeps_the_name(
+    window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import gating_input_panel
+
+    # Windows cannot create a file with such a name, so only the check is replaced.
+    path = Path("gear<b>2 &amp;  x.toml")
+    monkeypatch.setattr(gating_input_panel, "path_exists", lambda checked: checked == path)
+    panel = gating_input_panel.GatingInputPanel(window)
+    assert not panel._may_replace(path)
+    assert shown == [f"{path.name} already exists. Do you want to replace it?"]
+
+
+def test_the_startup_error_box_keeps_the_folder(
+    qapp: "QApplication", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app import main as main_module
+
+    # The box is shown only where somebody could close it.
+    monkeypatch.setattr(QApplication, "platformName", lambda: "windows")
+    monkeypatch.setenv("DISPLAY", ":0")
+    error = OSError("no folder /ro/gear<b>2 &amp;  x; set the MPLCONFIGDIR environment variable")
+    main_module._report_no_writable_folder(error, ["mrf-app"], message_box=True)
+    [text] = shown
+    assert text.endswith(f"then start the app again: {error}")
 
 
 def test_the_stl_unit_question_keeps_the_name(window: "MainWindow", shown: list[str]) -> None:

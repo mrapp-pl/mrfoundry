@@ -102,7 +102,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.cli_gating import _same_file
-from mrfoundry.app.error_texts import describe_error
+from mrfoundry.app.error_texts import describe_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -2062,7 +2062,7 @@ class GatingInputPanel(QDockWidget):
         answer = QMessageBox.question(
             self,
             self.tr("Replace file"),
-            self._exists_question(path),
+            plain_box_text(self._exists_question(path)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
