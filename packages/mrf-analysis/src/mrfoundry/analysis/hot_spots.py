@@ -861,20 +861,11 @@ def _steepest_ascent_codes(
     return codes
 
 
-_CellMaxima = Callable[
-    [NDArray[np.integer[Any]], NDArray[np.float64], "NDArray[np.float64] | None"],
-    NDArray[np.float64],
-]
-"""Largest distance to the surface in the cells of voxels, from their index in the padded grid, the
-distances at their centers and the limits it is compared with
-(``None``: with none; :class:`~mrfoundry.mesh.surface_distance.CellDistance`)."""
-
-
-def _cell_distance(field: DistanceField) -> CellDistance | None:
+def _cell_distance(field: DistanceField, parallel: int) -> CellDistance | None:
     """The exact distance inside the voxel cells; ``None`` when the surface is not known."""
     if field.reference is not DistanceReference.SURFACE or field.surface_mesh is None:
         return None
-    return CellDistance(field.surface_mesh, field.grid.spacing_m)
+    return CellDistance(field.surface_mesh, field.grid.spacing_m, parallel=parallel)
 
 
 def _split_at_narrowest_stretch(
@@ -886,7 +877,8 @@ def _split_at_narrowest_stretch(
     padded_shape: tuple[int, int, int],
     spacing: NDArray[np.float64],
     peak_voxels: NDArray[np.integer[Any]],
-    cell_maxima: _CellMaxima,
+    cells: CellDistance,
+    origin_m: NDArray[np.float64],
 ) -> NDArray[np.int32]:
     """Divide the solid between the hot spots, with the borders in the middle of the narrowest
     stretches (issue #2209).
@@ -910,26 +902,51 @@ def _split_at_narrowest_stretch(
     tolerance = _SAME_PASS_DIAGONALS * diagonal
     slack = _PASS_SLACK_DIAGONALS * diagonal
     strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
+    links = [int(np.dot(o, strides)) for o in _OFFSETS]
     contacts = _contacts(zone, inside, lookup, strides)
     if not contacts[0].size:
         return zone
-    values = values.copy()
-    touching_voxels = np.unique(np.concatenate(contacts))
-    values[touching_voxels] = cell_maxima(inside[touching_voxels], values[touching_voxels], None)
-    levels = _contact_passes(contacts, zone, values, inside, padded_shape)
-    limits = np.sort(np.concatenate([np.array(levels) - slack, np.array(levels) + tolerance]))
-    # Only the voxels that a limit could tell from their value at the center.
-    unsure = np.flatnonzero(
-        np.searchsorted(limits, values + 0.5 * diagonal, side="right")
-        > np.searchsorted(limits, values)
-    )
-    values[unsure] = cell_maxima(inside[unsure], values[unsure], limits)
+
+    def centers_m(ids: NDArray[np.integer[Any]]) -> NDArray[np.float64]:
+        index = np.stack(np.unravel_index(inside[ids], padded_shape), axis=1) - 1
+        return np.asarray(origin_m + (index + 0.5) * spacing, dtype=np.float64)
+
+    # What is known of the largest distance in the cell of every voxel: it lies between these two.
+    low = values.copy()
+    high = values + 0.5 * diagonal
+    # Only the voxels that can hold the pass of their contact.
+    part, first_pass = _contact_parts(contacts, zone, values, inside, padded_shape)
+    can_hold = np.minimum(high[contacts[0]], high[contacts[1]]) >= first_pass[part]
+    at_contact = np.unique(np.concatenate([side[can_hold] for side in contacts]))
+    low[at_contact] = cells.search_m(centers_m(at_contact), values[at_contact])
+    levels = np.sort(_contact_parts(contacts, zone, low, inside, padded_shape)[1])[::-1].tolist()
     result = np.full(n, -1, dtype=np.int32)
     result[peak_voxels] = zone[peak_voxels]
 
-    def grow(above: NDArray[np.bool_]) -> None:
-        """Divide the free voxels of ``above`` that are connected to a zone among the zones."""
-        free = np.flatnonzero((result < 0) & above)
+    def look_at(ids: NDArray[np.integer[Any]], limit: float) -> NDArray[np.integer[Any]]:
+        """Find out which of the voxels ``ids`` are above the limit, and return those."""
+        above = cells.is_above(centers_m(ids), values[ids], limit)
+        low[ids[above]] = np.nextafter(limit, np.inf)
+        high[ids[~above]] = limit
+        return ids[above]
+
+    def grow(limit: float) -> None:
+        """Divide the free voxels above the limit that are connected to a zone among the zones."""
+        # Only the voxels next to a zone, or to voxels above the limit, need a closer look.
+        unsure = (result < 0) & (low <= limit) & (high > limit)
+        ids = np.flatnonzero(unsure)
+        next_to = np.zeros(ids.size, dtype=bool)
+        for step_ in links:
+            other = lookup[inside[ids] + step_]
+            next_to |= (other >= 0) & ((result[other] >= 0) | (low[other] > limit))
+        ids = ids[next_to]
+        while ids.size:
+            unsure[ids] = False
+            found = look_at(ids, limit)
+            near = np.concatenate([lookup[inside[found] + step_] for step_ in links])
+            near = near[near >= 0]
+            ids = np.unique(near[unsure[near]])
+        free = np.flatnonzero((result < 0) & (low > limit))
         if not free.size:
             return
         part = _components(inside[free], padded_shape)
@@ -952,14 +969,14 @@ def _split_at_narrowest_stretch(
         top = levels[0]
         step = [level for level in levels if level >= top - tolerance]
         levels = levels[len(step) :]
-        grow(values > top + tolerance)
-        grow(values >= step[-1] - slack)
+        grow(top + tolerance)
+        grow(step[-1] - slack)
     # The zone that the steepest ascent of each free voxel reaches.
     jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
     while not np.array_equal(following := jump[jump], jump):
         jump = following
     result = result[jump]
-    grow(np.ones(n, dtype=bool))
+    grow(-np.inf)
     return result
 
 
@@ -979,29 +996,30 @@ def _contacts(
     return np.concatenate(near), np.concatenate(far)
 
 
-def _contact_passes(
+def _contact_parts(
     contacts: tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]]],
     zone: NDArray[np.int32],
     values: NDArray[np.float64],
     inside: NDArray[np.integer[Any]],
     padded_shape: tuple[int, int, int],
-) -> list[float]:
-    """The highest ``min(value_u, value_v)`` of every connected contact between two zones, from
-    the highest to the lowest."""
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """The connected contact between two zones that each pair of voxels belongs to, from 0, and
+    the pass of every such contact: its highest ``min(value_u, value_v)``."""
     u, v = contacts
     key = np.minimum(zone[u], zone[v]).astype(np.int64) * (int(zone.max()) + 1) + np.maximum(
         zone[u], zone[v]
     )
-    height = np.minimum(values[u], values[v])
-    levels: list[float] = []
+    number = np.empty(u.size, dtype=np.int64)
+    count = 0
     order = np.argsort(key, kind="stable")
     for pair in np.split(order, np.flatnonzero(np.diff(key[order])) + 1):
         voxels = np.unique(np.concatenate([u[pair], v[pair]]))
         part = _components(inside[voxels], padded_shape)
-        highest = np.full(part.max() + 1, -np.inf)
-        np.maximum.at(highest, part[np.searchsorted(voxels, u[pair])], height[pair])
-        levels += highest.tolist()
-    return sorted(levels, reverse=True)
+        number[pair] = count + part[np.searchsorted(voxels, u[pair])]
+        count += int(part.max()) + 1
+    passes = np.full(count, -np.inf)
+    np.maximum.at(passes, number, np.minimum(values[u], values[v]))
+    return number, passes
 
 
 def _components(
@@ -1685,7 +1703,7 @@ def _thin_wall_warnings(
 
 
 def find_hot_spots(
-    field: DistanceField, *, min_prominence_m: float | None = None
+    field: DistanceField, *, min_prominence_m: float | None = None, parallel: int = 1
 ) -> HotSpotAnalysis:
     """Find the hot spots, feeding zones and necks of a distance field (module docstring).
 
@@ -1694,6 +1712,8 @@ def find_hot_spots(
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; by
             default :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals. Any real
             number is used as the ``float`` it converts to.
+        parallel: Number of threads that measure distances for the borders of the zones (step
+            4). It does not change the result.
 
     Returns:
         The hot spots with their zones, the zone label array and the necks.
@@ -1827,7 +1847,7 @@ def find_hot_spots(
     del stuck, plateau, root_of
 
     # The borders are drawn again only where the exact distance can be asked for (step 4).
-    cell_distance = _cell_distance(field)
+    cell_distance = _cell_distance(field, parallel)
     ascent = None if cell_distance is None else pointer.copy()
 
     # Pointer doubling, in two buffers (fresh allocations of this size are slow).
@@ -1950,18 +1970,6 @@ def find_hot_spots(
     del zones
 
     if ascent is not None and cell_distance is not None and zone_count > 1:
-
-        def cell_maxima(
-            padded: NDArray[np.integer[Any]],
-            distance_m: NDArray[np.float64],
-            limits_m: NDArray[np.float64] | None,
-        ) -> NDArray[np.float64]:
-            index = np.stack(np.unravel_index(padded, padded_shape), axis=1) - 1
-            centers = np.asarray(grid.origin_m) + (index + 0.5) * spacing
-            if limits_m is None:
-                return cell_distance.search_m(centers, distance_m)
-            return cell_distance.compared_m(centers, distance_m, limits_m)
-
         # Each body alone, as if the others were mold.
         part = body
         if part is None:
@@ -1977,7 +1985,8 @@ def find_hot_spots(
                 padded_shape,
                 spacing,
                 hot_roots,
-                cell_maxima,
+                cell_distance,
+                np.asarray(grid.origin_m),
             )
         else:
             lookup_own = np.full_like(lookup, -1)
@@ -1993,7 +2002,8 @@ def find_hot_spots(
                     padded_shape,
                     spacing,
                     np.searchsorted(own, hot_roots[part[hot_roots] == label]),
-                    cell_maxima,
+                    cell_distance,
+                    np.asarray(grid.origin_m),
                 )
                 lookup_own[inside[own]] = -1
             del lookup_own

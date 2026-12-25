@@ -331,6 +331,7 @@ def analyze_hot_spots(
     *,
     min_prominence_m: float | None = None,
     report_stage: StageReporter | None = None,
+    parallel: int = 1,
 ) -> FeedingZoneAnalysis:
     """Find the hot spots and feeding zones of a casting and the modulus of every zone.
 
@@ -348,6 +349,7 @@ def analyze_hot_spots(
             voxel diagonal).
         report_stage: Called with :data:`STAGE_HOT_SPOTS` and :data:`STAGE_ZONE_MODULI`
             before each stage.
+        parallel: Number of threads; it does not change the result.
 
     Returns:
         The zones with their hot spots and moduli, the necks, the warnings and the timings.
@@ -375,7 +377,7 @@ def analyze_hot_spots(
     if report_stage is not None:
         report_stage(STAGE_HOT_SPOTS)
     start = time.perf_counter()
-    hot_spots = find_hot_spots(field, min_prominence_m=min_prominence_m)
+    hot_spots = find_hot_spots(field, min_prominence_m=min_prominence_m, parallel=parallel)
     hot_spots_s = time.perf_counter() - start
     if report_stage is not None:
         report_stage(STAGE_ZONE_MODULI)

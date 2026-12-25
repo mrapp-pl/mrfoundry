@@ -22,6 +22,7 @@ not depend on where the grid lies: they carry rounding errors only.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -64,7 +65,7 @@ _CUT_VOXELS: Final = 1 << 12
 only."""
 
 _CELL_CUTS: Final = 6
-"""How often a cell is halved at most (:meth:`CellDistance.compared_m`). A numerical setting: the
+"""How often a cell is halved at most (:meth:`CellDistance.is_above`). A numerical setting: the
 parts are then 1/64 of a voxel edge long, and half their diagonal is 1/128 of that of the voxel."""
 
 _CELL_CORNERS: Final = np.stack(np.meshgrid(*[[-1.0, 1.0]] * 3, indexing="ij"), axis=-1).reshape(
@@ -177,10 +178,16 @@ class CellDistance:
     Args:
         surface_mesh: The watertight surface mesh.
         spacing_m: Edges of the voxels.
+        parallel: Number of threads, as in :func:`surface_distance`.
     """
 
-    def __init__(self, surface_mesh: SurfaceMesh, spacing_m: tuple[float, float, float]) -> None:
-        self._tree, _ = _surface_tree(surface_mesh, material_surface(surface_mesh))
+    def __init__(
+        self, surface_mesh: SurfaceMesh, spacing_m: tuple[float, float, float], *, parallel: int = 1
+    ) -> None:
+        self._threads = min(parallel, _MAX_THREADS)
+        surface = material_surface(surface_mesh)
+        self._tree, _ = _surface_tree(surface_mesh, surface)
+        self._triangles_m = surface.triangles_m
         self._half_m = np.asarray(spacing_m, dtype=np.float64) / 2.0
 
     def _inside_or_zero(
@@ -195,12 +202,17 @@ class CellDistance:
         The surface is then on the way from the center to the point, so the distances of the two
         together are not longer than the way.
         """
-        found = self._tree.nearest(points_m)[0]
+        found = self._tree.nearest(points_m, threads=self._threads)[0]
         way = np.linalg.norm(points_m - centers_m, axis=1)
         return found, np.where(found + distance_m <= way, 0.0, found)
 
     def search_m(
-        self, centers_m: NDArray[np.float64], distance_m: NDArray[np.float64]
+        self,
+        centers_m: NDArray[np.float64],
+        distance_m: NDArray[np.float64],
+        limit_m: float = math.inf,
+        *,
+        steps: int = _CELL_STEPS,
     ) -> NDArray[np.float64]:
         """The largest distance in the cell of each voxel, found by a search.
 
@@ -210,6 +222,9 @@ class CellDistance:
         Args:
             centers_m: Centers of voxels inside the solid, shape ``(n, 3)``.
             distance_m: Their distance to the surface, shape ``(n,)``.
+            limit_m: The search in a cell ends as soon as it finds a distance above this limit,
+                or none can be.
+            steps: Steps of the search at most.
 
         Returns:
             The largest distances found, shape ``(n,)``, none below ``distance_m``.
@@ -217,15 +232,21 @@ class CellDistance:
         best = np.array(distance_m, dtype=np.float64)
         at = np.array(centers_m, dtype=np.float64)
         samples = len(_CELL_SAMPLES)
+        # Every point of the cell is within this way of a sample of the first step.
+        gap_m = 0.5 * float(np.linalg.norm(self._half_m))
         for start in range(0, best.size, _CELL_VOXELS):
             own = np.arange(start, min(best.size, start + _CELL_VOXELS))
-            low, high = centers_m[own] - self._half_m, centers_m[own] + self._half_m
-            for step in range(_CELL_STEPS):
-                reach = self._half_m * _CELL_SHRINK**step
+            for step in range(steps):
+                own = own[best[own] <= limit_m]
+                if not own.size:
+                    break
+                center = centers_m[own][:, None]
                 points = np.clip(
-                    at[own][:, None] + _CELL_SAMPLES * reach, low[:, None], high[:, None]
+                    at[own][:, None] + _CELL_SAMPLES * self._half_m * _CELL_SHRINK**step,
+                    center - self._half_m,
+                    center + self._half_m,
                 )
-                _, value = self._inside_or_zero(
+                found, value = self._inside_or_zero(
                     points.reshape(-1, 3),
                     np.repeat(centers_m[own], samples, axis=0),
                     np.repeat(distance_m[own], samples),
@@ -236,46 +257,74 @@ class CellDistance:
                 better = np.flatnonzero(highest > best[own])
                 best[own[better]] = highest[better]
                 at[own[better]] = points[better, pick[better]]
+                if step == 0 and limit_m < math.inf:
+                    own = own[found.reshape(own.size, samples).max(axis=1) + gap_m > limit_m]
         return best
 
-    def compared_m(
-        self,
-        centers_m: NDArray[np.float64],
-        distance_m: NDArray[np.float64],
-        limits_m: NDArray[np.float64],
-    ) -> NDArray[np.float64]:
-        """A distance in the cell of each voxel that is above the same limits as the largest one.
+    def _highest_possible_m(self, centers_m: NDArray[np.float64]) -> NDArray[np.float64]:
+        """A distance that no point in the cell of each voxel is above.
 
-        The cell is cut into eight parts again and again. No distance changes by more than the way
-        to the point, so a part whose center is too low is left out. A largest distance above a
+        The distance to the surface is at most that to any one triangle, and so at most the mean
+        of those to two triangles. That mean is a convex function, so its highest value in the
+        cell is at a corner. Between two parallel faces it is the same everywhere: half their
+        distance. The pairs come from the triangles nearest to the eight corners.
+        """
+        from trimesh.triangles import closest_point  # heavy: keep it off the import path
+
+        corners = len(_CELL_CORNERS)
+        first, second = np.triu_indices(corners)
+        highest = np.empty(len(centers_m))
+        for start in range(0, len(centers_m), _CUT_VOXELS):
+            center = centers_m[start : start + _CUT_VOXELS]
+            points = center[:, None] + _CELL_CORNERS * self._half_m
+            _, nearest = self._tree.nearest(points.reshape(-1, 3), threads=self._threads)
+            # Every corner to every triangle, axes: voxel, triangle, corner.
+            triangles = np.repeat(self._triangles_m[nearest], corners, axis=0)
+            to = np.repeat(points, corners, axis=0).reshape(-1, 3)
+            way = np.linalg.norm(closest_point(triangles, to) - to, axis=1)
+            way = way.reshape(len(center), corners, corners)
+            pairs = 0.5 * (way[:, first] + way[:, second])
+            highest[start : start + _CUT_VOXELS] = pairs.max(axis=2).min(axis=1)
+        return highest
+
+    def is_above(
+        self, centers_m: NDArray[np.float64], distance_m: NDArray[np.float64], limit_m: float
+    ) -> NDArray[np.bool_]:
+        """Whether the largest distance in the cell of each voxel is above a limit.
+
+        Most cells are decided by 27 points in them, or by the triangles nearest to their corners
+        (:meth:`_highest_possible_m`). Where a longer search finds no such distance either, the
+        cell is cut into eight parts again and again. No distance changes by more than the way to
+        the point, so a part whose center is too low is left out. A largest distance above the
         limit by less than 1/128 of a voxel diagonal can count as below it.
 
         Args:
             centers_m: As in :meth:`search_m`.
             distance_m: As in :meth:`search_m`.
-            limits_m: The limits, in ascending order.
+            limit_m: The limit.
 
         Returns:
-            The distances, shape ``(n,)``, none below ``distance_m``.
+            The answers, shape ``(n,)``.
         """
-        best = np.array(distance_m, dtype=np.float64)
+        above = self.search_m(centers_m, distance_m, limit_m, steps=1) > limit_m
+        left = np.flatnonzero(~above)
+        left = left[self._highest_possible_m(centers_m[left]) > limit_m]
+        above[left] = self.search_m(centers_m[left], distance_m[left], limit_m) > limit_m
         diagonal_m = 2.0 * float(np.linalg.norm(self._half_m))
-        for start in range(0, best.size, _CUT_VOXELS):
-            owner = np.arange(start, min(best.size, start + _CUT_VOXELS))
+        left = left[~above[left]]
+        for start in range(0, left.size, _CUT_VOXELS):
+            owner = left[start : start + _CUT_VOXELS]
             part = centers_m[owner]
             for cut in range(1, _CELL_CUTS + 1):
                 part = (part[:, None] + _CELL_CORNERS * self._half_m / 2.0**cut).reshape(-1, 3)
                 owner = np.repeat(owner, len(_CELL_CORNERS))
                 found, value = self._inside_or_zero(part, centers_m[owner], distance_m[owner])
-                np.maximum.at(best, owner, value)
-                bound = found + 0.5 * diagonal_m / 2.0**cut
-                open_ = np.searchsorted(limits_m, bound, side="right") > np.searchsorted(
-                    limits_m, best[owner], side="right"
-                )
+                above[owner[value > limit_m]] = True
+                open_ = (found + 0.5 * diagonal_m / 2.0**cut > limit_m) & ~above[owner]
                 part, owner = part[open_], owner[open_]
                 if not owner.size:
                     break
-        return best
+        return above
 
 
 def nearest_triangle(

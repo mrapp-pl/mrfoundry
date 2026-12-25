@@ -176,10 +176,8 @@ class _CentersOnly:
     def search_m(self, centers_m: np.ndarray, distance_m: np.ndarray) -> np.ndarray:
         return distance_m
 
-    def compared_m(
-        self, centers_m: np.ndarray, distance_m: np.ndarray, limits_m: np.ndarray
-    ) -> np.ndarray:
-        return distance_m
+    def is_above(self, centers_m: np.ndarray, distance_m: np.ndarray, limit_m: float) -> np.ndarray:
+        return distance_m > limit_m
 
 
 @pytest.fixture
@@ -188,7 +186,9 @@ def borders_drawn_again(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         hot_spots,
         "_cell_distance",
-        lambda field: _CentersOnly() if field.reference is DistanceReference.SURFACE else None,
+        lambda field, parallel: (
+            _CentersOnly() if field.reference is DistanceReference.SURFACE else None
+        ),
     )
 
 
@@ -228,9 +228,13 @@ def test_bodies_that_do_not_touch_do_not_change_each_other(reference: DistanceRe
 
 
 @pytest.mark.usefixtures("borders_drawn_again")
-def test_the_position_region_keeps_a_peak_below_a_saddle_of_its_zone() -> None:
+def test_the_position_region_keeps_a_peak_below_a_saddle_of_its_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A border drawn again can give a zone a maximum whose saddle is above its own peak. The
     core and the position region are then the peak alone, not everything outside the region."""
+    # With wide steps this happens often enough to be found on random fields.
+    monkeypatch.setattr(hot_spots, "_SAME_PASS_DIAGONALS", 0.5)
     rng = np.random.default_rng(2)
     seen = 0
     for _ in range(40):
