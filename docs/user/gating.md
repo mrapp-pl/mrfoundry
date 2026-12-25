@@ -369,8 +369,8 @@ shows the name of the file and whether there are unsaved changes.
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
 - A file with an error is not loaded, and the inputs in the panel stay as they are. The dialog gives
-  the reason in English, also when the program is in Polish, and says so. For an error in a value the
-  reason names the key, for an error in the TOML text usually the line.
+  the reason. Most reasons are in English, also when the program is in Polish, and the dialog says so.
+  They name the key of a wrong value and usually the line of an error in the TOML text.
 - Saving from the panel does not keep comments. See the next section.
 
 ### When saving asks before it replaces a file

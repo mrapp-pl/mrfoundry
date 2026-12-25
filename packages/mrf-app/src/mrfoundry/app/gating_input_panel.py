@@ -2085,8 +2085,7 @@ class GatingInputPanel(QDockWidget):
             lost = " ".join(
                 (
                     self.tr(
-                        "The gating inputs have unsaved changes, but they cannot be saved as they "
-                        "are."
+                        "The gating inputs have unsaved changes. They cannot be saved as they are."
                     ),
                     self._wrong_count_text(len(wrong)),
                     self.tr("Discard the changes?"),

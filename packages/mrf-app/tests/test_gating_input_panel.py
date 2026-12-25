@@ -1541,13 +1541,13 @@ def test_loading_asks_about_unsaved_changes(
     [
         (
             "en",
-            "The gating inputs have unsaved changes, but they cannot be saved as they are. "
+            "The gating inputs have unsaved changes. They cannot be saved as they are. "
             "Values that are missing or wrong: {count}. Each one is named below its field. "
             "Discard the changes?",
         ),
         (
             "pl",
-            "Dane układu wlewowego mają niezapisane zmiany, ale w obecnym stanie nie można ich "
+            "Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich "
             "zapisać. Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem. "
             "Czy odrzucić zmiany?",
         ),
