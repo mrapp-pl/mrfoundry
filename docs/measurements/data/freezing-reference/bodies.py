@@ -3,12 +3,23 @@
 Three metal bodies in a row on sand, one-dimensional, FICTITIOUS materials. Run from the root of
 the repository: python docs/measurements/data/freezing-reference/bodies.py
 """
+
 import math
 import sys
 
 sys.path[:0] = ["packages/mrf-workflow/tests"]
-from exact import Piecewise
-from test_solidification_workflow import *  # the fictitious inputs of the workflow tests
+from exact import Piecewise  # noqa: E402
+
+from mrfoundry.solid import OuterConditions, RunSettings, Side, SymmetryPlane  # noqa: E402
+from mrfoundry.workflow import BodyRole, MoldAssemblyBody, run_solidification  # noqa: E402
+from test_solidification_workflow import (  # noqa: E402  (its fictitious inputs)
+    box,
+    by_id,
+    contact,
+    inputs,
+    mold,
+    tabulated,
+)
 
 FRONT = Piecewise(10.0, 1e5, 5e7, 750.0, 850.0, 1000.0, sand=(10.0, 1e5, 300.0))
 CELLS = (4, 6, 10, 20)  # depth of the far end of each body from the sand, in cells of 2 mm
@@ -25,7 +36,7 @@ def measure(h, depths, margin):
     length = math.ceil(margin * FRONT.w * math.sqrt(end) / 0.004) * 0.004
     w = 2 * h
     roles = (BodyRole.RISER, BodyRole.GATING, BodyRole.GATING)
-    ends = list(zip(NAMES[1:], roles, depths, depths[1:]))
+    ends = list(zip(NAMES[1:], roles, depths, depths[1:], strict=False))
     ends.append(("rest", BodyRole.GATING, depths[-1], length))
     sides = (Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX)
     cut = {side: SymmetryPlane() for side in sides}
@@ -42,11 +53,15 @@ def measure(h, depths, margin):
     )
     times = {body.name: body.last_solidification_time_s for body in run.bodies}
     print(f"cells of {h * 1e3:g} mm, domain {run.result.domain.shape}, margin {margin}")
-    for name, depth in zip(NAMES, depths):
+    for name, depth in zip(NAMES, depths, strict=False):
         exact = ((depth - h / 2) / FRONT.es) ** 2  # the last cell of the body, at its center
         got = times[name]
-        print(f"  {name:14s} {depth / h:4.0f} cells  run {got:10.4f} s  exact {exact:10.4f} s  {100 * (got / exact - 1):+.3f} %")
-    print("  regions", {r.category.value: r.last_solidification_time_s for r in run.regions}, flush=True)
+        print(
+            f"  {name:14s} {depth / h:4.0f} cells  run {got:10.4f} s  exact {exact:10.4f} s"
+            f"  {100 * (got / exact - 1):+.3f} %"
+        )
+    regions = {r.category.value: r.last_solidification_time_s for r in run.regions}
+    print("  regions", regions, flush=True)
 
 
 mm2 = [n * 0.002 for n in CELLS]
