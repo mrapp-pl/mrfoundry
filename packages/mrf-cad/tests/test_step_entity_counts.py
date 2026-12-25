@@ -1,16 +1,15 @@
 """STEP files whose text and OCCT's model can have a different number of entities (#2657).
 
-The searches for lost solids pair the k-th entity in the text with entity k of OCCT's model. When
-the counts differ they find nothing. Here each file has a solid that OCCT leaves out, so it must
-be refused whatever else is in it. A file written twice has equal counts, but each entity gets its
-references twice.
+The searches for lost solids pair the k-th entity in the text with entity k of OCCT's model, so a
+file whose text has other entities is refused (#2731). Here each file has a solid that OCCT leaves
+out, so it must be refused whatever else is in it. The reasons, and the files that must still be
+read, are in ``test_step_entities_after_end.py``.
 
 The parts are fictitious boxes written by :func:`write_step`, with entities added to the text in
 ``tmp_path``. No CAD files are committed.
 """
 
 import re
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -84,10 +83,14 @@ _ADDITIONS: dict[str, Callable[[str], str]] = {
     "nothing": lambda text: text,
     "zero-first": lambda text: text.replace("\nDATA;\n", f"\nDATA;\n#0 = {_POINT}\n", 1),
     "zero-last": lambda text: _with(text, f"#0 = {_POINT}"),
-    # OCCT reads this as ``#0`` too, but not on Windows, where the solid is found.
+    # OCCT keeps 32 bits of the number, so this is ``#0`` too.
     "zero-as-2-to-the-32": lambda text: _with(text, f"#4294967296 = {_POINT}"),
     "entity-after-the-end": lambda text: f"{text}#9900 = {_POINT}\n",
     "file-written-twice": lambda text: text + text,
+    # OCCT misses the end of the string before a comment, and takes #9901 for a part of the string.
+    "comment-after-a-string": lambda text: _with(
+        text, f"#9900 = {_POINT}\n#9901 = {_POINT}".replace("''", "''/* c */", 1)
+    ),
     # OCCT's parser reports each of these.
     "number-used-twice": lambda text: _with(text, f"#9900 = {_POINT}\n#9900 = {_POINT}"),
     "empty-complex-entity": lambda text: _with(text, "#9900 = ();"),
@@ -102,39 +105,9 @@ _PARTS = {
     "block": _block,
 }
 
-# Read without the solid and without a message. The PR that corrects this removes them.
-_READ_WITHOUT_THE_SOLID = {
-    ("relationships", "zero-first"),
-    ("relationships", "zero-last"),
-    ("relationships", "entity-after-the-end"),
-    ("relationships", "file-written-twice"),
-    ("no-class", "zero-first"),
-    ("no-class", "zero-last"),
-    ("no-class", "entity-after-the-end"),
-    # OCCT also damages the entity before ``#0``, here the block.
-    ("block", "zero-last"),
-}
-if sys.platform != "win32":
-    _READ_WITHOUT_THE_SOLID |= {(part, "zero-as-2-to-the-32") for part in _PARTS}
 
-
-def _cases() -> list[object]:
-    known = pytest.mark.xfail(
-        strict=True, raises=pytest.fail.Exception, reason="read without a solid (#2731)"
-    )
-    return [
-        pytest.param(
-            part,
-            addition,
-            marks=[known] if (part, addition) in _READ_WITHOUT_THE_SOLID else [],
-            id=f"{part}-{addition}",
-        )
-        for part in _PARTS
-        for addition in _ADDITIONS
-    ]
-
-
-@pytest.mark.parametrize(("part", "addition"), _cases())
+@pytest.mark.parametrize("addition", _ADDITIONS)
+@pytest.mark.parametrize("part", _PARTS)
 def test_a_file_with_a_lost_solid_is_refused_whatever_else_it_holds(
     part: str, addition: str, tmp_path: Path
 ) -> None:
