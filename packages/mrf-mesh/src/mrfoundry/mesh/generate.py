@@ -163,15 +163,17 @@ Memory. The working memory of a pass that grows with the grid is bounded by
   at most 4/3 of 8 bytes per cell since ``nz >= 3`` (a cell and a padding layer on each
   side), and the 8-byte bins of one chunk of crossings, which span at most the same
   ``nx * ny * (nz + 1)`` cells: at most 2 * 8 * 4/3 = 21.3;
-* distance field: the copy of the mask, the float32 field of the ``edt`` package and its
-  float64 copy, with the grid mask: 14;
+* distance field: the copy of the mask and the float32 field of the ``edt`` package, with the
+  grid mask: 6;
 * ridge test of the thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`): the
-  float64 field and the grid mask (9) plus either the float64 maximum filter and a mask
-  (9) or four 8-byte arrays of the candidates while they are sorted (``32 c``): at most 41.
+  field and the grid mask (at most 9: a field given by a caller is float64, the one computed
+  here is float32, which takes 4 less) plus either the maximum filter, of the type of the
+  field, and a mask (at most 9) or four 8-byte arrays of the candidates while they are sorted
+  (``32 c``): at most 41.
 
 So 1e8 cells need at most 4.1 GB. Measured with ``tracemalloc`` (the larger of the fill and
 the thinnest-wall estimate, their fixed parts included): 17 bytes per cell for a 128-voxel
-cube, 24 for a plate 8 voxels thick (grid 802 x 802 x 10) and 32 for a plate one voxel
+cube, 19 for a plate 8 voxels thick (grid 802 x 802 x 10) and 29 for a plate one voxel
 thick (1002 x 1002 x 3). A grid kept from an earlier pass of the automatic spacing adds a
 byte per cell of its own. The rest does not grow with the grid: the (triangle, column)
 pairs of the fill and the ridge candidates handled at once (a few tens of MB each), and

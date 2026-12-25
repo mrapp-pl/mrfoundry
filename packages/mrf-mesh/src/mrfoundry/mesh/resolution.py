@@ -278,6 +278,8 @@ of an acute edge and no ridge point ("Acute edges" in the module docstring): the
 uses up the tolerance of the ridge test within the margin of its window. It follows from
 those two parameters and is not a parameter of its own."""
 
+type _Field = NDArray[np.float32] | NDArray[np.float64]
+
 type EdgeTest = Callable[[tuple[int, int, int]], bool]
 """Tells whether the voxel at an index is the flank of an acute edge (module docstring)."""
 
@@ -646,7 +648,7 @@ def check_edt_float32_range(grid: VoxelGrid) -> None:
         )
 
 
-def _distance_field(grid: VoxelGrid) -> NDArray[np.float64]:
+def _distance_field(grid: VoxelGrid) -> NDArray[np.float32]:
     check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     field = edt.edt(
@@ -655,7 +657,7 @@ def _distance_field(grid: VoxelGrid) -> NDArray[np.float64]:
         black_border=True,
         parallel=EDT_THREADS,
     )
-    return np.asarray(field, dtype=np.float64)
+    return np.asarray(field, dtype=np.float32)
 
 
 def _window_half_widths(
@@ -670,7 +672,7 @@ def _window_half_widths(
 
 
 def _across_ridge_values(
-    field: NDArray[np.float64], points: NDArray[np.int64], spacing_m: tuple[float, float, float]
+    field: _Field, points: NDArray[np.int64], spacing_m: tuple[float, float, float]
 ) -> NDArray[np.float64]:
     """Value ``D_1`` of the neighbor across the ridge at each point (see the module docstring).
 
@@ -689,16 +691,16 @@ def _across_ridge_values(
     flat_field = field.reshape(-1)
     coords = np.unravel_index(points, shape)
     strides = (shape[1] * shape[2], shape[2], 1)
-    values = flat_field[points]
+    values = flat_field[points].astype(np.float64)
     best_slope = np.full(len(points), -np.inf)
     across = np.zeros(len(points))
     for axis in range(3):
         has_up = coords[axis] + 1 < shape[axis]
         has_down = coords[axis] > 0
-        up = np.where(has_up, flat_field[np.where(has_up, points + strides[axis], points)], 0.0)
-        down = np.where(
-            has_down, flat_field[np.where(has_down, points - strides[axis], points)], 0.0
-        )
+        above = flat_field[np.where(has_up, points + strides[axis], points)].astype(np.float64)
+        below = flat_field[np.where(has_down, points - strides[axis], points)].astype(np.float64)
+        up = np.where(has_up, above, 0.0)
+        down = np.where(has_down, below, 0.0)
         slope = (values - np.minimum(up, down)) / spacing_m[axis]
         steeper = slope > best_slope + DISTANCE_FIELD_RTOL * values / spacing_m[axis]
         best_slope = np.where(steeper, slope, best_slope)
@@ -718,19 +720,23 @@ class _Ridges:
 
 
 def _sorted_candidates(
-    field: NDArray[np.float64], mask: NDArray[np.bool_]
+    field: _Field, mask: NDArray[np.bool_]
 ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """Flat indices and values of the inside local maxima, in increasing order of value."""
     from scipy import ndimage  # heavy: keep it off the import path of the CLI
 
     highest = ndimage.maximum_filter(field, size=3, mode="constant")
-    highest *= 1.0 - DISTANCE_FIELD_RTOL  # equally deep neighbors differ by rounding
-    is_candidate = np.less_equal(highest, field)
+    is_candidate = np.empty(field.shape, dtype=bool)
+    # Compared in float64 whatever the field holds, one layer of the grid at a time.
+    for index, layer in enumerate(highest):
+        # Equally deep neighbors differ by rounding.
+        rounded = layer.astype(np.float64) * (1.0 - DISTANCE_FIELD_RTOL)
+        np.less_equal(rounded, field[index], out=is_candidate[index])
     del highest
     is_candidate &= mask
     flat = np.flatnonzero(is_candidate)
     del is_candidate
-    values = field.reshape(-1)[flat]
+    values = field.reshape(-1)[flat].astype(np.float64)
     order = np.argsort(values, kind="stable")
     # One reordered array at a time: at most four arrays of the candidates are alive.
     flat = flat[order]
@@ -773,9 +779,7 @@ def _true_indices(flags: NDArray[np.bool_]) -> Iterator[int]:
         start += step + 1
 
 
-def _ridges(
-    field: NDArray[np.float64], grid: VoxelGrid, is_edge: EdgeTest | None = None
-) -> _Ridges:
+def _ridges(field: _Field, grid: VoxelGrid, is_edge: EdgeTest | None = None) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
     Candidates are the local maxima in the 3 x 3 x 3 neighborhood. A candidate with value
@@ -790,9 +794,12 @@ def _ridges(
     else per candidate is computed for at most :data:`_CANDIDATE_BATCH` of them at a time.
     On a plate the whole mid-plane is a candidate, so this is what bounds the memory per
     grid cell of a plate-like grid (issue #239, finding 4).
+    The field is not converted: a filtered copy of it has its type, so a float32 field needs
+    8 bytes per cell with it instead of 16. Every value is converted to float64, which is
+    exact, before it is used in a calculation, so the type does not change the result.
 
     Args:
-        field: The distance field.
+        field: The distance field, in float32 or float64.
         grid: Its voxel grid.
         is_edge: Tells whether a voxel is the flank of an acute edge ("Acute edges" in the
             module docstring); such a voxel is neither a ridge point nor a hidden ridge. It
@@ -805,7 +812,8 @@ def _ridges(
     """
     from scipy import ndimage
 
-    field = np.ascontiguousarray(field, dtype=np.float64)
+    if not field.flags.c_contiguous:
+        field = field.copy(order="C")
     shape = field.shape
     flat, values = _sorted_candidates(field, grid.mask)
     h = grid.max_spacing_m
@@ -848,7 +856,7 @@ def _ridges(
         for first in range(start, stop, _CANDIDATE_BATCH):
             last = min(first + _CANDIDATE_BATCH, stop)
             i, j, m = np.unravel_index(flat[first:last], shape)
-            peak = window_max[i - low[0], j - low[1], m - low[2]]
+            peak = window_max[i - low[0], j - low[1], m - low[2]].astype(np.float64)
             on_ridge[first - start : last - start] = (
                 values[first:last] + tolerance >= peak * rounded_down
             )
@@ -871,7 +879,7 @@ def _ridges(
                     continue
                 positions = first + np.flatnonzero(taken)
                 points = flat[positions]
-                at_points = field.reshape(-1)[points]
+                at_points = field.reshape(-1)[points].astype(np.float64)
                 estimates = at_points + _across_ridge_values(field, points, grid.spacing_m)
                 smallest = int(np.argmin(estimates))
                 while estimates[smallest] < thickness:
@@ -964,7 +972,7 @@ def estimate_thinnest_wall(
         _check_given_field(given, grid)
     if not grid.mask.any():
         return None
-    field = _distance_field(grid) if given is None else given
+    field: _Field = _distance_field(grid) if given is None else given
     ridges = _ridges(field, grid, is_edge)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
