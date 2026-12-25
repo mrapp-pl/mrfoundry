@@ -108,9 +108,10 @@ def describe_error(
         return QCoreApplication.translate(
             "ErrorTexts",
             "The STEP model in the project places a shape with a transformation that earlier "
-            "versions of mrFOUNDRY read wrong. Any results stored in the project were calculated "
-            "from a wrong shape: do not use them. Export the model again from CAD without scaled "
-            "or mirrored placements, or as one part, and create a new project from it.",
+            "versions of mrFOUNDRY read incorrectly. Any results stored in the project were "
+            "calculated from a wrong shape: do not use them. Export the model again from CAD as "
+            "one part, or without scaled or mirrored placements, and create a new project from "
+            "it. See the details.",
         )
     if isinstance(error, ModelImportError):
         # Not only damaged files raise it: also an STL without a stated unit, a file that
