@@ -260,6 +260,26 @@ def test_the_page_names_the_length_unit_chosen_at_the_import(session: _Session) 
     assert page == expected.replace(_FROM_FILE, _FROM_PANEL)
 
 
+def test_the_page_says_that_the_import_assumed_the_length_unit(session: _Session) -> None:
+    """A project that ``mrf import`` made without --unit, opened in the app."""
+    model = session.folder / "box.stl"
+    box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]])
+    box.export(model, file_type="stl")
+    assert cli.main(["import", str(model), "-o", str(session.project)]) == cli.EXIT_OK
+    assert session.window.open_project(session.project)
+    session.finish_job()
+    assert session.window.set_mold_top("+z")
+    session.save_project()
+    session.load()
+    session.calculate()
+    output = session.folder / "window.html"
+    assert session.window.export_gating_page(output)
+    page = output.read_text("utf-8")
+    assert page.count("<th>Input length unit</th><td>mm, assumed (scale to meters ") == 1
+    expected = session.cli_page().read_text("utf-8")
+    assert page == expected.replace(_FROM_FILE, _FROM_PANEL)
+
+
 def test_the_hash_is_that_of_the_model_the_result_was_calculated_with(shown: _Session) -> None:
     """Not of the file on the disk, which somebody can replace while the result is shown."""
     model = shown.folder / "box.stl"
@@ -314,6 +334,7 @@ def test_the_pdf_is_made_from_the_print_variant(
         model_sha256=hashlib.sha256((shown.folder / "box.stl").read_bytes()).hexdigest(),
         model_length_unit="mm",
         model_scale_to_m=0.001,
+        model_unit_assumed=False,
         mold_top="+z",
         gate_level_source="the panel Gating inputs",
         build_commit=build_versions()[BUILD_COMMIT_KEY],
