@@ -705,7 +705,7 @@ class _MaterialBoundary:
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
-        if len(shells) < 2:
+        if len(shells) < 2 and (weights is None or not self_crossing_shells(mesh, structure).any()):
             return None, weights is not None or not _has_shared_edge(mesh.faces)
         corners = mesh.triangles_m
         reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m

@@ -133,7 +133,9 @@ def material_surface(mesh: SurfaceMesh, structure: ShellStructure | None = None)
     triangles = mesh.triangles_m
     count = len(triangles)
     whole = MaterialSurface(triangles, np.arange(count, dtype=np.int64))
-    if len(structure.shells) < 2 or structure.face_weights is None:
+    if structure.face_weights is None or (
+        len(structure.shells) < 2 and not self_crossing_shells(mesh, structure).any()
+    ):
         return whole
 
     # The triangles without a cut first, as whole triangles; then the pieces.

@@ -433,7 +433,10 @@ class MaterialBoundary:
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
-        return self._structure.face_weights if len(self._structure.shells) > 1 else None
+        weights = self._structure.face_weights
+        if weights is None or len(self._structure.shells) > 1:
+            return weights
+        return weights if self_crossing_shells(self._mesh, self._structure).any() else None
 
     @cached_property
     def _shells(self) -> list[tuple[int, _ShellGeometry]]:
@@ -541,6 +544,15 @@ def covered_by_own_shell(
 
 
 def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArray[np.bool_]:
+    """STUDY (#2519): :func:`_self_crossing_shells`, once per structure."""
+    kept: NDArray[np.bool_] | None = structure.__dict__.get("_self_crossing")
+    if kept is None:
+        kept = _self_crossing_shells(mesh, structure)
+        object.__setattr__(structure, "_self_crossing", kept)
+    return kept
+
+
+def _self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArray[np.bool_]:
     """Which shells enclose material just off their own surface, next to an edge they share.
 
     Two bodies that share a closed loop of edges can be separated the wrong way round (module
@@ -570,6 +582,13 @@ def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArra
     )
     np.fill_diagonal(meeting, False)
     crossing = np.zeros(len(boxes), dtype=bool)
+    if structure.face_weights is not None:
+        # STUDY (#2519): also shells that cross themselves anywhere else.
+        from mrfoundry.geometry.self_crossing import find_self_crossings
+        from mrfoundry.geometry.surface_mesh import _recorded_deflection_m
+
+        found = find_self_crossings(mesh, structure, deflection_m=_recorded_deflection_m(mesh))
+        crossing[[c.shell for c in found]] = True
     if not meeting.any():
         return crossing
     faces = mesh.faces
