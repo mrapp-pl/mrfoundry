@@ -103,6 +103,9 @@ results file yet: use `--no-file` instead of `-o casting.h5` there.
   own:** two risers in one file have one time, that of the last one of them.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
+- A chill changes the time of the casting only if it cools the place that freezes last. To see what it
+  does elsewhere, run once with and once without it, with a results file, and compare the fields
+  there. A thermocouple in the metal above the chill shows the difference as a curve.
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
   coarse.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
