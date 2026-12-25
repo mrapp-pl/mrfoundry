@@ -332,6 +332,10 @@ one, but the casting is ten times as large. So compare the row *Input length uni
 unit and its scale to meters, here `mm` with 0.001 m and `cm` with 0.01 m. The project report has
 the same unit in the row *Original length unit*. The page shows no date.
 
+An STL file has no length unit. When the project was made with `mrf import` without `--unit`, the
+row reads `mm, assumed`: nobody confirmed the millimeters, so check the size of the casting before
+you use the result.
+
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
 replace a project or the file of the inputs.
