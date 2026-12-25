@@ -1786,6 +1786,82 @@ def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
     assert "at most" not in message
 
 
+def _scaled_materials(
+    *, conductivity: float = 1.0, heat: float = 1.0, contact_h: float = 1.0
+) -> dict[str, ResolvedMaterial]:
+    """Alloy, sand and contact with these factors, and with tables that bend."""
+
+    def body(name: str, k: float, c_p: float, *extra: dict[str, Any], **fields: Any) -> Any:
+        entries = [
+            entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
+            entry(
+                "specific_heat_j_per_kg_k",
+                {200.0: c_p * heat, 900.0: 1.5 * c_p * heat, 2500.0: 1.5 * c_p * heat},
+            ),
+            entry(
+                "thermal_conductivity_w_per_m_k",
+                {200.0: k * conductivity, 900.0: 0.75 * k * conductivity, 2500.0: k * conductivity},
+            ),
+            *extra,
+        ]
+        return material(name, entries, **fields)
+
+    latent = entry("latent_heat_j_per_kg", 5e4 * heat)
+    melting = entry("melting_temperature_k", 800.0)
+    metal = {"kind": "alloy", "family": "cast_steel", "thermal_model": "cp_latent"}
+    return by_id(
+        body(ALLOY, 10.0, 100.0, latent, melting, **metal),
+        body(SAND, 2.0, 100.0, kind="mold"),
+        contact(1000.0 * contact_h),
+    )
+
+
+@pytest.mark.parametrize(
+    ("scale", "factors", "time_factor"),
+    [
+        # Lengths times s: the resistance of the contact, 1/h, has to grow like the metal's, x/k.
+        (2.0, {"contact_h": 0.5}, 4.0),
+        (1.7, {"contact_h": 1.0 / 1.7}, 1.7**2),
+        (1.0, {"conductivity": 2.0, "contact_h": 2.0}, 0.5),
+        (1.0, {"heat": 2.0}, 2.0),
+    ],
+    ids=["lengths x 2", "lengths x 1.7", "conductivity x 2", "heat x 2"],
+)
+def test_every_time_follows_the_laws_of_heat_conduction(
+    scale: float, factors: dict[str, float], time_factor: float
+) -> None:
+    # The equation has one time, x**2 * rho * c / k. A T of blocks, so that the cells differ.
+    def frozen(size: float, materials: dict[str, ResolvedMaterial]) -> SolidificationRun:
+        def corner(x: float, y: float, z: float) -> tuple[float, float, float]:
+            return size * x, size * y, size * z
+
+        mesh = t0.boxes_union_mesh(
+            [
+                (corner(0.0, 0.0, 0.0), corner(0.08, 0.04, 0.03)),
+                (corner(0.02, 0.0, 0.0), corner(0.05, 0.04, 0.07)),
+            ]
+        )
+        return run_solidification(
+            SurfaceMesh.from_arrays(mesh.vertices, mesh.faces),
+            inputs(
+                settings=RunSettings(end_time_s=1e4, stop_when_solid=True),
+                sand_thickness_m=0.03 * size,
+                spacing_m=SPACING_M * size,
+                materials=materials,
+            ),
+        )
+
+    base = frozen(1.0, _scaled_materials())
+    other = frozen(scale, _scaled_materials(**factors))
+    times_s = base.result.solidification_time_s
+    assert np.nanmax(times_s) > 2.0 * np.nanmin(times_s)
+    # Measured: 0 for the factors of 2 and 1e-15 for 1.7.
+    np.testing.assert_allclose(
+        other.result.solidification_time_s, time_factor * times_s, rtol=1e-12
+    )
+    assert quantities(other) == quantities(base)
+
+
 def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
     """Inputs for a casting that is cut on these sides."""
     order = [Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX]
