@@ -1,0 +1,377 @@
+"""The long jobs of the window in a child process, where they can be canceled.
+
+The distance-field analysis, the hot spot step and the convergence check run here in a
+:class:`~mrfoundry.app.solver_process.SolverProcess`. The window gets a :class:`ChildJob` for each
+from :mod:`mrfoundry.app.analysis_worker` and :mod:`mrfoundry.app.feeding_zone_job`, which also
+hold the same jobs as plain functions. A :class:`ChildJob` is a job of
+:class:`~mrfoundry.app.background_jobs.JobWorker` like those functions, with a
+:meth:`~ChildJob.cancel`.
+
+**Canceled means that the project file is unchanged.** Only the analysis of a project writes: the
+child asks for the go-ahead before the stage ``STAGE_RESULTS_FILE``, in which it stores the
+analysis. A cancel before that ends the child; a cancel after it is refused. When the child is
+killed from outside during the save, the file is the old one or the complete new one, never a part
+of one, and the parent removes the temporary file of the save.
+
+The functions that run in the child are at module level, because the child imports them by name.
+This module therefore loads neither Qt nor PyVista nor OCP: the child does not need the first two,
+and takes the third only to read a STEP model.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
+
+from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
+from mrfoundry.app.solver_process import (
+    JobCancelledError,
+    JobOutOfMemoryError,
+    JobReport,
+    SolverProcess,
+)
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.project import LoadedProject, load_project
+from mrfoundry.workflow import (
+    STAGE_RESULTS_FILE,
+    CastingModelAnalysis,
+    DistanceAnalysisRun,
+    FeedingZoneAnalysis,
+    ProjectMismatchError,
+    StageReporter,
+    analyze_casting_model,
+    analyze_hot_spots,
+    check_same_model,
+    run_distance_analysis,
+)
+
+__all__ = [
+    "ChildJob",
+    "analyze_and_store",
+    "convergence_in_child",
+    "feeding_zones_in_child",
+    "model_analysis_in_child",
+    "project_analysis_in_child",
+    "read_back",
+]
+
+
+class ChildJob[R]:
+    """One job of the window that runs in a child process and can be canceled.
+
+    Call it with a stage reporter, once and in a worker thread: it starts the child, passes on
+    its stages and returns the result. An error of the job is raised with the type and text it
+    has when the job runs in a thread; its ``__cause__`` is then a
+    :class:`~mrfoundry.app.solver_process.RemoteTraceback`.
+
+    Args:
+        job: The function that runs in the child, at module level: ``job(report, *args)``.
+        args: Its further, picklable, arguments.
+        finish: Runs in the calling thread on what the child returned and gives the result.
+    """
+
+    def __init__(
+        self, job: Callable[..., Any], args: tuple[Any, ...], finish: Callable[[Any], R]
+    ) -> None:
+        self._job = job
+        self._args = args
+        self._finish = finish
+        self._lock = threading.Lock()
+        self._started = False
+        self._canceled = False
+        self._ended = False
+        self._process: SolverProcess[Any] | None = None
+
+    def __call__(self, report_stage: StageReporter) -> R:
+        """Run the job in a child process and return its result.
+
+        Raises:
+            JobCancelledError: :meth:`cancel` returned ``True``.
+            mrfoundry.app.solver_process.JobCrashedError: The child ended without an answer.
+                If that was in the stage ``STAGE_RESULTS_FILE``, the analysis can be in the
+                project file already.
+            MemoryError: The child ran out of memory.
+            RuntimeError: The job was started before.
+            Exception: What the job raised.
+        """
+        with self._lock:
+            if self._started:
+                raise RuntimeError("the job was started already")
+            self._started = True
+        try:
+            received = self._run(report_stage)
+        finally:
+            with self._lock:
+                self._ended = True
+                self._process = None
+        self._raise_if_canceled()
+        return self._finish(received)
+
+    def _run(self, report_stage: StageReporter) -> Any:
+        self._raise_if_canceled()
+        out_of_memory: BaseException
+        with SolverProcess(self._job, self._args) as process:
+            with self._lock:
+                self._process = process
+            self._raise_if_canceled()  # a cancel that came while the process was started
+            try:
+                return process.wait(report_stage)
+            except JobOutOfMemoryError as error:
+                # What the job raises in a thread, which the window has a text for.
+                out_of_memory = error.__cause__ or MemoryError(str(error))
+        raise out_of_memory
+
+    def _raise_if_canceled(self) -> None:
+        with self._lock:
+            if self._canceled:
+                raise JobCancelledError("the computation was cancelled")
+
+    def cancel(self) -> bool:
+        """Cancel the job, from any thread; return whether it is canceled.
+
+        ``True``: the job gives no result and has changed no file; the call raises
+        :class:`~mrfoundry.app.solver_process.JobCancelledError`. ``False``: too late, because
+        the job is storing its result or has ended; it goes on as if nobody had canceled.
+        """
+        with self._lock:
+            if self._canceled:
+                return True
+            if self._ended:
+                return False
+            # Without a process yet, the calling thread sees the flag before it waits for one.
+            self._canceled = self._process is None or self._process.cancel()
+            return self._canceled
+
+
+def analyze_and_store(
+    project: Path,
+    held: LoadedProject,
+    registry: Callable[[], ReaderRegistry],
+    spacing_m: float | None,
+    thinnest_wall_m: float | None,
+    threads: int,
+    report_stage: StageReporter,
+) -> DistanceAnalysisRun:
+    """Analyze the casting model of the project file ``project`` and store the analysis there.
+
+    The file must hold the casting model of ``held``, checked before the analysis starts and by
+    the workflow right before it saves.
+
+    Raises:
+        ProjectReplacedError: The file holds another casting model; it is left as it is.
+        Exception: What ``mrfoundry.workflow.run_distance_analysis`` raises.
+    """
+    _require_same_model(read_project_once(project)[0], held)
+    try:
+        return run_distance_analysis(
+            project,
+            spacing_m,
+            registry=registry(),
+            thinnest_wall_m=thinnest_wall_m,
+            parallel=threads,
+            report_stage=report_stage,
+        )
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+
+
+def read_back(project: Path, held: LoadedProject) -> LoadedProject:
+    """Read the project file after an analysis was stored; it must hold the model of ``held``."""
+    loaded = load_project(project)
+    _require_same_model(loaded, held)
+    return loaded
+
+
+def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
+    """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
+
+    Analyses another program added to the same model are not a mismatch.
+    """
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+
+
+def project_analysis_in_child[R](
+    project: Path,
+    held: LoadedProject,
+    spacing_m: float | None,
+    thinnest_wall_m: float | None,
+    threads: int,
+    finish: Callable[[DistanceAnalysisRun], R],
+) -> ChildJob[R]:
+    """:func:`analyze_and_store` as a job in a child process; the only one that writes a file."""
+    model = held.project.casting_model
+    # The child compares only the model, so the stored fields of the project are not sent.
+    files = {name: held.files[name] for name in held.files if model and name == model.path}
+    slim = replace(held, files=files)
+    args = (project, slim, spacing_m, thinnest_wall_m, threads, _temporary_folder())
+    return ChildJob(_analyze_and_store_job, args, finish)
+
+
+def _temporary_folder() -> str | None:
+    """The folder this program uses for temporary files, ``None`` if there is no usable one."""
+    try:
+        return tempfile.gettempdir()
+    except OSError:
+        return None  # the import of the model reports it
+
+
+def _analyze_and_store_job(
+    report: JobReport,
+    project: Path,
+    held: LoadedProject,
+    spacing_m: float | None,
+    thinnest_wall_m: float | None,
+    threads: int,
+    temporary_folder: str | None,
+) -> DistanceAnalysisRun:
+    # The folder a thread of the parent uses. Looking for one writes a file to try it, which a
+    # cancel at that moment would leave behind.
+    tempfile.tempdir = temporary_folder
+    _name_temporary_paths(report, project)
+
+    def report_stage(stage: str) -> None:
+        if stage == STAGE_RESULTS_FILE:
+            report.wait_for_go_ahead()
+        report(stage)
+
+    return analyze_and_store(
+        project, held, build_reader_registry, spacing_m, thinnest_wall_m, threads, report_stage
+    )
+
+
+def _name_temporary_paths(report: JobReport, project: Path) -> None:
+    """Tell the parent every temporary path this process makes, before it is made.
+
+    That is the folder in which the import unpacks the casting model, and the file next to
+    ``project`` that becomes the new project file. The libraries choose random names and do not
+    tell them, but Python announces both calls to an audit hook. So the parent removes exactly
+    the files of this child, and not those of another program that saves the same project. A
+    hook stays for the life of the process, so this is only for a child process.
+    """
+    folder = os.path.dirname(os.path.realpath(project))
+
+    def hook(event: str, args: tuple[Any, ...]) -> None:
+        if event == "tempfile.mkdtemp":
+            report.temporary_path(args[0])
+        elif event == "open":
+            path, _, flags = args
+            exclusive = os.O_CREAT | os.O_EXCL  # a new file, never one that exists
+            if (
+                isinstance(path, str)
+                and flags & exclusive == exclusive
+                and os.path.dirname(path) == folder
+            ):
+                report.temporary_path(path)
+
+    sys.addaudithook(hook)
+
+
+def model_analysis_in_child(
+    mesh: SurfaceMesh, spacing_m: float | None, thinnest_wall_m: float | None, threads: int
+) -> ChildJob[CastingModelAnalysis]:
+    """``mrfoundry.workflow.analyze_casting_model`` as a job in a child process."""
+
+    def finish(result: CastingModelAnalysis) -> CastingModelAnalysis:
+        return _with_surface_mesh(result, mesh)
+
+    return ChildJob(_analyze_model_job, (mesh, spacing_m, thinnest_wall_m, threads), finish)
+
+
+def _analyze_model_job(
+    report: JobReport,
+    mesh: SurfaceMesh,
+    spacing_m: float | None,
+    thinnest_wall_m: float | None,
+    threads: int,
+) -> CastingModelAnalysis:
+    result = analyze_casting_model(
+        mesh, spacing_m, thinnest_wall_m=thinnest_wall_m, parallel=threads, report_stage=report
+    )
+    return _with_surface_mesh(result, None)
+
+
+def _with_surface_mesh(
+    result: CastingModelAnalysis, mesh: SurfaceMesh | None
+) -> CastingModelAnalysis:
+    """``result`` with ``mesh`` as its surface mesh, which the parent has and is not sent back."""
+    analysis = result.analysis
+    generated = analysis.generated
+    return replace(
+        result,
+        analysis=replace(
+            analysis,
+            field=replace(analysis.field, surface_mesh=mesh),
+            generated=None if generated is None else replace(generated, surface_mesh=mesh),
+        ),
+    )
+
+
+def feeding_zones_in_child(
+    field: DistanceField, mesh: SurfaceMesh, min_prominence_m: float | None
+) -> ChildJob[FeedingZoneAnalysis]:
+    """``mrfoundry.workflow.analyze_hot_spots`` as a job in a child process."""
+
+    def finish(result: FeedingZoneAnalysis) -> FeedingZoneAnalysis:
+        # As the workflow does for a stored field, which comes without its mesh.
+        used = field if field.surface_mesh is not None else replace(field, surface_mesh=mesh)
+        return replace(result, hot_spots=replace(result.hot_spots, field=used))
+
+    return ChildJob(_feeding_zones_job, (field, mesh, min_prominence_m), finish)
+
+
+def _feeding_zones_job(
+    report: JobReport, field: DistanceField, mesh: SurfaceMesh, min_prominence_m: float | None
+) -> FeedingZoneAnalysis:
+    result = analyze_hot_spots(field, mesh, min_prominence_m=min_prominence_m, report_stage=report)
+    # The parent has the distance field: a second copy would stay in its memory with the zones.
+    without_field = replace(result.hot_spots, field=cast(DistanceField, None))
+    return replace(result, hot_spots=without_field)
+
+
+def convergence_in_child(
+    mesh: SurfaceMesh,
+    spacing_m: tuple[float, float, float],
+    min_prominence_m: float | None,
+    threads: int,
+    stage: str,
+) -> ChildJob[HotSpotConvergence]:
+    """``mrfoundry.analysis.hot_spot_convergence`` as a job in a child process.
+
+    ``stage`` is reported once, before the check starts.
+    """
+    args = (mesh, spacing_m, min_prominence_m, threads, stage)
+    return ChildJob(_convergence_job, args, _unchanged)
+
+
+def _convergence_job(
+    report: JobReport,
+    mesh: SurfaceMesh,
+    spacing_m: tuple[float, float, float],
+    min_prominence_m: float | None,
+    threads: int,
+    stage: str,
+) -> HotSpotConvergence:
+    report(stage)
+    # The result holds the mesh. Its arrays lost their read-only flag on the way to this process;
+    # making the mesh again sets it.
+    mesh = replace(mesh)
+    return hot_spot_convergence(
+        mesh, spacing_m, min_prominence_m=min_prominence_m, parallel=threads
+    )
+
+
+def _unchanged(result: HotSpotConvergence) -> HotSpotConvergence:
+    return result

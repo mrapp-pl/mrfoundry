@@ -6,6 +6,10 @@ stores the entry and the results file in the project; for a model without a proj
 :func:`mrfoundry.workflow.analyze_casting_model`, the same analysis without persistence.
 The jobs run in :class:`mrfoundry.app.background_jobs.JobWorker`, the window's background
 thread, which keeps the window responsive; :data:`AnalysisWorker` is that worker.
+
+:func:`project_analysis_job` and :func:`model_analysis_job` give the same two jobs with the same
+results, but run them in a child process, where they can be canceled (:mod:`.child_jobs`). The
+window does not use them yet.
 """
 
 from __future__ import annotations
@@ -15,18 +19,21 @@ from pathlib import Path
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
+from mrfoundry.app.child_jobs import (
+    ChildJob,
+    analyze_and_store,
+    model_analysis_in_child,
+    project_analysis_in_child,
+    read_back,
+)
 from mrfoundry.app.cli_analysis import analysis_threads
-from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.project import LoadedProject, load_project
+from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
     CastingModelAnalysis,
     DistanceAnalysisRun,
-    ProjectMismatchError,
     StageReporter,
     analyze_casting_model,
-    check_same_model,
-    run_distance_analysis,
 )
 
 __all__ = [
@@ -35,6 +42,8 @@ __all__ = [
     "ProjectAnalysis",
     "analyze_model",
     "analyze_project",
+    "model_analysis_job",
+    "project_analysis_job",
 ]
 
 AnalysisJob = Job
@@ -55,17 +64,6 @@ class ProjectAnalysis:
 
     run: DistanceAnalysisRun
     loaded: LoadedProject
-
-
-def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
-    """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
-
-    Analyses another program added to the same model are not a mismatch.
-    """
-    try:
-        check_same_model(loaded, held)
-    except ProjectMismatchError as error:
-        raise ProjectReplacedError(str(error)) from error
 
 
 def analyze_project(
@@ -90,21 +88,44 @@ def analyze_project(
     the analysis starts, by the workflow right before it saves, and again on the project read
     back, as for save and exports.
     """
-    _require_same_model(read_project_once(project)[0], held)
-    try:
-        run = run_distance_analysis(
-            project,
-            resolution.spacing_m,
-            registry=registry(),
-            thinnest_wall_m=resolution.thinnest_wall_m,
-            parallel=analysis_threads() if threads is None else threads,
-            report_stage=report_stage,
-        )
-    except ProjectMismatchError as error:
-        raise ProjectReplacedError(str(error)) from error
-    loaded = load_project(project)
-    _require_same_model(loaded, held)
-    return ProjectAnalysis(run=run, loaded=loaded)
+    run = analyze_and_store(
+        project,
+        held,
+        registry,
+        resolution.spacing_m,
+        resolution.thinnest_wall_m,
+        analysis_threads() if threads is None else threads,
+        report_stage,
+    )
+    return ProjectAnalysis(run=run, loaded=read_back(project, held))
+
+
+def project_analysis_job(
+    project: Path,
+    held: LoadedProject,
+    resolution: AnalysisResolution,
+    *,
+    threads: int | None = None,
+) -> ChildJob[ProjectAnalysis]:
+    """:func:`analyze_project` in a child process, which builds its own reader registry.
+
+    A canceled job has left the project file unchanged. The cancel is refused from the stage
+    ``STAGE_RESULTS_FILE`` on, in which the child stores the analysis. The project is read back
+    here and not in the child, so an error whose ``__cause__`` is no
+    :class:`~mrfoundry.app.solver_process.RemoteTraceback` came after the analysis was stored.
+    """
+
+    def finish(run: DistanceAnalysisRun) -> ProjectAnalysis:
+        return ProjectAnalysis(run=run, loaded=read_back(project, held))
+
+    return project_analysis_in_child(
+        project,
+        held,
+        resolution.spacing_m,
+        resolution.thinnest_wall_m,
+        analysis_threads() if threads is None else threads,
+        finish,
+    )
 
 
 def analyze_model(
@@ -124,4 +145,16 @@ def analyze_model(
         thinnest_wall_m=resolution.thinnest_wall_m,
         parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
+    )
+
+
+def model_analysis_job(
+    mesh: SurfaceMesh, resolution: AnalysisResolution, *, threads: int | None = None
+) -> ChildJob[CastingModelAnalysis]:
+    """:func:`analyze_model` in a child process."""
+    return model_analysis_in_child(
+        mesh,
+        resolution.spacing_m,
+        resolution.thinnest_wall_m,
+        analysis_threads() if threads is None else threads,
     )

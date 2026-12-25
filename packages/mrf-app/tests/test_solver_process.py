@@ -8,6 +8,7 @@ import importlib
 import logging
 import multiprocessing
 import os
+import pickle
 import signal
 import subprocess
 import sys
@@ -15,8 +16,10 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mrfoundry.app import solver_process
@@ -50,6 +53,13 @@ jobs = importlib.import_module("solver_process_jobs")
 def _solver_children() -> list[multiprocessing.process.BaseProcess]:
     """The running children this module's runner started (not, say, STEP readers)."""
     return [child for child in multiprocessing.active_children() if child.name == PROCESS_NAME]
+
+
+def _received_result(connection: Any) -> tuple[str, Any]:
+    """The answer of a job whose result holds no arrays: its header, then one part."""
+    kind, sizes = connection.recv()
+    assert len(sizes) == 1
+    return kind, pickle.loads(connection.recv_bytes())
 
 
 @pytest.fixture(autouse=True)
@@ -130,8 +140,11 @@ def test_cancel_ends_the_child_within_a_bounded_time() -> None:
 
 
 def test_cancel_from_the_progress_callback() -> None:
+    def cancel(message: Any) -> None:
+        process.cancel()
+
     with SolverProcess(jobs.report_then_sleep) as process, pytest.raises(JobCancelledError):
-        process.wait(lambda message: process.cancel())
+        process.wait(cancel)
 
 
 def test_no_progress_is_delivered_after_a_cancel() -> None:
@@ -415,6 +428,169 @@ def test_a_job_may_start_a_child_process_of_its_own() -> None:
     assert run_in_child_process(jobs.run_a_nested_job) == "nested: counted to 2"
 
 
+def test_cancel_tells_whether_the_job_was_cancelled() -> None:
+    with SolverProcess(jobs.sleep_quietly) as process:
+        assert process.cancel() is True
+        with pytest.raises(JobCancelledError):
+            process.wait()
+        assert process.cancel() is False
+
+
+def test_a_cancel_is_refused_from_the_go_ahead_on(tmp_path: Path) -> None:
+    target = tmp_path / "saved.txt"
+    cancelled: list[bool] = []
+    received: list[Any] = []
+
+    def cancel(message: Any) -> None:
+        received.append(message)
+        cancelled.append(process.cancel())
+
+    with SolverProcess(jobs.save_slowly, (str(target), 0.2)) as process:
+        assert process.wait(cancel) == "saved"
+
+    assert cancelled == [False, False]
+    assert received == ["saving", "still saving"]
+    assert target.read_text(encoding="utf-8") == "complete"
+
+
+def test_a_job_cancelled_before_it_gets_the_go_ahead_does_not_do_its_final_step(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "saved.txt"
+    with SolverProcess(jobs.save_slowly, (str(target), 0.0)) as process:
+        # Nobody has answered yet, so the child waits. A child that did not would be done here.
+        assert process._connection.poll(CANCEL_LIMIT_S * 6)
+        time.sleep(0.5)
+        assert process.is_alive()
+        assert process.cancel() is True
+        with pytest.raises(JobCancelledError):
+            process.wait()
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_close_without_a_wait_does_not_let_the_job_do_its_final_step(tmp_path: Path) -> None:
+    process = SolverProcess(jobs.save_slowly, (str(tmp_path / "saved.txt"), 0.0))
+    assert process._connection.poll(CANCEL_LIMIT_S * 6)
+    process.close()
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_close_from_another_thread_lets_the_final_step_finish(tmp_path: Path) -> None:
+    target = tmp_path / "saved.txt"
+    process = SolverProcess(jobs.save_slowly, (str(target), 0.5))
+    saving = threading.Event()
+    outcome: list[str] = []
+    waiter = threading.Thread(
+        target=lambda: outcome.append(process.wait(lambda message: saving.set()))
+    )
+    waiter.start()
+    assert saving.wait(CANCEL_LIMIT_S * 6)
+    process.close()
+    waiter.join(CANCEL_LIMIT_S)
+
+    assert outcome == ["saved"]
+    assert target.read_text(encoding="utf-8") == "complete"
+
+
+def test_an_error_in_the_callback_lets_the_final_step_finish(tmp_path: Path) -> None:
+    # The result is larger than the pipe holds, so the child ends only if somebody reads it.
+    target = tmp_path / "saved.txt"
+
+    def fail(message: Any) -> None:
+        raise LookupError(message)
+
+    begin = time.monotonic()
+    with (
+        pytest.raises(LookupError),
+        SolverProcess(jobs.save_slowly, (str(target), 0.5, 10_000_000)) as process,
+    ):
+        process.wait(fail)
+
+    assert target.read_text(encoding="utf-8") == "complete"
+    assert time.monotonic() - begin < solver_process._FINAL_STEP_WAIT_S
+
+
+@pytest.mark.parametrize("ending", ["cancel", "close", "killed"])
+def test_the_temporary_files_of_an_ended_child_are_removed(tmp_path: Path, ending: str) -> None:
+    kept = tmp_path / "kept.tmp"
+    kept.write_text("of another program", encoding="utf-8")
+    process = SolverProcess(jobs.make_temporary_files_and_sleep, (str(tmp_path),))
+    deadline = time.monotonic() + CANCEL_LIMIT_S * 6
+    while not (tmp_path / "ready").exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (tmp_path / "file.tmp").exists()
+    assert (tmp_path / "folder" / "model.stl").exists()
+
+    if ending == "cancel":
+        process.cancel()
+        with pytest.raises(JobCancelledError):
+            process.wait()
+    elif ending == "killed":
+        assert process.pid is not None
+        os.kill(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        with pytest.raises(JobCrashedError):
+            process.wait()
+    else:
+        process.close()
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["kept.tmp", "ready"]
+    process.close()
+
+
+def test_a_temporary_path_of_a_job_that_answered_is_left_alone(tmp_path: Path) -> None:
+    path = tmp_path / "result.txt"
+    assert run_in_child_process(jobs.name_a_path_and_keep_it, (str(path),)) == "done"
+    assert path.exists()
+
+
+def test_a_large_result_keeps_its_arrays_and_their_read_only_flags() -> None:
+    result = run_in_child_process(jobs.return_arrays, (3_000_000,))
+
+    values = result["read-only"]
+    # More than one chunk, so the chunks are put together in order.
+    assert values.nbytes > solver_process._CHUNK_BYTES
+    assert np.array_equal(values, np.arange(3_000_000, dtype=np.float64).reshape(3, 1000, 1000))
+    assert not values.flags.writeable
+    assert result["again"] is values
+    assert result["writable"].flags.writeable
+    assert result["empty"].shape == (0, 3)
+    assert result["every-other"].tolist() == [0, 2, 4]
+
+
+def test_a_read_only_mapping_can_be_returned() -> None:
+    result = run_in_child_process(jobs.return_mapping_proxy)
+
+    assert isinstance(result, MappingProxyType)
+    assert result == {"stage": 1.5}
+
+
+def test_an_exception_whose_init_takes_other_arguments_keeps_its_type_and_text() -> None:
+    with pytest.raises(jobs.SizeError) as caught:
+        run_in_child_process(jobs.raise_size_error, (7, 5))
+
+    assert str(caught.value) == "7 is over the limit of 5"
+    assert (caught.value.size, caught.value.limit) == (7, 5)
+
+
+def test_an_exception_that_pickle_gives_another_text_keeps_its_text() -> None:
+    with pytest.raises(jobs.PrefixError) as caught:
+        run_in_child_process(jobs.raise_prefix_error, ("open mesh",))
+
+    assert str(caught.value) == "cannot analyze: open mesh"
+
+
+def test_an_out_of_memory_error_holds_the_error_of_the_job() -> None:
+    with pytest.raises(JobOutOfMemoryError) as caught:
+        run_in_child_process(jobs.run_out_of_memory, ("no room for the grid",))
+
+    cause = caught.value.__cause__
+    assert isinstance(cause, MemoryError)
+    assert str(cause) == "no room for the grid"
+    assert isinstance(cause.__cause__, RemoteTraceback)
+
+
 def _has_ended(pid: int) -> bool:
     """Whether process ``pid`` is gone or a zombie (an orphan nobody reaps)."""
     try:
@@ -500,11 +676,11 @@ def test_the_priority_option_is_honored(
     # In a thread: the job runner ignores SIGINT only in a main thread.
     runner = threading.Thread(
         target=solver_process._run_job,
-        args=(there, jobs.count_to, (1,), below_normal_priority),
+        args=(there, jobs.count_to, (1,), below_normal_priority, there),
     )
     runner.start()
     runner.join(CANCEL_LIMIT_S)
-    messages = [here.recv(), here.recv()]
+    messages = [here.recv(), _received_result(here)]
     here.close()
 
     assert messages == [("progress", 0), ("result", "counted to 1")]
@@ -521,7 +697,7 @@ def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
 
     def run() -> None:
         try:
-            solver_process._run_job(child_end, jobs.return_unpicklable, (), False)
+            solver_process._run_job(child_end, jobs.return_unpicklable, (), False, child_end)
         except BaseException as error:
             errors.append(error)
 
@@ -543,11 +719,11 @@ def test_a_failed_priority_change_is_sent_to_the_parent_as_a_warning(
     here, there = multiprocessing.Pipe(duplex=False)
     # In a thread: the job runner ignores SIGINT only in a main thread.
     runner = threading.Thread(
-        target=solver_process._run_job, args=(there, jobs.count_to, (0,), True)
+        target=solver_process._run_job, args=(there, jobs.count_to, (0,), True, there)
     )
     runner.start()
     runner.join(CANCEL_LIMIT_S)
-    messages = [here.recv(), here.recv()]
+    messages = [here.recv(), _received_result(here)]
     here.close()
 
     assert messages == [
