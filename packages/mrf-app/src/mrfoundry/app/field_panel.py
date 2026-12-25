@@ -63,6 +63,7 @@ from mrfoundry.app.modulus_text import (
     comparison_mm,
     current_modulus_version,
     deviation_percent,
+    has_volume,
     modulus_texts,
     outdated_modulus_version,
     volume_count_reason,
@@ -139,6 +140,7 @@ from mrfoundry.workflow.gating import (
 )
 from mrfoundry.workflow.hot_spot_check import (
     CONNECTIVITY_QUANTITY,
+    CUT_FACE_QUANTITY,
     MELTED_AGAIN_QUANTITY,
     NOT_SOLID_QUANTITY,
     ORDER_QUANTITY,
@@ -522,9 +524,9 @@ class FieldPanel(QDockWidget):
 
         For an exact volume the interval of the modulus, where cooling surface is missing; for
         one counted in whole voxels its deviation, where there is a reference volume. Nothing
-        without a modulus.
+        without a modulus record or without a voxel in the casting.
         """
-        if analysis.modulus is None:
+        if analysis.modulus is None or not has_volume(analysis.modulus):
             return []
         counted = volume_is_counted(analysis.modulus, analysis.warnings)
         texts = modulus_texts(analysis.modulus, counted=counted)
@@ -1161,6 +1163,13 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Regions that were not solid when the simulation ended: {count}. Where they "
                 "freeze last is not known."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CUT_FACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Hot spots whose feeding zone touches a face where the casting is cut: {count}. "
+                "The geometric analysis takes that face for a cooling surface, so the radius and "
+                "the solidification modulus there can be too small and the place can be wrong. "
+                "Compare the hot spots of the whole casting with its simulation."
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == CONNECTIVITY_QUANTITY:
             return self.tr(

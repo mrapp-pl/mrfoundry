@@ -42,7 +42,7 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
-from mrfoundry.report.digits import level_digits
+from mrfoundry.report.digits import level_digits, pair_digits
 from mrfoundry.workflow import GatingCalculation, GatingSizing, PourTimeMethod
 
 __all__ = [
@@ -59,9 +59,6 @@ __all__ = [
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of a number, as in :mod:`mrfoundry.app.feeding_zone_rows`, except where
 :meth:`_Cells.levels` and :meth:`_Cells.pair` need more."""
-
-_EXACT_DIGITS: Final = 17
-"""Significant digits that tell any two different floats apart."""
 
 
 class GatingRowGroup(StrEnum):
@@ -289,13 +286,12 @@ class _Cells:
 
     def pair(self, value: float, limit: float, unit: _Unit) -> tuple[GatingCell, GatingCell]:
         """``value`` and ``limit``, with more digits where the usual ones would write two
-        different numbers as the same one."""
-        digits = _SIGNIFICANT_DIGITS
-        cells = self.cell(value, unit), self.cell(limit, unit)
-        while value != limit and cells[0].text == cells[1].text and digits < _EXACT_DIGITS:
-            digits += 1
-            cells = self.cell(value, unit, digits), self.cell(limit, unit, digits)
-        return cells
+        different numbers as the same one (:func:`~mrfoundry.report.digits.pair_digits`)."""
+        shown_value, shown_limit = (
+            unit.convert(display_zero(number, unit.zero_below)) for number in (value, limit)
+        )
+        digits = pair_digits(shown_value, shown_limit, min_digits=_SIGNIFICANT_DIGITS)
+        return self.cell(value, unit, digits), self.cell(limit, unit, digits)
 
 
 def gating_rows(
