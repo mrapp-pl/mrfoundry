@@ -396,6 +396,14 @@
         <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
     </message>
     <message>
+        <source>Narrowest neck on the widest way between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Najwęższe przewężenie na najszerszej drodze między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -520,8 +528,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Voxel volume of the zone</source>
-        <translation>Objętość wokseli strefy</translation>
+        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -576,6 +584,26 @@
         <translation>Promień przewężenia (mm)</translation>
     </message>
     <message>
+        <source>Smaller by up to (mm)</source>
+        <translation>Mniejszy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much smaller than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Larger by up to (mm)</source>
+        <translation>Większy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much larger than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+    <message>
         <source>Zone without a riser</source>
         <translation>Strefa bez nadlewu</translation>
     </message>
@@ -618,6 +646,14 @@
     <message>
         <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
+    </message>
+    <message>
+        <source>Uncertainty not known: the distances were not measured to the surface</source>
+        <translation>Niepewność nie jest znana: odległości nie zmierzono do powierzchni</translation>
+    </message>
+    <message>
+        <source>The grid cannot tell whether the zones are connected here</source>
+        <translation>Siatka nie pozwala stwierdzić, czy strefy są tu połączone</translation>
     </message>
 </context>
 <context>
@@ -701,6 +737,14 @@
     <message>
         <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -805,6 +849,22 @@
     <message>
         <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. A finer voxel spacing may help with a gap, but not with a notch. Merge the bodies in CAD if they form one casting.</source>
         <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), so the analyses take them for one casting, and a neck or a feeding route between them can run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies in CAD if they form one casting.</source>
+        <translation>Siatka wokseli łączy osobne bryły modelu odlewu (par brył: {count}), więc analizy traktują je jako jeden odlew, a przewężenie lub droga zasilania między nimi może przebiegać przez formę. Podaj rozmiar woksela mniejszy niż szczelina albo połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>{gap} mm apart, joined at ({place}) mm</source>
+        <translation>{gap} mm od siebie, połączone w punkcie ({place}) mm</translation>
+    </message>
+    <message>
+        <source>{text} The narrowest gaps: {pairs}.</source>
+        <translation>{text} Najwęższe szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>{text} The gaps: {pairs}.</source>
+        <translation>{text} Szczeliny: {pairs}.</translation>
     </message>
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns about such a gap.</source>
@@ -1085,6 +1145,10 @@
     <message>
         <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio are larger than the whole surface of the casting. Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
 </context>
 <context>
@@ -1981,6 +2045,10 @@
     <message>
         <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
     <message>
         <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>

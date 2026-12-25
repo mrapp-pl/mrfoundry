@@ -483,7 +483,8 @@ def run_tool_loop(
         reason = check_answer(turn.text) if is_answer else None
         added: list[Message] = [turn]
         if requests:
-            added.append(ToolMessage(tuple(_placeholder(item, _NOT_STARTED) for item in requests)))
+            not_started = tuple(_placeholder(item, _NOT_STARTED) for item in requests)
+            added.append(ToolMessage(not_started, len(log)))
         elif not is_answer:
             added.append(ProgramMessage(_INCOMPLETE))
         elif reason is not None:
@@ -518,7 +519,8 @@ def _placeholder(request: ToolRequest, message: str) -> ToolReply:
 def _set_reply(conversation: list[Message], index: int, reply: ToolReply) -> None:
     last = conversation[-1]
     assert isinstance(last, ToolMessage)
-    conversation[-1] = ToolMessage((*last.replies[:index], reply, *last.replies[index + 1 :]))
+    replies = (*last.replies[:index], reply, *last.replies[index + 1 :])
+    conversation[-1] = ToolMessage(replies, last.log_length)
 
 
 def _checked(turn: AssistantMessage) -> AssistantMessage:

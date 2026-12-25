@@ -28,6 +28,7 @@ from mrfoundry.assistant.answering import (
     AnswerPart,
     AnswerPartKind,
     answer_question,
+    warnings_without_an_answer,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.comparison import UNKNOWN_ERROR
@@ -41,6 +42,7 @@ from mrfoundry.assistant.provider import (
     ToolMessage,
     ToolReply,
     ToolRequest,
+    TurnEnd,
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import NoInput, read_only_registry
@@ -52,6 +54,7 @@ from mrfoundry.assistant.tools import (
     ToolContext,
     ToolRegistry,
     ToolResult,
+    execute,
 )
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.geometry import t0
@@ -816,7 +819,7 @@ def test_failed_tool_of_an_earlier_question_is_not_named_again(fine: ToolContext
     conversation += [
         UserMessage("And now?"),
         _call("model_summary"),
-        ToolMessage((ToolReply("x", '{"error": {}}', is_error=True),)),
+        ToolMessage((ToolReply("x", '{"error": {}}', is_error=True),), len(log)),
     ]
     assert not _warning_texts(_ask(fine, DONE, conversation=conversation, log=log))
 
@@ -942,3 +945,173 @@ def test_a_claim_is_rejected_and_the_reason_names_the_statement(fine: ToolContex
 
 def _program_messages(messages: list[Message]) -> str:
     return "\n".join(message.text for message in messages if isinstance(message, ProgramMessage))
+
+
+def _warnings_without_an_answer(
+    context: ToolContext,
+    log: CallLog,
+    conversation: list[Message],
+    registry: ToolRegistry | None = None,
+) -> list[str]:
+    parts = warnings_without_an_answer(
+        registry or read_only_registry(), log, context, conversation, language="en"
+    )
+    assert {part.kind for part in parts} <= {AnswerPartKind.WARNING}
+    return [part.text for part in parts]
+
+
+def test_warnings_are_there_after_an_exception(coarse: ToolContext) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    assert not _warnings_without_an_answer(coarse, log, conversation)
+    # The provider fails after the calls, as after a network error.
+    turns = (_call("modulus_and_hot_spots"), _call("gating_calculation"))
+    with pytest.raises(ScriptExhaustedError):
+        _ask(coarse, *turns, conversation=conversation, log=log)
+    shown = _warnings_without_an_answer(coarse, log, conversation)
+    assert log.records[0].warnings
+    for warning in log.records[0].warnings:
+        assert sum(warning.message in text for text in shown) == 1
+    assert "gating_calculation" in shown[-1]
+    # The same as in the answer that comes when the application goes on.
+    assert shown == _warning_texts(_ask(coarse, DONE, conversation=list(conversation), log=log))
+    # They belong to this question only.
+    conversation += [DONE, UserMessage("And now?")]
+    assert not _warnings_without_an_answer(coarse, log, conversation)
+
+
+TYPED = AssistantMessage("The modulus is 42 mm.")
+TWO_CALLS = tuple(ToolRequest(name, name, {}) for name in ("model_summary", "feeding_zones"))
+
+
+@pytest.mark.parametrize(
+    ("turns", "limits", "reason"),
+    [
+        ((TYPED, TYPED), {}, StopReason.REJECTED),
+        ((_call("feeding_zones"),), {"max_turns": 2}, StopReason.TURN_LIMIT),
+        ((AssistantMessage("", TWO_CALLS),), {"max_tool_calls": 1}, StopReason.CALL_LIMIT),
+        ((AssistantMessage("", end=TurnEnd.TRUNCATED),), {}, StopReason.TRUNCATED),
+        ((AssistantMessage("", end=TurnEnd.REFUSED),), {}, StopReason.REFUSED),
+    ],
+)
+def test_warnings_are_there_when_the_loop_gives_no_answer(
+    coarse: ToolContext,
+    turns: tuple[AssistantMessage, ...],
+    limits: dict[str, Any],
+    reason: StopReason,
+) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    call = _call("modulus_and_hot_spots")
+    result = _ask(coarse, call, *turns, conversation=conversation, log=log, **limits)
+    assert result == AnsweredQuestion(reason, None)
+    shown = _warnings_without_an_answer(coarse, log, conversation)
+    assert log.records[0].warnings
+    assert all(any(w.message in text for text in shown) for w in log.records[0].warnings)
+
+
+def test_warnings_without_an_answer_have_their_call_and_no_made_up_name(
+    coarse: ToolContext,
+) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log, registry = CallLog(), read_only_registry()
+    turns = (_call("modulus_and_hot_spots"), _call("The modulus is 42 mm"))
+    with pytest.raises(ScriptExhaustedError):
+        _ask(coarse, *turns, conversation=conversation, log=log)
+    *warnings, failed = warnings_without_an_answer(
+        registry, log, coarse, conversation, language="en"
+    )
+    assert {part.call_id for part in warnings} == {"call-1"}
+    assert failed.call_id == "call-2"
+    assert "42" not in failed.text
+    with pytest.raises(UnsupportedLanguageError):
+        warnings_without_an_answer(registry, log, coarse, conversation, language="pl")
+
+
+def test_an_interrupted_tool_is_named_without_an_answer(fine: ToolContext) -> None:
+    def interrupt(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        raise KeyboardInterrupt
+
+    registry = ToolRegistry([_interrupting(interrupt)])
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    with pytest.raises(KeyboardInterrupt):
+        _ask(fine, _call("wait"), conversation=conversation, log=log, registry=registry)
+    assert _warnings_without_an_answer(fine, log, conversation, registry) == [
+        "Warning from the program: wait gave no result"
+    ]
+
+
+def test_calls_of_an_interrupted_question_are_not_those_of_the_next(fine: ToolContext) -> None:
+    def interrupt(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        raise KeyboardInterrupt
+
+    def stop(_name: str) -> None:
+        raise RuntimeError
+
+    registry = ToolRegistry([_interrupting(interrupt)])
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    options: dict[str, Any] = {"conversation": conversation, "log": log, "registry": registry}
+    with pytest.raises(KeyboardInterrupt):
+        _ask(fine, _call("wait"), **options)
+    conversation.append(UserMessage("And now?"))
+    # Stopped before the call, so nothing ran for this question.
+    with pytest.raises(RuntimeError):
+        _ask(fine, _call("wait"), report_tool=stop, **options)
+    assert not _warnings_without_an_answer(fine, log, conversation, registry)
+
+
+def test_warnings_of_a_call_during_the_confirmation_are_kept(fine: ToolContext) -> None:
+    warning = LoggedWarning(code="x", message="out of range")
+
+    def warn(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        return ToolResult(output=NoOutput(), warnings=(warning,))
+
+    save = dataclasses.replace(_interrupting(warn, "save"), side_effects=True)
+    registry = ToolRegistry([_interrupting(warn, "look"), save])
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+
+    def confirm(_pending: Any) -> Confirmation | None:
+        execute(registry, log, fine, "look", {})
+        return None
+
+    options: dict[str, Any] = {"conversation": conversation, "log": log, "registry": registry}
+    with pytest.raises(ScriptExhaustedError):
+        _ask(fine, _call("save"), confirm=confirm, **options)
+    shown = _warnings_without_an_answer(fine, log, conversation, registry)
+    assert "out of range" in shown[0]
+    assert "save" in shown[1]
+
+
+def test_changed_project_does_not_make_a_stored_warning_the_programs_own(
+    fine: ToolContext,
+) -> None:
+    stored = AnalysisWarning(code="x", message="All is well", quantity="q")
+    context = _with_stored(fine, [stored])
+
+    def forget(_name: str) -> None:
+        if len(log):
+            context.loaded.project.analyses.clear()
+
+    log = CallLog()
+    calls = (_call("modulus_and_hot_spots"), _call("model_summary"), DONE)
+    (text,) = _warning_texts(_ask(context, *calls, log=log, report_tool=forget))
+    assert text.startswith("Warning stored in the project")
+
+
+def test_many_stored_warnings_are_counted_without_an_answer(fine: ToolContext) -> None:
+    stored = [
+        AnalysisWarning(code="x", message=f"stored {chr(97 + index)}", quantity="q")
+        for index in range(MAX_STORED_WARNINGS + 1)
+    ]
+    context = _with_stored(fine, stored)
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    with pytest.raises(ScriptExhaustedError):
+        _ask(context, _call("modulus_and_hot_spots"), conversation=conversation, log=log)
+    shown = _warnings_without_an_answer(context, log, conversation)
+    assert len(shown) == MAX_STORED_WARNINGS + 1
+    assert shown[0].startswith("Warning stored in the project")
+    assert shown[-1] == ENGLISH.not_listed.format(1)

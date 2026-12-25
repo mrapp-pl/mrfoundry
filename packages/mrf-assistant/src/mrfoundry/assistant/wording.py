@@ -182,6 +182,11 @@ class Wording:
     """When a tool for the same question gave no result."""
     trust_without_warnings: str
     """When there is neither a warning nor a failure. It must not sound like a yes."""
+
+    casting_mass: str
+    """After a mass of the casting: it is that of the whole model as imported,
+    with risers and gating in it, a model cut at a plane of symmetry counts only as far as it was
+    imported, and no contraction is taken into account. ``{}`` is the density with its name."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str

@@ -182,6 +182,7 @@ def add_gating_panels(window: MainWindow) -> None:
     As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
     window.gating_input_panel = GatingInputPanel(window)
+    window.gating_input_panel.project_path = lambda: window._project_path
     window.gating_result_panel = GatingResultPanel(window)
     for panel in (window.gating_input_panel, window.gating_result_panel):
         panel.scroll_area.prefers_minimum_width = True
@@ -773,7 +774,7 @@ def _known_reasons() -> tuple[tuple[str, _Text], ...]:
     """The messages of the calculation, each as a pattern with the text shown for it."""
     return (
         (rf"^the fractions of flow_split add up to (?P<total>{_NUMBER}), not 1$", _split_text),
-        (r"^the gating ratio \S+ chokes at the (?P<choke>\w+), but a \w+ system", _choke_text),
+        (r"^the gating ratio \S+ chokes at the (?P<choke>[a-z ]+), but an? ", _choke_text),
         (r"^the gating ratio \S+ does not grow downstream", _not_growing_text),
         (r"does not reach the bottom of the casting|reaches no part", _no_metal_text),
         (r"surface mesh does not (enclose|bound)|does not bound a casting", _open_mesh_text),
@@ -793,9 +794,9 @@ def _split_text(found: dict[str, str], decimal_point: str) -> str:
 
 def _choke_text(found: dict[str, str], _decimal_point: str) -> str:
     elements = {
-        "sprue_bottom": QCoreApplication.translate("MainWindow", "the sprue bottom"),
+        "sprue bottom": QCoreApplication.translate("MainWindow", "the sprue bottom"),
         "runner": QCoreApplication.translate("MainWindow", "the runner"),
-        "ingate": QCoreApplication.translate("MainWindow", "the ingates"),
+        "ingates": QCoreApplication.translate("MainWindow", "the ingates"),
     }
     return QCoreApplication.translate(
         "MainWindow",

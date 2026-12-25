@@ -100,6 +100,7 @@ INVENTED = Wording(
     trust_with_warnings="vidi atentojn.",
     trust_with_failures="unu sen rezulto.",
     trust_without_warnings="nihil.",
+    casting_mass="Maso kun {}",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",

@@ -209,13 +209,20 @@ def configure_file_logging(folder: Path, level: int = logging.INFO) -> Path:
     Creates ``folder`` if needed. If the file cannot be rotated (another app instance holds
     it open on Windows), records are still appended to it. While it cannot be written (full
     disk), records are lost: one line on stderr says so, and a note in the file once it can be
-    written again. Safe to call repeatedly: the handler of an earlier call is replaced, so
-    records are never written twice.
+    written again. A character that UTF-8 cannot hold (a byte of a file name that is not valid
+    UTF-8) is written as an escape such as ``\\udcff``. Safe to call repeatedly: the handler of
+    an earlier call is replaced, so records are never written twice.
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / LOG_FILE_NAME
     handler = _RetryingRotatingFileHandler(
-        path, maxBytes=_MAX_LOG_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8"
+        path,
+        maxBytes=_MAX_LOG_BYTES,
+        backupCount=_BACKUP_COUNT,
+        encoding="utf-8",
+        # A byte of a file name that is not UTF-8 reaches the log as a lone surrogate, which
+        # "strict" refuses: the whole record would be lost.
+        errors="backslashreplace",
     )
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
     logger = logging.getLogger(ROOT_LOGGER_NAME)

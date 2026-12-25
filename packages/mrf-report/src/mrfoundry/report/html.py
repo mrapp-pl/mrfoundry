@@ -112,6 +112,11 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
 )
 
+# The version of the distance analysis of that program, or ``None`` (then no note), as above.
+_CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_current_analysis_version", default=None
+)
+
 # SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
 # by member name. Several analyses usually refer to the same (often large) model file, and the
 # summary, each analysis section and the hash table all show its hash; the cache hashes every
@@ -126,10 +131,11 @@ def render_project_file(
     *,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
+    ``for_print`` and the two current versions are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -152,6 +158,7 @@ def render_project_file(
         project_sha256=hashlib.sha256(content).hexdigest(),
         for_print=for_print,
         current_modulus_version=current_modulus_version,
+        current_analysis_version=current_analysis_version,
     )
 
 
@@ -161,6 +168,7 @@ def render_html(
     project_sha256: str,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -175,15 +183,18 @@ def render_html(
     ``current_modulus_version`` is the modulus method version of the calling program. A stored
     modulus with an older version gets a note to run the analysis again; the report package
     does not depend on the analysis package, so the caller passes the version. ``None`` (the
-    default) adds no note.
+    default) adds no note. ``current_analysis_version`` is the same for the version of the distance
+    analysis.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
+    analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
+        _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
@@ -297,9 +308,23 @@ def _import_section(loaded: LoadedProject) -> str:
     return "\n".join(out)
 
 
+def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    current = _CURRENT_ANALYSIS_VERSION.get()
+    if current is None or not record.is_older_than(current):
+        return []
+    return [
+        (
+            "Analysis note",
+            f"computed with an older distance analysis (v{_e(record.version)}, current "
+            f"v{_e(current)}); run the analysis again",
+        )
+    ]
+
+
 def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject) -> str:
     rows = [
         ("Analysis", f"{_e(record.name)} v{_e(record.version)}"),
+        *_analysis_note(record),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
         ("Input model", f"<code>{_e(record.input_model.path)}</code>"),
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),
@@ -538,6 +563,11 @@ _UNRESOLVED_SOLID_QUANTITIES = frozenset(
 # mrf-analysis); a test in mrf-app keeps them equal.
 _FIRST_EXACT_VOLUME_VERSION = "8"
 _VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
+# The first modulus method version whose every analysis counts the overlap of bodies on the grid
+# once in the reference volume (issue #1941). Version 4 was in use before and after that change.
+_FIRST_UNION_REFERENCE_VERSION = "5"
+# mrfoundry.geometry.surface_mesh.ImportWarningCode.OVERLAPPING_SHELLS
+_OVERLAPPING_SHELLS_CODE = "overlapping_shells"
 _Row = tuple[str, str, str, str]
 
 
@@ -1206,14 +1236,41 @@ def _area(area_m2: float) -> str:
     return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
 
 
+def _volume_is_counted(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the volume was counted in whole voxels: always before the first exact version."""
+    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
+    return modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION) or any(
+        (w.quantity or "").startswith(prefix) for w in warnings
+    )
+
+
 def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
     """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
     if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
         return "counted in whole voxels"
-    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
-    if any((w.quantity or "").startswith(prefix) for w in warnings):
+    if _volume_is_counted(modulus, warnings):
         return "counted in whole voxels (the warnings give the reason)"
     return "exact, from the part of every voxel that is metal"
+
+
+def _reference_volume(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
+    """The stored reference volume, marked where its overlap was counted on the voxel grid.
+
+    That is so for a counted volume of bodies that overlap. A record that does not tell it, of
+    method version 4 or older, is shown without a mark.
+    """
+    if modulus.reference_volume_m3 is None:
+        return "not stored"
+    text = _volume(modulus.reference_volume_m3)
+    if modulus.is_older_than(_FIRST_UNION_REFERENCE_VERSION):
+        return text
+    stored = tuple(warnings)
+    overlapping = any(w.code == _OVERLAPPING_SHELLS_CODE for w in stored)
+    # The text does not name V: without a voxel in the casting there is none, but the overlap was
+    # still looked for on the grid.
+    if overlapping and _volume_is_counted(modulus, stored):
+        text += " (estimated on the voxel grid, because bodies overlap)"
+    return text
 
 
 def _modulus_rows(
@@ -1222,7 +1279,6 @@ def _modulus_rows(
     """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
-    reference = modulus.reference_volume_m3
     current = _CURRENT_MODULUS_VERSION.get()
     note: list[tuple[str, str]] = []
     if current is not None and modulus.is_older_than(current):
@@ -1249,7 +1305,7 @@ def _modulus_rows(
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
         ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),
-        ("Model volume (reference)", "not stored" if reference is None else _volume(reference)),
+        ("Model volume (reference)", _reference_volume(modulus, warnings)),
     ]
 
 

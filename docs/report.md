@@ -134,6 +134,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Row | Meaning |
 | --- | --- |
 | Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v5`. |
+| Analysis note | Shown only when the analysis ran with an older version of the distance analysis than the current one: "computed with an older distance analysis (v4, current v5); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
@@ -149,7 +150,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
 | Modulus unattributed area | Casting surface with no region voxel near it, in cm2. It is missing from A, so the stored modulus is too large when it is not 0. With an exact V, the modulus of the casting lies between V / (A + this area) and V / A; above 1 % a warning of the analysis gives both values. |
-| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the two are equal up to rounding unless V is counted in whole voxels (some models with overlapping bodies, and analyses stored before modulus method version 8), and the difference is an error the modulus carries. |
+| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the two are equal up to rounding unless V is counted in whole voxels (some models with overlapping bodies, and analyses stored before modulus method version 8), and the difference is an error the modulus carries. With overlapping bodies and a V counted in whole voxels, the overlap is counted on the voxel grid too, so this volume is only as good as the grid and can change with the voxel spacing, and the difference to V is only approximately the error of the modulus; the row then says "estimated on the voxel grid". Analyses stored with a modulus method version before 5 can count the overlap once per body instead, and have no such note. |
 | Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
 | Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
 | Results file | The path of the stored distance field (`results/distance_field_001.npz`) and its SHA-256, or `none` (for example when the analysis was run with `--no-field`). |

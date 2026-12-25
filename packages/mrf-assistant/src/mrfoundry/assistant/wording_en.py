@@ -255,6 +255,11 @@ ENGLISH: Final = Wording(
     trust_without_warnings=(
         "It found nothing to warn about in them. That is no proof that they are right."
     ),
+    casting_mass=(
+        "Mass of the casting: that of the whole model as imported. Risers or gating in the model "
+        "count as well. If only a half of the casting was imported, this is the mass of that half. "
+        "No contraction is taken into account. Used for it: {}"
+    ),
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",

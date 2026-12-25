@@ -34,6 +34,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -113,7 +114,8 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failed = False
-    window.feeding_zone_panel.set_analysis(result, shown.warnings)
+    old_version = old_distance_analysis_warnings(shown.record)
+    window.feeding_zone_panel.set_analysis(result, (*old_version, *shown.warnings))
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()
