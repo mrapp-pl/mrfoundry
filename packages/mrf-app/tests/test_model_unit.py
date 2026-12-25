@@ -138,6 +138,8 @@ def test_a_unit_that_the_step_does_not_record_is_not_called_assumed(tmp_path: Pa
     (step,) = loaded.provenance.steps
     del step.parameters["requested_unit"]
     for _ in range(2):  # without the parameter, then without a step
+        # The earlier read gets the same text as a new one.
+        assert [w.message for w in model_import_warnings(loaded, imported)] == [REQUESTED]
         again = import_casting_model_from_project(loaded, build_reader_registry())
         assert not unit_was_assumed(loaded, again)
         assert [w.message for w in again.warnings] == [REQUESTED]
