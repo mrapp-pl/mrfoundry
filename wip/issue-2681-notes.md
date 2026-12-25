@@ -14,7 +14,7 @@ A gap is named only when the route cannot do without it (cut test in `body_gaps.
 version took any near pair in a zone and was wrong for 47 % of the reported routes.
 `route-gap-oracle.txt` is a reviewer's independent check: 6000 random models, 2954 fed routes. It
 found no missed gap, no needless gap, and routes and numbers equal to those of PR 1. Two softer
-counters are not studied yet: `neck_far_from_place` (98, 83 and a third run not noted; the named
+counters are not studied yet: `neck_far_from_place` (98, 83, 91; the named
 place of a gap is more than 3 voxels from the neck between the same zones) and
 `place_zones_differ` (42, 38, 50; the place touches one of the two named zones only, which can come
 from how the check rounds the place to voxels).
