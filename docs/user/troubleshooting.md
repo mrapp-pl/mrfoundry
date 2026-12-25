@@ -584,9 +584,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
 - "The solidification modulus is unreliable: up to N % of its cooling surface has no voxel of the
-  casting nearby ... The triangles of the model are not consistently oriented ..." Where bodies
-  overlap, the voxel grid is empty, so both metal and cooling surface can be missing and the modulus
-  can be too large or too small. Repair the orientation in CAD, see
+  casting nearby ..." The triangles of the model are not consistently oriented. Where bodies overlap,
+  the voxel grid is empty, so both metal and cooling surface can be missing and the modulus can be
+  too large or too small. Repair the orientation in CAD, see
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
