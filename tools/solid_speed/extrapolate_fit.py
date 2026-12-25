@@ -48,18 +48,29 @@ def check_bracket(name: str, n: float) -> None:
     ids, a = domain.material_ids, shape.lengths_m()
     metal = np.isin(ids, (CASTING, RISER))
     x, y, z = (domain.origin_m[i] + (np.arange(ids.shape[i]) + 0.5) * h for i in range(3))
-    ix, iy = int(np.argmin(np.abs(x - 0.75 * a["length"]))), int(np.argmin(np.abs(y - 0.75 * a["half_width"])))
+    ix, iy = (
+        int(np.argmin(np.abs(x - 0.75 * a["length"]))),
+        int(np.argmin(np.abs(y - 0.75 * a["half_width"]))),
+    )
     iz = int(np.argmin(np.abs(z - (a["base"] + a["rib_top"]) / 2)))
     iboss = int(np.argmin(np.abs(x - a["boss_x"])))
     layers = {
-        "length": (np.count_nonzero(metal[:, iy, int(np.argmin(np.abs(z - a["base"] / 2)))]), a["length"]),
-        "half_width": (np.count_nonzero(metal[ix, :, int(np.argmin(np.abs(z - a["base"] / 2)))]), a["half_width"]),
+        "length": (
+            np.count_nonzero(metal[:, iy, int(np.argmin(np.abs(z - a["base"] / 2)))]),
+            a["length"],
+        ),
+        "half_width": (
+            np.count_nonzero(metal[ix, :, int(np.argmin(np.abs(z - a["base"] / 2)))]),
+            a["half_width"],
+        ),
         "base": (np.count_nonzero(metal[ix, iy, :]), a["base"]),
         "half_rib": (np.count_nonzero(metal[ix, :, iz]), a["half_rib"]),
         "rib_top": (np.count_nonzero(metal[ix, 0, :]), a["rib_top"]),
         "riser_top": (np.count_nonzero(metal[iboss, 0, :]), a["riser_top"]),
     }
-    wrong = {k: f"{c}/{size / h:.2f}" for k, (c, size) in layers.items() if abs(c - size / h) > TOLERANCE}
+    wrong = {
+        k: f"{c}/{size / h:.2f}" for k, (c, size) in layers.items() if abs(c - size / h) > TOLERANCE
+    }
     faces = [size / h for size in a.values()]
     nearest = min(abs(f - math.floor(f) - 0.5) for f in faces)
     casting, riser = (np.count_nonzero(ids == i) * h**3 for i in (CASTING, RISER))
@@ -91,17 +102,23 @@ def check_body(body: Any, voxel_m: float) -> tuple[int, float]:
 
 def main() -> None:
     """Print both tables."""
-    print("| bracket | n | h, mm | casting volume | riser volume | center to face | layers |\n|" + "---|" * 7)
+    print(
+        "| bracket | n | h, mm | casting volume | riser volume | center to face | layers |\n|"
+        + "---|" * 7
+    )
     for name in NAMES:
         for n in (1, 2, 3, 4, 6):
             if NAMES[name].scale <= 2 * NAMES[name].wall_scale or n <= 2:
                 check_bracket(name, n)
-    bodies = [(study.plate(w), (2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 24, 32)) for w in (0.008, 0.02, 0.06)]
+    bodies: list[tuple[Any, tuple[int, ...]]] = [
+        (study.plate(w), (2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 24, 32))
+        for w in (0.008, 0.02, 0.06)
+    ]
     bodies += [(study.cube(0.04), (4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 24, 32))]
     # The plates of part misfit-plate: a whole number of layers of any voxel size.
-    odd = [(k, 0.02 / r) for r in np.linspace(4.05, 15.6, 9) for k in range(2, 17)]
+    odd = [(k, 0.02 / r) for r in np.linspace(4.05, 15.6, 9).tolist() for k in range(2, 17)]
     for body, numbers in bodies:
-        bad = []
+        bad: list[Any] = []
         for n in numbers:
             layers, ratio = check_body(body, body.wall_m / n)
             if layers != n or abs(ratio - 1) > TOLERANCE:

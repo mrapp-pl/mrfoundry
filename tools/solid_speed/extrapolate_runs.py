@@ -5,8 +5,9 @@
 The bracket of ``cases.py`` has a round boss and riser, so its voxels change volume and wall area
 from grid to grid. To tell this apart from the error of the solver, the bracket here can also have
 a square boss and riser. All its flat lengths are multiples of 8 mm, so it fits grids of 8, 4,
-8/3, 2, 4/3 and 1 mm: ``n = 1, 2, 3, 4, 6, 8`` in ``h = 8 mm / n``. ``scale`` makes the whole casting larger,
-``wall_scale`` its walls; with ``wall_scale`` 1 the walls stay thin while the box grows. A
+8/3, 2, 4/3 and 1 mm: ``n = 1, 2, 3, 4, 6, 8`` in ``h = 8 mm / n``. ``scale`` makes the whole
+casting larger, ``wall_scale`` its walls; with ``wall_scale`` 1 the walls stay thin while
+the box grows. A
 ``misfit`` stretches the casting but not the voxels, so that no wall is a whole number of voxels.
 
 Every run is the half model with a plane of symmetry. Usage::
@@ -107,7 +108,7 @@ NAMES: dict[str, Shape] = {
     "copper": Shape(chill="copper"),
     "sleeve": Shape(sleeve=True),
     "misfit": Shape(misfit=1.1),
-    "fit11": Shape(scale=1.1, wall_scale=1.1),
+    "fit11": Shape(scale=1.1, wall_scale=1.1, sand_m=0.0264),
     "medium": Shape(scale=10 / 3, wall_scale=10 / 3, sand_m=0.08),
     "large": Shape(scale=10.0, wall_scale=10.0, sand_m=0.24),
     "medium-thin": Shape(scale=10 / 3),
@@ -120,7 +121,11 @@ def make_domain(shape: Shape, voxel_m: float) -> MaterialDomain:
     a, h = shape.lengths_m(), voxel_m
     margin = int(np.ceil(shape.sand_m / h - 1e-9))
     whole = [int(np.ceil(a[k] / h - 1e-9)) for k in ("length", "half_width", "riser_top")]
-    counts = (whole[0] + 2 * margin, whole[1] + margin, whole[2] + (1 if shape.sleeve else 2) * margin)
+    counts = (
+        whole[0] + 2 * margin,
+        whole[1] + margin,
+        whole[2] + (1 if shape.sleeve else 2) * margin,
+    )
     if shape.sleeve:
         counts = (*counts[:2], margin + int(np.floor(a["riser_top"] / h + 1e-9)))
     origin = (-margin * h, 0.0, -margin * h)
@@ -164,7 +169,9 @@ def run(shape: Shape, n: float, *, observe: bool = True) -> dict[str, Any]:
     """Freeze ``shape`` with voxels of its coarsest fitting grid over ``n``."""
     voxel_m = shape.grid_m / n
     domain = make_domain(shape, voxel_m)
-    case = Case("f", voxel_m, chill=shape.chill, sleeve=shape.sleeve, open_top=shape.sleeve, half=True)
+    case = Case(
+        "f", voxel_m, chill=shape.chill, sleeve=shape.sleeve, open_top=shape.sleeve, half=True
+    )
     niyama, regions = Niyama(NIYAMA_POINT), LiquidRegions(every_steps=20)
     start = time.perf_counter()
     result = simulate_solidification(
