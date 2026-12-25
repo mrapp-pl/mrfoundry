@@ -5,6 +5,7 @@ the same shape as one body: the area of the union is between that of its facets 
 ideal shape, give or take the narrow steps where the facets cross.
 """
 
+import itertools
 import math
 
 import numpy as np
@@ -176,12 +177,60 @@ def test_a_body_far_away_takes_no_surface_from_a_body(missing: int) -> None:
     bent = _bent_body()
     far = trimesh.creation.box(bounds=[(0.2, 0.0, 0.0), (0.24, 0.04, 0.04)])
     grid = generate_voxel_grid(_joined(bent, far), 0.0025, thinnest_wall_m=0.015).grid
-    for face in range(len(bent.faces)):
+    for face in range(len(bent.faces) if missing else 1):
         faces = np.delete(np.array(bent.faces), slice(face, face + missing), axis=0)
         mesh = _joined(trimesh.Trimesh(bent.vertices, faces, process=False), far)
         result = casting_modulus(grid, mesh)
         assert result.internal_area_m2 == 0.0
         assert result.cooling_area_m2 == pytest.approx(mesh.area_m2, rel=1e-12)
+
+
+def _crossed_bar() -> trimesh.Trimesh:
+    """One closed shell: a square bar of 20 mm along a path that runs through itself, with a
+    section every 5 mm, so that some of its triangles lie wholly inside it."""
+    corners = np.array([(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.1, 0.1), (0.1, -0.08)])
+    path, across = [corners[0]], [np.array([0.0, 1.0])]
+    for start, end in itertools.pairwise(corners):
+        step = (end - start) / np.linalg.norm(end - start)
+        side = np.array([-step[1], step[0]])
+        across[-1] = (across[-1] + side) / (1.0 + across[-1] @ side)  # mitered corner
+        for t in np.arange(0.005, np.linalg.norm(end - start) + 1e-9, 0.005):
+            path.append(start + t * step)
+            across.append(side)
+    vertices = [
+        (*(point + 0.01 * x * side), 0.01 * z)
+        for point, side in zip(path, across, strict=True)
+        for x, z in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    last = len(vertices) - 4
+    faces = [(0, 2, 1), (0, 3, 2), (last, last + 1, last + 2), (last, last + 2, last + 3)]
+    for near in range(last):
+        far = near + 1 if near % 4 < 3 else near - 3
+        faces += [(near, far, far + 4), (near, far + 4, near + 4)]
+    bar = trimesh.Trimesh(vertices, faces, process=False)
+    if bar.volume < 0.0:
+        bar.invert()
+    return bar
+
+
+def test_a_body_alone_keeps_its_surface_beside_two_that_touch() -> None:
+    # Only the surface of the two boxes is cut. What the bar has inside itself counts, as in a
+    # model of the bar alone (issue #2519).
+    bar = _crossed_bar()
+    boxes = [
+        trimesh.creation.box(bounds=[(x, 0.0, 0.0), (x + 0.05, 0.05, 0.05)]) for x in (0.5, 0.55)
+    ]
+    mesh = _joined(bar, *boxes)
+    grid = generate_voxel_grid(mesh, 0.005, thinnest_wall_m=0.02).grid
+    whole = casting_modulus(grid, mesh)
+    assert whole.cooling_area_m2 == pytest.approx(bar.area + 10 * 0.05**2, rel=1e-9)
+
+    right = np.where(grid.centers_m(0) > 0.4, 2, 1)
+    labels = np.where(grid.mask, right[:, None, None], 0)
+    regions = [region_modulus(grid, labels, region, mesh) for region in (1, 2)]
+    assert sum(region.cooling_area_m2 for region in regions) == pytest.approx(
+        whole.cooling_area_m2, rel=1e-9
+    )
 
 
 @pytest.mark.parametrize("bare_triangles", [False, True])

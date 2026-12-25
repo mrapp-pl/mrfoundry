@@ -683,8 +683,8 @@ class _Bodies:
         """The bodies of a surface mesh, or of triangles, and whether they are known.
 
         There are none (``None``) when every point lies on the boundary (no triangle with
-        area, one shell) and when the bodies are not known (module docstring, "Internal
-        surface").
+        area, one shell, no two shells near each other) and when the bodies are not known
+        (module docstring, "Internal surface").
         """
         joined = joined_surface(surface)
         if joined is None:
@@ -753,6 +753,20 @@ class _Bodies:
         can lie inside the other. The surface of a void alone cannot."""
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
         return bool(self.meeting[np.ix_(body, body)].any())
+
+    def outer_surface(self) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        """The triangles of the surface of the union (:func:`material_surface`), and the triangle of
+        the rebuilt mesh each is a part of. A shell that is near no other one keeps all of its
+        triangles: no surface of it lies inside another body."""
+        outer = material_surface(self.mesh, self.structure)
+        near = self.meeting.any(axis=1)[self.structure.face_shell]
+        if near.all():
+            return outer.triangles_m, outer.face_index
+        kept, alone = near[outer.face_index], np.flatnonzero(~near)
+        return (
+            np.concatenate([outer.triangles_m[kept], self.corners[alone]]),
+            np.concatenate([outer.face_index[kept], alone]),
+        )
 
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
@@ -1036,8 +1050,7 @@ def _attribute(
     total_area = float(math.fsum(_Slenderness.of(triangles).areas))
     face_index: NDArray[np.int64] | None = None
     if bodies is not None:
-        outer = material_surface(bodies.mesh, bodies.structure)
-        triangles, face_index = outer.triangles_m, outer.face_index
+        triangles, face_index = bodies.outer_surface()
     samples = _SurfaceSamples.of(triangles, edge)
     # The sum of the pieces of a cut triangle can exceed its area by rounding.
     cut_away = max(total_area - math.fsum(samples.areas), 0.0)
