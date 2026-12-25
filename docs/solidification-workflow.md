@@ -82,7 +82,7 @@ inputs = SolidificationInputs(
 | Figure | How it is found |
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
-| Memory | from the number of cells, metal cells, metal bodies, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
+| Memory | from the number of cells, metal cells, metal bodies, output times, time steps, thermocouples and observers, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
 | Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
 A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
@@ -123,14 +123,22 @@ check.warnings  # of the comparison, only here
 ```
 
 - Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning. If the run raises an error, do not use the observers: they may be empty, hold an earlier run, or hold this one. The only exception is `ObserverFailedError`, see below.
-- The estimate and the limits do not count the observers, so leave room for them, above all for `Niyama`: about 40 to 50 bytes for each voxel of the domain, sand included, and more when nearly all of it is metal. With it the memory can be above the estimate, and a run that `RunLimits` accepts can take more than its limit. `LiquidRegions` needs almost no memory more, also late in the freezing and when the metal falls apart into many regions. Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time:
+- The memory of the observers is part of the estimate and counts for `RunLimits`. So `prepare_solidification` takes the observers, and `PreparedSolidification.run` uses those. `Niyama` counts 37 bytes for each voxel of the domain, sand included, and 56 more for each metal voxel. `LiquidRegions` counts 25 bytes for each voxel of the box around the metal and one for each voxel of the domain; it can need more when a large part of the metal becomes solid within one step. The estimated duration is that of a run without observers.
+- An observer of your own needs a method `memory_bytes(domain)` that returns the most memory it holds at one time. Without it there is a `TypeError` before the grid is made.
+- Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time. The estimate is that for the steps of the run; the real one also counts the curves up to the end time. It is too high because the solver and the observers do not need their most at the same time.
 
-  | Casting | Voxels (metal) | Peak memory of the arrays: no observer, `LiquidRegions`, `Niyama` | More time: `LiquidRegions`, `Niyama` |
-  | --- | --- | --- | --- |
-  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | 45.0, 45.1, 70.5 MB | 13 %, 18 % |
-  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | 48.6, 48.7, 75.1 MB | 17 %, 16 % |
+  | Casting | Voxels (metal) | Observers | Peak memory of the arrays | Estimate | More time |
+  | --- | --- | --- | --- | --- | --- |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | none | 45.0 MB | 45.6 MB | – |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | `LiquidRegions` | 45.1 MB | 52.5 MB | 13 % |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | `Niyama` | 70.5 MB | 79.0 MB | 18 % |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | both | 70.5 MB | 86.0 MB | not measured |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | none | 48.6 MB | 49.3 MB | – |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | `LiquidRegions` | 48.7 MB | 55.4 MB | 17 % |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | `Niyama` | 75.1 MB | 80.8 MB | 16 % |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | both | 75.1 MB | 86.9 MB | not measured |
 
-  In a cube of 100 mm with much more sand around it (373,248 voxels, 64,000 of them metal) each took only a few percent more time.
+  In a cube of 100 mm with much more sand around it (373,248 voxels, 64,000 of them metal) each observer took only a few percent more time.
 - An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
 - An observer that raises an error during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step, or returns a report that cannot be used, does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
 - `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
