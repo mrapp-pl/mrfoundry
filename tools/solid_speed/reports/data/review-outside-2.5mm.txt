@@ -1,0 +1,350 @@
+
+## case 1, 2.5 mm, half
+{'steps': (7417, 3709), 'wall_s': (47.073837793000166, 19.73039062099997), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: -0.004 % of 150.22 s
+  solid: mean +0.005, |median| 0.004, p90 0.013, p99 0.023, max 0.027 % of 4864; only one has it: 0
+  liquidus: mean +0.068, |median| 0.015, p90 0.216, p99 0.376, max 0.448 % of 4864; only one has it: 0
+  local: mean +0.017, |median| 0.026, p90 0.109, p99 0.253, max 0.874 % of 4864; only one has it: 0
+  local, fin: mean +0.007, |median| 0.025, p90 0.097, p99 0.330, max 0.426 % of 768; only one has it: 0
+  Niyama: mean +1.682, |median| 1.915, p90 4.901, p99 7.380, max 8.216 % of 4862; only one has it: 0
+  isolated [[0.0, 150.23]]
+  isolated, first [[0.0, 150.25]]
+2 this: open balance max 1.3e-12 of the heat lost so far; outer heat -662 J, by my fluxes +0.026 %
+2 first: open balance max 3.2e-13 of the heat lost so far; outer heat -662 J, by my fluxes +0.052 %
+  metal: worst +0.004 % of the heat at 13.13 s
+  sand: worst -0.004 % of the heat at 13.13 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 5.77e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.88e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 1, 2.5 mm, implicit
+{'steps': (417, 3709), 'wall_s': (6.33522165300019, 19.73039062099997), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.010 % of 150.22 s
+  solid: mean +0.146, |median| 0.107, p90 0.322, p99 0.620, max 0.757 % of 4864; only one has it: 0
+  liquidus: mean -0.134, |median| 0.280, p90 0.659, p99 1.595, max 2.580 % of 4864; only one has it: 0
+  local: mean +1.252, |median| 0.760, p90 3.068, p99 5.425, max 12.952 % of 4864; only one has it: 0
+  local, fin: mean +1.155, |median| 0.301, p90 3.959, p99 6.185, max 9.390 % of 768; only one has it: 0
+  Niyama: mean +21.009, |median| 20.153, p90 43.002, p99 108.845, max 218.824 % of 4862; only one has it: 2
+  isolated [[0.0, 150.31]]
+  isolated, first [[0.0, 150.25]]
+2 this: open balance max 1.6e-13 of the heat lost so far; outer heat -663 J, by my fluxes -0.001 %
+2 first: open balance max 3.2e-13 of the heat lost so far; outer heat -662 J, by my fluxes +0.052 %
+  metal: worst +0.008 % of the heat at 10.89 s
+  sand: worst -0.008 % of the heat at 10.89 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.24e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 implicit: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.88e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+  retries, residual 0 0.6135593836463613
+  other warnings differ: {'niyama_not_reached_volume_m3'}
+
+## case 2, 2.5 mm, half
+{'steps': (36364, 18182), 'wall_s': (193.9728402290002, 99.83375204999993), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: -0.001 % of 83.20 s
+  solid: mean +0.000, |median| 0.001, p90 0.004, p99 0.015, max 0.015 % of 4864; only one has it: 0
+  liquidus: mean +0.010, |median| 0.004, p90 0.028, p99 0.121, max 0.122 % of 4864; only one has it: 0
+  local: mean +0.003, |median| 0.005, p90 0.014, p99 0.020, max 0.045 % of 4864; only one has it: 0
+  local, fin: mean +0.000, |median| 0.003, p90 0.009, p99 0.014, max 0.016 % of 768; only one has it: 0
+  Niyama: mean +0.156, |median| 0.146, p90 0.415, p99 0.723, max 0.871 % of 4862; only one has it: 0
+  isolated [[0.0, 83.2]]
+  isolated, first [[0.0, 83.2]]
+2 this: open balance max 1.9e-12 of the heat lost so far; outer heat -65 J, by my fluxes +0.007 %
+2 first: open balance max 1.5e-12 of the heat lost so far; outer heat -65 J, by my fluxes +0.014 %
+  metal: worst +0.001 % of the heat at 8.50 s
+  sand: worst -0.000 % of the heat at 24.41 s
+  chill: worst -0.001 % of the heat at 4.90 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.83e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.41e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 2, 2.5 mm, implicit
+{'steps': (476, 18182), 'wall_s': (5.851820462000433, 99.83375204999993), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.020 % of 83.20 s
+  solid: mean +0.078, |median| 0.055, p90 0.183, p99 0.276, max 0.395 % of 4864; only one has it: 0
+  liquidus: mean -0.107, |median| 0.130, p90 0.296, p99 0.789, max 1.471 % of 4864; only one has it: 0
+  local: mean +0.652, |median| 0.387, p90 1.675, p99 3.186, max 4.855 % of 4864; only one has it: 0
+  local, fin: mean +0.454, |median| 0.096, p90 1.575, p99 3.646, max 4.298 % of 768; only one has it: 0
+  Niyama: mean +26.640, |median| 16.467, p90 70.369, p99 149.145, max 182.041 % of 4862; only one has it: 2
+  isolated [[0.0, 83.28]]
+  isolated, first [[0.0, 83.2]]
+2 this: open balance max 2.7e-12 of the heat lost so far; outer heat -65 J, by my fluxes -0.002 %
+2 first: open balance max 1.5e-12 of the heat lost so far; outer heat -65 J, by my fluxes +0.014 %
+  metal: worst +0.007 % of the heat at 11.08 s
+  sand: worst -0.001 % of the heat at 71.82 s
+  chill: worst -0.007 % of the heat at 11.08 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.70e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [7.056456034277409, 2, 0.33567592361221443]
+5 implicit: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.41e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['the alloy freezes at one temperature, so the time between liquidus and solidus of a cell i'] least [0.0]
+  retries, residual 0 0.9672482705408356
+  other warnings differ: {'niyama_not_reached_volume_m3'}
+
+## case 3, 2.5 mm, half
+{'steps': (7418, 3710), 'wall_s': (48.38283483400028, 21.6103984650008), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: -0.004 % of 150.25 s
+  solid: mean +0.007, |median| 0.006, p90 0.015, p99 0.027, max 0.032 % of 4864; only one has it: 0
+  liquidus: mean +0.110, |median| 0.051, p90 0.263, p99 0.490, max 0.535 % of 4864; only one has it: 0
+  local: mean -0.040, |median| 0.033, p90 0.086, p99 0.144, max 0.198 % of 4864; only one has it: 0
+  local, fin: mean -0.037, |median| 0.023, p90 0.110, p99 0.148, max 0.161 % of 768; only one has it: 0
+  Niyama: mean -0.045, |median| 0.056, p90 0.196, p99 0.625, max 1.598 % of 4864; only one has it: 0
+  isolated [[0.0, 150.25]]
+  isolated, first [[0.0, 150.29]]
+2 this: open balance max 1.3e-12 of the heat lost so far; outer heat -662 J, by my fluxes +0.026 %
+2 first: open balance max 3.2e-13 of the heat lost so far; outer heat -662 J, by my fluxes +0.052 %
+  metal: worst +0.004 % of the heat at 13.65 s
+  sand: worst -0.004 % of the heat at 13.65 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 5.77e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.05728835240006447]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.88e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.05717775970697403]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 3, 2.5 mm, implicit
+{'steps': (417, 3710), 'wall_s': (3.844775796000249, 21.6103984650008), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.006 % of 150.25 s
+  solid: mean +0.149, |median| 0.103, p90 0.332, p99 0.641, max 0.725 % of 4864; only one has it: 0
+  liquidus: mean +0.071, |median| 0.157, p90 0.503, p99 1.261, max 1.671 % of 4864; only one has it: 0
+  local: mean +0.276, |median| 0.243, p90 0.660, p99 1.196, max 1.899 % of 4864; only one has it: 0
+  local, fin: mean +0.229, |median| 0.249, p90 0.491, p99 0.788, max 0.876 % of 768; only one has it: 0
+  Niyama: mean -0.004, |median| 0.245, p90 1.466, p99 6.480, max 28.108 % of 4864; only one has it: 0
+  isolated [[0.0, 150.32]]
+  isolated, first [[0.0, 150.29]]
+2 this: open balance max 1.6e-13 of the heat lost so far; outer heat -664 J, by my fluxes -0.001 %
+2 first: open balance max 3.2e-13 of the heat lost so far; outer heat -662 J, by my fluxes +0.052 %
+  metal: worst +0.008 % of the heat at 10.89 s
+  sand: worst -0.008 % of the heat at 10.89 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.24e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 implicit: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.05694606527686119]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.88e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.05717775970697403]
+  retries, residual 0 0.6007393417880849
+  other warnings differ: set()
+
+## case 4, 2.5 mm, half
+{'steps': (36375, 18188), 'wall_s': (192.2674867679998, 94.34221721699942), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: -0.001 % of 83.23 s
+  solid: mean +0.001, |median| 0.001, p90 0.003, p99 0.016, max 0.016 % of 4864; only one has it: 0
+  liquidus: mean +0.013, |median| 0.007, p90 0.038, p99 0.121, max 0.122 % of 4864; only one has it: 0
+  local: mean -0.002, |median| 0.005, p90 0.014, p99 0.020, max 0.037 % of 4864; only one has it: 0
+  local, fin: mean -0.004, |median| 0.003, p90 0.012, p99 0.017, max 0.018 % of 768; only one has it: 0
+  Niyama: mean -0.019, |median| 0.013, p90 0.053, p99 0.141, max 0.761 % of 4864; only one has it: 0
+  isolated [[0.0, 83.23]]
+  isolated, first [[0.0, 83.23]]
+2 this: open balance max 1.9e-12 of the heat lost so far; outer heat -65 J, by my fluxes +0.007 %
+2 first: open balance max 1.5e-12 of the heat lost so far; outer heat -65 J, by my fluxes +0.014 %
+  metal: worst +0.001 % of the heat at 8.52 s
+  sand: worst -0.000 % of the heat at 24.60 s
+  chill: worst -0.001 % of the heat at 4.93 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.83e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.013189686462283134]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.41e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.013183116912841797]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 4, 2.5 mm, implicit
+{'steps': (476, 18188), 'wall_s': (3.8286675859999377, 94.34221721699942), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.024 % of 83.23 s
+  solid: mean +0.077, |median| 0.053, p90 0.181, p99 0.289, max 0.399 % of 4864; only one has it: 0
+  liquidus: mean -0.080, |median| 0.074, p90 0.267, p99 0.792, max 1.077 % of 4864; only one has it: 0
+  local: mean +0.339, |median| 0.165, p90 0.940, p99 2.329, max 3.166 % of 4864; only one has it: 0
+  local, fin: mean +0.100, |median| 0.083, p90 0.214, p99 0.336, max 0.414 % of 768; only one has it: 0
+  Niyama: mean -0.115, |median| 0.223, p90 1.139, p99 4.818, max 40.023 % of 4864; only one has it: 0
+  isolated [[0.0, 83.34]]
+  isolated, first [[0.0, 83.23]]
+2 this: open balance max 2.7e-12 of the heat lost so far; outer heat -65 J, by my fluxes -0.002 %
+2 first: open balance max 1.5e-12 of the heat lost so far; outer heat -65 J, by my fluxes +0.014 %
+  metal: worst +0.007 % of the heat at 4.39 s
+  sand: worst -0.001 % of the heat at 68.90 s
+  chill: worst -0.007 % of the heat at 4.39 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.70e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 implicit: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.013193812221288681]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.41e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['7.52188e-05 m3 of the solid metal (99.0%) froze in a zone less than 4 voxels wide. It was '] least [0.013183116912841797]
+  retries, residual 0 0.9609589657958395
+  other warnings differ: set()
+
+## case 5, 2.5 mm, half
+{'steps': (7596, 3798), 'wall_s': (40.254957530000866, 20.71698127000036), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.000 % of 153.84 s
+  solid: mean +0.010, |median| 0.008, p90 0.021, p99 0.037, max 0.064 % of 4864; only one has it: 0
+  liquidus: mean +0.082, |median| 0.041, p90 0.195, p99 0.320, max 0.448 % of 4864; only one has it: 0
+  local: mean +0.002, |median| 0.004, p90 0.011, p99 0.023, max 0.033 % of 4864; only one has it: 0
+  local, fin: mean -0.002, |median| 0.005, p90 0.018, p99 0.025, max 0.026 % of 768; only one has it: 0
+  Niyama: mean -0.008, |median| 0.008, p90 0.033, p99 0.078, max 0.260 % of 4864; only one has it: 0
+  isolated [[0.0, 153.85]]
+  isolated, first [[0.0, 153.85]]
+2 this: open balance max 1.3e-12 of the heat lost so far; outer heat -720 J, by my fluxes +0.025 %
+2 first: open balance max 3.2e-13 of the heat lost so far; outer heat -720 J, by my fluxes +0.050 %
+  metal: worst +0.004 % of the heat at 14.38 s
+  sand: worst -0.004 % of the heat at 14.38 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 5.91e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['9.84375e-06 m3 of the solid metal (13.0%) froze in a zone less than 4 voxels wide. The tim'] least [3.169904947280884]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.95e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['9.84375e-06 m3 of the solid metal (13.0%) froze in a zone less than 4 voxels wide. The tim'] least [3.1687405109405518]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 5, 2.5 mm, implicit
+{'steps': (407, 3798), 'wall_s': (3.580864786999882, 20.71698127000036), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.012 % of 153.84 s
+  solid: mean +0.093, |median| 0.052, p90 0.226, p99 0.396, max 0.785 % of 4864; only one has it: 0
+  liquidus: mean -0.061, |median| 0.243, p90 0.537, p99 0.809, max 0.960 % of 4864; only one has it: 0
+  local: mean +0.132, |median| 0.121, p90 0.254, p99 0.418, max 0.798 % of 4864; only one has it: 0
+  local, fin: mean +0.216, |median| 0.213, p90 0.386, p99 0.617, max 0.798 % of 768; only one has it: 0
+  Niyama: mean -0.016, |median| 0.069, p90 0.249, p99 0.777, max 1.158 % of 4864; only one has it: 0
+  isolated [[0.0, 153.87]]
+  isolated, first [[0.0, 153.85]]
+2 this: open balance max 1.6e-13 of the heat lost so far; outer heat -721 J, by my fluxes -0.001 %
+2 first: open balance max 3.2e-13 of the heat lost so far; outer heat -720 J, by my fluxes +0.050 %
+  metal: worst +0.009 % of the heat at 12.02 s
+  sand: worst -0.009 % of the heat at 12.02 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.16e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 implicit: ['9.84375e-06 m3 of the solid metal (13.0%) froze in a zone less than 4 voxels wide. The tim'] least [3.1706795692443848]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.95e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['9.84375e-06 m3 of the solid metal (13.0%) froze in a zone less than 4 voxels wide. The tim'] least [3.1687405109405518]
+  retries, residual 0 0.6052361206227488
+  other warnings differ: set()
+
+## case 6, 2.5 mm, half
+{'steps': (37557, 18779), 'wall_s': (194.16913972899965, 107.35520276100033), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: -0.000 % of 85.93 s
+  solid: mean +0.003, |median| 0.002, p90 0.005, p99 0.021, max 0.022 % of 4864; only one has it: 0
+  liquidus: mean +0.010, |median| 0.005, p90 0.025, p99 0.121, max 0.122 % of 4864; only one has it: 0
+  local: mean +0.005, |median| 0.002, p90 0.014, p99 0.028, max 0.028 % of 4864; only one has it: 0
+  local, fin: mean -0.000, |median| 0.001, p90 0.002, p99 0.003, max 0.003 % of 768; only one has it: 0
+  Niyama: mean -0.011, |median| 0.007, p90 0.032, p99 0.048, max 0.287 % of 4864; only one has it: 0
+  isolated [[0.0, 85.45], [85.45, 85.76], [85.45, 85.93]]
+  isolated, first [[0.0, 85.45], [85.45, 85.76], [85.45, 85.93]]
+2 this: open balance max 1.9e-12 of the heat lost so far; outer heat -76 J, by my fluxes +0.007 %
+2 first: open balance max 1.5e-12 of the heat lost so far; outer heat -76 J, by my fluxes +0.013 %
+  metal: worst +0.001 % of the heat at 8.93 s
+  sand: worst -0.000 % of the heat at 25.92 s
+  chill: worst -0.001 % of the heat at 5.13 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 2.92e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['5.0625e-05 m3 of the solid metal (66.6%) froze in a zone less than 4 voxels wide. It was a'] least [0.32509395480155945]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.46e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['5.0625e-05 m3 of the solid metal (66.6%) froze in a zone less than 4 voxels wide. It was a'] least [0.3249531686306]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 6, 2.5 mm, implicit
+{'steps': (472, 18779), 'wall_s': (3.6040595240001494, 107.35520276100033), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.024 % of 85.93 s
+  solid: mean +0.074, |median| 0.046, p90 0.186, p99 0.335, max 0.418 % of 4864; only one has it: 0
+  liquidus: mean -0.124, |median| 0.129, p90 0.314, p99 0.727, max 0.806 % of 4864; only one has it: 0
+  local: mean +0.218, |median| 0.098, p90 0.586, p99 1.143, max 1.366 % of 4864; only one has it: 0
+  local, fin: mean +0.067, |median| 0.059, p90 0.122, p99 0.218, max 0.253 % of 768; only one has it: 0
+  Niyama: mean -0.017, |median| 0.109, p90 0.456, p99 1.632, max 8.905 % of 4864; only one has it: 0
+  isolated [[0.0, 85.59], [85.59, 85.85], [85.59, 86.11]]
+  isolated, first [[0.0, 85.45], [85.45, 85.76], [85.45, 85.93]]
+2 this: open balance max 2.7e-12 of the heat lost so far; outer heat -77 J, by my fluxes -0.002 %
+2 first: open balance max 1.5e-12 of the heat lost so far; outer heat -76 J, by my fluxes +0.013 %
+  metal: worst +0.005 % of the heat at 4.60 s
+  sand: worst -0.000 % of the heat at 11.94 s
+  chill: worst -0.005 % of the heat at 4.60 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.67e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [5.198127290650419, 2, 0.2475298709833531]
+5 implicit: ['5.0625e-05 m3 of the solid metal (66.6%) froze in a zone less than 4 voxels wide. It was a'] least [0.3251509368419647]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.46e+09, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['5.0625e-05 m3 of the solid metal (66.6%) froze in a zone less than 4 voxels wide. It was a'] least [0.3249531686306]
+  retries, residual 0 0.9719679984061713
+  other warnings differ: set()
+
+## case 7, 2.5 mm, half
+{'steps': (4946, 2473), 'wall_s': (31.989417343999776, 15.538253415000327), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.002 % of 100.17 s
+  solid: mean +0.033, |median| 0.021, p90 0.076, p99 0.124, max 0.225 % of 4864; only one has it: 0
+  liquidus: mean +0.265, |median| 0.105, p90 0.618, p99 0.856, max 1.050 % of 4864; only one has it: 0
+  local: mean +0.013, |median| 0.012, p90 0.041, p99 0.078, max 0.164 % of 4864; only one has it: 0
+  local, fin: mean +0.004, |median| 0.019, p90 0.048, p99 0.069, max 0.134 % of 768; only one has it: 0
+  Niyama: mean -0.028, |median| 0.033, p90 0.099, p99 0.318, max 1.454 % of 4864; only one has it: 0
+  isolated [[0.0, 100.18]]
+  isolated, first [[0.0, 100.18]]
+2 this: open balance max 1.4e-13 of the heat lost so far; outer heat -194 J, by my fluxes +0.045 %
+2 first: open balance max 4.6e-14 of the heat lost so far; outer heat -194 J, by my fluxes +0.090 %
+  metal: worst +0.013 % of the heat at 3.89 s
+  sand: worst -0.013 % of the heat at 3.89 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 half: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.85e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 half: ['5.675e-05 m3 of the solid metal (74.7%) froze in a zone less than 4 voxels wide. The time '] least [1.8030160665512085]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.92e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['5.68438e-05 m3 of the solid metal (74.8%) froze in a zone less than 4 voxels wide. The tim'] least [1.8011692762374878]
+  retries, residual None None
+  other warnings differ: set()
+
+## case 7, 2.5 mm, implicit
+{'steps': (430, 2473), 'wall_s': (3.7546920650001994, 15.538253415000327), 'remelted': (0, 0), 'remelted_mine': (0, 0)}
+1 last: +0.030 % of 100.17 s
+  solid: mean +0.130, |median| 0.088, p90 0.298, p99 0.477, max 0.704 % of 4864; only one has it: 0
+  liquidus: mean +0.421, |median| 0.190, p90 1.221, p99 1.719, max 2.126 % of 4864; only one has it: 0
+  local: mean +0.130, |median| 0.111, p90 0.266, p99 0.442, max 0.606 % of 4864; only one has it: 0
+  local, fin: mean +0.141, |median| 0.130, p90 0.256, p99 0.393, max 0.606 % of 768; only one has it: 0
+  Niyama: mean -0.071, |median| 0.151, p90 0.476, p99 1.198, max 3.198 % of 4864; only one has it: 0
+  isolated [[0.0, 100.33]]
+  isolated, first [[0.0, 100.18]]
+2 this: open balance max 1.0e-13 of the heat lost so far; outer heat -196 J, by my fluxes -0.002 %
+2 first: open balance max 4.6e-14 of the heat lost so far; outer heat -194 J, by my fluxes +0.090 %
+  metal: worst +0.027 % of the heat at 3.72 s
+  sand: worst -0.027 % of the heat at 3.72 s
+  chill: worst +0.000 % of the heat at 0.04 s
+3 within two steps: 0 of 4864 metal cells
+  local, quick: none
+  Niyama, quick: none
+4 implicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 3.34e+07, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 implicit: ['5.675e-05 m3 of the solid metal (74.7%) froze in a zone less than 4 voxels wide. The time '] least [1.8049620389938354]
+4 explicit: above 0.001/0.01/0.1/1 K: [0, 0, 0, 0] of 1.92e+08, metal above 0.1: 0, worst 0.0000 K at (s, material, step) [0.0, 0, 0.0]
+5 explicit: ['5.68438e-05 m3 of the solid metal (74.8%) froze in a zone less than 4 voxels wide. The tim'] least [1.8011692762374878]
+  retries, residual 0 0.6065608003841589
+  other warnings differ: set()

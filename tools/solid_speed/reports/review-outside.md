@@ -4,7 +4,54 @@ Implicit step at code d4223fb1 with its frozen settings (`share=0.05, ending=0.0
 first_of_limit=0.25`), against the explicit native step on the same grid. Reviewer: helper team A5, who
 wrote none of the code. All materials are fictitious. The code of the step is not changed.
 
-**PLAN. Cases and criteria were written and pushed before any run.**
+**INCOMPLETE: stopped early.** All seven cases ran at 2.5 mm. The runs at 1.25 mm were not made, and
+**criterion 3 was not tested**: no cell froze within two steps. The cases and criteria further down
+were pushed before any run and are unchanged. Nobody has checked this review.
+
+## Results at 2.5 mm
+
+No criterion that was tested failed. Full output: `data/review-outside-2.5mm.txt`; it comes from
+`tools/solid_speed/outside_review.py`. Implicit against explicit, in percent:
+
+| Case | Last time | Solid time, p99 | Local time, median | Local time, p99 | Niyama, median | Niyama, p99 | Niyama, max | Fewest steps in a cell |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1: 0 K | +0.010 | 0.62 | 0.76 | 5.4 | **20** | **109** | 219 | 9 |
+| 2: 0 K, chill | +0.020 | 0.28 | 0.39 | 3.2 | **16** | **149** | 182 | 11 |
+| 3: 2 K | +0.006 | 0.64 | 0.24 | 1.2 | 0.25 | 6.5 | 28 | 23 |
+| 4: 2 K, chill | +0.024 | 0.29 | 0.17 | 2.3 | 0.22 | 4.8 | 40 | 11 |
+| 5: 50 K | +0.012 | 0.40 | 0.12 | 0.4 | 0.07 | 0.8 | 1.2 | 43 |
+| 6: 50 K, chill | +0.024 | 0.34 | 0.10 | 1.1 | 0.11 | 1.6 | 8.9 | 14 |
+| 7: 50 K, good contact | +0.030 | 0.48 | 0.11 | 0.4 | 0.15 | 1.2 | 3.2 | 40 |
+
+1. **Times: passed.** Only case 6 splits into isolated regions: the same two, in the same order. They
+   start 0.14 s later (0.16 % of the last time).
+2. **Energy: passed.** At every step the heat in the cells and the outer heat agree to 3e-12 of the heat
+   lost so far. The reported outer heat agrees with a sum of the fluxes from the temperatures to
+   0.002 %. The heat of metal, sand and chill is never more than 0.03 % of the final heat of the metal
+   away from the explicit run.
+3. **Thin wall: not tested.** The fin of 7.5 mm took at least 10 steps per cell.
+4. **Warmer than all neighbors: passed.** No cell in any run by more than 0.001 K, and no metal melted
+   again.
+5. **Freezing zone warning: the same where tested.** It comes in both runs, and the share of the metal
+   agrees within 0.1 percentage points. What it does when a cell passes its range in one step was not
+   tested.
+
+## Not covered by a criterion, but it matters
+
+**Niyama of an alloy that freezes at one temperature is far off, and nothing says so.** The point was
+5 K below the freezing temperature. The implicit values differ from the explicit ones by 16 to 20 % in
+the median, and 2 cells have no value. Halving the explicit step moves the median by 1.9 % without the
+chill and 0.15 % with it, so the explicit values are not exact here either, but much closer. The cause
+was not looked for. A guess to test: the cell leaves the plateau and cools quickly, and a straight line
+within a long step misses that. With 2 K, single cells are off by up to 40 % (p99 5 to 6 %).
+
+## Next steps
+
+1. Test criterion 3 and the one-step part of criterion 5 with a wall that freezes within two steps:
+   one or two cells thick, or with a strong chill on both sides.
+2. Run cases 5 and 6 at 1.25 mm.
+3. Find the cause of the Niyama difference at 0 K. Until then, Niyama for such alloys should ask for
+   the explicit step.
 
 ## Cases
 
