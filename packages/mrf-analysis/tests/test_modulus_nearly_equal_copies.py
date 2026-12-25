@@ -1,6 +1,7 @@
 """Bodies drawn more than once, less than about a micrometer apart, cool once (issue #2684)."""
 
 import itertools
+import math
 
 import numpy as np
 import pytest
@@ -20,6 +21,10 @@ AREA_RTOL = 2e-5
 """Above the shifts of these tests over the size of the box. A numerical tolerance, not a physical
 constant."""
 
+
+TILT_RTOL = 5e-3
+"""Error at the lines where tilted copies cross, which the samples find to their own size. A
+numerical tolerance, not a physical constant."""
 
 TURN = trimesh.transformations.rotation_matrix(0.7, (1, 2, 3))  # type: ignore[no-untyped-call]
 
@@ -91,3 +96,24 @@ def test_a_riser_nearly_flush_with_the_casting(step: float) -> None:
     out = step * 1e-6 * float(np.linalg.norm((0.1, 0.1, 0.15)))
     riser = trimesh.creation.box(bounds=[(-out, -out, 0.05), (0.1 + out, 0.1 + out, 0.15)])
     assert _area_m2(_joined([low, riser])) == pytest.approx(0.08, rel=AREA_RTOL)
+
+
+@pytest.mark.parametrize("angle", [1e-6, 3e-6, 5.6e-6, 1e-5, 3e-5])
+def test_a_copy_tilted_by_a_hair_does_not_cool(angle: float) -> None:
+    # The distance of the copies crosses the offset of the material test within one face.
+    axis = np.array([1.0, 2.0, 3.0]) / math.sqrt(14.0)
+    copy = trimesh.creation.box(SIZE_M)
+    copy.vertices += angle * np.cross(axis, copy.vertices)
+    for solids in ([trimesh.creation.box(SIZE_M), copy], [copy, trimesh.creation.box(SIZE_M)]):
+        assert _area_m2(_joined(solids)) == pytest.approx(AREA_M2, rel=TILT_RTOL)
+
+
+def test_several_tilted_copies_cool_once() -> None:
+    rng = np.random.default_rng(2684)
+    for count in (2, 3, 4):
+        for _ in range(8):
+            solids = [trimesh.creation.box(SIZE_M) for _ in range(count)]
+            for solid in solids:
+                turn, shift = rng.normal(scale=5e-6, size=3), rng.normal(size=3) * OFFSET_M
+                solid.vertices += np.cross(turn, solid.vertices) + shift
+            assert _area_m2(_joined(solids)) == pytest.approx(AREA_M2, rel=TILT_RTOL)
