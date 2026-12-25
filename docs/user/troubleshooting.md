@@ -543,8 +543,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     takes the two for one casting: a neck or a feeding route between them can run through the mold,
     a hot spot of one can be hidden by the other, and an estimated thinnest wall can read "not
     determined".
-  - *Joined through another body:* the grid joins both to a body between them and so makes one
-    casting of them. Their own gap can be open on the grid.
+  - *Joined through another body:* the grid joins both to another body, or to a chain of them,
+    and so makes one casting of them. Their own gap can be open on the grid.
   - *Kept apart:* there is mold between them on the grid too. A riser does not feed the casting
     across the gap.
 
