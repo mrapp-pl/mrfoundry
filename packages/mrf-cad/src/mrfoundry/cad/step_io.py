@@ -625,6 +625,12 @@ def _mass_properties(
     """Center of mass, inertia matrix (row-major) and bounding-box diagonal.
 
     The first two are those of the volume of ``shape``, or of its faces with ``of_surface``.
+
+    Use them only to compare a shape with its copy: they come from OCCT's fixed Gauss rule,
+    which is inexact for free-form faces (see :func:`mrfoundry.cad.solids.volume_m3`). The
+    error is nearly the same on both sides: for 30 bodies written to STEP and read back, 29 of
+    them NURBS, both stayed within the tolerances of :func:`verify_step_file` (#2658). The
+    adaptive rule took about 10 times as long for them.
     """
     properties = GProp_GProps()
     if of_surface:

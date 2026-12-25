@@ -12,12 +12,22 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Final
 
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher
+from OCP.GeomAbs import (
+    GeomAbs_Cone,
+    GeomAbs_Cylinder,
+    GeomAbs_Plane,
+    GeomAbs_Sphere,
+    GeomAbs_Torus,
+)
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.GProp import GProp_GProps
 from OCP.Precision import Precision
@@ -31,7 +41,7 @@ from OCP.TopAbs import (
     TopAbs_VERTEX,
 )
 from OCP.TopExp import TopExp, TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Solid
+from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.core.validity import is_normal_positive
 
@@ -57,6 +67,21 @@ _OCCT_CONFUSION_M: Final = Precision.Confusion_s()
 as OCCT works in the units of the model. OCCT treats points closer than this as one, so
 a shorter length gives an invalid solid or a solid with the wrong volume. The same value
 as ``_OCCT_CONFUSION_M`` in :mod:`.t0_solids`."""
+
+_ELEMENTARY_SURFACES: Final = frozenset(
+    {GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus}
+)
+"""Surface types whose volume integral OCCT's fixed Gauss rule gets right (#2658)."""
+
+_FREE_FORM_VOLUME_RTOL: Final = 1e-5
+"""Relative precision that :func:`volume_m3` asks of OCCT for each face of a body with
+free-form faces. A numerical tolerance, not a physical constant.
+
+The volume comes out much closer than what is asked for: within 1e-7 relative on the bodies
+measured for #2658 (primitives with holes converted to NURBS, extrusions and revolutions of a
+spline, slabs under a spline surface). That is below ``STEP_VERIFY_RTOL`` (1e-6), the
+repository's bound for OCCT volumes. Asking for 1e-4 left errors above that bound, and 1e-6
+took about twice as long."""
 
 
 def _require_number(name: str, value: object) -> None:
@@ -437,15 +462,72 @@ def is_closed_solid(shape: TopoDS_Shape) -> bool:
     return False
 
 
+def _to_face(shape: TopoDS_Shape) -> TopoDS_Face:
+    """Downcast a shape whose type is ``TopAbs_FACE`` to ``TopoDS_Face``."""
+    # The same two spellings as in :func:`_to_solid`.
+    cast = getattr(TopoDS, "Face", None) or TopoDS.Face_s
+    return cast(shape)
+
+
+def _needs_adaptive_volume(shape: TopoDS_Shape) -> bool:
+    """Whether ``shape`` has free-form faces and OCCT's adaptive integration can take it.
+
+    Free-form faces are B-spline, Bezier and offset surfaces, and extrusions and revolutions
+    of a curve. The adaptive integration leaves out a face that has only triangles and no
+    surface, and does not return for an unbounded face.
+    """
+    free_form = False
+    box = Bnd_Box()
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        face = _to_face(faces.Current())
+        if BRep_Tool.Surface_s(face) is None:
+            return False
+        if not free_form:
+            surface = BRepAdaptor_Surface(face, False)
+            free_form = surface.GetType() not in _ELEMENTARY_SURFACES
+        BRepBndLib.Add_s(face, box)
+        faces.Next()
+    return free_form and not box.IsOpen()
+
+
 def volume_m3(shape: TopoDS_Shape) -> float:
-    """Volume of ``shape`` in cubic meters (the shape must be in meters)."""
+    """Volume of ``shape`` in cubic meters (the shape must be in meters).
+
+    OCCT's default integration uses a fixed number of Gauss points. That is right for planes,
+    cylinders, cones, spheres and tori, but it was 1 % off for a cone with a hole converted to
+    NURBS and 6 % off for a revolved spline (#2658). A shape with such free-form faces is
+    therefore integrated adaptively (Gauss-Kronrod, split at the knots of the surfaces) with
+    :data:`_FREE_FORM_VOLUME_RTOL`.
+
+    Do not use the ``Eps`` form of ``BRepGProp.VolumeProperties_s`` instead: it ignores the
+    knots and was up to 44 % off for a slab under a spline surface.
+
+    A shape keeps the fixed rule, and its error, when it also has an unbounded face or a face
+    of triangles without a surface (see :func:`_needs_adaptive_volume`), or when OCCT reports
+    that the adaptive integration failed.
+    """
     properties = GProp_GProps()
+    if _needs_adaptive_volume(shape):
+        only_closed, use_spans = False, True
+        error = BRepGProp.VolumePropertiesGK_s(
+            shape, properties, _FREE_FORM_VOLUME_RTOL, only_closed, use_spans
+        )
+        # OCCT returns a negative error for a failure, and NaN when the integral overflows.
+        if error >= 0.0 and math.isfinite(properties.Mass()):
+            return float(properties.Mass())
+        properties = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, properties)
     return float(properties.Mass())
 
 
 def area_m2(shape: TopoDS_Shape) -> float:
-    """Total surface area of ``shape`` in square meters (the shape must be in meters)."""
+    """Total surface area of ``shape`` in square meters (the shape must be in meters).
+
+    For free-form faces the area has the error that :func:`volume_m3` avoids: OCCT has no
+    adaptive form for areas that splits at the knots. Measured for #2658: up to 0.4 % for
+    primitives with holes converted to NURBS, 1.1 % for a block with 400 dimples and holes.
+    """
     properties = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, properties)
     return float(properties.Mass())
