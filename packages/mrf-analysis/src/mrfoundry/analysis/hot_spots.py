@@ -921,12 +921,19 @@ def _split_at_narrowest_stretch(
     result = np.full(n, -1, dtype=np.int32)
     result[peak_voxels] = zone[peak_voxels]
 
+    looked_at = np.zeros(n, dtype=bool)
+
     def look_at(ids: NDArray[np.integer[Any]], limit: float) -> NDArray[np.integer[Any]]:
         """Find out which of the voxels ``ids`` are above the limit, and return those."""
-        above = cells.is_above(centers_m(ids), values[ids], limit)
-        low[ids[above]] = np.nextafter(limit, np.inf)
-        high[ids[~above]] = limit
-        return ids[above]
+        new = ids[~looked_at[ids]]
+        looked_at[new] = True
+        low_new, high_new = cells.bounds_m(centers_m(new), values[new])
+        low[new], high[new] = np.maximum(low[new], low_new), np.minimum(high[new], high_new)
+        unsure = ids[(low[ids] <= limit) & (high[ids] > limit)]
+        above = cells.is_above(centers_m(unsure), values[unsure], limit)
+        low[unsure[above]] = np.nextafter(limit, np.inf)
+        high[unsure[~above]] = limit
+        return ids[low[ids] > limit]
 
     def grow(limit: float) -> None:
         """Divide the free voxels above the limit that are connected to a zone among the zones."""

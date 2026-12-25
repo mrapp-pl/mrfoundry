@@ -296,7 +296,8 @@ class CellDistance:
         The distance to the surface is at most that to any one triangle, and so at most the mean
         of those to two triangles. That mean is a convex function, so its highest value in the
         cell is at a corner. Between two parallel faces it is the same everywhere: half their
-        distance. The pairs come from the triangles nearest to the eight corners.
+        distance. Beside one face, the distance to that alone is lower. The triangles are those
+        nearest to the eight corners.
         """
         import trimesh.triangles as trimesh_triangles  # heavy: keep it off the import path
 
@@ -322,19 +323,31 @@ class CellDistance:
             way[first_use] = np.linalg.norm(closest_point(triangles, to) - to, axis=1).reshape(
                 -1, corners
             )
-            single = first_use.sum(axis=1) == 1
-            way[single, 1] = way[single, 0]
             pairs = 0.5 * (way[:, first] + way[:, second])
-            highest[start : start + _CUT_VOXELS] = pairs.max(axis=2).min(axis=1)
+            highest[start : start + _CUT_VOXELS] = np.minimum(
+                pairs.max(axis=2).min(axis=1), way.max(axis=2).min(axis=1)
+            )
         return highest
+
+    def bounds_m(
+        self, centers_m: NDArray[np.float64], distance_m: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Two values that the largest distance in the cell of each voxel lies between.
+
+        The lower one comes from 27 points of the cell, the higher one from the triangles nearest
+        to its corners. Beside one plane face they are the same.
+        """
+        return (
+            self.search_m(centers_m, distance_m, steps=1),
+            self._highest_possible_m(centers_m),
+        )
 
     def is_above(
         self, centers_m: NDArray[np.float64], distance_m: NDArray[np.float64], limit_m: float
     ) -> NDArray[np.bool_]:
         """Whether the largest distance in the cell of each voxel is above a limit.
 
-        Most cells are decided by 27 points in them, or by the triangles nearest to their corners
-        (:meth:`_highest_possible_m`). Where a longer search finds no such distance either, the
+        Where a search finds no such distance, the
         cell is cut into eight parts again and again. No distance changes by more than the way to
         the point, so a part whose center is too low is left out. A largest distance above the
         limit by less than 1/128 of a voxel diagonal can count as below it.
@@ -347,12 +360,9 @@ class CellDistance:
         Returns:
             The answers, shape ``(n,)``.
         """
-        above = self.search_m(centers_m, distance_m, limit_m, steps=1) > limit_m
+        above = self.search_m(centers_m, distance_m, limit_m) > limit_m
         left = np.flatnonzero(~above)
-        left = left[self._highest_possible_m(centers_m[left]) > limit_m]
-        above[left] = self.search_m(centers_m[left], distance_m[left], limit_m) > limit_m
         diagonal_m = 2.0 * float(np.linalg.norm(self._half_m))
-        left = left[~above[left]]
         for start in range(0, left.size, _CUT_VOXELS):
             owner = left[start : start + _CUT_VOXELS]
             part = centers_m[owner]
