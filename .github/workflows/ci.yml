@@ -168,6 +168,15 @@ jobs:
             } >> "$logs/report.md"
           }
 
+          # TEMPORARY (#2804): cores and memory of the runner, removed before the merge.
+          echo "[diag] cores: $(nproc)"
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command 'while ($true) { $o = Get-CimInstance Win32_OperatingSystem; "{0} {1} {2} {3}" -f [int]($o.FreePhysicalMemory/1024), [int]($o.TotalVisibleMemorySize/1024), [int]($o.FreeVirtualMemory/1024), [int]($o.TotalVirtualMemorySize/1024); Start-Sleep 5 }' > "$logs/mem.txt" 2>&1 &
+          else
+            while sleep 5; do awk '/^MemAvailable/{a=$2} /^MemTotal/{t=$2} /^SwapFree/{f=$2} /^SwapTotal/{s=$2} END{print int(a/1024), int(t/1024), int(f/1024), int(s/1024)}' /proc/meminfo; done > "$logs/mem.txt" &
+          fi
+          mem_pid=$!
+
           names=(app-1 app-2 app-3-solid others all)
           # shellcheck disable=SC2086  # the shell expands the pattern to the files
           run_part app-1 $app_1 &
@@ -206,6 +215,13 @@ jobs:
               report "$name" "pytest part $name ended without its summary line"
             fi
           done
+
+          kill "$mem_pid" || true
+          tr -d '\r' < "$logs/mem.txt" > "$logs/mem.tsv"
+          echo "[diag] $(wc -l < "$logs/mem.tsv") samples; MB: free total free-virtual/swap total-virtual/swap"
+          echo "[diag] first: $(head -n 1 "$logs/mem.tsv")"
+          echo "[diag] least free memory: $(sort -n "$logs/mem.tsv" | sed -n 1p)"
+          echo "[diag] least free virtual/swap: $(sort -n -k3,3 "$logs/mem.tsv" | sed -n 1p)"
 
           all=$(selected "$logs/all.log")
           parts=0
