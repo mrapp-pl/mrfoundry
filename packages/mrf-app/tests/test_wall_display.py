@@ -25,6 +25,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
@@ -140,6 +141,11 @@ def test_only_an_estimate_on_an_unresolved_grid_is_not_determined() -> None:
     assert wall_not_determined(None, "estimated", closed_gap)
     assert wall_not_determined(0.09, "estimated", closed_gap)
     assert not wall_not_determined(0.006, "given", closed_gap)
+    # The gap between two bodies: only an estimate that the generator left out is not determined.
+    near = [_warning(NEAR_BODIES_QUANTITY)]
+    assert wall_not_determined(None, "estimated", near)
+    assert not wall_not_determined(0.09, "estimated", near)
+    assert not wall_not_determined(None, None, near)
     assert not wall_not_determined(0.09, "estimated", [_warning("spacing_m")])
     assert not wall_not_determined(None, None, lost)
 
@@ -273,14 +279,15 @@ def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
 
 
 @pytest.mark.gui
-def test_a_closed_gap_makes_the_wall_not_determined(qapp: "QApplication") -> None:
+@pytest.mark.parametrize("quantity", [UNRESOLVED_GAP_QUANTITY, NEAR_BODIES_QUANTITY])
+def test_a_closed_gap_makes_the_wall_not_determined(qapp: "QApplication", quantity: str) -> None:
     from mrfoundry.app.field_panel import FieldPanel
     from mrfoundry.app.project_panel import ProjectPanel
 
     record = _record(
         thinnest_wall_m=None,
         voxels_across_thinnest_wall=None,
-        warnings=[_warning(UNRESOLVED_GAP_QUANTITY)],
+        warnings=[_warning(quantity)],
     )
     panel, table = FieldPanel(), ProjectPanel()
     panel.set_result(_shown(record))
@@ -368,8 +375,9 @@ def test_an_absurd_length_keeps_the_exponent_instead_of_hundreds_of_digits(
 
 def test_the_report_mirrors_the_unresolved_quantities() -> None:
     from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
-    from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES
+    from mrfoundry.report.html import _NEAR_BODIES_QUANTITY, _UNRESOLVED_SOLID_QUANTITIES
 
+    assert _NEAR_BODIES_QUANTITY == NEAR_BODIES_QUANTITY
     assert {
         VOLUME_DEVIATION_QUANTITY,
         UNRESOLVED_SURFACE_QUANTITY,

@@ -520,26 +520,35 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
   helps; giving the thinnest wall does not. The text says that the distance field next to the gap
-  can be too large. That holds for a gap between two separate bodies, where the distance is measured
-  on the grid. Next to a slot in one body it is measured to the faces of the slot and is right.
-  Separate bodies that touch on a curved face give this warning too, because their surface meshes
-  leave narrow slits between them: merge them in CAD.
+  can be too large. Next to a slot in one body it is measured to the faces of the slot and is right.
+  Bodies that touch on a curved face can give this warning too, because their surface meshes
+  leave narrow slits between them: merge them in CAD. A gap between two separate bodies gives the
+  warning "Separate bodies of the casting model nearly touch ..." instead.
 - "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
   and meet in a sharp notch ..." The distances of the whole casting, also far from the gap, are then
   measured to voxel centers outside it and not to its surface. They can be too large by up to about
   one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not
-  resolve, because the metal on both sides may count as one. If the gap is real, try a finer voxel
-  spacing. Where two bodies that touch or overlap meet in a notch sharper than about 45 degrees, a
+  resolve, because the metal on both sides may count as one. Bodies that do not touch at all get the
+  next warning instead; analyses stored by earlier versions have this one for them. Where two bodies that touch or overlap meet in a notch sharper than about 45 degrees, a
   finer spacing makes the error smaller but does not bring the distance to the surface back: next to
   its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
   cut to the round of a cylinder, merge them in CAD.
-- "The voxel grid joins separate bodies of the casting model (pairs of bodies: N) ..." The gap
-  between two bodies is so narrow that a voxel of one touches a voxel of the other. Every analysis
-  then takes the two for one casting: a neck or a feeding route between them can run through the
-  mold, and a hot spot of one can be hidden by the other. The text gives the gap and a place in
-  the coordinates of the model for each pair, for the eight narrowest gaps at most. A voxel
-  spacing smaller than the gap surely keeps two bodies apart. If they form one casting, merge them
-  in CAD. Bodies that touch or overlap are one casting already and do not give this warning.
+- "Separate bodies of the casting model nearly touch but have a gap between them (pairs of bodies:
+  N) ..." Two bodies are closer than two voxels. Often a riser was drawn as a body of its own and
+  does not quite reach the casting. For each pair, for the eight narrowest gaps at most, the text
+  gives the gap, a place in the coordinates of the model and what the grid makes of it:
+  - *Joined by the grid:* a voxel of one body touches a voxel of the other. Every analysis then
+    takes the two for one casting: a neck or a feeding route between them can run through the mold,
+    a hot spot of one can be hidden by the other, and an estimated thinnest wall can read "not
+    determined".
+  - *Kept apart:* there is mold between them on the grid too. A riser does not feed the casting
+    across the gap.
+
+  Which of the two it is depends on where the voxel centers lie, so it can change with the voxel
+  spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
+  the whole casting can be too large. If the bodies belong together, close the gap or merge them in
+  CAD. If the gap is meant, a voxel spacing smaller than the gap surely keeps them apart. Bodies that
+  touch or overlap are one casting already and do not give this warning.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis

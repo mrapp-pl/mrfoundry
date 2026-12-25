@@ -45,6 +45,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
 
@@ -181,7 +182,12 @@ def wall_not_determined(
     """
     if thinnest_wall_source != "estimated":
         return False
-    return any(w.quantity in UNRESOLVED_SOLID_QUANTITIES for w in warnings)
+    quantities = {w.quantity for w in warnings}
+    # A closed gap between two bodies is told by the warning about these bodies. It also comes
+    # without a closed gap, and then there is a value.
+    if thinnest_wall_m is None and NEAR_BODIES_QUANTITY in quantities:
+        return True
+    return bool(quantities & UNRESOLVED_SOLID_QUANTITIES)
 
 
 def voxel_count_below(value: float, minimum: float | None) -> str:

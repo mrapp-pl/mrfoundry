@@ -1,14 +1,21 @@
-"""Separate bodies of a mesh whose voxels share a face, so that the grid makes one body of them.
+"""Separate bodies of a mesh that nearly touch, and whether a voxel grid joins them.
 
-Two bodies with mold between them can be so close that no voxel center lies in the gap. A voxel
-of one then shares a face with a voxel of the other, and everything that is calculated on the grid
-takes the two for one casting: a hot spot analysis finds a neck and a feeding route through the
-mold (issue #2190). The voxels do not tell such a contact from metal. The surface mesh does:
+A riser drawn as a body of its own, with a small gap to the casting, is easily taken for a part of
+it. What the grid makes of the gap depends on where its voxel centers lie (issue #2681):
+
+* **Joined.** No center lies in the gap at some place. A voxel of one body then shares a face with
+  a voxel of the other, and everything that is calculated on the grid takes the two for one
+  casting: a hot spot analysis finds a neck and a feeding route through the mold (issue #2190).
+* **Kept apart.** Mold lies between them on the grid too. Nothing feeds across it.
+
+The voxels do not tell a joined pair from metal. The surface mesh does:
 :func:`~mrfoundry.geometry.separate_bodies.separate_bodies` knows which triangles bound the same
 piece of metal. Shells that overlap or touch are one body, and a cavity belongs to the body around
 it, so neither is found here.
 
-:func:`joined_bodies` finds every pair of bodies that the grid joins, whatever the shape of the gap:
+:func:`near_bodies` finds every pair of bodies whose surfaces are closer than
+:data:`NEAR_GAP_VOXELS` voxel edges, whatever the shape of the gap, and tells which of them the
+grid joins:
 
 * The body of a voxel of the solid is that of the surface point nearest to the point at which the
   voxel was sampled: its center, moved by the tiny shift of
@@ -18,9 +25,9 @@ it, so neither is found here.
 
 **Which spacing keeps them apart.** The sampled points of two voxels that share a face are one voxel
 edge apart, and the way from one body to the other is at least as long as the gap between them
-(:attr:`JoinedBodies.gap_m`, the smallest distance of their surfaces). So no grid whose voxel edges
-are all smaller than the gap joins them. A coarser grid may or may not, depending on where its
-voxel centers lie.
+(:attr:`NearBodies.gap_m`, the smallest distance of their surfaces). So no grid whose voxel edges
+are all smaller than the gap (by 1 %, see below) joins them, and every joined pair is a near one. A
+coarser grid may or may not join them, depending on where its voxel centers lie.
 
 **What it costs.** The two sampled points lie within one voxel edge of the surfaces of both bodies.
 Only voxels in such places are looked at: blocks of voxels that are farther from one of the two
@@ -34,11 +41,18 @@ the other body at its ends, the squared distance minus the square of the way is 
 squared distance is at least ``(1 - t) p**2 + t q**2 - t (1 - t) L**2`` at the fraction ``t`` of the
 way. An edge that this keeps from coming closer than the nearest point measured, but for 1 %, is
 settled; short edges are halved to get there. Only the others are measured against the edges of the
-other body. The gap is the smallest of the distances and bounds, so it is never too large.
+other body. The gap is the smallest distance measured: that of two real points, so it is never too
+small, and at most 1 % too large.
 
-Not covered. Voxels that touch only at an edge or a corner do not count, because the hot spot
-analysis does not take them for a contact between two bodies (:mod:`mrfoundry.analysis.hot_spots`,
-"Bodies"). A body so thin that it has no voxel is in no pair.
+**One text for one gap.** Two other warnings can come from the same gap: that of the fill check
+about closed gaps (:data:`~mrfoundry.mesh.fill_check.UNRESOLVED_GAP_QUANTITY`) and that of the
+distance analysis about bodies less than one voxel diagonal apart. Both are given only for what
+this one does not cover, a gap within one body: a slot, or the notch where two shells meet.
+:func:`closed_gap_share_within_bodies` separates them for the fill check.
+
+Not covered. Voxels that touch only at an edge or a corner do not join two bodies, because the hot
+spot analysis does not take them for a contact (:mod:`mrfoundry.analysis.hot_spots`, "Bodies"). A
+body so thin that it has no voxel is never joined; it is listed as kept apart.
 """
 
 from __future__ import annotations
@@ -54,27 +68,39 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
+from mrfoundry.geometry.separate_bodies import gap_between_m
+from mrfoundry.mesh.fill_check import _Boundary, _neighborhood_flags, _Samples
 from mrfoundry.mesh.surface_distance import _MAX_THREADS
 from mrfoundry.mesh.voxelization import sample_shift_m
 from mrfoundry.native import TriangleBvh
 
 if TYPE_CHECKING:
-    from mrfoundry.geometry.shells import ShellStructure
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.mesh.fill_check import BoundaryTest
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
-    "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
-    "JoinedBodies",
-    "joined_bodies",
-    "joined_bodies_warning",
-    "listed_pairs_mm",
+    "NEAR_BODIES_QUANTITY",
+    "NEAR_GAP_VOXELS",
+    "ListedPair",
+    "NearBodies",
+    "NearBodiesText",
+    "closed_gap_share_within_bodies",
+    "near_bodies",
+    "near_bodies_warning",
+    "read_near_bodies_message",
 ]
 
-JOINED_BODIES_QUANTITY: Final = "joined_body_pairs"
-"""Quantity of the warning that the grid joins separate bodies; its value is the number of pairs."""
+NEAR_BODIES_QUANTITY: Final = "near_body_pairs"
+"""Quantity of the warning that separate bodies nearly touch; its value is the number of pairs."""
+
+NEAR_GAP_VOXELS: Final = 2.0
+"""Bodies closer than this many of the largest voxel edge nearly touch. A numerical parameter, tied
+to the grid and not a property of a casting: the smallest whole number above ``sqrt(3)``. The
+diagonal of a voxel is at most ``sqrt(3)`` of its largest edge, and a gap narrower than the diagonal
+can be closed by the grid and changes how the distance field is measured
+(:mod:`mrfoundry.mesh.shell_gaps`, "The width"). So every gap with such an effect is listed."""
 
 MAX_LISTED_PAIRS: Final = 8
 """Most pairs that the warning lists. A software limit on the length of the message."""
@@ -90,17 +116,30 @@ _PLACE_DECIMALS: Final = 3
 """Decimals of a place in millimeters: far finer than a voxel, and coarse enough that rounding noise
 next to 0 reads 0."""
 
+_GAP_DIGITS: Final = 3
+"""Significant digits of a gap in the message. The gap itself can be 1 % too large."""
+
+_DIAGONAL_DIGITS: Final = 4
+"""Significant digits of the voxel diagonal in the message."""
+
+_JOINED: Final = "joined by the grid"
+_KEPT_APART: Final = "kept apart"
+
 _LISTED_PAIR: Final = re.compile(
-    r"([0-9.]+) mm apart, joined at \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\) mm"
+    r"([0-9.]+) mm apart at \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\) mm, "
+    rf"({_JOINED}|{_KEPT_APART})"
 )
-"""A pair as :func:`joined_bodies_warning` writes it."""
+"""A pair as :func:`near_bodies_warning` writes it."""
+
+_COUNTS: Final = re.compile(rf"\(([0-9]+) {_JOINED}, ([0-9]+) {_KEPT_APART}\)")
+_DIAGONAL: Final = re.compile(r"one voxel diagonal \(([0-9.]+) mm\)")
 
 _ROUNDING: Final = 1e-6
 """Relative allowance on a distance for the rounding of coordinates. A numerical tolerance: it only
 decides how many voxels are looked at."""
 
 _GAP_TOLERANCE: Final = 0.01
-"""How much smaller than the true gap the given one may be, as a fraction. A numerical tolerance."""
+"""How much smaller than the given gap the true one may be, as a fraction. A numerical tolerance."""
 
 _EDGE_HALVINGS: Final = 4
 """How often an edge is halved at most to settle it without measuring it against the other body. A
@@ -123,17 +162,19 @@ with edges of 20 gaps (77,000 edges a face): 8.6 s, 1.5 GB with them, 2.7 s, 0.2
 
 
 @dataclass(frozen=True)
-class JoinedBodies:
-    """Two separate bodies that a voxel grid joins.
+class NearBodies:
+    """Two separate bodies that nearly touch.
 
     Attributes:
         bodies: Their labels in :func:`~mrfoundry.geometry.separate_bodies.separate_bodies`, the
             lower one first.
-        voxel_faces: Number of voxel faces between a voxel of one and a voxel of the other.
-        place_m: The center of one of those faces, the one nearest to the middle of them all.
-        gap_m: Smallest distance between the surfaces of the two bodies, anywhere. Never larger than
-            it, and at most 1 % smaller (exact for bodies of few triangles with edges much longer
-            than the gap).
+        voxel_faces: Number of voxel faces between a voxel of one and a voxel of the other; 0 when
+            the grid keeps the two apart.
+        place_m: Where they nearly touch. For joined bodies the center of one of those voxel faces,
+            for others the center of a voxel in the narrowest part of the gap; of all these the one
+            nearest to their middle.
+        gap_m: Smallest distance between the surfaces of the two bodies, anywhere. Never smaller
+            than it, and at most 1 % larger.
     """
 
     bodies: tuple[int, int]
@@ -141,26 +182,29 @@ class JoinedBodies:
     place_m: tuple[float, float, float]
     gap_m: float
 
+    @property
+    def joined(self) -> bool:
+        """Whether the grid makes one body of the two."""
+        return self.voxel_faces > 0
 
-def joined_bodies(
+
+def near_bodies(
     surface_mesh: SurfaceMesh,
     grid: VoxelGrid,
-    structure: ShellStructure | None = None,
+    body_of_face: NDArray[np.int64],
     *,
     parallel: int = 1,
-) -> tuple[JoinedBodies, ...]:
-    """The pairs of separate bodies that ``grid`` joins (module docstring), by their labels.
+) -> tuple[NearBodies, ...]:
+    """The pairs of separate bodies that nearly touch (module docstring), by their labels.
 
     Args:
         surface_mesh: The watertight surface mesh the grid was generated from.
         grid: The voxel grid.
-        structure: The shells of the mesh, from :func:`~mrfoundry.geometry.shells.find_shells`,
-            when the caller has them already.
+        body_of_face: The body of every triangle, from
+            :func:`~mrfoundry.geometry.separate_bodies.separate_bodies`.
         parallel: Number of threads of the distance queries. It does not change the result.
     """
-    if structure is not None and len(structure.shells) < 2:
-        return ()
-    label = separate_bodies(surface_mesh, structure)
+    label = body_of_face
     count = int(label.max(initial=0)) + 1
     if count < 2:
         return ()
@@ -171,6 +215,7 @@ def joined_bodies(
     members = [order[starts[body] : starts[body + 1]] for body in range(count)]
     low = np.array([triangles_m[rows].min(axis=(0, 1)) for rows in members])
     high = np.array([triangles_m[rows].max(axis=(0, 1)) for rows in members])
+    near_m = NEAR_GAP_VOXELS * grid.max_spacing_m
     reach_m = grid.max_spacing_m * (1.0 + _ROUNDING)
     trees: dict[int, TriangleBvh] = {}
 
@@ -180,31 +225,107 @@ def joined_bodies(
         return trees[body]
 
     shift_m = sample_shift_m(triangles_m, np.asarray(grid.spacing_m))
-    first_point_m = np.asarray(grid.origin_m) + 0.5 * np.asarray(grid.spacing_m) + shift_m
+    first_point_m = _first_center_m(grid) + shift_m
     whole: TriangleBvh | None = None
     found = []
     for a in range(count):
-        meets = np.all((low[a] <= high + reach_m) & (low <= high[a] + reach_m), axis=1)
+        meets = np.all((low[a] <= high + near_m) & (low <= high[a] + near_m), axis=1)
         for b in (a + 1 + np.flatnonzero(meets[a + 1 :])).tolist():
-            box = (
-                np.maximum(low[a], low[b]) - reach_m,
-                np.minimum(high[a], high[b]) + reach_m,
-            )
-            cells = _cells_near_both(grid, first_point_m, box, tree(a), tree(b), reach_m, threads)
-            if len(cells) < 2:
+            pair = (a, b)
+            two = tree(a), tree(b)
+            box = np.maximum(low[a], low[b]) - near_m, np.minimum(high[a], high[b]) + near_m
+            gap_m = _gap_m(surface_mesh, members[a], members[b], *two, box, threads, near_m)
+            if not gap_m < near_m:
                 continue
-            if whole is None:
-                whole = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
-            points_m = _centers_m(grid, cells) + shift_m
-            body = label[whole.nearest(points_m, threads=threads)[1]]
-            places_m = _shared_faces_m(grid, cells, body, (a, b))
-            if len(places_m) == 0:
-                continue
-            middle = int(np.argmin(np.sum((places_m - places_m.mean(axis=0)) ** 2, axis=1)))
-            x, y, z = places_m[middle].tolist()
-            gap_m = _gap_m(surface_mesh, members[a], members[b], tree(a), tree(b), box, threads)
-            found.append(JoinedBodies((a, b), len(places_m), (x, y, z), gap_m))
+            cells = _cells_near_both(grid, first_point_m, box, *two, reach_m, threads)
+            cells = np.sort(cells[grid.mask.reshape(-1)[cells]])
+            places_m = np.empty((0, 3))
+            if len(cells) >= 2:
+                if whole is None:
+                    whole = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
+                points_m = _centers_m(grid, cells) + shift_m
+                body = label[whole.nearest(points_m, threads=threads)[1]]
+                places_m = _shared_faces_m(grid, cells, body, pair)
+            voxel_faces = len(places_m)
+            if voxel_faces == 0:
+                places_m = _places_in_gap_m(grid, box, *two, gap_m, threads)
+            x, y, z = _most_central(places_m).tolist()
+            found.append(NearBodies(pair, voxel_faces, (x, y, z), gap_m))
     return tuple(found)
+
+
+def _first_center_m(grid: VoxelGrid) -> NDArray[np.float64]:
+    center_m: NDArray[np.float64] = np.asarray(grid.origin_m) + 0.5 * np.asarray(grid.spacing_m)
+    return center_m
+
+
+def _most_central(places_m: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The place nearest to the middle of them all."""
+    away = np.sum((places_m - places_m.mean(axis=0)) ** 2, axis=1)
+    place_m: NDArray[np.float64] = places_m[int(np.argmin(away))]
+    return place_m
+
+
+def _places_in_gap_m(
+    grid: VoxelGrid,
+    box_m: tuple[NDArray[np.float64], NDArray[np.float64]],
+    first: TriangleBvh,
+    second: TriangleBvh,
+    gap_m: float,
+    threads: int,
+) -> NDArray[np.float64]:
+    """Centers of the voxels, solid or not, in the narrowest part of the gap of two bodies.
+
+    The middle of the shortest way between them is half a gap from both, so the center of the voxel
+    that holds it is at most half a voxel diagonal farther. There is always one.
+    """
+    half_m = 0.5 * gap_m + 0.5 * math.hypot(*grid.spacing_m)
+    reach_m = half_m * (1.0 + _ROUNDING)
+    cells = _cells_near_both(grid, _first_center_m(grid), box_m, first, second, reach_m, threads)
+    return _centers_m(grid, cells)
+
+
+def closed_gap_share_within_bodies(
+    surface_mesh: SurfaceMesh,
+    grid: VoxelGrid,
+    body_of_face: NDArray[np.int64],
+    on_boundary: BoundaryTest | None,
+    *,
+    parallel: int = 1,
+) -> float:
+    """The share of the surface in closed gaps that no other body has a part in.
+
+    It is the gap measure of :mod:`mrfoundry.mesh.fill_check` without the points that have a voxel
+    of another body in their neighborhood. A slot within one body stays closed when the other bodies
+    are taken away, so its points count here; the gap between two bodies would be open.
+
+    Args:
+        surface_mesh: The watertight surface mesh the grid was generated from.
+        grid: The voxel grid.
+        body_of_face: The body of every triangle, as in :func:`near_bodies`.
+        on_boundary: Which points lie on the boundary of the material, as in
+            :func:`~mrfoundry.mesh.fill_check.check_fill`.
+        parallel: Number of threads of the distance queries. It does not change the result.
+    """
+    samples = _Samples.of(surface_mesh.triangles_m, grid.spacing_m)
+    boundary = _Boundary(samples.points, samples.index, on_boundary)
+    flags = _neighborhood_flags(grid, samples.points, boundary)
+    closed = np.flatnonzero(flags.without_outside)
+    if len(closed) == 0:
+        return 0.0
+    spacing, shape = np.asarray(grid.spacing_m), np.asarray(grid.shape)
+    voxel = np.floor((samples.points[closed] - np.asarray(grid.origin_m)) / spacing)
+    voxel = np.clip(voxel.astype(np.int64), 0, shape - 1)
+    steps = np.array(list(product((-1, 0, 1), repeat=3)), dtype=np.int64)
+    # All of these voxels are solid: that is what makes the gap a closed one.
+    near = np.clip(voxel[:, None] + steps, 0, shape - 1).reshape(-1, 3)
+    cells, cell_of = np.unique(np.ravel_multi_index(tuple(near.T), grid.shape), return_inverse=True)
+    points_m = _centers_m(grid, cells) + sample_shift_m(surface_mesh.triangles_m, spacing)
+    whole = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
+    body = body_of_face[whole.nearest(points_m, threads=min(parallel, _MAX_THREADS))[1]]
+    own = body_of_face[samples.index[closed]]
+    within = np.all(body[cell_of].reshape(len(closed), len(steps)) == own[:, None], axis=1)
+    return int(np.count_nonzero(within)) / len(samples.points)
 
 
 def _gap_m(
@@ -215,10 +336,12 @@ def _gap_m(
     second_tree: TriangleBvh,
     box_m: tuple[NDArray[np.float64], NDArray[np.float64]],
     threads: int,
+    limit_m: float = math.inf,
 ) -> float:
     """The gap between two bodies, given by their triangles (module docstring, "The gap").
 
-    The gap must lie in ``box_m``.
+    A gap below ``limit_m`` must lie in ``box_m``. A wider one gives ``limit_m``, and one less than
+    1 % narrower can give it too.
     """
     sides = []
     for rows, other in ((first, second_tree), (second, first_tree)):
@@ -226,23 +349,23 @@ def _gap_m(
         meets = np.all(
             (corners_m.min(axis=1) <= box_m[1]) & (corners_m.max(axis=1) >= box_m[0]), axis=1
         )
+        if not meets.any():
+            return limit_m
         faces = mesh.faces[rows[meets]]
         vertices, corner = np.unique(faces, return_inverse=True)
         points_m = mesh.vertices_m[vertices]
         distance_m = other.nearest(points_m, threads=threads)[0]
         sides.append((corner.reshape(faces.shape), points_m, distance_m, other))
-    nearest_m = min(float(distance_m.min()) for _, _, distance_m, _ in sides)
-    gap_m = nearest_m
+    nearest_m = min(limit_m, *(float(distance_m.min()) for _, _, distance_m, _ in sides))
     kept = []
     for faces, points_m, distance_m, other in sides:
-        measured, nearest_m, bound_m = _edges_to_measure(
+        measured, nearest_m = _edges_to_measure(
             faces, points_m, distance_m, other, nearest_m, threads
         )
-        gap_m = min(gap_m, nearest_m, bound_m)
         if not measured.any():
-            return gap_m
+            return nearest_m
         kept.append(points_m[faces[measured]])
-    return min(gap_m, gap_between_m(kept[0], kept[1], nearest_m))
+    return gap_between_m(kept[0], kept[1], nearest_m)
 
 
 def _edges_to_measure(
@@ -252,14 +375,13 @@ def _edges_to_measure(
     other: TriangleBvh,
     nearest_m: float,
     threads: int,
-) -> tuple[NDArray[np.bool_], float, float]:
+) -> tuple[NDArray[np.bool_], float]:
     """The triangles with an edge that may come closer to the other body than ``nearest_m``.
 
     Edges are halved as long as that can settle them (module docstring, "The gap").
 
     Returns:
-        Which triangles; the smallest distance measured, at most ``nearest_m``; and the smallest
-        bound of the edges that are settled.
+        Which triangles, and the smallest distance measured, at most ``nearest_m``.
     """
     count = len(points_m)
     ends = np.sort(np.stack([faces, np.roll(faces, -1, axis=1)], axis=2), axis=2)
@@ -271,7 +393,6 @@ def _edges_to_measure(
     start_m, end_m = points_m[ends[:, 0]], points_m[ends[:, 1]]
     from_m, to_m = distance_m[ends[:, 0]], distance_m[ends[:, 1]]
     open_edges = np.zeros(len(ends), dtype=bool)
-    least_bound_m = math.inf
     halvings = _FAN_HALVINGS if len(faces) >= _MANY_TRIANGLES else _EDGE_HALVINGS
     while True:
         length = np.sum((end_m - start_m) ** 2, axis=1)
@@ -282,7 +403,6 @@ def _edges_to_measure(
         bound_m = np.sqrt(np.maximum(bound, 0.0))
         limit_m = (1.0 - _GAP_TOLERANCE) * nearest_m
         left = bound_m < limit_m
-        least_bound_m = min(least_bound_m, float(np.min(bound_m, initial=math.inf, where=~left)))
         # Between two ends as far as nearest_m the bound is below it by L**2 / 4, in squares.
         # Halving divides that by four each time.
         settled_at = 4.0 * (nearest_m**2 - limit_m**2)
@@ -307,7 +427,7 @@ def _edges_to_measure(
             np.concatenate([at_middle_m, to_m[halved]]),
         )
         halvings -= 1
-    return open_edges[edge_of.reshape(faces.shape)].any(axis=1), nearest_m, least_bound_m
+    return open_edges[edge_of.reshape(faces.shape)].any(axis=1), nearest_m
 
 
 def _cells_near_both(
@@ -319,8 +439,9 @@ def _cells_near_both(
     reach_m: float,
     threads: int,
 ) -> NDArray[np.int64]:
-    """Flat indices, in rising order, of the voxels of the solid in the box whose sampled points lie
-    within ``reach_m`` of both surfaces. ``first_point_m`` is that of the voxel (0, 0, 0)."""
+    """Flat indices of the voxels in the box, solid or not, whose points lie within ``reach_m`` of
+    both surfaces. ``first_point_m`` is the point of the voxel (0, 0, 0), at most a voxel edge from
+    its center."""
     spacing = np.asarray(grid.spacing_m)
     # The shift is below a voxel, so a border of one voxel more holds every sampled point.
     origin = first_point_m - 0.5 * spacing
@@ -348,9 +469,8 @@ def _cells_near_both(
             size //= 2
             corner = (corner[:, None] + size * halves).reshape(-1, 3)
             corner = corner[np.all(corner < stop, axis=1)]
-        cells = np.ravel_multi_index(tuple(corner.T), grid.shape).astype(np.int64)
-        kept.append(cells[grid.mask.reshape(-1)[cells]])
-    return np.sort(np.concatenate(kept))
+        kept.append(np.ravel_multi_index(tuple(corner.T), grid.shape).astype(np.int64))
+    return np.concatenate(kept)
 
 
 def _centers_m(grid: VoxelGrid, cells: NDArray[np.int64]) -> NDArray[np.float64]:
@@ -384,8 +504,8 @@ def _coordinate_mm(coordinate_m: float) -> str:
     return "0" if text == "-0" else text
 
 
-def joined_bodies_warning(
-    pairs: tuple[JoinedBodies, ...], spacing_m: tuple[float, float, float]
+def near_bodies_warning(
+    pairs: tuple[NearBodies, ...], spacing_m: tuple[float, float, float]
 ) -> RuleWarning | None:
     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair."""
     if not pairs:
@@ -393,34 +513,86 @@ def joined_bodies_warning(
 
     listed = sorted(pairs, key=lambda pair: (pair.gap_m, pair.bodies))[:MAX_LISTED_PAIRS]
     texts = [
-        f"{format_significant(m_to_mm(pair.gap_m))} mm apart, joined at "
-        f"({', '.join(_coordinate_mm(x) for x in pair.place_m)}) mm"
+        f"{format_significant(m_to_mm(pair.gap_m), _GAP_DIGITS)} mm apart at "
+        f"({', '.join(_coordinate_mm(x) for x in pair.place_m)}) mm, "
+        f"{_JOINED if pair.joined else _KEPT_APART}"
         for pair in listed
     ]
     if len(pairs) > len(listed):
         texts.append(f"and {len(pairs) - len(listed)} more")
+    joined = sum(pair.joined for pair in pairs)
+    follows = []
+    if joined:
+        follows.append(
+            "bodies joined by the grid count as one casting, so a neck or a feeding route between "
+            "them can run through the mold, and the thinnest wall may not be determined"
+        )
+    if joined < len(pairs):
+        follows.append("bodies kept apart do not feed each other")
+    diagonal_m = math.hypot(*spacing_m)
+    if listed[0].gap_m < diagonal_m:
+        follows.append(
+            "the distances in the whole casting can be too large by up to about one voxel diagonal "
+            f"({format_significant(m_to_mm(diagonal_m), _DIAGONAL_DIGITS)} mm), and by more next "
+            "to such a gap"
+        )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
-        quantity=JOINED_BODIES_QUANTITY,
+        quantity=NEAR_BODIES_QUANTITY,
         value=float(len(pairs)),
         valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
         message=(
-            f"the voxel grid joins separate bodies of the casting model ({pairs_text}): "
-            f"{'; '.join(texts)}; the analyses take such bodies for one casting, so a neck or a "
-            "feeding route between them can run through the mold; voxel edges smaller than the "
-            "gap keep two bodies apart "
-            f"(now up to {format_significant(m_to_mm(max(spacing_m)))} mm); "
-            "bodies that form one casting should be merged in CAD"
+            f"separate bodies of the casting model nearly touch, {pairs_text} "
+            f"({joined} {_JOINED}, {len(pairs) - joined} {_KEPT_APART}): {'; '.join(texts)}; "
+            f"{'; '.join(follows)}; bodies that belong together, such as a riser and its casting, "
+            "should be merged in CAD; if a gap is meant, voxel edges smaller than the gap keep the "
+            f"bodies apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
         ),
     )
 
 
-def listed_pairs_mm(message: str) -> list[tuple[str, tuple[str, str, str]]]:
-    """The pairs that a message of :func:`joined_bodies_warning` lists, for a translated text.
+@dataclass(frozen=True)
+class ListedPair:
+    """A pair as the message gives it: numbers in millimeters, as written there."""
 
-    Returns:
-        For each pair the gap and the three coordinates of its place, as written in the message, in
-        millimeters. A stored warning keeps only its message and one value.
+    gap_mm: str
+    place_mm: tuple[str, str, str]
+    joined: bool
+
+
+@dataclass(frozen=True)
+class NearBodiesText:
+    """What a message of :func:`near_bodies_warning` says, for a translated text.
+
+    Attributes:
+        joined: Number of pairs that the grid joins.
+        kept_apart: Number of the other pairs.
+        listed: The pairs that the message lists.
+        diagonal_mm: The voxel diagonal, when the message says that distances can be too large.
     """
-    return [(gap, (x, y, z)) for gap, x, y, z in _LISTED_PAIR.findall(message)]
+
+    joined: int
+    kept_apart: int
+    listed: tuple[ListedPair, ...]
+    diagonal_mm: str | None
+
+
+def read_near_bodies_message(message: str) -> NearBodiesText | None:
+    """Read a message of :func:`near_bodies_warning`; ``None`` for any other text.
+
+    A stored warning keeps only its message and one value.
+    """
+    counts = _COUNTS.search(message)
+    if counts is None:
+        return None
+    diagonal = _DIAGONAL.search(message)
+    return NearBodiesText(
+        joined=int(counts[1]),
+        kept_apart=int(counts[2]),
+        listed=tuple(
+            ListedPair(gap, (x, y, z), state == _JOINED)
+            for gap, x, y, z, state in _LISTED_PAIR.findall(message)
+        ),
+        diagonal_mm=None if diagonal is None else diagonal[1],
+    )

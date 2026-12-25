@@ -16,7 +16,7 @@ import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
 from mrfoundry.analysis.modulus import MODULUS_VOLUME_COUNTED_QUANTITIES
-from mrfoundry.mesh.joined_bodies import JoinedBodies, joined_bodies_warning
+from mrfoundry.mesh.near_bodies import NearBodies, near_bodies_warning
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
@@ -342,17 +342,19 @@ def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() ->
 
 @pytest.mark.gui
 @pytest.mark.usefixtures("qapp")
-def test_the_joined_bodies_are_listed_with_their_gap_and_place() -> None:
+def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     from PySide6.QtCore import QCoreApplication, QTranslator
 
     from mrfoundry.app.languages import translation_binary
 
+    # Gaps of 0.5, 0.6, ... 1.4 mm, the first and every other one joined; voxels of 2 mm, so a
+    # diagonal of 3.464 mm.
     pairs = tuple(
-        JoinedBodies((0, i), 4, (0.0125, -0.03, 0.0), 0.0004 + 0.0001 * i) for i in range(1, 11)
+        NearBodies((0, i), i % 2, (0.0125, -0.03, 0.0), 0.0004 + 0.0001 * i) for i in range(1, 11)
     )
 
-    def stored(count: int) -> AnalysisWarning:
-        warning = joined_bodies_warning(pairs[:count], (0.002, 0.002, 0.002))
+    def stored(some: tuple[NearBodies, ...]) -> AnalysisWarning:
+        warning = near_bodies_warning(some, (0.002, 0.002, 0.002))
         assert warning is not None
         return AnalysisWarning(
             code=warning.code.value,
@@ -362,27 +364,37 @@ def test_the_joined_bodies_are_listed_with_their_gap_and_place() -> None:
         )
 
     panel = _panel()
-    two = panel.warning_message(stored(2))
+    joined, apart = "count as one casting", "do not feed each other"
+    two = panel.warning_message(stored(pairs[:2]))
     assert "(pairs of bodies: 2)" in two
-    assert two.endswith(
-        "The gaps: 0.5 mm apart, joined at (12.5; -30; 0) mm | "
-        "0.6 mm apart, joined at (12.5; -30; 0) mm."
+    assert (
+        "The gaps: 0.5 mm at (12.5; -30; 0) mm: joined by the grid | "
+        "0.6 mm at (12.5; -30; 0) mm: kept apart." in two
     )
-    unlisted = stored(2).model_copy(update={"message": _SENTINEL})
-    assert panel.warning_message(unlisted).endswith("if they form one casting.")
-    ten = panel.warning_message(stored(10))
+    assert joined in two
+    assert apart in two
+    assert "one voxel diagonal (3.464 mm)" in two
+    assert apart not in panel.warning_message(stored(pairs[:1]))
+    # Wider than the diagonal: the distances are right.
+    wide = panel.warning_message(stored((NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 0.0035),)))
+    assert joined not in wide
+    assert "too large" not in wide
+    other_text = stored(pairs[:1]).model_copy(update={"message": _SENTINEL})
+    assert panel.warning_message(other_text) == _SENTINEL
+    ten = panel.warning_message(stored(pairs))
     assert "(pairs of bodies: 10)" in ten
-    assert "The narrowest gaps: 0.5 mm apart" in ten
-    assert ten.count("joined at") == 8
+    assert "The narrowest gaps: 0.5 mm at" in ten
+    assert ten.count(" mm at (") == 8
     translator = QTranslator()
     assert translator.load(str(translation_binary("pl")))
     assert QCoreApplication.installTranslator(translator)
     try:
         panel.decimal_point = lambda: ","
-        polish = panel.warning_message(stored(1))
+        polish = panel.warning_message(stored(pairs[:2]))
     finally:
         QCoreApplication.removeTranslator(translator)
-    assert polish.endswith("Szczeliny: 0,5 mm od siebie, połączone w punkcie (12,5; -30; 0) mm.")
+    assert "Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: połączone przez siatkę | " in polish
+    assert "przekątną woksela (3,464 mm)" in polish
 
 
 @pytest.mark.gui

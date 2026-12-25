@@ -12,6 +12,7 @@ import math
 import numpy as np
 import pytest
 import trimesh
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
 from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY, analyze_distance_field
@@ -21,6 +22,7 @@ from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 
 BAR_RADIUS_M = 0.03
 RISER_RADIUS_M = 0.025
@@ -135,10 +137,46 @@ def _two_blocks(gap_m: float) -> SurfaceMesh:
     )
 
 
-def test_the_analysis_warns_when_the_field_is_not_measured_to_the_surface() -> None:
-    grid = generate_voxel_grid(_two_blocks(0.003), 0.0025)
+def test_a_gap_between_two_bodies_is_told_by_the_generator_alone() -> None:
+    analysis = analyze_distance_field(generate_voxel_grid(_two_blocks(0.003), 0.0025))
+    assert analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
+    (warning,) = [w for w in analysis.warnings if w.quantity == NEAR_BODIES_QUANTITY]
+    # It says what the gap does to the distances; the voxels are 2.5 mm, the diagonal 4.33 mm.
+    assert "too large by up to about one voxel diagonal (" in warning.message
+    assert BODY_GAP_QUANTITY not in [w.quantity for w in analysis.warnings]
+
+
+def _with_a_notch(gap_m: float | None) -> SurfaceMesh:
+    """A block on edge that touches a plate, so that they meet in notches of 30 degrees, and,
+    ``gap_m`` beside the plate, another block."""
+    plate = trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (0.1, 0.04, 0.02)])
+    tilted = trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (0.05, 0.04, 0.03)])
+    turn = np.eye(4)
+    turn[:3, :3] = Rotation.from_euler("y", -30, degrees=True).as_matrix()
+    tilted.apply_transform(turn)
+    tilted.apply_translation((0.03, 0.0, 0.02 - 1e-4))
+    solids = [plate, tilted]
+    if gap_m is not None:
+        solids.append(
+            trimesh.creation.box(bounds=[(-0.03 - gap_m, 0.0, 0.0), (-gap_m, 0.04, 0.02)])
+        )
+    starts = np.cumsum([0, *(len(solid.vertices) for solid in solids[:-1])])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([solid.vertices for solid in solids]),
+        np.concatenate([s.faces + start for s, start in zip(solids, starts, strict=True)]),
+        merge_vertices=False,
+    )
+
+
+@pytest.mark.parametrize("gap_m", [None, 0.003])
+def test_the_analysis_warns_when_the_field_is_not_measured_to_the_surface(
+    gap_m: float | None,
+) -> None:
+    # The notch has this warning also next to a gap between bodies, which has its own.
+    grid = generate_voxel_grid(_with_a_notch(gap_m), 0.0025)
     analysis = analyze_distance_field(grid)
     assert analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
+    assert (NEAR_BODIES_QUANTITY in [w.quantity for w in analysis.warnings]) is (gap_m is not None)
     (warning,) = [w for w in analysis.warnings if w.quantity == BODY_GAP_QUANTITY]
     diagonal_m = math.hypot(*grid.grid.spacing_m)
     assert warning.value is None
@@ -189,7 +227,11 @@ def test_the_convergence_check_warns_when_the_two_fields_differ_in_kind(
     assert (study.coarse.field.reference, study.fine.field.reference) == references
     quantities = [w.quantity for w in result.warnings]
     assert quantities.count(DISTANCE_REFERENCE_QUANTITY) == warns
-    assert quantities.count(BODY_GAP_QUANTITY) == references.count("outside_voxel_center")
+    # The gap of 3 mm is listed on each grid with voxels above 1.5 mm.
+    grids = (study.coarse.grid, study.fine.grid)
+    listed = sum(2.0 * grid.max_spacing_m > 0.003 for grid in grids)
+    assert quantities.count(NEAR_BODIES_QUANTITY) == listed
+    assert BODY_GAP_QUANTITY not in quantities
     # The record has it too, apart from the warnings of the two grids.
     recorded = [w["quantity"] for w in study.to_provenance()["warnings"]]
     assert recorded == [DISTANCE_REFERENCE_QUANTITY] * warns

@@ -807,20 +807,40 @@
         <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), so the analyses take them for one casting, and a neck or a feeding route between them can run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies in CAD if they form one casting.</source>
-        <translation>Siatka wokseli łączy osobne bryły modelu odlewu (par brył: {count}), więc analizy traktują je jako jeden odlew, a przewężenie lub droga zasilania między nimi może przebiegać przez formę. Podaj rozmiar woksela mniejszy niż szczelina albo połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Separate bodies of the casting model nearly touch but have a gap between them (pairs of bodies: {count}).</source>
+        <translation>Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: {count}).</translation>
     </message>
     <message>
-        <source>{gap} mm apart, joined at ({place}) mm</source>
-        <translation>{gap} mm od siebie, połączone w punkcie ({place}) mm</translation>
+        <source>{gap} mm at ({place}) mm: joined by the grid</source>
+        <translation>{gap} mm w punkcie ({place}) mm: połączone przez siatkę</translation>
     </message>
     <message>
-        <source>{text} The narrowest gaps: {pairs}.</source>
-        <translation>{text} Najwęższe szczeliny: {pairs}.</translation>
+        <source>{gap} mm at ({place}) mm: kept apart</source>
+        <translation>{gap} mm w punkcie ({place}) mm: rozdzielone</translation>
     </message>
     <message>
-        <source>{text} The gaps: {pairs}.</source>
-        <translation>{text} Szczeliny: {pairs}.</translation>
+        <source>The narrowest gaps: {pairs}.</source>
+        <translation>Najwęższe szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>The gaps: {pairs}.</source>
+        <translation>Szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>Bodies joined by the grid count as one casting: a neck or a feeding route between them can run through the mold, and the thinnest wall may not be determined.</source>
+        <translation>Bryły połączone przez siatkę liczą się jako jeden odlew: przewężenie lub droga zasilania między nimi może przebiegać przez formę, a najcieńsza ścianka może nie być wyznaczona.</translation>
+    </message>
+    <message>
+        <source>Bodies kept apart do not feed each other.</source>
+        <translation>Bryły rozdzielone nie zasilają się nawzajem.</translation>
+    </message>
+    <message>
+        <source>The distances in the whole casting can be too large by up to about one voxel diagonal ({diagonal} mm), and by more next to such a gap.</source>
+        <translation>Odległości w całym odlewie mogą być za duże nawet o około jedną przekątną woksela ({diagonal} mm), a obok takiej szczeliny jeszcze bardziej.</translation>
+    </message>
+    <message>
+        <source>If the bodies belong together, such as a riser and its casting, merge them in CAD. If a gap is meant, a voxel spacing smaller than the gap keeps the bodies apart.</source>
+        <translation>Jeśli bryły należą do siebie, na przykład nadlew i jego odlew, połącz je w CAD. Jeśli szczelina jest zamierzona, rozmiar woksela mniejszy niż szczelina rozdziela bryły.</translation>
     </message>
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns about such a gap.</source>

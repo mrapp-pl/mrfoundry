@@ -201,6 +201,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import MaterialBoundary, ShellStructure, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
@@ -219,6 +220,8 @@ from mrfoundry.mesh.alignment import (
 )
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import (
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_TOLERANCE,
     BoundaryTest,
     FillCheck,
     LocatedFillCheck,
@@ -229,8 +232,13 @@ from mrfoundry.mesh.fill_check import (
     sections_thinner_than,
     thin_section_warnings,
 )
-from mrfoundry.mesh.joined_bodies import joined_bodies, joined_bodies_warning
 from mrfoundry.mesh.medial_growth import SurfaceContacts
+from mrfoundry.mesh.near_bodies import (
+    NearBodies,
+    closed_gap_share_within_bodies,
+    near_bodies,
+    near_bodies_warning,
+)
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
     EDGE_GROWTH_RATE,
@@ -1308,8 +1316,21 @@ def generate_voxel_grid(
         )
     denser: float | None = None
     confirmed: bool | None = None
+    several = len(fill_source.structure.shells) > 1
+    body_of_face = separate_bodies(surface_mesh, fill_source.structure) if several else None
+    near: tuple[NearBodies, ...] = ()
     if grid.mask.any():
-        warnings.extend(fill_check_warnings(fill))
+        found = fill_check_warnings(fill)
+        if body_of_face is not None:
+            near = near_bodies(surface_mesh, grid, body_of_face, parallel=parallel)
+        # The gap between two bodies has a warning of its own, below.
+        if near and body_of_face is not None and not fill.gaps_resolved:
+            within = closed_gap_share_within_bodies(
+                surface_mesh, grid, body_of_face, fill_source.on_boundary, parallel=parallel
+            )
+            if within <= UNRESOLVED_SURFACE_TOLERANCE:
+                found = [w for w in found if w.quantity != UNRESOLVED_GAP_QUANTITY]
+        warnings.extend(found)
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.
         if (
@@ -1334,11 +1355,9 @@ def generate_voxel_grid(
             )
         )
 
-    joined_warning = joined_bodies_warning(
-        joined_bodies(surface_mesh, grid, fill_source.structure, parallel=parallel), grid.spacing_m
-    )
-    if joined_warning is not None:
-        warnings.append(joined_warning)
+    near_warning = near_bodies_warning(near, grid.spacing_m)
+    if near_warning is not None:
+        warnings.append(near_warning)
 
     band_warning = _coordinate_band_warning(bounds, grid.spacing_m)
     if band_warning is not None:

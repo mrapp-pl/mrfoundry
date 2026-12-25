@@ -1,4 +1,4 @@
-"""Separate bodies that a voxel grid joins (issue #2190). Fictitious solids only."""
+"""Separate bodies that nearly touch (issues #2190 and #2681). Fictitious solids only."""
 
 from __future__ import annotations
 
@@ -11,18 +11,22 @@ import trimesh
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.geometry import t0
 from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
-from mrfoundry.mesh import joined_bodies as joined_bodies_module
+from mrfoundry.mesh import near_bodies as near_bodies_module
+from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import GeneratedVoxelGrid
-from mrfoundry.mesh.joined_bodies import (
-    JOINED_BODIES_QUANTITY,
+from mrfoundry.mesh.near_bodies import (
     MAX_LISTED_PAIRS,
-    JoinedBodies,
-    joined_bodies,
-    joined_bodies_warning,
-    listed_pairs_mm,
+    NEAR_BODIES_QUANTITY,
+    ListedPair,
+    NearBodies,
+    NearBodiesText,
+    near_bodies,
+    near_bodies_warning,
+    read_near_bodies_message,
 )
 from mrfoundry.mesh.surface_distance import nearest_triangle
 from mrfoundry.native import TriangleBvh
@@ -50,11 +54,24 @@ def _gap_m(mesh: SurfaceMesh, first_count: int) -> float:
     first, second = np.arange(first_count), np.arange(first_count, len(mesh.faces))
     trees = [TriangleBvh(mesh.vertices_m, mesh.faces[rows]) for rows in (first, second)]
     everywhere = np.full(3, -np.inf), np.full(3, np.inf)
-    return joined_bodies_module._gap_m(mesh, first, second, trees[0], trees[1], everywhere, 1)
+    return near_bodies_module._gap_m(mesh, first, second, trees[0], trees[1], everywhere, 1)
+
+
+def _near(
+    mesh: SurfaceMesh, generated: GeneratedVoxelGrid, *, parallel: int = 1
+) -> tuple[NearBodies, ...]:
+    return near_bodies(mesh, generated.grid, separate_bodies(mesh), parallel=parallel)
+
+
+def _joined(
+    mesh: SurfaceMesh, generated: GeneratedVoxelGrid, *, parallel: int = 1
+) -> tuple[NearBodies, ...]:
+    """The near pairs that the grid joins."""
+    return tuple(pair for pair in _near(mesh, generated, parallel=parallel) if pair.joined)
 
 
 def _warnings(generated: GeneratedVoxelGrid) -> list[str]:
-    return [w.message for w in generated.warnings if w.quantity == JOINED_BODIES_QUANTITY]
+    return [w.message for w in generated.warnings if w.quantity == NEAR_BODIES_QUANTITY]
 
 
 def test_two_blocks_with_a_gap_between_voxel_centers_are_joined() -> None:
@@ -62,25 +79,108 @@ def test_two_blocks_with_a_gap_between_voxel_centers_are_joined() -> None:
     # 40 to 44 mm holds no center. 4 x 4 voxel faces lie between the blocks, all at x = 40 mm.
     mesh = _mesh(_box((0, 0, 0), (0.04, 0.04, 0.04)), _box((0.044, 0, 0), (0.1, 0.04, 0.04)))
     generated = generate_voxel_grid(mesh, H)
-    [pair] = joined_bodies(mesh, generated.grid)
+    [pair] = _joined(mesh, generated)
     assert (pair.bodies, pair.voxel_faces) == ((0, 1), 16)
     assert pair.gap_m == pytest.approx(0.004, rel=1e-12)
     # The middle of the 16 faces lies at (20, 20) mm between four of them, 5 mm to each side.
     x, y, z = pair.place_m
     assert x == pytest.approx(0.04)
     assert {round(y, 9), round(z, 9)} <= {0.015, 0.025}
-    [warning] = [w for w in generated.warnings if w.quantity == JOINED_BODIES_QUANTITY]
+    [warning] = [w for w in generated.warnings if w.quantity == NEAR_BODIES_QUANTITY]
     assert warning.value == 1.0
-    assert "(1 pair): 4 mm apart, joined at (40, " in warning.message
+    assert "1 pair (1 joined by the grid, 0 kept apart): 4 mm apart at (40, " in warning.message
     assert "(now up to 10 mm)" in warning.message
 
 
-def test_a_gap_that_holds_a_voxel_center_joins_nothing() -> None:
+def test_a_gap_that_holds_a_voxel_center_keeps_the_bodies_apart() -> None:
     # The gap from 40 to 52 mm holds the centers at 45 mm.
     mesh = _mesh(_box((0, 0, 0), (0.04, 0.04, 0.04)), _box((0.052, 0, 0), (0.1, 0.04, 0.04)))
     generated = generate_voxel_grid(mesh, H)
-    assert joined_bodies(mesh, generated.grid) == ()
-    assert _warnings(generated) == []
+    [pair] = _near(mesh, generated)
+    assert (pair.bodies, pair.voxel_faces, pair.joined) == ((0, 1), 0, False)
+    assert pair.gap_m == pytest.approx(0.012, rel=1e-12)
+    # The narrowest part is the layer of voxels in the gap; its middle lies between four centers.
+    x, y, z = pair.place_m
+    assert x == pytest.approx(0.045)
+    assert {round(y, 9), round(z, 9)} <= {0.015, 0.025}
+    [message] = _warnings(generated)
+    assert "1 pair (0 joined by the grid, 1 kept apart): 12 mm apart at (45, " in message
+    # The voxel diagonal of 17.32 mm is wider than the gap.
+    assert "do not feed each other" in message
+    assert "(17.32 mm)" in message
+    assert "count as one casting" not in message
+
+
+@pytest.mark.parametrize(("gap_m", "near"), [(0.0197, True), (0.0201, False)])
+def test_bodies_nearly_touch_below_two_voxel_edges(gap_m: float, near: bool) -> None:
+    # Voxels of 10 mm: the limit is 20 mm, and 1 % below it is left to the accuracy of the gap.
+    mesh = _mesh(_box((0, 0, 0), (0.04, 0.04, 0.04)), _box((0.04 + gap_m, 0, 0), (0.1, 0.04, 0.04)))
+    generated = generate_voxel_grid(mesh, H)
+    assert len(_near(mesh, generated)) == near
+    messages = _warnings(generated)
+    assert len(messages) == near
+    assert all("too large" not in message for message in messages)  # wider than the diagonal
+
+
+def test_the_limit_is_wider_than_the_diagonal_of_any_voxel() -> None:
+    assert np.sqrt(3.0) < near_bodies_module.NEAR_GAP_VOXELS
+
+
+def test_one_pair_can_be_joined_and_another_kept_apart() -> None:
+    # A plate and two risers with gaps of 2 mm. Voxels of 4 mm from z = 0: centers at 58 and 62 mm
+    # pass by the gap from 60 to 62 mm, the one at 26 mm lies in the gap from 25 to 27 mm.
+    mesh = _mesh(
+        t0.boxes_union_mesh(
+            [((0.0, 0.0, 0.0), (0.1, 0.1, 0.06)), ((0.1, 0.0, 0.0), (0.24, 0.1, 0.025))]
+        ),
+        _box((0.02, 0.02, 0.062), (0.08, 0.08, 0.152)),
+        _box((0.16, 0.02, 0.027), (0.2, 0.08, 0.1)),
+    )
+    generated = generate_voxel_grid(mesh, 0.004)
+    first, second = _near(mesh, generated)
+    assert (first.bodies, first.joined) == ((0, 1), True)
+    assert (second.bodies, second.joined) == ((0, 2), False)
+    assert [first.gap_m, second.gap_m] == pytest.approx([0.002, 0.002], rel=1e-9)
+    assert first.place_m[2] == pytest.approx(0.06)
+    x, y, z = second.place_m
+    assert abs(x - 0.18) <= 0.0021
+    assert abs(y - 0.05) <= 0.0021
+    assert z == pytest.approx(0.026)
+    [message] = _warnings(generated)
+    assert "2 pairs (1 joined by the grid, 1 kept apart)" in message
+    assert message.count("2 mm apart at") == 2
+
+
+def _slotted_block(x_m: float) -> trimesh.Trimesh:
+    """A block of 60 mm with a slot of 1 mm, 40 mm deep, open at the top."""
+    return t0.boxes_union_mesh(
+        [
+            ((x_m, 0.0, 0.0), (x_m + 0.06, 0.06, 0.02)),
+            ((x_m, 0.0, 0.02), (x_m + 0.0315, 0.06, 0.06)),
+            ((x_m + 0.0325, 0.0, 0.02), (x_m + 0.06, 0.06, 0.06)),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("solids", "closed", "near"),
+    [
+        # A slot in one body keeps the warning of the fill check, alone or next to a gap.
+        ((_slotted_block(0.0),), 1, 0),
+        ((_slotted_block(0.0), _box((0.061, 0, 0), (0.1, 0.06, 0.06))), 1, 1),
+        # The gap between two bodies has only its own.
+        ((_box((0, 0, 0), (0.06, 0.06, 0.06)), _box((0.061, 0, 0), (0.1, 0.06, 0.06))), 0, 1),
+    ],
+)
+def test_a_closed_gap_has_one_warning(
+    solids: tuple[trimesh.Trimesh, ...], closed: int, near: int
+) -> None:
+    generated = generate_voxel_grid(_mesh(*solids), 0.004)
+    quantities = [w.quantity for w in generated.warnings]
+    assert generated.fill_check is not None
+    assert not generated.fill_check.gaps_resolved  # the measure itself is unchanged
+    assert quantities.count(UNRESOLVED_GAP_QUANTITY) == closed
+    assert quantities.count(NEAR_BODIES_QUANTITY) == near
 
 
 def test_only_edges_that_come_close_are_found() -> None:
@@ -88,13 +188,13 @@ def test_only_edges_that_come_close_are_found() -> None:
     # corners (40, 40) and (42, 42) mm lie 2.83 mm apart, and no faces enclose the gap.
     solids = (_box((0, 0, 0), (0.04, 0.04, 0.04)), _box((0.042, 0.042, 0), (0.08, 0.08, 0.04)))
     square = _mesh(*solids)
-    assert joined_bodies(square, generate_voxel_grid(square, H).grid) == ()
+    assert _joined(square, generate_voxel_grid(square, H)) == ()
     # Turned by 45 degrees the edges lie at x = 56.57 and 59.40 mm, both at y = 0. Seven voxels
     # of 8.08 mm across the first block put a row of centers on y = 0, and the centers at 52.5 and
     # 60.6 mm lie in the two blocks. The blocks are 5 voxels high.
     turned = _mesh(*solids, rotation=Rotation.from_euler("z", -45, degrees=True))
     generated = generate_voxel_grid(turned, 0.0081)
-    [pair] = joined_bodies(turned, generated.grid)
+    [pair] = _joined(turned, generated)
     assert pair.voxel_faces == 5
     assert pair.gap_m == pytest.approx(0.002 * np.sqrt(2.0), rel=1e-9)
     assert pair.place_m[1] == pytest.approx(0.0, abs=1e-12)
@@ -121,7 +221,7 @@ def test_a_body_in_a_cavity_can_be_joined_to_the_body_around_it() -> None:
     core = _box((0.024, 0.04, 0.04), (0.06, 0.06, 0.06))
     mesh = _mesh(_box((0, 0, 0), (0.1, 0.1, 0.1)), cavity, core)
     # The gap from 20 to 24 mm holds no center, those on the other sides hold two or more.
-    [pair] = joined_bodies(mesh, generate_voxel_grid(mesh, H).grid)
+    [pair] = _joined(mesh, generate_voxel_grid(mesh, H))
     assert pair.voxel_faces == 4
     assert pair.gap_m == pytest.approx(0.004, rel=1e-9)
     assert pair.place_m[0] == pytest.approx(0.02)
@@ -135,7 +235,7 @@ def test_a_third_body_next_to_both_does_not_change_the_pair() -> None:
         _box((0.054, 0, 0), (0.1, 0.04, 0.04)),
         _box((0.044, 0, 0), (0.052, 0.04, 0.04)),
     )
-    pairs = joined_bodies(mesh, generate_voxel_grid(mesh, H).grid)
+    pairs = _joined(mesh, generate_voxel_grid(mesh, H))
     assert [pair.bodies for pair in pairs] == [(0, 2), (1, 2)]
     assert [pair.gap_m for pair in pairs] == pytest.approx([0.004, 0.002], rel=1e-9)
 
@@ -146,8 +246,8 @@ def test_the_warning_lists_eight_pairs_and_counts_the_rest() -> None:
     plates = [_box((0.02 * i, 0, 0), (0.02 * i + 0.016, 0.04, 0.04)) for i in range(11)]
     generated = generate_voxel_grid(_mesh(*plates), H)
     [message] = _warnings(generated)
-    assert "(10 pairs)" in message
-    assert message.count("mm apart, joined at") == MAX_LISTED_PAIRS
+    assert "10 pairs (10 joined by the grid, 0 kept apart)" in message
+    assert message.count("mm apart at") == MAX_LISTED_PAIRS
     assert "and 2 more" in message
 
 
@@ -174,12 +274,12 @@ def test_finely_divided_round_caps_are_not_measured_pair_by_pair(
     def not_needed(*_: object) -> float:
         raise AssertionError
 
-    monkeypatch.setattr(joined_bodies_module, "gap_between_m", not_needed)
+    monkeypatch.setattr(near_bodies_module, "gap_between_m", not_needed)
     lower = trimesh.creation.cylinder(0.1, 0.02, sections=1000)
     upper = lower.copy()
     upper.apply_translation((0.001, 0.002, 0.024))  # no corner is right above another
     gap_m = _gap_m(_mesh(lower, upper), len(lower.faces))
-    assert 0.99 * 0.004 <= gap_m <= 0.004 * (1.0 + 1e-9)
+    assert 0.004 * (1.0 - 1e-9) <= gap_m <= 0.004 / 0.99
 
 
 def test_the_edges_of_fine_flat_faces_are_not_cut_into_many_pieces() -> None:
@@ -213,7 +313,7 @@ def test_the_edges_of_fine_flat_faces_are_not_cut_into_many_pieces() -> None:
     )
     first, second = np.split(np.arange(2 * len(faces)), 2)
     everywhere = (np.full(3, -np.inf), np.full(3, np.inf))
-    gap_m = joined_bodies_module._gap_m(
+    gap_m = near_bodies_module._gap_m(
         cast(Any, mesh),
         first,
         second,
@@ -240,20 +340,25 @@ def test_the_further_halvings_keep_the_bound_of_the_gap(
     upper = lower.copy()
     upper.apply_translation((0.001, 0.002, 0.02 + true_gap_m))
     mesh = _mesh(lower, upper)
-    gaps_m = []
+    measured: list[int] = []
+
+    def counted(first_m: Any, second_m: Any, limit_m: float) -> float:
+        measured.append(limit)
+        return gap_between_m(first_m, second_m, limit_m)
+
+    monkeypatch.setattr(near_bodies_module, "gap_between_m", counted)
     for limit in (0, 10**9):
-        monkeypatch.setattr(joined_bodies_module, "_FAN_EDGES", limit)
-        gaps_m.append(_gap_m(mesh, len(lower.faces)))
-    for gap_m in gaps_m:
-        assert 0.99 * true_gap_m <= gap_m <= true_gap_m * (1.0 + 1e-9)
-    assert gaps_m[0] != gaps_m[1]  # two ways: one measures, the other gives a bound
+        monkeypatch.setattr(near_bodies_module, "_FAN_EDGES", limit)
+        gap_m = _gap_m(mesh, len(lower.faces))
+        assert true_gap_m * (1.0 - 1e-9) <= gap_m <= true_gap_m / 0.99
+    assert measured == [0]  # two ways: one measures edges, the other settles them all
 
 
 def test_a_contact_wider_than_the_first_blocks_is_counted_whole() -> None:
     # Two plates of 660 x 330 mm, 0.5 mm apart: 330 x 165 voxel faces over 11 x 6 first blocks.
     mesh = _mesh(_box((0, 0, 0), (0.66, 0.33, 0.01)), _box((0, 0, 0.0105), (0.66, 0.33, 0.02)))
-    grid = generate_voxel_grid(mesh, 0.002, thinnest_wall_m=0.008).grid
-    [pair] = joined_bodies(mesh, grid)
+    generated = generate_voxel_grid(mesh, 0.002, thinnest_wall_m=0.008)
+    [pair] = _joined(mesh, generated)
     assert pair.voxel_faces == 330 * 165
 
 
@@ -267,25 +372,31 @@ def test_a_face_on_a_voxel_center_plane_of_an_stl_is_not_missed(
     vertices = (np.asarray(both.vertices) + offset_mm).astype(np.float32).astype(np.float64) * 1e-3
     mesh = SurfaceMesh.from_arrays(vertices, both.faces, merge_vertices=False)
     [message] = _warnings(generate_voxel_grid(mesh, 0.002))
-    assert "(1 pair)" in message
+    assert "1 pair (1 joined by the grid" in message
 
 
 def test_the_listed_pairs_can_be_read_from_the_message() -> None:
     pairs = (
-        JoinedBodies((0, 1), 3, (-0.0125, 1.0, -1e-19), 0.0004),
-        JoinedBodies((0, 2), 3, (12.3456789, 0.0, 0.0000004), 1.23456789e-8),
+        NearBodies((0, 1), 3, (-0.0125, 1.0, -1e-19), 0.000199998),
+        NearBodies((0, 2), 0, (12.3456789, 0.0, 0.0000004), 1.23456789e-8),
+        NearBodies((0, 3), 0, (0.0, 0.0, 0.0), 0.00198685),
     )
-    warning = joined_bodies_warning(pairs, (0.001, 0.002, 0.001))
+    warning = near_bodies_warning(pairs, (0.001, 0.002, 0.002))
     assert warning is not None
-    assert "(2 pairs)" in warning.message
     assert "(now up to 2 mm)" in warning.message
-    # The narrowest gap first.
-    assert listed_pairs_mm(warning.message) == [
-        ("0.0000123457", ("12345.679", "0", "0")),
-        ("0.4", ("-12.5", "1000", "0")),
-    ]
-    assert joined_bodies_warning((), (0.001, 0.001, 0.001)) is None
-    assert listed_pairs_mm("another message") == []
+    # The narrowest gap first, each with three digits. The diagonal of 1 x 2 x 2 mm is 3 mm.
+    assert read_near_bodies_message(warning.message) == NearBodiesText(
+        joined=1,
+        kept_apart=2,
+        listed=(
+            ListedPair("0.0000123", ("12345.679", "0", "0"), joined=False),
+            ListedPair("0.2", ("-12.5", "1000", "0"), joined=True),
+            ListedPair("1.99", ("0", "0", "0"), joined=False),
+        ),
+        diagonal_mm="3",
+    )
+    assert near_bodies_warning((), (0.001, 0.001, 0.001)) is None
+    assert read_near_bodies_message("another message") is None
 
 
 def test_a_gap_just_below_a_voxel_edge_is_not_missed() -> None:
@@ -297,7 +408,7 @@ def test_a_gap_just_below_a_voxel_edge_is_not_missed() -> None:
     top_m, bottom_m = 0.501 + 1.2 * shift_m, 0.503 + 0.5 * shift_m
     mesh = _mesh(_box((0, 0, 0), (0.02, 0.02, top_m)), _box((0, 0, bottom_m), (0.02, 0.02, 1.0)))
     generated = generate_voxel_grid(mesh, spacing_m, thinnest_wall_m=0.01)
-    [pair] = joined_bodies(mesh, generated.grid)
+    [pair] = _joined(mesh, generated)
     assert pair.voxel_faces == 100
     assert pair.gap_m == pytest.approx(0.002 - 0.7 * shift_m, rel=1e-9)
 
@@ -311,14 +422,14 @@ def test_a_body_of_one_voxel_layer_next_to_a_center_plane_keeps_its_voxels() -> 
         _box((0, 0, 0.0090015), (0.5, 0.02, 0.0105)),
         _box((0, 0.03, 0), (0.5, 0.05, 0.02)),
     )
-    grid = generate_voxel_grid(mesh, 0.002, thinnest_wall_m=0.01).grid
-    [pair] = joined_bodies(mesh, grid)
+    generated = generate_voxel_grid(mesh, 0.002, thinnest_wall_m=0.01)
+    [pair] = _joined(mesh, generated)
     assert (pair.bodies, pair.voxel_faces) == ((0, 1), 2500)
     assert pair.gap_m == pytest.approx(1.5e-6, rel=1e-6)
 
 
 @pytest.mark.parametrize("subdivisions", [1, 2, 3])
-def test_the_gap_is_never_too_large_and_at_most_one_percent_too_small(subdivisions: int) -> None:
+def test_the_gap_is_never_too_small_and_at_most_one_percent_too_large(subdivisions: int) -> None:
     # Two spheres, turned at random; the true gap comes from every pair of triangles.
     rng = np.random.default_rng(subdivisions)
     for gap_m in (0.0005, 0.003, 0.009):
@@ -330,7 +441,7 @@ def test_the_gap_is_never_too_large_and_at_most_one_percent_too_small(subdivisio
         mesh = _mesh(*balls)
         half = len(mesh.faces) // 2
         exact_m = gap_between_m(mesh.triangles_m[:half], mesh.triangles_m[half:], 0.02)
-        assert 0.99 * exact_m * (1 - 1e-12) <= _gap_m(mesh, half) <= exact_m * (1 + 1e-12)
+        assert exact_m * (1 - 1e-12) <= _gap_m(mesh, half) <= exact_m / 0.99
 
 
 def _slow(mesh: SurfaceMesh, generated: GeneratedVoxelGrid) -> dict[tuple[int, int], int]:
@@ -367,13 +478,13 @@ def test_the_search_finds_what_a_look_at_every_voxel_finds() -> None:
         ]
         mesh = _mesh(*solids, rotation=Rotation.random(random_state=rng))
         generated = generate_voxel_grid(mesh, spacing)
-        pairs = joined_bodies(mesh, generated.grid)
+        pairs = _joined(mesh, generated)
         assert {pair.bodies: pair.voxel_faces for pair in pairs} == _slow(mesh, generated)
-        assert joined_bodies(mesh, generated.grid, parallel=3) == pairs
+        assert _joined(mesh, generated, parallel=3) == pairs
         joined += len(pairs)
         # A grid with voxel edges below the gap joins nothing.
         if pairs:
             finer = 0.99 * min(pair.gap_m for pair in pairs)
             if finer > 0.0008:
-                assert joined_bodies(mesh, generate_voxel_grid(mesh, finer).grid) == ()
+                assert _joined(mesh, generate_voxel_grid(mesh, finer)) == ()
     assert joined > 10

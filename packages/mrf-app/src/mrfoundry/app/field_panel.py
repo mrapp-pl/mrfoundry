@@ -98,7 +98,6 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.joined_bodies import JOINED_BODIES_QUANTITY, listed_pairs_mm
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_GAP_CLOSED_QUANTITY,
@@ -117,6 +116,7 @@ from mrfoundry.mesh.material_domain import (
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
 )
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
@@ -652,26 +652,56 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
-    def _joined_bodies_text(self, message: str, count: int) -> str:
-        """The text about bodies that the grid joins; ``message`` lists the pairs."""
-        text = self.tr(
-            "The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), "
-            "so the analyses take them for one casting, and a neck or a feeding route between them "
-            "can run through the mold. Give a voxel spacing smaller than the gap, or merge the "
-            "bodies in CAD if they form one casting."
-        ).format(count=count)
-        listed = [
-            self.tr("{gap} mm apart, joined at ({place}) mm").format(
-                gap=self.number(gap), place="; ".join(self.number(x) for x in place)
-            )
-            for gap, place in listed_pairs_mm(message)
+    def _near_bodies_text(self, message: str) -> str:
+        """The text about bodies that nearly touch; ``message`` lists the pairs."""
+        read = read_near_bodies_message(message)
+        if read is None:
+            return message
+        count = read.joined + read.kept_apart
+        parts = [
+            self.tr(
+                "Separate bodies of the casting model nearly touch but have a gap between them "
+                "(pairs of bodies: {count})."
+            ).format(count=count)
         ]
-        if not listed:
-            return text
-        pairs = " | ".join(listed)
-        if count > len(listed):
-            return self.tr("{text} The narrowest gaps: {pairs}.").format(text=text, pairs=pairs)
-        return self.tr("{text} The gaps: {pairs}.").format(text=text, pairs=pairs)
+        joined = self.tr("{gap} mm at ({place}) mm: joined by the grid")
+        apart = self.tr("{gap} mm at ({place}) mm: kept apart")
+        pairs = " | ".join(
+            (joined if pair.joined else apart).format(
+                gap=self.number(pair.gap_mm),
+                place="; ".join(self.number(x) for x in pair.place_mm),
+            )
+            for pair in read.listed
+        )
+        if count > len(read.listed):
+            parts.append(self.tr("The narrowest gaps: {pairs}.").format(pairs=pairs))
+        else:
+            parts.append(self.tr("The gaps: {pairs}.").format(pairs=pairs))
+        if read.joined:
+            parts.append(
+                self.tr(
+                    "Bodies joined by the grid count as one casting: a neck or a feeding route "
+                    "between them can run through the mold, and the thinnest wall may not be "
+                    "determined."
+                )
+            )
+        if read.kept_apart:
+            parts.append(self.tr("Bodies kept apart do not feed each other."))
+        if read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "The distances in the whole casting can be too large by up to about one voxel "
+                    "diagonal ({diagonal} mm), and by more next to such a gap."
+                ).format(diagonal=self.number(read.diagonal_mm))
+            )
+        parts.append(
+            self.tr(
+                "If the bodies belong together, such as a riser and its casting, merge them in "
+                "CAD. If a gap is meant, a voxel spacing smaller than the gap keeps the bodies "
+                "apart."
+            )
+        )
+        return " ".join(parts)
 
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
@@ -751,8 +781,8 @@ class FieldPanel(QDockWidget):
                 "notch. Merge the bodies in CAD "
                 "if they form one casting."
             ).format(diagonal=self.mm(warning.valid_min))
-        if warning.quantity == JOINED_BODIES_QUANTITY and warning.value is not None:
-            return self._joined_bodies_text(warning.message, round(warning.value))
+        if warning.quantity == NEAR_BODIES_QUANTITY:
+            return self._near_bodies_text(warning.message)
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
