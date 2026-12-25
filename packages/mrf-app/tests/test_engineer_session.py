@@ -123,13 +123,12 @@ _PROJECT_QUESTION = {
     "en": "The project junction.mrcast has unsaved changes.",
     "pl": "Projekt junction.mrcast",
 }
-_KNOWN_UNTRANSLATED = {
+_KNOWN_UNTRANSLATED: dict[str, frozenset[str]] = {
     "en": frozenset(),
-    "pl": frozenset({"Closes the dock widget"}),
+    "pl": frozenset(),
 }
 """Texts that are not in the translation file, or stay in the other language, because of an open
-bug. The session fails when one of them is not there any more: remove it here with the fix.
-``Closes the dock widget``: #2053."""
+bug. The session fails when one of them is not there any more: remove it here with the fix."""
 
 
 # -- the language of a text --------------------------------------------------------------

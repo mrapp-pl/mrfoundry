@@ -10,7 +10,7 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli
-from mrfoundry.project import PartingPlane, load_project, save_project
+from mrfoundry.project import PartingPlane, Project, load_project, save_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 
@@ -331,3 +331,17 @@ def test_a_negative_zero_height_gets_no_note(
     captured = capsys.readouterr()
     assert "note:" not in captured.err
     assert "parting plane: 0 mm along the mold top (flat)" in captured.out
+
+
+def test_a_project_without_a_casting_model_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "empty.mrcast"
+    created = datetime(2026, 1, 1, tzinfo=UTC)
+    save_project(Project(name="empty", created_at=created, modified_at=created), path, {})
+    before = path.read_bytes()
+    assert cli.main(["set-mold", str(path), "--top", "+z"]) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"error: the project has no casting model: {path}\n"
+    assert path.read_bytes() == before

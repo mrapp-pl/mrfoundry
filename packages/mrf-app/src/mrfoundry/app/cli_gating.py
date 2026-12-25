@@ -328,14 +328,12 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ) from exc
 
     rows = gating_rows(result.value, missing=MISSING_ASCII)
-    snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
     # Every text is made before the first one is printed, so an error leaves no partial output.
     mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
     lines = gating_lines(
         rows,
         inputs=inputs,
-        snap_distances_m=snap_distances_m,
         mold_top_text=mold_top_text,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
@@ -369,7 +367,6 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             build_commit=versions[BUILD_COMMIT_KEY],
             app_version=versions[APP_VERSION_KEY],
             inputs=inputs,
-            snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
             mold_top=mold_top.up,
             source_keys=result.source_keys,
@@ -490,7 +487,6 @@ def gating_lines(
     rows: GatingRows,
     *,
     inputs: GatingInputs,
-    snap_distances_m: Sequence[float],
     mold_top_text: str,
     gate_level_source: str,
     source_keys: Iterable[str],
@@ -498,8 +494,7 @@ def gating_lines(
 ) -> list[str]:
     """The printed lines of a result, one per row, without its warnings (only counted).
 
-    ``inputs`` are those the result was calculated with. ``snap_distances_m`` has the distance every
-    ingate point was moved, in the order of the ingates.
+    ``inputs`` are those the result was calculated with.
     """
     lines = [
         f"model: {NOT_VALIDATED}",
@@ -519,10 +514,7 @@ def gating_lines(
         left_out=[ingate.left_out for ingate in rows.ingates],
     )
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
-    lines += [
-        f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
-        for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
-    ]
+    lines += [f"ingate {ingate.number}: {_ingate_text(ingate)}" for ingate in rows.ingates]
     if rows.missing_sizing is not None:
         lines.append(
             "not calculated: pour time, flow, choke, areas, ingate velocities and filters "
@@ -543,9 +535,8 @@ def _shown(cell: GatingCell) -> str:
     return f"{cell.text} {cell.unit}".rstrip()
 
 
-def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
-    moved_mm = m_to_mm(display_zero(snap_distance_m, LENGTH_ZERO_BELOW_M))
-    parts = [f"moved {format_significant(moved_mm, 4)} mm to the casting surface"]
+def _ingate_text(ingate: IngateRow) -> str:
+    parts = [f"moved {_shown(ingate.snap_distance)} to the casting surface"]
     parts += [
         f"{name} {_shown(cell)}"
         for name, cell in (
@@ -694,7 +685,6 @@ def gating_json(
     build_commit: str,
     app_version: str,
     inputs: GatingInputs,
-    snap_distances_m: Sequence[float],
     gate_level_source: str,
     mold_top: Iterable[float],
     source_keys: Iterable[str],
@@ -747,7 +737,7 @@ def gating_json(
         "ingates": [
             {
                 "number": ingate.number,
-                "snap_distance": {"value": _finite_or_none(distance_m), "unit": "m"},
+                "snap_distance": _json_cell(ingate.snap_distance),
                 "level_above_gate": _json_cell(ingate.level_above_gate),
                 "area": _json_cell(ingate.area),
                 "flow": _json_cell(ingate.flow),
@@ -756,7 +746,7 @@ def gating_json(
                 "exceeds_limit": ingate.exceeds_limit,
                 "left_out": ingate.left_out,
             }
-            for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
+            for ingate in rows.ingates
         ],
         "import_warnings": list(import_warnings),
         "warnings": [_json_warning(warning) for warning in warnings],

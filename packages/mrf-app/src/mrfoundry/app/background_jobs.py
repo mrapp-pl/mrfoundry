@@ -16,8 +16,10 @@ The jobs that read a casting model get a :data:`RegistrySource` instead of the r
 and call it in the background thread, where they also read the model: the first read of a STEP
 file loads OCP, which takes about a second (see :mod:`mrfoundry.app.model_readers`).
 
-Cancelling a running job is not supported. The window does not wait for a running job when
-it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).
+Only a job that runs in a child process, a :class:`~mrfoundry.app.child_jobs.ChildJob`, can be
+canceled while it runs (:meth:`JobWorker.cancel`); a job that runs in the thread itself cannot. The
+window starts no job of the first kind yet and offers no cancel. It does not wait for a running
+job when it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from typing import Literal
 
 from PySide6.QtCore import QThread, Signal
 
+from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.report_export import (
     ProjectReplacedError,
@@ -38,6 +41,7 @@ from mrfoundry.app.report_export import (
     render_loaded_report_html,
     write_report_bytes,
 )
+from mrfoundry.app.solver_process import JobCancelledError
 from mrfoundry.app.touching_faces import precompute_touching_faces
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
@@ -413,7 +417,11 @@ def export_step(
 
 
 class JobWorker(QThread):
-    """Run one job in a background thread."""
+    """Run one job in a background thread.
+
+    A worker runs its job once. The job ends with exactly one of the signals :attr:`succeeded`,
+    :attr:`failed` and :attr:`canceled`.
+    """
 
     stage_changed = Signal(str)
     """The job entered a new stage (a ``STAGE_*`` key)."""
@@ -432,12 +440,42 @@ class JobWorker(QThread):
 
     The window shows ``mrfoundry.app.error_texts.describe_error`` of it and logs the detail.
     """
+    canceled = Signal()
+    """The job was canceled: it gives no result and has changed no file."""
 
     def __init__(self, job: Job | ProgressJob) -> None:
         super().__init__()
         self._job = job
+        self._run_entered = False
         self._last_progress: tuple[int, int] | None = None
         """``(step, total)`` of the last emitted report; ``None`` before one and after a stage."""
+
+    def cancel(self) -> bool:
+        """Cancel the job, from any thread and without waiting; return whether it is canceled.
+
+        ``True``: :attr:`canceled` is emitted, or was already; calling this again gives ``True``
+        again. ``False``: the job ends with the outcome it has without a cancel; when the child
+        process has ended already, stages it reported before may not be shown any more. That is the
+        answer for a job that is not a :class:`~mrfoundry.app.child_jobs.ChildJob`, before
+        ``start()``, once the job has ended in another way, and while it stores its result.
+        """
+        if not isinstance(self._job, ChildJob):
+            return False
+        # From start() on the thread counts as running, even before it enters run().
+        if not (self._run_entered or self.isRunning()):
+            return False
+        return self._job.cancel()
+
+    @property
+    def stored(self) -> bool | None:
+        """Whether the result of the job is in the project file; for a job that has ended.
+
+        A handler of :attr:`failed` can read it: ``True`` means that the analysis was stored and
+        the error came after that. It is :attr:`mrfoundry.app.child_jobs.ChildJob.stored`, which
+        says when ``False`` is not certain. ``None`` for any other job, of which the worker does
+        not know it.
+        """
+        return self._job.stored if isinstance(self._job, ChildJob) else None
 
     def _report_stage(self, stage: str) -> None:
         # The window shows the busy indicator again on a new stage, so the next fraction must
@@ -455,12 +493,16 @@ class JobWorker(QThread):
         self.progress_changed.emit(done, total)
 
     def run(self) -> None:
+        self._run_entered = True
         job = self._job
         try:
             if isinstance(job, ProgressJob):
                 result = job.run(self._report_stage, self._report_progress)
             else:
                 result = job(self._report_stage)
+        except JobCancelledError:
+            self.canceled.emit()
+            return
         except (
             OSError,
             ValueError,
