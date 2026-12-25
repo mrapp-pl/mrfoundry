@@ -1,12 +1,23 @@
 # The solidification results file format
 
-Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 2** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
+Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 3** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
 
 ```python
 from mrfoundry.solid import load_solidification_result, save_solidification_result
 
 save_solidification_result(result, "results.h5")
 result = load_solidification_result("results.h5")
+```
+
+This saves what the solver knows. For a run of the [workflow](solidification-workflow.md) use `save_solidification_run`, which adds the warnings and the provenance of the workflow; `load_solidification_result` reads both files:
+
+```python
+from mrfoundry.workflow import save_solidification_run
+
+save_solidification_run(run, "results.h5")
+result = load_solidification_result("results.h5")
+result.warnings  # all warnings of the run
+result.workflow_provenance["pour_temperature"]["source_keys"]
 ```
 
 Every field of `SolidificationResult` comes back unchanged, floats bit for bit, with NaN and an infinite step limit included. The only exception is a NaN inside a warning, which comes back as the standard NaN.
@@ -20,9 +31,11 @@ Attributes of the root group:
 | Attribute | Type | Value |
 |---|---|---|
 | `format` | text of fixed length | `mrfoundry-solidification-results` |
-| `format_version` | integer | `2` |
+| `format_version` | integer | `3` |
 
 These two attributes keep their name, type and place in every later version, so an older mrFOUNDRY can always tell that a file is newer.
+
+**Versions.** Version 3 added the optional dataset `workflow_provenance_json` and changed nothing else. It needed a new number because the reader of version 2 refuses every dataset it does not know: it would have called such a file damaged, while now it says that the file is newer. Version 2 is still read; a file of version 2 that holds the new dataset is refused. New files always have version 3.
 
 Version 1 had the arrays of the grid in the order `(nx, ny, nz)` and no attribute `axes`. No release wrote it, so there is no reader for it: loading such a file fails with a message that says to run the simulation again.
 
@@ -64,6 +77,7 @@ Scalar datasets with one text of fixed length, UTF-8, strict JSON: no `NaN` or `
 | `run_json` | Everything that is neither an array, a warning nor the provenance; see below. |
 | `warnings_json` | A list of the warnings (`mrfoundry.core.validity.RuleWarning`), each with `code` (a value of `WarningCode` in the same module), `message`, `quantity`, `value` (or `null`) and `valid_range` (`null`, or `min`, `max` and `unit`). A non-finite number is the text `"Infinity"`, `"-Infinity"` or `"NaN"`. |
 | `provenance_json` | `SolidificationResult.provenance`: the solver, the resolved materials, the initial and outer conditions and the settings of the run. |
+| `workflow_provenance_json` | `SolidificationResult.workflow_provenance`: what the workflow knew and the solver does not; see below. Missing in a file saved with `save_solidification_result` from a result of the solver. |
 
 The names in `run_json`:
 
@@ -72,6 +86,16 @@ The names in `run_json`:
 - `thermocouples`: one object per curve with `name`, `position_m`, `cell`, `material` and `interpolated`. If `interpolated` is `true`, the temperature is interpolated between cell centers to `position_m` (within half a cell of a side of the box, where no center lies beyond the point, it is the value of the nearest centers); if it is `false`, a cell of another material or outside the domain is near and the curve is that of the whole cell.
 - `time_step`: `time_step_s`, `limit_s` (a number, or the text `"Infinity"` when no heat can flow), `safety_factor`, `limiting_material` (or `null`) and `step_count`.
 - `end_time_s`, `remelted_cells`, `assumptions` and `source_keys`.
+
+The names in `workflow_provenance_json`, all of them required:
+
+- `workflow`: `name` and `version` of the workflow.
+- `model_sha256`: SHA-256 of the model file, the same as in the `.mrcast` project of the run. It is the link to the model and the project. `null` for a run from a surface mesh.
+- `casting_surface_sha256`: SHA-256 of the surface of the casting: its vertices in m (float64), then its triangles (int64), both little-endian.
+- `pour_temperature` and `mold_temperature`: `value_k`, `source_keys` (empty without a source) and `origin`: `caller` (the inputs of the run), `project_override` (a value set for the project), `profile` (the foundry profile) or `public` (the public data).
+- `estimate`: `cells`, `metal_cells`, `memory_bytes`, `time_step_s`, `time_steps` and `limiting_material`, as estimated before the run. The last three can be `null`. The estimated duration is left out: it is measured on the machine, and two equal runs should give equal files.
+
+**Warnings of a workflow run.** `save_solidification_run` writes all warnings of the run to `warnings_json`, in the order of `SolidificationRun.warnings`. A warning of the import has a code that is not a `WarningCode`. It gets the code `low_confidence`, and its own code goes into the quantity, for example `import.not_watertight`. If its message names the model file, the file says "the model file" instead.
 
 ## 4. Writing
 
@@ -126,4 +150,9 @@ What the checks do not cover: whether the values are plausible (a temperature of
 ## 7. Not in the file
 
 - **The results of observers**, such as the regions of `LiquidRegions` and the fields of `Niyama`. The warnings and the provenance in the file still name them. The caller has to store the results.
-- No link to a `.mrcast` project; how a project refers to a results file is not defined yet.
+- **The warnings and the provenance of the workflow, if the file was saved with `save_solidification_result(run.result, ...)`.** Such a file can look clean although the run said that its result is not reliable. Use `save_solidification_run`.
+- The rest of `SolidificationRun`: the times of the regions, the wall-clock times, the estimated duration, and from its provenance the time of the run, the tool versions, the profile, the grid, the limits, the sand thickness and the hashes of the other bodies.
+- The name of the project and the name and path of the model file. A file that is passed on should not give them away.
+- How a `.mrcast` project refers to a results file is not defined yet.
+
+**Names that are in the file.** The id of the foundry profile can be in the file, in source keys (`profile:<id>@...`) and in warnings, and it can name the foundry. It stays because it is the link to the source of a value. The names of the bodies can be there too, in warnings and in the provenance of the solver. Before you pass a file on, look for both in `warnings`, `provenance` and `workflow_provenance` of the loaded result.
