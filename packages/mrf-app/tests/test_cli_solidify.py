@@ -10,6 +10,7 @@ import io
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -755,6 +756,19 @@ def test_a_link_to_a_new_file_stays_a_link(bench: Bench) -> None:
     assert out.endswith(f"wrote {link}\n")
     assert link.is_symlink()
     load_solidification_result(bench.results)
+
+
+@posix_only
+def test_the_file_has_the_usual_permissions_with_and_without_force(bench: Bench) -> None:
+    # The file is written in a private folder, but others may have to read it.
+    before = os.umask(0o027)
+    try:
+        for force in ((), ("--force",)):
+            bench.results.unlink(missing_ok=True)
+            assert bench.solidify("-o", bench.results, "--yes", *force)[0] == cli.EXIT_OK
+            assert stat.S_IMODE(bench.results.stat().st_mode) == 0o640, force
+    finally:
+        os.umask(before)
 
 
 def test_a_second_ctrl_c_during_the_save_costs_the_file_only(
