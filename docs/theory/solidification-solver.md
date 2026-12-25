@@ -207,6 +207,15 @@ The same mirror explains the error of a mold box that is too small: the heat tha
 back. The run warns when the outer mold cells warm too much (`BOX_HEATING_TOLERANCE` in
 `solver.py`). Cells at a symmetry plane do not count there.
 
+When the change stays within the temperatures given for the sides, those sides can be the cause, and
+the warning says so. It then also gives the largest warming and cooling, if above the limit, of the
+outer cells without a side whose given temperature is more than the limit from that of the mold.
+These are values from the run and not a proof that the metal did it: a warm side also heats the mold
+next to it, in a box of any size. Whether the box is large enough shows in the solidification times
+of a larger one.
+An estimate of how far a side can reach is not used: in a mold of layers with different materials
+the real effect can be larger than in a uniform mold.
+
 A side that is held at a temperature or cooled by convection acts the other way: it draws off heat
 that the sand would have kept, and the metal freezes too soon. The outer cells then stay near the
 temperature of the side, however close the metal is, so the run looks at the heat through the side as

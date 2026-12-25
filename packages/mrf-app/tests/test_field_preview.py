@@ -126,12 +126,12 @@ def _text_actors_in_view(window: "MainWindow") -> list[str]:
     from vtkmodules.vtkRenderingCore import vtkTextActor
 
     assert window.plotter is not None
-    actors = window.plotter.renderer.GetActors2D()
+    props = window.plotter.renderer.GetViewProps()
     texts: list[str] = []
-    for index in range(actors.GetNumberOfItems()):
-        actor = actors.GetItemAsObject(index)
-        if isinstance(actor, vtkTextActor):
-            texts.append(str(actor.GetInput()))
+    for index in range(props.GetNumberOfItems()):
+        prop = props.GetItemAsObject(index)
+        if isinstance(prop, vtkTextActor):
+            texts.append(str(prop.GetInput()))
     return texts
 
 

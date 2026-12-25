@@ -260,6 +260,8 @@ class Setup(_Strict):
     """Voxel edge of each stored analysis, the oldest first."""
     selected_riser_zones: tuple[int, ...] = ()
     """Zones of the last analysis that the engineer selected as carrying a riser."""
+    max_grid_check_voxels: int | None = None
+    """The limit that the application sets for the grid check."""
     has_mold_top: bool = True
     fictitious_gating: FictitiousGating | None = None
 
@@ -622,6 +624,7 @@ def build_context(setup: Setup, folder: Path) -> ToolContext:
         readers=_READERS,
         gating=None if gating is None else EnteredGating(gating.inputs(), mold_top),
         risers=risers,
+        max_grid_check_voxels=setup.max_grid_check_voxels,
     )
 
 
