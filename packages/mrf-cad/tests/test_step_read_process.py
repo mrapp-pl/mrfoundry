@@ -7,16 +7,21 @@ messages, a read past the time limit is stopped, and a crash of the process is r
 from __future__ import annotations
 
 import gc
+import os
 import re
+import signal
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeTorus
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.TopoDS import TopoDS_Shape
 
@@ -426,3 +431,105 @@ def test_a_stopped_read_prints_nothing(tmp_path: Path, capfd: pytest.CaptureFixt
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err == ""
+
+
+# A torus, one number of which is damaged: OCCT does not come to an end on it (#2652).
+_TORUS_VECTOR = "#68 = VECTOR('',#69,1.);"
+_ENDLESS_VECTOR = "#68 = VECTOR('',#69,1.E300);"
+
+# Starts a read of the file in ``sys.argv[1]`` and prints the process ids of itself and of the
+# reader once the read has run for a while without an answer.
+_ENDLESS_READ_SCRIPT = """
+import os, sys, time
+from mrfoundry.cad.step_read_process import _StepReader
+if __name__ == "__main__":
+    reader = _StepReader()
+    assert reader._connection.recv() == "ready"
+    reader._connection.send((sys.argv[1], None, None))
+    if reader._connection.poll(2.0):
+        sys.exit(f"the read came to an end: {reader._connection.recv()!r}")
+    print(os.getpid(), reader._process.pid, flush=True)
+    time.sleep(600.0)
+"""
+
+# How long the reader may go on after its parent was killed.
+_ORPHAN_END_WAIT_S = 10.0
+
+
+def _damaged_torus(tmp_path: Path) -> Path:
+    path = _written(tmp_path, BRepPrimAPI_MakeTorus(0.05, 0.01).Shape(), "torus.step")
+    text = path.read_text(encoding="latin-1")
+    assert text.count(_TORUS_VECTOR) == 1
+    text = text.replace(_TORUS_VECTOR, _ENDLESS_VECTOR)
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+@contextmanager
+def _watched_process(pid: int) -> Iterator[int]:
+    """What :func:`multiprocessing.connection.wait` takes to wait for the end of process ``pid``,
+    which need not be a child. The process is killed at the end of the block.
+
+    A process id alone does not tell the end: an orphan can stay as a zombie in a container.
+    """
+    if sys.platform == "win32":
+        import _winapi
+
+        handle = _winapi.OpenProcess(_winapi.PROCESS_ALL_ACCESS, False, pid)
+        try:
+            yield handle
+        finally:
+            with suppress(OSError):  # it has ended
+                _winapi.TerminateProcess(handle, 1)
+            _winapi.CloseHandle(handle)
+    else:
+        descriptor = os.pidfd_open(pid)
+        try:
+            yield descriptor
+        finally:
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+            os.close(descriptor)
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "win32"), reason="needs a pidfd or a handle")
+def test_the_reader_ends_when_its_parent_is_killed_during_a_read(tmp_path: Path) -> None:
+    path = _damaged_torus(tmp_path)
+    script = tmp_path / "endless.py"
+    script.write_text(_ENDLESS_READ_SCRIPT, encoding="utf-8")
+    with subprocess.Popen(
+        [sys.executable, str(script), str(path)], stdout=subprocess.PIPE, text=True
+    ) as parent:
+        try:
+            assert parent.stdout is not None
+            # Not ``parent.pid``: in a virtual environment on Windows that is only a launcher.
+            parent_pid, reader_pid = map(int, parent.stdout.readline().split())
+            with _watched_process(reader_pid) as reader:
+                assert not wait([reader], 0.0)
+                os.kill(parent_pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                parent.wait()
+                assert wait([reader], _ORPHAN_END_WAIT_S), "the reader outlived its parent"
+        finally:
+            parent.kill()
+
+
+def test_a_reader_outlives_the_thread_that_started_it(tmp_path: Path) -> None:
+    # The app reads in worker threads and keeps the reader for the next one; only the end of the
+    # whole program may end it.
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    readers: list[_StepReader] = []
+
+    def start() -> None:
+        reader = _StepReader()
+        readers.append(reader)
+        assert reader._connection.poll(_READER_START_WAIT_S)
+
+    thread = threading.Thread(target=start)
+    thread.start()
+    thread.join()
+    (reader,) = readers
+    try:
+        assert not wait([reader._process.sentinel], 1.0)
+        assert isinstance(reader.read(path, None, STEP_READ_TIMEOUT_S), tuple)
+    finally:
+        reader.close()
