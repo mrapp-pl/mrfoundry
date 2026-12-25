@@ -5,6 +5,7 @@ a real alloy, foundry or filter, and source keys that name no real source.
 """
 
 import dataclasses
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -156,6 +157,11 @@ def _chart_too_small() -> Result[GatingCalculation]:
     )
 
 
+def _ratio_areas_too_large() -> Result[GatingCalculation]:
+    """A riser of 150 cm3 entered as 150 m3."""
+    return _result(riser_volumes_m3=(150.0,))
+
+
 def _areas_too_large() -> Result[GatingCalculation]:
     """Entered ingates that are together larger than the whole surface of the box."""
     return _result(ingates=(IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0)))
@@ -176,6 +182,7 @@ _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _low_metal,
     _chart_too_small,
     _areas_too_large,
+    _ratio_areas_too_large,
     _open_ingates_too_narrow,
 )
 
@@ -685,6 +692,36 @@ _ABOVE_SURFACE = {
 }
 
 
+_RATIO_ABOVE_SURFACE = {
+    "en": (
+        r"• The areas of all ingates together from the gating ratio, (?P<total>[\d.]+) cm², are "
+        r"larger than the whole surface of the casting, 1000 cm²\. .*above all the riser volumes"
+    ),
+    "pl": (
+        r"• Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu, "
+        r"łącznie (?P<total>[\d,]+) cm², są większe niż cała powierzchnia odlewu, 1000 cm²\. "
+        r".*przede wszystkim objętości nadlewów"
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_areas_of_the_ratio_larger_than_the_casting_are_shown_with_both_areas(
+    shown: _Window, language: str
+) -> None:
+    """The box has 1000 cm2 of surface."""
+    result = _ratio_areas_too_large()
+    (warning,) = [w for w in result.warnings if w.quantity == "ratio_ingate_area_on_casting_m2"]
+    assert warning.value is not None
+    shown.set_language(language)
+    shown.panel.set_result(result)
+    (line,) = [text for text in _warning_lines(shown.panel) if "1000 cm²" in text]
+    found = re.match(_RATIO_ABOVE_SURFACE[language], line)
+    assert found is not None, line
+    shown_cm2 = float(found["total"].replace(",", "."))
+    assert shown_cm2 == pytest.approx(warning.value * 1e4, rel=1e-3)
+
+
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_entered_areas_larger_than_the_casting_are_shown_with_both_areas(
     shown: _Window, language: str
@@ -1040,6 +1077,7 @@ def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:
     assert table.hasFocus()
     assert panel.scroll_area.verticalScrollBar().value() == 0
     QTest.keyClick(table, Qt.Key.Key_End, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(table, Qt.Key.Key_Shift)  # no modifier stays held
     shown.settle()
     item = table.currentItem()
     assert item is not None

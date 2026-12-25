@@ -143,6 +143,15 @@ Limits of the solver:
   to 3 % and 9 to 22 %, with fictitious materials and walls of a whole number of voxels. With other
   walls the error can be larger, in both directions
   ([measurements](../../docs/measurements/solid-convergence.md)).
+- **The time between liquidus and solidus of a cell needs a finer grid than the last solidification
+  time.** It is too long where the freezing zone is only a few voxels wide, also when no other
+  warning comes. The run warns (`freezing_zone_voxels`) about the metal in which that zone is
+  thinner than 4 voxels. An alloy that freezes at one temperature has no such zone, so its runs
+  always warn: that time is then the time the front takes to cross a voxel. The steepest part of
+  the enthalpy curve counts, so an alloy that releases a little heat in a narrow step gets the
+  warning although its times are nearly right. For an alloy with a freezing range there is no
+  warning in metal one or two cells thick, where the width is not known
+  ([measurements](../../docs/measurements/local-solidification-time.md)).
 - **Next to a chill coarse grids can make the times too short or too long**, because the metal
   itself needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that
   the heat crosses until the last solidification time is thinner than 2.5 voxels. In test cases with
@@ -160,8 +169,9 @@ Limits of the solver:
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
   and 8 more for the solid fraction. Ask for few output times on a large grid.
   The results file is as large: float64 without compression, until ADR 0014 settles both.
-- The solution is not yet compared with an analytic solution of freezing: that needs a page of
-  a handbook (`TODO(source)`). The tests use hand calculations and conservation laws.
+- Freezing is compared with an exact solution that we derived
+  ([docs/theory/freezing-reference.md](../../docs/theory/freezing-reference.md)), for flat fronts
+  only. The Neumann solution needs a page of a handbook (`TODO(source)`).
 
 A value outside the material's tables is an error, never an extrapolation; only an enthalpy
 that is outside by no more than the rounding of one time step counts as the end of the table.
@@ -176,11 +186,13 @@ and in a whole run. The liquidus and solidification times are taken between the 
 for both. The benchmark shows that time as well.
 
 **Threads.** Measured with that tool on an idle machine with 4 CPUs, on 9.94 million cells: the
-median step of the NumPy version took 127 ns per cell. The native one took 32 ns with one thread,
-24 ns with two and 12 ns with four (median of three runs; with two they ranged from 17 to 25 ns).
+median step of the NumPy version took 127 ns per cell. The native one took 20 ns with one thread
+(median of seven runs, from 15 to 25 ns), 12 ns with two and 7.5 ns with four (median of three
+runs). It needs long runs of cells of one material along z, as in a casting. Where the material
+changes from cell to cell, a step takes four to five times as long.
 
 **Memory.** On the same grid, where a fifth of the cells is metal, a whole run with the native step
-and one output state needed 84 bytes per cell. The target of ADR 0014 is about 61. The arrays:
+and one output state needed 86 bytes per cell. The target of ADR 0014 is about 61. The arrays:
 
 | Array | Bytes per cell |
 |---|---|
@@ -188,8 +200,9 @@ and one output state needed 84 bytes per cell. The target of ADR 0014 is about 6
 | Temperature and solid fraction of one output state | 16 |
 | Liquidus time and solidification time on the whole grid, for the result | 16 |
 | Indices of the cells of each material and of the outer faces | 8.4 |
-| Indices, crossing times and flags of the metal cells (28 bytes per metal cell) | 5.6 |
-| Material IDs, in the domain and in the native step | 2 |
+| Indices, crossing times, flags and freezing zone of the metal cells (33 bytes per metal cell) | 6.6 |
+| Material IDs in the domain, and the runs of cells of one material in the native step | below 2 |
+| Which cells are metal, for the width of the freezing zone | 1 |
 
-That is about 80. The work memory of the native step is part of the rest. The step alone, material
-IDs included, needs about 2 bytes per cell, the NumPy step 85.
+That is just below 82. The work memory of the native step is part of the rest. The step alone,
+material IDs included, needs about 2 bytes per cell, the NumPy step 85.

@@ -81,7 +81,7 @@ if TYPE_CHECKING:
         HotSpotConvergence,
         NeckComparison,
     )
-    from mrfoundry.analysis.hot_spots import ZoneConnection
+    from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
     from mrfoundry.mesh.errors import CellLimitError
@@ -187,6 +187,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
+    from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
@@ -253,6 +254,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
     messages = _distinct_messages(
+        old_distance_analysis_warnings(record),
         without_repeated_wall(record.warnings, result.warnings),
         imported.warnings,
         result.warnings,
@@ -382,6 +384,8 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
+    for line in _undecided_lines(result.fine):
+        print(line, file=out)
     for neck in comparison.necks:
         print(_neck_comparison_line(neck), file=out)
     # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
@@ -409,6 +413,28 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             if not agree
         ]
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
+
+
+def _undecided_lines(fine: HotSpotAnalysis) -> list[str]:
+    """The undecided share of each zone at h/2 when one warning stands for all of them.
+
+    The list of zones has only those at h."""
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+        zone_list_text,
+    )
+    from mrfoundry.app.feeding_zone_rows import undecided_percent_text
+
+    if all(warning.quantity != HOT_SPOT_UNDECIDED_ZONES_QUANTITY for warning in fine.warnings):
+        return []
+    return [
+        f"undecided: zone {spot.zone} at h/2: {undecided_percent_text(warning.value)} % of V "
+        f"(could be in: {zone_list_text(spot.undecided_with)})"
+        for spot in fine.hot_spots
+        for warning in spot.warnings
+        if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None
+    ]
 
 
 def _necks_verdict(comparison: HotSpotComparison) -> str:
@@ -599,10 +625,19 @@ def _select_analysis(
 
 def _zone_line(row: ZoneRow) -> str:
     position = _POSITION_SEPARATOR.join(row.position_mm)
+    # Values of the warnings of this zone: the list of warnings can have one text for many zones.
+    thick_part = (
+        f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
+    )
+    undecided = (
+        f"V undecided = {row.undecided_percent} % (could be in: {row.undecided_with}), "
+        if row.undecided_percent
+        else ""
+    )
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, "
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"

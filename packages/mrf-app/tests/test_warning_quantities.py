@@ -16,6 +16,7 @@ import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
 from mrfoundry.analysis.modulus import MODULUS_VOLUME_COUNTED_QUANTITIES
+from mrfoundry.mesh.joined_bodies import JoinedBodies, joined_bodies_warning
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
@@ -341,6 +342,51 @@ def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() ->
 
 @pytest.mark.gui
 @pytest.mark.usefixtures("qapp")
+def test_the_joined_bodies_are_listed_with_their_gap_and_place() -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    pairs = tuple(
+        JoinedBodies((0, i), 4, (0.0125, -0.03, 0.0), 0.0004 + 0.0001 * i) for i in range(1, 11)
+    )
+
+    def stored(count: int) -> AnalysisWarning:
+        warning = joined_bodies_warning(pairs[:count], (0.002, 0.002, 0.002))
+        assert warning is not None
+        return AnalysisWarning(
+            code=warning.code.value,
+            message=warning.message,
+            quantity=warning.quantity,
+            value=warning.value,
+        )
+
+    panel = _panel()
+    two = panel.warning_message(stored(2))
+    assert "(pairs of bodies: 2)" in two
+    assert two.endswith(
+        "The gaps: 0.5 mm apart, joined at (12.5; -30; 0) mm | "
+        "0.6 mm apart, joined at (12.5; -30; 0) mm."
+    )
+    unlisted = stored(2).model_copy(update={"message": _SENTINEL})
+    assert panel.warning_message(unlisted).endswith("if they form one casting.")
+    ten = panel.warning_message(stored(10))
+    assert "(pairs of bodies: 10)" in ten
+    assert "The narrowest gaps: 0.5 mm apart" in ten
+    assert ten.count("joined at") == 8
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        panel.decimal_point = lambda: ","
+        polish = panel.warning_message(stored(1))
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert polish.endswith("Szczeliny: 0,5 mm od siebie, połączone w punkcie (12,5; -30; 0) mm.")
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
     warning = AnalysisWarning(code="x", message=_SENTINEL, quantity="not_a_quantity", value=1.0)
 
@@ -406,3 +452,18 @@ def test_the_head_error_of_the_fill_profile_can_have_either_sign() -> None:
     assert polish != panel.warning_message(warning)
     assert "4,8 %" in polish
     assert "{" not in polish
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() -> None:
+    message = _panel().warning_message(_warning("surface_orientation"))
+    assert "was not checked against the model" in message
+    assert "Where bodies overlap, the voxel grid is empty, whatever its spacing" in message
+    assert "Repair the orientation in CAD" in message
+
+    unresolved = AnalysisWarning(
+        code="out_of_range", message="x", quantity="unresolved_surface_fraction", value=0.1
+    )
+    message = _panel().warning_message(unresolved)
+    assert "a finer voxel spacing does not fill the overlap of bodies" in message

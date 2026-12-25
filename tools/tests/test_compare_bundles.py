@@ -245,6 +245,31 @@ def twins(tmp_path: Path) -> tuple[Path, Path]:
     return a, b
 
 
+@pytest.mark.parametrize(
+    ("kind", "in_a", "in_b"),
+    [("different", b"1", b"2"), ("missing", b"1", None), ("extra", None, b"2")],
+)
+def test_one_kind_of_difference_is_enough(
+    tool: ModuleType,
+    twins: tuple[Path, Path],
+    tmp_path: Path,
+    kind: str,
+    in_a: bytes | None,
+    in_b: bytes | None,
+) -> None:
+    """Each kind on its own: with several at once, one that is not counted goes unnoticed."""
+    for root, data in zip(twins, (in_a, in_b), strict=True):
+        if data is not None:
+            _put(root, "g", data)
+    result = tool.compare(*twins)
+    kinds = ("different", "missing", "extra", "different_links")
+    assert [name for name in kinds if getattr(result, name)] == [kind]
+    assert not result.is_identical
+    args = [str(path) for path in (*twins, tmp_path / "out")]
+    assert tool.main([*args, "--fail-on-diff"]) == 1
+    assert tool.main(args) == 0
+
+
 @pytest.fixture
 def unreadable(twins: tuple[Path, Path]) -> Iterator[Callable[[str], None]]:
     """Take all rights from a path in both bundles; they come back after the test."""
