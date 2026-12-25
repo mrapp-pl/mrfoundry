@@ -8,7 +8,9 @@ for display only (rule 1).
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Sequence
+from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
@@ -283,6 +285,14 @@ def format_spacing_range_mm(
     if smallest == largest:
         return smallest
     return f"{smallest}{_EN_DASH}{largest}"
+
+
+_SECTION_SHARE: Final = re.compile(
+    r"\((?P<share>[\d.]+)% of the surface lies on sections thinner than "
+    r"(?P<thickness>[-+\d.e]+) m, at most (?P<limit>[\d.]+)% is tolerated\)"
+)
+"""The part of the hidden-section warning that says how much of the surface is concerned
+(:attr:`mrfoundry.mesh.fill_check.SectionShare.limit_text`)."""
 
 
 class FieldPanel(QDockWidget):
@@ -651,6 +661,24 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
+    def _section_share_text(self, message: str) -> str:
+        """How much of the surface a thinner section concerns, with a leading space.
+
+        The warning has no field for it, so it is read from the English message. Empty where
+        the message does not say it, as in projects stored by an older version.
+        """
+        found = _SECTION_SHARE.search(message)
+        if found is None:
+            return ""
+        return " " + self.tr(
+            "{share} % of the surface lies on sections thinner than {thickness} mm; at most "
+            "{limit} % is tolerated."
+        ).format(
+            share=self.number(found["share"]),
+            thickness=self.mm(float(found["thickness"])),
+            limit=self.number(found["limit"]),
+        )
+
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
@@ -748,7 +776,7 @@ class FieldPanel(QDockWidget):
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
-            ).format(thickness=self.mm(warning.value))
+            ).format(thickness=self.mm(warning.value)) + self._section_share_text(warning.message)
         if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(

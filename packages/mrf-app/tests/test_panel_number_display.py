@@ -5,12 +5,17 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QTranslator
 
 from mrfoundry.app import field_panel as field_panel_module
 from mrfoundry.app.cli_project_edit import _parting_plane_text
 from mrfoundry.app.field_panel import FieldPanel, format_mm
+from mrfoundry.app.languages import translation_binary
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.mesh.generate import generate_voxel_grid
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -176,3 +181,49 @@ def test_given_wall_above_extent_reads_larger_than_the_extent(
         f"The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
         "at its smallest dimension)"
     )
+
+
+@pytest.mark.parametrize(
+    ("language", "sentence"),
+    [
+        (
+            "en",
+            " 2.2 % of the surface lies on sections thinner than 25.93 mm; at most 1 % is tolerated.",
+        ),
+        (
+            "pl",
+            " 2,2 % powierzchni leży na przekrojach cieńszych niż 25,93 mm; dopuszcza się "
+            "najwyżej 1 %.",
+        ),
+    ],
+)
+def test_the_share_of_the_surface_is_read_from_the_real_warning(
+    qapp: "QApplication", language: str, sentence: str
+) -> None:
+    """A fictitious web, 12 mm thick and 6 mm tall, between two flanges (issue #2618)."""
+    flange, web = 0.03, ((0.034, 0.0, 0.03), (0.046, 0.08, 0.036))
+    mesh = boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.08, 0.08, flange)), web, ((0.0, 0.0, 0.036), (0.08, 0.08, 0.066))]
+    )
+    (found,) = generate_voxel_grid(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)).warnings
+    assert found.valid_range is not None
+    warning = AnalysisWarning(
+        code=found.code.value,
+        message=found.message,
+        quantity=found.quantity,
+        value=found.value,
+        valid_min=found.valid_range.min,
+    )
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        panel = FieldPanel()
+        panel.decimal_point = lambda: "," if language == "pl" else "."
+        assert panel.warning_message(warning).endswith(sentence)
+        # A project stored by an older version: its message does not say the share.
+        old = warning.model_copy(update={"message": "x"})
+        assert "%" not in panel.warning_message(old)
+    finally:
+        QCoreApplication.removeTranslator(translator)
