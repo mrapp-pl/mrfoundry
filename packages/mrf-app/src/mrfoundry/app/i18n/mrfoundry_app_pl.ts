@@ -3407,6 +3407,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Jednostka długości pliku: {unit}</translation>
     </message>
     <message>
+        <source>Length unit: {unit}, assumed</source>
+        <translation>Jednostka długości: {unit}, przyjęta domyślnie</translation>
+    </message>
+    <message>
         <source>Size: {x} × {y} × {z} mm</source>
         <translation>Wymiary: {x} × {y} × {z} mm</translation>
     </message>

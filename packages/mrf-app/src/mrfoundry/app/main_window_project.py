@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_mold
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
+from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.project_file_name import project_output_path
@@ -353,12 +354,14 @@ def on_project_saved(window: "MainWindow", path: Path, loaded: object) -> None:
 def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     """Hold ``loaded``, just read from the file or written to it, as the open project.
 
-    Its analyses are listed, keeping the selection.
+    Its analyses are listed, keeping the selection. The model is the same, but the file may hold
+    a newer import step of it, for example after ``mrf import --unit`` in another program.
     """
     window._loaded_project = loaded
     window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
     window.workflow_steps_panel.set_project(loaded)
+    window.model_panel.set_unit_assumed(unit_was_assumed(loaded))
     record = window._shown.record if window._shown is not None else None
     analyses = loaded.project.analyses
     index = analyses.index(record) if record is not None and record in analyses else None

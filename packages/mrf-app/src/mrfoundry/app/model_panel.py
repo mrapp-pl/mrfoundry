@@ -141,6 +141,7 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self._unit_assumed = False
         self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
         """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -164,11 +165,24 @@ class ModelPanel(QDockWidget):
         self.scroll_area = set_scrollable_body(self, body)
         self.retranslate_ui()
 
-    def set_result(self, result: ImportResult | None) -> None:
-        """Describe ``result`` (or nothing) and list its import warnings."""
+    def set_result(self, result: ImportResult | None, *, unit_assumed: bool = False) -> None:
+        """Describe ``result`` (or nothing) and list its import warnings.
+
+        ``unit_assumed`` says that nobody gave the length unit of the model when it was imported.
+        ``result`` cannot tell: for an opened project the model is read again with the unit stored
+        in the project, and only the project's import step knows that it was assumed
+        (:func:`~mrfoundry.app.model_unit.unit_was_assumed`).
+        """
         self._result = result
+        self._unit_assumed = unit_assumed
         self._numbers = None  # read again for the new result; do not keep the old mesh
         self.retranslate_ui()
+
+    def set_unit_assumed(self, unit_assumed: bool) -> None:
+        """Change the mark of an assumed unit; the model stays the same."""
+        if unit_assumed != self._unit_assumed:
+            self._unit_assumed = unit_assumed
+            self.retranslate_ui()
 
     def _mesh_numbers(self) -> _MeshNumbers | None:
         """Return the quantities of the current result, read once per result object."""
@@ -212,7 +226,7 @@ class ModelPanel(QDockWidget):
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
-            self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
+            self.unit_line(result),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
                 x=format_mm(x_m, decimal_point=point),
                 y=format_mm(y_m, decimal_point=point),
@@ -226,6 +240,19 @@ class ModelPanel(QDockWidget):
             # density values for the alloys (partner A); no density source exists yet.
         ]
         return "\n".join(lines)
+
+    def unit_line(self, result: ImportResult) -> str:
+        """Return the length unit of the import.
+
+        An assumed unit is marked with the words of the gating page and is not called the unit of
+        the file, because the file has none.
+        """
+        text = (
+            self.tr("Length unit: {unit}, assumed")
+            if self._unit_assumed
+            else self.tr("Length unit of the file: {unit}")
+        )
+        return text.format(unit=result.source_unit)
 
     def area_line(self) -> str:
         """Return the surface area in cm², or a note that says why it is withheld.
