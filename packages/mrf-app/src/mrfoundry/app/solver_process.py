@@ -409,7 +409,8 @@ def _child_main(
     The parent waits for the end of the child, and an ordinary end first frees every module: 0.15 s
     after a job that loaded SciPy, 0.45 s after one that loaded OCP (#2793). The exit functions
     still run: the one of :mod:`multiprocessing` ends the STEP reader, others remove temporary
-    files. A thread that the job left running is not waited for.
+    files. Nothing else is cleaned up, so a job must end its threads and close its files before it
+    returns: a thread still running is stopped, and its work is lost.
     """
     _run_job(connection, job, args, below_normal_priority, go_ahead)
     atexit._run_exitfuncs()

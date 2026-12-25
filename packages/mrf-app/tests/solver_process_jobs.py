@@ -10,7 +10,7 @@ import os
 import sys
 import threading
 import time
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
 from typing import Any
 
 import numpy as np
@@ -28,18 +28,17 @@ class _WritesWhenFreed:
     def __init__(self, path: str) -> None:
         self._path = path
 
-    # Defaults, because the names of a module can be gone when it is freed.
+    # A default, because the names of a module can be gone when it is freed.
     def __del__(self, open: Any = open) -> None:
         open(self._path, "x").close()
 
 
-_freed_at_exit: _WritesWhenFreed | None = None
-
-
 def note_how_the_process_ends(report: ProgressReport, exit_file: str, freed_file: str) -> None:
-    """``exit_file`` is made by an exit function, ``freed_file`` when this module is freed."""
-    global _freed_at_exit
-    _freed_at_exit = _WritesWhenFreed(freed_file)
+    """``exit_file`` is made by an exit function, ``freed_file`` when Python frees the modules."""
+    # In a module of its own: this one is not freed in the child, not even at an ordinary end.
+    holder = ModuleType("held_until_the_end")
+    vars(holder)["held"] = _WritesWhenFreed(freed_file)
+    sys.modules[holder.__name__] = holder
     atexit.register(lambda: open(exit_file, "x").close())
 
 
