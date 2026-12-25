@@ -149,10 +149,70 @@ def test_an_analysis_missing_from_the_file_is_added_back_with_its_results(
     )
 
 
+def test_two_analyses_with_the_same_results_keep_one_results_file(
+    plate_project: Path, tmp_path: Path
+) -> None:
+    copy = tmp_path / "copy.mrcast"
+    shutil.copyfile(plate_project, copy)
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    _analyze(copy, COARSE_SPACING_M, LATER)
+    held, on_disk = load_project(plate_project), load_project(copy)
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert [record.created_at for record in merged.project.analyses] == [NOW, LATER]
+    assert merged.project.analyses == [*held.project.analyses, *on_disk.project.analyses]
+    assert merged.files == on_disk.files
+
+
 def test_another_casting_model_is_not_merged(plate_project: Path, tmp_path: Path) -> None:
     other = _project(tmp_path, "cube", t0.cube(0.02))
-    with pytest.raises(ProjectMismatchError, match="another casting model"):
+    with pytest.raises(ProjectMismatchError, match="than the open project 'plate'"):
         merge_stored_analyses(load_project(other), load_project(plate_project))
+
+
+def test_the_same_file_name_with_another_content_or_unit_is_another_model(
+    plate_project: Path,
+) -> None:
+    held = load_project(plate_project)
+    model = held.project.casting_model
+    assert model is not None
+    other_content = LoadedProject(
+        project=held.project,
+        provenance=held.provenance,
+        files={**held.files, model.path: held.files[model.path] + b" "},
+    )
+    in_inches = model.model_copy(update={"original_units": "in", "scale_to_m": 0.0254})
+    other_unit = LoadedProject(
+        project=held.project.model_copy(update={"casting_model": in_inches}),
+        provenance=held.provenance,
+        files=held.files,
+    )
+    without_model = LoadedProject(
+        project=held.project.model_copy(update={"casting_model": None}),
+        provenance=held.provenance,
+        files={},
+    )
+    for on_disk in (other_content, other_unit, without_model):
+        with pytest.raises(ProjectMismatchError):
+            merge_stored_analyses(on_disk, held)
+        with pytest.raises(ProjectMismatchError):
+            check_same_model(held, on_disk)
+
+
+def test_projects_without_a_casting_model_are_merged(plate_project: Path) -> None:
+    loaded = load_project(plate_project)
+    base = LoadedProject(
+        project=loaded.project.model_copy(update={"casting_model": None}),
+        provenance=loaded.provenance,
+        files={},
+    )
+    on_disk = LoadedProject(
+        project=base.project.model_copy(update={"alloy_id": "alloy_a"}),
+        provenance=base.provenance,
+        files={},
+    )
+    assert merge_stored_analyses(on_disk, base, base).project == on_disk.project
 
 
 def test_check_same_model_accepts_the_same_model_and_rejects_another(
@@ -163,7 +223,7 @@ def test_check_same_model_accepts_the_same_model_and_rejects_another(
     check_same_model(load_project(plate_project), held)  # extra analyses are not a mismatch
 
     other = _project(tmp_path, "cube", t0.cube(0.02))
-    with pytest.raises(ProjectMismatchError, match="another casting model"):
+    with pytest.raises(ProjectMismatchError, match="than the open project 'plate'"):
         check_same_model(load_project(other), held)
 
 
@@ -185,6 +245,51 @@ def test_merging_the_same_held_project_twice_changes_nothing_more(
     assert second_merge.project.analyses == first_merge.project.analyses
     assert second_merge.files == first_merge.files
     assert second_merge.provenance == first_merge.provenance
+
+
+def test_analyses_without_a_results_file_are_merged_once(plate_project: Path) -> None:
+    run_distance_analysis(
+        plate_project, COARSE_SPACING_M, store_field=False, registry=STL_ONLY, now=NOW
+    )
+    on_disk = load_project(plate_project)
+    run_distance_analysis(
+        plate_project, FINER_SPACING_M, store_field=False, registry=STL_ONLY, now=LATER
+    )
+    held = load_project(plate_project)
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged.project.analyses == held.project.analyses
+    assert [record.spacing_m[0] for record in merged.project.analyses] == [
+        COARSE_SPACING_M,
+        FINER_SPACING_M,
+    ]
+    # The file is older than the project in memory, which says when it was last changed.
+    assert merged.project.modified_at == LATER
+
+
+def test_the_same_analysis_with_other_results_is_kept_next_to_the_stored_one(
+    plate_project: Path,
+) -> None:
+    # Equal records do not make equal fields: the held bytes must not be taken as stored.
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    held = load_project(plate_project)
+    old_name = held.project.analyses[0].results_file
+    assert old_name is not None
+    new_name = next_results_file(held.files)
+    stored = _stored_under(held, old_name, new_name)
+    on_disk = LoadedProject(
+        project=stored.project,
+        provenance=stored.provenance,
+        files={**stored.files, new_name: stored.files[new_name] + b" "},
+    )
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    names = {record.results_file for record in merged.project.analyses}
+    assert names == {old_name, new_name}
+    assert merged.files[old_name] == held.files[old_name]
+    assert merged.files[new_name] == on_disk.files[new_name]
 
 
 def test_a_results_file_stored_under_another_name_is_not_kept_under_its_old_name(

@@ -209,6 +209,7 @@ def test_a_box_by_hand_from_end_to_end() -> None:
     assert result.unit == "m2"
     assert _found(result) == [(WarningCode.LOW_CONFIDENCE, RISER_VOLUME_QUANTITY)]
     assert "casting alone" in result.warnings[0].message
+    assert result.warnings[0].value == pytest.approx(0.0005)
     assert result.source_keys == (
         "FakeSolid2000",
         "FakeS2000",
@@ -424,6 +425,8 @@ def test_a_low_metal_level_gives_warnings_and_a_result() -> None:
         (WarningCode.LOW_CONFIDENCE, POURED_MASS_QUANTITY),
     ]
     assert "share of its volume" in _warning(result, rules.HEAD_QUANTITY).message
+    # 16 kg of casting and 5 kg of gating system.
+    assert _warning(result, POURED_MASS_QUANTITY).value == pytest.approx(21.0)
     # The accuracy limit of the literature formula does not concern the choke.
     ratio = _warning(result, rules.HEAD_RATIO_QUANTITY)
     assert ratio.message.startswith("literature effective head (G1), given for comparison only")
@@ -463,6 +466,26 @@ def test_a_gate_level_outside_the_casting_is_reported_once() -> None:
         (WarningCode.LOW_CONFIDENCE, INGATE_LEVEL_QUANTITY),
     ]
     assert "comparison" not in result.warnings[0].message
+
+
+def test_the_literature_head_counts_only_the_part_of_the_casting_that_fills() -> None:
+    # The gate is 0.05 m below the casting: the metal rises to 0.08 m of its height of 0.1 m.
+    # H = 0.13 m, and H_eff = H - P'^2 / (2 C') with P' = C' = 0.08 m.
+    result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=-0.05, metal_level_m=0.08))
+    assert result.value.literature_effective_head_m == pytest.approx(0.09)
+
+
+def test_only_a_finding_of_an_earlier_step_with_the_same_value_is_left_out() -> None:
+    def warning(value: float, message: str) -> RuleWarning:
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE, quantity="head_m", value=value, message=message
+        )
+
+    first, again, other = warning(1.0, "first"), warning(1.0, "again"), warning(2.0, "other")
+    steps = gating_module._Steps()
+    steps.warn(first)
+    steps.warn(again, other)
+    assert steps.warnings == [first, other]
 
 
 def test_missing_sources_are_named_once_each_and_do_not_stop_the_calculation() -> None:
@@ -618,6 +641,26 @@ def test_a_filter_with_the_choke_at_the_ingates_gives_a_warning() -> None:
     assert _sizing(without).filters is None
 
 
+def test_a_filter_with_one_criterion_has_the_area_of_that_criterion() -> None:
+    capacity = FilterInput(count=2, capacity_kg_per_m2=SourcedValue(10_000.0, ("FakeC2000",)))
+    result = calculate_gating(BOX, UP_Z, _inputs(filters=capacity))
+    filters = _sizing(result).filters
+    assert filters is not None
+    # 25 kg / 10000 kg/m2 on two filters.
+    assert filters.required_m2 == pytest.approx(1.25e-3)
+    assert filters.from_choke_m2 is None
+    assert _found(result) == [(WarningCode.LOW_CONFIDENCE, RISER_VOLUME_QUANTITY)]
+
+    ratio = FilterInput(count=2, filter_to_choke_ratio=SourcedValue(4.0, ("FakeK2000",)))
+    result = calculate_gating(BOX, UP_Z, _inputs(filters=ratio))
+    filters = _sizing(result).filters
+    assert filters is not None
+    # 4 times the choke of the calculation by hand, on two filters.
+    assert filters.required_m2 == pytest.approx(2.0 * 5.2302360e-4)
+    assert filters.from_capacity_m2 is None
+    assert _found(result) == [(WarningCode.LOW_CONFIDENCE, RISER_VOLUME_QUANTITY)]
+
+
 # ---------------------------------------------------------------------------
 # Ingates
 # ---------------------------------------------------------------------------
@@ -636,6 +679,14 @@ def test_the_ingates_are_moved_to_the_surface_and_their_levels_are_checked() -> 
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.value == pytest.approx(0.03)
     assert "from 0 m to 0.03 m" in warning.message
+
+
+def test_the_ingate_farthest_from_the_gate_level_can_lie_below_it() -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, 0.07)))
+    result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=0.05, ingates=ingates))
+    warning = _warning(result, INGATE_LEVEL_QUANTITY)
+    assert warning.value == pytest.approx(-0.05)
+    assert "from -0.05 m to 0.02 m" in warning.message
 
 
 @pytest.mark.parametrize(("gate", "offset"), [(0.0, 0.1), (0.1, -0.1)], ids=["above", "below"])
@@ -665,6 +716,9 @@ def test_an_ingate_that_the_metal_does_not_reach_gives_a_warning(level: float) -
     assert warning.valid_range is not None
     assert warning.value is not None
     assert not warning.valid_range.contains(warning.value)
+    # Dry from 1e-6 of the largest coordinate, 0.2 m, below the metal level.
+    assert warning.valid_range.max == pytest.approx(-2e-7)
+    assert warning.valid_range.max < -1e-6 * 0.2
     assert warning.message.startswith("ingate 2 of 2")
     assert _sizing(result).choke_area_m2 > 0.0
 
@@ -778,16 +832,18 @@ def test_a_renumbered_warning_is_otherwise_that_of_the_rule() -> None:
     ]
 
 
-@pytest.mark.parametrize("base", [0.0, 10.0], ids=["at the origin", "10 m above it"])
+@pytest.mark.parametrize(
+    "base", [0.0, 10.0, -10.0], ids=["at the origin", "10 m above it", "10 m below it"]
+)
 @pytest.mark.parametrize(
     ("share_of_tolerance", "left_out"), [(0.0, True), (-0.5, True), (-2.0, False), (2.0, True)]
 )
 def test_the_metal_level_itself_counts_as_dry_within_rounding(
     base: float, share_of_tolerance: float, left_out: bool
 ) -> None:
-    # The tolerance is 1e-6 of the largest coordinate: 0.2 m, or 10.1 m.
+    # The tolerance is 1e-6 of the largest coordinate: 0.2 m, 10.1 m, or 10 m below the origin.
     mesh = _box((0.0, 0.0, base), (0.2, 0.1, base + 0.1))
-    level = base + 0.05 + share_of_tolerance * 1e-6 * max(0.2, base + 0.1)
+    level = base + 0.05 + share_of_tolerance * 1e-6 * max(0.2, abs(base), base + 0.1)
     result = calculate_gating(
         mesh,
         UP_Z,
@@ -801,6 +857,20 @@ def test_the_metal_level_itself_counts_as_dry_within_rounding(
     assert placement.left_out is left_out
     assert (_sizing(result).velocities is None) is left_out
     assert (INGATE_ABOVE_METAL_QUANTITY in {w.quantity for w in result.warnings}) is left_out
+
+
+def test_a_dry_ingate_keeps_the_warnings_and_the_source_of_the_velocity_limit() -> None:
+    limit = VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(0.5, ("FakeLimit2000",)), verified=False
+    )
+    result = _with_dry_ingates((1e-4, True), (3e-4, False), velocity_limit=limit)
+    assert "FakeLimit2000" in result.source_keys
+    # 4.4642857e-4 m3/s through 3e-4 m2.
+    exceeded = _warning(result, rules.INGATE_VELOCITY_QUANTITY)
+    assert exceeded.value == pytest.approx(1.4880952)
+    assert exceeded.message.startswith("ingate 2 of 2: ")
+    unverified = _warning(result, rules.VELOCITY_LIMIT_QUANTITY)
+    assert unverified.code is WarningCode.UNVERIFIED_THRESHOLD
 
 
 def test_a_dry_ingate_keeps_its_area_from_the_gating_ratio() -> None:
@@ -1015,6 +1085,9 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     assert warning.value == pytest.approx(total_share * choke)
     assert warning.valid_range is not None
     assert not warning.valid_range.contains(total_share * choke)
+    # Wider ingates change the choke only where the ingates are the choke.
+    assert warning.valid_range.min == choke
+    assert warning.valid_range.max == (choke if system_type == "pressurized" else math.inf)
     assert f"is {side} than the calculated choke" in warning.message
     assert (_LESS_FLOW if side == "narrower" else _MORE_FLOW) in warning.message
 
@@ -1570,6 +1643,10 @@ def test_input_that_gives_nothing_to_calculate_is_an_error(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         calculate_gating(BOX, UP_Z, _inputs(**changes))
+
+
+def test_the_largest_number_of_ingates_is_accepted() -> None:
+    assert len(gating_module._checked_ingates(INGATES[:1] * rules.MAX_COUNT)) == 1000
 
 
 def test_overlapping_bodies_have_no_mass_so_they_are_an_error() -> None:
