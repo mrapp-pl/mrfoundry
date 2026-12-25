@@ -59,6 +59,7 @@ class _Settings(ctypes.Structure):
         ("max_cycles", ctypes.c_int64),
         ("coarse_sweeps", ctypes.c_int64),
         ("levels", ctypes.c_int64),
+        ("plain_sweeps", ctypes.c_int64),
         ("threads", ctypes.c_int64),
     ]
 
@@ -90,6 +91,7 @@ class Method:
         conductivity: ``"start"``, ``"extrapolated"`` or ``"end"`` of the step.
         tolerance_k: the sweeps stop when the residual, over the sensible capacity, is below it.
         levels: number of coarse grids; zero means sweeps alone.
+        plain_sweeps: sweeps before the coarse grids are made, which many steps can do without.
         extrapolate: whether the solve begins at the extrapolated temperatures.
         samples: states that the solver and its observers see per step. Those inside a step come
             from the parabola in time through the last three enthalpies of a cell.
@@ -103,6 +105,7 @@ class Method:
     conductivity: str = "extrapolated"
     tolerance_k: float = 0.1
     levels: int = 3
+    plain_sweeps: int = 2
     coarse_sweeps: int = 1
     max_cycles: int = 200
     threads: int = 1
@@ -222,6 +225,7 @@ class ImplicitStep:
             max_cycles=m.max_cycles,
             coarse_sweeps=m.coarse_sweeps,
             levels=m.levels,
+            plain_sweeps=m.plain_sweeps,
             threads=m.threads,
         )
         report = _Report()
@@ -429,26 +433,29 @@ def run_implicit(
     )
 
 
-def explicit_ns_per_cell(case: Case, threads: int, repeats: int = 5) -> float:
-    """Shortest time of one step of the present solver over its cells, just after pouring."""
+def explicit_ns_per_cell(run: Outcome, case: Case, threads: int, repeats: int = 10) -> float:
+    """Mean time of one step of the present solver over its cells, from the end of ``run``."""
     problem = solver.set_up_run(
         make_domain(case), make_materials(case), FILL, make_outer(case), None
     )
     step = NativeUpdateStep(problem.problem, threads=threads)
-    initial_h, initial_t = problem.initial_enthalpy_j_per_m3, problem.initial_temperature_k
-    old = ThermalState(
-        problem.problem.per_cell(lambda number, _: initial_h[number]),
-        problem.problem.per_cell(lambda number, _: initial_t[number]),
+    temperature_k = np.nan_to_num(run.end_temperature_k)
+    enthalpy = problem.problem.per_cell(
+        lambda number, cells: problem.problem.enthalpy_tables[number].enthalpy_j_per_m3(
+            temperature_k.reshape(-1)[cells]
+        )
     )
+    old = ThermalState(enthalpy, temperature_k)
     new = ThermalState.empty(old.temperature_k.shape)
     limit_s = step_limit(problem.problem).time_step_s
-    walls_s = []
-    for _ in range(repeats):
-        start = time.perf_counter()
+    clock = time.process_time if threads == 1 else time.perf_counter
+    start = clock()
+    for i in range(repeats + 1):
+        if i == 1:
+            start = clock()  # the first step touches new memory
         step.advance(old, new, 0.5 * limit_s)
-        walls_s.append(time.perf_counter() - start)
         old, new = new, old
-    return 1e9 * min(walls_s) / old.temperature_k.size
+    return 1e9 * (clock() - start) / repeats / old.temperature_k.size
 
 
 def main() -> int:
@@ -461,6 +468,7 @@ def main() -> int:
     parser.add_argument("--ending", type=float, default=0.03)
     parser.add_argument("--tolerance-k", type=float, default=1.0)
     parser.add_argument("--levels", type=int, default=3)
+    parser.add_argument("--plain-sweeps", type=int, default=2)
     parser.add_argument("--observe", action="store_true")
     args = parser.parse_args()
     case = {c.name: c for c in variants(args.voxel_mm / 1e3)}[args.case]
@@ -469,11 +477,11 @@ def main() -> int:
         ending=args.ending,
         tolerance_k=args.tolerance_k,
         levels=args.levels,
+        plain_sweeps=args.plain_sweeps,
         threads=args.threads,
     )
-    explicit_ns = explicit_ns_per_cell(case, args.threads)
     run = run_implicit(case, method, observe=args.observe)
-    explicit_ns = min(explicit_ns, explicit_ns_per_cell(case, args.threads))
+    explicit_ns = explicit_ns_per_cell(run, case, args.threads)
     extra, cells = run.extra, run.extra["cells"]
     ns = 1e9 * run.step_wall_s / cells
     explicit_steps = run.end_time_s / (0.5 * extra["limit_s"])

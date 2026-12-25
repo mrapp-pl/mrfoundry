@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <limits>
 #include <thread>
@@ -24,8 +25,14 @@ namespace {
 using std::size_t;
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
+// One segment of an enthalpy curve: H = h + linear * s + quadratic * s^2, T = t + width * s.
+struct Segment {
+    double t, h, width, linear, quadratic;
+};
+
 struct Curve {
-    std::vector<double> temperature, enthalpy, linear, quadratic;  // H = H_i + A s + B s^2
+    std::vector<double> temperature, enthalpy, linear, quadratic;
+    std::vector<Segment> segments;  // and a last one of zero length, the end of the curve
     std::vector<double> k_temperature, conductivity;
     double capacity = 1.0;  // smallest sensible heat capacity, turns J/m3 into K in the reports
 };
@@ -69,6 +76,7 @@ struct Settings {
     std::int64_t max_cycles;
     std::int64_t coarse_sweeps;
     std::int64_t levels;
+    std::int64_t plain_sweeps;  // sweeps before the first linear correction
     std::int64_t threads;
 };
 
@@ -88,8 +96,7 @@ public:
     std::vector<std::uint8_t> ids;
     double volume, area[3], half[3];
     std::vector<Curve> curves;
-    std::vector<double> contact;
-    size_t contact_size;
+    std::vector<float> contact_f;  // m2 K/W, by 256 * ID + ID of the two cells
     std::vector<OuterFace> outer;
     std::vector<size_t> row_first_outer;  // index into `outer` of the first face of each row
     double low_k, high_k;
@@ -98,6 +105,14 @@ public:
     std::vector<float> zero_k;
     std::vector<double> zero_t;
     int threads = 1;
+
+    // Processor time of the process with one thread, which other programs on the machine disturb
+    // little; the time on the clock with more.
+    [[nodiscard]] double seconds() const {
+        if (threads == 1) return static_cast<double>(std::clock()) / CLOCKS_PER_SEC;
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        return std::chrono::duration<double>(now).count();
+    }
 
     template <class F>
     void planes(size_t count, const F& work) {
@@ -127,19 +142,15 @@ public:
     // The temperature T with H(T) + g * T = target: the exact root on the segment of the curve
     // that holds it, a plateau included. g = 0 gives T(H). Beyond the ends: the end.
     static double solve_cell(const Curve& c, double g, double target) {
-        const auto& t = c.temperature;
-        const auto& h = c.enthalpy;
-        const size_t last = t.size() - 1;
-        if (target <= h[0] + g * t[0]) return t[0];
-        size_t i = 0;
-        while (i < last && target >= h[i + 1] + g * t[i + 1]) ++i;
-        if (i == last) return t[last];
-        const double width = t[i + 1] - t[i];
-        const double slope = c.linear[i] + g * width;
-        const double r = (target - (h[i] + g * t[i])) / slope;
-        const double q = c.quadratic[i] / slope;
-        const double s = q == 0.0 ? r : 2.0 * r / (1.0 + std::sqrt(std::max(1.0 + 4.0 * q * r, 0.0)));
-        return t[i] + width * std::min(s, 1.0);
+        const Segment* segment = c.segments.data();
+        const Segment* last = segment + c.segments.size() - 1;
+        if (target <= segment->h + g * segment->t) return segment->t;
+        while (segment < last && target >= segment[1].h + g * segment[1].t) ++segment;
+        if (segment == last) return last->t;
+        const double rise = target - (segment->h + g * segment->t);
+        const double slope = segment->linear + g * segment->width;
+        const double root = std::sqrt(std::max(slope * slope + 4.0 * segment->quadratic * rise, 0.0));
+        return segment->t + segment->width * std::min(2.0 * rise / (slope + root), 1.0);
     }
 
     // The enthalpies that belong to a temperature, from `low` to `high` (equal but on a plateau),
@@ -164,27 +175,37 @@ public:
 
     // Conductances with the conductivities at `at`, times `factor`; the outer faces too.
     void conductances(const double* at, double factor) {
-        const double scale[3] = {area[0] * factor, area[1] * factor, area[2] * factor};
+        const float scale[3] = {static_cast<float>(area[0] * factor), static_cast<float>(area[1] * factor),
+                                static_cast<float>(area[2] * factor)};
+        const float width[3] = {static_cast<float>(half[0]), static_cast<float>(half[1]),
+                                static_cast<float>(half[2])};
         planes(nx, [&](size_t begin, size_t end, size_t) {
-            std::vector<double> here(plane), next(plane);
-            const auto resistivity = [&](size_t x, std::vector<double>& out) {
-                for (size_t i = 0; i < plane; ++i) {
-                    const size_t c = x * plane + i;
-                    out[i] = ids[c] ? 1.0 / conductivity(curves[ids[c]], at[c]) : 0.0;
-                }
+            std::vector<float> here(plane), next(plane), touch(nz);
+            const auto resistivity = [&](size_t x, std::vector<float>& out) {
+                const std::uint8_t* id = &ids[x * plane];
+                const double* t = at + x * plane;
+                for (size_t i = 0; i < plane; ++i)
+                    out[i] = id[i] ? static_cast<float>(conductivity(curves[id[i]], t[i])) : 1.0F;
+                for (size_t i = 0; i < plane; ++i) out[i] = 1.0F / out[i];
+            };
+            // The conductances from a row of cells to the row `stride` cells on.
+            const auto row = [&](const std::uint8_t* id, size_t stride, const float* one,
+                                 const float* other, int a, size_t n, float* k) {
+                for (size_t z = 0; z < n; ++z)
+                    touch[z] = contact_f[(static_cast<size_t>(id[z]) << 8U) | id[z + stride]];
+                const float w = width[a], f = scale[a];
+                for (size_t z = 0; z < n; ++z) k[z] = f / (w * (one[z] + other[z]) + touch[z]);
             };
             resistivity(begin, next);
             for (size_t x = begin; x < end; ++x) {
                 std::swap(here, next);
                 if (x + 1 < nx) resistivity(x + 1, next);
                 for (size_t y = 0; y < ny; ++y) {
-                    for (size_t z = 0; z < nz; ++z) {
-                        const size_t i = y * nz + z, c = x * plane + i;
-                        const double* row = &contact[ids[c] * contact_size];
-                        kx[c] = x + 1 < nx ? static_cast<float>(scale[0] / (half[0] * (here[i] + next[i]) + row[ids[c + plane]])) : 0.0F;
-                        ky[c] = y + 1 < ny ? static_cast<float>(scale[1] / (half[1] * (here[i] + here[i + nz]) + row[ids[c + nz]])) : 0.0F;
-                        kz[c] = z + 1 < nz ? static_cast<float>(scale[2] / (half[2] * (here[i] + here[i + 1]) + row[ids[c + 1]])) : 0.0F;
-                    }
+                    const size_t i = y * nz, c = x * plane + i;
+                    const std::uint8_t* id = &ids[c];
+                    if (x + 1 < nx) row(id, plane, &here[i], &next[i], 0, nz, &kx[c]);
+                    if (y + 1 < ny) row(id, nz, &here[i], &here[i + nz], 1, nz, &ky[c]);
+                    row(id, 1, &here[i], &here[i + 1], 2, nz - 1, &kz[c]);
                 }
             }
         });
@@ -518,13 +539,12 @@ public:
 
     void advance(const double* h_old, const double* t_old, double* h_new, double* t_new,
                  const Settings& set, Report& report) {
-        using Clock = std::chrono::steady_clock;
         threads = static_cast<int>(set.threads);
         report = {};
-        auto since = Clock::now();
+        double since = seconds();
         const auto lap = [&](Phase phase) {
-            const auto now = Clock::now();
-            report.phase_s[phase] += std::chrono::duration<double>(now - since).count();
+            const double now = seconds();
+            report.phase_s[phase] += now - since;
             since = now;
         };
         // On entry h_new and t_new hold the state before the last step (or anything, when
@@ -551,7 +571,7 @@ public:
         const double factor = set.weight_s / volume;
         conductances(set.conductivity_mode == 0 ? t_old : t_new, factor);
         const size_t count = static_cast<size_t>(set.levels);
-        if (count) build_coarse(count);
+        bool built = false;
         lap(kSetup);
         double before = kInfinity;
         for (;;) {
@@ -563,14 +583,17 @@ public:
             if (left <= set.tolerance_k || report.cycles >= set.max_cycles) break;
             if (set.conductivity_mode == 2) {
                 conductances(t_new, factor);
-                if (count) build_coarse(count);
+                built = false;
                 lap(kSetup);
             }
             // Where cells pass corners of their curves, the linear correction can undo what the
             // sweeps gain. The sweeps alone always converge, so a cycle without it follows.
             const bool stalled = left > 0.5 * before;
             before = stalled ? kInfinity : left;
-            if (!count || stalled) continue;
+            if (!count || stalled || report.cycles <= set.plain_sweeps) continue;
+            if (!built) build_coarse(count);
+            built = true;
+            lap(kSetup);
             restrict_residual(h_new, t_new);
             lap(kResidual);
             coarse_cycle(0, static_cast<int>(set.coarse_sweeps));
@@ -666,7 +689,7 @@ public:
                        const Settings& set, std::int64_t order, Report& report) {
         report = {};
         threads = static_cast<int>(set.threads);
-        const auto start = std::chrono::steady_clock::now();
+        const double start = seconds();
         conductances(t_old, set.weight_s / volume);
         for (size_t c = 0; c < cells; ++c) h_new[c] = ids[c] ? h_old[c] : 0.0;
         std::vector<std::vector<size_t>> faces_of(3);
@@ -707,7 +730,7 @@ public:
             if (ids[c]) report.lowest_k = std::min(report.lowest_k, t_new[c]), report.highest_k = std::max(report.highest_k, t_new[c]);
         }
         report.outer_heat_w = heat.value() / (set.weight_s / volume);
-        report.phase_s[kLines] = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        report.phase_s[kLines] = seconds() - start;
     }
 };
 
@@ -724,8 +747,10 @@ void* make_solver(const std::int64_t* shape, const double* spacing, const std::u
     s->ids.assign(ids, ids + s->cells);
     s->volume = spacing[0] * spacing[1] * spacing[2];
     for (int a = 0; a < 3; ++a) s->area[a] = s->volume / spacing[a], s->half[a] = spacing[a] / 2.0;
-    s->contact_size = static_cast<size_t>(contact_size);
-    s->contact.assign(contact, contact + contact_size * contact_size);
+    s->contact_f.assign(256 * 256, std::numeric_limits<float>::infinity());
+    for (std::int64_t i = 0; i < contact_size; ++i)
+        for (std::int64_t j = 0; j < contact_size; ++j)
+            s->contact_f[static_cast<size_t>(256 * i + j)] = static_cast<float>(contact[i * contact_size + j]);
     s->curves.resize(256);
     s->low_k = low_k, s->high_k = high_k;
     s->kx.resize(s->cells), s->ky.resize(s->cells), s->kz.resize(s->cells);
@@ -746,6 +771,9 @@ void add_material(void* solver, std::int64_t id, std::int64_t nodes, const doubl
     c.k_temperature.assign(k_temperature, k_temperature + points);
     c.conductivity.assign(conductivity, conductivity + points);
     c.capacity = capacity;
+    for (std::int64_t i = 0; i + 1 < nodes; ++i)
+        c.segments.push_back({temperature[i], enthalpy[i], temperature[i + 1] - temperature[i], linear[i], quadratic[i]});
+    c.segments.push_back({temperature[nodes - 1], enthalpy[nodes - 1], 0.0, 1.0, 0.0});
 }
 
 // All outer faces, sorted by cell.
