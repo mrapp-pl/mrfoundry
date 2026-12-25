@@ -368,8 +368,8 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     two = panel.warning_message(stored(pairs[:2]))
     assert "(pairs of bodies: 2)" in two
     assert (
-        "The gaps: 0.5 mm at (12.5; -30; 0) mm: joined by the grid | "
-        "0.6 mm at (12.5; -30; 0) mm: kept apart." in two
+        "The gaps: 0.5 mm at (12.5; -30; 0) mm: bodies joined by the grid | "
+        "0.6 mm at (12.5; -30; 0) mm: bodies kept apart." in two
     )
     assert joined in two
     assert apart in two
@@ -393,8 +393,38 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
         polish = panel.warning_message(stored(pairs[:2]))
     finally:
         QCoreApplication.removeTranslator(translator)
-    assert "Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: połączone przez siatkę | " in polish
-    assert "przekątną woksela (3,464 mm)" in polish
+    assert polish == (
+        "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: "
+        "2). Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: bryły połączone przez siatkę | 0,6 mm "
+        "w punkcie (12,5; -30; 0) mm: bryły rozdzielone. Bryły połączone przez siatkę są "
+        "traktowane jak jeden odlew: przewężenie lub droga zasilania między nimi może przebiegać "
+        "przez formę, a wyznaczenie najcieńszej ścianki może być niemożliwe. Bryły rozdzielone nie "
+        "zasilają się nawzajem. Gdy dwie bryły leżą naprzeciw siebie bliżej niż jedna przekątna "
+        "woksela (3,464 mm), odległości w całym odlewie mogą być za duże nawet o około tyle, a "
+        "obok szczeliny jeszcze bardziej. Jeśli bryły stanowią całość, na przykład nadlew i "
+        "odlew, połącz je w CAD. Jeśli szczelina jest zamierzona, podaj rozmiar woksela mniejszy "
+        "niż szczelina: siatka rozdzieli wtedy bryły."
+    )
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_a_body_gap_of_an_earlier_version_is_still_called_a_gap() -> None:
+    from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY, _body_gap_warning
+
+    new = AnalysisWarning(
+        code="out_of_range",
+        message=_body_gap_warning(0.004).message,
+        quantity=BODY_GAP_QUANTITY,
+        valid_min=0.004,
+    )
+    old = new.model_copy(
+        update={
+            "message": "separate bodies of the model lie less than one voxel diagonal (4 mm) apart"
+        }
+    )
+    assert _panel().warning_message(new).startswith("Bodies of the model that touch or overlap")
+    assert _panel().warning_message(old).startswith("Separate bodies of the model lie less than")
 
 
 @pytest.mark.gui

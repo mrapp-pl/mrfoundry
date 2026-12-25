@@ -163,8 +163,9 @@ slits the grid itself shows them: the neck between the bodies is then too small.
 CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
 surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
 the error smaller but does not bring the distance to the surface back. The analysis warns when it
-measured the old way: "Separate bodies of the casting model nearly touch ...", or, for bodies that
-touch or overlap, "Separate bodies of the model lie less than one voxel diagonal ..."
+measured the old way: "Separate bodies of the casting model nearly touch ..." then also says that
+the distances can be too large. For bodies that touch or overlap the text is "Bodies of the model
+that touch or overlap meet in a sharp notch ..."
 ([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 
 ## Settings
@@ -191,10 +192,11 @@ Distance field panel: those of the import of the model, of the voxel grid and of
 modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
 closed can join two sections into one zone, and the hot spot step cannot see that. When the text
 says that separate bodies nearly touch, do not rely on a neck or a feeding route between bodies
-joined by the grid: it can run through the mold. A riser that is kept apart feeds nothing. Those of the
-grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
-After them come the warnings of the hot spot step, described below. The same text is listed once.
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.
+joined by the grid: it can run through the mold. A riser that is kept apart feeds nothing. Those of
+the grid and of the modulus are explained in
+[troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
+spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
+prints the warnings of the analysis first too.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its

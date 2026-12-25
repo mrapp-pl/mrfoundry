@@ -1107,25 +1107,25 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
     assert panel.analysis is not None
     assert len(panel.analysis.zones) == 1  # the two cubes became one
     assert panel.analysis.warnings == ()  # the hot spot step cannot see it
-    for language, start, joined_start, gap_start in (
+    for language, start, pair in (
         (
             "en",
-            "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
-            "The voxel grid joins separate bodies of the casting model (pairs of bodies: 1)",
-            "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
+            "Separate bodies of the casting model nearly touch but have a gap between them "
+            "(pairs of bodies: 1)",
+            "1 mm at",
         ),
         (
             "pl",
-            "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
-            "Siatka wokseli łączy osobne bryły modelu odlewu (par brył: 1)",
-            "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
+            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "(par brył: 1)",
+            "1 mm",
         ),
     ):
         window.set_language(language)
-        item, joined, gap = _warning_items(panel.warnings_label.text())
+        # One gap, one text: not also a closed gap and one below a voxel diagonal (issue #2681).
+        (item,) = _warning_items(panel.warnings_label.text())
         assert item.startswith(start)
-        assert joined.startswith(joined_start)
-        assert gap.startswith(gap_start)
+        assert pair in item
         assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
 
 
@@ -1133,11 +1133,11 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
     window: MainWindow, tmp_path: Path
 ) -> None:
     _project_of(window, tmp_path, _TWO_CUBES, 4.5)
-    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
-    assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
+    # Two voxels are less than the gap of 1 mm, so this analysis has nothing to warn about.
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.49))
     _wait_idle(window)
     panel = _panel(window)
-    for index, zones, warnings in ((0, 1, 3), (1, 2, 0), (0, 1, 3)):
+    for index, zones, warnings in ((0, 1, 1), (1, 2, 0), (0, 1, 1)):
         window.show_stored_analysis(index)
         _wait_idle(window)
         assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone

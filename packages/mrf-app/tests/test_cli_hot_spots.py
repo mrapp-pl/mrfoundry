@@ -167,14 +167,11 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    line, joined, gap = _warning_lines(captured.err)
-    assert "gaps narrower than a voxel are closed on the grid" in line
-    assert "separate bodies of the model lie less than one voxel diagonal" in gap
-    assert "(1 pair)" in joined
-    assert "1 mm apart, joined at" in joined
-    assert [line, joined, gap] == _stored_warning_lines(project, 1)
+    (line,) = _warning_lines(captured.err)  # one gap, one warning (issue #2681)
+    assert "1 pair (1 joined by the grid, 0 kept apart): 1 mm apart at (" in line
+    assert [line] == _stored_warning_lines(project, 1)
     assert "zones: 1" in captured.out  # the two cubes became one
-    assert _warning_total(captured.out) == 3
+    assert _warning_total(captured.out) == 1
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
@@ -284,10 +281,10 @@ def test_warnings_are_those_of_the_chosen_analysis(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
-    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
-    assert cli.main(["analyze", str(project), "--spacing-mm", "0.55"]) == cli.EXIT_OK
+    # Two voxels are less than the gap of 1 mm, so this analysis has nothing to warn about.
+    assert cli.main(["analyze", str(project), "--spacing-mm", "0.49"]) == cli.EXIT_OK
     assert _stored_warning_lines(project, 2) == []
-    for number, expected in (("1", 3), ("2", 0)):
+    for number, expected in (("1", 1), ("2", 0)):
         capsys.readouterr()
         assert cli.main(["hot-spots", str(project), "--analysis", number]) == cli.EXIT_OK
         captured = capsys.readouterr()

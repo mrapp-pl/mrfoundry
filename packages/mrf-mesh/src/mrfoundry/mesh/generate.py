@@ -220,8 +220,6 @@ from mrfoundry.mesh.alignment import (
 )
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import (
-    UNRESOLVED_GAP_QUANTITY,
-    UNRESOLVED_SURFACE_TOLERANCE,
     BoundaryTest,
     FillCheck,
     LocatedFillCheck,
@@ -1320,17 +1318,16 @@ def generate_voxel_grid(
     body_of_face = separate_bodies(surface_mesh, fill_source.structure) if several else None
     near: tuple[NearBodies, ...] = ()
     if grid.mask.any():
-        found = fill_check_warnings(fill)
         if body_of_face is not None:
             near = near_bodies(surface_mesh, grid, body_of_face, parallel=parallel)
-        # The gap between two bodies has a warning of its own, below.
+        # The gap between two bodies has a warning of its own, below: this one leaves it out.
+        warned = fill
         if near and body_of_face is not None and not fill.gaps_resolved:
             within = closed_gap_share_within_bodies(
                 surface_mesh, grid, body_of_face, fill_source.on_boundary, parallel=parallel
             )
-            if within <= UNRESOLVED_SURFACE_TOLERANCE:
-                found = [w for w in found if w.quantity != UNRESOLVED_GAP_QUANTITY]
-        warnings.extend(found)
+            warned = dataclasses.replace(fill, unresolved_gap_fraction=within)
+        warnings.extend(fill_check_warnings(warned))
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.
         if (

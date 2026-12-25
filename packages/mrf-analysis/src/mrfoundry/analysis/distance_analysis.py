@@ -105,8 +105,9 @@ ANALYSIS_VERSION = "5"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
 
 BODY_GAP_QUANTITY = "body_gap_width"
-"""Quantity name of the warning that separate bodies lie less than one voxel diagonal apart, so
-the field is not measured to the surface (module docstring). It has no value, only the range."""
+"""Quantity name of the warning that bodies that touch or overlap leave a gap below one voxel
+diagonal, so the field is not measured to the surface (module docstring). It has no value, only the
+range."""
 
 STAGE_GRID_GENERATION = "grid_generation"
 """Timing key of the grid generation (measured by the caller)."""
@@ -351,13 +352,13 @@ def _body_gap_warning(diagonal_m: float) -> RuleWarning:
         quantity=BODY_GAP_QUANTITY,
         valid_range=ValidityRange(min=diagonal_m, max=math.inf, unit="m"),
         message=(
-            "separate bodies of the model lie less than one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m))} mm) apart, or touch or overlap and meet "
-            "in a sharp notch, so the distance field of the whole casting is measured to voxel "
-            "centers outside it and not to its surface: distances can be too large by up to about "
-            "one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid "
-            "does not resolve; a finer voxel spacing may help with a gap but not with a notch, and "
-            "bodies that form one casting should be merged in CAD"
+            "bodies of the model that touch or overlap meet in a sharp notch or leave slits "
+            "between them, narrower than one voxel diagonal "
+            f"({format_significant(m_to_mm(diagonal_m))} mm), so the distance field of the whole "
+            "casting is measured to voxel centers outside it and not to its surface: distances can "
+            "be too large by up to about one voxel diagonal, and by more next to gaps, holes, "
+            "voids and notches that the grid does not resolve; bodies that form one casting should "
+            "be merged in CAD"
         ),
     )
 
