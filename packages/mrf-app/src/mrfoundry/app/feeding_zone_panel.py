@@ -576,10 +576,11 @@ class FeedingZonePanel(QDockWidget):
         if analysis is None:
             return ""
         stored = without_repeated_wall(self._stored_warnings, analysis.warnings)
+        subjects = self._zone_subjects(analysis)
         return self._warning_lines(
             [
                 *((warning, None) for warning in stored),
-                *((w, self._zone_subject(analysis, w)) for w in analysis.warnings),
+                *((w, subjects.get(w)) for w in analysis.warnings),
             ]
         )
 
@@ -602,20 +603,21 @@ class FeedingZonePanel(QDockWidget):
             return self.tr("No warnings.")
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
-    def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone ``warning`` of the zones is about; ``None`` for the whole casting.
+    def _zone_subjects(self, analysis: FeedingZoneAnalysis) -> dict[AnalysisWarning, str]:
+        """The zone each warning of the zones is about; one about the whole casting is left out.
 
         A warning stored with the analysis is about the whole casting: a casting of one zone has
-        the same warning for both, and it is listed once.
+        the same warning for both, and it is listed once. Of several zones with an equal warning
+        the first one is named.
         """
-        if warning.quantity in _CASTING_QUANTITIES:
-            return None
-        if any(warning.message == stored.message for stored in self._stored_warnings):
-            return None
+        stored = {warning.message for warning in self._stored_warnings}
+        subjects: dict[AnalysisWarning, str] = {}
         for zone in analysis.zones:
-            if warning in zone.warnings:
-                return self.tr("Zone {zone}").format(zone=zone.zone)
-        return None
+            subject = self.tr("Zone {zone}").format(zone=zone.zone)
+            for warning in zone.warnings:
+                if warning.quantity not in _CASTING_QUANTITIES and warning.message not in stored:
+                    subjects.setdefault(warning, subject)
+        return subjects
 
     def _position(
         self, position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]

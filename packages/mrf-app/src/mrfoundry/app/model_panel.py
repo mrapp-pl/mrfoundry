@@ -80,6 +80,7 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
 class _MeshNumbers:
     """The mesh quantities the panel shows, read once per imported result.
 
+    ``extent_m`` goes through all vertices at every read.
     ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large
     mesh unless a job computed them on the worker thread (``precompute_properties``), and so
     does the touching-face test (:mod:`mrfoundry.app.touching_faces`).
@@ -90,6 +91,7 @@ class _MeshNumbers:
     at its work limit (``touching_check_stopped``), so the mesh area may count such surface.
     """
 
+    extent_m: tuple[float, float, float]
     is_watertight: bool
     area_m2: float | None
     touching_check_stopped: bool
@@ -108,7 +110,9 @@ class _MeshNumbers:
         if is_watertight and not warnings_settle_the_area(result):
             touching = kept_touching_faces(mesh)
         area_reliable = not overlapping and touching is TouchingFaces.NOT_FOUND
+        x_m, y_m, z_m = (float(edge_m) for edge_m in mesh.extent_m)
         return cls(
+            extent_m=(x_m, y_m, z_m),
             is_watertight=is_watertight,
             area_m2=mesh.area_m2 if area_reliable else None,
             touching_check_stopped=touching is TouchingFaces.STOPPED,
@@ -195,16 +199,16 @@ class ModelPanel(QDockWidget):
         if result is None or numbers is None:
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
-        extent_m = mesh.extent_m
+        x_m, y_m, z_m = numbers.extent_m
         point = self.decimal_point()
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
             self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
-                x=format_mm(float(extent_m[0]), decimal_point=point),
-                y=format_mm(float(extent_m[1]), decimal_point=point),
-                z=format_mm(float(extent_m[2]), decimal_point=point),
+                x=format_mm(x_m, decimal_point=point),
+                y=format_mm(y_m, decimal_point=point),
+                z=format_mm(z_m, decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if numbers.is_watertight else self.tr("Watertight: no"),

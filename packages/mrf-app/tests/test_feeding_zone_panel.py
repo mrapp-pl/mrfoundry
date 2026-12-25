@@ -1047,6 +1047,53 @@ def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow)
     assert "is thicker than zone 1 by 0.004 mm" in panel.routes_warnings_label.text()
 
 
+def test_the_zone_of_a_warning_is_found_without_comparing_all_warnings(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2691: the comparisons grew with the square of the number of zones."""
+    from mrfoundry.project import AnalysisWarning
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    analysis = panel.analysis
+    assert analysis is not None
+    count = 40
+
+    def warning(number: int) -> AnalysisWarning:
+        return AnalysisWarning(code="invented", message=f"Invented warning {number}.")
+
+    shared = AnalysisWarning(code="invented", message="Invented warning of two zones.")
+    zones = tuple(
+        replace(
+            analysis.zones[0],
+            zone=number,
+            warnings=(warning(number), shared) if number in (7, 9) else (warning(number),),
+        )
+        for number in range(1, count + 1)
+    )
+    # Equal warnings, but not the same objects as those of the zones.
+    warnings = (*(warning(number) for number in range(1, count + 1)), shared, warning(0))
+    changed = replace(analysis, zones=zones, warnings=warnings)
+
+    compared = 0
+    equal = AnalysisWarning.__eq__
+
+    def counted(self: AnalysisWarning, other: object) -> bool:
+        nonlocal compared
+        compared += 1
+        return equal(self, other)
+
+    panel.set_analysis(changed)
+    monkeypatch.setattr(AnalysisWarning, "__eq__", counted)
+    lines = panel.warnings_text().splitlines()
+    assert compared <= 2 * len(warnings)
+    assert lines[1:] == [
+        *(f"• Zone {number}: Invented warning {number}." for number in range(1, count + 1)),
+        "• Zone 7: Invented warning of two zones.",  # the first of the two zones
+        "• Invented warning 0.",  # of no zone
+    ]
+
+
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
     # Issue #1957, example 2.
     panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=8.0))
