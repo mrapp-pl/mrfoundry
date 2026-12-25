@@ -23,6 +23,7 @@ not depend on where the grid lies: they carry rounding errors only.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -269,7 +270,11 @@ class CellDistance:
         cell is at a corner. Between two parallel faces it is the same everywhere: half their
         distance. The pairs come from the triangles nearest to the eight corners.
         """
-        from trimesh.triangles import closest_point  # heavy: keep it off the import path
+        import trimesh.triangles as trimesh_triangles  # heavy: keep it off the import path
+
+        closest_point: Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]] = (
+            trimesh_triangles.closest_point
+        )
 
         corners = len(_CELL_CORNERS)
         first, second = np.triu_indices(corners)

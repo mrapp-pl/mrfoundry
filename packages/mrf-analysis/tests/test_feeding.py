@@ -47,9 +47,9 @@ def _boxes(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]
     return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
 
 
-def _analyze(mesh: SurfaceMesh, **kwargs: float) -> HotSpotAnalysis:
+def _analyze(mesh: SurfaceMesh, min_prominence_m: float | None = None) -> HotSpotAnalysis:
     grid = generate_voxel_grid(mesh, H).grid
-    return find_hot_spots(distance_field_m(grid), **kwargs)
+    return find_hot_spots(distance_field_m(grid), min_prominence_m=min_prominence_m)
 
 
 # The solids of tests/test_hot_spots.py. Two cubes (100 mm and 60 mm) joined by a

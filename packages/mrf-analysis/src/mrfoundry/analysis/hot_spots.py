@@ -517,6 +517,9 @@ _PASS_SLACK_DIAGONALS: Final = 0.01
 numerical tolerance, about 6 times the variation that :data:`_SAME_PASS_DIAGONALS` names and more
 than the error of the comparison in a cell."""
 
+_BORDER_ROUNDS: Final = 5
+"""How often the borders are drawn again at most (:func:`_split_at_narrowest_stretch`)."""
+
 HOT_SPOT_METHOD_VERSION: Final = "6"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
@@ -893,9 +896,10 @@ def _split_at_narrowest_stretch(
     :data:`_SAME_PASS_DIAGONALS` of the highest one left make one step. A step first gives every
     zone the voxels more than that above its passes, and then divides those down to its lowest
     pass, each to the zone that is nearest along the solid. So all the arms that meet at a junction
-    are divided at once. The voxels below the last pass follow their steepest ascent. A voxel
-    always joins the zone of a neighbor, so every zone is connected. The voxels must be those of
-    one body.
+    are divided at once. The voxels below the last pass follow their steepest ascent. The borders
+    of ``zone`` need not lie at the narrowest places, so the new borders among those voxels are
+    then divided in the same way, up to :data:`_BORDER_ROUNDS` times. A voxel always joins the
+    zone of a neighbor, so every zone is connected. The voxels must be those of one body.
     """
     n = inside.size
     diagonal = float(np.linalg.norm(spacing))
@@ -903,9 +907,6 @@ def _split_at_narrowest_stretch(
     slack = _PASS_SLACK_DIAGONALS * diagonal
     strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
     links = [int(np.dot(o, strides)) for o in _OFFSETS]
-    contacts = _contacts(zone, inside, lookup, strides)
-    if not contacts[0].size:
-        return zone
 
     def centers_m(ids: NDArray[np.integer[Any]]) -> NDArray[np.float64]:
         index = np.stack(np.unravel_index(inside[ids], padded_shape), axis=1) - 1
@@ -914,12 +915,6 @@ def _split_at_narrowest_stretch(
     # What is known of the largest distance in the cell of every voxel: it lies between these two.
     low = values.copy()
     high = values + 0.5 * diagonal
-    # Only the voxels that can hold the pass of their contact.
-    part, first_pass = _contact_parts(contacts, zone, values, inside, padded_shape)
-    can_hold = np.minimum(high[contacts[0]], high[contacts[1]]) >= first_pass[part]
-    at_contact = np.unique(np.concatenate([side[can_hold] for side in contacts]))
-    low[at_contact] = cells.search_m(centers_m(at_contact), values[at_contact])
-    levels = np.sort(_contact_parts(contacts, zone, low, inside, padded_shape)[1])[::-1].tolist()
     result = np.full(n, -1, dtype=np.int32)
     result[peak_voxels] = zone[peak_voxels]
 
@@ -965,19 +960,41 @@ def _split_at_narrowest_stretch(
         if disputed.size:
             result[disputed] = _nearest_zone(disputed, result, inside, lookup, strides, spacing)
 
-    while levels:
-        top = levels[0]
-        step = [level for level in levels if level >= top - tolerance]
-        levels = levels[len(step) :]
-        grow(top + tolerance)
-        grow(step[-1] - slack)
-    # The zone that the steepest ascent of each free voxel reaches.
-    jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
-    while not np.array_equal(following := jump[jump], jump):
-        jump = following
-    result = result[jump]
-    grow(-np.inf)
-    return result
+    for _ in range(_BORDER_ROUNDS):
+        contacts = near, far = _contacts(zone, inside, lookup, strides)
+        if not near.size:
+            break
+        part, first_pass = _contact_parts(contacts, zone, low, inside, padded_shape)
+        # Only the voxels that can hold the pass of their contact. A contact is settled when
+        # none of them is free.
+        can_hold = np.minimum(high[near], high[far]) >= first_pass[part]
+        free = (result[near] < 0) | (result[far] < 0)
+        open_parts = np.zeros(first_pass.size, dtype=bool)
+        open_parts[part[can_hold & free]] = True
+        if not open_parts.any():
+            break
+        can_hold &= open_parts[part]
+        ids = np.unique(np.concatenate([side[can_hold] for side in contacts]))
+        low[ids] = np.maximum(low[ids], cells.search_m(centers_m(ids), values[ids]))
+        passes = _contact_parts(contacts, zone, low, inside, padded_shape)[1][open_parts]
+        levels = np.sort(passes)[::-1].tolist()
+        free_before = np.count_nonzero(result < 0)
+        while levels:
+            top = levels[0]
+            step = [level for level in levels if level >= top - tolerance]
+            levels = levels[len(step) :]
+            grow(top + tolerance)
+            grow(step[-1] - slack)
+        # The zone that the steepest ascent of each free voxel reaches.
+        jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
+        while not np.array_equal(following := jump[jump], jump):
+            jump = following
+        divided, result = result, result[jump]
+        grow(-np.inf)
+        zone, result = result, divided
+        if np.count_nonzero(result < 0) == free_before:
+            break
+    return zone
 
 
 def _contacts(
