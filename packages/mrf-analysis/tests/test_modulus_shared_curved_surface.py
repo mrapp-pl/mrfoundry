@@ -12,13 +12,13 @@ import pytest
 import trimesh
 
 from mrfoundry.analysis.modulus import (
-    MODULUS_SMALLEST_AREA_QUANTITY,
     RegionModulus,
-    _smallest_area_warning,
     casting_modulus,
 )
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import surface_attribution as attribution_module
+from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 
 RADIUS_M = 0.03
 HEIGHT_M = 0.08
@@ -27,7 +27,7 @@ AREA_RTOL = 0.01
 """Error of the facets against the ideal shape, and of the steps between them. A numerical
 tolerance, not a physical constant."""
 
-SPACINGS_M = (0.01, 0.005, 0.0025)
+SPACINGS_M = (0.01, 0.005, 0.0025, 0.00125)
 
 
 def _joined(*parts: trimesh.Trimesh) -> SurfaceMesh:
@@ -108,30 +108,45 @@ def test_the_area_does_not_depend_on_the_voxel_spacing() -> None:
         assert _modulus(mesh, spacing_m).cooling_area_m2 == pytest.approx(expected, rel=1e-9)
 
 
-def test_no_region_has_less_surface_than_a_ball_of_its_volume() -> None:
-    volume = 4.0 / 3.0 * math.pi * RADIUS_M**3
-    area = 4.0 * math.pi * RADIUS_M**2
-    assert _smallest_area_warning(1, volume, area) is None
-    # The volume can be counted in voxels, up to the tolerance of the modulus.
-    assert _smallest_area_warning(1, 1.079 * volume, area) is None
-    warning = _smallest_area_warning(1, 1.081 * volume, area)
-    assert warning is not None
-    assert warning.quantity == MODULUS_SMALLEST_AREA_QUANTITY
-    assert warning.value is not None
-    assert warning.value < 1.0
-
-    # The numbers of the issue.
-    warning = _smallest_area_warning(1, 112.3e-6, 3.1e-4)
-    assert warning is not None
-    assert "cooling area" in warning.message
-    assert "do not use the modulus" in warning.message
-    assert "0.029 times" in warning.message
+@pytest.mark.parametrize("spacing_m", SPACINGS_M)
+def test_three_bodies_on_one_curved_surface_count_it_once(spacing_m: float) -> None:
+    longer = _cylinder(1.5 * HEIGHT_M)
+    parts = (longer, _turned(_cylinder(), 2.0, (0, 0, 1)), _cylinder(0.5 * HEIGHT_M, sections=61))
+    result = _modulus(_joined(*parts), spacing_m)
+    assert result.cooling_area_m2 == pytest.approx(longer.area, rel=AREA_RTOL)
 
 
-def test_a_ball_gives_no_warning_of_its_area() -> None:
+def test_two_shared_bodies_beside_a_separate_one() -> None:
     ball = _ball()
-    # At 10 mm the volume counted in voxels is more than 8 % too large.
-    for spacing_m in SPACINGS_M[1:]:
-        for mesh in (_joined(ball), _joined(ball, _turned(ball, 90.0, (1, 0, 0)))):
-            quantities = {warning.quantity for warning in _modulus(mesh, spacing_m).warnings}
-            assert MODULUS_SMALLEST_AREA_QUANTITY not in quantities
+    # The gap is smaller than a voxel.
+    other = trimesh.creation.box(bounds=[(0.031, -0.02, -0.02), (0.071, 0.02, 0.02)])
+    result = _modulus(_joined(ball, _turned(ball, 90.0, (1, 0, 0)), other), 0.0025)
+    expected = 4.0 * math.pi * RADIUS_M**2 + other.area
+    assert result.cooling_area_m2 == pytest.approx(expected, rel=AREA_RTOL)
+
+
+def test_the_surface_of_one_body_is_not_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: object) -> None:
+        raise AssertionError("one body has no internal surface")
+
+    monkeypatch.setattr(attribution_module, "material_surface", fail)
+    ball = _ball()
+    result = _modulus(_joined(ball), 0.005)
+    assert result.cooling_area_m2 == pytest.approx(ball.area, rel=1e-12)
+    assert result.internal_area_m2 == 0.0
+
+
+@pytest.mark.parametrize("damage", ["open", "orientation"])
+def test_a_surface_that_cannot_be_cut_warns(damage: str) -> None:
+    # An open surface gets no grid of its own, so the grid is that of the sound model.
+    ball = _ball()
+    other = _turned(ball, 90.0, (1, 0, 0))
+    grid = generate_voxel_grid(_joined(ball, other), 0.005, thinnest_wall_m=RADIUS_M).grid
+    faces = np.array(other.faces)
+    if damage == "open":
+        faces = faces[1:]
+    else:
+        faces[0] = faces[0][::-1]
+    mesh = _joined(ball, trimesh.Trimesh(other.vertices, faces, process=False))
+    result = casting_modulus(grid, mesh)
+    assert SURFACE_BODIES_QUANTITY in {warning.quantity for warning in result.warnings}

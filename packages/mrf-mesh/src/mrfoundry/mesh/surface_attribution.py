@@ -36,6 +36,9 @@ label among the 27 voxels around it. A point with no labeled voxel among them li
 part of the solid the grid does not resolve (a wall thinner than a voxel, compare
 :mod:`mrfoundry.mesh.fill_check`); its area is left unattributed and reported.
 
+Separate bodies keep their own surface: only the voxels of the body that the point lies on are
+looked at (:mod:`mrfoundry.mesh.body_parts`, issue #2598).
+
 A point in the layer of cells just beyond the grid (at most one voxel edge outside it along
 each axis) counts as a point of the border voxel next to it: the faces of the casting can
 lie on the border of the grid (the default bounding-box alignment) or a fraction of a voxel
@@ -130,6 +133,7 @@ from mrfoundry.geometry.shells import (
     self_crossing_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh.body_parts import body_parts, divides_the_casting
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -972,6 +976,41 @@ def attribute_label_arrays(
     The results equal those of separate calls. The samples of the surface, the test for inner
     faces and the voxels around the samples do not depend on the labels and are found once.
     """
+    joined = joined_surface(
+        surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)
+    )
+    parts = () if joined is None else body_parts(grid, label_arrays, joined[0])
+    if not parts:
+        return _attribute(grid, label_arrays, surface)
+    by_part = [
+        _attribute(part.grid, [part.labels(labels) for labels in label_arrays], part.surface)
+        for part in parts
+    ]
+    return tuple(_together(areas) for areas in zip(*by_part, strict=True))
+
+
+def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
+    """The areas of the bodies of one casting added up."""
+    by_label: dict[int, float] = {}
+    for area in areas:
+        for label, area_m2 in area.area_by_label_m2.items():
+            by_label[label] = by_label.get(label, 0.0) + area_m2
+    return SurfaceAttribution(
+        area_by_label_m2=dict(sorted(by_label.items())),
+        unattributed_area_m2=math.fsum(area.unattributed_area_m2 for area in areas),
+        total_area_m2=math.fsum(area.total_area_m2 for area in areas),
+        internal_area_m2=math.fsum(area.internal_area_m2 for area in areas),
+        border_width_voxels=max(area.border_width_voxels for area in areas),
+        bodies_known=all(area.bodies_known for area in areas),
+    )
+
+
+def _attribute(
+    grid: VoxelGrid,
+    label_arrays: Sequence[NDArray[np.integer[Any]]],
+    surface: SurfaceMesh | ArrayLike,
+) -> tuple[SurfaceAttribution, ...]:
+    """:func:`attribute_label_arrays` without telling separate bodies apart."""
     if isinstance(surface, SurfaceMesh):
         triangles = checked_triangles(surface.triangles_m)
         bodies, bodies_known = _Bodies.of(surface)
@@ -1035,7 +1074,7 @@ def _attribution(
     unattributed = sums.pop(0, 0.0)
     border_width = 1.0
     if samples.edge_m > edge and (
-        (bodies is not None and bodies.has_bodies) or _has_regions(grid, label_array)
+        (bodies is not None and bodies.has_bodies) or divides_the_casting(grid, label_array)
     ):
         border_width = samples.edge_m / edge
     return SurfaceAttribution(
@@ -1046,16 +1085,6 @@ def _attribution(
         border_width_voxels=border_width,
         bodies_known=bodies_known,
     )
-
-
-def _has_regions(grid: VoxelGrid, labels: NDArray[np.integer[Any]]) -> bool:
-    """Whether the labels divide the casting, so that regions have a border on its surface.
-
-    Taken from the labels, not from the samples: large samples can miss a small region.
-    """
-    top = labels.max(initial=0)
-    in_top = int(np.count_nonzero(labels == top)) if top > 0 else 0
-    return in_top != grid.inside_count or int(np.count_nonzero(labels)) != in_top
 
 
 def _directed_edges(faces: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[np.int64]]:

@@ -112,12 +112,6 @@ Warnings (rule 11)
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
   cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
-* The surface of the region, its contact with other regions included, is smaller than that of a
-  ball of the same volume, ``(36 pi V^2)^(1/3)``. No body has less, so the cooling area or the
-  volume is wrong (issue #2601). ``V`` is first made smaller by the modulus tolerance
-  :data:`MODULUS_VOLUME_DEVIATION_RTOL`, because it can be counted in voxels. The contact is counted
-  from voxel faces, which make it too large rather than too small. Surface left unattributed has
-  its own warning and counts as present here.
 * The region has no voxel, or touches no casting surface: the modulus is undefined
   (``modulus_m`` is ``None``). The value of the warning (0 voxels, 0 m2) lies below the
   range it gives (at least one voxel, a positive cooling area).
@@ -218,7 +212,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.core.limit_text import outside_limit_texts, percent_above_limit_text
+from mrfoundry.core.limit_text import percent_above_limit_text
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -247,7 +241,6 @@ __all__ = [
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
-    "MODULUS_SMALLEST_AREA_QUANTITY",
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
@@ -276,7 +269,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "9"
+MODULUS_METHOD_VERSION: Final = "10"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -285,8 +278,9 @@ surface when all normals of the model are inverted; version 5 samples long, thin
 of the surface by their area; version 6 keeps bodies that share a complete edge apart; version 7
 gives the right area for more bodies that were joined and separated the wrong way round;
 version 8 takes the volume from the exact volume fractions of the voxels instead of their number
-(module docstring, "Volume"); version 9 cuts the surface of bodies that overlap or touch exactly
-where they meet, instead of testing it at sample points."""
+(module docstring, "Volume"); version 9 keeps the metal and the surface of separate bodies with
+their own voxels (:mod:`mrfoundry.mesh.body_parts`); version 10 cuts the surface
+of bodies that overlap or touch exactly where they meet, instead of testing it at sample points."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -358,10 +352,6 @@ _COUNTED_REASONS: Final[Mapping[VolumeFallback, str]] = {
 
 MODULUS_SURFACE_QUANTITY: Final = "modulus_cooling_area"
 """Quantity of the warning that the region touches no casting surface."""
-
-MODULUS_SMALLEST_AREA_QUANTITY: Final = "modulus_area_over_smallest_area"
-"""Quantity of the warning that the region has less surface than any body of its volume can have
-(module docstring, "Warnings"). Its value is the surface over that of the ball."""
 
 MODULUS_VOLUME_QUANTITY: Final = "modulus_region_cells"
 """Quantity of the warning that the region has no voxel."""
@@ -692,11 +682,6 @@ def _region_result(
     surface_warning = _unattributed_surface_warning(region, modulus, cooling, attribution, volumes)
     if surface_warning is not None:
         warnings.append(surface_warning)
-    if modulus is not None:
-        known_area = cooling + contact + attribution.unattributed_area_m2
-        area_warning = _smallest_area_warning(region, volume, known_area)
-        if area_warning is not None:
-            warnings.append(area_warning)
     return RegionModulus(
         region=region,
         modulus_m=modulus,
@@ -766,28 +751,6 @@ def _unattributed_surface_warning(
         value=share,
         valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
         message=f"{text}; give a finer voxel spacing",
-    )
-
-
-def _smallest_area_warning(region: int, volume_m3: float, area_m2: float) -> RuleWarning | None:
-    """The warning that a region has less surface than a ball of its volume (module docstring,
-    "Warnings"), or ``None``."""
-    certain_m3 = volume_m3 / (1.0 + MODULUS_VOLUME_DEVIATION_RTOL)
-    share = area_m2 / math.cbrt(36.0 * math.pi * certain_m3**2)
-    if share >= 1.0:
-        return None
-    share_text, _ = outside_limit_texts(share, 1.0, side="below", value_spec=".3g")
-    return RuleWarning(
-        code=WarningCode.OUT_OF_RANGE,
-        quantity=MODULUS_SMALLEST_AREA_QUANTITY,
-        value=share,
-        valid_range=ValidityRange(min=1.0, max=math.inf, unit="1"),
-        message=(
-            f"do not use the modulus of region {region}, it is too large: its cooling area is too "
-            f"small or its volume is too large for the voxel spacing, because its surface is only "
-            f"{share_text} times that of a ball of the same volume, and no body has less than a "
-            f"ball; join the bodies into one in the CAD program, or give a finer voxel spacing"
-        ),
     )
 
 

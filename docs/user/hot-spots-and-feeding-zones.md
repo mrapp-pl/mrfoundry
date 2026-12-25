@@ -113,6 +113,13 @@ The program gives 9.64 mm and 9.86 mm. Before modulus method version 8 it counte
 or not at all and gave 10.20 mm and 9.59 mm: up to 6 % off, and the smaller cube had the larger
 modulus.
 
+Separate bodies of a model, with mold between them, keep their own metal and their own surface, also
+where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
+metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli of
+10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies into
+one zone, or put the border of two zones inside a body. The warning that the bodies lie less than one
+voxel diagonal apart points to it.
+
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
 between the voxel centers. Its metal is in the volume, but its surface has no voxel near it and is
 missing from the cooling area, so the modulus is too large. The warning about surface without a
