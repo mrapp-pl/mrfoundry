@@ -1294,8 +1294,8 @@ def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> No
     ("end_s", "step_s"), [(1.0, 1e-320), (1e300, 1.0), (1.0, 1e-300), (1e16, 1.0), (2.0**53, 1.0)]
 )
 def test_more_steps_than_a_float_can_count_are_refused(end_s: float, step_s: float) -> None:
-    # Issue #2575: neighboring whole numbers are the same float there, so the search for the exact
-    # count did not end.
+    # Issue #2575: neighboring whole numbers are the same float there, so the count was not exact,
+    # and for far more steps the search for it did not end.
     with pytest.raises(ValueError, match="too short to reach"):
         _step_count(end_s, step_s)
     assert _step_count(2.0**53 - 1.0, 1.0) == 2**53 - 1
