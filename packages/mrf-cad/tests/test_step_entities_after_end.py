@@ -3,7 +3,8 @@
 OCCT stops at ``END-ISO-10303-21;``, does not count an entity ``#0``, and misses the end of a
 string that a comment follows. The search for the solids OCCT leaves out compares the text with
 the model, and it found nothing when the two did not agree, so a solid was missing without a
-message. Every STEP file here is a fictitious box written by :func:`write_step`, with entities
+message. The files with a solid that OCCT leaves out are in ``test_step_entity_counts.py``. Every
+STEP file here is a fictitious box written by :func:`write_step`, with entities
 added to its text in ``tmp_path``. No CAD files are committed.
 """
 
@@ -67,12 +68,6 @@ def box_text(tmp_path_factory: pytest.TempPathFactory) -> str:
     return source.read_text(encoding="latin-1")
 
 
-def _with_item(text: str, item: str) -> str:
-    """``text`` with entity #9100 as one more item of the representation of the box."""
-    found = _found(rf"{BREP}\('',\(#\d+,#\d+", text)
-    return _last(text.replace(found[0], f"{found[0]},#9100"), f"{_AXES}#9100 = {item};\n")
-
-
 def _behind_a_chain(text: str) -> str:
     """``text`` with a second solid that two relationships in a row tie to the box."""
     found = _found(rf"(#\d+) = {BREP}\('',\([^)]*\),(#\d+)\)", text)
@@ -84,50 +79,6 @@ def _behind_a_chain(text: str) -> str:
         f"#9201 = SHAPE_REPRESENTATION('',(#9000),{found[2]});\n"
         f"#9300 = {SRR}('','',{found[1]},#9201);\n#9301 = {SRR}('','',#9201,#9200);\n",
     )
-
-
-def _unresolved(text: str) -> str:
-    face = _found(r"(#\d+) = ADVANCED_FACE\(", text)[1]
-    return _with_item(text, f"THICKENED_FACE_SOLID('',{face},2.,0.)")
-
-
-def _block(text: str) -> str:
-    return _with_item(text, "BLOCK('',#9000,40.,40.,40.)")
-
-
-# The box with a second solid that OCCT leaves out.
-_LOST_SOLIDS: dict[str, Callable[[str], str]] = {
-    "chain": _behind_a_chain,
-    "unresolved": _unresolved,
-    "block": _block,
-}
-
-# What made the text of the file and the model of OCCT disagree.
-_ADDITIONS: dict[str, Callable[[str], str]] = {
-    "nothing": lambda text: text,
-    "zero-last": lambda text: _last(text, _point("#0")),
-    "zero-first": lambda text: _first(text, _point("#0")),
-    "wraps-to-zero": lambda text: _last(text, _point("#4294967296")),
-    "entity-after-end": lambda text: text + _point("#9500"),
-    "file-twice": lambda text: text + text,
-    "comment-after-string": lambda text: _last(
-        text, _point("#9500").replace("''", "'a'/* b */") + _point("#9501")
-    ),
-}
-
-
-@pytest.mark.parametrize("addition", _ADDITIONS.values(), ids=_ADDITIONS.keys())
-@pytest.mark.parametrize("lost_solid", _LOST_SOLIDS.values(), ids=_LOST_SOLIDS.keys())
-def test_a_lost_solid_is_refused(
-    box_text: str,
-    lost_solid: Callable[[str], str],
-    addition: Callable[[str], str],
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "part.step"
-    path.write_text(addition(lost_solid(box_text)), encoding="latin-1")
-    with pytest.raises(StepError, match=r"the geometry (would|could) be incomplete"):
-        read_step(path)
 
 
 def test_a_lost_solid_behind_a_name_that_wraps_is_refused(box_text: str, tmp_path: Path) -> None:
@@ -191,7 +142,10 @@ def test_a_different_number_of_entities_is_refused_with_both_numbers(
 ) -> None:
     count = len(_instance_references(box_text.encode("latin-1")))
     path = tmp_path / "part.step"
-    path.write_text(_ADDITIONS["comment-after-string"](box_text), encoding="latin-1")
+    path.write_text(
+        _last(box_text, _point("#9500").replace("''", "'a'/* b */") + _point("#9501")),
+        encoding="latin-1",
+    )
     with pytest.raises(StepError) as caught:
         read_step(path)
     assert str(caught.value) == (
