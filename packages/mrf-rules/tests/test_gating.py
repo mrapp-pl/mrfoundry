@@ -1839,6 +1839,31 @@ def test_series_runner_split_check(runner: RunnerType, count: int) -> None:
         assert result.warnings == ()
 
 
+@pytest.mark.parametrize("split", [None, (0.2, 0.8)])
+def test_the_series_runner_warning_is_true_for_an_entered_flow_split_too(
+    split: tuple[float, float] | None,
+) -> None:
+    velocities = ingate_velocities(
+        1e-3,
+        ingate_areas_m2=(1e-3, 1e-3),
+        velocity_limit_m_per_s=1.0,
+        velocity_limit_source_keys=KEY,
+        velocity_limit_verified=True,
+        flow_split=split,
+    ).value
+    first, farthest = (ingate.velocity_m_per_s for ingate in velocities.ingates)
+    # Only without an entered split is it an even one, so the warning cannot call it that.
+    assert (first == farthest) is (split is None)
+    (warning,) = check_series_runner_split(
+        runner_type=RunnerType.SERIES_ONE_SIDE, ingate_count=len(velocities.ingates)
+    ).warnings
+    assert warning.message == (
+        "2 ingates on a runner fed from one side: the flow may not split as calculated, and the "
+        "first or the farthest ingate may be faster than shown (a rule of low confidence in the "
+        "literature)"
+    )
+
+
 def test_layout_checks_reject_unknown_values() -> None:
     with pytest.raises(ValueError, match="gating_type must be one of"):
         check_filter_free_fall(gating_type="side", filter_position=FilterPosition.NONE)
