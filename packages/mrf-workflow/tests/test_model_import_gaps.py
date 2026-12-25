@@ -133,6 +133,14 @@ def test_provenance_records_input_hash_and_settings(tmp_path: Path) -> None:
         assert parameters[f"extent_{axis}_m"] == pytest.approx(expected, rel=STL_RTOL)
 
 
+def test_provenance_records_an_assumed_unit_only_when_told(tmp_path: Path) -> None:
+    source = _write_block_stl(tmp_path / "block.stl", "mm")
+    given = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    assumed = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW, unit_assumed=True)
+    assert "unit_assumed" not in given.provenance.parameters
+    assert assumed.provenance.parameters == {**given.provenance.parameters, "unit_assumed": True}
+
+
 def test_import_timestamp_defaults_to_current_utc_time(tmp_path: Path) -> None:
     path = _write_block_stl(tmp_path / "block.stl", "mm")
     before = datetime.now(UTC)

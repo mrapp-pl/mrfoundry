@@ -505,6 +505,12 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "void, its normals must point into the void, or it is filled with metal; do not merge "
             "it. Merge the other bodies in CAD if they form one casting."
         ),
+        "self_crossing": (
+            "The surface of the model runs through itself, so its volume is wrong: it counts "
+            "places more than once or inside out. Faces inside the metal can count as cooling "
+            "surface, so the modulus can be wrong there. Join the parts that run through each "
+            "other into one solid in CAD, or repair the part that is turned inside out."
+        ),
         "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
         "unit_unknown": (
             "The file declares no length unit or inconsistent units; an assumption was made."
@@ -589,7 +595,12 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
     raw = step.parameters.get("warnings")
     codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
     fields = "import step: reader, requested_unit, warnings"
-    if reader == "stl" and requested is not None:
+    if reader == "stl" and requested is not None and step.parameters.get("unit_assumed") is True:
+        text = (
+            f"{_e(requested)}, assumed: an STL file has no unit, and mrf import ran without --unit"
+        )
+        fields = "import step: reader, requested_unit, unit_assumed"
+    elif reader == "stl" and requested is not None:
         origin = "given with --unit or in the app"
         if requested == "mm":
             origin += ", or the millimeter default of mrf import"
