@@ -1,0 +1,7 @@
+import re
+src=open("models.py").read().split("def many(")[0]; exec(src)
+def big():
+    s=cut(box(0,0,0,1000,700,500), box(6,6,6,994,694,510))
+    s=fuse(s,*[cyl(x,y,0,20,500) for x in (24,976) for y in (24,676)], cyl(500,350,0,45,120), box(6,347,3,460,353,60), box(540,347,3,994,353,60), cyl(975,350,300,50,25,(1,0,0)))
+    return cut(s, cyl(500,350,-5,25,140), cyl(960,350,300,30,80,(1,0,0)))
+write_step(big(),Path("models/bighouse.step"),"AP214")

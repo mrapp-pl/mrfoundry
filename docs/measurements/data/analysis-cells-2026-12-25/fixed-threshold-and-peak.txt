@@ -1,0 +1,79 @@
+manytouch h=2.600 thr def n=7 9.42/2169 10.73/455 9.97/151 10.73/431 10.02/443 8.86/107 8.07/82
+manytouch h=2.600 thr 3.6 n=8 10.09/1996 10.73/455 9.97/151 10.73/431 10.02/443 8.86/107 8.07/82 5.35/173
+manytouch h=2.600 thr 1.5 n=10 11.23/503 10.73/455 9.97/151 10.73/431 9.19/120 8.86/107 8.07/82 10.37/323 9.76/1493 5.35/173
+manytouch h=2.090 thr def n=8 10.09/1994 10.69/460 9.97/151 10.75/427 10.01/442 8.85/107 8.07/83 5.37/173
+manytouch h=2.090 thr 3.6 n=8 10.09/1994 10.69/460 9.97/151 10.75/427 10.01/442 8.85/107 8.07/83 5.37/173
+manytouch h=2.090 thr 1.5 n=10 11.21/503 10.69/460 9.97/151 10.75/427 9.22/120 8.85/107 8.07/83 10.33/322 9.76/1491 5.37/173
+manytouch h=1.660 thr def n=8 10.10/1995 10.70/456 9.94/152 10.73/430 9.99/443 8.84/107 8.10/83 5.36/173
+manytouch h=1.660 thr 3.6 n=8 10.10/1995 10.70/456 9.94/152 10.73/430 9.99/443 8.84/107 8.10/83 5.36/173
+manytouch h=1.660 thr 1.5 n=10 11.21/501 10.70/456 9.94/152 10.73/430 9.22/120 8.84/107 8.10/83 10.31/323 9.77/1494 5.36/173
+manytouch h=1.310 thr def n=9 11.23/501 10.72/456 10.74/425 9.92/151 9.99/438 8.81/107 8.08/82 9.77/1505 5.35/173
+manytouch h=1.310 thr 3.6 n=8 10.10/2005 10.72/456 10.74/425 9.92/151 9.99/438 8.81/107 8.08/82 5.35/173
+manytouch h=1.310 thr 1.5 n=10 11.23/501 10.72/456 10.74/425 9.92/151 9.19/120 8.81/107 8.08/82 10.34/317 9.77/1505 5.35/173
+manytouch h=1.040 thr def n=9 11.22/504 10.72/457 10.74/429 9.96/151 10.00/440 8.85/106 8.09/82 9.76/1494 5.36/174
+manytouch h=1.040 thr 3.6 n=8 10.09/1998 10.72/457 10.74/429 9.96/151 10.00/440 8.85/106 8.09/82 5.36/174
+manytouch h=1.040 thr 1.5 n=10 11.22/504 10.72/457 10.74/429 9.96/151 9.20/120 8.85/106 8.09/82 10.34/320 9.76/1494 5.36/174
+manytouch h=0.830 thr def n=10 11.22/506 10.72/457 9.95/151 10.74/429 9.20/120 8.84/106 8.09/82 10.33/318 9.76/1494 5.36/174
+manytouch h=0.830 thr 3.6 n=8 10.09/2000 10.72/457 9.95/151 10.74/429 9.99/438 8.84/106 8.09/82 5.36/174
+manytouch h=0.830 thr 1.5 n=10 11.22/506 10.72/457 9.95/151 10.74/429 9.20/120 8.84/106 8.09/82 10.33/318 9.76/1494 5.36/174
+manytouch_t h=2.600 thr def n=8 12.23/344 10.25/465 9.95/155 10.05/2288 9.76/227 8.86/104 8.11/80 5.35/175
+manytouch_t h=2.600 thr 3.6 n=8 12.23/344 10.25/465 9.95/155 10.05/2288 9.76/227 8.86/104 8.11/80 5.35/175
+manytouch_t h=2.600 thr 1.5 n=10 12.23/344 10.25/465 9.95/155 10.35/488 9.20/122 8.86/104 8.11/80 10.51/105 9.97/1799 5.35/175
+manytouch_t h=2.090 thr def n=8 10.30/2178 10.15/455 9.96/154 10.29/457 9.81/227 8.82/109 8.08/85 5.37/172
+manytouch_t h=2.090 thr 3.6 n=8 10.30/2178 10.15/455 9.96/154 10.29/457 9.81/227 8.82/109 8.08/85 5.37/172
+manytouch_t h=2.090 thr 1.5 n=10 12.17/380 10.15/455 9.96/154 10.29/457 9.18/122 8.82/109 8.08/85 10.67/104 9.98/1798 5.37/172
+manytouch_t h=1.660 thr def n=8 12.15/353 10.10/443 9.96/148 10.02/2268 10.03/269 8.85/105 8.08/84 5.42/168
+manytouch_t h=1.660 thr 3.6 n=8 12.15/353 10.10/443 9.96/148 10.02/2268 10.03/269 8.85/105 8.08/84 5.42/168
+manytouch_t h=1.660 thr 1.5 n=10 12.15/353 10.10/443 9.96/148 10.30/461 9.19/123 8.85/105 8.08/84 10.86/146 9.94/1807 5.42/168
+manytouch_t h=1.310 thr def n=9 12.24/386 10.11/444 9.93/153 10.20/445 9.93/247 8.85/103 8.13/81 9.97/1804 5.36/174
+manytouch_t h=1.310 thr 3.6 n=8 12.24/386 10.11/444 9.93/153 10.02/2249 9.93/247 8.85/103 8.13/81 5.36/174
+manytouch_t h=1.310 thr 1.5 n=10 12.24/386 10.11/444 9.93/153 10.20/445 9.17/121 8.85/103 8.13/81 10.79/127 9.97/1804 5.36/174
+manytouch_t h=1.040 thr def n=9 12.33/362 10.21/464 9.91/153 10.21/447 9.91/243 8.86/104 8.11/80 9.98/1809 5.34/176
+manytouch_t h=1.040 thr 3.6 n=8 12.33/362 10.02/2273 9.91/153 10.21/447 9.91/243 8.86/104 8.11/80 5.34/176
+manytouch_t h=1.040 thr 1.5 n=10 12.33/362 10.21/464 9.91/153 10.21/447 9.21/120 8.86/104 8.11/80 10.70/123 9.98/1809 5.34/176
+thin h=1.500 thr def n=6 3.78/274 3.75/281 3.70/302 3.68/310 3.49/91 3.47/361
+thin h=1.500 thr 1.7 n=6 3.78/274 3.75/281 3.70/302 3.68/310 3.49/91 3.47/361
+thin h=1.190 thr def n=6 3.70/297 3.69/301 3.76/282 3.75/287 3.47/93 3.47/359
+thin h=1.190 thr 1.7 n=6 3.70/297 3.69/301 3.76/282 3.75/287 3.47/93 3.47/359
+thin h=0.940 thr def n=6 3.70/304 3.68/311 3.78/273 3.76/281 3.47/360 3.48/92
+thin h=0.940 thr 1.7 n=6 3.70/304 3.68/311 3.78/273 3.76/281 3.47/360 3.48/92
+thin h=0.750 thr def n=6 3.70/304 3.68/311 3.78/273 3.76/280 3.49/91 3.47/361
+thin h=0.750 thr 1.7 n=6 3.70/304 3.68/311 3.78/273 3.76/280 3.49/91 3.47/361
+thin_t h=1.500 thr def n=6 3.58/348 4.13/210 3.43/426 3.82/275 3.93/60 3.58/301
+thin_t h=1.500 thr 1.7 n=6 3.58/348 4.13/210 3.43/426 3.82/275 3.93/60 3.58/301
+thin_t h=1.190 thr def n=6 3.80/262 3.89/262 3.53/369 3.61/329 3.91/62 3.51/336
+thin_t h=1.190 thr 1.7 n=6 3.80/262 3.89/262 3.53/369 3.61/329 3.91/62 3.51/336
+thin_t h=0.940 thr def n=6 3.51/376 3.47/411 3.97/229 4.25/201 3.92/61 3.50/342
+thin_t h=0.940 thr 1.7 n=6 3.51/376 3.47/411 3.97/229 4.25/201 3.92/61 3.50/342
+['compact', '0.6'] cells 2.27e+07 inside share 0.53; rss at start 22.7 B/cell
+  _thin_wall_warnings        rss before 33.2, peak before 33.2, peak in 49.2 B/cell
+  _body_grid                 rss before 33.2, peak before 33.2, peak in 37.2 B/cell
+  _steepest_ascent_codes     rss before 33.2, peak before 33.2, peak in 33.2 B/cell
+  _spread                    rss before 35.4, peak before 37.5, peak in 35.4 B/cell
+  _basin_passes              rss before 39.4, peak before 43.9, peak in 39.4 B/cell
+  _spread                    rss before 39.4, peak before 45.8, peak in 39.4 B/cell
+  end, peak of rest 43.6
+['thin_t', '1.3'] cells 2e+07 inside share 0.04; rss at start 22.5 B/cell
+  _thin_wall_warnings        rss before 26.5, peak before 26.5, peak in 42.5 B/cell
+  _body_grid                 rss before 26.5, peak before 26.5, peak in 30.5 B/cell
+  _steepest_ascent_codes     rss before 26.5, peak before 26.5, peak in 26.5 B/cell
+  _spread                    rss before 26.5, peak before 26.5, peak in 26.5 B/cell
+  _basin_passes              rss before 30.6, peak before 30.6, peak in 30.6 B/cell
+  _spread                    rss before 30.9, peak before 31.0, peak in 30.9 B/cell
+  end, peak of rest 34.9
+['manytouch_t', '1.3'] cells 2.76e+07 inside share 0.06; rss at start 19.1 B/cell
+  _thin_wall_warnings        rss before 23.2, peak before 23.2, peak in 40.6 B/cell
+  _body_grid                 rss before 24.6, peak before 24.6, peak in 28.6 B/cell
+  _steepest_ascent_codes     rss before 24.6, peak before 24.6, peak in 24.6 B/cell
+  _spread                    rss before 24.6, peak before 24.6, peak in 24.6 B/cell
+  _basin_passes              rss before 28.6, peak before 28.6, peak in 28.6 B/cell
+  _spread                    rss before 28.8, peak before 28.8, peak in 28.8 B/cell
+  end, peak of rest 32.8
+['thin', '0.6'] cells 4.42e+07 inside share 0.17; rss at start 17.1 B/cell
+  _thin_wall_warnings        rss before 22.9, peak before 22.9, peak in 40.0 B/cell
+  _body_grid                 rss before 23.7, peak before 23.7, peak in 27.7 B/cell
+  _steepest_ascent_codes     rss before 23.7, peak before 23.7, peak in 24.7 B/cell
+  _spread                    rss before 24.3, peak before 24.7, peak in 24.3 B/cell
+  _basin_passes              rss before 29.0, peak before 29.0, peak in 29.0 B/cell
+  _spread                    rss before 29.0, peak before 30.4, peak in 29.0 B/cell
+  end, peak of rest 33.0

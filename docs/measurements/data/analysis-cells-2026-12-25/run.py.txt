@@ -1,0 +1,41 @@
+"""run.py MODEL SPACING_MM|auto THREADS -> one JSON line. Fresh process."""
+import sys,json,time,pickle,math,os
+def hwm():
+    for l in open("/proc/self/status"):
+        if l.startswith("VmHWM"): return int(l.split()[1])*1024
+def reset(): open("/proc/self/clear_refs","w").write("5")
+import numpy as np
+from mrfoundry.workflow import analyze_casting_model
+from mrfoundry.workflow.hot_spots import analyze_hot_spots
+from mrfoundry.workflow.distance_analysis import _distance_field_npz
+from mrfoundry.analysis.hot_spot_convergence import position_reach_m
+name,h,thr=sys.argv[1],sys.argv[2],int(sys.argv[3])
+if "big" in sys.argv:
+    import mrfoundry.mesh.generate as G_; G_.generate_voxel_grid.__kwdefaults__["max_cells"]=2_000_000_000
+hot="nohot" not in sys.argv
+mesh=pickle.load(open(f"models/{name}.pkl","rb"))
+base=hwm(); st=[]; cur=[None,0.0]
+def stage(k):
+    t=time.perf_counter()
+    if cur[0]: st.append((cur[0],t-cur[1],hwm()))
+    reset(); cur[0]=k; cur[1]=time.perf_counter()
+sp=None if h=="auto" else float(h)*1e-3
+t0=time.perf_counter()
+a=analyze_casting_model(mesh,sp,parallel=thr,report_stage=stage)
+g=a.analysis.generated
+stage("results_npz"); npz=len(_distance_field_npz(a.analysis))
+out=dict(model=name,arg=h,threads=thr,triangles=len(mesh.faces),base=base,
+ h_mm=[s*1e3 for s in g.grid.spacing_m],shape=list(g.grid.shape),cells=int(np.prod(g.grid.shape)),inside=int(g.grid.mask.sum()),
+ wall_mm=None if g.thinnest_wall_m is None else g.thinnest_wall_m*1e3,passes=[(p.spacing_m*1e3,int(np.prod(p.shape))) for p in g.estimate_passes],
+ M_mm=a.modulus.modulus_m*1e3,vm=a.modulus.volume_method.value,V=a.modulus.volume_m3*1e6,A=a.modulus.cooling_area_m2*1e4,
+ Dmax_mm=a.analysis.max_distance_m*1e3,ref=a.analysis.field.reference.value,npz=npz,warn=[w.message for w in a.warnings])
+if hot:
+    z=analyze_hot_spots(a,mesh,report_stage=stage); stage("end")
+    r=position_reach_m(z.hot_spots)
+    out.update(maxima=z.hot_spots.regional_maxima,zones=[dict(p=[x*1e3 for x in s.position_m],r=s.inscribed_radius_m*1e3,prom=None if s.prominence_m is None else s.prominence_m*1e3,M=None if s.modulus_m is None else s.modulus_m*1e3,V=s.volume_m3*1e6,A=s.cooling_area_m2*1e4,reach=q*1e3) for s,q in zip(z.zones,r)],
+      necks=[(n.zone_a,n.zone_b,n.neck_radius_m*1e3,(n.neck_radius_uncertainty_m or 0)*1e3,(n.neck_radius_uncertainty_above_m or 0)*1e3) for n in z.necks],zwarn=[w.message for w in z.warnings])
+else: stage("end")
+out["total_s"]=time.perf_counter()-t0; out["stages"]=st
+open("res.jsonl","a").write(json.dumps(out)+"\n")
+G=2**20
+print(name,h,thr,"h=%.3f"%max(out["h_mm"]),"cells=%.3g in=%.3g"%(out["cells"],out["inside"]),"tot=%.1fs"%out["total_s"],"base=%d"%(base/G),"M=%.3f"%out["M_mm"],out["vm"][:6],out["ref"],"Z=%d"%len(out.get("zones",[]))," ".join("%s:%.1fs/%dM"%(k[:12],t,m/G) for k,t,m in st),flush=True)

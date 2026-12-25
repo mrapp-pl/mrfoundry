@@ -1,0 +1,8 @@
+"""fixp.py MODEL H_MM THRESH_MM...: zones for fixed prominence thresholds."""
+import sys,pickle
+from mrfoundry.workflow import analyze_casting_model
+from mrfoundry.workflow.hot_spots import analyze_hot_spots
+m=pickle.load(open(f"models/{sys.argv[1]}.pkl","rb")); h=float(sys.argv[2]); a=analyze_casting_model(m,h*1e-3,parallel=4)
+for t in sys.argv[3:]:
+    z=analyze_hot_spots(a,m,min_prominence_m=None if t=="def" else float(t)*1e-3)
+    print(sys.argv[1],"h=%.3f"%h,"thr",t,"n=%d"%len(z.zones)," ".join("%.2f/%.0f"%(q.modulus_m*1e3,q.volume_m3*1e6) for q in z.zones),flush=True)

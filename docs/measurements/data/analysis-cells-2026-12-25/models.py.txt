@@ -1,0 +1,51 @@
+"""Fictitious castings (mm) written as STEP; also turned copies."""
+import sys, math
+from pathlib import Path
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse, BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRep import BRep_Builder
+from OCP.TopoDS import TopoDS_Compound
+from OCP.gp import gp_Ax2, gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+from mrfoundry.cad import write_step
+K=1e-3
+def box(x0,y0,z0,x1,y1,z1): return BRepPrimAPI_MakeBox(gp_Pnt(x0*K,y0*K,z0*K),gp_Pnt(x1*K,y1*K,z1*K)).Shape()
+def cyl(x,y,z,r,h,d=(0,0,1)): return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x*K,y*K,z*K),gp_Dir(*d)),r*K,h*K).Shape()
+def fuse(a,*bs):
+    for b in bs: a=BRepAlgoAPI_Fuse(a,b).Shape()
+    return a
+def cut(a,*bs):
+    for b in bs: a=BRepAlgoAPI_Cut(a,b).Shape()
+    return a
+def compound(*ss):
+    c=TopoDS_Compound(); b=BRep_Builder(); b.MakeCompound(c)
+    for s in ss: b.Add(c,s)
+    return c
+def turn(s):
+    for ax,a in (((1,0,0),17),((0,1,0),29),((0,0,1),41)):
+        t=gp_Trsf(); t.SetRotation(gp_Ax1(gp_Pnt(0,0,0),gp_Dir(*ax)),math.radians(a)); s=BRepBuilderAPI_Transform(s,t,True).Shape()
+    return s
+def compact():
+    # bearing block: base 220x140x45, hub O120 with bore O50 along y, two lugs
+    s=fuse(box(-110,-70,0,110,70,45), box(-45,-55,40,45,55,95), cyl(0,-70,95,60,140,(0,1,0)))
+    return cut(s, cyl(0,-80,95,25,160,(0,1,0)), cyl(-85,0,-5,11,60), cyl(85,0,-5,11,60))
+def thin():
+    # open housing 300x200x150, wall 6, four corner bosses, a hub O50 with bore, two ribs
+    s=cut(box(0,0,0,300,200,150), box(6,6,6,294,194,160))
+    s=fuse(s,*[cyl(x,y,0,13,150) for x in (16,284) for y in (16,184)], cyl(150,100,0,27,60), box(6,97,3,125,103,35), box(175,97,3,294,103,35), cyl(290,100,95,30,22,(1,0,0)))
+    return cut(s, cyl(150,100,-5,14,80), cyl(280,100,95,17,60,(1,0,0)))
+def plate():
+    # ribbed plate 400x260x24, 3 bosses
+    return fuse(box(0,0,0,400,260,24), box(0,122,24,400,138,64), box(192,0,24,208,260,64), cyl(80,60,0,35,55), cyl(320,60,0,30,55), cyl(100,200,0,28,50))
+def many(overlap):
+    # plate with 4 risers, 4 necks, a runner bar with 2 gates: 11 bodies. overlap: each body reaches 2 mm into the next
+    o=2.0 if overlap else 0.0
+    b=[plate()]
+    for x,y,z,r in ((80,60,55,27),(320,60,55,24),(100,200,50,22),(300,200,24,25)):
+        b.append(cyl(x,y,z-o,0.6*r,10+2*o)); b.append(cyl(x,y,z+10,r,2.4*r))
+    b.append(box(40,-60,0,360,-35,20))
+    b.append(box(90,-35-o,4,130,o,14)); b.append(box(270,-35-o,4,310,o,14))
+    return compound(*b)
+out=Path("models"); out.mkdir(exist_ok=True)
+for n,s in dict(compact=compact(),thin=thin(),many=many(True),manytouch=many(False)).items():
+    write_step(s,out/f"{n}.step","AP214"); write_step(turn(s),out/f"{n}_t.step","AP214")

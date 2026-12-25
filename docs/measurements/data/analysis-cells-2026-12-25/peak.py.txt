@@ -1,0 +1,17 @@
+import sys,pickle
+import mrfoundry.analysis.hot_spots as H
+from mrfoundry.workflow import analyze_casting_model
+def hwm(k="VmHWM"):
+    for l in open("/proc/self/status"):
+        if l.startswith(k+":"): return int(l.split()[1])*1024
+def reset(): open("/proc/self/clear_refs","w").write("5")
+m=pickle.load(open(f"models/{sys.argv[1]}.pkl","rb")); a=analyze_casting_model(m,float(sys.argv[2])*1e-3,parallel=4)
+g=a.analysis.generated.grid; n=g.mask.size; f=a.analysis.field
+def wrap(name):
+    o=getattr(H,name)
+    def w(*x,**k):
+        b=hwm("VmRSS"); before=hwm(); reset(); r=o(*x,**k); print("  %-26s rss before %.1f, peak before %.1f, peak in %.1f B/cell"%(name,b/n,before/n,hwm()/n)); reset(); return r
+    setattr(H,name,w)
+for x in ("_thin_wall_warnings","_body_grid","_steepest_ascent_codes","_spread","_basin_passes"): wrap(x)
+print(sys.argv[1:],"cells %.3g inside share %.2f; rss at start %.1f B/cell"%(n,g.inside_count/n,hwm("VmRSS")/n)); reset()
+H.find_hot_spots(f); print("  end, peak of rest %.1f"%(hwm()/n))
