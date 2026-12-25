@@ -1,13 +1,14 @@
 # Mutation testing of the calculation packages: state of the work
 
-Working notes, state of 2026-12-25. Remove this file and `mutation_survivors.txt` before the
-branch becomes a pull request.
+Working notes, state of 2026-12-25. Remove this file, `mutation_survivors.txt`
+and the three `*.py.txt` files before the branch becomes a pull request.
 
 Method: one small change of the source at a time (sign, factor, limit, `<` / `<=`, missing term,
 dropped warning), held in memory only, then the tests that run the changed line. A change that no
 test notices is equivalent, concerns only a text, or is a gap. A gap gets a test whose expected
-value is calculated by hand or by an independent method. The script was a throwaway and is not in
-the repository.
+value is calculated by hand or by an independent method. The script is a throwaway: `mut.py.txt`,
+`surv.py.txt` and `onlyfiles.py.txt` in this directory (remove `.txt` to run them), or the branch
+`wip/a13-mutation-script`, whose README says how to use it.
 
 ## Done
 
