@@ -77,14 +77,18 @@ from mrfoundry.workflow.project_merge import (
     merge_stored_analyses,
 )
 from mrfoundry.workflow.voxel_size_advice import (
+    ADVICE_SCOPE,
     MODULUS_VOXELS_FOR_FIVE_PERCENT,
     MODULUS_VOXELS_FOR_TEN_PERCENT,
     MODULUS_VOXELS_QUANTITY,
+    VOXEL_SIZE_ADVICE_METHOD,
+    VOXEL_SIZE_ADVICE_VERSION,
     VoxelSizeAdvice,
     advise_voxel_size,
 )
 
 __all__ = [
+    "ADVICE_SCOPE",
     "ANALYSIS_STEP_NAME",
     "DENSITY_LIQUID_QUANTITY",
     "DENSITY_SOLID_QUANTITY",
@@ -110,6 +114,8 @@ __all__ = [
     "STAGE_MODULUS",
     "STAGE_RESULTS_FILE",
     "STAGE_ZONE_MODULI",
+    "VOXEL_SIZE_ADVICE_METHOD",
+    "VOXEL_SIZE_ADVICE_VERSION",
     "ZONE_REFERENCE_VOLUME_QUANTITY",
     "AnalysisTooLargeToStoreError",
     "CastingModelAnalysis",

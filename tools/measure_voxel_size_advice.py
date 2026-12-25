@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import argparse
 import math
+import random
 import sys
 from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -58,11 +59,11 @@ END_TIME_S = 1.0e6
 REFERENCE_DIVISOR = 2.0
 """Share of the step between the two reference grids that is still missing on the finer one. It
 belongs to an error that falls with the power 1.6 of the voxel size, measured in issue #2409."""
-MODULUS_LIMITS = (2.25, 3.0, 4.0, 5.0)
+MODULUS_LIMITS = (2.25, 3.0, 4.0, 5.0, 6.0)
 ERROR_LIMITS = (0.1, 0.05)
 
 # Steps, a block with a fin, two blocks joined by a neck.
-FIT: tuple[Casting, ...] = (
+WALLS: tuple[Casting, ...] = (
     (
         (0, 0, 84, 36),
         (84, 0, 168, 12),
@@ -130,7 +131,7 @@ FIT: tuple[Casting, ...] = (
     ),
 )
 # T, L, hollow box, plate with two ribs, three steps.
-HOLD_OUT: tuple[Casting, ...] = (
+OTHER_WALLS: tuple[Casting, ...] = (
     (
         (0, 0, 108, 36),
         (36, 36, 60, 72),
@@ -215,6 +216,16 @@ HOLD_OUT: tuple[Casting, ...] = (
     ),
 )
 
+# Plain bars: all of the metal is far from the sand, and nothing thin takes heat away.
+BARS: tuple[Casting, ...] = (
+    ((0, 0, 36, 36),),
+    ((0, 0, 36, 48),),
+    ((0, 0, 48, 60),),
+    ((0, 0, 60, 84),),
+)
+RANDOM_CASES = 24
+RANDOM_SEED = 2472
+
 
 @dataclass(frozen=True)
 class Case:
@@ -294,10 +305,52 @@ CASES: dict[str, Case] = {
         1000.0,
     ),
 }
-SETS: dict[str, tuple[tuple[Casting, ...], tuple[str, ...]]] = {
-    "fit": (FIT, ("contact 400", "contact 3000", "perfect contact")),
-    "hold-out": (HOLD_OUT, ("contact 3000", "light metal", "wide freezing range", "heavy sand")),
-}
+CASES["steep sand"] = replace(
+    CASES["perfect contact"],
+    sand_w_per_m_k={200.0: 0.5, 800.0: 0.5, 1800.0: 2.0, 2100.0: 2.0},
+)
+
+
+def random_jobs() -> list[tuple[Casting, Case]]:
+    """Random bars, half of them with a fin, with random materials, contacts and sands."""
+    draw = random.Random(RANDOM_SEED)
+    found: list[tuple[Casting, Case]] = []
+    for number in range(RANDOM_CASES):
+        height = 12 * draw.randint(3, 6)
+        width = 12 * draw.randint(3, 8)
+        casting: Casting = ((0, 0, width, height),)
+        if number % 2:
+            low = 12 * draw.randint(0, height // 12 - 1)
+            casting += ((width, low, width + 12 * draw.randint(1, 4), low + 12),)
+        cool, middle = draw.uniform(0.4, 1.2), draw.uniform(0.4, 1.0)
+        hot = middle * draw.uniform(1.0, 4.0)
+        solidus_k = draw.uniform(1500.0, 1720.0)
+        liquidus_k = solidus_k + draw.uniform(20.0, 150.0)
+        case = replace(
+            CASES["contact 3000"],
+            metal_kg_per_m3=draw.uniform(2500.0, 7500.0),
+            latent_heat_j_per_kg=draw.uniform(200e3, 400e3),
+            solidus_k=solidus_k,
+            liquidus_k=liquidus_k,
+            pour_k=liquidus_k + draw.uniform(10.0, 100.0),
+            sand_kg_per_m3=draw.uniform(1300.0, 2500.0),
+            sand_w_per_m_k={200.0: cool, 300.0: cool, 800.0: middle, 1800.0: hot, 2100.0: hot},
+            contact_w_per_m2_k=draw.choice([1000.0, 3000.0, 1e6]),
+        )
+        found.append((casting, case))
+    return found
+
+
+def jobs_of_sets() -> dict[str, list[tuple[Casting, Case]]]:
+    """The castings and cases of every set, by its name."""
+    old = ("contact 400", "contact 3000", "perfect contact")
+    other = ("contact 3000", "light metal", "wide freezing range", "heavy sand")
+    return {
+        "walls": [(c, CASES[k]) for c in WALLS for k in old],
+        "other walls": [(c, CASES[k]) for c in OTHER_WALLS for k in other],
+        "bars": [(c, CASES[k]) for c in BARS for k in ("perfect contact", "steep sand")],
+        "random": random_jobs(),
+    }
 
 
 def _material(name: str, values: dict[str, tuple[str, Any]], **fields: Any) -> ResolvedMaterial:
@@ -382,9 +435,8 @@ def modulus_mm(casting: Casting) -> float:
     return float(np.count_nonzero(metal) / faces * cell_mm)
 
 
-def freezing_times(casting: Casting, case: str, cell_mm: float) -> Array:
+def freezing_times(casting: Casting, given: Case, cell_mm: float) -> Array:
     """The last solidification time, then the time in the middle of every wall, in s."""
-    given = CASES[case]
     metal, low = metal_cells(casting, cell_mm)
     table = MaterialTable(
         (
@@ -436,7 +488,7 @@ class Row:
     """The last solidification time of the finer reference grid against the reference."""
 
 
-def rows(casting: Casting, case: str, full: bool = True) -> list[Row]:
+def rows(casting: Casting, case: Case, full: bool = True) -> list[Row]:
     """The errors of one casting on every grid."""
     grids_mm = GRIDS_MM if full else QUICK_GRIDS_MM
     reference_mm = REFERENCE_MM if full else QUICK_REFERENCE_MM
@@ -503,12 +555,12 @@ def report(name: str, found: list[Row]) -> Iterable[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Measure the advice on the voxel size.")
-    parser.add_argument("--full", action="store_true", help="both sets, over an hour")
+    parser.add_argument("--full", action="store_true", help="all sets, hours")
     full = parser.parse_args(argv).full
     with ProcessPoolExecutor() as pool:
-        for name, (castings, cases) in SETS.items():
-            jobs = [(c, k, full) for c in (castings if full else castings[:1]) for k in cases]
-            found = [r for part in pool.map(rows, *zip(*jobs, strict=True)) for r in part]
+        for name, jobs in jobs_of_sets().items():
+            chosen = [(*job, full) for job in (jobs if full else jobs[:1])]
+            found = [r for part in pool.map(rows, *zip(*chosen, strict=True)) for r in part]
             print("\n".join(report(name, found)), flush=True)
     return 0
 
