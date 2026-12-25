@@ -50,6 +50,9 @@ OUTSIDE = [
     # An inf field and an IndexError in the ridge search on main.
     pytest.param(_block(1e19), "squared grid extent", id="1e19"),
     pytest.param(_section((1e-3, 1e-3, 1e40)), "squared grid extent", id="1e-3,1e-3,1e40"),
+    # Each squared extent, (5 * 2.4e18 m)^2 = 1.44e38 m^2, is below the limit of 3.4e38 m^2,
+    # but not their sum.
+    pytest.param(_block(2.4e18), "squared grid extent", id="2.4e18"),
 ]
 
 

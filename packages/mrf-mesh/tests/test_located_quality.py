@@ -284,6 +284,7 @@ def test_locate_fill_check_agrees_with_check_fill() -> None:
     # Without the material side the thin-section measure is not taken.
     unaware = locate_fill_check(generated.grid, triangles, thin_section_m=threshold)
     assert unaware.thin_section is None
+    assert unaware.thin_section_m is None
 
 
 @pytest.mark.parametrize("thin_section_m", [0.0, -1.0, float("nan"), float("inf")])

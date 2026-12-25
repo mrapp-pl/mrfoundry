@@ -227,6 +227,9 @@ def test_the_derived_values_of_an_estimate() -> None:
     )
     assert estimate.voxels_across == pytest.approx(10.0)
     assert estimate.hidden_voxels_deep == pytest.approx(1.5)
+    # The shallowest hidden ridge there is, and still a warning.
+    (hidden,) = hidden_section_warnings(estimate)
+    assert hidden.value == 0.005
     assert estimate.lower_bound_m == pytest.approx(0.018)
     assert estimate.upper_bound_m == pytest.approx(0.022)
     assert estimate.uncertainty_m == pytest.approx(0.004)  # two voxels

@@ -82,6 +82,14 @@ def _estimate_voxels(
             (6.0, 10.5, 3.0, 6.0),
             id="hidden-ridge-at-the-smallest-depth",
         ),
+        # A boss 5 voxels square, 4 tall, on a block of 12: its middle is 3 deep, the next
+        # voxels 2, so it is 3 + 2 thick, not twice its depth.
+        pytest.param(
+            [((0, 0, 0), (20, 20, 12)), ((8, 8, 12), (13, 13, 16))],
+            (1.0, 1.0, 1.0),
+            (6.0, 12.0, 3.0, 5.0),
+            id="hidden-ridge-with-an-odd-number-of-voxels",
+        ),
     ],
 )
 def test_estimate_on_one_mask_does_not_depend_on_the_voxel_edge(

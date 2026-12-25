@@ -37,6 +37,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_TOLERANCE,
     FillCheck,
     check_fill,
+    locate_fill_check,
     sections_thinner_than,
     thin_section_warnings,
 )
@@ -291,12 +292,9 @@ def test_the_thin_section_threshold_follows_the_section() -> None:
     assert measured is not None
     assert measured == pytest.approx(large_faces, abs=0.01)
     # Not measured without the material side.
-    assert (
-        check_fill(
-            grid, plate.triangles_m, plate.volume_m3, thin_section_m=0.03
-        ).thin_section_fraction
-        is None
-    )
+    unaware = check_fill(grid, plate.triangles_m, plate.volume_m3, thin_section_m=0.03)
+    assert unaware.thin_section_fraction is None
+    assert unaware.thin_section_m is None
     with pytest.raises(ValueError, match="thin_section_m"):
         share(0.0)
 
@@ -619,6 +617,17 @@ def test_a_50_mm_wedge_keeps_its_coarse_grid() -> None:
 def test_a_45_degree_edge_is_not_thin_wherever_it_lies(mesh: SurfaceMesh) -> None:
     # Rounding puts the angle between the computed normals on either side of 45 degrees.
     assert _shares(mesh, 0.006) == [0.0] * (2 * len(ROTATIONS) * len(OFFSETS_M))
+
+
+def test_a_45_degree_edge_is_not_located_as_thin_wherever_it_lies() -> None:
+    # The thin-section measure samples the mesh; of the grid it takes the voxel edges alone.
+    full = np.ones((2, 2, 2), dtype=bool)
+    grid = VoxelGrid(mask=full, origin_m=(0.0,) * 3, spacing_m=(0.0015,) * 3)
+    for placed in _placements(_right_prism(0.05, 0.05)):
+        located = locate_fill_check(
+            grid, placed.triangles_m, inward_normals=_inward_normals(placed), thin_section_m=0.006
+        )
+        assert located.thin_section_fraction == 0.0
 
 
 @pytest.mark.parametrize("angle_deg", [30.0, 44.9])

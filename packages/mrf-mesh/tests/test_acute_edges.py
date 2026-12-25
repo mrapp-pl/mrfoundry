@@ -387,6 +387,45 @@ def test_a_triangle_without_area_is_no_contact() -> None:
     assert nothing.growth_rate(point, 0.001) is None
 
 
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [
+        ((0.2, 0.3, 0.5), (0.2, 0.3, 0.0)),  # over the inside
+        ((0.2, 0.3, -0.5), (0.2, 0.3, 0.0)),
+        ((0.5, -1.0, 1.0), (0.5, 0.0, 0.0)),  # beside each edge
+        ((1.0, 1.0, 1.0), (0.5, 0.5, 0.0)),
+        ((-1.0, 0.4, 1.0), (0.0, 0.4, 0.0)),
+        ((-1.0, -2.0, 1.0), (0.0, 0.0, 0.0)),  # beyond each corner
+        ((3.0, -1.0, 1.0), (1.0, 0.0, 0.0)),
+        ((-1.0, 3.0, 1.0), (0.0, 1.0, 0.0)),
+    ],
+)
+def test_the_closest_point_of_a_triangle(
+    point: tuple[float, float, float], expected: tuple[float, float, float]
+) -> None:
+    triangle = np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]])
+    closest, height = _closest_points(np.array(point), triangle, np.array([[0.0, 0.0, 1.0]]))
+    np.testing.assert_allclose(closest, [expected], atol=1e-15)
+    assert height.tolist() == [point[2]]
+
+
+@pytest.mark.parametrize("voxel_m", [0.001, 0.004])
+@pytest.mark.parametrize(("farther_voxels", "expected"), [(1.72, 0.0), (1.74, 1.0)])
+def test_a_face_is_a_contact_up_to_a_voxel_diagonal_beyond_the_nearest_one(
+    voxel_m: float, farther_voxels: float, expected: float
+) -> None:
+    # Two parallel faces, 3 voxels below the point and so many more above it. Between two
+    # contacts the rate is 0; with one, the depth grows as fast as the point moves away.
+    face = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+    above_m = (3.0 + farther_voxels) * voxel_m
+    triangles = np.stack(
+        [face - [0.0, 0.0, 3.0 * voxel_m], face[::-1] + np.array([0.0, 0.0, above_m])]
+    )
+    contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]))
+    rate = contacts.growth_rate(np.zeros(3), voxel_m)
+    assert rate == pytest.approx(expected, abs=1e-9)
+
+
 def _spheres(offset_m: float) -> SurfaceMesh:
     """Two finely divided spheres of 50 and 40 mm radius, the second one shifted in x."""
     first = trimesh.creation.icosphere(subdivisions=4, radius=0.05)
