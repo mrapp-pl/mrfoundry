@@ -79,7 +79,7 @@ inputs = SolidificationInputs(
 | Figure | How it is found |
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
-| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
+| Memory | from the number of cells, metal cells, metal bodies, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
 | Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
 A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
@@ -138,6 +138,20 @@ A result outside a range of validity is never silent (rule 11). This table lists
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
 `save_solidification_run(run, "results.h5")` saves the result with all these warnings and the sources of the two temperatures. `save_solidification_result(run.result, ...)` would leave them out; see [solidification-results-format.md](solidification-results-format.md).
+
+## The time of each riser
+
+`run.regions` gives one time for all risers together, that of the last one. `run.bodies` gives the time of each metal body, so it shows a small riser that is solid long before the others:
+
+```python
+for body in run.bodies:
+    print(body.name, body.category, body.volume_m3, body.last_solidification_time_s)
+```
+
+- The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
+- The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
+- The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
+- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own.
 
 ## Limits of the model
 

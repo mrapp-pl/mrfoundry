@@ -143,6 +143,22 @@ WORKFLOW: dict[str, Any] = {
         "time_steps": 3,
         "limiting_material": "fictitious_alloy",
     },
+    "bodies": [
+        {
+            "name": "casting",
+            "category": "casting",
+            "volume_m3": 0.1 + 0.2,
+            "last_solidification_time_s": 1.0 / 3.0,
+            "unfinished_volume_m3": 0.0,
+        },
+        {
+            "name": "nadlew 温度",
+            "category": "riser",
+            "volume_m3": 2.0,
+            "last_solidification_time_s": None,
+            "unfinished_volume_m3": 1.0,
+        },
+    ],
 }
 
 
@@ -256,6 +272,7 @@ def in_a_new_process(script: str, *arguments: object) -> subprocess.CompletedPro
             },
             id="workflow without a model file",
         ),
+        pytest.param({"workflow_provenance": {**WORKFLOW, "bodies": None}}, id="bodies not known"),
     ],
 )
 def test_a_result_comes_back_bit_for_bit(tmp_path: Path, changes: dict[str, Any]) -> None:
@@ -392,7 +409,7 @@ def test_a_real_run_comes_back_bit_for_bit(tmp_path: Path) -> None:
 def test_the_layout_is_the_documented_one(saved: Path) -> None:
     with h5py.File(saved, "r") as file:
         assert file.attrs["format"] == b"mrfoundry-solidification-results"
-        assert file.attrs["format_version"] == 3
+        assert file.attrs["format_version"] == 4
         units = {
             name: file[name].attrs["units"].decode() for name in file if "units" in file[name].attrs
         }
@@ -430,6 +447,7 @@ def test_the_layout_is_the_documented_one(saved: Path) -> None:
     text = page.read_text(encoding="utf-8")
     names = (*units, *axes.values(), "run_json", "warnings_json", "provenance_json", DOCUMENT)
     names = (*names, *WORKFLOW, *WORKFLOW["pour_temperature"], *WORKFLOW["estimate"])
+    names = (*names, *WORKFLOW["bodies"][0])
     for name in (*names, "format_version", "axes"):
         assert f"`{name}`" in text
 
@@ -1081,7 +1099,7 @@ def workflow_with(way: str, value: bytes) -> Change:
         *names, last = way.split("__")
         at = document
         for name in names:
-            at = at[name]
+            at = at[int(name)] if isinstance(at, list) else at[name]
         at[last] = "@@"
         put_text(file, DOCUMENT, json.dumps(document).encode().replace(b'"@@"', value))
 
@@ -1095,6 +1113,15 @@ def another_attribute(file: h5py.File) -> None:
 
 def second_version(file: h5py.File) -> None:
     file.attrs["format_version"] = 2
+
+
+def third_version(file: h5py.File) -> None:
+    file.attrs["format_version"] = 3
+
+
+def fourth_version_without_bodies(file: h5py.File) -> None:
+    document = {name: value for name, value in WORKFLOW.items() if name != "bodies"}
+    put_text(file, DOCUMENT, json.dumps(document).encode())
 
 
 def second_version_with_a_workflow(file: h5py.File) -> None:
@@ -1318,6 +1345,17 @@ DAMAGE: dict[str, tuple[Change, str]] = {
         r"mold_temperature\.source_keys",
     ),
     "workflow bad hash": (workflow_with("model_sha256", b'"' + b"F" * 64 + b'"'), "model_sha256"),
+    "bodies in version 3": (third_version, f"{DOCUMENT}: .*unknown name 'bodies'"),
+    "no bodies in version 4": (
+        fourth_version_without_bodies,
+        f"{DOCUMENT}: bodies: Field required",
+    ),
+    "body no metal": (workflow_with("bodies__0__category", b'"sand"'), r"bodies\.0\.category"),
+    "body negative volume": (
+        workflow_with("bodies__1__volume_m3", b"-1.0"),
+        r"bodies\.1\.volume_m3",
+    ),
+    "body unknown name": (workflow_with("bodies__1__more", b"1"), "unknown name 'more'"),
     "workflow in version 2": (second_version_with_a_workflow, f"unexpected entries: .*{DOCUMENT}"),
     "unknown name in the run": (edit_run(more=1), "run_json: .*unknown name 'more'"),
     "unknown name inside the run": (
@@ -1572,10 +1610,10 @@ def test_a_limit_that_is_not_positive_is_an_error(saved: Path, limit: int) -> No
 
 def test_a_newer_version_is_named_before_anything_else(saved: Path) -> None:
     with changed(saved) as file:
-        file.attrs["format_version"] = 4
+        file.attrs["format_version"] = 5
         del file["temperature_k"]
         file.create_group("something_new")
-    with pytest.raises(NewerResultsVersionError, match=r"version 4.*update mrFOUNDRY"):
+    with pytest.raises(NewerResultsVersionError, match=r"version 5.*update mrFOUNDRY"):
         load_solidification_result(saved)
 
 
@@ -1585,10 +1623,25 @@ def test_a_file_of_the_second_version_still_opens(tmp_path: Path) -> None:
     expected = result(workflow_provenance=None)
     save_solidification_result(expected, path)
     with changed(path) as file:
-        assert file.attrs["format_version"] == 3
+        assert file.attrs["format_version"] == 4
         assert DOCUMENT not in file
         second_version(file)
     assert_same(load_solidification_result(path), expected)
+
+
+def test_a_file_of_the_third_version_says_that_the_bodies_are_not_known(tmp_path: Path) -> None:
+    path = tmp_path / "results.h5"
+    save_solidification_result(result(), path)
+    with changed(path) as file:
+        fourth_version_without_bodies(file)
+        third_version(file)
+    loaded = load_solidification_result(path)
+    assert_same(loaded, result(workflow_provenance={**WORKFLOW, "bodies": None}))
+    # Saved again, it is a file of the fourth version that still says so.
+    save_solidification_result(loaded, path)
+    with h5py.File(path) as file:
+        assert file.attrs["format_version"] == 4
+    assert_same(load_solidification_result(path), loaded)
 
 
 @pytest.mark.parametrize("version", [0, -1])

@@ -990,6 +990,14 @@ class GeneratedMaterialDomain:
         cut_faces: The faces of the metal on the sides without sand, in the order of the bodies.
         mold_above_open_top_m: The height of the mold above the highest open top asked for; it
             replaces ``sand_thickness_m`` on that side. ``None`` when it was left out.
+        metal_bodies: Names of the metal bodies in the order given. The first one is number 1 in
+            ``body_ids``.
+        body_ids: Which metal body each cell belongs to, read-only, on the box of the metal
+            cells: the number of the body, or 0 in the mold. A cell where bodies overlap belongs
+            to the body that got it (:attr:`BodyCells.cell_count`), so a body can have fewer
+            cells here than its own volume holds. One byte per cell for up to 255 metal bodies,
+            two or more above that. ``None`` with one metal body: all metal is its.
+        body_ids_low: Cell of the domain where ``body_ids`` starts; (0, 0, 0) without it.
     """
 
     domain: MaterialDomain
@@ -1004,6 +1012,9 @@ class GeneratedMaterialDomain:
     open_tops: tuple[OpenTop, ...] = ()
     cut_faces: tuple[CutFace, ...] = ()
     mold_above_open_top_m: float | None = None
+    metal_bodies: tuple[str, ...] = ()
+    body_ids: NDArray[np.unsignedinteger[Any]] | None = None
+    body_ids_low: tuple[int, int, int] = (0, 0, 0)
 
     @property
     def has_warnings(self) -> bool:
@@ -1538,6 +1549,10 @@ def generate_material_domain(
 
     around_metal = _with_one_layer(ids, metal_low - corner, metal_high - corner)
     border = _MetalBorder.of(around_metal, tags, table.metal_ids, layout.spacing_m)
+    body_ids: NDArray[np.unsignedinteger[Any]] | None = None
+    if tags is not None:
+        body_ids = tags[1:-1, 1:-1, 1:-1].copy()  # without the layer that the border needs
+        body_ids.flags.writeable = False
     del tags
     attribution: SurfaceAttribution | None = None
     if surface_known:
@@ -1580,6 +1595,9 @@ def generate_material_domain(
         open_tops=open_faces,
         cut_faces=cut_faces,
         mold_above_open_top_m=mold_height,
+        metal_bodies=tuple(given[index].name for index in tag_of),
+        body_ids=body_ids,
+        body_ids_low=(0, 0, 0) if body_ids is None else (xa, ya, za),
     )
 
 

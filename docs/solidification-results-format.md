@@ -1,6 +1,6 @@
 # The solidification results file format
 
-Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 3** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
+Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 4** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
 
 ```python
 from mrfoundry.solid import load_solidification_result, save_solidification_result
@@ -31,11 +31,13 @@ Attributes of the root group:
 | Attribute | Type | Value |
 |---|---|---|
 | `format` | text of fixed length | `mrfoundry-solidification-results` |
-| `format_version` | integer | `3` |
+| `format_version` | integer | `4` |
 
 These two attributes keep their name, type and place in every later version, so an older mrFOUNDRY can always tell that a file is newer.
 
-**Versions.** Version 3 added the optional dataset `workflow_provenance_json` and changed nothing else. It needed a new number because the reader of version 2 refuses every dataset it does not know: it would have called such a file damaged, while now it says that the file is newer. Version 2 is still read; a file of version 2 that holds the new dataset is refused. New files always have version 3.
+**Versions.** Version 4 added the name `bodies` to `workflow_provenance_json` and changed nothing else. Version 3 is still read: its `bodies` comes back as `None`, which means that the times of the bodies are not known.
+
+Version 3 added the optional dataset `workflow_provenance_json` and changed nothing else. It needed a new number because the reader of version 2 refuses every dataset it does not know: it would have called such a file damaged, while now it says that the file is newer. Version 2 is still read; a file of version 2 that holds the new dataset is refused. New files always have version 4.
 
 Version 1 had the arrays of the grid in the order `(nx, ny, nz)` and no attribute `axes`. No release wrote it, so there is no reader for it: loading such a file fails with a message that says to run the simulation again.
 
@@ -94,6 +96,11 @@ The names in `workflow_provenance_json`, all of them required:
 - `casting_surface_sha256`: SHA-256 of the surface of the casting: its vertices in m (float64), then its triangles (int64), both little-endian.
 - `pour_temperature` and `mold_temperature`: `value_k`, `source_keys` (empty without a source) and `origin`: `caller` (the inputs of the run), `project_override` (a value set for the project), `profile` (the foundry profile) or `public` (the public data).
 - `estimate`: `cells`, `metal_cells`, `memory_bytes`, `time_step_s`, `time_steps` and `limiting_material`, as estimated before the run. The last three can be `null`. The estimated duration is left out: it is measured on the machine, and two equal runs should give equal files.
+- `bodies`: when each metal body froze, such as one of several risers: a list with one object per body, the casting first, or `null` when it is not known, because the result was loaded from a file of version 3. The names of an object:
+  - `name` and `category` (`casting`, `riser` or `gating`) of the body.
+  - `volume_m3`: volume of the cells that the body keeps. A cell where bodies overlap counts only for the body that got it. `0` for a body without a cell.
+  - `last_solidification_time_s`: when its last cell became fully solid; `null` when part of it was not solid at the end, or when it has no cell.
+  - `unfinished_volume_m3`: volume of its cells that were not fully solid at the end.
 
 **Warnings of a workflow run.** `save_solidification_run` writes all warnings of the run to `warnings_json`, in the order of `SolidificationRun.warnings`. A warning of the import has a code that is not a `WarningCode`. It gets the code `low_confidence`, and its own code goes into the quantity, for example `import.not_watertight`. If its message names the model file, the file says "the model file" instead.
 
@@ -155,4 +162,4 @@ What the checks do not cover: whether the values are plausible (a temperature of
 - The name of the project and the name and path of the model file. A file that is passed on should not give them away.
 - How a `.mrcast` project refers to a results file is not defined yet.
 
-**Names that are in the file.** The id of the foundry profile can be in the file, in source keys (`profile:<id>@...`) and in warnings, and it can name the foundry. It stays because it is the link to the source of a value. The names of the bodies can be there too, in warnings and in the provenance of the solver. Before you pass a file on, look for both in `warnings`, `provenance` and `workflow_provenance` of the loaded result.
+**Names that are in the file.** The id of the foundry profile can be in the file, in source keys (`profile:<id>@...`) and in warnings, and it can name the foundry. It stays because it is the link to the source of a value. The names of the bodies are there too, in `bodies` of `workflow_provenance`, and they can be in warnings and in the provenance of the solver. Before you pass a file on, look for both in `warnings`, `provenance` and `workflow_provenance` of the loaded result.

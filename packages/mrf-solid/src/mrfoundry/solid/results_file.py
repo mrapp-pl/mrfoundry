@@ -100,12 +100,14 @@ __all__ = [
 RESULTS_FORMAT_NAME: Final = "mrfoundry-solidification-results"
 """Value of the root attribute ``format``; it tells the file from any other HDF5 file."""
 
-RESULTS_FORMAT_VERSION: Final = 3
+RESULTS_FORMAT_VERSION: Final = 4
 """Value of the root attribute ``format_version``. Raise it with every change of the layout: the
-reader refuses anything it does not know. Version 2 had no ``workflow_provenance_json`` and is
-still read. Version 1 had the fields in the order of the memory; no release wrote it."""
+reader refuses anything it does not know. Version 3 had no ``bodies`` in
+``workflow_provenance_json``, and version 2 did not have that dataset; both are still read.
+Version 1 had the fields in the order of the memory; no release wrote it."""
 
 _VERSION_WITHOUT_WORKFLOW: Final = 2
+_VERSION_WITHOUT_BODIES: Final = 3
 
 DEFAULT_MAX_RESULTS_BYTES: Final = 8 * 1024**3
 """Default cap on the bytes of all datasets together (8 GiB).
@@ -347,8 +349,8 @@ class _EstimateDocument(_Document):
     limiting_material: str | None
 
 
-class _WorkflowDocument(_Document):
-    """What a workflow adds to a result. It names no file, project or body."""
+class _WorkflowDocumentWithoutBodies(_Document):
+    """What a workflow adds to a result, as in version 3. It names no file and no project."""
 
     workflow: _WorkflowStepDocument
     model_sha256: _Sha256 | None
@@ -358,8 +360,24 @@ class _WorkflowDocument(_Document):
     estimate: _EstimateDocument
 
 
+class _BodyDocument(_Document):
+    """When one metal body froze (``mrfoundry.workflow.BodyTimes``)."""
+
+    name: str
+    category: Literal["casting", "riser", "gating"]
+    volume_m3: Annotated[float, Field(ge=0.0)]
+    last_solidification_time_s: Annotated[float, Field(ge=0.0)] | None
+    unfinished_volume_m3: Annotated[float, Field(ge=0.0)]
+
+
+class _WorkflowDocument(_WorkflowDocumentWithoutBodies):
+    bodies: _ListOf[_BodyDocument] | None
+    """``None``: not known, because the result comes from a file of version 3."""
+
+
 _RUN_DOCUMENT: Final = TypeAdapter(_RunDocument)
 _WORKFLOW_DOCUMENT: Final = TypeAdapter(_WorkflowDocument)
+_WORKFLOW_DOCUMENT_WITHOUT_BODIES: Final = TypeAdapter(_WorkflowDocumentWithoutBodies)
 _WARNING_DOCUMENTS: Final = TypeAdapter(_ListOf[_WarningDocument])
 _WARNINGS_TO_WRITE: Final = TypeAdapter(tuple[RuleWarning, ...])
 
@@ -975,7 +993,7 @@ def load_solidification_result(
     *,
     max_uncompressed_bytes: int = DEFAULT_MAX_RESULTS_BYTES,
 ) -> SolidificationResult:
-    """Read a file written by :func:`save_solidification_result`, of format version 2 or 3.
+    """Read a file written by :func:`save_solidification_result`, of format version 2, 3 or 4.
 
     The arrays are read-only and in memory; the file is closed again. A file that was saved with
     ``mrfoundry.workflow.save_solidification_run`` also gives the warnings of the workflow in
@@ -1081,6 +1099,7 @@ class _Reader:
     def __init__(self, file: h5py.File, name: str) -> None:
         self._file = file
         self._name = name
+        self._version = RESULTS_FORMAT_VERSION
         self._datasets: dict[str, h5py.Dataset] = {}
 
     def read(self, file_bytes: int, max_uncompressed_bytes: int) -> SolidificationResult:
@@ -1111,7 +1130,7 @@ class _Reader:
     def _open(self, file_bytes: int, max_uncompressed_bytes: int) -> _RunDocument:
         """Check everything that the file declares, before any field is read."""
         # The version first: a newer file may differ in everything else.
-        version = self._check_version()
+        version = self._version = self._check_version()
         _check_attributes(self._file, "the root group", ("format", "format_version"))
         self._open_datasets(version)
         sizes = {name: _byte_count(self._shape(name), name) for name in self._arrays()}
@@ -1156,10 +1175,10 @@ class _Reader:
         if version == 1:
             raise UnsupportedResultsVersionError(
                 f"{self._name} has the results format version 1 of a development version of "
-                f"mrFOUNDRY; this one reads versions {_VERSION_WITHOUT_WORKFLOW} and "
+                f"mrFOUNDRY; this one reads versions {_VERSION_WITHOUT_WORKFLOW} to "
                 f"{RESULTS_FORMAT_VERSION}, so run the simulation again and save it"
             )
-        if version not in (_VERSION_WITHOUT_WORKFLOW, RESULTS_FORMAT_VERSION):
+        if version < _VERSION_WITHOUT_WORKFLOW:
             raise UnsupportedResultsVersionError(
                 f"{self._name} has the unknown results format version {version}"
             )
@@ -1315,6 +1334,9 @@ class _Reader:
     def _workflow_provenance(self) -> dict[str, Any] | None:
         if _WORKFLOW not in self._datasets:
             return None
+        if self._version == _VERSION_WITHOUT_BODIES:
+            older = self._validated(_WORKFLOW, _WORKFLOW_DOCUMENT_WITHOUT_BODIES)
+            return {**older.model_dump(), "bodies": None}
         return self._validated(_WORKFLOW, _WORKFLOW_DOCUMENT).model_dump()
 
     def _warnings(self) -> tuple[RuleWarning, ...]:
