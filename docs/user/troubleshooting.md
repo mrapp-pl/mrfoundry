@@ -217,8 +217,8 @@ line prints the reason itself after `error:`. The reason is one of:
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
   part in two forms can give this too, although the model is sound, when one of the forms is not
-  closed: the import then also warns about two shape representations in the same place, see
-  [Other import warnings](#other-import-warnings).
+  closed or neither is a solid: the import then also warns about two shape representations in the
+  same place, see [Other import warnings](#other-import-warnings).
 - **What to do:** with that other warning, export the part again with only one of the two forms.
   Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
@@ -238,11 +238,11 @@ line prints the reason itself after `error:`. The reason is one of:
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
 one among them gives the "closed but its normals point inwards" warning below. Two solids of a STEP
-file that overlap and share an edge, or lie in the same place, give the "Separate bodies of the
-model overlap" warning below. In an STL file, and for STEP bodies stored as loose shells instead of
-solids, two cases are still reported only as not watertight: an inverted body that shares edges with
-another body, and two overlapping bodies that share an edge. See
-[Warnings](../desktop-app.md#warnings).
+file that overlap and share an edge, or lie in the same place, give the warning
+"Separate bodies of the model overlap; ..." below. In an STL file, and between STEP bodies that are
+both stored as loose shells instead of solids, two cases are still reported only as not watertight:
+an inverted body that shares edges with another body, and two overlapping bodies that share an edge.
+See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
