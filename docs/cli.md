@@ -824,12 +824,17 @@ Four digits stay where they are fine enough for that; far from the origin, as in
 in assembly coordinates, a position takes more (`12021`, not `12020`).
 
 Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
-modulus `M` of the zone, the cooling area and the contact area, the
-shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
-`-`: zone 1 above has no prominence, and the same
-holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
-only, not a classification of the shape. The `volumes:` line says whether the volumes are exact
-or counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
+modulus `M` of the zone, the cooling area and the contact area, the shape factor `k` and the number
+of warnings of the zone. A value that is missing is printed as `-`: zone 1 above has no prominence,
+and the same holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for
+comparison only, not a classification of the shape. A zone that warns about its thick part also has
+`M thick part = ... mm` after `M`, the modulus to use for its riser. A zone that warns about
+undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
+well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
+`--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
+more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole
+voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it
+joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
@@ -838,13 +843,15 @@ should be run again. The convergence check calculates its own fields at h and h/
 version, so its numbers can differ from those of the stored field above them. Then come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
-the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
-its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
-end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings
-about the whole casting or its grid. The coarse spacing of the example is for speed: both the
-analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels cross the thinnest
-wall, so use a finer `--spacing-mm` for real work.
+hot spots and of the two checks. A warning with the same text is printed once. When more than four
+zones warn about their thick part, one warning stands for all of them; it names the first eight
+zones and the largest value, and each `zone` line has the value of its zone. The same holds for
+undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
+step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
+the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
+zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
+of the example is for speed: both the analysis run before it and `mrf hot-spots` itself warn that
+only about 2 voxels cross the thinnest wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -1290,16 +1297,18 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
-  (the `path` of the model file in the project and its `sha256`) and `program` (`build_commit` and
+  (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in and
+  `scale_to_meters`, the length of one such unit) and `program` (`build_commit` and
   `app_version`) say what the result belongs to: two versions of a model with the same file name
-  have different hashes. There is no date, so the same project, inputs and program give the same
+  have different hashes, and one STL file imported with two `--unit` values has two length units.
+  There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
   `--force`, so that the result cannot replace another project. When the file cannot be written,
   nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
-  as the terminal, with the project name, the model file with its SHA-256, the inputs with their
+  as the terminal, with the project name, the model file with its SHA-256 and length unit, the inputs with their
   sources and validity ranges, the limits of the model, and the build commit and the app version of
   the program that wrote the page. The page says that the model is not validated against measured
   pours and that the calculation is not stored in the project. A result without a pour time gives a page too.

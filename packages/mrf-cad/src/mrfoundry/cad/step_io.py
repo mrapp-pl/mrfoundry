@@ -225,8 +225,8 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             left-handed frame (a mirror), or with an operator OCCT does not resolve (for
             example one written as a complex entity): OCCT would build the shape with the
             wrong size, orientation or position (#1335, #1866). :class:`StepReadTimeoutError`
-            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when it
-            crashed.
+            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when the
+            reader process could not start or crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
             convert to ``float`` included). Any positive finite limit is honored: a limit
             longer than one wait of the platform allows is waited for in several waits.
@@ -286,7 +286,7 @@ def read_step_with_unit(
             scales or whose axes form a left-handed frame (a mirror), which OCCT would build with
             the wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
             not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
-            process crashed. Each names the file.
+            process could not start or crashed. Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
             length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
             large to convert to ``float`` included). Any positive finite limit is honored: a

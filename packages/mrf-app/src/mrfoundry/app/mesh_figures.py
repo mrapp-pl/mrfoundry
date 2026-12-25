@@ -261,12 +261,10 @@ def _voxels_across_figure(generated: GeneratedVoxelGrid, values: _Values) -> Mes
 
 
 def _fill_figures(fill: FillCheck, values: _Values) -> tuple[MeshFigure, ...]:
-    deviation = deviation_percent(fill.volume_deviation, VOLUME_DEVIATION_RTOL)
     share, thin_m = fill.thin_section_fraction, fill.thin_section_m
     return (
         MeshFigure(MeshQuantity.VOXEL_VOLUME, (values.volume(fill.voxel_volume_m3),)),
-        MeshFigure(MeshQuantity.MODEL_VOLUME, (values.volume(fill.mesh_volume_m3),)),
-        MeshFigure(MeshQuantity.VOLUME_DEVIATION, (values.number(deviation, "%"),)),
+        *_model_volume_figures(fill, values),
         MeshFigure(
             MeshQuantity.UNRESOLVED_SURFACE, (values.share(fill.unresolved_surface_fraction),)
         ),
@@ -277,6 +275,20 @@ def _fill_figures(fill: FillCheck, values: _Values) -> tuple[MeshFigure, ...]:
             MeshState.NOT_MEASURED if share is None else None,
             None if thin_m is None else values.length(thin_m),
         ),
+    )
+
+
+def _model_volume_figures(fill: FillCheck, values: _Values) -> tuple[MeshFigure, MeshFigure]:
+    volume_m3, deviation = fill.mesh_volume_m3, fill.volume_deviation
+    if volume_m3 is None or deviation is None:
+        return (
+            MeshFigure(MeshQuantity.MODEL_VOLUME, (), MeshState.NOT_DETERMINED),
+            MeshFigure(MeshQuantity.VOLUME_DEVIATION, (), MeshState.NOT_DETERMINED),
+        )
+    percent = deviation_percent(deviation, VOLUME_DEVIATION_RTOL)
+    return (
+        MeshFigure(MeshQuantity.MODEL_VOLUME, (values.volume(volume_m3),)),
+        MeshFigure(MeshQuantity.VOLUME_DEVIATION, (values.number(percent, "%"),)),
     )
 
 

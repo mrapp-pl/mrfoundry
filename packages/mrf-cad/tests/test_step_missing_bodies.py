@@ -526,3 +526,29 @@ def test_a_parts_list_of_an_assembly_with_its_own_solids_reads(
     placement = rf"#\d+ = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\(#\d+,{shape}\);\n"
     text = _with_file(text, COVER, "cover.stp")
     _assert_reads(tmp_path, _replaced(text, placement, ""), ASSEMBLY_BOXES)
+
+
+def _with_mapped_item(text: str, items: str) -> str:
+    """The assembly whose cover holds only a mapped item of a representation with ``items``."""
+    text = _with_own_item(text, "#9520")
+    context = _found(r"SHAPE_REPRESENTATION\('',\(#9520,#\d+\),(#\d+)\)", text)[1]
+    return _with(
+        text,
+        "#9520 = MAPPED_ITEM('',#9521,#9005);",
+        "#9521 = REPRESENTATION_MAP(#9005,#9522);",
+        f"#9522 = SHAPE_REPRESENTATION('',(#9005,{items}),{context});",
+    )
+
+
+@pytest.mark.parametrize("solid", [True, False])
+def test_a_component_with_geometry_in_a_mapped_item_may_refer_to_a_file(
+    tmp_path: Path, complete: str, solid: bool
+) -> None:
+    item = re.findall(r"(#\d+) = MANIFOLD_SOLID_BREP\(", complete)[-1] if solid else "#9513"
+    text = _with_file(_with_mapped_item(complete, item), COVER, "cover.stp")
+    _assert_reads(tmp_path, text, ASSEMBLY_BOXES if solid else 2)
+
+
+def test_a_point_in_a_mapped_item_is_no_shape_of_a_component(tmp_path: Path, complete: str) -> None:
+    text = _with_file(_with_mapped_item(complete, "#9004"), COVER, "cover.stp")
+    _assert_external(tmp_path, text, 1, COVER, "cover.stp")

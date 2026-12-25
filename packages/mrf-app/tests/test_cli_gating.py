@@ -448,6 +448,7 @@ def test_the_warnings_of_the_model_import_are_printed_and_written(
         def __init__(self, imported: ImportResult) -> None:
             self.mesh, self.warnings = imported.mesh, (_Warning(),)
             self.sha256 = imported.sha256
+            self.source_unit, self.scale_to_m = imported.source_unit, imported.scale_to_m
 
     monkeypatch.setattr(
         workflow,
@@ -958,7 +959,12 @@ def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
         hashes.append(digest)
         document = json.loads(output.read_text("utf-8"))
         assert document["project_name"] == "ring"
-        assert document["casting_model"] == {"path": "input/ring.stl", "sha256": digest}
+        assert document["casting_model"] == {
+            "path": "input/ring.stl",
+            "sha256": digest,
+            "length_unit": "mm",
+            "scale_to_meters": {"value": 0.001, "unit": "m"},
+        }
         assert document["program"] == {
             "build_commit": versions[BUILD_COMMIT_KEY],
             "app_version": versions[APP_VERSION_KEY],
@@ -972,6 +978,42 @@ def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
         assert _main(capsys, *argv, "--force")[0] == cli.EXIT_OK
         assert (output.read_bytes(), page.read_bytes()) == before
     assert hashes[0] != hashes[1]
+
+
+def test_one_stl_file_imported_in_two_units_gives_files_that_name_the_unit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2615: the hash of the file is the same, the casting is not."""
+    model, inputs = tmp_path / "block.stl", tmp_path / "inputs.toml"
+    block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [12.0, 8.0, 4.0]])
+    block.export(model)
+    text = _changed((POINT, "point_m = [0.0, 0.004, 0.0]\n"))
+    inputs.write_text(text, encoding="utf-8")
+    models: list[dict[str, object]] = []
+    rows: list[str] = []
+    printed: list[str] = []
+    for unit in ("mm", "cm"):
+        project = tmp_path / f"{unit}.mrcast"
+        assert _main(capsys, "import", model, "-o", project, "--unit", unit)[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        output, page = tmp_path / f"{unit}.json", tmp_path / f"{unit}.html"
+        argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+        argv += ["--html", page, "--pdf", tmp_path / f"{unit}.pdf"]
+        code, _, err = _main(capsys, *argv)
+        assert code == cli.EXIT_OK, err
+        models.append(json.loads(output.read_text("utf-8"))["casting_model"])
+        for found, content in ((rows, page.read_text("utf-8")), (printed, pages[-1])):
+            found += re.findall("<th[^>]*>Input length unit</th><td>(.*?)</td>", content)
+    same = {"path": "input/block.stl", "sha256": _sha256(model)}
+    assert models == [
+        same | {"length_unit": unit, "scale_to_meters": {"value": scale, "unit": "m"}}
+        for unit, scale in (("mm", 0.001), ("cm", 0.01))
+    ]
+    assert printed == [
+        "mm (scale to meters 0.001 m per original unit)",
+        "cm (scale to meters 0.01 m per original unit)",
+    ]
+    assert [re.sub("<.*?>", "", row) for row in rows] == printed
 
 
 def test_the_json_file_has_the_inputs_in_si_with_their_source_keys(
@@ -1300,6 +1342,8 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
         project_name=load_project(project).project.name,
         model_path="input/block.stl",
         model_sha256=_sha256(project.with_name("block.stl")),
+        model_length_unit="mm",
+        model_scale_to_m=0.001,
         mold_top="+z",
         gate_level_source="the input file",
         build_commit=build_versions()[BUILD_COMMIT_KEY],

@@ -3,8 +3,10 @@
 The page is :func:`~mrfoundry.report.gating_section.render_gating_section` in a complete document
 with the styles of the project report: inline CSS, no script and nothing loaded from the network.
 A project does not store a gating calculation, so this page is not part of the project report. It
-names the model file with its SHA-256, the build commit and the app version in the words of that
-report, because the page is the only record of which model the calculation was made with.
+names the model file with its SHA-256 and the length unit it was read in, the build commit and the
+app version in the words of that report, because the page is the only record of which model the
+calculation was made with. The unit is there because the SHA-256 is that of the file: one STL file
+read in millimeters and in centimeters has one hash, but gives two castings.
 
 A PDF has no tooltips. For it, ``for_print=True`` gives the print variant, by the means of the print
 variant of the project report: the exact SI value is in the text, in parentheses after the number.
@@ -16,12 +18,14 @@ No number is calculated here. Every text from the caller goes through
 from collections.abc import Iterable
 from typing import Final
 
+from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import Result
 from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.report.html import (
     _DOCUMENT_END,
     _FOR_PRINT,
     _document_start,
+    _exact,
     _notice_block,
     _table,
 )
@@ -52,6 +56,8 @@ def render_gating_page(
     project_name: str,
     model_path: str,
     model_sha256: str,
+    model_length_unit: str,
+    model_scale_to_m: float,
     mold_top: str,
     gate_level_source: str,
     build_commit: str,
@@ -69,6 +75,8 @@ def render_gating_page(
         project_name: The name of the project whose casting model was used.
         model_path: The path of that casting model in the project, e.g. ``"input/part.stl"``.
         model_sha256: SHA-256 (hex) of the model file the calculation was made with.
+        model_length_unit: The length unit that file was read in, e.g. ``"mm"``.
+        model_scale_to_m: Length of one ``model_length_unit`` in meters.
         mold_top: The mold top direction the levels are measured along, as text.
         gate_level_source: Where the reference gate level comes from, as text.
         build_commit: The commit of the program that makes the page, as
@@ -90,6 +98,8 @@ def render_gating_page(
             project_name=project_name,
             model_path=model_path,
             model_sha256=model_sha256,
+            model_length_unit=model_length_unit,
+            model_scale_to_m=model_scale_to_m,
             mold_top=mold_top,
             gate_level_source=gate_level_source,
             build_commit=build_commit,
@@ -107,6 +117,8 @@ def _render(
     project_name: str,
     model_path: str,
     model_sha256: str,
+    model_length_unit: str,
+    model_scale_to_m: float,
     mold_top: str,
     gate_level_source: str,
     build_commit: str,
@@ -126,6 +138,7 @@ def _render(
                 ("Project name", _e(project_name)),
                 ("Model file", f"<code>{_e(model_path)}</code>"),
                 ("Model file SHA-256", f"<code>{_e(model_sha256)}</code>"),
+                ("Input length unit", _length_unit(model_length_unit, model_scale_to_m)),
                 ("Mold top of the project", f"{_e(mold_top)} ({_MOLD_TOP_NOTE})"),
                 ("Reference gate level from", _e(gate_level_source)),
             ]
@@ -145,3 +158,9 @@ def _render(
         _DOCUMENT_END,
     ]
     return "\n".join(parts)
+
+
+def _length_unit(unit: str, scale_to_m: float) -> str:
+    """The unit and its scale, as in the row "Input length unit" of an analysis in the report."""
+    scale = _exact(scale_to_m, "m", shown=f"{format_significant(scale_to_m, 12)} m")
+    return f"{_e(unit)} (scale to meters {scale} per original unit)"
