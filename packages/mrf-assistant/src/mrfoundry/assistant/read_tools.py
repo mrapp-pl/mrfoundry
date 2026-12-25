@@ -1321,7 +1321,9 @@ GRID_CHECK: Final = Tool(
 # --- Mass ----------------------------------------------------------------------------------
 
 _NO_VOLUME_REASONS: Final = {
-    ImportWarningCode.NOT_WATERTIGHT: "the surface of the casting model is open",
+    ImportWarningCode.NOT_WATERTIGHT: (
+        "the surface is open or has edges that more than two triangles share"
+    ),
     ImportWarningCode.INCONSISTENT_WINDING: (
         "neighboring triangles of the surface have opposite orientation"
     ),
@@ -1352,14 +1354,16 @@ def _entered_density(context: ToolContext) -> SourcedValue:
             "the program holds two densities of the solid metal, one of them with the gating "
             "inputs; the engineer has to say in the program which one is right"
         )
-    entered = of_gating if alone is None else alone
-    if entered is None:
+    entered = [density for density in (alone, of_gating) if density is not None]
+    if not entered:
         raise ToolRefusedError(
             "the density of the solid metal is not entered; the engineer can enter it with its "
             "source in the gating inputs of the program. A density from the conversation cannot "
             "be used"
         )
-    return entered
+    # The same value can have a source in one place only.
+    keys = dict.fromkeys(key for density in entered for key in density.source_keys)
+    return SourcedValue(entered[0].value, tuple(keys))
 
 
 def _casting_mass(_inputs: NoInput, context: ToolContext) -> ToolResult[CastingMass]:
@@ -1376,8 +1380,8 @@ def _casting_mass(_inputs: NoInput, context: ToolContext) -> ToolResult[CastingM
     if found:
         reasons = "; ".join(reason for code, reason in _NO_VOLUME_REASONS.items() if code in found)
         raise ToolRefusedError(f"{no_volume}: {reasons}. Repair the model in CAD first")
-    keys = check_source_keys(density.source_keys, parameter=DENSITY_SOLID_QUANTITY)
     try:
+        keys = check_source_keys(density.source_keys, parameter=DENSITY_SOLID_QUANTITY)
         # Without risers and gating: the other results of the balance are not those of the pour.
         masses = mass_balance(
             imported.mesh,
@@ -1385,11 +1389,11 @@ def _casting_mass(_inputs: NoInput, context: ToolContext) -> ToolResult[CastingM
             riser_volumes_m3=(),
             gating_mass_kg=0.0,
         ).value
-    except ValueError:
-        # Its message can hold the wrong volume.
+    except (TypeError, ValueError):
+        # Its message can hold the wrong volume or a text that the engineer entered.
         raise ToolRefusedError(
-            "no mass can be calculated from this surface and this density; check both in the "
-            "program"
+            "no mass can be calculated from this surface and this density; check the surface, the "
+            "density and its source keys in the program"
         ) from None
     missing = missing_source_warning(quantity=DENSITY_SOLID_QUANTITY, value=density.value)
     return ToolResult(

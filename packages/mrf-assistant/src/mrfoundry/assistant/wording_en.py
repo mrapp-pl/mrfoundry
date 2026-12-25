@@ -239,10 +239,9 @@ ENGLISH: Final = Wording(
         "project."
     ),
     casting_mass=(
-        "Mass of the casting: the volume of the whole model as imported, times the density that "
-        "was entered in the program: {}. Risers or gating in the model count as well. If only a "
-        "half of the casting was imported, this is the mass of that half. No contraction is taken "
-        "into account."
+        "Mass of the casting: that of the whole model as imported. Risers or gating in the model "
+        "count as well. If only a half of the casting was imported, this is the mass of that half. "
+        "No contraction is taken into account. Used for it: {}"
     ),
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",

@@ -49,7 +49,7 @@ from mrfoundry.assistant.provider import (
     ToolReply,
     UserMessage,
 )
-from mrfoundry.assistant.read_tools import CASTING_MASS, GRID_CHECK
+from mrfoundry.assistant.read_tools import CASTING_MASS, GATING_CALCULATION, GRID_CHECK
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import (
@@ -122,6 +122,9 @@ _CHECKED_STATES: Final[Mapping[str, tuple[str, ...]]] = {
     ),
 }
 """What an answer about a neck or a route has to say when it is false."""
+
+_GATING_MASSES: Final = frozenset({"/casting_mass_kg", "/gross_poured_mass_kg", "/yield_fraction"})
+"""The values of the gating calculation that contain the mass of the casting."""
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
@@ -307,7 +310,7 @@ def answer_question(
                 *_riser_selections(accepted, log, wording),
                 *_checked_states(accepted, log, wording, user_texts),
                 *_grid_checks(log.records[first_call:], wording),
-                *_casting_masses(log, first_call, wording, user_texts),
+                *_casting_masses(accepted, log, first_call, wording, user_texts),
             ],
             {definition["name"] for definition in registry.definitions()},
             wording,
@@ -719,14 +722,28 @@ def _grid_checks(calls: Sequence[ToolCallRecord], wording: Wording) -> list[Answ
 
 
 def _casting_masses(
-    log: CallLog, first_call: int, wording: Wording, user_texts: Sequence[str]
+    resolved: ResolvedAnswer,
+    log: CallLog,
+    first_call: int,
+    wording: Wording,
+    user_texts: Sequence[str],
 ) -> list[AnswerPart]:
-    """Say what a mass belongs to and the density behind it, also when the answer does not."""
+    """Say what a mass belongs to and the density behind it.
+
+    It follows every result of the tool for the mass, and those of the gating calculation when the
+    answer has a mass of the casting from it.
+    """
+    of_gating = {call_id for call_id, path in _entries(resolved) if path in _GATING_MASSES}
     parts = {}
     for record in log.records[first_call:]:
-        if record.tool_name != CASTING_MASS.name or record.output is None:
+        if record.output is None:
             continue
-        path = "/density_solid_kg_per_m3"
+        if record.tool_name == CASTING_MASS.name:
+            path = "/density_solid_kg_per_m3"
+        elif record.tool_name == GATING_CALCULATION.name and record.call_id in of_gating:
+            path = "/entered/density_solid_kg_per_m3"
+        else:
+            continue
         density = _logged(record.call_id, path, log, wording, user_texts)
         text = wording.casting_mass.format(density)
         parts[text] = AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path)

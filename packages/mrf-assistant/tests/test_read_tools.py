@@ -2409,6 +2409,54 @@ def test_two_densities_give_no_mass(dumbbell: ToolContext) -> None:
     assert "two densities" in error.message
 
 
+@pytest.mark.parametrize(
+    ("alone", "of_gating", "expected"),
+    [
+        ((), ("handbook1",), ("handbook1",)),
+        (("other",), ("handbook1",), ("other", "handbook1")),
+        (("handbook1",), ("handbook1",), ("handbook1",)),
+    ],
+)
+def test_sources_of_the_same_density_are_kept(
+    dumbbell: ToolContext, alone: Any, of_gating: Any, expected: Any
+) -> None:
+    value = FICTITIOUS_DENSITY.value
+    inputs = _gating(density_solid_kg_per_m3=SourcedValue(value, of_gating))
+    context = _with_mold(dumbbell, gating=_entered(inputs))
+    context = dataclasses.replace(context, density_solid_kg_per_m3=SourcedValue(value, alone))
+    record = _run(context, "casting_mass")
+    assert record.source_keys == expected
+    assert "missing_source" not in [warning.code for warning in record.warnings]
+
+
+def test_the_model_cannot_give_a_density(tmp_path: Path) -> None:
+    context = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX))
+    record = _run(context, "casting_mass", density_solid_kg_per_m3=7000.0)
+    assert record.output is None
+    assert record.error is not None
+    assert record.error.type == "ValidationError"
+
+
+def test_mass_has_the_warnings_of_the_import(tmp_path: Path) -> None:
+    far = 100.0  # as if read in the wrong unit
+    context = _with_mesh(tmp_path, _boxes_mesh(((0.0, 0.0, 0.0), (far, far, far))))
+    (warning,) = _run(context, "casting_mass").warnings
+    assert warning.code == "implausible_size"
+
+
+def test_without_a_model_there_is_no_mass(dumbbell: ToolContext) -> None:
+    loaded = dumbbell.loaded
+    project = loaded.project.model_copy(update={"casting_model": None})
+    context = dataclasses.replace(
+        dumbbell,
+        loaded=dataclasses.replace(loaded, project=project),
+        density_solid_kg_per_m3=FICTITIOUS_DENSITY,
+    )
+    error = _run(context, "casting_mass").error
+    assert error is not None
+    assert error.message == "the project has no casting model"
+
+
 def _bar_through_itself() -> SurfaceMesh:
     """A square bar of 20 mm that goes around a loop and through its first arm, as one shell."""
     path = np.array([(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.1, 0.1), (0.1, -0.1)])
@@ -2452,14 +2500,21 @@ def _broken(code: ImportWarningCode) -> SurfaceMesh:
     return SurfaceMesh.from_arrays(cube.vertices_m, faces)
 
 
-NO_VOLUME_CODES = sorted({*VOLUME_UNRELIABLE_CODES, ImportWarningCode.NOT_WATERTIGHT})
+NO_VOLUME_REASONS = {
+    ImportWarningCode.NOT_WATERTIGHT: "is open or has edges that more than two triangles share",
+    ImportWarningCode.INCONSISTENT_WINDING: "opposite orientation",
+    ImportWarningCode.INVERTED: "normals of the surface point inwards",
+    ImportWarningCode.OVERLAPPING_SHELLS: "bodies overlap",
+    ImportWarningCode.SELF_CROSSING: "runs through itself",
+}
 
 
-def test_every_code_without_a_volume_has_its_reason() -> None:
-    assert sorted(read_tools._NO_VOLUME_REASONS) == NO_VOLUME_CODES
+def test_every_code_without_a_volume_has_a_test() -> None:
+    codes = {*VOLUME_UNRELIABLE_CODES, ImportWarningCode.NOT_WATERTIGHT}
+    assert codes == NO_VOLUME_REASONS.keys()
 
 
-@pytest.mark.parametrize("code", NO_VOLUME_CODES)
+@pytest.mark.parametrize("code", NO_VOLUME_REASONS)
 def test_an_unreliable_volume_gives_no_mass(tmp_path: Path, code: ImportWarningCode) -> None:
     context = _with_mesh(tmp_path, _broken(code))
     assert code in {warning.code for warning in context.imported.warnings}
@@ -2467,7 +2522,7 @@ def test_an_unreliable_volume_gives_no_mass(tmp_path: Path, code: ImportWarningC
     assert record.output is None
     assert record.error is not None
     assert record.error.type == "ToolRefusedError"
-    assert read_tools._NO_VOLUME_REASONS[code] in record.error.message
+    assert NO_VOLUME_REASONS[code] in record.error.message
     assert not re.search(r"\d", record.error.message)  # above all not the wrong volume
 
     # The calculation finds it as well when the import did not.
@@ -2478,9 +2533,18 @@ def test_an_unreliable_volume_gives_no_mass(tmp_path: Path, code: ImportWarningC
     assert not re.search(r"\d", record.error.message)
 
 
-@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf])
-def test_a_density_that_is_none_gives_no_mass(tmp_path: Path, value: float) -> None:
-    density = SourcedValue(value, ("fictitious_key",))
+@pytest.mark.parametrize(
+    ("value", "key"),
+    [
+        *((value, "fictitious_key") for value in (0.0, -1.0, math.nan, math.inf, True)),
+        (FICTITIOUS_DENSITY.value, "TODO(source)"),
+        (FICTITIOUS_DENSITY.value, INJECTION),
+    ],
+)
+def test_a_density_that_cannot_be_used_gives_no_mass(
+    tmp_path: Path, value: float, key: str
+) -> None:
+    density = SourcedValue(value, (key,))
     context = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX), density_solid_kg_per_m3=density)
     record = _run(context, "casting_mass")
     assert record.output is None
@@ -2511,8 +2575,37 @@ def test_an_answer_with_a_mass_says_what_it_belongs_to(tmp_path: Path) -> None:
     of_mass = AssistantMessage("[[call-1:/casting_mass_kg]]")
     (remark,) = remarks(call, of_mass)
     assert "model as imported" in remark
+    assert "Risers or gating in the model count as well" in remark
+    assert "No contraction is taken into account" in remark
     assert "density of the casting: 8000 kg/m\u00b3" in remark
     assert "mass of that half" in remark
     assert remarks(call, AssistantMessage("The mass is known.")) == [remark]
     # A later question, without a new call.
     assert remarks(AssistantMessage("You are welcome.")) == []
+
+
+@pytest.mark.parametrize("key", ["casting_mass_kg", "gross_poured_mass_kg", "yield_fraction"])
+def test_a_mass_of_the_gating_calculation_has_the_same_remark(
+    dumbbell: ToolContext, key: str
+) -> None:
+    def remarks(path: str) -> list[str]:
+        call = AssistantMessage("", (ToolRequest("x", "gating_calculation", {}),))
+        result = answer_question(
+            ScriptedProvider([call, AssistantMessage(f"[[call-1:{path}]]")]),
+            read_only_registry(),
+            CallLog(),
+            _with_mold(dumbbell, gating=_entered()),
+            [UserMessage("How heavy is it?")],
+            StandIns(),
+            language="en",
+            instructions="",
+            max_turns=2,
+            max_tool_calls=1,
+        )
+        assert result.answer is not None
+        return [p.text for p in result.answer.parts if p.kind is AnswerPartKind.REMARK]
+
+    (remark,) = remarks(f"/{key}")
+    assert "model as imported" in remark
+    assert "8000 kg/m\u00b3" in remark
+    assert not remarks("/head_m")

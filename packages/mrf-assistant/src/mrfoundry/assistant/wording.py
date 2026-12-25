@@ -121,7 +121,7 @@ class Wording:
     bound for the error of the radii and deficits is given, and the result is not stored in the
     project."""
     casting_mass: str
-    """After every result of the mass of the casting: it is that of the whole model as imported,
+    """After a mass of the casting: it is that of the whole model as imported,
     with risers and gating in it, a model cut at a plane of symmetry counts only as far as it was
     imported, and no contraction is taken into account. ``{}`` is the density with its name."""
     quote: str

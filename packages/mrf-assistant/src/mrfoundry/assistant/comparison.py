@@ -69,7 +69,7 @@ UNKNOWN_ERROR_CODE: Final = "unknown_error_of_compared_values"
 EVEN_FLOW_CODE: Final = "flow_divided_by_area"
 """Code of the warning that the compared flows of the ingates are an assumption."""
 
-_EXACT_TOOLS: Final = frozenset({"model_summary", "casting_mass", "gating_calculation"})
+_EXACT_TOOLS: Final = frozenset({"model_summary", "gating_calculation"})
 """The tools whose values do not come from a voxel grid. Any other tool gets the warning."""
 
 COMPARISON_PATHS: Final = ("/smallest", "/largest", "/ascending")
