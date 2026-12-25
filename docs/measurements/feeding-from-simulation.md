@@ -27,7 +27,8 @@ uv run pytest tools/tests/test_feeding_prototype.py
   what is missing at the end is void. Metal is conserved to 1e-12, and the void agrees with every case
   calculated by hand.
 - **For a casting without necks the verdict on the riser is already in the run:** when the riser is solid after
-  the casting, no void is left in the casting (126 runs of the sweep). The mass balance adds how much void,
+  the casting, next to no void is left in it (at most 0.0001 % in 126 runs of the sweep, 0.009 % in a block on
+  a thick plate). The mass balance adds how much void,
   where, and how deep the riser sinks.
 - **Behind a neck no riser size helps**, and the modulus and volume rules do not see it. The model gives the
   volume and the place of the cavity, within 3 % of the calculation by hand.
@@ -35,8 +36,9 @@ uv run pytest tools/tests/test_feeding_prototype.py
   for 0.1 %, 1.2 times for 0.01 %. That threshold is a decision, not a result.
 - **On a thick block with thin walls the block sets the riser, not the zone:** riser and casting are solid together at 0.93
   to 1.36 times the modulus of the block and 1.21 to 2.03 times that of the zone.
-- **The sinking level** makes the riser freeze up to 4 % earlier when the pipe is insulated, and up to 12 % when
-  its wall loses a fictitious 100 W/(m2 K). A riser that just sufficed then fails. Post-processing flatters
+- **The sinking level** makes the riser freeze 1 to 4 % earlier when the pipe is insulated, and 6 to 12 % when
+  its wall loses a fictitious 100 W/(m2 K). That uses up the reserve of a riser that just sufficed, and these are
+  no upper bounds. Post-processing flatters
   a riser without a cover.
 - **What it must never be used for:** feeding distance and centerline porosity (it feeds a bar of any length), and
   the place of a cavity in a boss that is higher than its riser (the variants disagree completely).
@@ -186,7 +188,9 @@ through a neck to the last drop of liquid. That is the opposite error, on the un
 not known.
 
 **How large the second error is.** `tools/feeding_coupled.py` takes cells that ran empty out of the
-conduction problem. That removes exactly the mass that was counted twice.
+conduction problem. A cell that is only partly empty stays whole, so this takes out only part of the mass
+that was counted twice: for the riser of 60 x 60 mm 104 of 168 cells (62 %), or 96 (57 %) with a pipe that
+loses heat. The changes below are therefore no upper bounds.
 
 | riser, mm | riser metal | casting solid, s | riser solid, s | void in casting, cm3 | sink, mm | depth at 1 cm2, mm |
 |---|---|---|---|---|---|---|
@@ -202,8 +206,9 @@ conduction problem. That removes exactly the mass that was counted twice.
 
 With an insulated pipe the riser freezes up to 4 % earlier, because the metal that left had no
 cooling surface but its ring. If the wall of the pipe loses heat, here with a fictitious
-100 W/(m2 K) towards 300 K, it freezes up to 12 % earlier, and the riser that just sufficed no longer
-does. **So the sinking level matters less through its lower height than through the surface it
+100 W/(m2 K) towards 300 K, it freezes up to 12 % earlier. The riser of 60 x 60 mm, which was solid 14 s after the
+casting, is then solid 1 s before it: its reserve is gone, though the void in the casting is still only
+0.001 cm3. The riser of 40 x 50 mm, too small already, leaves three times the void (0.67 instead of 0.23 cm3). **So the sinking level matters less through its lower height than through the surface it
 opens.** Post-processing of a finished run is enough for a riser under a good cover; for an open one
 it flatters the riser.
 
@@ -289,7 +294,7 @@ Riser 30 mm wide, 30 mm high. The casting is solid after 263 s, the riser after 
   blocks use square risers and sizes in whole cells, so they are exact.
 - In each case the sum of the three volumes is the shrinkage calculated by hand.
 - The bookkeeping gives the depth of a flat surface. The real pipe is deeper, because the walls freeze
-  while the level sinks: 35 to 50 mm instead of 12 mm for the riser of 40 x 50 mm.
+  while the level sinks: for the riser of 40 x 50 mm 35 to 50 mm (slurry) or 20 to 23 mm (liquid only) instead of 12 mm.
 - A riser that freezes *first* does not fail suddenly. When the riser of 40 x 50 mm is solid, 33 s
   before the casting, little of the casting is still liquid, and 0.23 cm3 of void is left, 0.11 % of
   the cube.
@@ -385,10 +390,11 @@ and melting:** no metal lost, to 1e-12.
 | 40 x 50 | 0.3 | liquid | 5.61 | 0.165 | 9.61 | 10.0 | 40.0 |
 
 A lower limit moves void out of the riser *and* out of the cavity in the casting into every cell of the
-metal. The cavity gets smaller: 0.234 to 0.142 cm3 at a limit of 0.7 for the riser of 40 x 50 mm, and in
+metal. The cavity mostly gets smaller, though not steadily: 0.234 cm3 at a limit of 1, 0.142 at 0.7 and 0.163 at 0.3
+for the riser of 40 x 50 mm (slurry). In
 the 95 runs of the sweep below with more than 0.1 % of void, a median of 0.55 of it is left (0.20 to 0.88).
 That is not a better casting. The sum is the same, and the late void is in the casting too, so a verdict
-that looks at the cavity alone gets *milder* with a lower limit. It has to be shown with the late void.
+that looks at the cavity alone mostly gets *milder* with a lower limit. It has to be shown with the late void.
 
 **Grid.** Quarter models of the same cube:
 
@@ -417,7 +423,8 @@ that looks at the cavity alone gets *milder* with a lower limit. It has to be sh
   too small it moves between 0.18 and 0.23 cm3 (slurry) and 0.38 and 0.46 cm3 (liquid only) without a
   clear order: an uncertainty of about a quarter of the value.
 - The *sink* does not settle (35, 50, 50 mm). The depth at 1 cm2 does (15, 17.5, 16.7 mm).
-- The times still change by 4 % from 5 mm to 1.67 mm, those of riser and casting together.
+- The times still change by 3 to 4 % from 5 mm to 1.67 mm, and by 7 % for the riser of 40 x 50 mm, those of
+  riser and casting together.
 
 **Step.** The balance need not follow every step of the run. Void in the casting:
 
@@ -524,11 +531,13 @@ What the numbers say:
    1.13 (median), one covered with sand 1.03, but that is less than a step of the scan. In 121 of the 301 runs
    the riser is wider than the block under it, and its modulus leaves out the overhanging bottom face, so
    there it is a little too high.
-5. **Rules content, model not: only the pairs of bosses.** In castings 3 and 38 the wall between the
+5. **Rules content, model not: at a margin of 1.2 only the pairs of bosses.** In castings 3 and 38 the wall between the
    bosses closes, and no riser size on the first boss helps the second. The modulus and volume rules
-   cannot see that; the Heuvers check is there for it and was not part of this comparison.
+   cannot see that; the Heuvers check is there for it and was not part of this comparison. At a margin of 1
+   one block joins them (ratio 1.06, void 0.15 %, riser solid at 0.85 of the time of the casting).
 6. **Model content, rules not:** between 9 and 14 runs of each kind at a margin of 1.2, all because of
-   the margin. That is what a margin is for. It covers what the model leaves out: a pipe that loses
+   the modulus rule. Of these 56 runs 11 are rejected at a margin of 1 too; the others only by the
+   margin. That is what a margin is for. It covers what the model leaves out: a pipe that loses
    heat, flow resistance, and the grid.
 7. **The efficiency of 0.3 rarely decides.** At the smallest sufficient size the pipe takes 14 to 25 %
    of the riser (median by kind), most for plates, up to 38 %. The volume rule alone rejected a riser three
@@ -614,16 +623,21 @@ What it says about the decision, for these shapes and fictitious values:
    2.03 times.
 2. **A margin of 1.2 on the zone is too little.** Leaving out the three castings with one riser for two blocks,
    the riser is solid before the casting in 11 of 13, down to 0.76 of its time, with up to 0.6 % (slurry)
-   or 1.6 % (liquid only) of void. And that is with the riser rounded *up* to the next size of the scan.
-3. **A margin of 1.2 on the block holds in 12 of 13.** The exception is the block on the large plate of 20 mm
+   or 1.6 % (liquid only) of void. In 3 of the 11 it is late by so little that the void stays below 0.01 %. And
+   that is with the riser rounded *up* to the next size of the scan. At exactly 1.2 it would be late in all 13
+   (the smallest ratio needed is 1.21).
+3. **A margin of 1.2 on the block holds in 10 of 13**, and in 12 with the riser rounded up to the next size.
+   Just missed are the plate of 200 x 200 x 10 (needs 1.23) and that of 120 x 120 x 20 (1.21). The real exception is the block on the large plate of 20 mm
    (0.90 of the time, 0.02 to 0.03 % void): a wall half as thick as the block, long in both directions,
-   keeps it warm. There the riser needs 1.36 times the block. So the block modulus is the better reference
+   keeps it warm. There the riser needs 1.36 times the block. Part of that is the riser itself: at 54 mm it is wider than the
+   block, and its modulus leaves out the overhanging bottom face. With that face it is 1.26 times the block
+   and 1.50 times the zone (and 1.15 instead of 1.21 for the plate of 120 x 120 x 20). So the block modulus is the better reference
    and not a safe one: it takes the junction as neither cooling nor heating.
 4. **At a crossing the walls cool.** Blocks at a crossing need only 0.93 to 1.02 times the modulus of the block.
    There a margin of 1.2 on the block is more than enough.
 5. **One riser does not feed two blocks through a bar of 20 x 20 mm**, at any size and length tried: 0.5 to 0.6 %
    of void stays in the far block. No modulus shows this; the regions of the run do. With a riser on each,
-   the bar needs no more than 1.16 times the block.
+   riser and casting are solid together at 1.14 to 1.16 times the block.
 
 The model has no feeding distance and no resistance, and the riser top loses no heat. Both make these sizes
 too *small*. They compare the two moduli with each other; they are not a rule for a riser.
@@ -634,7 +648,7 @@ For the cube with the riser of 60 x 60 mm and for the one with 40 x 50 mm (ficti
 
 | | 60 x 60 mm | 40 x 50 mm |
 |---|---|---|
-| Riser solid after the casting | +15 s | **-33 s** |
+| Riser solid after the casting | +14 s | **-33 s** |
 | Sink of the riser (depth at 1 cm2) | 10 to 20 mm of 60 mm | 15 to 45 mm of 50 mm |
 | Left above the casting | 40 to 50 mm | 5 to 35 mm |
 | Void in the riser | 21.0 cm3 | 14.9 to 15.2 cm3 |
@@ -654,7 +668,7 @@ down while the sink was 10 mm.
 A proposal in steps. Each is useful alone, and none changes a result that exists.
 
 1. **Only the times** (no new input). For each riser: how long before or after the last casting cell of
-   its zone it is solid. Above a ratio of 1 the model found no void in any casting without a neck.
+   its zone it is solid. Above a ratio of 1 the model found at most 0.009 % of void in a casting without a neck.
    Both times are in every run already.
 2. **Volume and place** as an observer in `mrf-solid`, next to `LiquidRegions`: the ledger with both
    bounds (slurry, liquid only), per riser and per region. It needs `solidification_shrinkage` of the
@@ -697,16 +711,19 @@ accepted. No cell of a real run ever melted again, and the tables above did not 
 - The bookkeeping variant books any volume on a riser, however small it is.
 - The coupled run takes a cell out only when it is empty, so a cell that is half empty keeps all its
   heat. It refuses "liquid only", where no cell runs empty, and a top that loses heat with a pipe that
-  does not: both gave plausible but misleading numbers. Its heat balance has not been checked by a
-  second agent.
+  does not: both gave plausible but misleading numbers.
 - Fewer balances than steps of the run usually hide a little void (table of the steps). The sweep and the
   grid table use every eighth step.
 
 A second agent repeated the hand calculations, the derivation and, with a ledger of its own, the
 risers of 60 x 60, 40 x 50 and 30 x 30 mm, the bosses, the dumbbell and four runs of the sweep, all with the
-same result to the digits shown. It corrected five statements of an earlier draft. Not repeated by
-anybody: "liquid only" and "riser first" on real runs, the coupled runs, the grid table and the thick
-blocks. The solver was used as given, so an error in it would be in both.
+same result to the digits shown. A third agent built four of the thick-block castings (seven runs, slurry and liquid only) and recomputed the
+claims from the data. It also checked the heat balance of the coupled run in every step, and repeated the riser of
+60 x 60 mm with an explicit solver of its own: 351.7 s against 351.8 s with the insulated pipe, 334.8 s
+against 334.9 s with the loss. All numbers agreed; the two agents corrected about twenty sentences of earlier
+drafts. **Not repeated by anybody:** "riser first" on real runs, the other two coupled risers, the grid table,
+the depths, and the other twelve thick-block castings. Apart from that one riser the solver of the program was
+used as given, so an error in it would be in both.
 
 ## Decisions for partner A
 
