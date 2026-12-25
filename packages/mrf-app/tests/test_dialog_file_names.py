@@ -214,6 +214,17 @@ def test_the_about_box_keeps_the_log_file_path(
         assert f"The log file {path} cannot be written: {write_error}. " in text
 
 
+def test_the_about_box_never_reads_its_text_as_markup(
+    window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qt takes today's text for plain text, because line breaks come before the path.
+    from mrfoundry.app import main_window_help
+
+    monkeypatch.setattr(main_window_help, "about_text", lambda _window: _NAME)
+    window.about_action.trigger()
+    assert shown == [_NAME]
+
+
 def test_the_language_warning_keeps_the_path(
     window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

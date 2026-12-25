@@ -106,9 +106,9 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
   works again.
 - **Cause:** the app started with a working log file, but later could not write to it for a while,
   for example because the disk was full. The `<n>` messages of that time are not in the file.
-- **What to do:** fix what `<error>` names, for example free disk space. The app then writes to the
-  file again on its own, without a restart, and adds the line above. If the disk is still full when
-  the app closes, the file has no such line, although messages are missing.
+- **What to do:** free disk space, or fix what `<error>` in **Help > About** names. The app then
+  writes to the file again on its own, without a restart, and adds the line above. If the disk is
+  still full when the app closes, the file has no such line, although messages are missing.
 - **Code:** `mrf-app/src/mrfoundry/app/logging_setup.py` (`_RetryingRotatingFileHandler`,
   `log_file_write_error`), `main_window_help.py` (`about_text`).
 
