@@ -352,8 +352,16 @@
         <translation>Brak gorących węzłów. Użyj Analiza &gt; Znajdź gorące węzły.</translation>
     </message>
     <message>
-        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. Computed in {seconds} s.</source>
-        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. Obliczono w {seconds} s.</translation>
+        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. {volumes} Computed in {seconds} s.</source>
+        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. {volumes} Obliczono w {seconds} s.</translation>
+    </message>
+    <message>
+        <source>The volumes of the zones are exact.</source>
+        <translation>Objętości stref są dokładne.</translation>
+    </message>
+    <message>
+        <source>The volumes of the zones are counted in whole voxels (see the warnings).</source>
+        <translation>Objętości stref są liczone w całych wokselach (patrz ostrzeżenia).</translation>
     </message>
     <message>
         <source>Necks: no two zones touch.</source>
@@ -386,6 +394,14 @@
     <message>
         <source>Hot spot {zone} at h, position {position} mm, matched with hot spot {fine_zone} at h/2</source>
         <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
+    </message>
+    <message>
+        <source>Narrowest neck on the widest way between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Najwęższe przewężenie na najszerszej drodze między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
     </message>
     <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
@@ -512,8 +528,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Voxel volume of the zone</source>
-        <translation>Objętość wokseli strefy</translation>
+        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -568,6 +584,26 @@
         <translation>Promień przewężenia (mm)</translation>
     </message>
     <message>
+        <source>Smaller by up to (mm)</source>
+        <translation>Mniejszy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much smaller than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Larger by up to (mm)</source>
+        <translation>Większy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much larger than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+    <message>
         <source>Zone without a riser</source>
         <translation>Strefa bez nadlewu</translation>
     </message>
@@ -610,6 +646,14 @@
     <message>
         <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
+    </message>
+    <message>
+        <source>Uncertainty not known: the distances were not measured to the surface</source>
+        <translation>Niepewność nie jest znana: odległości nie zmierzono do powierzchni</translation>
+    </message>
+    <message>
+        <source>The grid cannot tell whether the zones are connected here</source>
+        <translation>Siatka nie pozwala stwierdzić, czy strefy są tu połączone</translation>
     </message>
 </context>
 <context>
@@ -703,6 +747,18 @@
         <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
     <message>
+        <source>Volume V: exact, from the part of every voxel that is metal</source>
+        <translation>Objętość V: dokładna, z części każdego woksela wypełnionej metalem</translation>
+    </message>
+    <message>
+        <source>The modulus lies between {low} mm and {high} mm: {share} % of the casting surface has no voxel near it and is missing from A</source>
+        <translation>Moduł leży między {low} mm a {high} mm: {share} % powierzchni odlewu nie ma w pobliżu woksela i brakuje go w A</translation>
+    </message>
+    <message>
+        <source>Volume V: counted in whole voxels</source>
+        <translation>Objętość V: liczona w całych wokselach</translation>
+    </message>
+    <message>
         <source>Voxel volume vs model volume: {deviation} % (the modulus carries this error; tolerance {limit} %)</source>
         <translation>Objętość wokseli względem objętości modelu: {deviation} % (moduł ma ten sam błąd; tolerancja {limit} %)</translation>
     </message>
@@ -721,6 +777,30 @@
     <message>
         <source>Warnings:</source>
         <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>The volume of the solidification modulus is counted in whole voxels, so the modulus of a feeding zone can be several percent too large or too small.</source>
+        <translation>Objętość do modułu krzepnięcia jest liczona w całych wokselach, więc moduł strefy zasilania może być o kilka procent za duży albo za mały.</translation>
+    </message>
+    <message>
+        <source>The surfaces of two bodies of the model pass through the same voxel, and how much metal it holds is not known. Join the bodies into one in the CAD program.</source>
+        <translation>Powierzchnie dwóch brył modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz bryły w jedną w programie CAD.</translation>
+    </message>
+    <message>
+        <source>A body of the model encloses part of the space twice or inside out. Join the bodies into one in the CAD program, or repair a body that crosses itself.</source>
+        <translation>Bryła modelu obejmuje część przestrzeni dwukrotnie albo jest wywrócona na drugą stronę. Połącz bryły w jedną w programie CAD albo napraw bryłę, która przecina samą siebie.</translation>
+    </message>
+    <message>
+        <source>The surface of the model is not closed, or bodies that share edges cannot be told apart. Repair the model, or join the bodies into one in the CAD program.</source>
+        <translation>Powierzchnia modelu nie jest zamknięta albo nie można rozdzielić brył o wspólnych krawędziach. Napraw model albo połącz bryły w jedną w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The triangles of the model are not consistently oriented. Repair the model.</source>
+        <translation>Trójkąty modelu nie mają zgodnej orientacji. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The surface mesh is not the one the voxel grid was made from. Run the analysis again on this model.</source>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli. Uruchom analizę ponownie dla tego modelu.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
@@ -799,10 +879,6 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
-        <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
-    </message>
-    <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
         <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
     </message>
@@ -825,6 +901,30 @@
     <message>
         <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, the calculated times are wrong: cut all metal bodies there. If it is not, ignore this warning.</source>
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so less heat flows between them than through a contact. If they are meant to touch, make them touch in the model. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
+        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi mniej ciepła niż przez styk. Jeśli mają się stykać, popraw to w modelu. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
+        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>On the grid a chill, a sleeve, a riser or gating has no contact with the casting. Check its position and the length unit.</source>
+        <translation>Ochładzalnik, otulina, nadlew albo układ wlewowy nie ma na siatce styku z odlewem. Sprawdź jego położenie i jednostkę długości.</translation>
+    </message>
+    <message>
+        <source>A chill, a sleeve or a core overlaps metal, and the metal keeps the shared voxels. This is right for a body drawn around the metal, such as a sleeve given as a full cylinder. But a core needs its hole in the casting, and a chill must not reach into the metal.</source>
+        <translation>Ochładzalnik, otulina albo rdzeń nachodzi na metal, a wspólne woksele zostają przy metalu. To poprawne dla bryły narysowanej wokół metalu, na przykład otuliny podanej jako pełny walec. Rdzeń wymaga jednak otworu w odlewie, a ochładzalnik nie może wchodzić w metal.</translation>
+    </message>
+    <message>
+        <source>Only the highest top of a body is open. This body has a lower one with mold above it. If they belong to two risers, give each as a body of its own.</source>
+        <translation>Otwarta jest tylko najwyższa górna powierzchnia bryły. Ta bryła ma też niższą, nad którą jest masa formierska. Jeśli należą do dwóch nadlewów, podaj każdy jako osobną bryłę.</translation>
+    </message>
+    <message>
+        <source>Metal that is connected to an open top stands above its level, where the liquid would run out. Check the model and the direction up.</source>
+        <translation>Metal połączony z otwartą górną powierzchnią stoi powyżej jej poziomu, więc ciekły metal by się wylał. Sprawdź model i kierunek do góry.</translation>
     </message>
     <message>
         <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
@@ -853,6 +953,10 @@
     <message>
         <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
+    </message>
+    <message>
+        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone.</source>
+        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa.</translation>
     </message>
     <message>
         <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
@@ -991,12 +1095,20 @@
         <translation>Obszary, które nie zakrzepły do końca symulacji: {count}. Nie wiadomo, gdzie zakrzepną jako ostatnie.</translation>
     </message>
     <message>
+        <source>Hot spots whose feeding zone touches a face where the casting is cut: {count}. The geometric analysis takes that face for a cooling surface, so the radius and the solidification modulus there can be too small and the place can be wrong. Compare the hot spots of the whole casting with its simulation.</source>
+        <translation>Gorące węzły, których strefa zasilania dochodzi do powierzchni przecięcia odlewu: {count}. Analiza geometryczna traktuje tę powierzchnię jako chłodzącą, więc promień i moduł krzepnięcia mogą być tam za małe, a położenie błędne. Porównaj gorące węzły całego odlewu z jego symulacją.</translation>
+    </message>
+    <message>
         <source>The comparison of the hot spots with the simulation depends on whether liquid cells that touch only at an edge or a corner count as connected.</source>
         <translation>Porównanie gorących węzłów z symulacją zależy od tego, czy ciekłe komórki stykające się tylko krawędzią lub narożem uznaje się za połączone.</translation>
     </message>
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>
@@ -1128,6 +1240,10 @@
     <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
     </message>
     <message>
         <source>Cannot save gating inputs</source>
@@ -1511,7 +1627,7 @@
     </message>
     <message>
         <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
-        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+        <translation>Spód odlewu jest na wysokości {low} mm, a wierzch na {high} mm.</translation>
     </message>
     <message>
         <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
@@ -1566,7 +1682,7 @@
     </message>
     <message>
         <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
-        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+        <translation>Ten model nie został zwalidowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
     </message>
     <message>
         <source>Not stored in the project: saving the project does not save this result.</source>
@@ -3244,8 +3360,12 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface is not that of the union. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
@@ -3262,6 +3382,25 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
         <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
+    </message>
+</context>
+<context>
+    <name>MoldTypeBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Mold type of the profile</source>
+        <translation>Typ formy z profilu</translation>
+    </message>
+    <message>
+        <source>The choice of the mold type {mold_type} was cleared, because it did not belong to the loaded profile or did not fit the kind of mold.</source>
+        <translation>Wybór typu formy {mold_type} został usunięty, bo ten typ nie należał do wczytanego profilu albo nie pasował do rodzaju formy.</translation>
+    </message>
+    <message>
+        <source>The mold type only selects which values are offered. It is not an input of the calculation and is not saved in the file.</source>
+        <translation>Typ formy decyduje tylko o tym, które wartości są proponowane. Nie jest daną do obliczeń i nie jest zapisywany w pliku.</translation>
     </message>
 </context>
 <context>
@@ -3291,8 +3430,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>W polach: {value}</translation>
     </message>
     <message>
-        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
-        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs and mold type. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych i typu formy. Sprawdź, czy nadal obowiązuje.</translation>
     </message>
     <message>
         <source>Chosen, not in the fields: {value}</source>
@@ -3307,8 +3446,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie zaproponowano:</translation>
     </message>
     <message>
-        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
-        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+        <source>Not offered, because the profile states it for one of its mold types that is not chosen: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie wybrano: {entries}</translation>
     </message>
     <message>
         <source>high</source>

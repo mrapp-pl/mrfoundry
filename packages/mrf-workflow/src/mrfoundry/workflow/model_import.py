@@ -161,12 +161,17 @@ def import_casting_model(
     *,
     registry: ReaderRegistry,
     now: datetime | None = None,
+    unit_assumed: bool = False,
 ) -> ImportResult:
     """Read a casting model file and convert it to a surface mesh in meters.
 
     A file name that is not valid UTF-8 (possible on Linux and macOS) is recorded as
     ``source_file`` with each undecodable character replaced by U+FFFD; ``source_path``
     of the result keeps the real path.
+
+    The STEP reader of ``mrf-cad`` starts a process of its own with :mod:`multiprocessing`
+    (``spawn``), which imports the main script again. A script that imports a STEP file must
+    therefore run its main code under ``if __name__ == "__main__":``.
 
     Args:
         path: The model file; its suffix selects the reader.
@@ -175,6 +180,9 @@ def import_casting_model(
             declare their unit, such as STEP, use the file's unit and warn if it differs.
         registry: Readers to choose from, keyed by file suffix. Built by the caller.
         now: Timestamp of the provenance step; the current UTC time when ``None``.
+        unit_assumed: Whether ``source_unit`` is a default of the caller that the user did
+            not give, for a format without units. The provenance step then has the parameter
+            ``unit_assumed`` with the value ``True``; otherwise it does not have it.
 
     Raises:
         FileNotFoundError: ``path`` does not exist, or is a symbolic link whose target does
@@ -209,6 +217,7 @@ def import_casting_model(
         "source_sha256": digest,
         "reader": read.reader,
         "requested_unit": source_unit,
+        **({"unit_assumed": True} if unit_assumed else {}),
         "source_unit": read.source_unit,
         "scale_to_m": read.scale_to_m,
         **{f"reader_{key}": value for key, value in read.parameters.items()},

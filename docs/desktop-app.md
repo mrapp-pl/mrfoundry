@@ -496,14 +496,14 @@ Describes the imported file, one item per line:
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
-  orientation, inverted normals or overlapping bodies.
+  orientation, inverted normals, overlapping bodies or a surface that runs through itself.
 
 Below it the import warnings are listed ("No import warnings." when there are none).
 
 ### Distance field
 
 Appears after an analysis. At the top are the **Slice axis** (X, Y or Z; English keyboard mnemonic S) and a slider that moves
-the slice through the voxel grid; the line under it reads, for example, "Layer 7 of 13, Y = 0
+the slice through the voxel grid; the line under it reads, for example, "Layer 8 of 15, Y = 0
 mm". The slice starts at the middle layer.
 
 The numbers below are all lengths in millimeters unless stated otherwise:
@@ -512,9 +512,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   such small cells for the analysis; the thinnest wall needs enough voxels across it (see below).
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
-- **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
-  it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
-  `mrf analyze`). Without a given thickness, it reads "not
+- **Thinnest wall**: shown as "(estimate)" when the app estimated it, with a plus-minus uncertainty
+  unless the estimate is fewer than four voxels across, or "(given)" when a thickness was supplied (in
+  the dialog "Analysis resolution", or with `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
@@ -527,15 +527,24 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
-  \<A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
-  the surface area of the casting in cm²: the surface of the model without the faces where its
-  separate bodies touch or overlap. It is "undefined" when the region touches no casting
-  surface, and "not computed" for analyses stored before the modulus was added. A modulus
-  computed with an older modulus method version is marked with a warning sign (⚠) in the
-  **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v3, current v4); run the analysis again."
-- **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
-  percent with its sign, with the tolerance. The modulus carries this error.
+  \<A> cm²)": V is the volume of the casting in cm³
+  (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
+  is the cooling area, the surface area of the casting in cm²: the surface of the model without the
+  faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
+  surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
+  modulus was added. A modulus computed with an older modulus method version is marked with a warning
+  sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
+  modulus method (v3, current v4); run the analysis again." Use the model of the whole casting:
+  [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
+  and no warning says so.
+- **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
+  metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
+  near it, which is missing from A. If so, the next line gives the two values between which the
+  modulus lies and the share of the surface that is missing. For the other models, mostly those
+  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
+  to do.
+- **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
+  volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
@@ -573,12 +582,14 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
-the project yet", a summary line ("Feeding zones: N. Minimum prominence of a hot spot: T mm.
-Computed in S s."), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
+whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
+warnings), the necks between touching zones (with how much smaller or larger the true radius can be
+because of the grid) and the warnings: those of the shown analysis, as in
 the Distance field panel, then those of the step, the same text once.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
@@ -587,11 +598,11 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and compares them with the zones shown. The text below the buttons gives the two spacings,
   the numbers of hot spots, the matched pairs, the largest shift of a matched hot spot, the
   largest offset of a hot spot from its position region at h/2 with that region's limit, and
-  a result line. The result is either that every hot spot has a counterpart on the other grid
+  a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  or that the hot spots depend on the grid. When the estimated voxel count at h/2 reaches
-  5 x 10^6, a question "Check convergence (h/2)" asks first.
+  that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
+  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
@@ -640,8 +651,8 @@ status bar and in the project list.
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
   the length unit); the surface is not watertight; neighboring triangles have opposite
   orientation; the surface, or one of its separate bodies, is closed but its normals point
-  inwards; separate bodies overlap; the file declares its own unit and the chosen one was
-  ignored; the file declares no unit or inconsistent units, so an assumption was made; the
+  inwards; separate bodies overlap; the surface runs through itself; the file declares its own
+  unit and the chosen one was ignored; the file declares no unit or inconsistent units, so an assumption was made; the
   file has bodies that are hidden in CAD, which were read as part of the casting; the file has a
   part with two shape representations in the same place, which were both read. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
@@ -660,7 +671,8 @@ status bar and in the project list.
   them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
-  unreliable, may be too large, or is undefined; the surface is so large for the voxel spacing that
+  unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
+  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
@@ -820,11 +832,11 @@ the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
-project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export gating
-calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top
-choices of the Orientation menu, Material > Alloy, the Parting plane panel, the analyses list and
-the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
-disabled, and files dropped on the window are refused. A job cannot be interrupted.
+project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
+system, Export gating calculation, Computation settings, Save, Save as, Export report, Export
+STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
+panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
+Feeding zones panel) are disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 from mrfoundry.analysis.modulus import attribute_surface, casting_modulus, region_modulus
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid, volume_fractions
 from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 
 attribution_module: ModuleType = importlib.import_module("mrfoundry.mesh.surface_attribution")
@@ -37,9 +37,16 @@ SMALL_CHUNK = 1024
 """Samples attributed at once in the memory test: small, so that the block stays below
 ``SLACK_BYTES``."""
 
+SMALL_PAIR_CHUNK = 512
+"""(Triangle, column) pairs of the volume fractions at once (about 1.7 kB each), as
+``SMALL_CHUNK``."""
+
+SMALL_TILE_CELLS = 1 << 13
+"""Cells of a tile of the volume fractions (at most about 115 bytes each), as ``SMALL_CHUNK``."""
+
 SLACK_BYTES = 2_000_000
-"""Allowance for the block of ``SMALL_CHUNK`` samples (a few hundred bytes each) and Python
-objects."""
+"""Allowance for the block of ``SMALL_CHUNK`` samples (a few hundred bytes each) or of
+``SMALL_PAIR_CHUNK`` pairs, the tile of ``SMALL_TILE_CELLS`` cells and Python objects."""
 
 
 def _thin_plate(cells_across: int) -> tuple[t0.T0Solid, VoxelGrid]:
@@ -66,6 +73,14 @@ def _sample_count(triangles_m: NDArray[np.float64], edge_m: float) -> int:
     return sum(len(block.points) for block in samples.blocks(SMALL_CHUNK))
 
 
+def _small_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Small blocks for the surface and for the volume, so that what grows with the grid
+    dominates the memory of these small grids."""
+    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
+    monkeypatch.setattr(volume_fractions, "_PAIR_CHUNK", SMALL_PAIR_CHUNK)
+    monkeypatch.setattr(volume_fractions, "_TILE_CELLS", SMALL_TILE_CELLS)
+
+
 def _halves(grid: VoxelGrid) -> NDArray[np.int64]:
     xs = grid.centers_m(0)
     labels: NDArray[np.int64] = np.where(grid.mask, np.where(xs[:, None, None] < 0.0, 1, 2), 0)
@@ -77,7 +92,7 @@ def test_peak_memory_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> Non
     triangles = solid.mesh.triangles_m
     samples = _sample_count(triangles, SPACING_M)
     assert samples > grid.mask.size  # a thin plate: more samples than cells
-    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
+    _small_blocks(monkeypatch)
     tracemalloc.start()
     try:
         result = casting_modulus(grid, triangles, reference_volume_m3=solid.volume_m3)
@@ -102,7 +117,7 @@ def test_peak_memory_of_touching_bodies_is_bounded_per_cell(
     grid = generate_voxel_grid(mesh, SPACING_M).grid
     triangles = mesh.triangles_m
     assert _sample_count(triangles, SPACING_M) > grid.mask.size
-    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
+    _small_blocks(monkeypatch)
     tracemalloc.start()
     try:
         result = casting_modulus(grid, triangles, reference_volume_m3=mesh.volume_m3)

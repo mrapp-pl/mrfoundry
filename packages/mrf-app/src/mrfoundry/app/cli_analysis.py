@@ -20,7 +20,7 @@ import argparse
 import contextlib
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.mesh.errors import CellLimitError
+    from mrfoundry.mesh.volume_attribution import VolumeFallback
 
 __all__ = [
     "add_analysis_parsers",
@@ -39,7 +40,18 @@ __all__ = [
     "analysis_threads",
     "positive_length",
     "print_progress",
+    "volume_method_text",
 ]
+
+# By the value of the VolumeFallback, whose module this one does not import at the top.
+_COUNT_REASONS: Final = {
+    "undetermined_cells": "surfaces of two bodies pass through the same voxel",
+    "count_out_of_range": "a body encloses part of the space twice or inside out",
+    "open_surface": "the surface is not closed, or bodies cannot be told apart",
+    "unknown_orientation": "the triangles are not consistently oriented",
+    "other_solid": "the surface mesh is not the one of the voxel grid",
+}
+"""Why a volume was counted, in the ``modulus volume:`` line; the warning says what to do."""
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -221,7 +233,7 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err)
+    _print_analysis_notes(record, err, args)
     return EXIT_OK
 
 
@@ -234,12 +246,23 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     print(f"timings: {timings}", file=out)
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err)
+    _print_analysis_notes(record, err, args)
     return EXIT_OK
 
 
-def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
-    """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
+def _spacing_given(args: argparse.Namespace | None) -> bool:
+    """Whether the command line sets the grid with ``--spacing-mm``."""
+    return args is not None and args.spacing_mm is not None
+
+
+def _print_analysis_notes(
+    record: AnalysisRecord, err: TextIO, args: argparse.Namespace | None = None
+) -> None:
+    """Print the warnings of an analysis and the hint that names the options to use.
+
+    ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
+    the grid comes from that value alone, so a thinnest wall helps only instead of it.
+    """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
@@ -251,6 +274,10 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     }
+    finer_spacing_or_wall_instead = (
+        "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the "
+        "thinnest wall in --thinnest-wall-mm"
+    )
 
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
@@ -262,17 +289,31 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
             file=err,
         )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
-        print(
-            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
-            file=err,
-        )
+        spacing_given = _spacing_given(args)
+        wall_given = record.thinnest_wall_source == "given"
+        if spacing_given and wall_given:
+            remedy = "give a finer voxel spacing with --spacing-mm"
+        elif spacing_given:
+            remedy = finer_spacing_or_wall_instead
+        elif wall_given:
+            remedy = (
+                "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall with "
+                "--thinnest-wall-mm"
+            )
+        else:
+            remedy = (
+                "give a finer voxel spacing with --spacing-mm or the thinnest wall with "
+                "--thinnest-wall-mm"
+            )
+        print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        print(
-            "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
-            "--spacing-mm",
-            file=err,
+        remedy = (
+            finer_spacing_or_wall_instead
+            if _spacing_given(args)
+            else "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+            "--spacing-mm"
         )
+        print(f"hint: {remedy}", file=err)
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
@@ -327,9 +368,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
             file=out,
         )
-    deviation = _deviation_text(record)
-    if deviation is not None:
-        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
+    _print_modulus_volume(record, out, indent)
     comparison = ", ".join(
         f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
     )
@@ -354,8 +393,50 @@ def _modulus_text(record: AnalysisRecord) -> str:
     return f"{texts.modulus_mm} mm {parts}"
 
 
+def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
+    """How the volume of a modulus was taken, as the ``modulus volume:`` line says it."""
+    if not counted:
+        return "exact, from the part of every voxel that is metal"
+    if reason is None:
+        return "counted in whole voxels"
+    return f"counted in whole voxels ({_COUNT_REASONS[reason.value]})"
+
+
+def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    """How the volume was taken and what error the modulus can have from it.
+
+    Nothing without a modulus record or without a voxel in the casting.
+    """
+    from mrfoundry.app.modulus_text import (
+        has_volume,
+        modulus_texts,
+        volume_count_reason,
+        volume_is_counted,
+    )
+
+    if record.modulus is None or not has_volume(record.modulus):
+        return
+    counted = volume_is_counted(record.modulus, record.warnings)
+    text = volume_method_text(counted, volume_count_reason(record.warnings))
+    print(f"{indent}modulus volume: {text}", file=out)
+    interval = modulus_texts(record.modulus, counted=counted).interval
+    if interval is not None:
+        print(
+            f"{indent}modulus interval: {interval.low_mm} mm to {interval.high_mm} mm "
+            f"({interval.missing_percent} % of the casting surface has no voxel near it and is "
+            f"missing from A)",
+            file=out,
+        )
+    deviation = _deviation_text(record) if counted else None
+    if deviation is not None:
+        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
+
+
 def _deviation_text(record: AnalysisRecord) -> str | None:
-    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``."""
+    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``.
+
+    For a volume counted in whole voxels.
+    """
     from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, modulus_texts
 
     if record.modulus is None:

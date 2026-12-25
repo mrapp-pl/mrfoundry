@@ -374,6 +374,62 @@ independent):
 A sand conductivity that does not depend on the temperature gives the smallest error, so much of the error comes from
 its rise towards the hot side.
 
+## Thickness of the heated layer in voxels
+
+After a run the solver works out how many voxels thick the heated layer of the sand was when the last metal became
+solid, `sqrt(a * t) / voxel size`, and warns below 4 (`mrfoundry.solid.grid_check`). `a` is the thermal diffusivity of
+the sand at the pouring temperature, but at most 1.5 times the least conductivity over the mean heat capacity between
+the lowest temperature of the run and the pouring temperature. Without that limit a sand that conducts much better when
+hot gets a layer that is too thick, and the warning is missing (issue #2492).
+
+**Largest error per layer**, for all 616 cases with a wall of a whole number of voxels: plates, square bars, cubes,
+cylinders and spheres in sand. They are the 251 of the tables above and 365 others, most with random fictitious
+materials ([list](data/solid-heated-layer-2026-12-24/cases.csv)):
+
+| Layer in voxels | Cases | Last solidification time up to |
+|---|---:|---:|
+| 4 and more, no warning | 203 | 8.7 % too long |
+| 3 to 4 | 85 | 26.6 % too long |
+| 2 to 3 | 112 | 30.2 % too long |
+| 1 to 2 | 151 | 100.9 % too long |
+| below 1 | 65 | 385 % too long |
+
+- **These numbers are no bounds.** They grow with the number of cases, and other materials can give more.
+- The time can also be too short: up to 24.1 % in these cases, and 13.6 % without a warning. All large values come from
+  cylinders and spheres (issue #2408).
+- Without the limit of 1.5 the largest error without a warning was 34.4 %, in 274 cases.
+- **Many warnings are needless.** Of the 413 warnings 138 were on cases that were right within 5 %, and 86 within 3 %.
+  Without the limit of 1.5 it was 96 and 62 of 342.
+- A wall between two voxel numbers is not in the table, and the check does not see it: a plate of 8.5 voxels that got 9
+  had a layer of 4.1 voxels, no warning, and a time 14.5 % too long.
+
+**Test with new cases, and a claim that failed.** The factor 1.5 was chosen on older cases. These claims were then
+written into issue #2492, before 60 new cases with random materials were looked at (40 plates and 20 square bars):
+
+| Layer in voxels | New cases | Error | Claim | |
+|---|---:|---:|---|---|
+| 4 and more, no warning | 22 | -0.1 to +6.6 % | at most 8.7 % | held |
+| 3 to 4 | 8 | -0.5 to +15.3 % | at most 30 % | held |
+| 2 to 3 | 9 | +0.8 to +13.3 % | at most 40 % | held |
+| 1 to 2 | 17 | -0.8 to +100.9 % | at most 100 % | **failed** |
+| below 1 | 4 | +3.2 to +82.1 % | at most 400 % | held |
+
+- **What failed is the size of the error, not the decision to warn.** The case is a square bar of 2 voxels with a layer
+  of 1.10 voxels. So the warning now says how many cases were measured and what they gave, and claims no largest error.
+- **Needless warnings:** 8 of the 38 warnings were on cases that were right within 3 %, and 13 within 5 %. Without the
+  limit of 1.5 there were 33 warnings, 6 and 10 of them needless in the same sense, and one case without a warning was
+  15.3 % too long.
+- **Cases by another agent** that tried to break the check: the worst without a warning is a cube of 4 voxels in a sand
+  that conducts 10 times better when hot, 8.7 % too long. A cube of 2 voxels, 26.6 % too long, has a warning now.
+
+The inputs of the random cases and the small cubes are in
+[`random_cases.json`](data/solid-heated-layer-2026-12-24/random_cases.json) (SI units), those of six of the eight cases
+by the other agent (`review` in the list) in issue #2492. The two cubes with a layer of 3.05 and 5.89 voxels have no
+stored inputs. The reference of the first 61 random cases is the one-dimensional solution; the time of the solver was
+not stored, but follows from reference and error. That of the others is the solver itself on grids that are finer by
+`fine_factor` and twice that, extrapolated, so it is not independent. One of the 270 random plates and bars gave no
+result, because the metal did not become solid. The scripts are not in the repository.
+
 ## Method
 
 - **Solids:** those of `mrfoundry.geometry.t0`, voxelized with `generate_voxel_grid` (a voxel is metal when its center
@@ -407,6 +463,7 @@ one thread per process. Measured on 2026-12-24 at commit 1a6bf5c. After later ch
 
 - Real materials, and any comparison with a measured casting.
 - Walls thinner than their neighbors, joints and whole castings. All solids here are single bodies.
-- Local solidification times and temperature gradients, which feeding criteria need.
+- Temperature gradients, which feeding criteria need. Local solidification times have
+  [a page of their own](local-solidification-time.md).
 - Open metal surfaces, chills, sleeves and more than one sand.
 - A heat transfer coefficient that depends on the temperature: the solver refuses it.

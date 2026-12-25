@@ -56,7 +56,8 @@ Values of the foundry profile
 -----------------------------
 
 With a loaded foundry profile (:meth:`GatingInputPanel.set_profile`) the panel offers the values
-that fit above the fields that they belong to. The engineer picks each one;
+that fit above the fields that they belong to. The engineer picks each one, and can choose a mold
+type of the profile, which is no input and only selects what is offered;
 :mod:`mrfoundry.app.gating_profile_picker` has the rules.
 
 Saving over a file
@@ -66,7 +67,8 @@ The file is meant to be written by hand too, and a save writes the whole text an
 asks before it replaces a file when that would lose something the file dialog does not tell: what
 another program changed in the file of the panel since it was loaded or saved, or comments that the
 panel did not write. It asks once for all of them, and also when it cannot read the file to find
-out.
+out. The file of the open project, whatever its name, and a name that ends in ``.mrcast``, the
+suffix of a project, are refused before any question, also through a link.
 """
 
 from __future__ import annotations
@@ -99,6 +101,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.cli_gating import _same_file
+from mrfoundry.app.error_texts import describe_error
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -115,7 +119,9 @@ from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.project_panel import mold_top_label
+from mrfoundry.app.report_export import OutputIsProjectFileError
 from mrfoundry.app.side_panel import (
     SelectableLabel,
     WrapAnywhereLabel,
@@ -218,6 +224,32 @@ class _Replace(Enum):
     YES = auto()
     CANCEL = auto()
     OTHER_FILE = auto()
+
+
+def _leads_to_project_name(path: Path) -> bool:
+    """As :func:`writes_to_project_name`; ``False`` for a path that cannot be a file at all."""
+    try:
+        return writes_to_project_name(path)
+    except ValueError:
+        return False  # a NUL character in the path: writing fails too, and says why
+
+
+def _project_error(path: Path, project: Path) -> Exception | None:
+    """Why a save to ``path`` could replace the file ``project``, which need not exist (any more).
+
+    An existing file is not known to be another one when ``project`` cannot be checked, for example
+    without access to its folder.
+    """
+    try:
+        path_exists(path)
+    except OSError:
+        return None  # the path itself cannot be checked: writing fails too, and says why
+    try:
+        return OutputIsProjectFileError() if _same_file(path, project) else None
+    except OSError as error:
+        return error
+    except ValueError:
+        return None  # a NUL character in the path: writing fails too, and says why
 
 
 def _present_bytes(path: Path) -> bytes | _Unreadable | None:
@@ -811,11 +843,13 @@ class GatingInputPanel(QDockWidget):
         self._focus_timer.timeout.connect(self._show_focused)
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
+        self.project_path: Callable[[], Path | None] = lambda: None
+        """The file of the open project (set by the window), which a save must not replace."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         self._body_layout = QVBoxLayout(body)
-        self.stored_label = self._wrapped_label(body)
+        self.stored_label = self._selectable_label(body)
         self.file_label = WrapAnywhereLabel(body)
         self.file_label.wrap_width_px = _WRAP_WIDTH_PX
         self._body_layout.addWidget(self.file_label)
@@ -861,6 +895,8 @@ class GatingInputPanel(QDockWidget):
         self.profile_label = WrapAnywhereLabel(body)
         self.profile_label.wrap_width_px = _WRAP_WIDTH_PX
         self._body_layout.addWidget(self.profile_label)
+        self.mold_type_box = self._profile_picker.add_mold_type_box(body)
+        self._body_layout.addWidget(self.mold_type_box)
 
         self.loss_heading = self._section(body)
         self.loss_offer = self._add_offer(body)
@@ -933,6 +969,7 @@ class GatingInputPanel(QDockWidget):
         self.confirm_levels_button.clicked.connect(self.confirm_levels)
         for level in (self.gate_level, self.metal_level):  # before _on_changed tells the window
             level.changed.connect(self._on_level_changed)
+        self.mold_type_box.chosen_by_user.connect(self._refresh)  # no input changed
         self.filters_check.toggled.connect(self._on_changed)
         for entry in self._fixed_entries():
             entry.changed.connect(self._on_changed)
@@ -1159,6 +1196,11 @@ class GatingInputPanel(QDockWidget):
             return offered, self.levels_check_text()
         if entry is self.metal_level:
             return (self.levels_check_text(),)
+        if entry is self.pour_time_method:
+            return (self.pour_time_note.text(),)
+        # The first field of an ingate, which gets the focus when a row is added or removed.
+        if any(entry is row.entries[0] for row in self.ingates.rows):
+            return (self.ingates_note.text(),)
         return ()
 
     def _reading_note(self, entry: _Entry) -> str:
@@ -1848,7 +1890,8 @@ class GatingInputPanel(QDockWidget):
         With a missing or wrong value nothing is written, and a message says so. Only the gate
         level may be missing, because the file may leave it out. The user is asked first when the
         file holds changes of another program or comments that would be lost, and may then choose
-        another file.
+        another file. The file of the open project and a name that ends in ``.mrcast`` are refused
+        with a message, also through a link.
         """
         return self._save(path, ask_if_exists=False)
 
@@ -1859,6 +1902,8 @@ class GatingInputPanel(QDockWidget):
         content = self._content(path)
         text = _text(content)
         present = _present_bytes(path)
+        if self._is_refused(path):
+            return False
         while True:
             if self._is_changed_outside(path, present) and not self._changed_outside:
                 # Until a save, the inputs in the panel are in no file.
@@ -1879,14 +1924,17 @@ class GatingInputPanel(QDockWidget):
                 return self.save_dialog()
             # The file may have changed while the question was open.
             asked_about, present = present, _present_bytes(path)
+            # It may also have become a link, or the file of the project that a job has opened,
+            # with the same content.
+            if self._is_refused(path):
+                return False
             if present == asked_about:
                 break
         try:
             write_gating_input_file(content)
         except GatingInputFileError as error:
             _log.warning("cannot save gating inputs: %s", error)
-            problem = self.tr("{name} was not saved.").format(name=path.name)
-            self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{error.message}")
+            self._show_not_saved(path, error.message)
             return False
         self._path = path
         self._file_bytes = text.encode("utf-8")
@@ -1896,6 +1944,33 @@ class GatingInputPanel(QDockWidget):
         self._saved_state = self._state(in_file=True)
         self._refresh()
         return True
+
+    def _is_refused(self, path: Path) -> bool:
+        """Whether a save to ``path`` would, or could, replace a project; if so, say why.
+
+        The writer follows links, so a link to a project counts as the project.
+        """
+        project = self.project_path()
+        error = None if project is None else _project_error(path, project)
+        if error is not None:
+            _log.warning(
+                "cannot save gating inputs: %s may be the file of the open project (%r)",
+                path,
+                error,
+            )
+            self._show_not_saved(path, describe_error(error))
+            return True
+        if _leads_to_project_name(path):
+            _log.warning("cannot save gating inputs: %s leads to the name of a project", path)
+            self._show_not_saved(
+                path,
+                self.tr(
+                    "The name ends in .mrcast, the suffix of a project, or is a link to such a "
+                    "file."
+                ),
+            )
+            return True
+        return False
 
     def _can_save(self) -> bool:
         """Whether every value of the file is there; if not, say so and go to the first one."""
@@ -2019,6 +2094,10 @@ class GatingInputPanel(QDockWidget):
         if answer == buttons.Save:
             return self.save_dialog()
         return answer == buttons.Discard
+
+    def _show_not_saved(self, path: Path, reason: str) -> None:
+        problem = self.tr("{name} was not saved.").format(name=path.name)
+        self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{reason}")
 
     def _show_error(self, title: str, text: str) -> None:
         self._message_box(title, text).exec()
@@ -2144,6 +2223,7 @@ class GatingInputPanel(QDockWidget):
         self.filters_note.setText(
             self.tr("The values of the filter are saved only while this is checked.")
         )
+        self.filters_check.setAccessibleDescription(self.filters_note.text())
         self.filter_count.set_label(self.tr("Number of filters"))
         self._label_sourced(
             self.filter_capacity, self.tr("Filter capacity (kg/m², one criterion is enough)")

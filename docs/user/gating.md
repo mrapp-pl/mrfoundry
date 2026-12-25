@@ -24,6 +24,8 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 1. A project with a casting model whose surface is closed. A model opened without a project is not
    enough, because the mold top belongs to a project; **File > Save as...** makes a project from it.
+   Use the model of the whole casting: a half cut at a plane of symmetry gives half the casting mass,
+   and no warning says so.
 2. The mold top, chosen in the **Orientation** menu. All levels are heights along this direction, in
    the coordinates of the model.
 3. A parting plane, if the calculation is to take the gate level from it (see
@@ -43,7 +45,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | --- | --- |
 | "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
 | "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
-| "Foundry profile" | Which foundry profile is loaded, and the alloy and the masses its values are looked up for. See [Values of the foundry profile](#values-of-the-foundry-profile). |
+| "Foundry profile" | Which foundry profile is loaded, the alloy and the masses its values are looked up for, and the choice of one of its mold types. See [Values of the foundry profile](#values-of-the-foundry-profile). |
 | "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
 | "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
@@ -69,12 +71,23 @@ the fields that they fill. Choose one and press "Use this value"; nothing is fil
 button replaces what is in these fields, also a value that you typed.
 
 - **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
-  there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
+  there while the value is in the fields and still offered. The calculation does not repeat them. They follow the inputs,
   so read them again when a mass has changed.
-- **Not offered.** The panel names values that need a mass that is not known yet, that belong to one of
-  the mold types of the profile, or that the calculation cannot take. The casting mass needs the
-  density of the solid metal; the gross poured mass also needs the mass of the gating system and the
-  volume of every riser.
+- **Mold type.** A profile can state a value for one of its mold types. "Mold type of the profile" lists
+  the mold types that fit the "Mold" you entered, or all of them while you have entered none. Choose
+  one to be offered its values too, and those that the profile states for its kind of mold. Where the
+  profile has a value for the mold type and a more general one of the same parameter, only the one for
+  the mold type is offered. A general value that is already in the fields stays there, but the panel
+  then says that it is not offered and no longer shows its warnings.
+- **What the mold type does not do.** The choice only selects which values are offered: it does not fill
+  in "Mold", is not an input of the calculation and is not saved in the file. It is cleared when you
+  change "Mold" to a kind that does not fit, or load a profile or a file with which it does not hold,
+  and the panel says so. Another casting model clears it together with the inputs. The list is hidden
+  when the profile has no mold type that fits.
+- **Not offered.** The panel names values that need a mass that is not known yet, that belong to a mold
+  type of the profile that is not chosen, or that the calculation cannot take. The casting mass
+  needs the density of the solid metal; the gross poured mass also needs the mass of the gating system
+  and the volume of every riser.
 - **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
   every parameter in m/s is listed. A value taken from the profile is marked "not verified".
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.
@@ -298,6 +311,14 @@ calculation...** while it is shown, and choose an HTML page or a PDF. The file h
 result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
 when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
 it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file also says what the result belongs to: the project name, the model file with its SHA-256, and
+the build commit and the app version of the program. The SHA-256 is a number made from the content of
+the model file. Two versions of a model have different ones, also when both files have the same name.
+Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
+page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
+chosen at the import: the same file imported once in millimeters and once in centimeters has the same
+one, so compare the casting height or the mass too. The page shows no date.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
