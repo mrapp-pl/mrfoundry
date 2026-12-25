@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
@@ -395,6 +396,33 @@ def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
         panel.set_result(_shown(record))
         assert shown in panel.warnings_text()
         assert absent not in panel.warnings_text()
+
+
+@pytest.mark.gui
+def test_the_panel_gives_both_moduli_of_a_casting_with_closed_gaps(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    warning = AnalysisWarning(
+        code="low_confidence",
+        message="x",
+        quantity=MODULUS_CLOSED_GAPS_QUANTITY,
+        value=0.0125,
+        valid_min=0.0,
+        valid_max=0.01,
+    )
+    panel.set_result(_shown(_record(warnings=[warning])))
+    text = _translated(
+        "{share} % of the cooling area lies in gaps narrower than a voxel between bodies that "
+        "the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm "
+        "holds. If the bodies touch there, it is up to about {joined} mm: join them into one in "
+        "the CAD program, or draw one of them so that it reaches into the other, without a hole "
+        "for it. A finer voxel spacing does not correct this."
+    )
+    expected = text.format(share="20.0", modulus=panel.mm(0.01), joined=panel.mm(0.0125))
+    assert expected in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

@@ -76,7 +76,7 @@ def closed_gap_warning(modulus: RegionModulus, gap_area_m2: float) -> RuleWarnin
             f"narrower than a voxel between bodies that the voxel grid joins; if the gaps are "
             f"real, the modulus of {given} mm holds, but if the bodies touch there, it is up to "
             f"about {joined} mm: join them into one in the CAD program, or draw one of them so "
-            f"that it reaches into the other, without a hole for it; a finer voxel spacing does not "
-            f"correct this"
+            f"that it reaches into the other, without a hole for it; a finer voxel spacing does "
+            f"not correct this"
         ),
     )

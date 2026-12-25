@@ -65,12 +65,13 @@ def _plate_with_hole(radius_m: float, sides: int) -> trimesh.Trimesh:
 
 def _neck(radius_m: float, sides: int, turn: float, from_m: float = 0.0) -> trimesh.Trimesh:
     """A neck that stands out of the plate, turned by a part of a facet."""
-    neck = trimesh.creation.cylinder(
+    neck: trimesh.Trimesh = trimesh.creation.cylinder(
         radius_m, segment=[(0, 0, from_m), (0, 0, THICKNESS_M + NECK_M)], sections=sides
     )
-    neck.apply_transform(
-        trimesh.transformations.rotation_matrix(turn * 2.0 * math.pi / sides, (0, 0, 1))
+    matrix = trimesh.transformations.rotation_matrix(  # type: ignore[no-untyped-call]
+        turn * 2.0 * math.pi / sides, (0, 0, 1)
     )
+    neck.apply_transform(matrix)
     return neck
 
 
