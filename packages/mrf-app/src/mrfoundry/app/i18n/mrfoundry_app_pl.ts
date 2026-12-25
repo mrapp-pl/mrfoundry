@@ -3296,6 +3296,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
+    </message>
+    <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
         <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
     </message>
