@@ -489,6 +489,10 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
+  It reads "Surface area: not available (the surface runs through itself)" when the import
+  warnings say that one closed body runs through itself, for the same reason. When separate bodies
+  overlap as well, the text about the separate bodies is shown. Separate bodies that only touch are
+  not looked for in such a model, so the text about the surface that runs through itself stays.
   It reads "Surface area: not available (could not check whether separate bodies touch)" when
   the search for touching faces would take too much work for this model and stops before it has
   checked everything. No contact was found then, and the bodies may well be apart, but the area
@@ -538,7 +542,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
   "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
   analysis was stored by an older version, the panel also says "Computed with an older distance
-  analysis (v4, current v5); run the analysis again." Use the model of the whole casting:
+  analysis (v4, current v5); run the analysis again." An analysis from before mrFOUNDRY turned
+  triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
+  before the program turned triangles that face the wrong way at import; the modulus, the hot spots
+  and the necks can be wrong. Run the analysis again." Use the model of the whole casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
