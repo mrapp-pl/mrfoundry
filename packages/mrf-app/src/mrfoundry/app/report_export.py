@@ -247,12 +247,12 @@ def write_report_bytes(
             ``filename`` is ``output``.
         OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder cannot be
             used for another reason, or the temporary file cannot be created for another reason. Or
-            a later step fails, for example on a full disk (``errno.ENOSPC``), or because ``output``
-            is a device, a named pipe or a socket, which is never replaced (``errno.EINVAL``):
-            reading the status of the replaced file, setting the mode, or writing, syncing or moving
-            the temporary file. That error keeps its class and ``errno``; the temporary file is
-            removed if possible and ``output`` is unchanged. The ``filename`` is always ``output``,
-            never the temporary file.
+            ``output`` is a device, a named pipe or a socket, which is never replaced
+            (``errno.EINVAL``). Or a later step fails, for example on a full disk
+            (``errno.ENOSPC``): reading the status of the replaced file, setting the mode, or
+            writing, syncing or moving the temporary file. That error keeps its class and ``errno``;
+            the temporary file is removed if possible and ``output`` is unchanged. The ``filename``
+            is always ``output``, never the temporary file.
     """
     target = _resolve_write_target(output)
     link_target = target != output
