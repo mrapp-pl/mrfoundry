@@ -138,7 +138,7 @@ The size and volume are printed in meters and cubic meters, the units the projec
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
-of one of its bodies, or overlapping bodies.
+of one of its bodies, overlapping bodies, or a body that runs through itself.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
 ### `mrf analyze`
@@ -263,9 +263,13 @@ line that names the options to use follows them, for the first of these cases th
 
 - a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
-  `--thinnest-wall-mm`),
+  `--thinnest-wall-mm`; a smaller one if it was given),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
+
+With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
+for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
+all when both options were given.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
