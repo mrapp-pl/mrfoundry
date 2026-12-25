@@ -56,7 +56,8 @@ Values of the foundry profile
 -----------------------------
 
 With a loaded foundry profile (:meth:`GatingInputPanel.set_profile`) the panel offers the values
-that fit above the fields that they belong to. The engineer picks each one;
+that fit above the fields that they belong to. The engineer picks each one, and can choose a mold
+type of the profile, which is no input and only selects what is offered;
 :mod:`mrfoundry.app.gating_profile_picker` has the rules.
 
 Saving over a file
@@ -871,6 +872,8 @@ class GatingInputPanel(QDockWidget):
         self.profile_label = WrapAnywhereLabel(body)
         self.profile_label.wrap_width_px = _WRAP_WIDTH_PX
         self._body_layout.addWidget(self.profile_label)
+        self.mold_type_box = self._profile_picker.add_mold_type_box(body)
+        self._body_layout.addWidget(self.mold_type_box)
 
         self.loss_heading = self._section(body)
         self.loss_offer = self._add_offer(body)
@@ -943,6 +946,7 @@ class GatingInputPanel(QDockWidget):
         self.confirm_levels_button.clicked.connect(self.confirm_levels)
         for level in (self.gate_level, self.metal_level):  # before _on_changed tells the window
             level.changed.connect(self._on_level_changed)
+        self.mold_type_box.chosen_by_user.connect(self._refresh)  # no input changed
         self.filters_check.toggled.connect(self._on_changed)
         for entry in self._fixed_entries():
             entry.changed.connect(self._on_changed)
