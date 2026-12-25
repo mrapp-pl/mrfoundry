@@ -1857,7 +1857,7 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
         coarse=coarse,
         fine=fine,
         study=SimpleNamespace(coarse=step, fine=step),
-        comparison=SimpleNamespace(unmatched_coarse=(), unmatched_fine=(), matches=()),
+        comparison=SimpleNamespace(unmatched_coarse=(), unmatched_fine=(), matches=(), necks=()),
     )
     subjects = _panel(window)._convergence_subjects(result)
     assert subjects[id(coarse.warnings[0])] == "Hot spots 1, 2, 3, 4, 5 at h"
