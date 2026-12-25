@@ -898,10 +898,14 @@ class MainWindow(QMainWindow):
     def ask_stl_unit(self, name: str) -> str | None:
         """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
         names = self.stl_unit_names()
+        # The label belongs to the input field, so Qt reads a single "&" as a shortcut mark.
+        shown_name = name.replace("&", "&&")
         choice, accepted = QInputDialog.getItem(
             self,
             self.tr("STL unit"),
-            plain_box_text(self.tr("Length unit of the coordinates in {name}:").format(name=name)),
+            plain_box_text(
+                self.tr("Length unit of the coordinates in {name}:").format(name=shown_name)
+            ),
             names,
             0,
             False,

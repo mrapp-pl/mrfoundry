@@ -226,7 +226,8 @@ def plain_box_text(text: str) -> str:
 
     These boxes read a text that looks like markup (a file name such as ``a<b>c.stl``) as
     rich text. Only such a text is escaped, with its spaces and line breaks kept; any other
-    text is returned unchanged.
+    text is returned unchanged. The label of an input dialog also reads ``&`` as a shortcut
+    mark: its caller must double each ``&`` of a name first. A message box does not.
     """
     if not QtGui.Qt.mightBeRichText(text):
         return text

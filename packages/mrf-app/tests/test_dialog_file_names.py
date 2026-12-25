@@ -4,6 +4,7 @@ Linux and macOS allow a file name such as ``gear<b>2.mrcast``. The dialogs are p
 the text given to them is read as Qt shows it: as rich text when its format says so.
 """
 
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -66,7 +67,8 @@ def shown(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return QMessageBox.StandardButton.Cancel
 
     def get_item(_parent: object, _title: str, label: str, *_args: object) -> tuple[str, bool]:
-        texts.append(_as_shown(label, automatic))
+        # The label is the buddy of the input field: "&x" is shown as an underlined x.
+        texts.append(re.sub("&(.)", r"\1", _as_shown(label, automatic)))
         return "", False
 
     for kind in ("question", "warning", "information"):
@@ -123,8 +125,10 @@ def test_the_save_dialog_boxes_keep_the_name(
 
 
 def test_the_stl_unit_question_keeps_the_name(window: "MainWindow", shown: list[str]) -> None:
-    assert window.ask_stl_unit(_NAME) is None
-    assert shown == [f"Length unit of the coordinates in {_NAME}:"]
+    names = (_NAME, "a&b.stl")
+    for name in names:
+        assert window.ask_stl_unit(name) is None
+    assert shown == [f"Length unit of the coordinates in {name}:" for name in names]
 
 
 def test_the_missing_recent_project_warning_keeps_the_path(
