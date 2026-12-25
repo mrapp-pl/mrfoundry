@@ -1985,7 +1985,7 @@ def test_warm_air_above_the_mold_does_not_hide_how_hot_the_sides_get() -> None:
     )
     [warning] = [w for w in run.warnings if w.quantity == "outer_mold_temperature_rise_k"]
     # The metal alone warms them by about 120 K, seen with air at the temperature of the mold.
-    [text] = re.findall(r"acts on directly warmed by up to (\S+) K", warning.message)
+    [text] = re.findall(r"off the mold temperature warmed by up to (\S+) K", warning.message)
     assert float(text) > 100.0
 
 

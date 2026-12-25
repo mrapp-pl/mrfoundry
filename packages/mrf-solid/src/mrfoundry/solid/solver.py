@@ -51,8 +51,9 @@ pouring and mold temperature before all metal is solid:
   Only the metal can do that. It does no harm where the side is a real surface of the mold.
 * **The given temperatures act on the mold** when the change stays between the mold temperature and
   those given. It can come from them, but an effect of the metal can hide in it. The warning then
-  also says how much the cells changed that no such temperature acts on directly. Such a
-  side can act on them through the mold, so this does not prove that the metal did it.
+  also gives the largest warming and cooling, if above the limit, of the outer cells whose own sides
+  are within the limit of the mold temperature. Another side can act on them through the mold, so
+  this does not prove that the metal did it.
 
 Where a side is held at a temperature or cooled by convection, the cell next to it hardly changes,
 however near the metal is. There the heat through the side counts instead
@@ -523,19 +524,16 @@ class _Run:
         """Largest cooling of an outer mold cell in that time, as a change: not above zero."""
         self.other_warming_k = 0.0
         """The same as :attr:`outer_warming_k`, only of the cells without an outer face at a
-        temperature other than that of the mold."""
+        temperature more than :attr:`box_limit_k` from that of the mold."""
         self.other_cooling_k = 0.0
         """The same for :attr:`outer_cooling_k`."""
-        given = [
-            faces.cells
-            for faces in self._problem.outer_faces
-            if not math.isclose(faces.temperature_k, self._mold_start_k)
-        ]
-        self._is_other = (
-            ~np.isin(setup.outer_mold_cells, np.concatenate(given))
-            if given
-            else np.ones(setup.outer_mold_cells.size, dtype=np.bool_)
-        )
+        self.box_limit_k = BOX_HEATING_TOLERANCE * abs(self._pour_k - self._mold_start_k)
+        """Accepted change of an outer mold cell."""
+        # All faces with a condition, also those that the heat through the sides leaves out.
+        self._is_other = np.ones(setup.outer_mold_cells.size, dtype=np.bool_)
+        for faces in self._problem.outer_faces:
+            if abs(faces.temperature_k - self._mold_start_k) > self.box_limit_k:
+                self._is_other &= ~np.isin(setup.outer_mold_cells, faces.cells)
         self.side_heats = [_SideHeat(self._problem, faces) for faces in setup.outer_mold_faces]
         """The heat through the outer mold faces that are not adiabatic, while some metal was not
         solid."""
@@ -800,7 +798,7 @@ def _box_warnings(
 ) -> list[RuleWarning]:
     """Warnings about the sides of the mold box (module docstring, "Size of the mold box")."""
     mold_k = initial.mold_temperature_k
-    limit_k = BOX_HEATING_TOLERANCE * abs(initial.pour_temperature_k - mold_k)
+    limit_k = run.box_limit_k
     accepted = ValidityRange(min=-limit_k, max=limit_k, unit="K")
     given_k = [at_k for at_k in run.given_outer_temperatures_k if not math.isclose(at_k, mold_k)]
     low_k = min([0.0, *(at_k - mold_k for at_k in given_k)])
@@ -829,12 +827,15 @@ def _box_warnings(
         "cause this and are then part of the input, but an effect of the metal can hide in it; "
         "compare the solidification times with those of a larger box"
     )
-    other_k = max(run.other_warming_k, run.other_cooling_k, key=abs)
-    if not accepted.contains(other_k):
+    others = [
+        f"{'warmed' if change_k > 0.0 else 'cooled'} by up to {abs(change_k):.6g} K"
+        for change_k in (run.other_warming_k, run.other_cooling_k)
+        if not accepted.contains(change_k)
+    ]
+    if others:
         part_of_input += (
-            f"; the outer mold cells that no such condition acts on directly "
-            f"{'warmed' if other_k > 0.0 else 'cooled'} by up to {abs(other_k):.6g} K, "
-            "because of the metal or of such a condition on another side"
+            f"; the outer mold cells without a side more than {limit_k:.6g} K off the mold "
+            f"temperature {' and '.join(others)}, because of the metal or of another side"
         )
     found = [
         RuleWarning(
