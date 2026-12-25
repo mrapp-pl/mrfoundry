@@ -1199,6 +1199,109 @@ def test_a_name_with_a_nul_character_is_reported(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("language", "saved", "reason"),
+    [
+        ("en", "was not saved.", "The output file must differ from the project file."),
+        ("pl", "nie został zapisany.", "Plik wynikowy musi być inny niż plik projektu."),
+    ],
+)
+@pytest.mark.parametrize("links", [0, 1, 2, 3])
+@pytest.mark.parametrize("missing", [False, True], ids=["there", "deleted"])
+def test_a_save_never_replaces_the_open_project_whatever_its_name(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    language: str,
+    saved: str,
+    reason: str,
+    links: int,
+    missing: bool,
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    loaded = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(loaded)
+    panel.gating_mass.edit.setText("7")
+    # The "#" reads as a comment: without the check the panel would ask about lost comments.
+    before = b"PK the open project # not a comment\n"
+    project = output = tmp_path / "box.zip"
+    if not missing:
+        project.write_bytes(before)
+    for number in range(links):
+        output = _link(tmp_path / f"link{number}.toml", output)
+    panel.project_path = lambda: project
+    dialogs.loss_answers = [_REPLACE]
+
+    assert not panel.save_file(output)
+    (error,) = dialogs.errors
+    assert output.name in error
+    assert f"{saved}\n\n{reason}" in error
+    assert (dialogs.losses, dialogs.questions) == ([], [])
+    assert not project.exists() if missing else project.read_bytes() == before
+    assert panel.path == loaded
+    assert panel.is_modified
+
+
+@pytest.mark.parametrize("chosen", ["box.toml", "box"], ids=["suffix", "no_suffix"])
+def test_the_save_dialog_refuses_the_open_project_before_any_question(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, chosen: str
+) -> None:
+    project = tmp_path / "box.toml"
+    project.write_bytes(b"the open project")
+    _enter_full(panel)
+    panel.project_path = lambda: project
+    dialogs.chosen = str(tmp_path / chosen)
+    dialogs.answer = QMessageBox.StandardButton.Yes
+    assert not panel.save_dialog()
+    assert "must differ from the project file" in dialogs.errors[0]
+    assert (dialogs.losses, dialogs.questions) == ([], [])
+    assert project.read_bytes() == b"the open project"
+
+
+@pytest.mark.parametrize("change", ["link", "project"])
+def test_the_open_project_is_checked_again_after_the_question(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, change: str
+) -> None:
+    """The file becomes a link to the project, or a job opens the file as the project."""
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    _edit_outside(path)
+    before = path.read_bytes()
+    project = tmp_path / "box.zip"
+    project.write_bytes(before)  # the same content: only the check can tell
+    _link(tmp_path / "probe", project)  # skips where links cannot be made
+    opened = [project] if change == "link" else [tmp_path / "former.zip"]
+    panel.project_path = lambda: opened[0]
+
+    def while_asking() -> None:
+        if change == "link":
+            path.unlink()
+            _link(path, project)
+        else:
+            opened[0] = path
+
+    dialogs.while_asking, dialogs.loss_answers = while_asking, [_REPLACE, _REPLACE]
+    assert not panel.save_file(path)
+    assert len(dialogs.losses) == 1
+    assert "must differ from the project file" in dialogs.errors[0]
+    assert (path.read_bytes(), project.read_bytes()) == (before, before)
+
+
+def test_another_file_beside_the_open_project_is_saved(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    project = tmp_path / "box.zip"
+    project.write_bytes(b"the open project")
+    _enter_full(panel)
+    panel.project_path = lambda: project
+    assert panel.save_file(tmp_path / "in.toml")
+    assert dialogs.errors == []
+    assert read_gating_input_file(tmp_path / "in.toml").to_inputs() == _FULL
+    assert not panel.save_file(tmp_path / "a\0b.toml")
+    assert "cannot write file" in dialogs.errors[0]
+
+
 def test_a_save_through_a_link_to_an_ordinary_file_replaces_that_file(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
