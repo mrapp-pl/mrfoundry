@@ -17,6 +17,9 @@ _CONSOLE_SURROGATEESCAPE = "mrfoundry.surrogateescape_or_backslashreplace"
 
 def _surrogateescape_or_escape(error: UnicodeError) -> tuple[str | bytes, int]:
     """Error handler: ``surrogateescape``, and ``backslashreplace`` for what it refuses."""
+    if not isinstance(error, (UnicodeEncodeError, UnicodeDecodeError, UnicodeTranslateError)):
+        # The codecs never pass a plain ``UnicodeError``; Python's own handlers refuse it too.
+        raise TypeError(f"don't know how to handle {type(error).__name__} in error callback")
     if isinstance(error, UnicodeEncodeError):
         # One character at a time: ``surrogateescape`` refuses the whole range when one
         # character in it is not an escaped byte. The codec calls again for the rest.
