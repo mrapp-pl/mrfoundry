@@ -23,12 +23,14 @@ import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeTorus
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.Standard import Standard_ConstructionError, Standard_Failure, Standard_OutOfMemory
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
     STEP_READ_TIMEOUT_S,
     StepError,
     StepReadCrashError,
+    StepReader,
     StepReadTimeoutError,
     read_step,
     read_step_with_unit,
@@ -37,7 +39,8 @@ from mrfoundry.cad import (
     write_step,
 )
 from mrfoundry.cad.step_read import _read_step_in_process
-from mrfoundry.cad.step_read_process import _StepReader
+from mrfoundry.cad.step_read_process import _picklable, _shape_from_brep, _StepReader
+from mrfoundry.geometry.model_readers import ModelImportError
 
 # The context of the box's shape representation as write_step writes it, and the same
 # context without a length unit (see test_step_unit_contexts.py).
@@ -533,3 +536,56 @@ def test_a_reader_outlives_the_thread_that_started_it(tmp_path: Path) -> None:
         assert isinstance(reader.read(path, None, STEP_READ_TIMEOUT_S), tuple)
     finally:
         reader.close()
+
+
+def test_a_shape_that_cannot_be_restored_is_an_import_error_that_names_the_file(
+    tmp_path: Path,
+) -> None:
+    # The reader process builds a shape of this file and writes it, but OCCT cannot read it
+    # back in the program (#2653).
+    path = _damaged_torus(tmp_path)
+    text = path.read_text(encoding="latin-1")
+    assert text.count("LENGTH_MEASURE(1.E-04)") == 1
+    text = text.replace("LENGTH_MEASURE(1.E-04)", "LENGTH_MEASURE(1.E20)")
+    path.write_text(text, encoding="latin-1", newline="")
+    with pytest.raises(ModelImportError, match=r"could not be restored \(Standard_") as caught:
+        StepReader().read(path, None)
+    assert isinstance(caught.value.__cause__, StepError)
+    assert str(caught.value).endswith(f": {path}")
+    assert "\n" not in str(caught.value)
+
+
+# The classes have no common base class of OCCT, so one is not enough.
+@pytest.mark.parametrize(
+    "error_type", [Standard_Failure, Standard_ConstructionError, Standard_OutOfMemory]
+)
+def test_an_occt_error_of_the_reader_process_becomes_a_step_error(
+    error_type: type[Exception],
+) -> None:
+    error = _picklable(error_type("first line\nsecond line\n"), "part.step")
+    assert type(error) is StepError
+    assert str(error) == (
+        f"OCCT cannot read the file ({error_type.__name__}: first line second line): part.step"
+    )
+
+
+@pytest.mark.parametrize("error", [MemoryError("full"), ValueError("bad"), StepError("broken")])
+def test_other_errors_of_the_reader_process_stay_as_they_are(error: Exception) -> None:
+    assert _picklable(error, "part.step") is error
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [(Standard_ConstructionError("zero norm"), StepError), (MemoryError(), MemoryError)],
+    ids=["occt", "memory"],
+)
+def test_only_an_occt_error_while_restoring_becomes_a_step_error(
+    monkeypatch: pytest.MonkeyPatch, raised: Exception, expected: type[Exception]
+) -> None:
+    def fail(shape: object, stream: object) -> None:
+        raise raised
+
+    monkeypatch.setattr(step_read_process, "BinTools", SimpleNamespace(Read_s=fail))
+    with pytest.raises(expected) as caught:
+        _shape_from_brep(b"", Path("part.step"))
+    assert type(caught.value) is expected

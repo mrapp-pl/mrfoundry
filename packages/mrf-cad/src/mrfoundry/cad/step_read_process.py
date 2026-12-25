@@ -29,6 +29,7 @@ from multiprocessing.connection import Connection, wait
 from pathlib import Path
 
 from OCP.BinTools import BinTools
+from OCP.Standard import Standard_Failure
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.step_errors import StepError, StepReadCrashError, StepReadTimeoutError
@@ -67,17 +68,45 @@ def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     return stream.getvalue()
 
 
+# The module of the exception classes of OCCT. They have no common base class but ``Exception``:
+# ``Standard_Failure`` is a sibling of the others in OCP.
+_OCCT_ERROR_MODULE: str = Standard_Failure.__module__
+
+
+def _is_occt_error(error: BaseException) -> bool:
+    return type(error).__module__ == _OCCT_ERROR_MODULE
+
+
+def _error_text(error: BaseException) -> str:
+    """The type and text of ``error`` on one line; OCCT's texts have several."""
+    return " ".join(f"{type(error).__name__}: {error}".split())
+
+
 def _shape_from_brep(data: bytes, file_path: Path) -> TopoDS_Shape:
     """The shape written by :func:`_brep_bytes`; ``file_path`` names the STEP file in errors."""
     shape = TopoDS_Shape()
-    BinTools.Read_s(shape, io.BytesIO(data))
+    try:
+        BinTools.Read_s(shape, io.BytesIO(data))
+    except Exception as error:
+        if not _is_occt_error(error):  # for example a MemoryError
+            raise
+        raise StepError(
+            f"the shape read from the STEP file could not be restored ({_error_text(error)}); "
+            f"export the file again from CAD: {file_path}"
+        ) from error
     if shape.IsNull():
         raise StepError(f"the shape read from the STEP file could not be restored: {file_path}")
     return shape
 
 
-def _picklable(error: BaseException) -> BaseException:
-    """``error`` if it survives pickling, else a :class:`StepError` with its type and text."""
+def _picklable(error: BaseException, file_path: str) -> BaseException:
+    """``error`` if the caller can use it, else a :class:`StepError` with its type and text.
+
+    An exception of OCCT survives pickling, but callers do not expect it: it becomes a
+    :class:`StepError` that names the STEP file ``file_path`` (#2653).
+    """
+    if _is_occt_error(error):
+        return StepError(f"OCCT cannot read the file ({_error_text(error)}): {file_path}")
     try:
         pickle.loads(pickle.dumps(error))
     except Exception:
@@ -246,9 +275,9 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     caller's working directory first (``None``: the caller's no longer exists), so a relative
     path names the same file as in the caller and the messages name it the same way. The
     answer is ``(BRep bytes, unit, findings)`` or the
-    exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
-    pipe; during a read the operating system ends the process then (#2652). Ctrl+C is left to
-    the parent, which stops this process if it is interrupted.
+    exception :func:`_read_step_in_process` raised (see :func:`_picklable`). The loop
+    ends when the parent closes the pipe; during a read the operating system ends the process
+    then (#2652). Ctrl+C is left to the parent, which stops this process if it is interrupted.
     ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
@@ -272,7 +301,7 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
             shape, unit, findings = _read_step_in_process(path, assumed_unit)
             reply = (_brep_bytes(shape), unit, findings)
         except Exception as error:
-            reply = _picklable(error)
+            reply = _picklable(error, path)
         finally:
             # Leave the caller's directory while idle: Windows cannot delete a directory that
             # is a process's working directory. The interpreter's directory stays while the
