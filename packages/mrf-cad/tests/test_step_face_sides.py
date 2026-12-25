@@ -37,6 +37,8 @@ from OCP.GProp import GProp_GProps
 from OCP.Interface import Interface_Static
 from OCP.Poly import Poly_Triangulation
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.StepGeom import StepGeom_SurfaceCurve
+from OCP.StepShape import StepShape_EdgeCurve
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape, TopoDS_Shell
@@ -63,6 +65,13 @@ POSES: list[tuple[tuple[float, float, float], float]] = [
     ((1.0, 2.0, 3.0), 40.0),
     ((-2.0, 1.0, 0.5), 110.0),
     ((1.0, -1.0, 1.0), 250.0),
+]
+MIRROR_NORMALS = [
+    (0.0, 0.0, 1.0),
+    (1.0, 1.0, 0.0),
+    (1.0, 0.0, 1.0),
+    (1.0, 2.0, 3.0),
+    (3.0, 5.0, 8.0),
 ]
 SOME_POSES = [POSES[0], POSES[2], POSES[3], POSES[10], POSES[11]]
 # In these the default repair misplaces a face of the ball with one hole or one stalk.
@@ -132,15 +141,30 @@ def _turned(
     return BRepBuilderAPI_Transform(shape, turn, True).Shape()
 
 
-def _mirrored(shape: TopoDS_Shape) -> TopoDS_Shape:
+def _mirrored(
+    shape: TopoDS_Shape, normal: tuple[float, float, float] = (3.0, 5.0, 8.0)
+) -> TopoDS_Shape:
     mirror = gp_Trsf()
-    mirror.SetMirror(gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(3.0, 5.0, 8.0)))
+    mirror.SetMirror(gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(*normal)))
     return BRepBuilderAPI_Transform(shape, mirror, True).Shape()
 
 
 def _two_holes_on_the_seam() -> TopoDS_Shape:
     upper, lower = _arm(0.0, 20.0, 0.005), _arm(0.0, -20.0, 0.005)
     return _cut(_cut(_ball(), upper), lower)
+
+
+def _one_arm_volume_m3(joined: Callable[[TopoDS_Shape, TopoDS_Shape], TopoDS_Shape]) -> float:
+    """The volume of the ball with one arm cut out of it or fused to it, from the geometry."""
+    depth = math.sqrt(BALL_RADIUS_M**2 - ARM_RADIUS_M**2)
+    height = BALL_RADIUS_M - depth
+    cap = math.pi * height**2 * (3.0 * BALL_RADIUS_M - height) / 3.0
+    ball = 4.0 / 3.0 * math.pi * BALL_RADIUS_M**3
+    # The part of the arm inside the ball is a cylinder and a cap.
+    inside = math.pi * ARM_RADIUS_M**2 * depth + cap
+    if joined is _cut:
+        return ball - inside
+    return ball + math.pi * ARM_RADIUS_M**2 * ARM_LENGTH_M - inside
 
 
 @contextmanager
@@ -208,16 +232,10 @@ def test_a_ball_with_a_stalk_across_its_seam_is_read(
     axis: tuple[float, float, float], angle_deg: float, tmp_path: Path
 ) -> None:
     shape = _turned(_fused(_ball(), _arm()), axis, angle_deg)
-    # The ball, and the arm without the part of it inside the ball: a cylinder and a cap.
-    depth = math.sqrt(BALL_RADIUS_M**2 - ARM_RADIUS_M**2)
-    height = BALL_RADIUS_M - depth
-    cap = math.pi * height**2 * (3.0 * BALL_RADIUS_M - height) / 3.0
-    ball = 4.0 / 3.0 * math.pi * BALL_RADIUS_M**3
-    expected = ball + math.pi * ARM_RADIUS_M**2 * (ARM_LENGTH_M - depth) - cap
 
     read = read_step(_written(shape, tmp_path / "stalk.step"))
 
-    assert volume_m3(read) == pytest.approx(expected, rel=1e-6)
+    assert volume_m3(read) == pytest.approx(_one_arm_volume_m3(_fused), rel=1e-6)
 
 
 @pytest.mark.parametrize(("axis", "angle_deg"), POSES)
@@ -225,15 +243,28 @@ def test_a_ball_with_a_hole_across_its_seam_is_read(
     axis: tuple[float, float, float], angle_deg: float, tmp_path: Path
 ) -> None:
     shape = _turned(_cut(_ball(), _arm()), axis, angle_deg)
-    depth = math.sqrt(BALL_RADIUS_M**2 - ARM_RADIUS_M**2)
-    height = BALL_RADIUS_M - depth
-    cap = math.pi * height**2 * (3.0 * BALL_RADIUS_M - height) / 3.0
-    ball = 4.0 / 3.0 * math.pi * BALL_RADIUS_M**3
-    expected = ball - math.pi * ARM_RADIUS_M**2 * depth - cap
 
     read = read_step(_written(shape, tmp_path / "hole.step"))
 
-    assert volume_m3(read) == pytest.approx(expected, rel=1e-6)
+    assert volume_m3(read) == pytest.approx(_one_arm_volume_m3(_cut), rel=1e-6)
+
+
+@pytest.mark.parametrize("normal", MIRROR_NORMALS)
+@pytest.mark.parametrize("joined", [_cut, _fused])
+def test_a_mirrored_ball_with_one_hole_or_stalk_is_read(
+    joined: Callable[[TopoDS_Shape, TopoDS_Shape], TopoDS_Shape],
+    normal: tuple[float, float, float],
+    tmp_path: Path,
+) -> None:
+    """Some poses are read right only without the parameter curves of the file (#2627)."""
+    mirrored = _mirrored(joined(_ball(), _arm()), normal)
+
+    volumes = [
+        volume_m3(read_step(_written(_turned(mirrored, *pose), tmp_path / f"{index}.step")))
+        for index, pose in enumerate(POSES)
+    ]
+
+    assert volumes == pytest.approx([_one_arm_volume_m3(joined)] * len(POSES), rel=1e-6)
 
 
 @pytest.mark.parametrize(("axis", "angle_deg"), SOME_POSES)
@@ -276,7 +307,7 @@ def test_a_mold_with_the_same_face_does_not_hide_a_misread_casting(
 
 
 def test_a_face_that_no_repair_reads_right_is_refused_with_a_way_out(tmp_path: Path) -> None:
-    path = _written(_turned(_two_holes_on_the_seam(), (0.0, 0.0, 1.0), 90.0), tmp_path / "a.step")
+    path = _written(_mirrored(_two_holes_on_the_seam()), tmp_path / "a.step")
 
     with pytest.raises(StepError) as raised:
         read_step(path)
@@ -359,6 +390,7 @@ def _boxes_and(shape: TopoDS_Shape, levels: int) -> TopoDS_Shape:
 def _refused_without_another_repair(path: Path, monkeypatch: pytest.MonkeyPatch) -> bool:
     with monkeypatch.context() as patch:
         patch.setattr(step_face_sides, "_OTHER_REPAIRS", ())
+        patch.setattr(step_face_sides, "_drop_parameter_curves", lambda _reader: False)
         # In this process: read_step reads in another one, without the change above.
         try:
             _read_step_in_process(path, None)
@@ -465,9 +497,59 @@ def test_another_repair_that_spoils_a_body_with_surfaces_is_not_accepted(
         _written_with_triangle_box(shape, path, form)
     if fault == "invalid":
         monkeypatch.setattr(step_face_sides, "_OTHER_REPAIRS", (INVALID_REPAIR,))
+        # The first repair without the parameter curves of the file.
+        monkeypatch.setattr(step_face_sides, "_DEFAULT_REPAIR", INVALID_REPAIR)
     else:
         monkeypatch.setattr(step_face_sides, "_transfer_losses", lambda _reader: ["a lost face"])
 
     # In this process: read_step reads in another one, without the changes above.
     with pytest.raises(StepError, match="on the wrong side of their edges"):
         _read_step_in_process(path, None)
+
+
+def _refused_with_the_parameter_curves(path: Path, monkeypatch: pytest.MonkeyPatch) -> bool:
+    with monkeypatch.context() as patch:
+        patch.setattr(step_face_sides, "_drop_parameter_curves", lambda _reader: False)
+        # In this process: read_step reads in another one, without the change above.
+        try:
+            _read_step_in_process(path, None)
+        except StepError as error:
+            return "on the wrong side of their edges" in str(error)
+    return False
+
+
+@pytest.mark.parametrize("form", TRIANGLE_FORMS)
+@pytest.mark.parametrize("joined", [_cut, _fused])
+def test_a_body_of_triangles_does_not_stop_the_read_without_parameter_curves(
+    joined: Callable[[TopoDS_Shape, TopoDS_Shape], TopoDS_Shape],
+    form: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    ball = _mirrored(joined(_ball(), _arm()))
+    path = _written_with_triangle_box(ball, tmp_path / "ball.step", form)
+    assert _refused_with_the_parameter_curves(path, monkeypatch)
+
+    read = read_step(path)
+
+    expected = _one_arm_volume_m3(joined) + TRIANGLE_BOX_VOLUME_M3
+    assert volume_m3(read) == pytest.approx(expected, rel=1e-6)
+
+
+def test_dropping_the_parameter_curves_keeps_the_entities_in_their_order(tmp_path: Path) -> None:
+    """Later checks find an entity by its position in the file."""
+    reader = STEPControl_Reader()
+    reader.ReadFile(str(_written(_mirrored(_cut(_ball(), _arm())), tmp_path / "ball.step")))
+    model = reader.WS().Model()
+    before = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
+    edges = [entity for entity in before if isinstance(entity, StepShape_EdgeCurve)]
+    assert any(isinstance(edge.EdgeGeometry(), StepGeom_SurfaceCurve) for edge in edges)
+
+    assert step_face_sides._drop_parameter_curves(reader)
+
+    after = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
+    assert len(after) == len(before)
+    assert all(new is old for new, old in zip(after, before, strict=True))
+    assert not any(isinstance(edge.EdgeGeometry(), StepGeom_SurfaceCurve) for edge in edges)
+    # Nothing is left to drop, so another transfer would give the same shape.
+    assert not step_face_sides._drop_parameter_curves(reader)
