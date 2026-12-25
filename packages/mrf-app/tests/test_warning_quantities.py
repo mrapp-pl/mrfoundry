@@ -317,6 +317,8 @@ def test_the_joined_bodies_are_listed_with_their_gap_and_place() -> None:
         "The gaps: 0.5 mm apart, joined at (12.5; -30; 0) mm | "
         "0.6 mm apart, joined at (12.5; -30; 0) mm."
     )
+    unlisted = stored(2).model_copy(update={"message": _SENTINEL})
+    assert panel.warning_message(unlisted).endswith("if they form one casting.")
     ten = panel.warning_message(stored(10))
     assert "(pairs of bodies: 10)" in ten
     assert "The narrowest gaps: 0.5 mm apart" in ten

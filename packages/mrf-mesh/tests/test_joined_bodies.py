@@ -8,9 +8,10 @@ import trimesh
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import joined_bodies as joined_bodies_module
 from mrfoundry.mesh.generate import GeneratedVoxelGrid
 from mrfoundry.mesh.joined_bodies import (
     JOINED_BODIES_QUANTITY,
@@ -21,6 +22,7 @@ from mrfoundry.mesh.joined_bodies import (
     listed_pairs_mm,
 )
 from mrfoundry.mesh.surface_distance import nearest_triangle
+from mrfoundry.native import TriangleBvh
 
 H = 0.01
 
@@ -38,6 +40,14 @@ def _box(low: tuple[float, float, float], high: tuple[float, float, float]) -> t
     solid = trimesh.creation.box(bounds=[low, high])
     assert isinstance(solid, trimesh.Trimesh)
     return solid
+
+
+def _gap_m(mesh: SurfaceMesh, first_count: int) -> float:
+    """The gap between the first ``first_count`` triangles and the others, without a grid."""
+    first, second = np.arange(first_count), np.arange(first_count, len(mesh.faces))
+    trees = [TriangleBvh(mesh.vertices_m, mesh.faces[rows]) for rows in (first, second)]
+    everywhere = np.full(3, -np.inf), np.full(3, np.inf)
+    return joined_bodies_module._gap_m(mesh, first, second, trees[0], trees[1], everywhere, 1)
 
 
 def _warnings(generated: GeneratedVoxelGrid) -> list[str]:
@@ -138,6 +148,39 @@ def test_the_warning_lists_eight_pairs_and_counts_the_rest() -> None:
     assert "and 2 more" in message
 
 
+def test_the_gap_between_two_crossing_edges_is_measured() -> None:
+    # Two long blocks on their edges, one along x below, one along y above: the edges cross 1.5 mm
+    # apart, and every corner is far away.
+    turn = trimesh.transformations.rotation_matrix
+    half_diagonal_m = 0.01 * np.sqrt(2.0)
+    lower = trimesh.creation.box((0.1, 0.02, 0.02)).apply_transform(turn(np.pi / 4, (1, 0, 0)))
+    upper = trimesh.creation.box((0.02, 0.1, 0.02)).apply_transform(turn(np.pi / 4, (0, 1, 0)))
+    upper.apply_translation((0.0, 0.0, 2.0 * half_diagonal_m + 0.0015))
+    mesh = _mesh(lower, upper)
+    assert _gap_m(mesh, 12) == pytest.approx(0.0015, rel=1e-9)
+
+
+def test_a_contact_wider_than_the_first_blocks_is_counted_whole() -> None:
+    # Two plates of 660 x 330 mm, 0.5 mm apart: 330 x 165 voxel faces over 11 x 6 first blocks.
+    mesh = _mesh(_box((0, 0, 0), (0.66, 0.33, 0.01)), _box((0, 0, 0.0105), (0.66, 0.33, 0.02)))
+    grid = generate_voxel_grid(mesh, 0.002, thinnest_wall_m=0.008).grid
+    [pair] = joined_bodies(mesh, grid)
+    assert pair.voxel_faces == 330 * 165
+
+
+@pytest.mark.parametrize("offset_mm", [(61.4, 63.1, 67.2), (0.7, 8.4, 0.7), (125.1, 128.2, 122.2)])
+def test_a_face_on_a_voxel_center_plane_of_an_stl_is_not_missed(
+    offset_mm: tuple[float, float, float],
+) -> None:
+    # Cubes of 40 and 31 mm, 1 mm apart, with the coordinates of an STL file (float32, in mm).
+    both = trimesh.util.concatenate([_box((0, 0, 0), (40, 40, 40)), _box((41, 0, 0), (72, 31, 31))])
+    assert isinstance(both, trimesh.Trimesh)
+    vertices = (np.asarray(both.vertices) + offset_mm).astype(np.float32).astype(np.float64) * 1e-3
+    mesh = SurfaceMesh.from_arrays(vertices, both.faces, merge_vertices=False)
+    [message] = _warnings(generate_voxel_grid(mesh, 0.002))
+    assert "(1 pair)" in message
+
+
 def test_the_listed_pairs_can_be_read_from_the_message() -> None:
     pairs = (
         JoinedBodies((0, 1), 3, (-0.0125, 1.0, -1e-19), 0.0004),
@@ -154,6 +197,51 @@ def test_the_listed_pairs_can_be_read_from_the_message() -> None:
     ]
     assert joined_bodies_warning((), (0.001, 0.001, 0.001)) is None
     assert listed_pairs_mm("another message") == []
+
+
+def test_a_gap_just_below_a_voxel_edge_is_not_missed() -> None:
+    # A voxel is sampled next to its center, 1.24 bands higher in z (32 float32 ulps of the largest
+    # coordinate, 1 m: 3.8 um). The faces lie at 1.2 and 0.5 of that shift above two neighboring
+    # center planes: both sampled points are solid, and the lower center lies outside its body.
+    spacing_m = 0.002
+    shift_m = (np.sqrt(5.0) - 1.0) * 32 * 2.0**-23
+    top_m, bottom_m = 0.501 + 1.2 * shift_m, 0.503 + 0.5 * shift_m
+    mesh = _mesh(_box((0, 0, 0), (0.02, 0.02, top_m)), _box((0, 0, bottom_m), (0.02, 0.02, 1.0)))
+    generated = generate_voxel_grid(mesh, spacing_m, thinnest_wall_m=0.01)
+    [pair] = joined_bodies(mesh, generated.grid)
+    assert pair.voxel_faces == 100
+    assert pair.gap_m == pytest.approx(0.002 - 0.7 * shift_m, rel=1e-9)
+
+
+def test_a_body_of_one_voxel_layer_next_to_a_center_plane_keeps_its_voxels() -> None:
+    # The block ends on the center plane z = 9 mm, the layer starts 1.5 um above it: the centers of
+    # the layer lie on the block, the sampled points in the layer. The third body makes the box
+    # 20 mm high, so that the centers lie at 1, 3, ... 19 mm.
+    mesh = _mesh(
+        _box((0, 0, 0), (0.5, 0.02, 0.009)),
+        _box((0, 0, 0.0090015), (0.5, 0.02, 0.0105)),
+        _box((0, 0.03, 0), (0.5, 0.05, 0.02)),
+    )
+    grid = generate_voxel_grid(mesh, 0.002, thinnest_wall_m=0.01).grid
+    [pair] = joined_bodies(mesh, grid)
+    assert (pair.bodies, pair.voxel_faces) == ((0, 1), 2500)
+    assert pair.gap_m == pytest.approx(1.5e-6, rel=1e-6)
+
+
+@pytest.mark.parametrize("subdivisions", [1, 2, 3, 4])
+def test_the_gap_is_never_too_large_and_at_most_one_percent_too_small(subdivisions: int) -> None:
+    # Two spheres, turned at random; the true gap comes from every pair of triangles.
+    rng = np.random.default_rng(subdivisions)
+    for gap_m in (0.0005, 0.003, 0.009):
+        balls = []
+        for radius_m, x_m in ((0.02, 0.0), (0.03, 0.05 + gap_m)):
+            ball = trimesh.creation.icosphere(subdivisions=subdivisions, radius=radius_m)
+            ball.apply_transform(trimesh.transformations.random_rotation_matrix(rng.random(3)))
+            balls.append(ball.apply_translation((x_m, 0.0, 0.0)))
+        mesh = _mesh(*balls)
+        half = len(mesh.faces) // 2
+        exact_m = gap_between_m(mesh.triangles_m[:half], mesh.triangles_m[half:], 0.02)
+        assert 0.99 * exact_m * (1 - 1e-12) <= _gap_m(mesh, half) <= exact_m * (1 + 1e-12)
 
 
 def _slow(mesh: SurfaceMesh, generated: GeneratedVoxelGrid) -> dict[tuple[int, int], int]:

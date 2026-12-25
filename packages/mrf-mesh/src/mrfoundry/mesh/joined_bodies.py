@@ -10,19 +10,31 @@ it, so neither is found here.
 
 :func:`joined_bodies` finds every pair of bodies that the grid joins, whatever the shape of the gap:
 
-* The body of a voxel of the solid is that of the surface point nearest to its center.
+* The body of a voxel of the solid is that of the surface point nearest to the point at which the
+  voxel was sampled: its center, moved by the tiny shift of
+  :func:`~mrfoundry.mesh.voxelization.sample_shift_m`, the same for every voxel. The center itself
+  can lie outside the body, or closer to another one.
 * Two bodies are joined when two voxels that share a face belong to different ones.
 
-**Which spacing keeps them apart.** The centers of two voxels that share a face are one voxel edge
-apart, and the way from one body to the other is at least as long as the gap between them
+**Which spacing keeps them apart.** The sampled points of two voxels that share a face are one voxel
+edge apart, and the way from one body to the other is at least as long as the gap between them
 (:attr:`JoinedBodies.gap_m`, the smallest distance of their surfaces). So no grid whose voxel edges
 are all smaller than the gap joins them. A coarser grid may or may not, depending on where its
 voxel centers lie.
 
-**What it costs.** The two centers lie within one voxel edge of the surfaces of both bodies. Only
-voxels in such places are looked at: blocks of voxels that are farther from one of the two bodies
-are dropped as a whole, and the others are divided. The cost follows the area over which two bodies
-come that close, not the size of the grid. A model of one body costs only the test that it is one.
+**What it costs.** The two sampled points lie within one voxel edge of the surfaces of both bodies.
+Only voxels in such places are looked at: blocks of voxels that are farther from one of the two
+bodies are dropped as a whole, and the others are divided. The cost follows the area over which two
+bodies come that close, not the size of the grid. A model of one body costs only the test that it
+is one.
+
+**The gap.** The smallest distance between two bodies lies at a corner of one of them or between two
+edges. The corners are measured. Along an edge of length ``L`` with the distances ``p`` and ``q`` to
+the other body at its ends, the squared distance minus the square of the way is concave, so the
+squared distance is at least ``(1 - t) p**2 + t q**2 - t (1 - t) L**2`` at the fraction ``t`` of the
+way. An edge that this keeps from coming closer than the nearest point measured, but for 1 %, is
+settled; short edges are halved to get there. Only the others are measured against the edges of the
+other body. The gap is the smallest of the distances and bounds, so it is never too large.
 
 Not covered. Voxels that touch only at an edge or a corner do not count, because the hot spot
 analysis does not take them for a contact between two bodies (:mod:`mrfoundry.analysis.hot_spots`,
@@ -44,6 +56,7 @@ from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
 from mrfoundry.mesh.surface_distance import _MAX_THREADS
+from mrfoundry.mesh.voxelization import sample_shift_m
 from mrfoundry.native import TriangleBvh
 
 if TYPE_CHECKING:
@@ -86,6 +99,13 @@ _ROUNDING: Final = 1e-6
 """Relative allowance on a distance for the rounding of coordinates. A numerical tolerance: it only
 decides how many voxels are looked at."""
 
+_GAP_TOLERANCE: Final = 0.01
+"""How much smaller than the true gap the given one may be, as a fraction. A numerical tolerance."""
+
+_EDGE_HALVINGS: Final = 4
+"""How often an edge is halved at most to settle it without measuring it against the other body. A
+software limit: it changes the time, not the bound on the error."""
+
 
 @dataclass(frozen=True)
 class JoinedBodies:
@@ -96,7 +116,8 @@ class JoinedBodies:
             lower one first.
         voxel_faces: Number of voxel faces between a voxel of one and a voxel of the other.
         place_m: The center of one of those faces, the one nearest to the middle of them all.
-        gap_m: Smallest distance between the surfaces of the two bodies, anywhere.
+        gap_m: Smallest distance between the surfaces of the two bodies, anywhere. Never larger than
+            it, and at most 1 % smaller (on meshes much finer than the gap; else exact).
     """
 
     bodies: tuple[int, int]
@@ -142,6 +163,8 @@ def joined_bodies(
             trees[body] = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces[members[body]])
         return trees[body]
 
+    shift_m = sample_shift_m(triangles_m, np.asarray(grid.spacing_m))
+    first_point_m = np.asarray(grid.origin_m) + 0.5 * np.asarray(grid.spacing_m) + shift_m
     whole: TriangleBvh | None = None
     found = []
     for a in range(count):
@@ -151,43 +174,136 @@ def joined_bodies(
                 np.maximum(low[a], low[b]) - reach_m,
                 np.minimum(high[a], high[b]) + reach_m,
             )
-            cells = _cells_near_both(grid, box, tree(a), tree(b), reach_m, threads)
+            cells = _cells_near_both(grid, first_point_m, box, tree(a), tree(b), reach_m, threads)
             if len(cells) < 2:
                 continue
             if whole is None:
                 whole = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
-            body = label[whole.nearest(_centers_m(grid, cells), threads=threads)[1]]
+            points_m = _centers_m(grid, cells) + shift_m
+            body = label[whole.nearest(points_m, threads=threads)[1]]
             places_m = _shared_faces_m(grid, cells, body, (a, b))
             if len(places_m) == 0:
                 continue
             middle = int(np.argmin(np.sum((places_m - places_m.mean(axis=0)) ** 2, axis=1)))
             x, y, z = places_m[middle].tolist()
-            gap_m = reach_m
-            for one, other in ((a, b), (b, a)):
-                corners_m = surface_mesh.vertices_m[np.unique(surface_mesh.faces[members[one]])]
-                corners_m = corners_m[np.all((corners_m >= box[0]) & (corners_m <= box[1]), axis=1)]
-                if len(corners_m):
-                    distance_m = tree(other).nearest(corners_m, threads=threads)[0]
-                    gap_m = min(gap_m, float(distance_m.min()))
-            # The corners alone do not see two sides that cross at a distance.
-            gap_m = gap_between_m(triangles_m[members[a]], triangles_m[members[b]], gap_m)
+            gap_m = _gap_m(surface_mesh, members[a], members[b], tree(a), tree(b), box, threads)
             found.append(JoinedBodies((a, b), len(places_m), (x, y, z), gap_m))
     return tuple(found)
 
 
+def _gap_m(
+    mesh: SurfaceMesh,
+    first: NDArray[np.int64],
+    second: NDArray[np.int64],
+    first_tree: TriangleBvh,
+    second_tree: TriangleBvh,
+    box_m: tuple[NDArray[np.float64], NDArray[np.float64]],
+    threads: int,
+) -> float:
+    """The gap between two bodies, given by their triangles (module docstring, "The gap").
+
+    The gap must lie in ``box_m``.
+    """
+    sides = []
+    for rows, other in ((first, second_tree), (second, first_tree)):
+        corners_m = mesh.triangles_m[rows]
+        meets = np.all(
+            (corners_m.min(axis=1) <= box_m[1]) & (corners_m.max(axis=1) >= box_m[0]), axis=1
+        )
+        faces = mesh.faces[rows[meets]]
+        vertices, corner = np.unique(faces, return_inverse=True)
+        points_m = mesh.vertices_m[vertices]
+        distance_m = other.nearest(points_m, threads=threads)[0]
+        sides.append((corner.reshape(faces.shape), points_m, distance_m, other))
+    nearest_m = min(float(distance_m.min()) for _, _, distance_m, _ in sides)
+    gap_m = nearest_m
+    kept = []
+    for faces, points_m, distance_m, other in sides:
+        measured, nearest_m, bound_m = _edges_to_measure(
+            faces, points_m, distance_m, other, nearest_m, threads
+        )
+        gap_m = min(gap_m, nearest_m, bound_m)
+        if not measured.any():
+            return gap_m
+        kept.append(points_m[faces[measured]])
+    return min(gap_m, gap_between_m(kept[0], kept[1], nearest_m))
+
+
+def _edges_to_measure(
+    faces: NDArray[np.int64],
+    points_m: NDArray[np.float64],
+    distance_m: NDArray[np.float64],
+    other: TriangleBvh,
+    nearest_m: float,
+    threads: int,
+) -> tuple[NDArray[np.bool_], float, float]:
+    """The triangles with an edge that may come closer to the other body than ``nearest_m``.
+
+    Edges are halved as long as that can settle them (module docstring, "The gap").
+
+    Returns:
+        Which triangles; the smallest distance measured, at most ``nearest_m``; and the smallest
+        bound of the edges that are settled.
+    """
+    count = len(points_m)
+    ends = np.sort(np.stack([faces, np.roll(faces, -1, axis=1)], axis=2), axis=2)
+    _, one_of_each, edge_of = np.unique(
+        ends[..., 0] * count + ends[..., 1], return_index=True, return_inverse=True
+    )
+    ends = ends.reshape(-1, 2)[one_of_each]
+    edge = np.arange(len(ends))
+    start_m, end_m = points_m[ends[:, 0]], points_m[ends[:, 1]]
+    from_m, to_m = distance_m[ends[:, 0]], distance_m[ends[:, 1]]
+    open_edges = np.zeros(len(ends), dtype=bool)
+    least_bound_m = math.inf
+    for halvings in range(_EDGE_HALVINGS, -1, -1):
+        length = np.sum((end_m - start_m) ** 2, axis=1)
+        # The bound is smallest at t = (p**2 - q**2 + L**2) / (2 L**2).
+        whole = np.where(length > 0.0, 2.0 * length, 1.0)
+        t = np.clip((from_m**2 - to_m**2 + length) / whole, 0.0, 1.0)
+        bound = (1.0 - t) * from_m**2 + t * to_m**2 - t * (1.0 - t) * length
+        bound_m = np.sqrt(np.maximum(bound, 0.0))
+        limit_m = (1.0 - _GAP_TOLERANCE) * nearest_m
+        left = bound_m < limit_m
+        least_bound_m = min(least_bound_m, float(np.min(bound_m, initial=math.inf, where=~left)))
+        # Between two ends as far as nearest_m the bound is below it by L**2 / 4, in squares.
+        # Halving divides that by four each time.
+        halved = left & (length <= 4.0**halvings * 4.0 * (nearest_m**2 - limit_m**2))
+        if halvings == 0:
+            halved[:] = False
+        open_edges[edge[left & ~halved]] = True
+        halved &= ~open_edges[edge]
+        if not halved.any():
+            break
+        middle_m = 0.5 * (start_m[halved] + end_m[halved])
+        at_middle_m = other.nearest(middle_m, threads=threads)[0]
+        nearest_m = min(nearest_m, float(at_middle_m.min()))
+        edge = np.tile(edge[halved], 2)
+        start_m = np.concatenate([start_m[halved], middle_m])
+        end_m = np.concatenate([middle_m, end_m[halved]])
+        from_m, to_m = (
+            np.concatenate([from_m[halved], at_middle_m]),
+            np.concatenate([at_middle_m, to_m[halved]]),
+        )
+    return open_edges[edge_of.reshape(faces.shape)].any(axis=1), nearest_m, least_bound_m
+
+
 def _cells_near_both(
     grid: VoxelGrid,
+    first_point_m: NDArray[np.float64],
     box_m: tuple[NDArray[np.float64], NDArray[np.float64]],
     first: TriangleBvh,
     second: TriangleBvh,
     reach_m: float,
     threads: int,
 ) -> NDArray[np.int64]:
-    """Flat indices, in rising order, of the voxels of the solid in the box whose centers lie
-    within ``reach_m`` of both surfaces."""
-    origin, spacing = np.asarray(grid.origin_m), np.asarray(grid.spacing_m)
+    """Flat indices, in rising order, of the voxels of the solid in the box whose sampled points lie
+    within ``reach_m`` of both surfaces. ``first_point_m`` is that of the voxel (0, 0, 0)."""
+    spacing = np.asarray(grid.spacing_m)
+    # The shift is below a voxel, so a border of one voxel more holds every sampled point.
+    origin = first_point_m - 0.5 * spacing
     shape = np.asarray(grid.shape)
-    start = np.clip(np.floor((box_m[0] - origin) / spacing).astype(np.int64), 0, shape)
+    start = np.clip(np.floor((box_m[0] - origin) / spacing).astype(np.int64) - 1, 0, shape)
     stop = np.clip(np.ceil((box_m[1] - origin) / spacing).astype(np.int64) + 1, 0, shape)
     if np.any(start >= stop):
         return np.empty(0, dtype=np.int64)
@@ -199,7 +315,7 @@ def _cells_near_both(
     for first_block in range(0, len(blocks), _BLOCKS_AT_ONCE):
         corner, size = blocks[first_block : first_block + _BLOCKS_AT_ONCE], _BLOCK
         while True:
-            # The centers of the voxels of a block lie within half its diagonal of its middle.
+            # The sampled points of a block lie within half its diagonal of its middle.
             middle_m = origin + (corner + 0.5 * size) * spacing
             limit_m = reach_m + 0.5 * (size - 1) * math.hypot(*grid.spacing_m)
             for tree in (first, second):
