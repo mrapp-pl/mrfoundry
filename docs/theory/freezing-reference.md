@@ -119,9 +119,10 @@ the temperature by `O(h^(3/2))`. For a range narrower than a cell, the freezing 
 freezing temperature while the exact one differs by up to `h` times the gradient, so the error is
 `O(h)`. These are estimates and no proofs.
 
-The times at which a cell passes the solidus and the liquidus have these orders in `h / x`. Their
-difference, the local solidification time, does not while the range is narrower than a cell: the cell
-then takes about as long as the front needs to cross it, and the relative error is about one cell width
-over the width of the range, `h eta_s / (x (eta_l - eta_s))`, which is above 1.
+The times at which a cell passes the solidus and the liquidus have these orders in `h / x`, and so has
+their difference, the local solidification time. But while the range is narrower than a cell, its error
+has a large factor: the cell then takes about as long as the front needs to cross it, and the relative
+error is about one cell width over the width of the range, `h eta_s / (x (eta_l - eta_s))`, which is
+above 1.
 
 The measured orders and errors: [Freezing against an exact solution](../measurements/freezing-reference.md).

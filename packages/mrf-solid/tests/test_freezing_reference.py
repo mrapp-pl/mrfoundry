@@ -275,15 +275,22 @@ def test_metal_against_sand_with_perfect_contact() -> None:
         row(sand, cells_reached(3e-4, time_s)),
         {ALLOY: case.alloy(), SAND: mold, "fictitious_contact": contact},
         initial=InstantFill(pour_k, mold_k),
-        settings=RunSettings(end_time_s=time_s),
+        settings=RunSettings(
+            end_time_s=time_s,
+            # While the front crosses the last cell, the contact temperature swings once.
+            output_times_s=[end_time_s(case, 1) * (19.0 + part / 10.0) ** 2 for part in range(10)],
+        ),
         outer=OuterConditions(dict.fromkeys(Side, Adiabatic())),
         update_step=NativeUpdateStep,
     )
-    at_k = result.outputs[-1].temperature_k[:, 0, 0]
-    # The same heat flows through the two half cells at the contact.
-    metal_k = case.conductivity_w_per_m_k
-    seen_k = (sand_k * at_k[sand - 1] + metal_k * at_k[sand]) / (sand_k + metal_k)
-    assert seen_k == pytest.approx(contact_k, abs=0.002)  # measured: 0.0012
+    assert len(result.outputs) == 11
+    at_k = np.zeros(0)
+    for output in result.outputs:
+        at_k = output.temperature_k[:, 0, 0]
+        # The same heat flows through the two half cells at the contact.
+        metal_k = case.conductivity_w_per_m_k
+        seen_k = (sand_k * at_k[sand - 1] + metal_k * at_k[sand]) / (sand_k + metal_k)
+        assert seen_k == pytest.approx(contact_k, abs=0.011)  # measured: 0.0073
     depth_m = (np.arange(sand)[::-1] + 0.5) * SPACING_M
     scale_m = math.sqrt(4.0 * diffusivity * time_s)
     exact_k = [mold_k + (contact_k - mold_k) * math.erfc(d / scale_m) for d in depth_m]

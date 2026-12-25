@@ -11,10 +11,13 @@ freezing](../theory/freezing-reference.md). It needs no handbook, because the al
 
 - **The solver converges to the exact solution**, for every freezing range that was tried.
 - **The order depends on the enthalpy curve.** The time at the solidus has order 1.5 where the curve is made of straight
-  lines, about 1 while the freezing zone is thinner than a cell, and 1.9 for a smooth curve.
-- **The local solidification time needs a resolved freezing zone.** It is always too long. In this case the error is
-  below 6 % with 4 or more cells in the zone, 13 to 38 % with 1 to 2 cells, and the time is 2 to 43 times too long below
-  half a cell, although the front itself is right.
+  lines and the freezing zone is several cells wide, about 1 while the zone is thinner than a cell, and 1.9 for a smooth
+  curve.
+- **The local solidification time needs a resolved freezing zone.** For the straight curves it is always too long. In
+  this case the error is below 6 % with 4 or more cells in the zone and 13 to 38 % with 1 to 2 cells. Below half a cell
+  the time is 2 to 43 times too long, although the solidus itself comes only up to about 11 % too late.
+- **A Niyama value exactly at the solidus is useless here:** the median is 33 to 72 % too low, and a finer grid does not
+  help. In the middle of a resolved range it is right within a few percent. So choose a point inside the range.
 
 ## The case
 
@@ -86,29 +89,57 @@ and the first column is the number of points.
 | 41 points | local solidification time | +0.48 | +0.056 | -0.073 | -0.099 | 3.09 -0.40 -0.43 |
 
 - **The solidus time stays below the expected order of 2** (1.87 to 1.91). The cause is not isolated. A separate solver,
-  written to check the theory page, had order 2 with a constant conductivity and lost some of it with one that depends on
-  the temperature, when the conductivity between two cells was not its mean over the temperatures between them.
-- **A coarse table sets a floor:** with 41 points over 750 K the liquidus time does not get better than 0.6 to 0.7 %.
+  written to check the theory page, had order 2 with a constant conductivity and lost some of it with one that depends
+  on the temperature, when the conductivity between two cells was not its mean over the temperatures between them.
+- **A coarse table sets a floor:** with 41 points over 750 K the liquidus time settles at an error of 0.6 to 0.7 %.
 
 ## Metal against sand
 
 Metal at 1000 K touches sand at 300 K with 1e5 J/(m3 K) and 8 W/(m K), without a contact resistance (h = 1e12 W/(m2 K)).
-The contact keeps one temperature from the start on. `cells` is the depth of the solidus at the end.
+The contact keeps one temperature from the start on. `cells` is the depth of the solidus at the end. The computed
+contact temperature swings once while the front crosses a cell, so its error is the largest one at 21 times over the
+last cell.
 
-| range (K) | cells | contact (K) | its error (K) | largest error in the sand (K) |
+| range (K) | cells | contact (K) | its largest error (K) | largest error in sand (K) |
 |---|---|---|---|---|
-| 40 | 20 | 836.5723 | -0.00055 | 0.02 |
-| 40 | 40 | 836.5723 | +0.00068 | 0.0051 |
-| 40 | 80 | 836.5723 | +6.5e-05 | 0.0013 |
-| 1 | 20 | 827.5612 | +0.038 | 0.065 |
-| 1 | 40 | 827.5612 | -0.031 | 0.038 |
-| 1 | 80 | 827.5612 | -0.0073 | 0.012 |
+| 40 | 20 | 836.5723 | 0.0079 | 0.02 |
+| 40 | 40 | 836.5723 | 0.00094 | 0.0051 |
+| 40 | 80 | 836.5723 | 8.8e-05 | 0.0013 |
+| 1 | 20 | 827.5612 | 0.12 | 0.065 |
+| 1 | 40 | 827.5612 | 0.046 | 0.038 |
+| 1 | 80 | 827.5612 | 0.0077 | 0.012 |
+
+## Niyama value
+
+The error in % of the Niyama value of `mrfoundry.solid.niyama`: the median and in brackets the lowest and the highest
+cell between two depths. `point` is the place of the evaluation point in the freezing range, 0 % is the solidus. `exact`
+is the right value in K^0.5 s^0.5/m. It is the same at every depth.
+
+| range (K) | point | exact | 10 to 20 | 20 to 40 | 40 to 80 |
+|---|---|---|---|---|---|
+| 10 | 0% | 1343 | -72 (-79 to -57) | -72 (-79 to -22) | -72 (-80 to +6.6) |
+| 10 | 10% | 1303 | +24 (+11 to +43) | +11 (+6.3 to +15) | +9.9 (+7.2 to +15) |
+| 10 | 50% | 1126 | +44 (+28 to +67) | +6.5 (-5.2 to +25) | -2.4 (-6.7 to +9.8) |
+| 10 | 90% | 916 | +84 (+59 to +1.2e+02) | +37 (+29 to +55) | +10 (+5.2 to +30) |
+| 30 | 0% | 1349 | -42 (-62 to -8) | -52 (-65 to -0.0022) | -57 (-67 to +3.8) |
+| 30 | 10% | 1303 | +11 (+6.9 to +13) | +6.8 (+6.1 to +8.7) | +3.9 (+1.7 to +5.9) |
+| 30 | 50% | 1101 | +0.29 (-2.8 to +6) | +1.6 (-3 to +6.6) | +0.058 (-3.3 to +2.8) |
+| 30 | 90% | 854 | +24 (+11 to +41) | +1.3 (-3.1 to +9.8) | -5.1 (-8.8 to +6.7) |
+| 100 | 0% | 1369 | -34 (-47 to -0.62) | -33 (-47 to -9.3) | -39 (-48 to -0.28) |
+| 100 | 10% | 1305 | +3.6 (+2.5 to +4.8) | -0.35 (-5.1 to +2.2) | +0.97 (-8.1 to +3) |
+| 100 | 50% | 1013 | +0.75 (-0.76 to +2.7) | +0.091 (-0.54 to +1.3) | +0.023 (-0.2 to +0.59) |
+| 100 | 90% | 618 | +2.6 (-4.1 to +3.9) | +0.55 (-2 to +2.1) | +0.2 (-1 to +0.82) |
+
+- **At the solidus** the enthalpy curve has a corner, and the cooling rate mixes the slow freezing with the fast cooling
+  after it. The run warns about these cells (`NiyamaResult.mixed_rate`).
+- **Inside the range** the error falls with the number of cells in the freezing zone.
+- Which point is the right one for a casting is another question and has no source yet (TODO(source)). So there is no
+  default. More cases are in [Accuracy of the Niyama value](niyama.md).
 
 ## Not measured
 
 - **A contact resistance.** The exact solution does not cover it.
 - Curved surfaces, corners, two and three dimensions, and real materials.
-- The Niyama value. Its accuracy against another exact profile is in [Accuracy of the Niyama value](niyama.md).
 
 ## Repeat
 
@@ -116,5 +147,5 @@ The contact keeps one temperature from the start on. `cells` is the depth of the
 uv run python tools/freezing_reference_study.py
 ```
 
-It takes about two minutes. The [output](data/freezing-reference-2026-12-25/output.txt) is from 2026-12-25, at commit
+It takes about three minutes. The [output](data/freezing-reference-2026-12-25/output.txt) is from 2026-12-25, at commit
 2eb144e6 of the solver.

@@ -46,7 +46,24 @@ def test_the_errors_of_a_short_run() -> None:
     assert rows[0].startswith("| 100 K | solidus time | +2.9 | +0.98 | 1.5")
 
 
+def test_a_short_run_of_the_smooth_alloy() -> None:
+    case = study.Smooth()
+    error = study.Errors(case, study.run(case, 12)).of["solidus time"]
+    assert np.max(np.abs(error[8:12])) < 0.002
+
+
+def test_the_exact_niyama_value_follows_from_the_profile() -> None:
+    case = study.Straight(100.0, start_k=1050.0, face_k=300.0)
+    # At t = 1 s: G = T'(eta) and R = T'(eta) * eta / 2, here where the metal has 950 K.
+    eta = np.linspace(case.solidus_eta, case.liquidus_eta, 100_001)
+    at_k = case.at_k(eta)
+    middle = int(np.searchsorted(at_k, 950.0))
+    slope = (at_k[middle + 1] - at_k[middle - 1]) / (eta[middle + 1] - eta[middle - 1])
+    expected = slope / np.sqrt(slope * eta[middle] / 2.0)
+    assert case.niyama(950.0) == pytest.approx(expected, rel=1e-4)
+
+
 def test_an_unknown_part_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        study.main(["niyama"])
+        study.main(["cube"])
     assert "invalid choice" in capsys.readouterr().err

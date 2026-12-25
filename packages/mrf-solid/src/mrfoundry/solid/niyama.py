@@ -57,7 +57,9 @@ How the numbers are taken
   help. :attr:`NiyamaResult.mixed_rate` marks the cells for which dH/dT changes by more than
   :data:`MAX_SLOPE_CHANGE` between :data:`LOOK_BACK_CELL_STEPS` above the point, or the start of
   the step if that is higher, and the end of the step. The run warns about them. With a point at
-  the very end of freezing that is all of them.
+  the very end of freezing that is all of them: the median was 33 to 72 % too low in
+  docs/measurements/freezing-reference.md, and a finer grid did not help. A point inside the
+  freezing range avoids this. Which one is right still needs a source (above).
 
 A cell that warms up through the evaluation point again loses its values, and gets new ones when
 it cools through it again, so they describe the last passage.

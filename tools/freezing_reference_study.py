@@ -2,8 +2,8 @@
 
 Usage::
 
-    uv run python tools/freezing_reference_study.py            # all, about two minutes
-    uv run python tools/freezing_reference_study.py orders     # or table, contact, zone
+    uv run python tools/freezing_reference_study.py            # all, about three minutes
+    uv run python tools/freezing_reference_study.py orders     # or table, contact, zone, niyama
 
 The solution and its derivation: ``docs/theory/freezing-reference.md``. The results are in
 ``docs/measurements/freezing-reference.md``. All materials are fictitious.
@@ -11,7 +11,8 @@ The solution and its derivation: ``docs/theory/freezing-reference.md``. The resu
 ``orders`` gives the errors of the local times by depth, for enthalpy curves of straight lines.
 ``table`` does it for a smooth curve, with more and fewer points in its table. ``contact`` freezes
 metal against sand. ``zone`` gives the error of the local solidification time by the width of the
-freezing zone in cells.
+freezing zone in cells. ``niyama`` gives the error of the Niyama value by the place of its
+evaluation point.
 
 The error at a depth of x depends on x over the cell width alone, so one long run stands for all
 grids: twice the depth is half the cell width.
@@ -37,8 +38,10 @@ from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMat
 from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
 from mrfoundry.solid import (
     Adiabatic,
+    EvaluationTemperature,
     InstantFill,
     NativeUpdateStep,
+    Niyama,
     OuterCondition,
     OuterConditions,
     PrescribedTemperature,
@@ -146,6 +149,18 @@ class Straight:
         return np.where(
             eta < self.solidus_eta, solid, np.where(eta < self.liquidus_eta, zone, liquid)
         )
+
+    def niyama(self, at_k: float) -> float:
+        """G / sqrt(R) where the metal cools through ``at_k`` in the freezing range."""
+
+        def above_k(eta: float) -> float:
+            return float(self._in_the_zone_k(np.array([eta]))[0]) - at_k
+
+        eta = self.solidus_eta
+        if at_k > self.solidus_k:
+            eta = brentq(above_k, eta, self.liquidus_eta + self._inside, xtol=1e-18, rtol=1e-15)
+        damping = math.exp((self.solidus_eta**2 - eta**2) / self._inside**2)
+        return math.sqrt(2.0 * self._solidus_slope * damping / eta)
 
     def alloy(self) -> ResolvedMaterial:
         points_k = (LOW_K, self.solidus_k, self.liquidus_k, HIGH_K)
@@ -271,8 +286,18 @@ def _cells_reached(conductivity_w_per_m_k: float, time_s: float) -> int:
     return math.ceil(5.2 * math.sqrt(4.0 * diffusivity * time_s) / SPACING_M)
 
 
-def run(case: Straight | Smooth, front: int, *, on_sand: bool = False) -> SolidificationResult:
-    """Freeze the metal until the solidus is ``front`` cells deep."""
+def run(
+    case: Straight | Smooth,
+    front: int,
+    *,
+    on_sand: bool = False,
+    output_fronts: Sequence[float] = (),
+    observers: Sequence[Niyama] = (),
+) -> SolidificationResult:
+    """Freeze the metal until the solidus is ``front`` cells deep.
+
+    ``output_fronts`` are depths of the solidus in cells at which the fields are stored as well.
+    """
     time_s = (front * SPACING_M / case.solidus_eta) ** 2
     # The conductivity of the smooth case is up to 1.3 times higher.
     metal = _cells_reached(1.3 * CONDUCTIVITY_W_PER_M_K, time_s)
@@ -314,8 +339,12 @@ def run(case: Straight | Smooth, front: int, *, on_sand: bool = False) -> Solidi
         MaterialDomain(ids, (0.0, 0.0, 0.0), (SPACING_M,) * 3, table),
         {material.id: material for material in materials},
         initial=InstantFill(case.start_k, MOLD_K),
-        settings=RunSettings(end_time_s=time_s),
+        settings=RunSettings(
+            end_time_s=time_s,
+            output_times_s=[time_s * (depth / front) ** 2 for depth in output_fronts],
+        ),
         outer=OuterConditions(sides),
+        observers=observers,
         update_step=NativeUpdateStep,
     )
 
@@ -379,25 +408,30 @@ def table() -> list[str]:
 
 def contact() -> list[str]:
     lines = [
-        "| range (K) | cells | contact (K) | its error (K) | largest error in the sand (K) |",
+        "| range (K) | cells | contact (K) | its largest error (K) | largest error in sand (K) |",
         "|---|---|---|---|---|",
     ]
     for range_k in (40.0, 1.0):
         case = Straight(range_k, start_k=START_ON_SAND_K, face_k=None)
         for front in (20, 40, 80):
-            result = run(case, front, on_sand=True)
+            # The contact temperature swings once while the front crosses a cell.
+            passing = [front - 1.0 + part / 20.0 for part in range(20)]
+            result = run(case, front, on_sand=True, output_fronts=passing)
             sand = int(np.count_nonzero(result.domain.material_ids == 2))
-            at_k = result.outputs[-1].temperature_k[:, 0, 0]
+            fields_k = np.stack([output.temperature_k[:, 0, 0] for output in result.outputs])
+            at_k = fields_k[-1]
             # The same heat flows through the two half cells at the contact.
             k_sand, k_metal = SAND_CONDUCTIVITY_W_PER_M_K, CONDUCTIVITY_W_PER_M_K
-            seen_k = (k_sand * at_k[sand - 1] + k_metal * at_k[sand]) / (k_sand + k_metal)
+            seen_k = (k_sand * fields_k[:, sand - 1] + k_metal * fields_k[:, sand]) / (
+                k_sand + k_metal
+            )
+            off_k = float(np.max(np.abs(seen_k - case.face_k)))
             depth_m = (np.arange(sand)[::-1] + 0.5) * SPACING_M
             width_m = math.sqrt(4.0 * k_sand / CAPACITY_J_PER_M3_K * result.end_time_s)
             exact_k = MOLD_K + (case.face_k - MOLD_K) * erfc(depth_m / width_m)
             worst_k = float(np.max(np.abs(at_k[:sand] - exact_k)))
             lines.append(
-                f"| {range_k:g} | {front} | {case.face_k:.4f} | {seen_k - case.face_k:+.2g} "
-                f"| {worst_k:.2g} |"
+                f"| {range_k:g} | {front} | {case.face_k:.4f} | {off_k:.2g} | {worst_k:.2g} |"
             )
     return lines
 
@@ -426,7 +460,28 @@ def zone() -> list[str]:
     return lines
 
 
-PARTS = {"orders": orders, "table": table, "contact": contact, "zone": zone}
+def niyama() -> list[str]:
+    """Errors of the Niyama value by the place of the evaluation point in the freezing range."""
+    lines = [
+        "| range (K) | point | exact | 10 to 20 | 20 to 40 | 40 to 80 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for range_k in (10.0, 30.0, 100.0):
+        case = Straight(range_k, start_k=START_K, face_k=FACE_K)
+        for share in (0.0, 0.1, 0.5, 0.9):
+            at_k = case.solidus_k + share * range_k
+            observer = Niyama(EvaluationTemperature(at_k, source="TODO(source)"))
+            run(case, 85, observers=(observer,))
+            exact = case.niyama(at_k)
+            values = observer.result.niyama_sqrt_k_sqrt_s_per_m[:, 0, 0]
+            error = 100.0 * (values / exact - 1.0)
+            parts = [error[low:high] for low, high in ((10, 20), (20, 40), (40, 80))]
+            cells = [f"{np.median(p):+.2g} ({p.min():+.2g} to {p.max():+.2g})" for p in parts]
+            lines.append(f"| {range_k:g} | {share:.0%} | {exact:.0f} | {' | '.join(cells)} |")
+    return lines
+
+
+PARTS = {"orders": orders, "table": table, "contact": contact, "zone": zone, "niyama": niyama}
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
