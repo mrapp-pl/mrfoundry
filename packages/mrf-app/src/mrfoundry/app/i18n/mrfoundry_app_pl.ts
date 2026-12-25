@@ -1202,6 +1202,10 @@
         <translation>Plik {name} nie został zapisany.</translation>
     </message>
     <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
         <source>Cannot save gating inputs</source>
         <translation>Nie można zapisać danych układu wlewowego</translation>
     </message>
