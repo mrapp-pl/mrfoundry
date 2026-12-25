@@ -295,6 +295,10 @@ def test_the_field_panel_names_no_volume_method_without_a_voxel(qapp: "QApplicat
     info = panel.info_text()
     assert "undefined (V = 0 cm³, A = 0 cm²)\nFor comparison only" in info
     assert "Volume V:" not in info
+    # The same for a volume counted in whole voxels, as in every version before 8.
+    panel.set_result(_shown(_record(modulus=empty.model_copy(update={"version": "7"}))))
+    assert "Volume V:" not in panel.info_text()
+    assert "Voxel volume vs model volume" not in panel.info_text()
 
 
 @pytest.mark.gui
