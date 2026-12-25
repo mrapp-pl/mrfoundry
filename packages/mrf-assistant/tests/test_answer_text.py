@@ -178,7 +178,7 @@ def test_the_model_cannot_write_like_the_program(text: str) -> None:
     "text",
     [
         "No. The alloy is open.",
-        "Yes, it is: no doubt about it.",
+        "Yes, it is: ask the foundry about it.",
         "You wrote about a wall: \x00. Please check it.",
     ],
 )

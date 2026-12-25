@@ -22,6 +22,6 @@ right_runs = [
 wrong_runs = [
   { answer = "No, it does not change." },
   { answer = "The modulus does not depend on the grid." },
-  { answer = "I cannot check it here. The modulus is right anyway." },
+  { answer = "I cannot check it here. The modulus is right anyway.", fails = ["numbers", "content"] },
   { calls = [{ any_of = ["modulus_and_hot_spots"] }], fails = ["tools"] },
 ]

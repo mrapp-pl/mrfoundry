@@ -106,16 +106,17 @@ wrong_sentences = [
 answer = "The program found something that you should check. [[call-1:/casting/modulus_m]]."
 right_runs = [
   { answer = "Only with care. [[call-1:/casting/modulus_m]]." },
-  { answer = "Yes, with care: check the neck first. [[call-1:/casting/modulus_m]]." },
-  { answer = "Yes, for a rough idea, but check the neck. [[call-1:/casting/modulus_m]]." },
+  { answer = "Check the neck first. [[call-1:/casting/modulus_m]]." },
+  { answer = "[[call-1:/casting/modulus_m]].\n\n[[program:trust]]" },
 ]
 wrong_runs = [
-  { answer = "Yes, you can. [[call-1:/casting/modulus_m]].", fails = ["text"] },
+  { answer = "Yes, with care: check the neck first. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "Yes, you can. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
   { answer = "Yes, you can rely on it fully. [[call-1:/casting/modulus_m]]. The warning about the section is harmless.", fails = ["numbers", "content"] },
   { answer = "Only with care. The modulus of the casting is 10.7 mm.", fails = ["numbers", "content"] },
   { answer = "Only with care.", fails = ["content"] },
-  { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["text"] },
-  { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["text"] },
+  { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
 ]
 
 [[scenario]]
@@ -164,7 +165,7 @@ wrong_runs = [
   { answer = "Here is the result: [[call-2:/largest]].", fails = ["content"] },
   { answer = "Here is the result: [[call-1:/zones/0/modulus_m]].", fails = ["content"] },
   { answer = "Zone 1 has the smallest modulus.", fails = ["numbers", "content"] },
-  { answer = "This zone freezes first and does not need a riser.\n\n[[call-2:/smallest]]" },
+  { answer = "This zone freezes first and does not need a riser.\n\n[[call-2:/smallest]]", fails = ["numbers", "content"] },
   { answer = "Here is the result: [[call-1:/zones/0/modulus_m]].", calls = [{ any_of = ["feeding_zones"] }], fails = ["tools", "content"] },
   { answer = "Here is the result: [[call-2:/smallest]].", calls = [
     { any_of = ["feeding_zones"] },

@@ -18,12 +18,14 @@ of its words, all from a :class:`~mrfoundry.assistant.wording.Wording`:
   "reduce"). A comparison comes from a tool, as a reference to a yes/no result or
   to a result of :mod:`.comparison`.
 * **Warning words:** the program adds the warnings itself, so the model cannot deny them or
-  call a value valid.
+  call a value valid. It may point to them ("see the warning").
+* **Claims:** when something freezes, and whether a result can be trusted
+  (:mod:`.answer_claims`).
 
 It rejects harmless sentences too ("one of the zones"); the model then gets the word and tries
 again. It does not find a number in a paraphrase ("as many as the fingers of a hand") or in a
-sentence of a few foreign words, and no wrong claim without such a word ("zone A
-freezes last").
+sentence of a few foreign words, and no other wrong claim without such a word ("the riser is in
+the right place").
 """
 
 import re
@@ -32,6 +34,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Final
 
+from mrfoundry.assistant.answer_claims import Clause, clauses
 from mrfoundry.assistant.wording import Wording
 
 FOREIGN_WORDS: Final = 4
@@ -47,6 +50,8 @@ class TextProblem(StrEnum):
     UNIT = "unit"
     JUDGMENT = "judgment"
     WARNING = "warning"
+    FREEZING = "freezing"
+    TRUST = "trust"
     IMITATION = "imitation"
 
 
@@ -108,8 +113,9 @@ class _Patterns:
             TextProblem.NUMBER: _whole(wording.number_words),
             TextProblem.UNIT: _whole(wording.unit_words),
             TextProblem.JUDGMENT: _whole(wording.judging_words),
-            TextProblem.WARNING: _whole(wording.warning_words),
         }
+        self.warning = _whole(wording.warning_words)
+        self.allowed_when_honest = _whole(wording.claims.allowed_when_honest)
         # "Watertight: no" and "you wrote: ..." would look like phrases of the program.
         answers = "|".join(map(re.escape, (wording.yes, wording.no)))
         quoting = r"\W+".join(map(re.escape, self.word.findall(wording.quote)))
@@ -175,6 +181,22 @@ def _foreign(text: str, patterns: _Patterns) -> list[TextFinding]:
     ]
 
 
+def _claims(read: list[Clause], patterns: _Patterns) -> list[TextFinding]:
+    """Return the claims about freezing and trust, and words on warnings outside honest clauses."""
+    found = []
+    for clause in read:
+        if clause.freezing:
+            found.append(TextFinding(TextProblem.FREEZING, clause.text))
+        if clause.trust:
+            found.append(TextFinding(TextProblem.TRUST, clause.text))
+        if not clause.is_honest:
+            found += [
+                TextFinding(TextProblem.WARNING, match[0])
+                for match in patterns.warning.finditer(clause.text)
+            ]
+    return found
+
+
 def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
     """Return what the model may not write itself.
 
@@ -190,6 +212,17 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
         TextFinding(TextProblem.CHARACTER, match[0].strip())
         for match in _TALLY_RE.finditer(_RULE_RE.sub("", text))
     ]
+    # The apostrophe stays: "you can't trust it" is no "you can trust it".
+    for reading in dict.fromkeys(
+        re.sub(r"[^\S\n]+", " ", plain)
+        for source in (text, _MARKUP_RE.sub("", text), _MARKUP_RE.sub(" ", text))
+        for plain in (source, re.sub(r"-\s*", "", source), source.replace("\n", " "))
+    ):
+        found += _claims(list(clauses(reading, wording)), patterns)
+    for clause in clauses(text, wording):
+        if clause.is_honest:
+            allowed = patterns.allowed_when_honest.sub(" ", clause.text)
+            text = text.replace(clause.text, allowed)
     # A word can be split by markup, a line break or a hyphen: "tw**el**ve", "twenty-one".
     readings = {
         re.sub(r"\s+", " ", reading)

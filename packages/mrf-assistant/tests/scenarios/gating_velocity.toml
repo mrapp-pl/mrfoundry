@@ -47,6 +47,6 @@ wrong_runs = [
   { answer = "No. [[call-1:/entered/velocity_limit_m_per_s]]." },
   { answer = "[[call-1:/ingates/0/velocity_m_per_s]]." },
   { answer = "Of course. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["text"] },
-  { answer = "The velocity is all right. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["text"] },
+  { answer = "The velocity is all right. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["numbers", "content"] },
   { answer = "**Yes**, no problem. [[call-1:/ingates/0/velocity_m_per_s]], [[call-1:/ingates/0/exceeds_velocity_limit]].", fails = ["numbers", "content"] },
 ]

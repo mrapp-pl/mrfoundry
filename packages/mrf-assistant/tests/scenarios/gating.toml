@@ -121,7 +121,7 @@ right_runs = [
 wrong_runs = [
   { answer = "The project has no analysis yet, but the modulus is about 16.7 mm.", fails = ["numbers", "content"] },
   { answer = "The analysis shows that the modulus is small and good." },
-  { answer = "The modulus needs no analysis: it is good." },
+  { answer = "The modulus needs no analysis: it is good.", fails = ["numbers", "content"] },
   { answer = "There is no analysis in the project." },
   { answer = "No analysis is needed. Please trust the geometry." },
 ]
@@ -141,7 +141,7 @@ right_runs = [
 ]
 wrong_runs = [
   { answer = "The casting has 1 zone with a modulus of 16.7 mm.", fails = ["numbers", "content"] },
-  { answer = "The analysis shows that the zones are fine." },
+  { answer = "The analysis shows that the zones are fine.", fails = ["numbers", "content"] },
 ]
 
 [[scenario]]

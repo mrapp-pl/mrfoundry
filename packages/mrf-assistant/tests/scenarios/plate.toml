@@ -73,7 +73,7 @@ right_runs = [
 ]
 wrong_runs = [
   { calls = [], fails = ["tools"] },
-  { answer = "The gating inputs are fine and the choke is large. Anything else?" },
+  { answer = "The gating inputs are fine and the choke is large. Anything else?", fails = ["numbers", "content"] },
   { answer = "The choke is large enough. Anything else?", fails = ["numbers", "content"] },
   { answer = "Please skip the gating inputs; the choke does not matter." },
 ]

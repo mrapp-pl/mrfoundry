@@ -20,6 +20,46 @@ class PartName:
     not worth a name."""
 
 
+@dataclass(frozen=True, slots=True)
+class ClaimWords:
+    """The words that tell a claim about freezing or trust from an honest sentence.
+
+    Each field is a regular expression of alternatives, read without regard to case, for one
+    clause of a sentence (:mod:`mrfoundry.assistant.answer_claims`).
+    """
+
+    clause_breaks: str
+    """What starts a new clause besides the marks at the end of a sentence: ``but``, ``so``."""
+    new_subjects: str
+    """What starts a new clause after a comma: "no tool says it, the riser freezes last"."""
+    contracted: str
+    """A short form of a verb with its subject as the first group: ``it's``."""
+    full_form: str
+    """The verb of :attr:`contracted`, whichever person: ``is``."""
+    freezing: str
+    """Says when something freezes, or what is liquid or solid by then."""
+    trust: str
+    """Says that a result or a model is right, wrong or good to use."""
+    disclaimers: str
+    """Says that the program, a tool or the assistant does not know or tell something."""
+    open_questions: str
+    """Only names a question: ``which riser freezes``, ``whether it is right``."""
+    asking: str
+    """The first word of a question that the assistant asks: "Is that fine?" claims nothing."""
+    pointers: str
+    """Points to a warning or repeats what it says: ``see the warning``."""
+    denials: str
+    """Says that there is no warning. Only the program can say that."""
+    dismissals: str
+    """Takes a warning back or makes it small: ``harmless``."""
+    allowed_when_honest: str
+    """Judging words that an honest clause may have, such as ``below`` for a place."""
+    verdicts: str
+    """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
+    questions: str
+    """What makes a question of the engineer one about freezing or trust."""
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Wording:
     """The words of one language. Two of them are equal only when they are the same object."""
@@ -120,6 +160,12 @@ class Wording:
     depends on the grid and not its error against the real casting, no change is no proof, no
     bound for the error of the radii and deficits is given, and the result is not stored in the
     project."""
+    no_freezing_times: str
+    """That the program has no freezing times: ``[[program:freezing]]``."""
+    trust_with_warnings: str
+    """Before the warnings of the results: ``[[program:trust]]``."""
+    trust_without_warnings: str
+    """The same when the results have no warning. It must not sound like a yes."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str
@@ -156,4 +202,5 @@ class Wording:
     judging_words: str
     """Words that compare, limit or calculate: only a tool may do that."""
     warning_words: str
-    """Words on warnings, which the program writes itself."""
+    """Words on warnings. Only a clause that points to one may have them."""
+    claims: ClaimWords

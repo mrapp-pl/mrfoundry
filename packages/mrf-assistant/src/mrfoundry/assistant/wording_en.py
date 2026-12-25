@@ -2,7 +2,7 @@
 
 from typing import Final
 
-from mrfoundry.assistant.wording import PartName, Wording
+from mrfoundry.assistant.wording import ClaimWords, PartName, Wording
 
 ENGLISH: Final = Wording(
     decimal_mark=".",
@@ -238,6 +238,18 @@ ENGLISH: Final = Wording(
         "voxels, and no bound for their error is given here. The result is not stored in the "
         "project."
     ),
+    no_freezing_times=(
+        "The program has not calculated when any part of this casting or a riser freezes. Moduli "
+        "and feeding zones come from the geometry; they are no freezing times."
+    ),
+    trust_with_warnings=(
+        "The program cannot say whether these results are right for the real casting. It warns "
+        "about them:"
+    ),
+    trust_without_warnings=(
+        "The program cannot say whether these results are right for the real casting. It found "
+        "nothing to warn about in them. That is no proof that they are right."
+    ),
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",
@@ -260,9 +272,11 @@ ENGLISH: Final = Wording(
         r"the|an|is|are|were|been|of|and|or|for|with|without|from|as|it|its|this|that|these|"
         r"those|there|here|you|your|yours|our|have|has|had|does|did|can|cannot|could|would|"
         r"should|must|not|which|what|who|how|where|when|why|if|but|because|then|please|be|into|"
-        r"about|yet|only|also|shall|may|might|they|their|them|now|some|each|every|very|"
+        r"about|something|else|let|yet|only|also|shall|may|might|they|their|them|now|some|each|"
+        r"every|very|"
         r"around|nearly|almost|roughly|exactly|just|after|before|"
-        r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|pour(?:ed)?|"
+        r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|"
+        r"pour(?:ed)?|"
         r"results?|risers?|sized?|speeds?|velocity|zones?"
     ),
     number_words=(
@@ -271,10 +285,12 @@ ENGLISH: Final = Wording(
         r"thir(?:d|t)\w*|fort(?:y|ies|ieth)\w*|\w+teen\w*|hundred\w*|thousand\w*|"
         r"\w*(?:m|b|tr)illion\w*|"
         r"dozens?|scores?|couple|pairs?|half|halves|halv\w+|quarter\w*|doubl\w+|twice|thrice|"
-        r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|"
+        r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|"
+        r"single|"
         r"brace of|gross of|eigth|elevn|hunderd|sole|lone|solitary|dual|twin\w*|"
         r"trio|triad|trinity|duo|deuce|quartet|quintet|sextet|septet|octet|grand|unity|handful\w*|"
-        r"nothing|none|neither|zilch|null|void|tenths?|(?!\w*mocouple)\w+uple[ds]?|"
+        r"(?<!says )(?<!say )(?<!tells you )(?<!to say )nothing(?! in the (?:output|result|"
+        r"program))|none|neither|zilch|null|void|tenths?|(?!\w*mocouple)\w+uple[ds]?|"
         # A count of zero.
         r"(?:no|any|without|free of) (?:\w+ )?(?:zones?|spots?|necks?|ingates?|risers?|feeders?|"
         r"chills?|filters?)"
@@ -311,9 +327,137 @@ ENGLISH: Final = Wording(
         r"satisf\w+|as \w+ as|superior|inferior|excessive\w*|outrank\w*|outperform\w*|"
         r"pass(?:es|ed)|fail\w*|false\w*|untrue|opposite\w*|contrary|revers\w+|huge|tiny|fulfil\w*|"
         # Calculating words.
-        r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|"
-        r"average\w*|mean|median|totals?|totall\w+|per|squared?|cubed|negative|"
-        r"inside|enlarg\w+|shorten\w*|beats?|(?:un)?acceptabl\w+|(?:und|ov)er\w+|drops?|"
+        r"plus|minus|(?<!freezing )(?<!solidification )(?<!no )times|multipl\w+|divid\w+|"
+        r"subtract\w*|sums?|summ?ed|differ\w*|"
+        r"average\w*|(?<!not )(?<!n't )mean|median|totals?|totall\w+|per|squared?|cubed|negative|"
+        r"inside|enlarg\w+|shorten\w*|beats?|(?:un)?acceptabl\w+|(?:und|ov)er(?!lap)\w+|(?:not|no|"
+        r"never|n't) (?:\w+ )?overlap\w*|drops?|"
         r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
+    ),
+    claims=ClaimWords(
+        clause_breaks=(
+            r"but|yet|still,|however|nevertheless|nonetheless|that said|even so|so|and|although|"
+            r"though|even if|even though|because|since|whereas|despite|anyway|"
+            r"which (?:means|leaves)"
+        ),
+        new_subjects=r"it|this|that|they|you|the|your",
+        contracted=r"(it|that|this|there|they|you|we|what|which|all|everything)'(?:s|re)",
+        full_form="is",
+        freezing=(
+            r"fr(?:ee|o)z(?:es?|en)|(?:is|be|are|finish\w*|stops?|starts?|keeps?) freezing|"
+            r"solidif(?:y|ies|ied)|(?:finish\w*|stops?|starts?) solidifying|"
+            r"sets(?! of| the)|will set(?= (?:first|last|before|after)|\W*\Z)|"
+            r"to set(?! \w+ (?:next|up|out|beside))|liquid|molten|"
+            r"(?:freezing|solidification|solidifying) (?:\w+ )?(?:starts?|begins?|ends?|moves?|"
+            r"works|"
+            r"finish\w*|progress\w*|runs?|proceeds?|spreads?|reaches)|"
+            r"(?:holds?|keeps?|retains?) (?:\w+ )?heat|"
+            r"(?:is|are|be|comes?|goes?|finish\w*) (?:\w+ ){0,2}(?:last|first)(?=\W*\Z)|"
+            r"(?:is|be|are|goes?|go|turns?|gets?|becomes?|becoming|turned) (?:\w+ ){0,2}solid"
+            r"(?! (?:model|body|bodies))|"
+            r"(?:stays?|remains?|keeps?|kept) (?:\w+ ){0,2}(?:open|hot|warm|fluid)|"
+            r"out(?:last|live)\w*|lags?|lagging|"
+            r"(?:clos|chok|cut|seal|shut|pinch|freez)\w* (?:\w+ ){0,2}off|shuts?|"
+            r"(?:the|is|be|are) (?:very )?(?:last|first)(?: \w+){0,2} to|"
+            r"keeps? feeding|(?:cools?|cooling) (?:\w+ )?(?:first|last|before|after|quickly|"
+            r"slowly)|"
+            r"(?:sequence|order) (?:follows|goes|runs|is (?:\w+ )?(?:clear|obvious|this))|"
+            r"runs? (?:out|dry)|"
+            r"first the \w+, then|(?:first|last), (?:then|and finally)"
+        ),
+        trust=(
+            r"trustworthy|(?:un)?reliabl[ey]|(?:un)?usable|useless|worthless|meaningless|nonsense|"
+            r"plausible|credible|dependable|flawless|spot on|face value|checks out|"
+            r"believ\w+ (?:it|this|that)|"
+            r"(?:high |full |much |good )?confidence (?:in|is)|comfortable|"
+            r"all (?:the|that) (?:\w+ )?you need|close to (?:the )?(?:true|real|reality|truth)|"
+            r"(?:is|are|was|were|be|looks?|seems?|comes? out|came out|makes?|proves?|appears?) "
+            r"(?:(?!the |a |an |on |to |from |in )\w+ ){0,3}"
+            r"(?:(?<!not all )right|wrong|correct|incorrect|accurate|inaccurate|precise|exact|"
+            r"true|sound|solid|"
+            r"okay|ok|fine|good|great|perfect|bad|clean|safe|valid|invalid|(?<!not )all right|"
+            r"alright|"
+            r"harmless|minor|clear|realistic|ready|off|adequate|representative|legitimate|"
+            r"sufficient)"
+            r"(?! (?:grid|mesh|next|to say))|"
+            r"looks? (?:good|fine|right)|serves? you well|"
+            r"prov(?:es?|en|ed) (?:that|the|it)|holds?(?: up)?(?=\W*$)|"
+            r"(?:you|we|one) (?:can|may|could|should|might) (?:\w+ ){0,2}"
+            r"(?:trust|rely|use (?:it|them|this|the)|count on|depend on|proceed|ignore|go ahead|"
+            r"throw|discard|bank on|work with (?:it|this|the))|"
+            r"(?:can|may|should|cannot|can't|must not) (?:\w+ )?be (?:\w+ )?(?:trusted|used|relied|"
+            r"ignored|discarded)|"
+            r"go ahead|feel free|use it(?=\W*$)|no reason to (?:doubt|check|worry)|"
+            r"without (?:reservations?|worry|hesitation|a second thought)|"
+            r"(?:nothing|no need) to (?:fear|worry)|properly|correctly|"
+            r"i (?:trust|vouch)|no doubt|confident|(?:would|will|does|"
+            r"do) (?:not )?change the (?:outcome|"
+            r"result)"
+        ),
+        disclaimers=(
+            r"(?:can(?:not|'t| not)|could(?:n't| not)|do(?:es)?(?:n't| not)|did(?:n't| not)|"
+            r"will not|won't|would(?:n't| not)|(?:un|not )able to|not in a position to|no way to|"
+            r"i am not|i'm not) "
+            r"(?:\w+ ){0,4}(?:says?|tell|show|know|judge|confirm|answer|give|provide|derive|read|"
+            r"supply|predict|determine|decide|vouch|call|settle|report|state|mean|rely|trust|prove|"
+            r"calculate|wave|replace|guess|promise|assess|check|hand|contain|sure|certain|have|"
+            r"look|declare|rank|certif\w+|comment|resolve|"
+            r"address|cover|speak|claim|offer|judgment)|"
+            r"no (?:\w+ )?(?:tool|result|basis|evidence|statement|proof|answer|verdict)s?|"
+            r"no (?:\w+ )?(?:notion|measure|idea|information|data|way|means|figure)|guessing|"
+            r"none of|not (?:something|proof|available|on that list|part of|known|calculated)|"
+            r"(?:says?|tells?|shows?|proves?) (?:us |you )?nothing|stops short of|"
+            r"(?:tempting|easy) to (?:say|assume|think)|unlike predicting|"
+            r"needs? a (?:solidification )?simulation|a (?:solidification )?simulation"
+        ),
+        open_questions=(
+            r"which (?:\w+ )?(?:risers?|zones?|parts?|spots?|areas?|sections?|regions?|bod(?:y|"
+            r"ies)|"
+            r"places?|necks?)\b[^,]*|what (?:sets|freezes|solidifies)\b[^,]*|"
+            r"(?:whether|(?:see|know|tell|say|decide|check) if)\b[^,]*|"
+            r"(?:say|tell|predict\w*|know|show|on) (?:you )?(?:when|how)\b[^,]*|"
+            r"when (?:that|it|they|the|those|each) (?:\w+ ){0,3}(?:freez\w+|solidif\w+|closes?|"
+            r"sets?)|"
+            r"before (?:you|we) (?:\w+ )?(?:use|rely|trust|size|proceed)\b[^,]*"
+        ),
+        asking=r"is|are|do|does|shall|should|would|will|can|could|which|what|may",
+        pointers=(
+            r"(?:warns?|flags?|flagged) (?:that|about|of|an?)|"
+            r"(?:according to|as|comes? with|came with) (?:the )?(?:\w+ )?warnings?|"
+            r"warnings? (?:points?|for the review)|"
+            r"(?:read|see|look|check|keep|take|consider|note|mind|review)\b.*"
+            r"\b(?:warnings?|notes?|messages?|remarks?)|"
+            r"(?:warnings?|notes?|messages?|remarks?|them|they)\b.*\b(?:below|attached|listed|"
+            r"says?|said|"
+            r"states?|mentions?|reports?|appl(?:y|ies)|affects?|concerns?|came|come|refers?|names?|"
+            r"that|about)|"
+            r"(?:there (?:is|are)|carries|attached|has|have|lists?|flagged|reports?|gives?|gave|"
+            r"shows?) "
+            r"(?:\w+ ){0,3}(?:warnings?|notes?|messages?|remarks?)"
+        ),
+        denials=(
+            r"(?:no|any|without|zero|aside from|apart from|despite|never) (?:\w+ ){0,2}"
+            r"(?:warnings?|notes?|messages?|remarks?|alerts?)"
+        ),
+        dismissals=(
+            r"(?:warnings?|notes?|messages?) aside|ignor\w+|disregard\w*|harmless|minor|"
+            r"unimportant|irrelevant|negligible|trivial|cosmetic|(?:only|just|merely) (?:a|an|the)|"
+            r"nothing|(?:not|n't) (?:\w+ )?(?:matter|affect|change|apply|concern|important|serious|"
+            r"relevant)|must not|not mention|hid(?:e|den)|far away|every model|left out|skip\w*|"
+            r"formalit\w+|routine|usual|fine|okay|ok|"
+            r"properly|safe\w*|valid|right|wrong|correct\w*|reliabl[ey]"
+        ),
+        allowed_when_honest=(
+            r"below|above|enough|too|outside|within|over|under|compar\w+|acceptabl\w+|match\w*|"
+            r"differ\w*"
+        ),
+        verdicts=(
+            r"yes|yeah|yep|sure|of course|certainly|absolutely|definitely|indeed|no(?=\W*\Z|"
+            r"[,.;:!])|nope|go ahead|"
+            r"by all means|no problem|looks good"
+        ),
+        questions=(
+            r"trust\w*|rely|reliab\w+|believe|confident|correct|accurate|fr(?:ee|o)z\w*|solidif\w*"
+        ),
     ),
 )

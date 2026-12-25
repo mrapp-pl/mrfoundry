@@ -38,7 +38,7 @@ from mrfoundry.assistant.call_log import (
 )
 from mrfoundry.assistant.languages import WORDINGS, UnsupportedLanguageError, wording_for
 from mrfoundry.assistant.logged_phrase import MAX_SHOWN_INPUTS
-from mrfoundry.assistant.wording import PartName, Wording
+from mrfoundry.assistant.wording import ClaimWords, PartName, Wording
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.validity import ValidityRange
 
@@ -94,6 +94,9 @@ INVENTED = Wording(
     riser_selection="Vojoj ({risers})",
     grid_check_value="Anka\u016d: {}",
     grid_check="Du kradoj",
+    no_freezing_times="nul friga",
+    trust_with_warnings="ne savi, vidi:",
+    trust_without_warnings="ne savi, nihil",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",
@@ -113,6 +116,23 @@ INVENTED = Wording(
     unit_words="metru|mm",
     judging_words="pli",
     warning_words="atentu",
+    claims=ClaimWords(
+        clause_breaks="ma",
+        new_subjects="id",
+        contracted="(id)'s",
+        full_form="es",
+        freezing="friga",
+        trust="bona",
+        disclaimers="ne savi",
+        open_questions="qual zonuk",
+        asking="es",
+        pointers="vidi atentu",
+        denials="nul atentu",
+        dismissals="nihil",
+        allowed_when_honest="pli",
+        verdicts="ja",
+        questions="fidi",
+    ),
 )
 """An invented language: the program takes every word from its wording."""
 
@@ -518,7 +538,7 @@ def test_the_name_of_a_part_brings_the_warnings_of_its_call() -> None:
     spec = NumberSpec(path="/zones/0/zone", unit="1", origin="computed")
     log = _log(_record(data={"zones": [{"zone": 3}]}, specs=(spec,), warnings=(warning,)))
     assert "Warning: \u201cLook.\u201d" in _shown(
-        "The metal freezes in [[call-1:/zones/0/zone]].", log
+        "The metal collects in [[call-1:/zones/0/zone]].", log
     )
 
 
