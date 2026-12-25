@@ -419,8 +419,8 @@ def export_step(
 class JobWorker(QThread):
     """Run one job in a background thread.
 
-    A job that ran ends with exactly one of the signals :attr:`succeeded`, :attr:`failed` and
-    :attr:`canceled`.
+    A worker runs its job once. The job ends with exactly one of the signals :attr:`succeeded`,
+    :attr:`failed` and :attr:`canceled`.
     """
 
     stage_changed = Signal(str)
@@ -454,7 +454,8 @@ class JobWorker(QThread):
         """Cancel the job, from any thread and without waiting; return whether it is canceled.
 
         ``True``: :attr:`canceled` is emitted, or was already; calling this again gives ``True``
-        again. ``False``: nothing changes and the job ends as if nobody had canceled. That is the
+        again. ``False``: the job ends with the outcome it has without a cancel; when the child
+        process has ended already, stages it reported before may not be shown any more. That is the
         answer for a job that is not a :class:`~mrfoundry.app.child_jobs.ChildJob`, before
         ``start()``, once the job has ended in another way, and while it stores its result.
         """
