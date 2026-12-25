@@ -24,3 +24,11 @@ Joint test with `study/true-volumes-and-areas`, which has the round risers. All 
 4. S warns more often than V5 on right runs.
 
 A rule is worth a proposal if it finds at least 80 % of the wrongly later runs, here and for the round risers. How often it may warn on right runs is a question for partner A; the numbers are given.
+
+## Amended on 2026-12-25 at 06:10 UTC, during the counted runs
+
+The evaluation had not been run. No rule, limit, case or prediction is changed.
+
+- **Error in the script, found by the author of `study/true-volumes-and-areas`:** a voxel center exactly on a face was left out on both sides of a block. The program counts the lower face as inside and the upper one as outside. This happens only on the automatic grid. It could make the riser too small, or put a layer of sand between neck and riser.
+- 30 of the first 100 draws had other voxel counts, 8 of the 43 draws done by then. With the correction all 100 have the counts of the program (`blocks_paint_check.py`; the script before the correction is in commit 1073b3bf). The 8 draws are computed again, with the decision to skip them; the others stay.
+- **Reference:** cells of 2 u are close to the finer grids. For the castings with a wrong run, and for those with a true margin of 1 to 4 points, the reference is also computed with cells of 1 u. Both results are given.

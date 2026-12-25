@@ -20,10 +20,10 @@ def sizes(rng,neck):
     H=I(16,28,2); L,W=I(H,3*H,4),I(H,3*H,4); l,w=I(.6*H,min(L,1.6*H),4),I(.6*H,min(W,1.6*H),4); h=I(.7*H,2*H,2)
     nl,nw,nh=(I(.5*l,l,4),I(.5*w,w,4),I(4,.4*H,2)) if neck else (l,w,0)
     return dict(casting=(L,W,H),neck=(nl,nw,nh),riser=(l,w,h))
-def paint(q,axes):   # axes: centers in u; x=y=0 is the middle, z=0 the bottom of the casting
+def paint(q,axes):   # axes: centers in u; x=y=0 is the middle, z=0 the bottom of the casting. A center on a face counts as the program does: lower face inside, upper outside
     x,y,z=axes[0][:,None,None],axes[1][None,:,None],axes[2][None,None,:]; a=np.full(tuple(len(v) for v in axes),2,np.uint8); e=1e-7; b=0
     for name,m in (("casting",1),("neck",3),("riser",3)):
-        l,w,h=q[name]; a[(abs(x)<l/2-e)&(abs(y)<w/2-e)&(z>b+e)&(z<b+h-e)]=m; b+=h
+        l,w,h=q[name]; a[(x>=-l/2-e)&(x<l/2-e)&(y>=-w/2-e)&(y<w/2-e)&(z>=b-e)&(z<b+h-e)]=m; b+=h
     return a
 def run(a,sp_m,mat):
     metal,sand,h,pour,_=mat; st.POUR_K=pour
