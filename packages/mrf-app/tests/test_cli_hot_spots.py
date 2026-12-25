@@ -18,6 +18,7 @@ import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
@@ -212,6 +213,36 @@ def test_the_notice_of_an_old_distance_field_comes_first(
     assert lines[1:] == _stored_warning_lines(old, 1)
     assert len(lines) > 1  # there are stored ones
     assert _warning_total(captured.out) == len(lines)
+
+
+@pytest.mark.parametrize("version", [str(int(ANALYSIS_VERSION) + 1), "9" * 400])
+def test_the_first_warning_says_that_a_newer_analysis_stored_the_field(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], version: str
+) -> None:
+    """Issue #2580: it advises to update the program, not to repeat the analysis with it."""
+    newer = tmp_path / "newer.mrcast"
+    with zipfile.ZipFile(dumbbell) as source, zipfile.ZipFile(newer, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "project.json":
+                data = json.loads(content)
+                data["analyses"][0]["version"] = version
+                content = json.dumps(data).encode()
+            target.writestr(name, content)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(dumbbell), "--analysis", "1"]) == cli.EXIT_OK
+    current = capsys.readouterr()
+    assert cli.main(["hot-spots", str(newer), "--analysis", "1"]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = _warning_lines(captured.err)
+    assert "stored by a newer version of mrFOUNDRY" in lines[0]
+    assert f"v{version}, this program v{ANALYSIS_VERSION}" in lines[0]
+    assert lines[0].endswith("update mrFOUNDRY")
+    assert "run the analysis again" not in captured.err
+    assert lines[1:] == _warning_lines(current.err)
+    assert _warning_total(captured.out) == len(lines)
+    zones = [line for line in captured.out.splitlines() if line.startswith("zone")]
+    assert zones == [line for line in current.out.splitlines() if line.startswith("zone")]
 
 
 # The text of the warning about overlapping bodies up to #2561, for the project below.

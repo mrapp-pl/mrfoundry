@@ -316,7 +316,10 @@ def test_a_current_analysis_makes_step_6_done(files: dict[str, bytes] | None) ->
             _modulus(current_modulus_version()).model_copy(update={"modulus_m": None}),
             id="undefined modulus",
         ),
-        pytest.param(_modulus(NEWER_VERSION), id="modulus of a newer version"),
+        pytest.param(
+            _modulus(NEWER_VERSION).model_copy(update={"modulus_m": None}),
+            id="undefined modulus of a newer version",
+        ),
     ],
 )
 def test_an_analysis_without_a_current_modulus_must_be_run_again(
@@ -325,6 +328,17 @@ def test_an_analysis_without_a_current_modulus_must_be_run_again(
     analysis = _analysis().model_copy(update={"modulus": modulus})
     assert _step_6(analysis, files=files) == STEP_6_RERUN
     assert _step_6(analysis, _analysis(), files=files) == STEP_6_DONE
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])
+def test_a_modulus_of_a_newer_version_is_a_result_of_step_6(files: dict[str, bytes] | None) -> None:
+    """Issue #2580: to run the analysis again would replace it by an older method."""
+    assert _step_6(_analysis(modulus_version=NEWER_VERSION), files=files) == STEP_6_DONE
+
+
+def test_a_modulus_of_a_newer_version_on_another_model_must_be_run_again() -> None:
+    analysis = _analysis(modulus_version=NEWER_VERSION, sha256=OTHER_SHA256)
+    assert _step_6(analysis) == STEP_6_RERUN
 
 
 @pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])

@@ -11,7 +11,8 @@ runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). 
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
 
-The warnings are those stored with the chosen analysis (its grid and its import), those of
+The first warning says when an older or a newer version of the distance analysis stored the field.
+Then come those stored with the chosen analysis (its grid and its import), those of
 reading the model now, and those of the hot spot step and of the two checks below, in this
 order. A warning with the same text as an earlier one is left out, and so is the stored one on
 too few voxels across the thinnest wall when the hot spot step reports the same wall. A stored
@@ -192,7 +193,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
-    from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
+    from mrfoundry.app.analysis_version_text import (
+        newer_distance_analysis_warnings,
+        old_distance_analysis_warnings,
+    )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
@@ -260,6 +264,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     messages = _distinct_messages(
         old_distance_analysis_warnings(record),
+        newer_distance_analysis_warnings(record),
         _without_reworded_import(
             without_repeated_wall(record.warnings, result.warnings), imported.warnings
         ),

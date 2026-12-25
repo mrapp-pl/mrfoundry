@@ -107,7 +107,7 @@ _PRINT_CSS = "body{margin:0;padding:0}\nth,td{padding:.25em .6em}\n"
 _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 
 # The modulus method version of the program that renders the report, or ``None`` when the caller
-# gave none (the report then has no "older method" note). Set by ``render_html``.
+# gave none (the report then has no note about another version). Set by ``render_html``.
 _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
 )
@@ -181,10 +181,10 @@ def render_html(
     padding and label widths. The default output (``False``) is unchanged.
 
     ``current_modulus_version`` is the modulus method version of the calling program. A stored
-    modulus with an older version gets a note to run the analysis again; the report package
-    does not depend on the analysis package, so the caller passes the version. ``None`` (the
-    default) adds no note. ``current_analysis_version`` is the same for the version of the distance
-    analysis.
+    modulus with an older version gets a note to run the analysis again, one with a newer version a
+    note to update the program; the report package does not depend on the analysis package, so the
+    caller passes the version. ``None`` (the default) adds no note. ``current_analysis_version`` is
+    the same for the version of the distance analysis.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
@@ -308,9 +308,24 @@ def _import_section(loaded: LoadedProject) -> str:
     return "\n".join(out)
 
 
+def _newer_note(method: str, stored: str, current: str) -> str:
+    """The note for a result that a later version of the program stored (HTML).
+
+    It does not advise to run the analysis again: that would replace it by an older method.
+    """
+    return (
+        f"computed with a newer version of mrFOUNDRY ({method} v{_e(stored)}, the program that "
+        f"made this report has v{_e(current)}); update mrFOUNDRY"
+    )
+
+
 def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     current = _CURRENT_ANALYSIS_VERSION.get()
-    if current is None or not record.is_older_than(current):
+    if current is None:
+        return []
+    if record.is_newer_than(current):
+        return [("Analysis note", _newer_note("distance analysis", record.version, current))]
+    if not record.is_older_than(current):
         return []
     return [
         (
@@ -1326,6 +1341,8 @@ def _modulus_rows(
                 f"v{_e(current)}); run the analysis again",
             )
         )
+    elif current is not None and modulus.is_newer_than(current):
+        note.append(("Modulus note", _newer_note("modulus method", modulus.version, current)))
     # Without a voxel in the casting there is no volume, so no method that gave it.
     volume_method: list[tuple[str, str]] = []
     if modulus.volume_m3 > 0.0:
