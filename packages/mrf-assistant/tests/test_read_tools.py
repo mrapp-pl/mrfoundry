@@ -1789,6 +1789,7 @@ _CUBES = [
     ((0.36, 0.01, 0.01), (0.44, 0.09, 0.09)),
     ((0.0, 0.2, 0.0), (0.05, 0.25, 0.05)),
 ]
+_TWO_ON_WEB = [*_WEB, ((0.07, 0.07, 0.0), (0.09, 0.09, 0.02))]
 _NEAR = [((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)), ((0.051, 0.0, 0.0), (0.101, 0.05, 0.05))]
 
 
@@ -1797,6 +1798,7 @@ _NEAR = [((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)), ((0.051, 0.0, 0.0), (0.101, 0.05
     [
         (_CUBES, 0.0043, 1),  # other voxels than faces, another edge along each axis
         (_WEB, 0.004, 1),  # many warnings of both grids
+        (_TWO_ON_WEB, 0.004, 1),  # a warning of the casting that no zone has
         (_NEAR, 0.0045, 2),  # two hot spots on one grid and one on the other
         (_NEAR, 0.0045, 1),
         ([((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)), *_CUBES[1:3]], 0.007, 1),
@@ -1809,7 +1811,8 @@ def test_grid_check_hands_on_every_value_and_warning(
     mesh = context.imported.mesh
     (stored,) = context.loaded.project.analyses
     own = AnalysisWarning(code="stored_only", message="only in the stored analysis")
-    marked = stored.model_copy(update={"warnings": [*stored.warnings, own]})
+    # Without the other warnings of the analysis: the check has to give them itself.
+    marked = stored.model_copy(update={"warnings": [own]})
     context = dataclasses.replace(
         _with_analyses(context, marked),
         risers=SelectedRisers((riser,), marked, math.hypot(*stored.spacing_m)),
@@ -2160,6 +2163,9 @@ def test_the_shift_goes_with_the_agreement_on_a_position(tmp_path: Path) -> None
     (shift,) = _added(answer)
     assert shift.startswith("shift of the hot spot (finer grid against analysis grid) of zone 2: ")
     assert "number of feeding zones that both grids have: 1" in answer.text
+    answer = _checked_answer(context, "/coarse_only_hot_spots/0/coarse_inscribed_radius_m")
+    radius_mm = m_to_mm(lost["coarse_inscribed_radius_m"])
+    assert f"inscribed radius (analysis grid) of zone 1: {radius_mm:.3g} mm" in answer.text
 
 
 def test_changes_are_not_ranked(four_cubes: ToolContext) -> None:
