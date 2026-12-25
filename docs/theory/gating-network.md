@@ -468,6 +468,8 @@ is not part of the program until these places know the field `runner_type` too:
 
 ## Questions for partner A
 
+Each with a recommendation: [nine questions for partner A](gating-network-decisions.md).
+
 1. Is the deviation worth a new input at all? Where the runner has at least twice the total ingate area
    it was a few percent over the scan; step 1 alone may be enough.
 2. Which source gives the coefficients of junctions, bends, sprue base and filters for metal in sand? Without
