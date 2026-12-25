@@ -919,6 +919,10 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
+        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone.</source>
+        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa.</translation>
+    </message>
+    <message>
         <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
         <translation>{share} % objętości strefy zasilania mogłoby równie dobrze należeć do innej strefy: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
     </message>
@@ -1579,7 +1583,7 @@
     </message>
     <message>
         <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
-        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+        <translation>Spód odlewu jest na wysokości {low} mm, a wierzch na {high} mm.</translation>
     </message>
     <message>
         <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
@@ -1634,7 +1638,7 @@
     </message>
     <message>
         <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
-        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+        <translation>Ten model nie został zwalidowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
     </message>
     <message>
         <source>Not stored in the project: saving the project does not save this result.</source>
