@@ -1643,8 +1643,8 @@ SUBNORMAL = (
         pytest.param(
             ("[1, 2, 2]", "[1, 2, 0.5]"),
             "",
-            "the gating ratio 1.0:2.0:0.5 chokes at the ingate, but a unpressurized system chokes "
-            "at the sprue_bottom",
+            "the gating ratio 1.0:2.0:0.5 chokes at the ingates, but an unpressurized system "
+            "chokes at the sprue bottom",
             id="ratio_and_system_type",
         ),
     ],

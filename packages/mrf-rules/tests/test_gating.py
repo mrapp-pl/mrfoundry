@@ -961,16 +961,47 @@ def test_choke_location(
 
 
 @pytest.mark.parametrize(
+    ("ratio", "system", "message"),
+    [
+        (
+            (1.0, 2.0, 0.5),
+            SystemType.UNPRESSURIZED,
+            "the gating ratio 1.0:2.0:0.5 chokes at the ingates, but an unpressurized system "
+            "chokes at the sprue bottom",
+        ),
+        (
+            (1.0, 2.0, 2.0),
+            SystemType.PRESSURIZED,
+            "the gating ratio 1.0:2.0:2.0 chokes at the sprue bottom, but a pressurized system "
+            "chokes at the ingates",
+        ),
+        (
+            (2.0, 1.0, 1.5),
+            SystemType.NATURALLY_PRESSURIZED,
+            "the gating ratio 2.0:1.0:1.5 chokes at the runner, but a naturally pressurized "
+            "system chokes at the sprue bottom",
+        ),
+    ],
+)
+def test_the_error_of_the_system_type_is_in_words(
+    ratio: tuple[float, float, float], system: SystemType, message: str
+) -> None:
+    with pytest.raises(ValueError, match="chokes at") as caught:
+        choke_location(ratio, system_type=system)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
     ("ratio", "system", "match"),
     [
-        ((1.0, 1.1, 1.2), SystemType.PRESSURIZED, "chokes at the sprue_bottom"),
-        ((1.6, 1.3, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingate"),
-        ((1.0, 1.0, 1.0), SystemType.PRESSURIZED, "chokes at the sprue_bottom"),
+        ((1.0, 1.1, 1.2), SystemType.PRESSURIZED, "chokes at the sprue bottom"),
+        ((1.6, 1.3, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingates"),
+        ((1.0, 1.0, 1.0), SystemType.PRESSURIZED, "chokes at the sprue bottom"),
         ((2.0, 1.0, 1.5), SystemType.UNPRESSURIZED, "chokes at the runner"),
         ((2.0, 1.0, 1.5), SystemType.PRESSURIZED, "chokes at the runner"),
         ((2.0, 1.0, 1.5), SystemType.NATURALLY_PRESSURIZED, "chokes at the runner"),
-        ((2.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingate"),
-        ((2.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, "chokes at the ingate"),
+        ((2.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingates"),
+        ((2.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, "chokes at the ingates"),
         # An unpressurized system grows downstream of the sprue: the runner and the ingates
         # are both strictly larger than the sprue bottom (issue #718).
         ((1.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
