@@ -171,9 +171,8 @@ _RUNNER_TYPES: Final[Mapping[str, str]] = {
 }
 
 _AREA_RATIO_TEXT: Final = (
-    "ingates below the metal level over the runner area from the gating ratio; the head lost "
-    "along the runner, compared with the velocity head in the ingates, grows with the square of "
-    "this ratio"
+    "ingates below the metal level over the runner area from the gating ratio; the velocity head "
+    "in a runner that carries the whole flow is the square of this ratio times that in the ingates"
 )
 """What the ratio of the ingate area to the runner area says about the split of the flow. There is
 no source for a limit, so none is given."""

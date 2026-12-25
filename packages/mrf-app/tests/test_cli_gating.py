@@ -1849,7 +1849,7 @@ def _with_runner(
 def test_the_runner_type_adds_its_lines_and_changes_no_other(
     project: Path, capsys: pytest.CaptureFixture[str], runner_type: str
 ) -> None:
-    text = INPUTS + _SECOND
+    text = _changed(("ratio = [1, 2, 2]", "ratio = [1, 2, 4]")) + _SECOND
     plain_out, plain_err, plain = _with_runner(project, capsys, None, text)
     assert "runner type" not in plain_out
     assert _RATIO_LABEL not in plain_out
@@ -1859,15 +1859,15 @@ def test_the_runner_type_adds_its_lines_and_changes_no_other(
     warned = runner_type == "series_one_side"
     assert new[0].startswith("input runner type: fed ")
     assert new[0].endswith(f"({runner_type})")
-    # The ratio 1 : 2 : 2 has as much ingate area as runner area.
-    assert new[1].startswith(f"{_RATIO_LABEL}: 1 (")
+    # The ratio 1 : 2 : 4 has twice as much ingate area as runner area.
+    assert new[1].startswith(f"{_RATIO_LABEL}: 2 (")
     assert "square of this ratio" in new[1]
     assert len(new) == 2 + warned  # and the number of warnings
     assert len(err.splitlines()) == len(plain_err.splitlines()) + warned
 
     assert document["inputs"].pop("runner_type") == {"value": runner_type, "used": True}
     ratio = document.pop("ingate_to_runner_area_ratio")
-    assert ratio == {"value": pytest.approx(1.0), "unit": "1"}
+    assert ratio == {"value": pytest.approx(2.0), "unit": "1"}
     if warned:
         assert document["warnings"].pop()["code"] == "series_runner_split"
     assert document == plain

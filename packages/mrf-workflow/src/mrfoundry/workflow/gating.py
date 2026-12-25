@@ -59,14 +59,16 @@ The runner type
 
 :attr:`GatingInputs.runner_type` is optional and changes no number: the flow is split among the
 ingates as without it. With it the calculation also calls
-:func:`~mrfoundry.rules.gating.check_series_runner_split` for the ingates that are not left out, so
-the one-sided runner in the last limit below is then checked.
+:func:`~mrfoundry.rules.gating.check_series_runner_split` for the ingates that are not left out,
+also when the engineer gives the flow split. The last limit below says that the one-sided runner is
+not checked: that holds only without a runner type.
 
-How uneven the real split is depends on :attr:`GatingSizing.ingate_to_runner_area_ratio`. The metal
-is slower in the runner than in the ingates by this ratio, so the head lost along the runner,
-compared with the velocity head in the ingates, grows with its square. No limit for the ratio is
-given or checked, because there is no source for one, and the ratio alone does not say which ingate
-is the fastest.
+How uneven the real split is depends, among other things, on
+:attr:`GatingSizing.ingate_to_runner_area_ratio`. The mean velocity in the runner is this ratio
+times that in the ingates, so the velocity head in the runner is the square of the ratio times the
+velocity head in the ingates. The pressure changes along the runner that make the split uneven go
+with the velocity head in the runner. No limit for the ratio is given or checked, because there is
+no source for one, and the ratio alone does not say which ingate is the fastest.
 
 What the result is not
 ----------------------
@@ -500,8 +502,10 @@ class GatingSizing:
     def ingate_to_runner_area_ratio(self) -> float | None:
         """Total area of the ingates that carry metal over the area of the runner.
 
-        This is the mean velocity in a runner that carries the whole flow over the mean velocity in
-        the ingates. The module docstring says why it matters.
+        This is the velocity in a runner of that area that carries the whole flow, as before the
+        first ingate of a one-sided runner, over the mean velocity in the ingates, the flow over
+        their total area. The runner area of a runner with two arms has to be that of both arms.
+        The module docstring says why the ratio matters.
 
         The ingates are those of :attr:`velocities`, so one that is left out does not count, and
         entered areas count as they were entered. The runner area is always the one from the

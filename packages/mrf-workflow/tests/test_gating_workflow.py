@@ -217,6 +217,20 @@ def test_the_area_ratio_is_that_of_the_gating_ratio(
     )
 
 
+def test_the_flow_split_of_the_engineer_changes_neither_the_warning_nor_the_area_ratio() -> None:
+    inputs = _inputs(runner_type="series_one_side", ingates=_entered(3e-4, 5e-4))
+    by_area = calculate_gating(BOX, UP_Z, inputs)
+    result = calculate_gating(BOX, UP_Z, dataclasses.replace(inputs, flow_split=(0.2, 0.8)))
+    quantity = rules.RUNNER_TYPE_QUANTITY
+    assert _warning(result, quantity) == _warning(by_area, quantity)
+    sizing = _sizing(result)
+    assert sizing.ingate_to_runner_area_ratio == _sizing(by_area).ingate_to_runner_area_ratio
+    # The mean velocity in the ingates is the flow over their total area, not a plain average.
+    in_runner = sizing.flow_m3_per_s / sizing.areas.runner_m2
+    mean = sizing.flow_m3_per_s / 8e-4
+    assert sizing.ingate_to_runner_area_ratio == pytest.approx(in_runner / mean)
+
+
 def test_the_area_ratio_takes_entered_areas_and_the_runner_of_the_gating_ratio() -> None:
     sizing = _sizing(calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(3e-4, 5e-4))))
     # The runner is twice the choke, whatever the entered areas are.
