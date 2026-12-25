@@ -36,6 +36,7 @@ from mrfoundry.app.modulus_text import (
 )
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
+from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
 if TYPE_CHECKING:
@@ -348,6 +349,34 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
         "tolerance {limit} %)"
     )
     assert deviation.format(deviation="+0.0", limit="8") in info
+
+
+@pytest.mark.gui
+def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    start = (
+        "The voxel volume was not checked against the model: the triangles of the surface mesh "
+        "are not consistently oriented, so the volume of the model is not known. Where bodies "
+        "overlap, the voxel grid is empty, whatever its spacing. "
+    )
+    thin = (
+        "Thin sections were not checked either, so thin parts can be missing from the grid and "
+        "an estimated thinnest wall can be too large. "
+    )
+    unchecked = _translated(f"{start}{thin}Repair the orientation in CAD.")
+    plain = _translated(f"{start}Repair the orientation in CAD.")
+    warning = AnalysisWarning(
+        code="out_of_range", message="x", quantity=SURFACE_ORIENTATION_QUANTITY
+    )
+    panel = FieldPanel()
+    for source, shown, absent in (("estimated", unchecked, plain), ("given", plain, unchecked)):
+        record = _record(warnings=[warning], thinnest_wall_source=source)
+        panel.set_result(_shown(record))
+        assert shown in panel.warnings_text()
+        assert absent not in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

@@ -215,6 +215,32 @@ def test_a_closed_gap_is_reported_whatever_the_orientation() -> None:
         assert "give a finer voxel spacing" in warning.message
 
 
+def test_the_warning_says_that_thin_sections_were_not_checked() -> None:
+    # Two touching 50 mm blocks with a 3 mm fin, rotated: the grid settles without the fin.
+    mesh = _boxes(
+        [
+            ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
+            ((0.05, 0.005, 0.005), (0.1, 0.055, 0.055)),
+            ((0.005, 0.0235, 0.05), (0.045, 0.0265, 0.06)),
+        ],
+        6,
+    )
+    rotation = Rotation.from_euler("xyz", [17.0, 31.0, 43.0], degrees=True).as_matrix()
+    rotated = SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces)
+    estimated = generate_voxel_grid(rotated)
+    assert estimated.thinnest_wall_m is not None
+    assert estimated.thinnest_wall_m > 0.04
+    (warning,) = estimated.warnings
+    assert warning.quantity == SURFACE_ORIENTATION_QUANTITY
+    assert "thin sections were not checked either" in warning.message
+    assert "thin parts can be missing from the grid" in warning.message
+    assert "an estimated thinnest wall can be too large" in warning.message
+    # A given thinnest wall leaves the check out on any model.
+    given = generate_voxel_grid(rotated, thinnest_wall_m=0.02)
+    (warning,) = (w for w in given.warnings if w.quantity == SURFACE_ORIENTATION_QUANTITY)
+    assert "thin" not in warning.message
+
+
 def test_the_generator_version_tells_these_grids_from_older_ones() -> None:
     # Version 16 took the signed volume as the reference, and version 17 refined the grid to
     # look for the empty overlap, so the automatic spacing differs from both.

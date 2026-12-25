@@ -692,6 +692,19 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if (
+            warning.quantity == SURFACE_ORIENTATION_QUANTITY
+            and self._result is not None
+            and self._result.thinnest_wall_source != "given"
+        ):
+            # A given thinnest wall leaves the thin-section check out on any model.
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin "
+                "sections were not checked either, so thin parts can be missing from the grid and "
+                "an estimated thinnest wall can be too large. Repair the orientation in CAD."
+            )
         if warning.quantity == SURFACE_ORIENTATION_QUANTITY:
             return self.tr(
                 "The voxel volume was not checked against the model: the triangles of the surface "

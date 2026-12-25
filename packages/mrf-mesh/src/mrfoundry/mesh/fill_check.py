@@ -242,6 +242,8 @@ class FillCheck:
             with the required voxels across it passes the measure on walls and webs; next to
             a sharp edge the samples show the section too thick, so that grid can need a
             further refinement. ``None`` otherwise.
+        thin_section_skipped: Whether the caller asked for the thin-section measure but it was
+            not taken, because the material side of the triangles is not known.
     """
 
     voxel_volume_m3: float
@@ -251,6 +253,7 @@ class FillCheck:
     thin_section_m: float | None = None
     thin_section_fraction: float | None = None
     thin_section_target_m: float | None = None
+    thin_section_skipped: bool = False
 
     @property
     def volume_deviation(self) -> float | None:
@@ -719,6 +722,7 @@ def check_fill(
         thin_section_m=None if thin is None else thin_section_m,
         thin_section_fraction=None if thin is None else thin.share,
         thin_section_target_m=None if thin is None else thin.target_m,
+        thin_section_skipped=thin_section_m is not None and inward_normals is None,
     )
 
 
@@ -977,6 +981,13 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
     warnings: list[RuleWarning] = []
     prefix = "part of the solid is not resolved by the voxel grid"
     if check.mesh_volume_m3 is None:
+        # Only where the caller asked for the measure: a given thinnest wall leaves it out.
+        thin_text = (
+            "thin sections were not checked either, so thin parts can be missing from the grid "
+            "and an estimated thinnest wall can be too large; "
+            if check.thin_section_skipped
+            else ""
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -987,7 +998,7 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                     "the voxel volume was not checked against the model: the triangles of the "
                     "surface mesh are not consistently oriented, so the volume they enclose is "
                     "not known; where bodies overlap, the voxel grid is empty, whatever its "
-                    "spacing; repair the orientation in CAD"
+                    f"spacing; {thin_text}repair the orientation in CAD"
                 ),
             )
         )
