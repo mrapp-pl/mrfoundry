@@ -304,8 +304,9 @@ column):
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice, and the modulus can be wrong there. A part can also
-  be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
+  the place where the parts cross counts twice, and the modulus can be wrong there. The Casting model
+  panel withholds the surface area as well, because it would count faces inside the metal. A part can
+  also be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
   the analysis leaves that part out. A finer voxel spacing does not bring it back. Join
   the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted
   part, and import the model again. The command line says how much volume counts wrongly. A crossing
@@ -471,13 +472,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** the distance field was computed, but the project file could not be written, for example
   because its folder is read-only, the disk is full or, on Windows, the project file itself is
   read-only. The file may also have been removed or damaged during the calculation; the app then
-  leaves it as it is. With the reason "Not enough memory. ..." the memory ran out while the result
-  was being stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
-- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
-  memory), then run the analysis again.
+  leaves it as it is (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk
+  space), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
   analysis again: open the project again to see it.
+- **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
+  failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
+  memory. ...") or the calculation stopped unexpectedly during the save. The project file is
+  complete, with or without the new result. Open the project again to see which; if the result is
+  missing, close other programs and run the analysis again.
 
 ### Save says the file holds another casting model
 
@@ -685,8 +690,9 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 ### Analyze, Save, Quit are grayed out
 
 A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
-routes) is running. Actions that would conflict are disabled until it ends, and a job cannot be
-cancelled. Closing the window meanwhile shows "Please wait until the current operation has
+routes) is running. Actions that would conflict are disabled until it ends. An analysis, Find hot
+spots and Check convergence (h/2) can be stopped with the button **Cancel** in the status bar
+([Canceling a job](../desktop-app.md#canceling-a-job)); the other jobs cannot. Closing the window meanwhile shows "Please wait until the current operation has
 finished, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works).
 

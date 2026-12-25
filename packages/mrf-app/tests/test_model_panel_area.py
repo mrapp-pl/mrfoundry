@@ -1,4 +1,6 @@
-"""The model panel does not show the mesh area when separate bodies touch or overlap.
+"""The model panel does not show the mesh area when faces of the mesh lie inside the metal.
+
+That is so when separate bodies touch or overlap, or when one body runs through itself.
 
 The faces where two bodies touch, or the faces of a body inside another, are surface of
 the mesh but not of the casting (the modulus leaves them out of its cooling area), so the
@@ -6,6 +8,8 @@ panel withholds the area with a note instead of showing the larger mesh area. Th
 files are generated in ``tmp_path`` (no CAD files are committed).
 """
 
+import importlib
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -23,8 +27,14 @@ from mrfoundry.app.touching_faces import TouchingFaces, check_touching_faces
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.workflow import ImportResult, import_casting_model
 
+_TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
+if _TESTS_DIRECTORY not in sys.path:
+    sys.path.append(_TESTS_DIRECTORY)
+models = importlib.import_module("self_crossing_models")
+
 _BOX_MM = (10.0, 20.0, 30.0)
 _WITHHELD = "Surface area: not available (separate bodies touch or overlap)"
+_SELF_CROSSING = "Surface area: not available (the surface runs through itself)"
 _NOT_CHECKED = "Surface area: not available (could not check whether separate bodies touch)"
 
 
@@ -99,23 +109,26 @@ def _stop_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("stopped", "note"),
+    ("case", "note"),
     [
-        (False, "(oddzielne bryły stykają się lub nachodzą na siebie)"),
-        (True, "(nie udało się sprawdzić, czy oddzielne bryły się stykają)"),
+        ("touching", "(oddzielne bryły stykają się lub nachodzą na siebie)"),
+        ("not checked", "(nie udało się sprawdzić, czy oddzielne bryły się stykają)"),
+        ("through itself", "(powierzchnia przecina samą siebie)"),
     ],
-    ids=["touching", "not checked"],
 )
 def test_the_polish_note_is_translated(
-    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: bool, note: str
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, note: str
 ) -> None:
     from PySide6.QtCore import QTranslator
 
     from mrfoundry.app.languages import translation_binary
 
-    if stopped:
+    if case == "not checked":
         _stop_at_once(monkeypatch)
-    panel.set_result(_two_boxes(tmp_path, 10.0))
+    if case == "through itself":
+        panel.set_result(_model(tmp_path, "loop", _bar_through_itself()))
+    else:
+        panel.set_result(_two_boxes(tmp_path, 10.0))
     translator = QTranslator()
     assert translator.load(str(translation_binary("pl")))
     assert QCoreApplication.installTranslator(translator)
@@ -209,6 +222,62 @@ def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) ->
     assert check_touching_faces(result.mesh) is TouchingFaces.NOT_FOUND
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()
+
+
+def _bar_through_itself() -> Any:
+    """The bar of issue #2563: one closed body, 20 x 20 mm, whose last arm crosses the first."""
+    return models.square_bar(models.LOOP_MM)
+
+
+def test_a_body_that_runs_through_itself_withholds_the_area(
+    panel: ModelPanel, tmp_path: Path
+) -> None:
+    result = _model(tmp_path, "loop", _bar_through_itself())
+    assert [w.code for w in result.warnings] == [ImportWarningCode.SELF_CROSSING]
+    # 580 mm x 80 mm and two ends of 400 mm2. The outer surface is 24 cm2 smaller: six faces of
+    # the cube that both arms share lie inside the metal or are drawn twice.
+    assert result.mesh.area_m2 == pytest.approx(472e-4)
+    panel.set_result(result)
+    text = panel.info_text()
+    assert _SELF_CROSSING in text
+    assert "bodies" not in text
+    assert "472" not in text
+
+
+@pytest.mark.parametrize(
+    ("block_at_mm", "note"),
+    [
+        ((-20, 0, 0), _WITHHELD),  # around the start of the bar
+        ((-40, 0, 0), _SELF_CROSSING),  # against its flat start
+        ((-20, 200, 0), _SELF_CROSSING),  # clear of it
+    ],
+    ids=["overlapping", "touching", "apart"],
+)
+def test_two_bodies_of_which_one_runs_through_itself_give_one_reason(
+    panel: ModelPanel, tmp_path: Path, block_at_mm: tuple[float, float, float], note: str
+) -> None:
+    result = _model(tmp_path, "both", _bar_through_itself(), _box((80, 100, 100), block_at_mm))
+    codes = [w.code for w in result.warnings]
+    assert ImportWarningCode.SELF_CROSSING in codes
+    assert (ImportWarningCode.OVERLAPPING_SHELLS in codes) is (note == _WITHHELD)
+    panel.set_result(result)
+    lines = [line for line in panel.info_text().splitlines() if line.startswith("Surface area")]
+    assert lines == [note]
+
+
+def test_the_touching_check_does_not_run_for_a_body_through_itself(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The warning settles the area, so neither the import job nor the panel does the search."""
+    result = _model(tmp_path, "loop", _bar_through_itself())
+
+    def fail(mesh: SurfaceMesh) -> TouchingFaces:
+        raise AssertionError("the search ran")
+
+    monkeypatch.setattr(touching_faces_module, "check_touching_faces", fail)
+    touching_faces_module.precompute_touching_faces(result)
+    panel.set_result(result)
+    assert _SELF_CROSSING in panel.info_text()
 
 
 def _fine_plate(at_mm: tuple[float, float, float]) -> Any:

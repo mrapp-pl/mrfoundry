@@ -24,14 +24,18 @@ from __future__ import annotations
 from typing import Final
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
+    "CONVERGENCE_NOTE",
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "NEWER_DISTANCE_ANALYSIS_QUANTITY",
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
+    "PADDING_NOTE",
     "UNTURNED_TRIANGLES_QUANTITY",
+    "advises_padding",
     "newer_analysis_version",
     "newer_distance_analysis_warnings",
     "old_distance_analysis_warnings",
@@ -48,6 +52,17 @@ UNTURNED_TRIANGLES_QUANTITY: Final = "stored_before_triangle_repair"
 """Quantity of the warning about a grid of a surface whose triangles were not turned yet. It has no
 value."""
 
+CONVERGENCE_NOTE: Final = (
+    "the check calculates new distance fields with the current version, so its numbers cannot be "
+    "compared with those of the stored field"
+)
+"""Shown with the convergence check of a field of an older version; the general warning
+(:func:`old_distance_analysis_warnings`) does not know of the check."""
+PADDING_NOTE: Final = (
+    "the deficits come from the old distance field, so the padding of the necks can be too small"
+)
+"""Shown with the advice to pad necks (:func:`advises_padding`) from a field of an older version."""
+
 FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import."""
@@ -61,6 +76,11 @@ def outdated_analysis_version(record: AnalysisRecord | None) -> str | None:
     if record is None or not record.is_older_than(ANALYSIS_VERSION):
         return None
     return record.version
+
+
+def advises_padding(routes: FeedingAnalysis) -> bool:
+    """Whether a warning of the feeding routes advises to pad necks."""
+    return any(w.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY for w in routes.warnings)
 
 
 def newer_analysis_version(record: AnalysisRecord | None) -> str | None:

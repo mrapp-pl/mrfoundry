@@ -884,7 +884,8 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
             # Only the overlap gives a (not positive) reference volume; inconsistently oriented
-            # triangles give none.
+            # triangles give none. "Parts" are separate bodies, or parts of one body that runs
+            # through itself: the warning does not tell which.
             if warning.value is None:
                 return self.tr(
                     "The solidification modulus cannot be checked: the triangles of the surface "
@@ -892,8 +893,8 @@ class FieldPanel(QDockWidget):
                     "and the voxel volume has no reference volume. Repair the model."
                 )
             return self.tr(
-                "The solidification modulus cannot be checked: the bodies of the model overlap, "
-                "and the voxel grid counts more overlap than the bodies have volume, so the voxel "
+                "The solidification modulus cannot be checked: parts of the model overlap, "
+                "and the voxel grid counts more overlap than the parts have volume, so the voxel "
                 "volume has no reference volume. Repair the model or give a finer voxel spacing."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
@@ -1214,11 +1215,13 @@ class FieldPanel(QDockWidget):
                 height=self.mm(height) if height is not None else "?",
             )
         if warning.quantity == FILL_VOLUME_QUANTITY:
+            # Also for one body that runs through itself, as with the modulus above.
             return self.tr(
-                "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
-                "effective head computed from them, are not those of the casting. If a body inside "
-                "another one is meant as a void, its normals must point into the void; do not "
-                "merge it. Merge the other bodies in CAD if they form one casting."
+                "Parts or voids of the model overlap or are turned inside out, so the volumes of "
+                "the fill profile, and an effective head computed from them, are not those of the "
+                "casting. If a part inside the metal is meant as a void, its normals must point "
+                "into the void; do not merge it. Join the other parts that overlap into one solid "
+                "in CAD if they form one casting, or repair a part that is turned inside out."
             )
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(

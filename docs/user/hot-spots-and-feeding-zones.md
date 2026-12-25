@@ -167,10 +167,19 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
 that the distance field was stored by an older distance analysis; run **Analyze** again and use the
-new analysis (the old entry stays in the list). They do the same for an analysis from before the
-program turned triangles that face the wrong way at import, of a model that has such triangles: the
-overlap of two bodies was then empty in the voxel grid, so the necks, the radii and the modulus can
-be much too small.
+new analysis (the old entry stays in the list). Until then, two notes stand next to the numbers
+they are about:
+
+- With the advice to pad the necks: "The deficits come from the old distance field, so the padding of
+  the necks can be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a
+  field of version 4 gives a padding of 11.11 mm, a new one on the same grid 13 mm. The drawing gives
+  13 mm.
+- With the convergence check: "The check calculates new distance fields with the current version, so
+  its numbers cannot be compared with those of the stored field."
+
+The panel and the command also warn about an analysis from before the program turned triangles that
+face the wrong way at import, of a model that has such triangles: the overlap of two bodies was then
+empty in the voxel grid, so the necks, the radii and the modulus can be much too small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
@@ -212,6 +221,8 @@ grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md
 After them come the warnings of the hot spot step, described below. The same text is listed once.
 [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too. When the
 distance field was stored by an older analysis version, a warning about that comes before all others.
+A stored warning about the voxel volume is left out when an older modulus method gave it: it is about
+the stored modulus, and the hot spot step checks the volumes of its own moduli.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
@@ -292,8 +303,8 @@ reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
 give the first warning although the voxel volume is right; a finer spacing clears it.
-On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
-bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked:
+parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so
 the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
 If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
 cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
@@ -454,7 +465,9 @@ so too. An agreement does not show that there is no second way of nearly the sam
 disabled until an analysis is shown and while another job runs. The status bar shows
 "Finding hot spots..." (Polish: "Szukanie gorących węzłów...") and then "Computing the moduli of
 the feeding zones..." ("Obliczanie modułów stref zasilania..."). The prominence threshold is the
-default one; the app has no setting for it, unlike `--min-prominence-mm` of the command.
+default one; the app has no setting for it, unlike `--min-prominence-mm` of the command. The step
+and the convergence check below can be stopped while they run
+([Canceling a job](../desktop-app.md#canceling-a-job)).
 
 **A question before a large step.** From 5 x 10^6 inside voxels the app asks first, in a dialog
 titled "Find hot spots" with the buttons Yes and No (No is the default). The text gives the
@@ -465,7 +478,7 @@ models)."). Then one more sentence depends on the size: above 5 023 517 and up t
 inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
 need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
 these figures are an extrapolation."; from 5 x 10^6 up to 5 023 517 inside voxels there is no
-such sentence. It ends "The computation cannot be canceled once it has started." and
+such sentence. It ends
 "The figures come from one computer only and are a rough guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
 voxel, both from the second measurement on the Windows machine
 ([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
@@ -588,7 +601,7 @@ for 1 million voxels and more)." (1411 bytes per inside voxel at h, the highest 
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the
-app does not ask); and, as above, "The computation cannot be canceled once it has started." and
+app does not ask); and, as above,
 "The figures come from one computer only and are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
 voxels at h (the block; the tilted shapes up to 10^6).
 
