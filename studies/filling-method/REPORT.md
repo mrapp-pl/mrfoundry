@@ -2,10 +2,15 @@
 
 The result on one page is [README.md](README.md). This report explains how it was reached. Details, all
 equations and all tuning numbers are in the `NOTES.md` of each prototype; `REVIEW.md` beside it was written by
-someone who did not write the code. **Where the two disagree, the review counts.**
+another author. **Where the two disagree, the review counts**, except for defects marked as repaired. Prototypes, reviews and this report were
+written by AI agents; no engineer has checked them yet.
 
 All material values are **fictitious**. `n` is the number of voxels across a wall of 12 mm, so n = 4, 8, 16 means
 voxels of 3, 1.5 and 0.75 mm. "Fill time" in a percentage is the time without losses.
+
+**Terms.** *Open cell*: a voxel that metal may fill. *Head*: energy of the metal as a height; one *velocity head* is u² / (2 g). *Slip wall*: a wall without friction.
+*Checkerboard*: neighboring voxels that are alternately full and empty. *Share of an ingate*: its part of the total flow. *Runs full*: metal covers the
+whole section. *Pressure projection*: the step that finds the pressure which keeps the volume constant. TODO(source) for the names of the methods.
 
 ## 1. What a filling method must deliver
 
@@ -48,17 +53,18 @@ system. Mass is exchanged between surface cells along the links, exact to roundi
 
 **C. Quasi-static (`quasistatic/`).** No inertia. Metal lies in pools with level surfaces; with a given volume it
 is geometry alone. The pools form a tree: they start at the lowest points and join at the rims, and the volume below
-each level is exact. Variants: `pools` (this), `combined` (the default; the surface also drops toward the front by one critical depth
-(q²/g)^(1/3), an assumption) and `potential` (front driven by pressure; 20 to 80 times slower, no better).
+each level is exact. Variants: `pools` (this; the variant recommended as a first step), `combined` (the default of the code; the surface also drops toward the front by one critical depth
+(q²/g)^(1/3), an assumption) and `potential` (front driven by pressure; about 20 to 170 times slower, no better).
 
 Not tested: particles (moving or on a grid), an artificially compressible finite volume method, flow of metal and air together.
 
 ## 4. How they were tested
 
 `common/` holds the cases, the runner and the measures; a prototype sees only the case. The answers of the known cases were derived by
-hand and checked by a second person, who confirmed all eight and corrected several measures. Each prototype was written from
+hand and derived again independently before use; all eight held, several measures were corrected (that check left no record in the repository). Each prototype was written from
 the equations by one author and then repeated and attacked by another: 155 of 156 repeated records agreed in every
-digit apart from times; the start of the other one depends on the number of threads of a library.
+digit apart from times; the start of the other one depends on the number of threads of a library. That
+was before the repairs of A (pressure inlet) and C (four defects); **the repaired code was not reviewed again**, only checked with the cases that had failed.
 
 Three measures compare fill times between grids and methods: the mean change of the time at which metal comes to stay, the rank correlation,
 and the common part of the last tenth to fill (0.1 by chance). All are taken on blocks of 3 mm. **This hides differences inside
@@ -66,30 +72,35 @@ a block**, which is why the checkerboard of B was seen in the pictures and not i
 
 ## 5. Cases with a known answer
 
-n = 4 / 8 / 16; "-" means not run or not in the model.
+n = 4 / 8 / 16; "-" means not run or not in the model. The first cases test pressure (rest), gravity and transport (falling block), wall friction of a slow flow (slot),
+inertia and damping (swinging column), impact (jet), outflow (drain) and communicating vessels. The last three rows are extra tests of the reviews, not part of `common/cases.py`.
 
 | Case | Measure (exact) | A | B | C |
 |---|---|---|---|---|
 | rest | largest speed, m/s (0) | 3e-6 / 4e-6 / 4e-6 | 1e-14 in this case; other levels start to move, up to 0.3 | 0 |
-| falling block | error of the fall | 6e-4 / 2e-5 / 1e-6 of the edge | 12 / 2.8 / 1.2 % of the gap | arrives at once |
+| falling block | error of the fall over the way fallen | 0.2 / 0.01 / 0.001 % | 13 / 2.8 / 0.7 % | arrives at once |
 | slot | error of the profile | 6.7 / 1.6 / 0.39 % | 2.3 / 0.62 / 0.16 % | no motion |
 | swinging column | error of the period | 0.7 / 0.3 / 0.2 % | 2.4 / 1.8 / 1.1 % | level at once |
-| | amplitude lost per period (0) | 4.7 / 5.4 / 6.0 % | 9 / 8 / 9 % | |
+| | amplitude lost per period (0) | 4.7 / 5.4 / 6.0 % | 10 / 10 / 16 % at n = 8 / 16 / 32 (review) | |
 | jet on a plate | force / exact | 0.78 / 0.93 / 0.98 | 0.63 / 0.65 / 0.94 | none |
 | drain | speed of the jet / exact | 0.97 / 0.96 / - | 0.90 / 0.84 to 0.87 / - | loss-free by definition |
-| U-shaped vessel | mean level, with metal lost at the top | exact | 0.94 to 1.0 without it, volume exact | exact |
-| all | volume error over liquid | 4e-12 | 4e-13 | 3e-14 |
+| U-shaped vessel | mean level, with metal lost at the top | exact | 0.92 to 1.0 without it, volume exact | exact |
+| all | volume error over liquid | 4e-12 | 4e-13 | 1e-13 |
 | box filled evenly from below | flat surface | flat, error at most 0.17 cell | checkerboard | flat |
 | full duct, metal viscosity | friction settles with the grid | no: 0.0009 / 0.0019 / 0.0047 after 2 s, too low | no: 0.23 / 0.06 / 0.02 with a smooth start, about 15 times more at n = 8 after a disturbance of 1e-6 m/s | - |
-| closed box without drive | energy never grows | grows by 3 / 1 / 0.4 % in the collapsing column | grows up to 1.67 times the start | - |
+| collapsing column | growth of the energy (0) | 3 / 1 / 0.5 % | 2.1 / 4.9 / 1.7 % | - |
+| closed periodic box without drive | the energy falls | not run | grows, up to 1.67 times the start | - |
 
 - **A.** The loss of the swinging column is a corner loss: it is proportional to the amplitude and vanishes without corners. Its size does not settle.
-  Energy grows because small voids close in a fixed number of steps; a closing *time* is needed.
+  The growth of energy by 3 and 1 % has no known cause. A second defect adds to it when the steps are made smaller: small voids close in a fixed number of steps, and the
+  column then gains up to 3.4 times its energy. Closing them in a fixed *time* cures that part; it is an option and off by default.
 - **B.** A separate program written from the equations alone gave the same growth of energy to four digits, so it is the scheme and not a slip.
   27 instead of 19 velocities cured it in the box, but not in ducts with walls. Other collision rules were not tried.
 - **C.** Everything that needs inertia is outside the model.
 
 ## 6. Castings
+
+Sections through the middle, colored by the time at which metal comes to stay; C is shown with `pools`.
 
 ![plate](report/images/arrival_plate_n8.png)
 ![two ingates](report/images/arrival_plate_two_ingates_n8.png)
@@ -99,22 +110,56 @@ n = 4 / 8 / 16; "-" means not run or not in the model.
 
 Mean change of the fill times over the fill time, and the common part of the last tenth to fill:
 
-| Casting | A 4, 8 | A 8, 16 | B 4, 8 | B 8, 16 | A, B at 8 | A, C at 8 |
-|---|---|---|---|---|---|---|
-| plate | 2.7 % / 0.84 | 2.3 % / 0.93 | 3.2 % / 0.84 | 1.6 % / 0.92 | 3.2 % / 0.93 | 4.9 % / 0.79 |
-| steps | 2.1 % / 0.90 | - | 4.2 % / 0.73 | - | 3.6 % / 0.87 | 6.7 % / 0.77 |
-| plate_two_ingates | 6.4 % / 0.75 | 6.9 % / 0.59 | 5.6 % / 0.80 | - | 8.4 % / 0.57 | 11.2 % / 0.50 |
-| ring | 7.2 % / 0.87 | 8.5 % / 0.55 | 13.6 % / 0.12 | 9.9 % / 0.45 | 15.4 % / 0.16 | 21.0 % / 0.00 |
-| sprue_plate | 24.2 % / 0.78 | - | 25.3 % / 1.00 | - | 28.2 % / 0.67 | 66.8 % / 0.49 |
+| Casting | A 4, 8 | A 8, 16 | B 4, 8 | B 8, 16 | A, B at 8 | A, B at 16 | A, C `pools` at 8 | A, C `combined` at 8 |
+|---|---|---|---|---|---|---|---|---|
+| plate | 2.7 % / 0.84 | 2.3 % / 0.93 | 3.2 % / 0.84 | 1.6 % / 0.92 | 3.2 % / 0.93 | 2.2 % / 0.89 | 3.9 % / 0.98 | 4.9 % / 0.79 |
+| steps | 2.1 % / 0.90 | - | 4.2 % / 0.73 | - | 3.6 % / 0.87 | - | 4.7 % / 0.97 | 6.7 % / 0.77 |
+| plate_two_ingates | 6.4 % / 0.75 | 6.9 % / 0.59 | 5.6 % / 0.80 | - | 8.4 % / 0.57 | - | 11.0 % / 0.53 | 11.2 % / 0.50 |
+| ring | 7.2 % / 0.87 | 8.5 % / 0.55 | 13.6 % / 0.12 | 9.9 % / 0.45 | 15.4 % / 0.16 | 9.0 % / 0.59 | 22.7 % / 0.49 | 21.0 % / 0.00 |
+| sprue_plate | 24.2 % / 0.78 | - | 25.3 % / 1.00 | - | 28.2 % / 0.67 | - | 71.4 % / 0.50 | 66.8 % / 0.49 |
 
-- **Upright, one ingate, given flow** (plate, steps): A and B agree within 3 to 4 %, and A changes by 2 to 3 % per halving of the voxel. C is 5 to 7 % away
-  (`pools` 4 to 5 %).
+- **Upright, one ingate, given flow** (plate, steps): A and B agree within 3 to 4 %, and A changes by 2 to 3 % per halving of the voxel. C is 4 to 5 % away with `pools`
+  and 5 to 7 % with `combined`.
 - **Two ingates:** see section 7. **Flat ring:** no method is converged. The metal shoots over the floor as a thin layer, and C has no such layer.
 - **Where fronts meet.** The search for ridges in the arrival time finds splashes: the metal does not arrive with one closed front but in
   layers. Only the first layer on the floor of the ring has a clear meeting place, and A and B find it opposite the ingate on every
   grid, after 0.41, 0.31, 0.32 s (A) and 0.68, 0.52, 0.46 s (B) at n = 4, 8, 16. The last places to fill are the better question.
 
 ![moments](report/images/moments_plate_n8.png)
+
+### When is the order of filling without inertia good enough?
+
+`python -m report.preview`: mean change of the fill times over the fill time / rank correlation. `S = u² / (2 g H)` compares the height to which the ingate jet could rise with the
+height H of the casting.
+
+| Casting | n | u, m/s | S | `pools` - A | `pools` - B | sorting by height - A | A - B |
+|---|---|---|---|---|---|---|---|
+| plate | 4 | 0.25 | 0.03 | 1.7 % / 1.00 | 4.3 % / 0.99 | 1.7 % / 1.00 | 4.3 % / 0.99 |
+| plate | 4 | 0.5 | 0.13 | 4.7 % / 0.98 | 5.3 % / 0.98 | 4.7 % / 0.98 | 4.7 % / 0.98 |
+| plate | 4 | 0.6 | 0.19 | 7.4 % / 0.95 | 6.0 % / 0.97 | 7.4 % / 0.95 | 6.8 % / 0.95 |
+| plate | 4 | 0.75 | 0.29 | 14.9 % / 0.81 | 8.3 % / 0.94 | 14.9 % / 0.81 | 11.9 % / 0.84 |
+| plate | 4 | 0.9 | 0.42 | 25.6 % / 0.74 | 10.3 % / 0.91 | 25.6 % / 0.74 | 23.1 % / 0.71 |
+| plate | 4 | 1.0 | 0.52 | 26.2 % / 0.84 | 12.1 % / 0.88 | 26.2 % / 0.84 | 24.4 % / 0.82 |
+| plate | 4 | 1.5 | 1.17 | 48.0 % / 0.38 | 20.2 % / 0.66 | 48.0 % / 0.38 | 40.2 % / 0.61 |
+| steps | 4 | 0.25 | 0.04 | 1.8 % / 1.00 | 5.0 % / 0.98 | 1.8 % / 1.00 | 4.9 % / 0.98 |
+| steps | 4 | 0.5 | 0.17 | 4.9 % / 0.98 | 5.9 % / 0.97 | 4.9 % / 0.98 | 5.2 % / 0.97 |
+| steps | 4 | 0.6 | 0.25 | 6.6 % / 0.96 | 7.5 % / 0.95 | 6.6 % / 0.96 | 6.6 % / 0.96 |
+| steps | 4 | 0.75 | 0.39 | 10.1 % / 0.91 | 9.9 % / 0.92 | 10.1 % / 0.91 | 7.8 % / 0.94 |
+| steps | 4 | 0.9 | 0.56 | 15.5 % / 0.80 | 13.6 % / 0.84 | 15.5 % / 0.80 | 9.7 % / 0.91 |
+| steps | 4 | 1.0 | 0.69 | 24.0 % / 0.53 | 15.4 % / 0.80 | 24.0 % / 0.53 | 14.9 % / 0.77 |
+| ring | 4 | 0.15 | 0.09 | 8.3 % / 0.87 | 21.9 % / 0.55 | 8.3 % / 0.87 | 19.7 % / 0.62 |
+| ring | 4 | 0.25 | 0.26 | 12.1 % / 0.79 | 24.1 % / 0.43 | 12.1 % / 0.79 | 21.7 % / 0.55 |
+| ring | 4 | 0.5 | 1.04 | 21.5 % / 0.55 | 27.3 % / 0.29 | 21.5 % / 0.55 | 22.3 % / 0.51 |
+| two_basins | 4 | 0.25 | 0.03 | 5.7 % / 0.94 | 8.9 % / 0.92 | 14.0 % / 0.80 | 4.5 % / 0.97 |
+| two_basins | 4 | 0.5 | 0.13 | 8.7 % / 0.90 | 12.8 % / 0.84 | 16.5 % / 0.74 | 8.0 % / 0.90 |
+| two_basins | 8 | 0.25 | 0.03 | 5.8 % / 0.94 | 7.8 % / 0.94 | 14.1 % / 0.80 | 3.2 % / 0.99 |
+| two_basins | 8 | 0.5 | 0.13 | 9.3 % / 0.92 | 11.2 % / 0.89 | 16.2 % / 0.78 | 5.4 % / 0.96 |
+
+- **With one basin `pools` is the same as sorting the voxels by height.** The model is worth its code only with separate basins (`two_basins`: two chambers joined above a rim),
+  where its error is about half of that of sorting. Even there it is 6 to 9 % away from A, because metal that falls over the rim splashes.
+- Upright with one basin: up to S = 0.2 `pools` is 2 to 7 % away from A, A and B are 4 to 7 % away from each other. From 0.2 to 0.4 it is 7 to 15 %; above that 15 to 48 %, which is useless.
+- S does **not** detect flat castings: the ring fails already at S = 0.09, where A and B disagree too.
+- u must be the *peak* velocity. The limit 0.2 rests on these runs at n = 4 only and is no more than a proposal (TODO(source)); a limit for "flat" is missing.
 
 ## 7. Two ingates on a runner
 
@@ -137,6 +182,8 @@ n = 16 it meets the value that B gives on all its grids. That the two agree ther
 Which of them is closer to a real casting is open. C with the energy balance as an option gives 0.500, 0.354 and 0.268 for K_f = 0, 0.5 and 1; it then only repeats the hand
 calculation, needs marked ingates and cannot tell an ingate from a branch of the runner.
 
+A at n = 4 and 8 fills a valley between the two jets last; at n = 16 mostly the top layer, as in C (common part of the last tenth, A and `combined`: 0.50 at n = 8, 0.87 at n = 16).
+
 ## 8. Filling through a sprue from a given pressure
 
 The only case in which the filling time is a result. Without losses it is 0.86 s, with one velocity head lost 1.21 s.
@@ -144,32 +191,35 @@ The only case in which the filling time is a result. Without losses it is 0.86 s
 | | A, n = 4 | A, n = 8 | A, frictionless walls, n = 4 / 8 | B, n = 4 / 8 | C |
 |---|---|---|---|---|---|
 | 50 / 80 / 95 % full, s | 0.74 / 1.44 / not in 2 s | 0.75 / 1.21 / 1.60 | 0.83 / 1.33 / - and 0.95 / 1.39 / - | 78 and 95 % full after 2 s | 95 % at 0.88 |
-| mean ingate velocity, m/s | 0.97 | 0.81 | 1.00 / 0.91 | 0.36 / 0.45 | 0.78 |
+| mean ingate velocity from 20 to 90 % full, m/s | 0.97 | 0.81 | 1.00 / 0.91 | 0.44 / 0.51 | 1.05 |
 | metal lost through the vent when 80 % full | 42 % | 17 % | 38 / 34 % | not separated | none |
 
 A's inlet first lost one velocity head too many, a mistake in the code. The review found it with a straight duct; it is repaired, the duct is now a
-check, and these are the new values. C's velocity is a mean over another period and not comparable digit by digit.
+check, and these are the new values. B at n = 4 ends at 78 %, so its mean stops there.
 
 - **The filling time of A is not a usable number yet.** The metal shoots across the plate and out of the vent, so a harmless change of the step
-  moves the time to 80 % by 1.25 to 1.51 s at n = 4. The inflow falls from 0.97 to 0.81 m/s between the grids.
+  moves the time to 80 % between 1.25 and 1.51 s at n = 4. The inflow falls from 0.97 to 0.81 m/s between the grids.
 - **B** cannot be used: its friction depends on the grid and on disturbances. **C** gives the loss-free time (`pools` 0.862 s) or, with one
-  head assumed, 1.31 s.
+  head assumed, 1.31 s (`combined`).
 - **A** shows that the flow at n = 4 and at n = 8 is not the same: at 4 voxels the metal stays attached in the bend by suction, at 8 it separates and leaves an empty
-  space behind the inner edge. Four voxels are too few there. The speed had not settled at n = 16.
+  space behind the inner edge. Four voxels are too few there. In a sprue and runner alone the speed had not settled at n = 16;
+  the whole case was not run there.
 - None of the methods predicts wall friction. For this short sprue it is small beside the bend and the jet; in long, thin runners it is not.
 
 ## 9. Thin walls and 4 voxels per wall
 
 - A stream needs about 8 voxels to press correctly on a wall (A: force 0.78 at 4, 0.93 at 8). Liquid thinner than half a cell feels no pressure.
 - Slots of 1, 2 and 3 cells carry 3.0, 1.5 and 1.2 times the exact laminar flow in A.
-- Slanted walls are stairs. Without any friction the duct at 26.6 degrees loses 0.31 (n = 4) and 0.18 (n = 8) velocity heads per 12 mm in A.
+- Slanted walls are stairs. Without any friction the duct at 26.6 degrees loses 0.31 (n = 4) and 0.18 (n = 8) velocity heads per 12 mm in A,
+  at 45 degrees 2.5 and 0.51.
 - C does not care about the thickness: levels stay equal however narrow a passage is. That is right for slow metal, not for a wall in which it freezes.
 
 ## 10. Enclosed air
 
-Air is empty space with gauge pressure 0 in all three. They can find the place and the moment at which metal cuts a region off from the vents.
+Air is empty space with gauge pressure 0 in all three. In principle they can find the place and the moment at which metal cuts a region off from the vents.
 They cannot know the pressure in it, whether the air leaves through the sand, whether it holds the metal back, or the bubble that remains: a pocket
-simply fills. **"No air left" says nothing about the casting.** In B the checkerboard makes about a thousand false pockets in the plate, so not even the place can be used during filling.
+simply fills. This was not tested against a known answer: the largest enclosed volume in A changes up to three times with the grid (two ingates 31, 11 and 10 % of the
+cavity), and in C no air was ever cut off in the four castings with a given flow. **"No air left" says nothing about the casting.** In B the checkerboard makes about a thousand false pockets in the plate, so not even the place can be used during filling.
 
 ## 11. Cost
 
@@ -191,7 +241,7 @@ simply fills. **"No air left" says nothing about the casting.** In B the checker
 | sprue_plate | 8 | 46,592 | 7,465, 209, 18 | 21,665, 137, 41 | 0.94, 13 |
 | sprue_plate | 16 | 372,736 | - | - | 5.4, 90 |
 
-Time per open cell and step at n = 8: A 0.43 to 0.66 µs (0.7 µs at n = 16), B 0.12 to 0.22 µs. A spends about half of it on the pressure, whose iterations grow
+Time per open cell and step at n = 8: A 0.43 to 0.65 µs (0.7 to 0.9 µs at n = 16), B 0.12 to 0.22 µs. A spends about half of it on the pressure, whose iterations grow
 with the grid (22, 34, 60 at n = 4, 8, 16 in the half-full plate).
 
 **5 to 20 million open cells, 5 s pour, one thread.** Only the values marked "measured" are; the others are extrapolated over one to two orders of magnitude.
@@ -199,17 +249,19 @@ with the grid (22, 34, 60 at n = 4, 8, 16 in the half-full plate).
 | | A | B | C |
 |---|---|---|---|
 | steps, 5 million cells | 13,000 to 24,000 | 100,000 | none; follows events |
-| 5 million | 15 to 49 h, 3 GB | 18 h, 7 GB | 7 to 17 s and 2.5 to 4.5 GB, **measured** |
-| 10 million | 40 to 75 h or more, 6 GB | 46 h, 15 GB | - |
-| 20 million | 4 to 7 days or more, 12 GB | 115 h, 29 GB | 24 to 52 s, about 24 GB |
+| 5 million | 15 to 49 h, 3 GB | 18 h, 7 GB | 7 to 17 s and 2.5 to 4.5 GB, **measured** before its repairs |
+| 10 million | 34 to 113 h, 6 GB | 46 h, 15 GB | - |
+| 20 million | 3 to 11 days, 12 GB | 115 h, 29 GB | 24 to 52 s, about 24 GB |
 
-Two to four threads made A only 1.0 to 1.7 times faster; its preconditioner is not built for more. One flow field of C costs 10 to 29 s at 5 million cells.
+The case with two ingates and the repaired sprue need more steps than assumed here, 28,000 to 32,000 for 5 million cells, so the upper values of A can grow by a third.
+Two to four threads made A only 1.0 to 1.7 times faster, and its result changed with them; its preconditioner is not built for more. B ran 1.8 to 2.0 times faster on two threads with the
+same result: this is its real advantage. One flow field of C costs 10 to 29 s at 5 million cells.
 
 ## 12. How hard is it to write in C++?
 
 | | A | B | C |
 |---|---|---|---|
-| Prototype, lines of C++ | 900 | 1000 | 930, of which about 400 for `pools` |
+| Prototype, lines of C++ | 900 | 1000 | 930, of which about 450 for `pools`; plus 870 lines of Python for geometry and time |
 | Easy | momentum, transport | streaming and collision | the tree of pools |
 | Hard | pressure solver that scales; same result on any number of threads; rules for voids and drops | the surface; stable collision at metal viscosity; walls | shelves and ties; telling gates from runners |
 | Missing before use | wall friction, closing time for voids, multigrid | a stable scheme, then all that A misses | warnings and limits of validity |
@@ -223,17 +275,26 @@ that could carry heat, so it can only give the time at which each place filled.
 - Single splashes, largest speeds in the field, pressure peaks at impact.
 - A result at 4 voxels per wall wherever a stream turns, separates or thins out.
 - The agreement of two grids or two methods as proof. It shows consistency, not truth.
-- The limit `S` below 0.2 for C: ten runs on one coarse grid.
+- The limit `S` = 0.2 for C: a few runs on one coarse grid, judged against A, not against metal.
 - The large-casting costs of A and B.
 
 ## 14. How to repeat
 
 From `studies/filling-method`, after `uv sync --all-packages --locked` in the repository. A C++20 compiler is needed.
 
-    uv run python -m common.run vof --n 4 8
+    uv run python -m common.run vof --n 4 8            # minutes
     uv run python -m common.run lbm --n 4 8
     uv run python -m common.run quasistatic --n 4 8 16 --set model=combined --tag _combined
+    uv run python -m common.run quasistatic --n 4 8 16 --set model=pools --tag _pools
+    uv run python -m common.run vof --case plate plate_two_ingates ring --n 16      # two hours
+    uv run python -m common.run lbm --case plate ring --n 16                        # half an hour
+    uv run python -m vof.study ducts       # the pressure inlet
+    uv run python -m quasistatic.traps     # the repaired defects of C
     uv run python -m report.evaluate       # data/summary.json
+    uv run python -m report.preview        # data/preview.json
+    uv run python -m report.tables         # the tables of sections 6 and 11
     uv run python -m report.pictures 8     # report/images/
+
+The known cases at n = 16 run the same way with `--case`. The tests of the reviews that are not listed here were done with scripts that are not in the repository.
 
 Raw records are not in git; `data/summary.json` holds the numbers of every run.

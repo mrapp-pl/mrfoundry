@@ -1,6 +1,6 @@
 # Review of candidate B (free-surface lattice Boltzmann, D3Q19)
 
-A second person's check of `solver.cpp`, `solver.py`, `study.py` and the claims in `NOTES.md`. All material values are
+An independent check of `solver.cpp`, `solver.py`, `study.py` and the claims in `NOTES.md`. All material values are
 fictitious. No book value was used: every reference is a balance, a symmetry or a solution computed here. `n` = cells
 across 12 mm (or the reference length of a case). "Disturbed": small irregularities were added to the starting velocity.
 

@@ -17,7 +17,9 @@ PAIRS = (
     ("B 4, 8", "lbm n4 - lbm n8"),
     ("B 8, 16", "lbm n8 - lbm n16"),
     ("A, B at 8", "lbm n8 - vof n8"),
-    ("A, C at 8", "quasistatic n8 - vof n8"),
+    ("A, B at 16", "lbm n16 - vof n16"),
+    ("A, C `pools` at 8", "pools n8 - vof n8"),
+    ("A, C `combined` at 8", "quasistatic n8 - vof n8"),
 )
 
 
@@ -27,7 +29,10 @@ def _short(x: float) -> str:
 
 def arrival(summary: dict[str, Any]) -> list[str]:
     """Mean change of the fill times in percent / common part of the last tenth to fill."""
-    rows = ["| Casting | " + " | ".join(p[0] for p in PAIRS) + " |", "|---" * 7 + "|"]
+    rows = [
+        "| Casting | " + " | ".join(p[0] for p in PAIRS) + " |",
+        "|---" * (len(PAIRS) + 1) + "|",
+    ]
     for name in CASTINGS:
         cells = []
         for _, pair in PAIRS:

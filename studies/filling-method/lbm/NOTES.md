@@ -4,7 +4,7 @@ A prototype that fills a mold with liquid metal by moving populations of particl
 grid. This file explains the equations, the scheme, every tuning number, what was measured and
 what must not be trusted. It can be read without any other text of the study.
 
-> **Read `REVIEW.md` first.** A second person found that this scheme makes motion out of nothing and
+> **Read `REVIEW.md` first.** An independent review found that this scheme makes motion out of nothing and
 > that its rising surface breaks up into a checkerboard of full and empty cells. The study therefore
 > does not recommend this prototype. These statements below are **wrong or too strong**; the text
 > was left as its author wrote it, except for section 1:

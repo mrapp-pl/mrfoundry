@@ -1,6 +1,6 @@
 # Review of candidate C (quasi-static filling)
 
-Checked on 2026-12-25, 01:07 to 01:33 UTC, by someone who did not write the code. The code was not
+Checked on 2026-12-25, 01:07 to 01:33 UTC, by an author who did not write the code. The code was not
 changed. Every material value is **fictitious**. One thread per run on 4 CPUs shared with other
 studies (load 2.8 to 4.0). For about ten minutes two runs of this review overlapped by mistake; that
 affects times only. The timing in "Cost" was made afterward, one run at a time.

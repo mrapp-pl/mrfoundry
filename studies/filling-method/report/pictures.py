@@ -22,15 +22,15 @@ TARGET = ROOT / "report" / "images"
 NAMES = {
     "vof": "A: volume of fluid",
     "lbm": "B: lattice Boltzmann",
-    "quasistatic": "C: quasi-static",
+    "quasistatic": "C: quasi-static, pools",
 }
 SECTION = {"ring": 2}
 """The axis across the picture; the plate, the steps and the sprue are cut across y."""
 
 
 def _find(folder: str, method: str, stem: str, kind: str) -> Path | None:
-    """A file of a run; the default model of C may carry its name as a tag."""
-    for tag in ("", "_combined"):
+    """A file of a run; C is shown with its model ``pools``."""
+    for tag in ("", "_pools"):
         path = ROOT / folder / method / f"{stem}{tag}.{kind}"
         if path.exists():
             return path
@@ -101,7 +101,7 @@ def moments(name: str, n: int, picks: tuple[int, ...]) -> None:
             ax.imshow(liquid, origin="lower", cmap="Blues", vmin=0, vmax=1)
             wall = (kind == CellType.WALL) | (kind == CellType.SLIP)
             ax.imshow(np.where(wall, 0.6, np.nan), origin="lower", cmap="gray", vmin=0, vmax=1)
-            ax.set_title(f"{method}, {f['snapshot_times_s'][k]:.3g} s", fontsize=9)
+            ax.set_title(f"{NAMES[method][0]}, {f['snapshot_times_s'][k]:.3g} s", fontsize=9)
             ax.set_xticks([])
             ax.set_yticks([])
     fig.savefig(TARGET / f"moments_{name}_n{n}.png", dpi=110)

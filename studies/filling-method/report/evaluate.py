@@ -219,18 +219,19 @@ def main() -> None:
         keep = ["options", "shape", "open_cells", "dx_m", "end_time_s", "steps", "wall_clock_s"]
         keep += ["seconds_per_open_cell_and_step", "bytes_per_grid_cell"]
         summary["runs"][f"{method}/{stem}"] = {k: record[k] for k in keep} | evaluate(record)
-        # The default model of the quasi-static method may carry its name as a tag.
-        name, _, rest = stem.removesuffix("_combined").rpartition("_n")
+        # The models of the quasi-static method carry their name as a tag.
+        name, _, rest = stem.removesuffix("_combined").removesuffix("_pools").rpartition("_n")
+        label = "pools" if stem.endswith("_pools") else method
         archive = ROOT / "out" / method / f"{stem}.npz"
         if name in CASTINGS and rest.isdigit() and archive.exists():
             with np.load(archive) as data:
                 n = int(rest)
-                fields[method, name, n] = on_coarse_grid(data["arrival_s"], n)
+                fields[label, name, n] = on_coarse_grid(data["arrival_s"], n)
                 late = np.where(
                     np.isnan(data["settled_s"]), record["end_time_s"], data["settled_s"]
                 )
                 late = np.where(data["cell_type"] == 0, late, np.nan)
-                settled[method, name, n] = on_coarse_grid(late, n)
+                settled[label, name, n] = on_coarse_grid(late, n)
                 if name == "ring":
                     summary["runs"][f"{method}/{stem}"]["floor_meeting"] = ring_floor_meeting(
                         data["arrival_s"], n
