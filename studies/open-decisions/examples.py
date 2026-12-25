@@ -202,6 +202,24 @@ def tessellation() -> None:
         print(f"  {name}: exact V = {volume / 1e3:.5g} cm3, M = {volume / area:.4g} mm")
         show(text, "volume", "warning")
         show(mrf("analyze", "round.mrcast", "--spacing-mm", "4"), "^modulus:", "warnings:")
+    bore()
+
+
+def bore() -> None:
+    """#2215: a block with a round bore, which the facets make too narrow."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    from mrfoundry.cad.step_io import write_step
+
+    axis = gp_Ax2(gp_Pnt(0.03, 0.03, 0.0), gp_Dir(0, 0, 1))
+    tool = BRepPrimAPI_MakeCylinder(axis, 0.025, 0.2).Shape()
+    shape = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(0.06, 0.06, 0.2).Shape(), tool).Shape()
+    write_step(shape, WORK / "bore.step")
+    exact = 60 * 60 * 200 - np.pi * 25**2 * 200
+    print(f"  block 60 x 60 x 200 mm, bore 50 mm: exact V = {exact / 1e3:.5g} cm3")
+    show(mrf("import", "bore.step", "-o", "bore.mrcast", "--force"), "volume", "warning")
 
 
 def versions() -> None:
@@ -295,6 +313,11 @@ def corner() -> None:
         angle = np.degrees(2 * np.arcsin(rate))
         print(f"    a wall opens by less than {angle:.0f} degrees; at most 1 million cells")
         print("     corner:", walls(solid, None, exact_mm=exact, max_cells=1_000_000))
+        for leg in (30.0, 120.0):
+            other = trimesh.Trimesh(points * [1, 1, leg / 50], solid.faces)
+            ball = round(6 * other.volume / other.area, 2)
+            text = walls(other, None, exact_mm=ball, max_cells=1_000_000)
+            print(f"     corner, third leg {leg:.0f} mm:", text)
         for base, top in ((10, 10), (10, 6), (14, 6)):
             print(f"     rib {base} to {top} mm:", walls(rib(base, top), None, exact_mm=float(top)))
     generate.EDGE_GROWTH_RATE = today  # type: ignore[misc]
@@ -307,6 +330,13 @@ def corner() -> None:
         text = mrf("analyze", "corner.mrcast", *options)
         print(f"    mrf analyze {' '.join(options)}: {time.perf_counter() - begin:.0f} s")
         show(text, "^spacing", "^thinnest", "^modulus:", "^warnings:")
+
+
+def round_riser() -> trimesh.Trimesh:
+    """A cylinder of 64 facets, diameter 40 mm. The false reports depend on its place."""
+    solid = trimesh.creation.cylinder(20, 60, sections=64)
+    solid.apply_translation((295, 25, 30))
+    return solid
 
 
 def overlap() -> None:
@@ -333,18 +363,24 @@ def overlap() -> None:
     today = shells._PIERCE_TOLERANCE_FRACTION
     for fraction in (today, 1e-6, 1e-5):
         shells._PIERCE_TOLERANCE_FRACTION = fraction  # type: ignore[misc]
-        row = []
-        for depth_mm in (0.0, 0.001, 0.01, 0.1):
-            hits = 0
-            for turn in turns(40):
-                lower, upper = box((100, 100, 40)), box((50, 50, 60), (25, 25, 40 - depth_mm))
-                pair = trimesh.util.concatenate([lower, upper])
-                # Single precision, as in a binary STL file.
-                points = (np.asarray(pair.vertices) @ turn.T).astype(np.float32) * 1e-3
-                mesh = SurfaceMesh.from_arrays(points.astype(np.float64), np.asarray(pair.faces))
-                hits += bool(shells.overlapping_shells(mesh, shells.find_shells(mesh)))
-            row.append(f"{depth_mm} mm: {hits}/40")
-        print(f"    limit {fraction:g} of the diagonal, reported at depth", ", ".join(row))
+        for name, lower, upper, depths_mm in (
+            ("box on box", box((100, 100, 40)), box((50, 50, 60)), (0.0, 0.001, 0.01, 0.1)),
+            ("round riser on a long plate", box((800, 100, 30)), round_riser(), (0.0, 0.001, 0.01)),
+        ):
+            row = []
+            for depth_mm in depths_mm:
+                raised = upper.copy()
+                raised.apply_translation((25, 25, lower.bounds[1][2] - depth_mm))
+                pair = trimesh.util.concatenate([lower, raised])
+                hits = 0
+                for turn in turns(40):
+                    # Single precision, as in a binary STL file.
+                    points = (np.asarray(pair.vertices) @ turn.T).astype(np.float32)
+                    faces = np.asarray(pair.faces)
+                    mesh = SurfaceMesh.from_arrays(points.astype(np.float64) * 1e-3, faces)
+                    hits += bool(shells.overlapping_shells(mesh, shells.find_shells(mesh)))
+                row.append(f"{depth_mm} mm: {hits}/40")
+            print(f"    limit {fraction:g}, {name}, reported at depth", ", ".join(row))
     shells._PIERCE_TOLERANCE_FRACTION = today  # type: ignore[misc]
 
 
