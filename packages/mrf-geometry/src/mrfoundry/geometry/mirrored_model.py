@@ -22,8 +22,9 @@ rounding does: far from the origin, a recess in the cut face that is shallower t
 Cut faces beside the plane. A second leg or a riser of its own may be cut a hair off the plane of
 the first. Mirrored, it would leave a slit that cools the casting. So the model is refused when a
 face almost parallel to the plane comes closer to it than :data:`_NEAR_PLANE` of the bounding-box
-diagonal. No mold holds a gap or a wall of twice that. A round or a slope that runs into the cut
-face almost in its plane is refused too.
+diagonal. Nothing sound is lost: no mold holds a gap or a wall of twice that. For the same reason a
+finely meshed round that touches the plane, and a slope that runs into the cut face almost in its
+plane, are refused.
 
 What this cannot see:
 
@@ -31,6 +32,9 @@ What this cannot see:
   is twice the casting. The caller has to show the user which face was left out.
 * A body drawn whole beside a cut casting, for example a riser that reaches past the plane: the
   plane is then the far side of that body.
+* A second cut face farther from the plane than that, or tilted more than
+  :data:`_MAX_UNEVEN_SLOPE` against it: it is mirrored as casting surface. The modulus is then too
+  small, by 5 % for a U with one leg 0.12 mm short, and the analysis may give no warning.
 * A flat face of the casting that lies in the same plane as the cut is left out as well. The two
   parts are then joined there, although the casting has a surface, or two bodies that touch.
 
@@ -112,6 +116,8 @@ def mirrored_model(mesh: SurfaceMesh, cut_sides: Collection[ModelSide]) -> Surfa
             f"cut_sides takes a collection of sides, got the text {cut_sides!r}; use "
             "[ModelSide.Y_MIN], for example"
         )
+    # An iterator would be empty after the first look at it.
+    cut_sides = tuple(cut_sides)
     unknown = [side for side in cut_sides if side not in list(ModelSide)]
     if unknown:
         raise ValueError(f"unknown side {unknown[0]!r}; the sides are {', '.join(ModelSide)}")
@@ -205,7 +211,8 @@ def _check_flat(
     if np.any(beside):
         farthest_m = float(distances_m[near][beside].max())
         raise ValueError(
-            f"the model is not cut flat on the side {side}: a face almost parallel to the plane of "
-            f"symmetry reaches {farthest_m * 1e3:.3g} mm away from it, so the two parts would not "
-            "fit together; cut the whole part exactly at one plane, or draw the whole model"
+            f"the model cannot be mirrored at the side {side}: a face almost parallel to the plane "
+            f"of symmetry lies beside it, up to {farthest_m * 1e3:.3g} mm away. Either it is "
+            "part of a cut that is not flat: cut the whole part exactly at one plane; or it bounds a "
+            "gap or a wall too thin to cast: draw the whole model"
         )

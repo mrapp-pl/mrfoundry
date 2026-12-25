@@ -182,6 +182,12 @@ def test_no_side_gives_the_mesh_itself() -> None:
     assert mirrored_model(mesh, []) is mesh
 
 
+def test_the_sides_may_come_from_a_generator() -> None:
+    sides = (side for side in [ModelSide.Y_MIN])
+    result = mirrored_model(_mesh(_solid(*HALF)), sides)  # type: ignore[arg-type]
+    assert result.volume_m3 == pytest.approx(0.9e-3, rel=1e-12)
+
+
 def test_wrong_sides_are_refused() -> None:
     mesh = _mesh(_solid(*HALF))
     with pytest.raises(ValueError, match="only one side per axis"):
@@ -200,7 +206,7 @@ def test_a_side_without_a_flat_face_is_refused() -> None:
     solid = _solid(*HALF)
     vertices = np.array(solid.vertices)
     vertices[:, 1] += vertices[:, 0] * np.tan(np.radians(0.1))
-    with pytest.raises(ValueError, match="not cut flat on the side y_min"):
+    with pytest.raises(ValueError, match="mirrored at the side y_min: a face almost parallel"):
         mirrored_model(SurfaceMesh.from_arrays(vertices, solid.faces), [ModelSide.Y_MIN])
 
 
@@ -209,7 +215,7 @@ def test_a_cut_face_that_is_not_flat_throughout_is_refused() -> None:
     vertices = np.array(solid.vertices)
     corner = np.flatnonzero((vertices == (0.1, 0.0, 0.0)).all(axis=1))
     vertices[corner, 1] = 2e-5
-    with pytest.raises(ValueError, match=r"not cut flat on the side y_min.* 0\.02 mm away"):
+    with pytest.raises(ValueError, match=r"mirrored at the side y_min.* 0\.02 mm away"):
         mirrored_model(SurfaceMesh.from_arrays(vertices, solid.faces), [ModelSide.Y_MIN])
 
 
@@ -222,7 +228,7 @@ def test_an_open_surface_is_refused() -> None:
 @pytest.mark.parametrize("step_m", [-1e-4, -1e-6, 1e-7, 1e-6, 1e-5, 1e-4])
 def test_a_second_cut_face_beside_the_plane_is_refused(step_m: float) -> None:
     # Two legs of a U, and a riser that is a body of its own. Mirrored, the second face would leave
-    # a slit that cools the casting: the modulus was 5 to 13 % too small.
+    # a slit that cools the casting: the modulus was 5 % and more too small.
     legs = _solid(
         ((-0.1, 0.0, 0.0), (-0.04, 0.1, 0.06)),
         ((0.04, step_m, 0.0), (0.1, 0.1, 0.06)),
@@ -230,7 +236,7 @@ def test_a_second_cut_face_beside_the_plane_is_refused(step_m: float) -> None:
     )
     riser = _solid(((-0.03, step_m, 0.03), (0.03, 0.03, 0.08)))
     for part in (_mesh(legs), _mesh(_solid(HALF[0]), riser)):
-        with pytest.raises(ValueError, match="not cut flat on the side y_min"):
+        with pytest.raises(ValueError, match="mirrored at the side y_min: a face almost parallel"):
             mirrored_model(part, [ModelSide.Y_MIN])
 
 
@@ -240,8 +246,10 @@ def test_a_void_that_ends_just_before_the_plane_is_refused() -> None:
         mirrored_model(_mesh(_solid(*HALF), void), [ModelSide.Y_MIN])
 
 
-def test_a_gap_that_a_mold_can_hold_is_kept() -> None:
-    half = _mesh(_solid(HALF[0]), _solid(((-0.03, 0.001, 0.05), (0.03, 0.03, 0.08))))
+@pytest.mark.parametrize("gap_m", [0.00013, 0.001])
+def test_a_face_farther_from_the_plane_is_kept(gap_m: float) -> None:
+    # Of a part of 200 mm, 0.12 mm is the limit. A second cut face beyond it is not noticed either.
+    half = _mesh(_solid(HALF[0]), _solid(((-0.03, gap_m, 0.05), (0.03, 0.03, 0.08))))
     result = mirrored_model(half, [ModelSide.Y_MIN])
     assert len(find_shells(result).shells) == 3
 
@@ -263,7 +271,7 @@ def test_a_slope_that_runs_into_the_cut_face_almost_in_its_plane(
     part = SurfaceMesh.from_arrays(vertices, np.array(faces))
     assert part.is_watertight
     if refused:
-        with pytest.raises(ValueError, match="not cut flat"):
+        with pytest.raises(ValueError, match="a face almost parallel"):
             mirrored_model(part, [ModelSide.Y_MIN])
     else:
         result = mirrored_model(part, [ModelSide.Y_MIN])
@@ -279,6 +287,21 @@ def test_the_corners_of_the_cut_face_lie_exactly_in_the_plane() -> None:
     near = np.abs(result.vertices_m[:, 1]) < 1e-6
     assert near.any()
     np.testing.assert_array_equal(result.vertices_m[near, 1], 0.0)
+
+
+@pytest.mark.parametrize(("roundings", "accepted"), [(3.5, True), (4.5, False)])
+def test_how_far_a_corner_may_lie_off_the_plane(roundings: float, accepted: bool) -> None:
+    solid = _solid(*HALF)
+    vertices = np.array(solid.vertices)
+    corner = np.flatnonzero((vertices == (0.1, 0.0, 0.0)).all(axis=1))
+    # The largest coordinate is 0.1 m.
+    vertices[corner, 1] = roundings * float(np.finfo(np.float32).eps) * 0.1
+    half = SurfaceMesh.from_arrays(vertices, solid.faces, merge_vertices=False)
+    if accepted:
+        assert mirrored_model(half, [ModelSide.Y_MIN]).is_watertight
+    else:
+        with pytest.raises(ValueError, match="a face almost parallel"):
+            mirrored_model(half, [ModelSide.Y_MIN])
 
 
 def test_a_corner_of_no_triangle_does_not_move_the_plane() -> None:
