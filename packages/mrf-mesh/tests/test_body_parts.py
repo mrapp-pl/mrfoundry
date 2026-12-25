@@ -256,3 +256,47 @@ def test_bare_triangles_and_several_label_arrays_give_the_same() -> None:
     assert attribute_volumes(grid, (_bands(grid), labels), mesh)[1] == alone
     triangles = attribute_surface(grid, labels, mesh.triangles_m)
     assert triangles == attribute_surface(grid, labels, mesh)
+
+
+def test_an_edge_through_voxel_centers_along_the_shift_of_the_fill_keeps_the_parts() -> None:
+    # The fill moves the centers in this direction. Whether an edge along it passes a center on the
+    # left or on the right depends on the rounding, and that on the box of cells.
+    angle = math.atan2(math.sqrt(3.0), math.sqrt(2.0))
+    cos, sin = math.cos(angle), math.sin(angle)
+    turn = np.array([[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
+    frame: tuple[Box, ...] = (((0, 0, 0), (40, 40, 40)), ((0, 0, 45), (150, 120, 55)))
+    rest = _model(*frame)
+    bar = _box(((0, 0, 0), (30, 20, 25)))
+    for x_mm in (72.5, 77.5, 82.5):
+        for y_mm in np.arange(42.5, 80.0, 5.0):
+            vertices = bar.vertices_m @ turn.T + np.array([x_mm, y_mm, 5.0]) / 1e3
+            mesh = SurfaceMesh.from_arrays(
+                np.concatenate([rest.vertices_m, vertices]),
+                np.concatenate([rest.faces, bar.faces + len(rest.vertices_m)]),
+                merge_vertices=False,
+            )
+            grid = generate_voxel_grid(mesh, 0.005).grid
+            parts = body_parts(grid, [_bands(grid)], mesh)
+            assert len(parts) == 3
+
+
+def test_the_whole_casting_and_its_zones_never_mix_the_two_ways_to_take_the_volume() -> None:
+    # Each block has a second body inside it. Two of these pairs meet in one voxel, which only the
+    # calculation of the whole casting cannot take apart.
+    pairs: tuple[Box, ...] = (
+        BLOCK,
+        ((20, 20, 20), (40, 40, 40)),
+        ((61, 0, 0), (121, 60, 60)),
+        ((81, 20, 20), (101, 40, 40)),
+    )
+    mesh = _model(*pairs)
+    grid = generate_voxel_grid(mesh, 0.005).grid
+    zones = _regions(grid, (pairs[0], pairs[2]))
+    alone = attribute_volume(grid, zones, mesh)
+    assert alone.method is VolumeMethod.CUT_CELL_FRACTIONS
+    assert [alone.region_volume_m3(k) for k in (1, 2)] == pytest.approx(
+        [_volume_m3(BLOCK)] * 2, rel=RTOL
+    )
+    assert alone.overlap_volume_m3 == pytest.approx(2 * _volume_m3(pairs[1]), rel=1e-6)
+    together = attribute_volumes(grid, (zones, grid.mask.astype(np.int64)), mesh)
+    assert [volumes.fallback for volumes in together] == [VolumeFallback.UNDETERMINED_CELLS] * 2

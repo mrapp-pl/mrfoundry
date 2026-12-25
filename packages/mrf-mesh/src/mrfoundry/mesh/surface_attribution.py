@@ -1082,7 +1082,8 @@ def attribute_label_arrays(
     """:func:`attribute_labels` of each of ``label_arrays``, in their order.
 
     The results equal those of separate calls. The samples of the surface, the test for inner
-    faces and the voxels around the samples do not depend on the labels and are found once.
+    faces and the voxels around the samples do not depend on the labels and are found once (once
+    per body and once for the whole casting when only some of the arrays divide it).
     """
     joined = joined_surface(
         surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)

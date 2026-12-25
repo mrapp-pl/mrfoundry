@@ -44,7 +44,8 @@ class BodyPart:
     """One separate body of a casting.
 
     Attributes:
-        cells: The box of cells around the body, as slices of the axes of the whole grid.
+        cells: The box of cells around the body, as slices of the axes of the whole grid. In a rare
+            case of rounding it is the whole grid (see :func:`body_parts`).
         grid: The voxels of the body in this box, on the same lattice as the whole grid.
         mesh: The surface of the whole casting.
         in_body: The triangles of ``mesh`` that belong to the body.
@@ -99,6 +100,20 @@ def body_parts(
     body_of_face = separate_bodies(mesh, structure)
     if not body_of_face.any():
         return ()
+    # The fill rounds the coordinates in its own box. An edge that runs exactly through a voxel
+    # center along the direction in which the fill moves the centers can then fall on the other
+    # side of it, and the voxels of the small boxes are not together the mask. Those of the whole
+    # grid, which has the rounding of the mask, are.
+    return _filled(grid, mesh, body_of_face, small_boxes=True) or _filled(
+        grid, mesh, body_of_face, small_boxes=False
+    )
+
+
+def _filled(
+    grid: VoxelGrid, mesh: SurfaceMesh, body_of_face: NDArray[np.integer[Any]], *, small_boxes: bool
+) -> tuple[BodyPart, ...]:
+    """The bodies, each filled in the box around it or in the whole grid; none when their voxels
+    are not together those of the mask, or when two of them share one."""
     largest_m = max_abs_coordinate_m(mesh.triangles_m)
     seen = np.zeros(grid.shape, dtype=bool)
     parts = []
@@ -109,6 +124,9 @@ def body_parts(
         cells = _box_of(grid, triangles_m)
         if cells is None:
             return ()
+        if not small_boxes:
+            x, y, z = (slice(0, count) for count in grid.shape)
+            cells = (x, y, z)
         layout = GridLayout(
             origin_m=_corner_m(grid, cells),
             spacing_m=grid.spacing_m,

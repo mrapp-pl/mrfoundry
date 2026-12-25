@@ -104,7 +104,8 @@ the grid: a few arrays of one tile, the block of (triangle, column) pairs, and t
 voxel units (:mod:`mrfoundry.mesh.volume_fractions`, "Memory"). Metal far from every voxel of the
 mask is collected until there are ``_FAR_VOXELS`` such voxels, and then given to its regions; the
 border voxels of the mask are searched about a million at a time.
-To tell separate bodies apart takes one mask of the grid and one of the box around every body.
+Only telling separate bodies apart takes memory that grows with the grid: one byte per cell, and
+one per cell of the box around every body.
 
 Measured with ``tracemalloc`` on a 100 mm cube, a cylinder of that size and a plate of 400 x 400
 x 20 mm, both also tilted, and one box in another: 56 to 152 MB on 1 million cells, 44 to 152 MB
@@ -258,8 +259,8 @@ def attribute_volumes(
 ) -> tuple[VolumeAttribution, ...]:
     """:func:`attribute_volume` of each of ``label_arrays``, in their order.
 
-    The results equal those of separate calls, and all of them take the volume the same way. The
-    fractions do not depend on the labels and are computed once.
+    All of them take the volume the same way: when one has to count voxels, all do. Otherwise the
+    results equal those of separate calls.
     """
     arrays = [checked_labels(grid, labels) for labels in label_arrays]
     parts = _body_parts(grid, arrays, surface)
