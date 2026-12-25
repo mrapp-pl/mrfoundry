@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import distance_field_m
@@ -46,7 +47,8 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
-from mrfoundry.project import load_project, save_project
+from mrfoundry.project import AnalysisWarning, load_project, save_project
+from mrfoundry.report import render_html
 from mrfoundry.workflow import (
     analyze_hot_spots,
     import_casting_model_from_project,
@@ -210,6 +212,88 @@ def test_the_notice_of_an_old_distance_field_comes_first(
     assert lines[1:] == _stored_warning_lines(old, 1)
     assert len(lines) > 1  # there are stored ones
     assert _warning_total(captured.out) == len(lines)
+
+
+# The text of the warning about overlapping bodies up to #2561, for the project below.
+OLD_OVERLAP_TEXT = (
+    "2 of the 2 closed shells of the surface (separate bodies) intersect or lie inside one "
+    "another; the analysis uses their union, but the volume enclosed by the surface (0.000224 m3) "
+    "counts the overlap more than once; merge the bodies in CAD if they form one casting"
+)
+
+
+def _filled_void_project(folder: Path) -> Path:
+    """A fictitious 60 mm block with a 20 mm void whose normals point the wrong way."""
+    block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [60.0, 60.0, 60.0]])
+    void = trimesh.creation.box(bounds=[[20.0, 20.0, 20.0], [40.0, 40.0, 40.0]])
+    stl, project = folder / "void.stl", folder / "void.mrcast"
+    trimesh.util.concatenate([block, void]).export(stl)  # type: ignore[no-untyped-call]
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4"]) == cli.EXIT_OK
+    return project
+
+
+def test_a_reworded_import_warning_is_printed_once_in_the_words_of_today(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2642: the old text advised to merge a void, the new one advises against it."""
+    project = _filled_void_project(tmp_path)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    new = capsys.readouterr()
+    (today,) = _warning_lines(new.err)
+    assert "do not merge it, which would delete it" in today
+
+    loaded = load_project(project)
+    (record,) = loaded.project.analyses
+    (overlap,) = record.warnings
+    assert overlap.message != OLD_OVERLAP_TEXT
+    reworded = overlap.model_copy(update={"message": OLD_OVERLAP_TEXT})
+    # Neither comes from reading this model: one of its import, one that only shares the code.
+    gone = AnalysisWarning(code="unit_ignored", message="fictitious unit", quantity="import")
+    other = AnalysisWarning(code=overlap.code, message="fictitious other", quantity="other")
+    old = tmp_path / "old.mrcast"
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(old, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "project.json":
+                data = json.loads(content)
+                data["analyses"][0]["warnings"] = [
+                    warning.model_dump(mode="json") for warning in (reworded, gone, other)
+                ]
+                content = json.dumps(data).encode()
+            target.writestr(name, content)
+    assert cli.main(["hot-spots", str(old)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert _warning_lines(captured.err) == [
+        "warning: fictitious unit",
+        "warning: fictitious other",
+        today,
+    ]
+    assert _warning_total(captured.out) == 3
+
+    # The report: the text of today stays with its figures, the old advice is gone.
+    assert today.removeprefix("warning: ") in render_html(loaded, project_sha256="0" * 64)
+    report = render_html(load_project(old), project_sha256="0" * 64)
+    assert "merge the bodies in CAD" not in report
+    assert "fictitious unit" in report
+
+
+def test_an_import_warning_in_the_words_of_today_keeps_its_place(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The import warning is stored before those of the grid, and is printed there."""
+    small = [
+        ((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004)),
+        ((0.00041, 0.0, 0.0), (0.0008, 4e-4, 4e-4)),
+    ]
+    project = _project(tmp_path, small, "small", spacing_mm="0.045")
+    stored = _stored_warning_lines(project, 1)
+    assert len(stored) > 1
+    assert load_project(project).project.analyses[0].warnings[0].quantity == "import"
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    assert _warning_lines(capsys.readouterr().err)[: len(stored)] == stored
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
