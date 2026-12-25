@@ -21,3 +21,8 @@ and the temperature step per voxel. It has no fitted factor. Only its limit is c
 The 12 cases of `new_cases` in the tool, each with 4, 8 and 16 voxels across the wall: a peritectic-like step (plate,
 cube, chill), a eutectic share of 5, 15 and 40 % (plate, T joint, cube, chill), a long tail (cube, chill) and an even
 range of 30 K. All are fictitious.
+
+## Limit, chosen on the old cases
+
+**1.5 %**, before any new case was run. With it the new measure is silent in 9 of the 15 good runs in which the present
+warning comes, and in none of the 45 bad ones. The choice is narrow: 1 % is silent in only 7, and 2 % misses a bad run.
