@@ -66,8 +66,8 @@ _PART21_TOKEN = re.compile(
 
 # A whole string as the standard says: every apostrophe inside it is doubled.
 _PART21_STRING = re.compile(rb"'(?:[^']++|'')*+'")
-# The start of an instance after the end of another one.
-_NEXT_INSTANCE = re.compile(rb";\s*+#([0-9]+)\s*+=")
+# The start of an instance, also with a comment before the ``=``.
+_INSTANCE_START = re.compile(rb"#[0-9]++\s*+(?:=|/\*)")
 
 # OCCT keeps an instance name in a signed 32-bit integer: a larger number wraps to another name.
 _LARGEST_NAME = 2**31 - 1
@@ -83,11 +83,11 @@ def _instance_references(data: bytes) -> dict[int, list[int]]:
 
     When a comment or a tab follows a string, OCCT misses the end of the string and takes the
     text up to a later one as its content, without a message. The instances in that text are
-    listed last, without references, so the list is longer than the model of OCCT.
+    listed last, as -1, -2 and so on, so the list is longer than the model of OCCT.
     """
     references: dict[int, list[int]] = {}
     current: list[int] | None = None
-    swallowed: list[int] = []
+    swallowed = 0
     for match in _PART21_TOKEN.finditer(_without_optional_sections(data)):
         name, reference, string = match["name"], match["reference"], match["string"]
         if name is not None:
@@ -97,13 +97,13 @@ def _instance_references(data: bytes) -> dict[int, list[int]]:
                 current.append(int(reference))
         elif string is not None:
             if _PART21_STRING.fullmatch(string) is None:
-                swallowed.extend(int(start[1]) for start in _NEXT_INSTANCE.finditer(string))
+                after_instance = string.partition(b";")[2]
+                swallowed += len(_INSTANCE_START.findall(after_instance))
         elif match["end"] is not None:
             break
         elif match[0] == b";":
             current = None
-    for name in swallowed:  # at the end, so that the others keep their positions
-        references.setdefault(name, [])
+    references.update((-number, []) for number in range(1, swallowed + 1))
     return references
 
 
@@ -122,7 +122,7 @@ def _checked_references(file_path: Path, entity_count: int) -> dict[int, list[in
         name
         for instance, names in references.items()
         for name in (instance, *names)
-        if not 1 <= name <= _LARGEST_NAME
+        if name == 0 or name > _LARGEST_NAME
     ]
     if unusable:
         raise StepError(

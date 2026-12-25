@@ -90,6 +90,25 @@ def test_a_lost_solid_behind_a_name_that_wraps_is_refused(box_text: str, tmp_pat
         read_step(path)
 
 
+@pytest.mark.parametrize("gap", ["/* c */", "\t"])
+@pytest.mark.parametrize(
+    "swallowed",
+    ["/* c */\n#9300 =", "#9300/* c */=", "#9300 ="],
+)
+@pytest.mark.parametrize("used_again", [False, True])
+def test_a_lost_solid_behind_a_swallowed_entity_is_refused(
+    box_text: str, gap: str, swallowed: str, used_again: bool, tmp_path: Path
+) -> None:
+    # OCCT takes the relationship #9300 for a part of the name before it.
+    text = _behind_a_chain(box_text).replace(
+        "#9300 =", _point("#9500").replace("''", f"'a'{gap}") + swallowed
+    )
+    path = tmp_path / "part.step"
+    path.write_text(_last(text, _point("#9300")) if used_again else text, encoding="latin-1")
+    with pytest.raises(StepError, match=r"^STEP file has "):
+        read_step(path)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -171,7 +190,8 @@ def test_checked_references_are_those_of_the_text(tmp_path: Path) -> None:
         (b"/* END-ISO-10303-21; */#2=B();", {2: []}),
         (b"#1=A('it's; END-ISO;' ,#2);\n#2=B('');", {1: [2], 2: []}),
         # OCCT misses the end of the first string, and #2 becomes a part of it.
-        (b"#1=A('a'/**/,#3);\n#2=B('b');\n#3=C(#1);", {1: [], 3: [1], 2: []}),
+        (b"#1=A('a'/**/,#3);\n#2=B('b');\n#3=C(#1);", {1: [], 3: [1], -1: []}),
+        (b"#1=A('a'\t,#3);/* c */ #2/**/=B('b');\n#2=C();", {1: [], 2: [], -1: []}),
     ],
 )
 def test_references_end_where_occt_stops(data: bytes, expected: dict[int, list[int]]) -> None:
@@ -180,7 +200,7 @@ def test_references_end_where_occt_stops(data: bytes, expected: dict[int, list[i
     assert list(references) == list(expected)
 
 
-@pytest.mark.parametrize("text", [b"'", b"'a' ", b"';#5=", b"/* ", b"END-ISO-"])
+@pytest.mark.parametrize("text", [b"'", b"'a' ", b"';#5=", b"/* ", b"END-ISO-", b";#5/*"])
 def test_repeated_text_does_not_stall_the_scan(text: bytes) -> None:
     # A search that starts again at each repetition takes minutes.
-    assert _instance_references(b"#5=A(" + text * 40_000) == {5: []}
+    assert _instance_references(b"#5=A(" + text * 40_000)[5] == []
