@@ -88,7 +88,7 @@ struct Report {
     double lowest_k, highest_k;
     double phase_s[kPhases];
     std::int64_t cycles;
-    std::int64_t swept_cells;  // cells visited by the sweeps of the finest grid
+    std::int64_t swept_cells;  // cells in the rows that the half sweeps of the finest grid visited
 };
 
 class Solver {
@@ -103,6 +103,10 @@ public:
     double low_k, high_k;
     std::vector<float> kx, ky, kz;  // W/K / V * weight, to the next cell along the axis
     std::vector<Level> coarse;
+    // By color and row of cells along z: the largest change (times stiffness, in K) in the last
+    // half sweep, and the sum of those of the neighbors since the row was solved.
+    std::vector<double> moved[2], pending[2];
+    std::vector<double> stiffest;  // largest stiffness (sum of K over the capacity) in a row
     std::vector<float> zero_k;
     std::vector<double> zero_t;
     int threads = 1;
@@ -250,12 +254,29 @@ public:
 
     // One nonlinear Gauss-Seidel sweep over the cells of one color. Returns the largest change of
     // a temperature times the stiffness of its cell: the size of the residual it leaves next door.
-    double sweep(int color, const double* b, double* t) {
+    // A row whose neighbors have hardly moved since its last visit is left out.
+    double sweep(int color, const double* b, double* t, double tolerance_k, std::int64_t& visited) {
+        std::vector<std::int64_t> count(static_cast<size_t>(threads), 0);
         std::vector<double> largest(static_cast<size_t>(threads), 0.0);
         planes(nx, [&](size_t begin, size_t end, size_t thread) {
             double worst = 0.0;
+            const std::vector<double>& other = moved[1 - color];
             for (size_t x = begin; x < end; ++x) {
                 for (size_t y = 0; y < ny; ++y) {
+                    const size_t r = x * ny + y;
+                    double near = other[r];
+                    if (x) near = std::max(near, other[r - ny]);
+                    if (x + 1 < nx) near = std::max(near, other[r + ny]);
+                    if (y) near = std::max(near, other[r - 1]);
+                    if (y + 1 < ny) near = std::max(near, other[r + 1]);
+                    double& waits = pending[color][r];
+                    waits += near;
+                    double& most = moved[color][r];
+                    most = 0.0;
+                    if (waits <= 0.25 * tolerance_k) continue;
+                    waits = 0.0;
+                    double stiff = 0.0;
+                    count[thread] += static_cast<std::int64_t>(nz);
                     const size_t first = x * plane + y * nz;
                     const Row row = row_at(t, x, y);
                     size_t face = row_first_outer[x * ny + y];
@@ -268,13 +289,18 @@ public:
                         if (face < face_end) add_outer(c, face, sum, in);
                         const Curve& curve = curves[ids[c]];
                         const double now = solve_cell(curve, sum, b[c] + in);
-                        worst = std::max(worst, std::abs(now - t[c]) * sum / curve.capacity);
+                        const double stiffness = sum / curve.capacity;
+                        most = std::max(most, std::abs(now - t[c]) * stiffness);
+                        if (color) stiff = std::max(stiff, stiffness);
                         t[c] = now;
                     }
+                    if (color) stiffest[r] = stiff;
+                    worst = std::max(worst, most);
                 }
             }
             largest[thread] = worst;
         });
+        for (const std::int64_t cells_seen : count) visited += cells_seen;
         return *std::max_element(largest.begin(), largest.end());
     }
 
@@ -453,6 +479,7 @@ public:
                 for (size_t y = 0; y < ny; ++y) {
                     const float* delta = &g.delta[((x / 2) * g.ny + y / 2) * g.nz];
                     double* row = t + x * plane + y * nz;
+                    double most = 0.0;
                     // Only the black cells: the next half sweep replaces the red ones.
                     // And no further than the ends of the segment of the curve that holds the
                     // cell: beyond them the slope that the correction was found with is wrong.
@@ -462,9 +489,16 @@ public:
                         const auto& nodes = curves[id[z]].temperature;
                         size_t i = 0;
                         while (i + 2 < nodes.size() && row[z] > nodes[i + 1]) ++i;
-                        row[z] = std::clamp(row[z] + static_cast<double>(delta[z / 2]),
+                        const double before = row[z];
+                        row[z] = std::clamp(before + static_cast<double>(delta[z / 2]),
                                             std::max(nodes[i], low_k), std::min(nodes[i + 1], high_k));
+                        most = std::max(most, std::abs(row[z] - before));
                     }
+                    // Added to what the black cells moved in the sweep, and they are to be solved
+                    // again themselves.
+                    const double k = most * stiffest[x * ny + y];
+                    moved[1][x * ny + y] += k;
+                    pending[1][x * ny + y] += k;
                 }
         });
     }
@@ -577,17 +611,25 @@ public:
         const size_t count = static_cast<size_t>(set.levels);
         bool built = false;
         lap(kSetup);
+        const auto all_rows = [&] {
+            for (int color = 0; color < 2; ++color) {
+                moved[color].assign(nx * ny, 0.0);
+                pending[color].assign(nx * ny, kInfinity);
+            }
+        };
+        all_rows();
+        stiffest.assign(nx * ny, 0.0);
         double before = kInfinity;
         for (;;) {
-            sweep(0, h_new, t_new);
-            const double left = sweep(1, h_new, t_new);
+            sweep(0, h_new, t_new, set.tolerance_k, report.swept_cells);
+            const double left = sweep(1, h_new, t_new, set.tolerance_k, report.swept_cells);
             ++report.cycles;
-            report.swept_cells += static_cast<std::int64_t>(cells);
             lap(kSweep);
             if (left <= set.tolerance_k || report.cycles >= set.max_cycles) break;
             if (set.conductivity_mode == 2) {
                 conductances(t_new, factor);
                 built = false;
+                all_rows();
                 lap(kSetup);
             }
             // Where cells pass corners of their curves, the linear correction can undo what the

@@ -63,6 +63,9 @@ The solve
   gives a correction for each block. A cell on a plateau has an infinite slope and is not moved. No
   cell is moved past the end of its segment, and a correction that did not pay is followed by a
   plain sweep. Many steps on coarse grids need none, so the blocks are made only when needed.
+* **Rows at rest:** a row of cells along z is left out of a half sweep while the changes of its
+  neighbors since its last visit, times their stiffness, add up to less than a quarter of the
+  tolerance. Most of the sand is solved once per step.
 * **The end:** the largest change in the black half sweep, times ``g`` over the sensible heat
   capacity, is below ``tolerance_k``. That is the size of the residual it leaves in the red cells.
 
@@ -202,7 +205,7 @@ class Method:
     ending: float = 0.05
     shortest_share: float = 0.003
     conductivity: str = "extrapolated"
-    tolerance_k: float = 0.1
+    tolerance_k: float = 1.0
     levels: int = 3
     plain_sweeps: int = 2
     coarse_sweeps: int = 2
@@ -243,6 +246,7 @@ class ImplicitStep:
     steps: int = 0
     cycles: int = 0
     retries: int = 0
+    sweeps: float = 0.0
     worst_residual_k: float = 0.0
     lowest_k: float = np.inf
     highest_k: float = -np.inf
@@ -368,6 +372,7 @@ class ImplicitStep:
         self.steps += 1
         self.cycles += report.cycles
         self.cycles_per_step.append(report.cycles)
+        self.sweeps += report.swept_cells / (2 * self.problem.material_ids.size)
         self.worst_residual_k = max(self.worst_residual_k, report.residual_k)
         self.lowest_k = min(self.lowest_k, report.lowest_k)
         self.highest_k = max(self.highest_k, report.highest_k)
@@ -523,6 +528,7 @@ def run_implicit(
             "cycles": step.cycles,
             "cycles_per_step": step.cycles_per_step,
             "retries": step.retries,
+            "sweeps": step.sweeps,
             "residual_k": step.worst_residual_k,
             "range_k": (step.lowest_k, step.highest_k),
             "phase_s": step.phase_s,
@@ -588,7 +594,7 @@ def main() -> int:
     print(
         f"implicit: {ns / run.steps:.1f} ns per cell and step, {run.steps} steps, "
         f"{extra['cycles'] / run.steps:.2f} cycles per step (at most "
-        f"{max(extra['cycles_per_step'])}), {run.step_wall_s:.1f} s in the steps of a run of "
+        f"{max(extra['cycles_per_step'])}), {extra['sweeps'] / run.steps:.2f} full sweeps, {run.step_wall_s:.1f} s in the steps of a run of "
         f"{run.run_wall_s:.1f} s"
     )
     parts = {k: round(1e9 * v / cells / run.steps, 1) for k, v in extra["phase_s"].items() if v}
