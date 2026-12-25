@@ -888,7 +888,7 @@ class FeedingZonePanel(QDockWidget):
         return " ".join(parts + self._cost_tail(cost, memory))
 
     def _cost_tail(self, cost: HotSpotCost, memory_text: str | None = None) -> list[str]:
-        """The memory estimate (``memory_text``), the extrapolation note and the question."""
+        """The memory estimate (``memory_text``), the notes and the question at the end."""
         gib = cost.memory_estimate_bytes / BYTES_PER_GIB
         if memory_text is None:
             memory_text = self.tr(
@@ -912,6 +912,7 @@ class FeedingZonePanel(QDockWidget):
                     "extrapolation."
                 )
             )
+        parts.append(self.tr("The computation cannot be canceled once it has started."))
         parts.append(
             self.tr("The figures come from one computer only and are a rough guide. Continue?")
         )
