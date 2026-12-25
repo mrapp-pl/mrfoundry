@@ -201,6 +201,10 @@ def render_html(
     ``predates_triangle_repair`` tells whether an analysis was stored before the import turned
     triangles that face the wrong way, on a model that has some; such an analysis gets a note to
     run it again. ``None`` (the default) adds no note.
+
+    The two versions and ``predates_triangle_repair`` also tell which analyses an older program
+    ran; those do not replace the import warnings of the import step. What is ``None`` is not
+    checked.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
@@ -577,7 +581,7 @@ def _newer_import_warnings(loaded: LoadedProject) -> _NewerImportWarnings | None
     An analysis reads the stored model again and stores the warnings of that read; the import
     step keeps those of the version that imported the model. ``None`` when the codes are the same,
     and when no analysis of the stored model (same SHA-256) is newer than the import step. An
-    analysis by an older program does not count, also when it ran after the import: it does not
+    analysis by an older program does not count, also when it ran after the import: it may not
     know every warning that the import gave.
     """
     step = _import_step(loaded)

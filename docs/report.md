@@ -100,11 +100,14 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   warnings: none" with the same information replaces the box. `unit_ignored` always comes from the
   import step: it is about the unit chosen at the import, which an analysis does not know. The
   project file is not changed, so the import step under "Workflow steps" still shows the codes as
-  stored. An analysis by an older program does not count, because it does not know every warning of
+  stored. An analysis by an older program does not count, because it may not know every warning of
   today's import: one with an older distance analysis or an older modulus method than the program
   that makes the report, one stored before the modulus was computed, and one whose "Analysis note"
   says that it was stored before the program turned triangles that face the wrong way. The next
-  newest analysis is used then, or else the import step.
+  newest analysis is used then, or else the import step. The report cannot tell which version of the
+  program did the import, so the import step is used even when it is older than that analysis; a new
+  analysis brings the box up to date. An older program with the same version numbers is not
+  recognized, and its analysis counts.
 
   The "Assumptions" section explains what `unit_unknown` and `unit_ignored` mean for the length
   unit.
