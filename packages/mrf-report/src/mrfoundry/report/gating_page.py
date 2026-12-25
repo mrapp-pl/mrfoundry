@@ -30,7 +30,7 @@ from mrfoundry.workflow.gating import GatingCalculation, GatingInputs
 
 __all__ = ["render_gating_page"]
 
-# The section says that it cannot show the direction, because the calculation does not record it.
+# The caller gives the direction, because the calculation does not record it.
 _MOLD_TOP_NOTE: Final = (
     "the direction the levels were measured along, which the calculation itself does not record"
 )
@@ -134,7 +134,7 @@ def _render(
     if items := [f"<li>{_e(message)}</li>" for message in import_warnings]:
         parts.append(_notice_block("Warnings of reading the casting model", items))
     parts += [
-        render_gating_section(inputs, result, has_other_warnings=bool(items)),
+        render_gating_section(inputs, result, has_other_warnings=bool(items), mold_top_shown=True),
         "<h2>Software versions</h2>",
         _table(
             [

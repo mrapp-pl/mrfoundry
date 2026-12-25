@@ -39,6 +39,12 @@ from mrfoundry.core.units import (
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.report.digits import level_digits, pair_digits
+from mrfoundry.report.gating_words import (
+    CHOKE_ELEMENT_WORDS,
+    FILTER_CRITERION_WORDS,
+    MASS_BASIS_WORDS,
+    WARNING_CODE_WORDS,
+)
 from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
@@ -138,6 +144,7 @@ def render_gating_section(
     result: Result[GatingCalculation],
     *,
     has_other_warnings: bool = False,
+    mold_top_shown: bool = False,
 ) -> str:
     """Return the HTML fragment that shows a gating calculation.
 
@@ -155,6 +162,8 @@ def render_gating_section(
         has_other_warnings: The document around the section shows warnings that ``result`` does not
             have. Without a warning in ``result`` the section then says "No warnings of the
             calculation.", because "No warnings." would contradict them.
+        mold_top_shown: The document around the section names the mold-top direction. Without it the
+            section says that the calculation does not record the direction, so it is not shown.
 
     Raises:
         ValueError: The result was not calculated from ``inputs``: it repeats an input with another
@@ -200,7 +209,7 @@ def render_gating_section(
         "<h3>Method</h3>",
         _method(inputs, calculation),
         "<h3>Heights and effective head</h3>",
-        _LEVELS_NOTE,
+        _levels_note(mold_top_shown=mold_top_shown),
         _heads_table(calculation, bottom_level=bottom, top_level=top),
         "<h3>Masses</h3>",
         _masses_table(calculation),
@@ -365,13 +374,16 @@ def _areas_entered(inputs: GatingInputs) -> bool:
 def _stored_form(warning: RuleWarning) -> AnalysisWarning:
     """The warning as the project stores one, which the warning box of the report shows.
 
+    Its code is in words here (:data:`~mrfoundry.report.gating_words.WARNING_CODE_WORDS`), because
+    the box prints it; nothing stores this warning.
+
     An open end of the range is ``None`` there. The unit is that of the range; without a range it
     comes from the name of the quantity (:func:`_unit_of_name`). A value that is not finite is
     left out of the small print; the message of such a warning states it.
     """
     valid = warning.valid_range
     return AnalysisWarning(
-        code=warning.code.value,
+        code=WARNING_CODE_WORDS[warning.code],
         message=warning.message,
         quantity=warning.quantity,
         value=_finite_or_none(warning.value),
@@ -560,7 +572,9 @@ def _sourced(label: str, parameter: SourcedValue, unit: str = "") -> _InputRow:
 def _pour_time_rows(pour_time: PourTimeInput) -> list[_InputRow]:
     if isinstance(pour_time, ManualPourTime):
         return [_given("Pour time (entered)", _number(pour_time.pour_time_s, "s"))]
-    basis = ("Mass the pour time is stated for", _e(pour_time.mass_basis))
+    # The section does not check the mass basis, so one without words is shown as it is.
+    mass = MASS_BASIS_WORDS.get(pour_time.mass_basis, pour_time.mass_basis)
+    basis = ("Mass the pour time is stated for", _e(mass))
     if isinstance(pour_time, SqrtMassPourTime):
         coefficient = pour_time.coefficient_s_per_sqrt_kg
         return [
@@ -642,11 +656,17 @@ def _split_text(inputs: GatingInputs, calculation: GatingCalculation) -> str:
     return f" The mean flow is split over {where} {split} (G6)."
 
 
-_LEVELS_NOTE: Final = (
-    '<p class="note">Levels are heights along the mold-top direction in model coordinates, and '
-    "points are in model coordinates. The calculation does not record that direction, so it is not "
-    "shown here.</p>"
-)
+def _levels_note(*, mold_top_shown: bool) -> str:
+    """What the levels are measured along; the direction itself is not in the calculation."""
+    not_shown = (
+        ""
+        if mold_top_shown
+        else " The calculation does not record that direction, so it is not shown here."
+    )
+    return (
+        '<p class="note">Levels are heights along the mold-top direction in model coordinates, and '
+        f"points are in model coordinates.{not_shown}</p>"
+    )
 
 
 def _heads_table(calculation: GatingCalculation, *, bottom_level: str, top_level: str) -> str:
@@ -733,7 +753,7 @@ def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
         [
             ("Pour time", _rounded(sizing.pour_time_s, "s")),
             ("Choke area", _area(sizing.choke_area_m2)),
-            ("Choke element from the gating ratio", _e(areas.choke.value)),
+            ("Choke element from the gating ratio", _e(CHOKE_ELEMENT_WORDS[areas.choke.value])),
             (
                 "Choke area from the literature head, for comparison only",
                 _area(sizing.literature_choke_area_m2),
@@ -817,7 +837,7 @@ def _filters(sizing: GatingSizing) -> str:
                 criterion(filters.from_choke_m2, filters.from_choke_source_keys),
             ),
             ("Face area needed per filter", _area(filters.required_m2)),
-            ("Governing criterion", _e(filters.governing.value)),
+            ("Governing criterion", _e(FILTER_CRITERION_WORDS[filters.governing.value])),
         ]
     )
 

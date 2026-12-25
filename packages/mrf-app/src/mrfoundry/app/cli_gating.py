@@ -85,6 +85,11 @@ from mrfoundry.core.units import (
 )
 from mrfoundry.project import load_project
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
+from mrfoundry.report.gating_words import (
+    CHOKE_ELEMENT_WORDS,
+    FILTER_CRITERION_WORDS,
+    MASS_BASIS_WORDS,
+)
 
 if TYPE_CHECKING:
     # Imported in the functions that use them: they load trimesh and SciPy, which
@@ -150,22 +155,6 @@ _POUR_TIME_METHODS: Final[Mapping[str, str]] = {
     "sqrt_mass": "from the square root of the mass",
     "chart": "from the pour time chart",
     "manual": "entered in the input file",
-}
-
-_CHOKE_ELEMENTS: Final[Mapping[str, str]] = {
-    "sprue_bottom": "sprue bottom",
-    "runner": "runner",
-    "ingate": "ingates (their total area)",
-}
-
-_FILTER_CRITERIA: Final[Mapping[str, str]] = {
-    "capacity": "the filter capacity",
-    "choke": "the ratio of the filter area to the choke area",
-}
-
-_MASS_BASES: Final[Mapping[str, str]] = {
-    "casting": "casting mass",
-    "gross_poured": "gross poured mass",
 }
 
 _INPUT_DIGITS: Final = 12
@@ -512,9 +501,9 @@ def gating_lines(
         f"pour time method: {_POUR_TIME_METHODS[rows.pour_time_method]}",
     ]
     if rows.choke_element is not None:
-        lines.append(f"choke by the gating ratio: {_CHOKE_ELEMENTS[rows.choke_element]}")
+        lines.append(f"choke by the gating ratio: {CHOKE_ELEMENT_WORDS[rows.choke_element]}")
     if rows.governing_filter_criterion is not None:
-        criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
+        criterion = FILTER_CRITERION_WORDS[rows.governing_filter_criterion]
         lines.append(f"required filter area from: {criterion}")
     lines += _input_lines(
         inputs,
@@ -657,7 +646,7 @@ def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
 
     if isinstance(pour_time, SqrtMassPourTime):
         coefficient = _number(pour_time.coefficient_s_per_sqrt_kg.value, SQRT_MASS_COEFFICIENT_UNIT)
-        basis = _MASS_BASES[pour_time.mass_basis]
+        basis = MASS_BASIS_WORDS[pour_time.mass_basis]
         return [("pour time coefficient s", f"{coefficient}, for the {basis}")]
     if isinstance(pour_time, ChartPourTime):
         chart = pour_time.chart
@@ -665,7 +654,7 @@ def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
             f"{_number(time, chart.y_unit)} at {_number(mass, chart.x_unit)}"
             for mass, time in zip(chart.x, chart.y, strict=True)
         )
-        return [("pour time chart", f"{points}, for the {_MASS_BASES[pour_time.mass_basis]}")]
+        return [("pour time chart", f"{points}, for the {MASS_BASIS_WORDS[pour_time.mass_basis]}")]
     return []
 
 

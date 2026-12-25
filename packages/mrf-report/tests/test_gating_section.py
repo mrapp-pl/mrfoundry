@@ -26,6 +26,7 @@ from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.report import gating_section
 from mrfoundry.report import html as report_html
 from mrfoundry.report.gating_section import render_gating_section
+from mrfoundry.report.gating_words import WARNING_CODE_WORDS
 from mrfoundry.rules import fill_profile as fill_profile_rules
 from mrfoundry.rules import gating as gating_rules
 from mrfoundry.rules.gating import POUR_TIME_CHART_MASS_QUANTITY
@@ -165,7 +166,7 @@ def test_every_input_is_shown_with_its_source_and_range() -> None:
     assert _row(out, "Solid density") == ["8000.0 kg/m3", "FakeSolid2000", "none stated"]
     assert _row(out, "Riser volumes") == ["500 cm3", *given]
     assert _row(out, "Pour time coefficient s") == ["1.6 s/kg^0.5", "FakeS2000", "none stated"]
-    assert _row(out, "Mass the pour time is stated for")[0] == "gross_poured"
+    assert _row(out, "Mass the pour time is stated for")[0] == "gross poured mass"
     assert _row(out, "Number of ingates") == ["2", *given]
     assert _row(out, "Liquid density") == ["7000.0 kg/m3", "FakeLiquid2000", "none stated"]
     assert _row(out, "Loss coefficient mu") == ["0.5", "FakeMu2000, FakeMu2001", "[0.4, 0.6]"]
@@ -266,7 +267,7 @@ def test_one_filter_criterion() -> None:
     out = _render(_inputs(filters=filters, riser_volumes_m3=()))
     assert _row(out, "Filter capacity")[0] == "not given"
     assert _row(out, "Face area per filter from the capacity") == ["not given"]
-    assert _row(out, "Governing criterion") == ["choke"]
+    assert _row(out, "Governing criterion") == ["the ratio of the filter area to the choke area"]
     assert _row(out, "Riser volumes")[0] == "no risers"
     assert _row(out, "Riser masses") == ["no risers"]
 
@@ -331,8 +332,8 @@ def test_results_are_labeled() -> None:
     parsed = _parsed(out).rows
     header = next(index for index, row in enumerate(parsed) if row[-1] == "Above the limit")
     assert [row[3] for row in parsed[header + 1 : header + 3]] == ["223.214 cm3/s"] * 2
-    assert _row(out, "Choke element from the gating ratio") == ["sprue_bottom"]
-    assert _row(out, "Governing criterion") == ["capacity"]
+    assert _row(out, "Choke element from the gating ratio") == ["sprue bottom"]
+    assert _row(out, "Governing criterion") == ["the filter capacity"]
     levels = len(result.value.volume_profile.levels_above_gate_m)
     assert _row(out, "Levels of the volume profile") == [str(levels)]
     for label, area in (
@@ -803,7 +804,10 @@ def test_all_warnings_are_shown_in_full() -> None:
     out = render_gating_section(inputs, result)
     assert f"<h3>Warnings ({len(result.warnings)})</h3>" in out
     for warning in result.warnings:
-        assert f"<strong>{warning.code.value}</strong>: {html.escape(warning.message)}" in out
+        assert (
+            f"<strong>{WARNING_CODE_WORDS[warning.code]}</strong>: {html.escape(warning.message)}"
+            in out
+        )
         assert f"quantity {warning.quantity}" in out
     assert "value 0.7; valid range [0.4, 0.6]" in out
 
@@ -937,6 +941,39 @@ def test_a_warning_with_an_open_range_and_no_finite_value() -> None:
     out = render_gating_section(inputs, _calculate(inputs).with_warnings(warning))
     assert "fictitious_m = nan m is not a finite number" in out
     assert "quantity fictitious_m; valid range [0.5, +inf] m" in out
+
+
+def test_the_section_shows_words_instead_of_identifiers() -> None:
+    inputs = _inputs(
+        pour_time=SqrtMassPourTime(
+            coefficient_s_per_sqrt_kg=SourcedValue(1.6, ("FakeS2000",)), mass_basis="casting"
+        ),
+        # The ingates are the smallest element, and the choke gives the larger filter area.
+        gating_ratio=GatingRatioInput(
+            ratio=(2.0, 1.5, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+        ),
+        filters=FilterInput(count=1, filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",))),
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(0.01, ()), verified=False
+        ),
+    )
+    result = _calculate(inputs)
+    out = render_gating_section(inputs, result)
+    assert _row(out, "Mass the pour time is stated for")[0] == "casting mass"
+    assert _row(out, "Choke element from the gating ratio") == ["ingates (their total area)"]
+    assert _row(out, "Governing criterion") == ["the ratio of the filter area to the choke area"]
+    codes = {warning.code for warning in result.warnings}
+    assert {
+        WarningCode.INGATE_VELOCITY_EXCEEDED,
+        WarningCode.UNVERIFIED_THRESHOLD,
+        WarningCode.MISSING_SOURCE,
+        WarningCode.LOW_CONFIDENCE,
+    } <= codes
+    for code in codes:
+        assert f"<li><strong>{WARNING_CODE_WORDS[code]}</strong>: " in out
+        assert code.value not in out
+    # The small print keeps the names of the quantities.
+    assert "quantity ingate_velocity_m_per_s; value " in out
 
 
 def test_no_warnings() -> None:
