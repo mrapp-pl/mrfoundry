@@ -117,6 +117,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.shells import (
     ShellRole,
@@ -790,7 +791,7 @@ class _MaterialBoundary:
         where the blocks begin.
         """
         flags = np.ones(len(points), dtype=bool)
-        mapped = self.face_map[face_of_point]
+        mapped = face_of_point
         known = np.flatnonzero(mapped >= 0)
         shell_of_point = self.structure.face_shell[mapped[known]]
         # Only a point near another shell can have material of another shell just off it, and
@@ -819,11 +820,7 @@ class _MaterialBoundary:
         new = np.flatnonzero(~found)
         if len(new):
             chosen = tested[first[new]]
-            boundary = on_material_boundary(
-                self.mesh, self.structure, points[chosen], mapped[chosen]
-            )
-            on = np.flatnonzero(boundary)
-            boundary[on[self._second_copy(points[chosen[on]], mapped[chosen[on]])]] = False
+            boundary = ~self._second_copy(points[chosen], mapped[chosen])
             answer[new] = boundary
         flags[tested] = answer[inverse.ravel()]
         if not len(points):
@@ -1090,7 +1087,13 @@ def attribute_label_arrays(
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
     edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
+    total_area = float(math.fsum(_Slenderness.of(triangles).areas))
+    face_index = None
+    if boundary is not None:
+        outer = material_surface(boundary.mesh, boundary.structure)
+        triangles, face_index = outer.triangles_m, outer.face_index
     samples = _SurfaceSamples.of(triangles, edge)
+    hidden = max(total_area - float(math.fsum(samples.areas)), 0.0)
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
@@ -1110,7 +1113,9 @@ def attribute_label_arrays(
             key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
             del clipped
             group = block.face * cells_padded + key
-            on_boundary, tested = boundary.test(points, block.face, block.batch, group, tested)
+            on_boundary, tested = boundary.test(
+                points, face_index[block.face], block.batch, group, tested
+            )
             points = points[on_boundary]
         cells = _SampleCells.of(points, origin, spacing, shape)
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
@@ -1124,7 +1129,8 @@ def attribute_label_arrays(
             partial = np.array([area.get(k, 0.0) for k in owners.tolist()])
             np.add.at(partial, position.ravel(), block.weights)
             area.update(zip(owners.tolist(), partial.tolist(), strict=True))
-    total_area = float(math.fsum(samples.areas))
+    for area in sums:
+        area[_INTERNAL] = area.get(_INTERNAL, 0.0) + hidden
     return tuple(
         _attribution(grid, labels, area, samples, edge, total_area, boundary, bodies_known)
         for labels, area in zip(label_arrays, sums, strict=True)
