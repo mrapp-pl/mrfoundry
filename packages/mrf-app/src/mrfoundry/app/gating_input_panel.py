@@ -815,7 +815,7 @@ class GatingInputPanel(QDockWidget):
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         self._body_layout = QVBoxLayout(body)
-        self.stored_label = self._wrapped_label(body)
+        self.stored_label = self._selectable_label(body)
         self.file_label = WrapAnywhereLabel(body)
         self.file_label.wrap_width_px = _WRAP_WIDTH_PX
         self._body_layout.addWidget(self.file_label)
@@ -1159,6 +1159,11 @@ class GatingInputPanel(QDockWidget):
             return offered, self.levels_check_text()
         if entry is self.metal_level:
             return (self.levels_check_text(),)
+        if entry is self.pour_time_method:
+            return (self.pour_time_note.text(),)
+        # The first field of an ingate, which gets the focus when a row is added or removed.
+        if any(entry is row.entries[0] for row in self.ingates.rows):
+            return (self.ingates_note.text(),)
         return ()
 
     def _reading_note(self, entry: _Entry) -> str:
@@ -2144,6 +2149,7 @@ class GatingInputPanel(QDockWidget):
         self.filters_note.setText(
             self.tr("The values of the filter are saved only while this is checked.")
         )
+        self.filters_check.setAccessibleDescription(self.filters_note.text())
         self.filter_count.set_label(self.tr("Number of filters"))
         self._label_sourced(
             self.filter_capacity, self.tr("Filter capacity (kg/m², one criterion is enough)")

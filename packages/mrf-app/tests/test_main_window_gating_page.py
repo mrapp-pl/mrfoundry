@@ -6,6 +6,7 @@ keys that name no real source.
 
 import dataclasses
 import errno
+import hashlib
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -24,6 +25,7 @@ from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.project import load_project, save_project
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.workflow import (
     GatingInputs,
@@ -237,6 +239,20 @@ def test_the_warnings_of_reading_the_model_are_in_the_page(shown: _Session) -> N
     assert "<li>A fictitious warning &lt;of the import&gt;.</li>" in output.read_text("utf-8")
 
 
+def test_the_hash_is_that_of_the_model_the_result_was_calculated_with(shown: _Session) -> None:
+    """Not of the file on the disk, which somebody can replace while the result is shown."""
+    model = shown.folder / "box.stl"
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 90.0]])
+    box.export(model, file_type="stl")
+    output = shown.folder / "window.html"
+    assert shown.window.export_gating_page(output)
+    page = output.read_text("utf-8")
+    assert "<code>input/box.stl</code>" in page
+    assert f"<code>{digest}</code>" in page
+    assert hashlib.sha256(model.read_bytes()).hexdigest() not in page
+
+
 def test_nothing_is_calculated_again(shown: _Session, monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*_args: object) -> None:
         raise AssertionError("calculated again")
@@ -273,8 +289,12 @@ def test_the_pdf_is_made_from_the_print_variant(
         _INPUTS,
         result,
         project_name="box",
+        model_path="input/box.stl",
+        model_sha256=hashlib.sha256((shown.folder / "box.stl").read_bytes()).hexdigest(),
         mold_top="+z",
         gate_level_source="the panel Gating inputs",
+        build_commit=build_versions()[BUILD_COMMIT_KEY],
+        app_version=build_versions()[APP_VERSION_KEY],
         for_print=True,
     )
 

@@ -91,6 +91,14 @@ about the feeding zone of the hot spot, or the zone that holds the region. They 
 disagreement, but nothing shows that they caused it. The list can be empty for a real disagreement:
 that a thick section heats the thin one next to it, for example, is not in it.
 
+Half a casting
+--------------
+
+Hot spots found on a model that is cut at a plane of symmetry have the cut face for a cooling
+surface. Where a feeding zone touches it, the radius and the modulus can be too small and the place
+can be wrong, even when both sides agree. One warning names these hot spots, whatever the verdict.
+It does not say that the cut causes a disagreement: the whole casting can have the same one.
+
 Connectivity
 ------------
 
@@ -133,7 +141,13 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialCategory, MaterialDomain, VoxelGrid
-from mrfoundry.solid import LiquidRegion, LiquidRegionsResult, SolidificationResult
+from mrfoundry.solid import (
+    LiquidRegion,
+    LiquidRegionsResult,
+    Side,
+    SolidificationResult,
+    SymmetryPlane,
+)
 from mrfoundry.solid.liquid_regions import LIQUID_REGIONS_VERSION
 
 type _Bools = NDArray[np.bool_]
@@ -141,8 +155,9 @@ type _Ints = NDArray[np.int64]
 type _Floats = NDArray[np.float64]
 
 HOT_SPOT_CHECK_NAME: Final = "mrfoundry.workflow.hot_spot_check"
-HOT_SPOT_CHECK_VERSION: Final = "1"
-"""Version of the comparison. Raise it when the same inputs give another result."""
+HOT_SPOT_CHECK_VERSION: Final = "2"
+"""Version of the comparison. Raise it when the same inputs give another result. Version 2 warns
+about cut faces."""
 
 RADIUS_SHARE: Final = 0.5
 """Tolerance as a share of the inscribed radius (module docstring, "The same place")."""
@@ -179,6 +194,7 @@ CONNECTIVITY_QUANTITY: Final = "hot_spot_check_connectivity"
 UNTESTED_QUANTITY: Final = "hot_spot_check_untested_pairs"
 NOT_SOLID_QUANTITY: Final = "hot_spot_check_regions_not_solid"
 MELTED_AGAIN_QUANTITY: Final = "hot_spot_check_regions_melted_again"
+CUT_FACE_QUANTITY: Final = "hot_spot_check_zones_at_cut_face"
 
 
 class Verdict(StrEnum):
@@ -413,7 +429,8 @@ class HotSpotCheckResult:
     Attributes:
         checks: one comparison for each connectivity given, in that order.
         connectivity_matters: whether they differ; ``None`` when only one was given.
-        warnings: what disagrees (rule 11). The warnings of the two results are not repeated.
+        warnings: what disagrees, and hot spots at a cut face (rule 11). The warnings of the two
+            results are not repeated.
         provenance: JSON-serializable record of the method and its inputs.
     """
 
@@ -497,7 +514,8 @@ def check_hot_spots(
     if not isinstance(run, SolidificationResult):
         raise TypeError(f"run must be a SolidificationResult, not {type(run).__name__}")
     _check_regions(run, regions)
-    _check_same_casting(analysis, run.domain)
+    planes = _symmetry_planes(run)
+    _check_same_casting(analysis, run.domain, planes)
 
     grid = analysis.field.grid
     grid_limit_m = CELL_REACH_DIAGONALS * (
@@ -537,7 +555,10 @@ def check_hot_spots(
     return HotSpotCheckResult(
         checks=checks,
         connectivity_matters=matters,
-        warnings=_warnings(checks, matters),
+        warnings=(
+            *_warnings(checks, matters),
+            *_cut_warnings(_cut_zones(run.domain, grid, zones, planes)),
+        ),
         provenance={
             "name": HOT_SPOT_CHECK_NAME,
             "version": HOT_SPOT_CHECK_VERSION,
@@ -678,7 +699,44 @@ def _solid_regions(given: LiquidRegionsResult) -> list[LiquidRegion]:
     return [region for region in given.regions if region.last_to_freeze is not None]
 
 
-def _check_same_casting(analysis: HotSpotAnalysis, domain: MaterialDomain) -> None:
+def _symmetry_planes(run: SolidificationResult) -> list[Side]:
+    """The sides of the box that the run records as planes of symmetry."""
+    given = run.provenance.get("outer", {}).get("sides", {})
+    return [side for side in Side if given.get(side.value) == SymmetryPlane().to_provenance()]
+
+
+def _axis_of(side: Side) -> tuple[int, bool]:
+    """The axis of a side of the box, and whether it is the upper side."""
+    return "xyz".index(side.value[0]), side.value.endswith("max")
+
+
+def _goes_on_beyond(grid: VoxelGrid, domain: MaterialDomain, side: Side) -> bool:
+    """Whether the metal of ``grid`` goes on beyond this side of the box by more than a cell."""
+    axis, upper = _axis_of(side)
+    cells = np.flatnonzero(np.moveaxis(grid.mask, axis, 0).any(axis=(1, 2)))
+    centers_m = grid.origin_m[axis] + (cells + 0.5) * grid.spacing_m[axis]
+    low_m = domain.origin_m[axis]
+    high_m = low_m + domain.shape[axis] * domain.spacing_m[axis]
+    beyond_m = centers_m[-1] - high_m if upper else low_m - centers_m[0]
+    return bool(beyond_m > grid.spacing_m[axis])
+
+
+def _cut_zones(
+    domain: MaterialDomain, grid: VoxelGrid, zones: NDArray[np.int32], planes: list[Side]
+) -> dict[Side, set[int]]:
+    """The zones at each plane of symmetry where the metal of the hot spots ends."""
+    found = {}
+    for side in planes:
+        axis, upper = _axis_of(side)
+        touching = set(np.take(zones, -1 if upper else 0, axis=axis).ravel().tolist()) - {0}
+        if touching and not _goes_on_beyond(grid, domain, side):
+            found[side] = touching
+    return found
+
+
+def _check_same_casting(
+    analysis: HotSpotAnalysis, domain: MaterialDomain, planes: list[Side]
+) -> None:
     grid = analysis.field.grid
     metal = domain.mask_of(*(c for c in MaterialCategory if c.is_metal))
     casting = domain.mask_of(MaterialCategory.CASTING)
@@ -705,6 +763,12 @@ def _check_same_casting(analysis: HotSpotAnalysis, domain: MaterialDomain) -> No
         difference = VoxelGrid(np.pad(only, 1), own.origin_m, own.spacing_m)
         thick_m = distance_field_m(difference).max_m
         if thick_m > limit_m:
+            cut = [side.value for side in planes if _goes_on_beyond(grid, domain, side)]
+            if cut:
+                raise ValueError(
+                    f"the run is cut at a plane of symmetry ({', '.join(cut)}) and the hot spots "
+                    "are of metal on both sides of it: compare them with a run of the whole casting"
+                )
             raise ValueError(
                 "the hot spots and the run are not of the same casting in the same coordinates in "
                 f"meters: metal that is in {where} holds a sphere with a radius of {thick_m:.3g} "
@@ -1268,3 +1332,24 @@ def _warnings(checks: tuple[HotSpotCheck, ...], matters: bool | None) -> tuple[R
             )
         )
     return tuple(warnings)
+
+
+def _cut_warnings(cut_zones: dict[Side, set[int]]) -> tuple[RuleWarning, ...]:
+    """The hot spots whose zone touches a cut face, whatever the comparison says."""
+    if not cut_zones:
+        return ()
+    zones = sorted(set().union(*cut_zones.values()))
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=CUT_FACE_QUANTITY,
+            value=float(len(zones)),
+            message=(
+                f"the casting is cut at a plane of symmetry ({', '.join(cut_zones)}), and the "
+                "geometric analysis takes the cut face for a cooling surface. The feeding zone of "
+                f"hot spot {', '.join(map(str, zones))} touches it, so the radius and the modulus "
+                "there can be too small and the place can be wrong. Compare the hot spots of the "
+                "whole casting with a simulation of the whole casting"
+            ),
+        ),
+    )

@@ -291,7 +291,10 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     quantities = {HEAD_QUANTITY, HEAD_RATIO_QUANTITY}
     if above_m > height_m:
         quantities.add(CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
-        assert warning_on(result, CASTING_HEIGHT_ABOVE_GATE_QUANTITY).value == above_m
+        above_warning = warning_on(result, CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
+        assert above_warning.value == above_m
+        # The range is that of the whole casting, not of the part that fills.
+        assert above_warning.valid_range == ValidityRange(min=0.0, max=height_m, unit="m")
     assert {w.quantity for w in result.warnings} == quantities
 
 
@@ -460,6 +463,12 @@ def test_a_metal_level_not_above_the_highest_riser_top_gives_a_warning(riser_top
     assert warning == warning_on(result, RISER_TOP_QUANTITY)
     assert warning.value == riser_top_m
     assert "too low to fill the risers" in warning.message
+    # The largest riser top in range is one float step below H = 0.3 m, which is left out.
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == 0.0
+    assert warning.valid_range.max is not None
+    assert warning.valid_range.max < 0.3
+    assert math.nextafter(warning.valid_range.max, 1.0) == 0.3
 
 
 def test_a_metal_level_below_the_casting_and_the_riser_gives_both_warnings() -> None:
@@ -704,8 +713,13 @@ def test_chart_does_not_extrapolate() -> None:
 
 def test_chart_rejects_wrong_units_and_times() -> None:
     by_volume = PiecewiseLinearTable.from_points((1.0, 2.0), (5.0, 6.0), x_unit="m3", y_unit="s")
+    to_volume = PiecewiseLinearTable.from_points((1.0, 2.0), (5.0, 6.0), x_unit="kg", y_unit="m3")
     zero_time = PiecewiseLinearTable.from_points((1.0, 2.0), (0.0, 6.0), x_unit="kg", y_unit="s")
-    for chart, match in ((by_volume, "maps kg to s"), (zero_time, "positive times")):
+    for chart, match in (
+        (by_volume, "maps kg to s"),
+        (to_volume, "maps kg to s, got 'kg' to 'm3'"),
+        (zero_time, "positive times"),
+    ):
         with pytest.raises(ValueError, match=match):
             pour_time_chart_s(
                 1.5,
@@ -876,7 +890,30 @@ def test_choke_warns_for_missing_sources_and_mu_outside_its_range() -> None:
     assert result.source_keys == ()
 
 
-# A fictitious stated range of mu, as in the test above.
+@pytest.mark.parametrize(
+    ("mu_keys", "gravity_keys", "quantity", "value"),
+    [((), G_KEY, LOSS_COEFFICIENT_QUANTITY, MU), (KEY, (), GRAVITY_QUANTITY, G_TEST)],
+)
+def test_the_source_of_one_choke_input_does_not_cover_the_other(
+    mu_keys: tuple[str, ...], gravity_keys: tuple[str, ...], quantity: str, value: float
+) -> None:
+    result = choke_area_m2(
+        MASS_KG,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        pour_time_s=TIME_S,
+        effective_head_m=HEAD_M,
+        loss_coefficient=MU,
+        loss_coefficient_source_keys=mu_keys,
+        gravity_m_per_s2=G_TEST,
+        gravity_source_keys=gravity_keys,
+        mold_class=MoldClass.SAND,
+    )
+    (warning,) = result.warnings
+    assert (warning.code, warning.quantity) == (WarningCode.MISSING_SOURCE, quantity)
+    assert warning.value == value
+
+
+# A fictitious stated range of mu, as in the test of the missing sources.
 MU_RANGE = ValidityRange(min=0.2, max=0.6, unit="1")
 
 
@@ -1652,6 +1689,7 @@ def test_given_flow_split_and_exceeded_limit_name_the_ingate() -> None:
     assert warning.code is WarningCode.INGATE_VELOCITY_EXCEEDED
     assert warning.quantity == INGATE_VELOCITY_QUANTITY
     assert warning.value == second.velocity_m_per_s
+    assert warning.valid_range == ValidityRange(min=0.0, max=0.5, unit="m/s")
     assert "ingate 2 of 2" in warning.message
     assert "Fixture2000" in warning.message
 
@@ -1746,11 +1784,15 @@ def test_an_ingate_sized_for_the_nominal_mass_of_an_stl_cube_does_not_exceed_the
 
 
 def test_an_unverified_limit_without_source_warns() -> None:
-    result = velocities((1e-3,), keys=(), verified=False)
+    # The velocity is 1 m/s.
+    result = velocities((1e-3,), limit=2.0, keys=(), verified=False)
     assert codes(result) == {
         (WarningCode.UNVERIFIED_THRESHOLD, VELOCITY_LIMIT_QUANTITY),
         (WarningCode.MISSING_SOURCE, VELOCITY_LIMIT_QUANTITY),
     }
+    # Both warnings and the result name the limit itself, not the velocity.
+    assert [warning.value for warning in result.warnings] == [2.0, 2.0]
+    assert result.value.velocity_limit_m_per_s == 2.0
 
 
 def test_a_verified_limit_needs_a_source() -> None:
@@ -1798,6 +1840,17 @@ def test_velocity_reducer_check(system: SystemType, position: FilterPosition, vo
     assert codes(result) == expected
 
 
+@pytest.mark.parametrize("flag", ["no", 1, None])
+def test_velocity_reducer_check_rejects_a_flag_that_is_not_a_bool(flag: object) -> None:
+    # A truthy text such as "no" would drop the warning of this layout.
+    with pytest.raises(TypeError, match="must be a bool"):
+        check_velocity_reducer(
+            system_type=SystemType.NATURALLY_PRESSURIZED,
+            filter_position=FilterPosition.NONE,
+            has_vortex_element_or_trap=flag,  # type: ignore[arg-type]
+        )
+
+
 @pytest.mark.parametrize("gating", list(GatingType))
 @pytest.mark.parametrize("position", list(FilterPosition))
 def test_filter_free_fall_check(gating: GatingType, position: FilterPosition) -> None:
@@ -1834,9 +1887,35 @@ def test_series_runner_split_check(runner: RunnerType, count: int) -> None:
         (warning,) = result.warnings
         assert warning.code is WarningCode.SERIES_RUNNER_SPLIT
         assert warning.quantity == RUNNER_TYPE_QUANTITY
+        assert warning.value == count
         assert "low confidence" in warning.message
     else:
         assert result.warnings == ()
+
+
+@pytest.mark.parametrize("split", [None, (0.2, 0.8)])
+def test_the_series_runner_warning_is_true_for_an_entered_flow_split_too(
+    split: tuple[float, float] | None,
+) -> None:
+    velocities = ingate_velocities(
+        1e-3,
+        ingate_areas_m2=(1e-3, 1e-3),
+        velocity_limit_m_per_s=1.0,
+        velocity_limit_source_keys=KEY,
+        velocity_limit_verified=True,
+        flow_split=split,
+    ).value
+    first, farthest = (ingate.velocity_m_per_s for ingate in velocities.ingates)
+    # Only without an entered split is it an even one, so the warning cannot call it that.
+    assert (first == farthest) is (split is None)
+    (warning,) = check_series_runner_split(
+        runner_type=RunnerType.SERIES_ONE_SIDE, ingate_count=len(velocities.ingates)
+    ).warnings
+    assert warning.message == (
+        "2 ingates on a runner fed from one side: the flow may not split as calculated, and the "
+        "first or the farthest ingate may be faster than shown (a rule of low confidence in the "
+        "literature)"
+    )
 
 
 def test_layout_checks_reject_unknown_values() -> None:
@@ -1893,6 +1972,36 @@ def test_filter_area_by_the_choke_when_it_is_larger() -> None:
     )
     assert result.value.governing is FilterCriterion.CHOKE
     assert result.value.required_m2 == pytest.approx(3e-3, rel=1e-15)
+
+
+@pytest.mark.parametrize(
+    ("capacity_keys", "ratio_keys", "quantity", "value"),
+    [((), KEY, FILTER_CAPACITY_QUANTITY, 2e4), (KEY, (), FILTER_TO_CHOKE_RATIO_QUANTITY, 3.0)],
+)
+def test_the_source_of_one_filter_criterion_does_not_cover_the_other(
+    capacity_keys: tuple[str, ...], ratio_keys: tuple[str, ...], quantity: str, value: float
+) -> None:
+    result = filter_areas(
+        10.0,
+        filter_count=1,
+        choke_area_m2=1e-3,
+        capacity_kg_per_m2=2e4,
+        capacity_source_keys=capacity_keys,
+        filter_to_choke_ratio=3.0,
+        filter_to_choke_ratio_source_keys=ratio_keys,
+    )
+    (warning,) = result.warnings
+    assert (warning.code, warning.quantity) == (WarningCode.MISSING_SOURCE, quantity)
+    assert warning.value == value
+
+
+def test_filter_area_names_the_choke_on_a_tie() -> None:
+    # 2 kg / (1 * 4 kg/m2) = 0.5 m2 and 2 * 0.25 m2 / 1 = 0.5 m2, both exact.
+    areas = filter_areas(
+        2.0, filter_count=1, choke_area_m2=0.25, capacity_kg_per_m2=4.0, filter_to_choke_ratio=2.0
+    ).value
+    assert areas.from_capacity_m2 == areas.from_choke_m2 == areas.required_m2 == 0.5
+    assert areas.governing is FilterCriterion.CHOKE
 
 
 def test_filter_area_by_one_criterion_without_source() -> None:
