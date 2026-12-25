@@ -1,8 +1,9 @@
-"""The window builds the reader registry in its background jobs, never on the GUI thread.
+"""The window reads models in its background jobs, never on the GUI thread.
 
-Building the registry loads OCP (about a second), which froze the window between choosing
-a model file and the STL unit dialog or the start of the import. The file dialogs now ask
-``mrfoundry.app.model_readers.model_format_for``, which must agree with the registry.
+The first read of a STEP file loads OCP (about a second), and every read takes time, so a read
+on the GUI thread would freeze the window. The jobs also build the reader registry, which
+does not load OCP. The file dialogs ask ``mrfoundry.app.model_readers.model_format_for``,
+which must agree with the registry.
 The model files are generated in ``tmp_path``; no CAD files are committed.
 """
 
@@ -93,6 +94,34 @@ def builds(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 
 
 @pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
+    """Record, for each model read, the reader and whether it ran on the main (GUI) thread.
+
+    The readers are patched, not the registry, so a read that does not go through the registry
+    of the window is recorded too.
+    """
+    from mrfoundry.app.model_readers import _LazyStepReader
+    from mrfoundry.geometry.model_readers import StlReader
+
+    on_main_thread: list[tuple[str, bool]] = []
+
+    def record(reader_class: "type[StlReader] | type[_LazyStepReader]") -> None:
+        original: Callable[..., object] = reader_class.read
+
+        def recording(reader: object, path: Path, source_unit: str | None) -> object:
+            is_main = threading.current_thread() is threading.main_thread()
+            on_main_thread.append((reader_class.name, is_main))
+            return original(reader, path, source_unit)
+
+        monkeypatch.setattr(reader_class, "read", recording)
+
+    record(StlReader)
+    # Its read also imports mrfoundry.cad, which loads OCP the first time.
+    record(_LazyStepReader)
+    return on_main_thread
+
+
+@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
@@ -144,9 +173,10 @@ def _patch_dialogs(
 @pytest.mark.gui
 @pytest.mark.parametrize("suffix", [".stl", ".step"])
 @pytest.mark.parametrize("dialog", ["open_model_dialog", "new_project_dialog"])
-def test_model_dialogs_build_the_registry_in_the_background(
+def test_model_dialogs_read_the_model_in_the_background(
     window: "MainWindow",
     builds: list[bool],
+    reads: list[tuple[str, bool]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     dialog: str,
@@ -157,7 +187,7 @@ def test_model_dialogs_build_the_registry_in_the_background(
     _patch_dialogs(monkeypatch, model, tmp_path / "part.mrcast", unit_asked)
 
     getattr(window, dialog)()
-    # Only the job, started by the dialog, builds the registry.
+    # Only the job, started by the dialog, builds the registry and reads the model.
     assert window.is_busy
     _wait_for_the_job(window)
 
@@ -165,6 +195,7 @@ def test_model_dialogs_build_the_registry_in_the_background(
     assert unit_asked == (["STL unit"] if suffix == ".stl" else [])
     assert (window.project_path is not None) == (dialog == "new_project_dialog")
     assert builds == [False]
+    assert reads == [(suffix.removeprefix("."), False)]
 
 
 @pytest.mark.gui
@@ -205,6 +236,7 @@ def test_unsupported_file_is_refused_without_building_the_registry(
 
 
 @pytest.mark.gui
+@pytest.mark.parametrize("suffix", [".stl", ".step"])
 @pytest.mark.parametrize(
     "action",
     [
@@ -213,24 +245,28 @@ def test_unsupported_file_is_refused_without_building_the_registry(
     ],
     ids=["open_project", "analyze_project"],
 )
-def test_project_jobs_build_the_registry_in_the_background(
+def test_project_jobs_read_the_model_in_the_background(
     window: "MainWindow",
     builds: list[bool],
+    reads: list[tuple[str, bool]],
     tmp_path: Path,
     action: Callable[["MainWindow", Path], bool],
+    suffix: str,
 ) -> None:
     from mrfoundry.app.model_readers import ReaderRegistryProvider
 
     project = tmp_path / "part.mrcast"
-    assert window.create_project(_model_file(tmp_path, ".stl"), "mm", project)
+    assert window.create_project(_model_file(tmp_path, suffix), "mm", project)
     _wait_for_the_job(window)
     assert window.project_path == project
     # As in a window that has not read a model yet.
     window._reader_registry = ReaderRegistryProvider()
     builds.clear()
+    reads.clear()
 
     assert action(window, project)
     _wait_for_the_job(window)
 
     assert window.project_path == project
     assert builds == [False]
+    assert reads == [(suffix.removeprefix("."), False)]
