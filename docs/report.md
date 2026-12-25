@@ -52,11 +52,11 @@ A table, row by row:
 | Alloy | The alloy of the project, or `not set` when the project has none. |
 | Stored analyses | The number of stored analyses. |
 | Warnings in all analyses | The **total number of warnings in all analyses**. A non-zero total is the quick signal to read the warning boxes below. |
-| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). |
+| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). When a newer analysis found other import warnings, the number is that of the block and the row names the analysis, for example `1 (read again by analysis 2)`; it can then be 0. |
 | Analyses with a different model hash | The number of analyses whose input model has the same path as the stored model but a different SHA-256. Shown only when there is at least one; each such analysis has a "Model hash differs" block. |
 
 A project without import warnings and without a different model hash has neither of the last
-two rows.
+two rows, except when a newer analysis no longer finds the warnings of the import step.
 
 ### Model import
 
@@ -90,8 +90,27 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   `unit_unknown`. A known code, for example `not_watertight`, is followed by the English text of
   the message the app shows for it after an import; a code the report does not know is shown
   alone, as stored. The box is absent when the import step recorded no warning, and when the
-  project has no stored import step. The "Assumptions" section explains what `unit_unknown` and
-  `unit_ignored` mean for the length unit.
+  project has no stored import step.
+
+  An analysis reads the stored model again and stores the import warnings of that read, while the
+  import step keeps those of the version that imported the model. When the newest analysis of the
+  stored model (same SHA-256) is newer than the import step and its import warnings have other
+  codes, the box shows the warnings of that analysis. Under them it names the analysis, its time and
+  the codes the import step recorded. When that analysis has no import warning, the text "Import
+  warnings: none" with the same information replaces the box. `unit_ignored` always comes from the
+  import step: it is about the unit chosen at the import, which an analysis does not know. The
+  project file is not changed, so the import step under "Workflow steps" still shows the codes as
+  stored. An analysis by an older program does not count, because it may not know every warning of
+  today's import: one with an older distance analysis or an older modulus method than the program
+  that makes the report, one stored before the modulus was computed, and one whose "Analysis note"
+  says that it was stored before the program turned triangles that face the wrong way. The next
+  newest analysis is used then, or else the import step. The report cannot tell which version of the
+  program did the import, so the import step is used even when it is older than that analysis; a new
+  analysis brings the box up to date. An older program with the same version numbers is not
+  recognized, and its analysis counts.
+
+  The "Assumptions" section explains what `unit_unknown` and `unit_ignored` mean for the length
+  unit.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
@@ -116,6 +135,9 @@ same block analyzed at a coarse 30 mm spacing:
 > unreliable; give the thinnest wall thickness or the voxel spacing explicitly
 > quantity voxels_across_thinnest_wall; value 1.33333; valid range [4, +inf]
 
+A stored import warning whose advice was corrected since is shown with the sentence that "Model
+import" gives for its code, not with the outdated text.
+
 A warning does not stop the analysis and the results are still stored; it tells you that a
 result lies outside the range where it can be trusted. Read every warning before you use the
 numbers of that analysis.
@@ -134,7 +156,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Row | Meaning |
 | --- | --- |
 | Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v5`. |
-| Analysis note | Shown only when the analysis ran with an older version of the distance analysis than the current one: "computed with an older distance analysis (v4, current v5); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Analysis note | Shown only when another version of the program stored the analysis and its results can differ today. For an older version: "computed with an older distance analysis (v4, current v5); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. For an analysis that a later version of the program stored: "computed with a newer version of mrFOUNDRY (distance analysis v6, the program that made this report has v5); update mrFOUNDRY". An analysis from before the program turned triangles that face the wrong way at import, of a model that has such triangles, has a row of its own: "stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again". The desktop app and `mrf report` pass the current version and the check for such triangles to the report renderer; without them no note is shown. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
@@ -144,7 +166,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
-| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v3, current v4); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Modulus note | Shown only when the stored modulus was computed with another modulus method version than the current one. For an older version: "computed with an older modulus method (v3, current v4); run the analysis again". For a newer one: "computed with a newer version of mrFOUNDRY (modulus method v10, the program that made this report has v9); update mrFOUNDRY". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3: the metal in the voxels of the casting, or for some models a count of whole voxels (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)). |
 | Modulus volume method | How V was taken: "exact, from the part of every voxel that is metal", or "counted in whole voxels", as in every analysis stored with a modulus method version before 8. From version 8 on a warning of the analysis gives the reason for the count. An exact V says nothing about A: see the unattributed area. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
@@ -191,7 +213,9 @@ older project does not have reads `not recorded`.
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
   were assumed, or the unit requested at import was used) or inconsistent units, and the line
   says so. If the user requested another unit
-  and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or
+  and `unit_ignored` was recorded, the line says it was ignored. When the box "Import
+  warnings" shows the warnings of a newer analysis, the line uses the same warnings and its field
+  names that analysis. Without a stored import step, or
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
