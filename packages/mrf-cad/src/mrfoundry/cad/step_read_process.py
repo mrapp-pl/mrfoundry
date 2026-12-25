@@ -138,7 +138,7 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     while True:
         try:
             path, assumed_unit, working_directory = connection.recv()
-        except EOFError:
+        except (EOFError, ConnectionResetError):  # reset: the parent left _READY unread
             return
         reply: tuple[bytes, StepLengthUnit, StepFindings] | BaseException
         try:
@@ -291,11 +291,19 @@ class _StepReader:
         assert crashed
         self._process.join(_STEP_READER_EXIT_WAIT_S)
         if not self._has_started():
-            raise StepReadCrashError(
-                f"the STEP reader process could not start (exit code {self._process.exitcode}), "
-                f"so the file was not read: {file_path}. In a Python script the usual cause is "
-                f'a missing `if __name__ == "__main__":` around the main code'
+            exit_code = self._process.exitcode
+            message_text = (
+                f"the STEP reader process could not start (exit code {exit_code}), "
+                f"so the file was not read: {file_path}"
             )
+            # Negative: a signal ended the process (POSIX), for example for lack of memory. A
+            # missing guard ends it with an error of Python.
+            if exit_code is None or exit_code >= 0:
+                message_text += (
+                    ". In a Python script the usual cause is a missing "
+                    '`if __name__ == "__main__":` around the main code'
+                )
+            raise StepReadCrashError(message_text)
         raise StepReadCrashError(
             f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
             f"OCCT cannot read the file: {file_path}"

@@ -173,18 +173,27 @@ def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
     assert not read_step(path).IsNull()
 
 
+@pytest.mark.parametrize(
+    ("ready", "message"),
+    [(True, r"stopped unexpectedly"), (False, r"could not start")],
+    ids=["while-reading", "at-start"],
+)
 def test_a_crash_report_prints_nothing_later(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], ready: bool, message: str
 ) -> None:
     # The error is kept and collected later, as a caller would do with it.
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     reader = _StepReader()
     try:
+        if ready:
+            assert reader._connection.poll(_READER_START_WAIT_S)
         reader._process.kill()
         reader._process.join()
-        with pytest.raises(StepReadCrashError) as caught:
+        with pytest.raises(StepReadCrashError, match=message) as caught:
             reader.read(path, None, STEP_READ_TIMEOUT_S)
         assert caught.value.__context__ is None
+        if sys.platform != "win32":  # a signal ended the process, not a missing guard
+            assert "__main__" not in str(caught.value)
     finally:
         reader.close()
     del caught
