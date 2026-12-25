@@ -396,6 +396,189 @@ def test_the_regions_tell_a_riser_that_freezes_after_the_casting() -> None:
     assert first.last_solidification_time_s < np.nanmax(times)
 
 
+# --- the time of each body ------------------------------------------------------------------
+
+
+def riser(name: str, x_m: float, edge_m: float, z_m: float = 0.02) -> MoldAssemblyBody:
+    """A cube on the plate below, 2.5 mm from its long side."""
+    low = (x_m, 0.0025, z_m)
+    high = (x_m + edge_m, 0.0025 + edge_m, z_m + edge_m)
+    return MoldAssemblyBody(name, BodyRole.RISER, box(low, high))
+
+
+def plate_run(*bodies: MoldAssemblyBody, **changes: Any) -> SolidificationRun:
+    """A plate of 120 x 40 x 20 mm with these bodies, in voxels of 2.5 mm."""
+    given = {
+        "settings": RunSettings(end_time_s=60.0, stop_when_solid=True),
+        "spacing_m": 0.0025,
+        "bodies": bodies,
+    }
+    return run_solidification(box((0.0, 0.0, 0.0), (0.12, 0.04, 0.02)), inputs(**given | changes))
+
+
+def assert_adds_up(run: SolidificationRun) -> None:
+    """The bodies of each category have its volume and its last time, as ``regions`` gives them."""
+    for region in run.regions:
+        bodies = [body for body in run.bodies if body.category is region.category]
+        assert sum(b.volume_m3 for b in bodies) == pytest.approx(region.volume_m3)
+        assert sum(b.unfinished_volume_m3 for b in bodies) == pytest.approx(
+            region.unfinished_volume_m3
+        )
+        times = [b.last_solidification_time_s for b in bodies if b.volume_m3 > 0.0]
+        if region.last_solidification_time_s is None:
+            assert None in times
+        else:
+            assert max(t for t in times if t is not None) == region.last_solidification_time_s
+    assert {body.category for body in run.bodies if body.volume_m3 > 0.0} == {
+        region.category for region in run.regions
+    }
+
+
+def last_time_in_box_s(
+    run: SolidificationRun, low: tuple[float, float, float], high: tuple[float, float, float]
+) -> float:
+    """The latest time of the cells with their center in a box, found by coordinates alone."""
+    domain = run.result.domain
+    inside = np.ones(domain.shape, dtype=bool)
+    for axis in range(3):
+        centers = domain.origin_m[axis] + (np.arange(domain.shape[axis]) + 0.5) * 0.0025
+        shape = [1, 1, 1]
+        shape[axis] = -1
+        inside &= ((centers > low[axis]) & (centers < high[axis])).reshape(shape)
+    return float(np.max(run.result.solidification_time_s[inside]))
+
+
+def test_each_riser_has_its_own_time_in_any_order_of_the_bodies() -> None:
+    # The large riser hides that the small one freezes much earlier.
+    large, small = riser("large", 0.005, 0.035), riser("small", 0.09, 0.02)
+    found = []
+    for bodies in ((large, small), (small, large)):
+        run = plate_run(*bodies)
+        assert [body.name for body in run.bodies] == ["casting", *(body.name for body in bodies)]
+        assert_adds_up(run)
+        by_name = {body.name: body for body in run.bodies}
+        for name, x, edge in (("large", 0.005, 0.035), ("small", 0.09, 0.02)):
+            body = by_name[name]
+            assert body.category is MaterialCategory.RISER
+            assert body.volume_m3 == pytest.approx(edge**3)
+            assert body.unfinished_volume_m3 == 0.0
+            low, high = (x, 0.0025, 0.02), (x + edge, 0.0025 + edge, 0.02 + edge)
+            assert body.last_solidification_time_s == last_time_in_box_s(run, low, high)
+        casting = by_name["casting"]
+        assert casting.category is MaterialCategory.CASTING
+        assert casting.volume_m3 == pytest.approx(0.12 * 0.04 * 0.02)
+        times = [by_name[n].last_solidification_time_s for n in ("small", "casting", "large")]
+        assert times[0] is not None
+        assert times[1] is not None
+        assert times[2] is not None
+        assert 1.5 * times[0] < times[1] < times[2]
+        found.append(times)
+    assert found[0] == found[1]
+
+
+def test_the_example_of_the_issue_gives_its_times() -> None:
+    # Issue #2569, everything fictitious. Its times were found by coordinates in the result of a
+    # run without `bodies`. The grid is coarse for this sand: they check the bookkeeping only.
+    sand = material(
+        SAND,
+        [
+            entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
+            entry("specific_heat_j_per_kg_k", flat(1000.0)),
+            entry("thermal_conductivity_w_per_m_k", flat(1.0)),
+        ],
+        kind="mold",
+    )
+    small = MoldAssemblyBody(
+        "small riser", BodyRole.RISER, box((0.01, 0.01, 0.02), (0.03, 0.03, 0.04))
+    )
+    large = MoldAssemblyBody(
+        "large riser", BodyRole.RISER, box((0.075, 0.0025, 0.02), (0.11, 0.0375, 0.055))
+    )
+    for bodies in ((small, large), (large, small)):
+        run = plate_run(*bodies, materials=by_id(alloy(), sand, contact(1000.0)))
+        assert run.result.domain.shape == (64, 32, 38)
+        times = {body.name: body.last_solidification_time_s for body in run.bodies}
+        assert times == {
+            "casting": pytest.approx(5.990, abs=5e-4),
+            "small riser": pytest.approx(2.931, abs=5e-4),
+            "large riser": pytest.approx(6.062, abs=5e-4),
+        }
+        assert_adds_up(run)
+
+
+def test_one_body_has_the_time_of_its_region() -> None:
+    run = run_solidification(
+        CUBE.mesh, inputs(settings=RunSettings(end_time_s=200.0, stop_when_solid=True))
+    )
+    (region,), (body,) = run.regions, run.bodies
+    assert run.domain.body_ids is None
+    assert (body.name, body.category) == ("casting", MaterialCategory.CASTING)
+    assert body.volume_m3 == region.volume_m3 == pytest.approx(0.04**3)
+    assert body.last_solidification_time_s == region.last_solidification_time_s
+    assert body.last_solidification_time_s == np.nanmax(run.result.solidification_time_s)
+
+
+def test_a_shared_cell_counts_for_the_body_that_got_it() -> None:
+    # Risers of 8 x 8 x 8 voxels that share 4 x 8 x 8 of them: the one given first has them all.
+    a, b = riser("a", 0.02, 0.02), riser("b", 0.03, 0.02)
+    whole = 0.02**3
+    for bodies in ((a, b), (b, a)):
+        run = plate_run(*bodies)
+        assert_adds_up(run)
+        assert [body.volume_m3 for body in run.bodies[1:]] == pytest.approx([whole, whole / 2])
+
+
+def test_a_body_without_a_cell_has_no_time_and_a_warning() -> None:
+    # It lies inside the plate, which gets all of its cells.
+    run = plate_run(riser("hidden", 0.02, 0.01, z_m=0.005), riser("riser", 0.06, 0.02))
+    _, hidden, seen = run.bodies
+    assert (hidden.name, hidden.volume_m3, hidden.unfinished_volume_m3) == ("hidden", 0.0, 0.0)
+    assert hidden.last_solidification_time_s is None
+    assert seen.last_solidification_time_s is not None
+    assert_adds_up(run)
+    assert any("'hidden'" in w.message and "no cell" in w.message for w in run.warnings)
+
+
+def test_a_body_that_is_not_solid_at_the_end_has_no_time_and_the_other_has() -> None:
+    large, small = riser("large", 0.005, 0.035), riser("small", 0.09, 0.02)
+    full = {body.name: body for body in plate_run(large, small).bodies}
+    small_s, casting_s = (full[n].last_solidification_time_s for n in ("small", "casting"))
+    assert small_s is not None
+    assert casting_s is not None
+    end_s = (small_s + casting_s) / 2
+    run = plate_run(large, small, settings=RunSettings(end_time_s=end_s))
+    assert_adds_up(run)
+    by_name = {body.name: body for body in run.bodies}
+    assert by_name["small"].last_solidification_time_s == pytest.approx(small_s, rel=0.01)
+    assert by_name["small"].unfinished_volume_m3 == 0.0
+    for name in ("casting", "large"):
+        assert by_name[name].last_solidification_time_s is None
+        assert 0.0 < by_name[name].unfinished_volume_m3 < by_name[name].volume_m3
+
+
+def test_half_a_riser_on_half_a_casting_has_the_time_of_the_whole() -> None:
+    settings = RunSettings(end_time_s=60.0, stop_when_solid=True, time_step_s=0.005)
+
+    def run_from(low_m: float, **changes: Any) -> SolidificationRun:
+        def part(name: str, half_m: float, height_m: float) -> MoldAssemblyBody:
+            low = (max(low_m, -half_m), -half_m, 0.02)
+            return MoldAssemblyBody(
+                name, BodyRole.RISER, box(low, (half_m, half_m, 0.02 + height_m))
+            )
+
+        casting = box((low_m, -0.02, 0.0), (0.04, 0.02, 0.02))
+        bodies = (part("riser", 0.01, 0.03),)
+        given = {"settings": settings, "spacing_m": 0.005, "bodies": bodies}
+        return run_solidification(casting, inputs(**given | changes))
+
+    whole, half = run_from(-0.04), run_from(0.0, **_cut(Side.X_MIN))
+    assert_adds_up(half)
+    for one, two in zip(half.bodies, whole.bodies, strict=True):
+        assert one.volume_m3 == pytest.approx(two.volume_m3 / 2)
+        assert two.last_solidification_time_s is not None
+        assert one.last_solidification_time_s == pytest.approx(two.last_solidification_time_s)
+
+
 def test_metal_that_is_not_solid_at_the_end_has_no_last_time() -> None:
     run = run_solidification(CUBE.mesh, inputs())
     (region,) = run.regions
@@ -1412,6 +1595,35 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
     assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak + unused
 
 
+def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:
+    # A plate with two risers; the box of the metal has 60 x 60 x 40 cells.
+    plate = ((0.0, 0.0, 0.0), (0.6, 0.6, 0.2))
+    risers = [((a, 0.0, 0.2), (b, 0.2, 0.4)) for a, b in ((0.0, 0.2), (0.4, 0.6))]
+    settings = RunSettings(end_time_s=0.25)
+    bodies = tuple(
+        MoldAssemblyBody(f"riser {n}", BodyRole.RISER, box(*ends)) for n, ends in enumerate(risers)
+    )
+    prepared = prepare_solidification(box(*plate), inputs(bodies=bodies, settings=settings))
+    body_ids = prepared.domain.body_ids
+    assert body_ids is not None
+    assert body_ids.nbytes == 60 * 60 * 40
+    tracemalloc.start()
+    try:
+        prepared.run()
+        # They are there before the run starts and stay while it runs.
+        peak = tracemalloc.get_traced_memory()[1] + body_ids.nbytes
+    finally:
+        tracemalloc.stop()
+    assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak
+    # The same metal as one body takes the same memory without them.
+    union = t0.boxes_union_mesh([plate, *risers])
+    mesh = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    one = prepare_solidification(mesh, inputs(settings=settings))
+    assert one.domain.body_ids is None
+    assert one.estimate.metal_cells == prepared.estimate.metal_cells
+    assert prepared.estimate.memory_bytes - one.estimate.memory_bytes == body_ids.nbytes
+
+
 def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
     with pytest.raises(RunRefusedError, match="12 time steps") as caught:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=11))
@@ -2407,10 +2619,40 @@ def test_the_provenance_of_a_project_run_comes_back(tmp_path: Path) -> None:
             "origin": "caller",
         },
         "estimate": estimate,
+        "bodies": [
+            {
+                "name": name,
+                "category": category,
+                "volume_m3": pytest.approx(volume_m3),
+                "last_solidification_time_s": None,
+                "unfinished_volume_m3": body.unfinished_volume_m3,
+            }
+            for name, category, volume_m3, body in (
+                ("casting", "casting", 0.04**3, run.bodies[0]),
+                ("riser", "riser", 0.04 * 0.04 * 0.02, run.bodies[1]),
+            )
+        ],
     }
     # Loading and saving again loses nothing.
     save_solidification_result(loaded, tmp_path / "again.h5")
     assert (tmp_path / "again.h5").read_bytes() == (tmp_path / "results.h5").read_bytes()
+
+
+def test_the_times_of_the_bodies_come_back_from_the_file(tmp_path: Path) -> None:
+    run = plate_run(riser("large", 0.005, 0.035), riser("small", 0.09, 0.02))
+    provenance = saved(run, tmp_path).workflow_provenance
+    assert provenance is not None
+    assert provenance["bodies"] == [
+        {
+            "name": body.name,
+            "category": body.category.value,
+            "volume_m3": body.volume_m3,
+            "last_solidification_time_s": body.last_solidification_time_s,
+            "unfinished_volume_m3": body.unfinished_volume_m3,
+        }
+        for body in run.bodies
+    ]
+    assert [body["name"] for body in provenance["bodies"]] == ["casting", "large", "small"]
 
 
 def test_a_run_from_a_mesh_has_only_the_hash_of_its_surface(tmp_path: Path) -> None:
