@@ -1071,6 +1071,10 @@
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
     </message>
     <message>
+        <source>Do not use the solidification modulus, it is too large: the cooling area is too small, or the volume is too large because of the voxel spacing. The surface is smaller than that of a ball of the same volume, and no body has less. Join the bodies into one in the CAD program, or give a finer voxel spacing.</source>
+        <translation>Nie używaj modułu krzepnięcia, jest za duży: powierzchnia oddawania ciepła jest za mała albo objętość jest za duża z powodu rozmiaru woksela. Powierzchnia jest mniejsza niż powierzchnia kuli o tej samej objętości, a żadna bryła nie ma mniejszej. Połącz bryły w jedną w programie CAD albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
     </message>

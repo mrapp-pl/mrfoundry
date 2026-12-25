@@ -549,6 +549,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
+- "Do not use the solidification modulus, it is too large: ..." The surface found is smaller than any
+  body of this volume can have. Join the bodies of the model into one in the CAD program and import
+  it again. If the model is one body, give a finer spacing.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

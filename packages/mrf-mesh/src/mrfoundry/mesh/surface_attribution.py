@@ -49,10 +49,16 @@ Internal surface
 
 The surface mesh of a model with several bodies holds the faces where two bodies touch
 twice, once per body, and the faces of a body that reach into another body once. Neither
-is casting surface. A sample point counts as cooling surface only when it lies on the
-boundary of the material (:func:`mrfoundry.geometry.shells.on_material_boundary`, the test
-the voxel grid generation uses for its unresolved-surface check); its area is otherwise
-*internal* (``internal_area_m2``) and enters neither ``A`` nor the unattributed area.
+is casting surface. Only the surface of the union of the bodies counts as cooling surface
+(:func:`mrfoundry.geometry.material_surface.material_surface`, which cuts the triangles where the
+surfaces cross); the rest of the area is *internal* (``internal_area_m2``) and enters neither ``A``
+nor the unattributed area. The triangles are cut, not tested at the sample points: two bodies that
+share a curved surface have facets that do not match, and the middle of a facet lies deepest, so
+the samples of both copies lay inside the other body (issue #2601).
+
+Two bodies that touch along a curved surface, a round neck in its hole for example, leave slits
+between the facets, and both sides of a slit count, as :func:`material_surface` describes under "Not
+covered".
 
 For this the bodies must be told apart. A closed surface mesh in which every body has
 vertices of its own, as after an import, gives them: its shells are taken as they are. Bare
@@ -70,9 +76,7 @@ rule they enclose the same material, so the area stays right (issue #2461). It d
 a shell encloses more volume inwards than outwards and so counts as an inverted body (one such model
 was 23 % off), nor where all the triangles end up in one shell.
 
-A surface with one shell has no internal surface. Of the others, only the sample points near
-another shell are tested, and all points of a shell that crosses itself at an edge it shares
-with another shell (:func:`~mrfoundry.geometry.shells.self_crossing_shells`). Example: a 100 mm
+A surface with one shell has no internal surface. Example: a 100 mm
 cube with a riser of the same footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for
 the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
@@ -82,7 +86,7 @@ the material, but the metal cools through that surface once. Only the copy of th
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
 point is such a second copy when it lies on a triangle of an earlier shell whose material is
 on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal: below the
-offset of the material-boundary test, so that the copy that stays passes that test too. The
+offset of the material test of :func:`material_surface`, so that the copy that stays passes it. The
 triangles of earlier shells in the same plane as a triangle are found once, from the
 triangles, allowing for the tilt that rounding gives the normal of a long, narrow triangle
 (:data:`_COPLANAR_SEARCH_RADIUS`). Example:
@@ -123,7 +127,6 @@ from mrfoundry.geometry.shells import (
     ShellRole,
     ShellStructure,
     find_shells,
-    on_material_boundary,
     self_crossing_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -183,15 +186,15 @@ _EDGE_RTOL: Final = 1e-3
 # the attribution runs; region labels are never negative. A marker, not a number.
 _INTERNAL: Final = -1
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
-# Distance, as a fraction of the bounding-box diagonal, within which a sample point must
-# come to the bounding box of another shell to be tested for the material boundary. Far
-# above the offset of that test (1e-6 of the diagonal), so the filter never skips a point
-# the test could find internal; a software parameter for speed only.
+# Distance, as a fraction of the bounding-box diagonal, within which the bounding boxes
+# of two shells are near each other, so that they can share surface. Far above the contact
+# tolerance of material_surface (1e-6 of the diagonal), so no pair that touches is missed; a
+# software parameter for speed only.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
 # on a triangle of another shell (module docstring, "Internal surface"). It must stay below
-# the offset of the material-boundary test (1e-6 of the diagonal): a point is dropped only
-# when the copy it lies on passes that test too, and a copy farther inside than the offset
+# the offset of the material test of material_surface (1e-6 of the diagonal): a point is dropped
+# only when the copy it lies on passes that test too, and a copy farther inside than the offset
 # fails it. Half the offset leaves a margin; a gap between half and the whole offset (below
 # a micrometer on a casting) still counts both copies. Far above the rounding of
 # single-precision coordinates (STL, about 6e-8 of a coordinate). A numerical tolerance,
@@ -409,10 +412,6 @@ class _SampleBlock:
     """Area carried by each point."""
     face: NDArray[np.int64]
     """Triangle of the surface each point lies on."""
-    batch: NDArray[np.int64]
-    """Number of the batch of each point: an ordinary triangle, or the slender triangles cut
-    into strips at once. The points of a batch are consecutive, also over several blocks, and
-    no other batch has points of its triangles."""
 
 
 @dataclass(frozen=True)
@@ -524,20 +523,18 @@ class _SurfaceSamples:
                 ordinary,
                 _subdivision(self.longest[ordinary], self.areas[ordinary], self.edge_m),
             ),
-            ordinary,
             size,
         )
         slender = np.flatnonzero(self.slender)
         cumulative = np.cumsum(self.counts[slender])
-        start, batch = 0, len(self.triangles)
+        start = 0
         while start < len(slender):
             before = float(cumulative[start - 1]) if start > 0 else 0.0
             stop = int(np.searchsorted(cumulative, before + _SPLIT_PIECES, side="right"))
             part = slender[start : max(stop, start + 1)]
             pieces = _strips(self.triangles[part], self.areas[part], part, self.edge_m)
-            yield from _piece_blocks(pieces, np.full(len(pieces.face), batch), size)
+            yield from _piece_blocks(pieces, size)
             start += len(part)
-            batch += 1
 
 
 def _subdivision(
@@ -577,7 +574,7 @@ def _strips(
     The foot of the height can lie next to a corner. The sliver between them is then so close
     to the edge of the triangle that its sample may count as a point of a neighbor. Such
     slivers come last, so that they do not speak for a voxel that also has other pieces
-    (:meth:`_MaterialBoundary.test`).
+    (:meth:`_Bodies.test`).
     """
     rows = np.arange(len(corners))
     sides = corners[:, [1, 2, 0]] - corners
@@ -615,8 +612,8 @@ def _strips(
     return _Pieces(pieces, shares, face[owner], _subdivision(piece_longest, shares, edge_m))
 
 
-def _piece_blocks(pieces: _Pieces, batch: NDArray[np.int64], size: int) -> Iterator[_SampleBlock]:
-    """The samples of pieces, each of the batch given for it, at most ``size`` in a block.
+def _piece_blocks(pieces: _Pieces, size: int) -> Iterator[_SampleBlock]:
+    """The samples of pieces, at most ``size`` in a block.
 
     The most finely divided pieces come first, and otherwise the order of the pieces stays.
     """
@@ -650,31 +647,19 @@ def _piece_blocks(pieces: _Pieces, batch: NDArray[np.int64], size: int) -> Itera
                 # Every sub-triangle carries an equal share of the area of its piece.
                 np.repeat(pieces.areas[part] / float(count), repeats),
                 np.repeat(pieces.face[part], repeats),
-                np.repeat(batch[part], repeats),
             )
 
 
 @dataclass(frozen=True)
-class _MaterialBoundary:
-    """The test whether sample points lie on the boundary of the material (module
-    docstring, "Internal surface"), set up once for a surface with several shells.
-
-    The setup (the surface mesh joined again, touching bodies separated, its shells and
-    their bounding boxes) grows with the triangles; :meth:`test` then takes the sample
-    points block by block.
-    """
+class _Bodies:
+    """The bodies and voids of a surface with several shells, set up once: what is needed to find
+    its internal surface (module docstring, "Internal surface")."""
 
     mesh: SurfaceMesh
     structure: ShellStructure
-    face_map: NDArray[np.int64]
-    """Index into the rebuilt mesh of every input triangle, -1 for one without area."""
-    boxes: NDArray[np.float64]
-    """Bounding box of every shell, shape ``(shells, 2, 3)``."""
     meeting: NDArray[np.bool_]
-    """Whether the boxes of two different shells come within ``reach`` of each other."""
-    self_crossing: NDArray[np.bool_]
-    """The shells whose own material can lie just off their surface."""
-    reach: float
+    """Whether the boxes of two different shells are near each other
+    (:data:`_NEAR_OTHER_SHELL_FRACTION`)."""
     corners: NDArray[np.float64]
     """Corners of the triangles of the rebuilt mesh, shape ``(faces, 3, 3)``."""
     normals: NDArray[np.float64]
@@ -690,20 +675,17 @@ class _MaterialBoundary:
     """Distance within which a point lies on a triangle of another shell."""
 
     @classmethod
-    def of(
-        cls, surface: SurfaceMesh | NDArray[np.float64]
-    ) -> tuple[_MaterialBoundary | None, bool]:
-        """The test for a surface mesh, or for triangles, and whether the bodies are known.
+    def of(cls, surface: SurfaceMesh | NDArray[np.float64]) -> tuple[_Bodies | None, bool]:
+        """The bodies of a surface mesh, or of triangles, and whether they are known.
 
-        There is no test (``None``) when every point lies on the boundary (no triangle with
+        There are none (``None``) when every point lies on the boundary (no triangle with
         area, one shell) and when the bodies are not known (module docstring, "Internal
         surface").
         """
         joined = joined_surface(surface)
         if joined is None:
             return None, True
-        mesh, kept = joined
-        face_count = len(kept)
+        mesh, _ = joined
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
@@ -729,40 +711,33 @@ class _MaterialBoundary:
         if weights is None:
             # Bodies apart from each other have no surface inside the casting.
             return None, not meeting.any() and not _has_shared_edge(mesh.faces)
-        face_map = np.full(face_count, -1, dtype=np.int64)
-        face_map[np.flatnonzero(kept)] = np.arange(len(corners))
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
         with_area = lengths > 0.0
         normals[with_area] /= lengths[with_area, None]
         normals[~with_area] = 0.0
         coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
-        self_crossing = self_crossing_shells(mesh, structure)
         partner_start, partner_faces = _coplanar_partners(
             corners,
             normals,
             weights,
             structure.face_shell,
             meeting,
-            self_crossing,
+            self_crossing_shells(mesh, structure),
             coincident,
             mesh.diagonal_m,
         )
-        test = cls(
+        bodies = cls(
             mesh,
             structure,
-            face_map,
-            boxes,
             meeting,
-            self_crossing,
-            reach,
             corners,
             normals,
             partner_start,
             partner_faces,
             coincident,
         )
-        return test, True
+        return bodies, True
 
     @property
     def has_bodies(self) -> bool:
@@ -771,72 +746,7 @@ class _MaterialBoundary:
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
         return bool(self.meeting[np.ix_(body, body)].any())
 
-    def test(
-        self,
-        points: NDArray[np.float64],
-        face_of_point: NDArray[np.int64],
-        batch_of_point: NDArray[np.int64],
-        group_of_point: NDArray[np.int64],
-        earlier: _TestedGroups,
-    ) -> tuple[NDArray[np.bool_], _TestedGroups]:
-        """Whether each point of a block lies on the boundary of the material.
-
-        The points of one group (the samples of one triangle in one voxel) share the answer
-        for their first tested point, so the boundary between casting and internal surface
-        is resolved to a voxel, as the attribution itself is. The points of a batch of
-        triangles are consecutive, so a group can reach into the next block only through the
-        last batch of a block: ``earlier`` holds the answers of the groups of the previous
-        block's last batch, and the second result those of this block's last batch
-        (with ``earlier`` when it is the same batch). So the answers do not depend on
-        where the blocks begin.
-        """
-        flags = np.ones(len(points), dtype=bool)
-        mapped = face_of_point
-        known = np.flatnonzero(mapped >= 0)
-        shell_of_point = self.structure.face_shell[mapped[known]]
-        # Only a point near another shell can have material of another shell just off it, and
-        # only a point of a self-crossing shell can have material of its own shell there.
-        near = self.self_crossing[shell_of_point]
-        for k in np.flatnonzero(self.meeting.any(axis=1)):
-            own = np.flatnonzero(shell_of_point == k)
-            own_points = points[known[own]]
-            for j in np.flatnonzero(self.meeting[k]):
-                near[own] |= np.all(
-                    (own_points >= self.boxes[j, 0] - self.reach)
-                    & (own_points <= self.boxes[j, 1] + self.reach),
-                    axis=1,
-                )
-        tested = known[near]
-        groups, first, inverse = np.unique(
-            group_of_point[tested], return_index=True, return_inverse=True
-        )
-        answer = np.empty(len(groups), dtype=bool)
-        # Groups already tested in the previous block keep their answer.
-        found = np.zeros(len(groups), dtype=bool)
-        if len(earlier.groups) and len(groups):
-            position = np.minimum(np.searchsorted(earlier.groups, groups), len(earlier.groups) - 1)
-            found = earlier.groups[position] == groups
-            answer[found] = earlier.answers[position[found]]
-        new = np.flatnonzero(~found)
-        if len(new):
-            chosen = tested[first[new]]
-            boundary = ~self._second_copy(points[chosen], mapped[chosen])
-            answer[new] = boundary
-        flags[tested] = answer[inverse.ravel()]
-        if not len(points):
-            return flags, earlier
-        last_batch = int(batch_of_point[-1])
-        of_last = batch_of_point[tested[first]] == last_batch
-        groups, answer = groups[of_last], answer[of_last]
-        if earlier.batch == last_batch:
-            kept = ~np.isin(earlier.groups, groups)
-            groups = np.concatenate([groups, earlier.groups[kept]])
-            answer = np.concatenate([answer, earlier.answers[kept]])
-            order = np.argsort(groups)
-            groups, answer = groups[order], answer[order]
-        return flags, _TestedGroups(last_batch, groups, answer)
-
-    def _second_copy(
+    def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
     ) -> NDArray[np.bool_]:
         """Whether each point lies on a triangle of an earlier shell that coincides with its
@@ -895,7 +805,7 @@ def _coplanar_partners(
     to the partner's plane lies within ``coincident`` of the partner's plane, give or take a
     tilt of :data:`_COPLANAR_SEARCH_RADIUS` over the distance from the partner's corner, and
     the boxes of both triangles meet. The exact test is left to the points
-    (:meth:`_MaterialBoundary._second_copy`). Only the triangles with a triangle of the
+    (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the
     other shell nearly in their plane (:func:`_near_plane_candidates`, one search for all
     shells) are paired; the pairs come from k-d trees over the centroids, one per size
     class of the partners, so that a pair is found from the distance of the centroids, at
@@ -1025,21 +935,6 @@ def _near_plane_candidates(
     return candidates
 
 
-@dataclass(frozen=True)
-class _TestedGroups:
-    """Answers of the material-boundary test for the tested groups of one batch, the
-    groups sorted (see :meth:`_MaterialBoundary.test`)."""
-
-    batch: int
-    groups: NDArray[np.int64]
-    answers: NDArray[np.bool_]
-
-    @classmethod
-    def none(cls) -> _TestedGroups:
-        """No group tested yet."""
-        return cls(-1, np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool))
-
-
 def attribute_surface(
     grid: VoxelGrid,
     labels: ArrayLike,
@@ -1079,60 +974,48 @@ def attribute_label_arrays(
     """
     if isinstance(surface, SurfaceMesh):
         triangles = checked_triangles(surface.triangles_m)
-        boundary, bodies_known = _MaterialBoundary.of(surface)
+        bodies, bodies_known = _Bodies.of(surface)
     else:
         triangles = checked_triangles(surface)
-        boundary, bodies_known = _MaterialBoundary.of(triangles)
+        bodies, bodies_known = _Bodies.of(triangles)
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
     edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
     total_area = float(math.fsum(_Slenderness.of(triangles).areas))
-    face_index = None
-    if boundary is not None:
-        outer = material_surface(boundary.mesh, boundary.structure)
+    face_index: NDArray[np.int64] | None = None
+    if bodies is not None:
+        outer = material_surface(bodies.mesh, bodies.structure)
         triangles, face_index = outer.triangles_m, outer.face_index
     samples = _SurfaceSamples.of(triangles, edge)
-    hidden = max(total_area - float(math.fsum(samples.areas)), 0.0)
+    # The sum of the pieces of a cut triangle can exceed its area by rounding.
+    cut_away = max(total_area - math.fsum(samples.areas), 0.0)
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
-    # A group of points shares one boundary test: the points of one triangle in one voxel,
-    # cells beyond the grid clipped to one layer around it.
-    padded = shape + 2
-    cells_padded = int(np.prod(padded))
-    tested = _TestedGroups.none()
     for block in samples.blocks(_CHUNK):
         points = block.points
-        if boundary is None:
-            on_boundary = None
+        if bodies is None or face_index is None:
+            counted = None
         else:
-            cell = np.floor((points - origin) / spacing)
-            clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
-            del cell
-            key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
-            del clipped
-            group = block.face * cells_padded + key
-            on_boundary, tested = boundary.test(
-                points, face_index[block.face], block.batch, group, tested
-            )
-            points = points[on_boundary]
+            counted = ~bodies.second_copy(points, face_index[block.face])
+            points = points[counted]
         cells = _SampleCells.of(points, origin, spacing, shape)
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
         for labels, around, area in zip(label_arrays, ranges, sums, strict=True):
             owner = _owners(labels, around, points, cells, origin, spacing, shape)
-            if on_boundary is not None:
+            if counted is not None:
                 own = owner
-                owner = np.full(len(on_boundary), _INTERNAL, dtype=np.int64)
-                owner[on_boundary] = own
+                owner = np.full(len(counted), _INTERNAL, dtype=np.int64)
+                owner[counted] = own
             owners, position = np.unique(owner, return_inverse=True)
             partial = np.array([area.get(k, 0.0) for k in owners.tolist()])
             np.add.at(partial, position.ravel(), block.weights)
             area.update(zip(owners.tolist(), partial.tolist(), strict=True))
     for area in sums:
-        area[_INTERNAL] = area.get(_INTERNAL, 0.0) + hidden
+        area[_INTERNAL] = area.get(_INTERNAL, 0.0) + cut_away
     return tuple(
-        _attribution(grid, labels, area, samples, edge, total_area, boundary, bodies_known)
+        _attribution(grid, labels, area, samples, edge, total_area, bodies, bodies_known)
         for labels, area in zip(label_arrays, sums, strict=True)
     )
 
@@ -1144,7 +1027,7 @@ def _attribution(
     samples: _SurfaceSamples,
     edge: float,
     total_area: float,
-    boundary: _MaterialBoundary | None,
+    bodies: _Bodies | None,
     bodies_known: bool,
 ) -> SurfaceAttribution:
     """The result for one label array from the area ``sums`` per owner."""
@@ -1152,7 +1035,7 @@ def _attribution(
     unattributed = sums.pop(0, 0.0)
     border_width = 1.0
     if samples.edge_m > edge and (
-        (boundary is not None and boundary.has_bodies) or _has_regions(grid, label_array)
+        (bodies is not None and bodies.has_bodies) or _has_regions(grid, label_array)
     ):
         border_width = samples.edge_m / edge
     return SurfaceAttribution(

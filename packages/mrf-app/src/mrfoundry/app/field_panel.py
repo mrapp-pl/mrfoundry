@@ -50,6 +50,7 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_SMALLEST_AREA_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -778,6 +779,14 @@ class FieldPanel(QDockWidget):
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == MODULUS_SMALLEST_AREA_QUANTITY:
+            return self.tr(
+                "Do not use the solidification modulus, it is too large: the cooling area is "
+                "too small, or the volume is too large because of the voxel spacing. The "
+                "surface is smaller than that of a ball of the same volume, and no body has "
+                "less. Join the bodies into one in the CAD program, or give a finer voxel "
+                "spacing."
+            )
         counted = volume_count_reason((warning,))
         if counted is not None:
             return self._counted_volume_text(counted)
