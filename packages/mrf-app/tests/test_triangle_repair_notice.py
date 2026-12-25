@@ -18,6 +18,7 @@ from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.app import cli
 from mrfoundry.app.analysis_version_text import (
     FIRST_TRIANGLE_REPAIR_GRID_VERSION,
+    OLD_DISTANCE_ANALYSIS_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
     old_distance_analysis_warnings,
     predates_triangle_repair,
@@ -122,6 +123,11 @@ def test_only_an_old_grid_of_a_surface_with_turned_triangles_is_reported(
     assert predates_triangle_repair(record)
     (warning,) = old_distance_analysis_warnings(record)
     assert warning.quantity == UNTURNED_TRIANGLES_QUANTITY
+    both = old_distance_analysis_warnings(record.model_copy(update={"version": "4"}))
+    assert [w.quantity for w in both] == [
+        OLD_DISTANCE_ANALYSIS_QUANTITY,
+        UNTURNED_TRIANGLES_QUANTITY,
+    ]
 
     assert record.modulus is not None
     new = _record(repeated)
@@ -136,7 +142,15 @@ def test_only_an_old_grid_of_a_surface_with_turned_triangles_is_reported(
 
 @pytest.mark.parametrize(
     ("version", "reported"),
-    [("1", True), ("17", False), ("18", False), ("x", False), ("9" * 5000, False), (16, False)],
+    [
+        ("1", True),
+        ("16", True),
+        ("17", False),
+        ("18", False),
+        ("x", False),
+        ("9" * 5000, False),
+        (16, False),
+    ],
 )
 def test_a_grid_version_is_compared_only_when_it_is_a_whole_number_as_text(
     old: Path, version: Any, reported: bool
@@ -218,10 +232,10 @@ def test_step_6_is_not_done_with_the_old_analysis_alone(
 def polish(qapp: "QApplication") -> Iterator[None]:
     from PySide6.QtCore import QTranslator
 
-    from mrfoundry.app.languages import translation_binary
+    from mrfoundry.app.languages import ensure_translation_binary
 
     translator = QTranslator()
-    assert translator.load(str(translation_binary("pl")))
+    assert translator.load(str(ensure_translation_binary("pl")))
     qapp.installTranslator(translator)
     yield
     qapp.removeTranslator(translator)
