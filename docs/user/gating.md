@@ -190,9 +190,10 @@ Placing, moving and deleting in the 3D view need the mouse. With the keyboard, d
 panel: type or change the coordinates in the fields, and delete an ingate with "Remove".
 
 "Add an ingate" adds one without a point, and "Remove" beside an ingate deletes it. The calculation
-moves every point to the nearest point of the casting surface, however far away that is. The result
-says how far each one was moved: check that distance, because no warning judges it. A point far away
-from the casting, for example after a typing error, has no marker in the 3D view.
+moves every point to the nearest point of the casting surface, however far away that is. In the
+result, the column "Distance (mm)" of the table of ingates says how far each one was moved: check
+that distance, because no warning judges it. A point far away from the casting, for example after a
+typing error, has no marker in the 3D view.
 
 ### Areas and fractions of the ingates
 
@@ -208,13 +209,15 @@ Press "Calculate" in the panel, or choose **Analysis > Calculate gating system**
 missing both are disabled, and the panel says what to do next. The panel "Gating calculation" then
 opens with the result:
 
-1. Where the gate level comes from, and how far each ingate point was moved.
+1. Where the gate level comes from, and that every ingate point is moved to the nearest point of the
+   casting surface.
 2. The method of the pour time, which element is the choke by the gating ratio, and the number of
    warnings.
 3. The table of values: "Levels and heights", "Effective head", "Masses" (with the yield), "Pour",
    "Choke", "Areas by the gating ratio" and, with a filter, "Filters". A row marked "(for comparison
    only)" comes from the literature formula for the effective head; nothing is sized with it.
-4. The table of ingates. The flow and the velocity are means over the pour, and the column "Velocity
+4. The table of ingates. The column "Distance (mm)" says how far the entered point was moved to the
+   casting surface. The flow and the velocity are means over the pour, and the column "Velocity
    check" reads "within the limit" or "above the limit". An ingate at the metal level or above it
    reads "left out" there and has no area, flow or velocity; see
    [below](#an-ingate-that-the-metal-does-not-reach).

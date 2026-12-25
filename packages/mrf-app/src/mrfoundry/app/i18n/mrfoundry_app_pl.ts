@@ -3279,12 +3279,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Poziom odniesienia wlewów doprowadzających to wartość wpisana w panelu Dane układu wlewowego.</translation>
     </message>
     <message>
-        <source>ingate {number}: {distance} mm</source>
-        <translation>wlew doprowadzający {number}: {distance} mm</translation>
-    </message>
-    <message>
-        <source>Every ingate point is moved to the nearest point of the casting surface. Distances: {distances}.</source>
-        <translation>Punkt każdego wlewu doprowadzającego jest przesuwany do najbliższego punktu powierzchni odlewu. Odległości: {distances}.</translation>
+        <source>Every ingate point is moved to the nearest point of the casting surface. The table of ingates shows how far.</source>
+        <translation>Punkt każdego wlewu doprowadzającego jest przesuwany do najbliższego punktu powierzchni odlewu. Tabela wlewów doprowadzających pokazuje, o ile.</translation>
     </message>
     <message>
         <source>Gating calculation failed</source>

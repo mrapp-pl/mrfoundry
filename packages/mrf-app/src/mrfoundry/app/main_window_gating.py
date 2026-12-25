@@ -98,7 +98,6 @@ from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT, JOB_IMPORT, JO
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
-from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
 from mrfoundry.core.validity import Result
 from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES, SurfaceMesh
 from mrfoundry.workflow import (
@@ -141,8 +140,6 @@ _LOADING_JOBS: Final = (JOB_IMPORT, JOB_CREATE_PROJECT, JOB_OPEN_PROJECT)
 """The jobs that end with another casting, which empties the input panel."""
 _MIN_VIEW_WIDTH_PX: Final = 400
 """With a narrower 3D view the Workflow steps panel is closed, to have room to place ingates."""
-_DISTANCE_DIGITS: Final = 4
-"""Significant digits of the distance an ingate was moved, as ``mrf gating`` prints it."""
 
 
 @dataclass(frozen=True)
@@ -692,24 +689,12 @@ def _note(window: MainWindow) -> str:
         level = QCoreApplication.translate(
             "MainWindow", "The reference gate level is the one entered in the panel Gating inputs."
         )
-    distances = [
-        QCoreApplication.translate("MainWindow", "ingate {number}: {distance} mm").format(
-            number=number,
-            distance=_distance_text(ingate.snapped.snap_distance_m, window.decimal_point()),
-        )
-        for number, ingate in enumerate(result.value.ingates, start=1)
-    ]
     moved = QCoreApplication.translate(
         "MainWindow",
-        "Every ingate point is moved to the nearest point of the casting surface. Distances: "
-        "{distances}.",
-    ).format(distances="; ".join(distances))
+        "Every ingate point is moved to the nearest point of the casting surface. The table "
+        "of ingates shows how far.",
+    )
     return f"{level}\n{moved}"
-
-
-def _distance_text(distance_m: float, decimal_point: str) -> str:
-    distance_mm = m_to_mm(display_zero(distance_m, LENGTH_ZERO_BELOW_M))
-    return localize_number(format_significant(distance_mm, _DISTANCE_DIGITS), decimal_point)
 
 
 # -- errors ----------------------------------------------------------------------------

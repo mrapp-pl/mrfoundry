@@ -2050,13 +2050,29 @@ def test_save_as_keeps_the_inputs_and_the_markers_of_the_same_model(
     assert not dialogs.questions
 
 
-def test_the_distance_to_the_casting_is_shown(session: _Session) -> None:
+def test_the_distances_to_the_casting_are_only_in_the_table(session: _Session) -> None:
     window = session.start()
     session.new_project()
     session.load(ingates=(IngateInput((0.0, 0.05, 0.0)), IngateInput((5.2, 0.05, 0.0))))
     session.calculate()
-    note = window.gating_result_panel.note_label.text()
-    assert "ingate 1: 0 mm; ingate 2: 5000 mm" in note
+    results = window.gating_result_panel
+    cells = [results.ingate_table.item(row, 1) for row in range(2)]
+    assert [cell.text() for cell in cells if cell is not None] == ["0", "5000"]
+    level, moved = results.note_label.text().split("\n")
+    assert level == "The reference gate level is the one entered in the panel Gating inputs."
+    assert moved == (
+        "Every ingate point is moved to the nearest point of the casting surface. The table of "
+        "ingates shows how far."
+    )
+
+    window.set_language("pl")
+    session.settle()
+    level, moved = results.note_label.text().split("\n")
+    assert level.startswith("Poziom odniesienia wlewów doprowadzających")
+    assert moved == (
+        "Punkt każdego wlewu doprowadzającego jest przesuwany do najbliższego punktu powierzchni "
+        "odlewu. Tabela wlewów doprowadzających pokazuje, o ile."
+    )
 
 
 # -- unsaved inputs --------------------------------------------------------------------
