@@ -91,6 +91,17 @@ def test_undefined_modulus_and_missing_reference(tmp_path: Path) -> None:
     assert "<th>Model volume (reference)</th><td>not stored</td>" in report
 
 
+def test_no_volume_method_without_a_voxel_in_the_casting(tmp_path: Path) -> None:
+    method = "<th>Modulus volume method</th><td>exact, from the part of every voxel that is metal"
+    # Version 8 is the first with an exact volume.
+    assert method in _report(tmp_path, modulus=_modulus(version="8"))
+    for version in ("7", "8"):
+        empty = _modulus(version=version, modulus_m=None, volume_m3=0.0, cooling_area_m2=0.0)
+        report = _report(tmp_path, modulus=empty)
+        assert "<th>Modulus volume V</th>" in report
+        assert "Modulus volume method" not in report
+
+
 def test_absent_modulus_in_an_older_project(tmp_path: Path) -> None:
     report = _report(tmp_path)
     assert (
