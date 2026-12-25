@@ -426,6 +426,42 @@ def test_a_face_is_a_contact_up_to_a_voxel_diagonal_beyond_the_nearest_one(
     assert rate == pytest.approx(expected, abs=1e-9)
 
 
+@pytest.mark.parametrize("floor_count", [1, 300, 700])
+def test_a_contact_beyond_many_nearer_triangles_is_found(floor_count: int) -> None:
+    # The point is far from the origin and from the corners of the ceiling. The floor of
+    # small triangles is 3 voxels away and the ceiling 4, both within the contact reach.
+    voxel_m = 0.001
+    point_m = np.array([0.5, -0.3, 0.2])
+    small = np.array([[-1e-4, -1e-4, 0.0], [1e-4, -1e-4, 0.0], [0.0, 1e-4, 0.0]])
+    large = np.array([[-1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, -1.0, 0.0]])
+    floor = np.repeat((small - [0.0, 0.0, 3.0 * voxel_m])[None], floor_count, axis=0)
+    ceiling = (large + np.array([0.0, 0.0, 4.0 * voxel_m]))[None]
+    normals = np.repeat([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]], [floor_count, 1], axis=0)
+    contacts = SurfaceContacts(np.concatenate([floor, ceiling]) + point_m, normals)
+    assert contacts.growth_rate(point_m, voxel_m) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_face_seen_from_behind_pushes_away_from_its_closest_point() -> None:
+    # The face below shows its back to the point, the face beside it does not. Their two
+    # unit vectors are at right angles, so the hull is 1 / sqrt(2) from the origin.
+    voxel_m = 0.001
+    below = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+    beside = below[:, [2, 0, 1]] - [3.0 * voxel_m, 0.0, 0.0]
+    triangles = np.stack([below - [0.0, 0.0, 3.0 * voxel_m], beside])
+    contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0]]))
+    assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(math.sqrt(0.5))
+
+
+def test_a_point_without_a_contact_has_no_growth_rate() -> None:
+    triangle = np.array([[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]]])
+    contacts = SurfaceContacts(
+        triangle, np.array([[0.0, 0.0, 1.0]]), lambda points, index: np.zeros(len(points), bool)
+    )
+    point_m = np.array([0.0, 0.0, 0.003])
+    assert contacts.growth_rate(point_m, 0.001) is None
+    assert not contacts.grows_faster(point_m, 0.001, 0.0)
+
+
 def _spheres(offset_m: float) -> SurfaceMesh:
     """Two finely divided spheres of 50 and 40 mm radius, the second one shifted in x."""
     first = trimesh.creation.icosphere(subdivisions=4, radius=0.05)
