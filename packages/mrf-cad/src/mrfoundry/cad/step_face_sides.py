@@ -169,17 +169,22 @@ def _is_complete(reader: STEPControl_Reader) -> bool:
     """Whether another repair left nothing out and gave valid bodies.
 
     The sides are tested only on surfaces that close on themselves, and the setting applies to all
-    faces, so this looks at the others. A body of triangles only is not checked:
-    ``BRepCheck_Analyzer`` finds every face without a surface invalid, with the default repair too
-    (#2626).
+    faces, so this looks at the others.
     """
     if reader.NbShapes() == 0 or _transfer_losses(reader):
         return False
-    return all(
-        BRepCheck_Analyzer(body).IsValid()
-        for body in _bodies(reader.OneShape())
-        if not _has_triangles_only(body)
-    )
+    return all(_is_valid(body) for body in _bodies(reader.OneShape()))
+
+
+def _is_valid(body: TopoDS_Shape) -> bool:
+    """Whether ``BRepCheck_Analyzer`` finds ``body`` valid, apart from faces of triangles only.
+
+    It finds every face without a surface invalid, and with it the whole body, with the default
+    repair too (#2626). In a body with such faces only the faces that have a surface are checked.
+    """
+    faces = _faces(body)
+    checked = [body] if len(faces) == len(_parts(body, TopAbs_FACE)) else faces
+    return all(BRepCheck_Analyzer(shape).IsValid() for shape in checked)
 
 
 def _misplaced_faces(in_file: list[TopoDS_Face], read: list[TopoDS_Face]) -> list[TopoDS_Face]:
@@ -402,11 +407,6 @@ def _bodies(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
         bodies.extend(_bodies(children.Value()))
         children.Next()
     return bodies
-
-
-def _has_triangles_only(body: TopoDS_Shape) -> bool:
-    """Whether ``body`` has faces, and none of them has a surface."""
-    return bool(_parts(body, TopAbs_FACE)) and not _faces(body)
 
 
 def _parts(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> list[TopoDS_Shape]:
