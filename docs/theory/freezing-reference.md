@@ -1,7 +1,8 @@
 # An exact solution of freezing, by choosing the material after the solution
 
 All symbols SI. Constant density; `H` is the enthalpy per volume, `C = dH/dT` its slope (latent heat
-included), `k` the conductivity. Nothing here is taken from literature: every step is a substitution.
+included), `k` the conductivity. Every step is a substitution, so no source is needed. To choose the
+profile first and the material after it is not claimed to be a new idea.
 
 ## 1. One half space
 
@@ -26,9 +27,10 @@ from zero. With `H' = C T' = C F / K` equation (2) is linear in `F` and integrat
 
 The material follows: `T(eta)` rises strictly, so it has an inverse, and `C(T) = C(eta(T))`,
 `k(T) = K(eta(T))`, `H(T) = H(eta(T))` are functions of the temperature alone. With this material the
-profile (4) solves (1) exactly.
+profile (4) solves (1) exactly. The material depends on `T_0` and `T_inf` and is defined between them
+only; outside, any continuation will do, since no temperature leaves this range.
 
-**Conditions.** All of them hold by the choice of `C` and `K`; nothing has to be tuned.
+**Conditions.** All of them hold by the choice of `C` and `K`.
 
 - `H` increases with `T`, and `dH/dT = C > 0` everywhere, in and out of the freezing range.
 - `eta = 0`: `T = T_0`, and `F(0) = F_0` is finite. The heat through the face is `F_0 / sqrt(t)` per
@@ -37,28 +39,34 @@ profile (4) solves (1) exactly.
   reaches `T_inf` faster than any power. This is the start value for `t -> 0` at each `x > 0`.
 - Where `C` or `K` jumps, `F`, `T` and `H` stay continuous. No heat is made or lost there, so the
   solution holds across the jump in the sense of the heat balance of any slice.
+- It is the only bounded solution in that sense: with `u = integral of k dT`, (1) is
+  `dH(u)/dt = d2u/dx2` with `H` increasing in `u`, and two solutions with ordered data stay ordered.
 
 **Freezing.** Pick `0 < eta_s < eta_l` and let `C = c` outside and `C = c + b(eta)`, `b >= 0`, between.
 Then `T_s = T(eta_s)` is the solidus, `T_l = T(eta_l)` the liquidus and
-`L = integral of b T' from eta_s to eta_l` the latent heat per volume.
+`L = integral of b T' from eta_s to eta_l` the latent heat per volume. These are results. For an
+alloy given by `T_s`, `T_l` and `L`, solve for `eta_s`, `eta_l` and `b`.
 
-*Exact table.* For constant `c`, `k` and constant `b` the slope is `L / (T_l - T_s)`: `H(T)` is
-piecewise linear and the solid fraction falls linearly from `T_s` to `T_l`. The solver's tables are
-linear between their points, so it gets this material **without any table error**. In each of the
+*Exact table.* For constant `c`, `k` and constant `b` the slope in the range is
+`c + L / (T_l - T_s)`: `H(T)` is piecewise linear and the solid fraction falls linearly from `T_s` to
+`T_l`. The solver's tables are linear between their points, so with points at `T_s` and `T_l` it gets
+this material **without any table error**. In each of the
 three zones `P = p + eta^2 / (4 a)` with `a = k / C`, so `T` is a piece of an error function.
 
 *Smooth table.* A smooth bump `b` makes `H(T)` smooth. It has to be tabulated, which costs an error of
 its own that can be made as small as wanted with more points.
 
 *Limit of no range.* From (2), `eta_s * L = 2 (F_- - F_+)` as `eta_l -> eta_s` with `L` fixed: the
-heat balance of a sharp front at `x = eta_s sqrt(t)`.
+heat balance of a sharp front at `x = eta_s sqrt(t)`, with `F_-` on the solid side. `b` grows without
+bound there, so this is a limit and not a case of the conditions above.
 
 ## 2. Metal against sand, perfect contact
 
 Metal `x > 0` starts at `T_p`, sand `x < 0` at `T_m < T_p`. Section 1 holds on each side with a contact
-temperature `T_c` in place of `T_0`; for the sand the coordinate is `-x`. Write `J_metal`, `J_sand` for
+temperature `T_c` in place of `T_0`; for the sand the coordinate is `-x`, and `T` falls with it. Write `J_metal`, `J_sand` for
 `J(inf)` of each side. Constant properties give `J_sand = sqrt(pi / (k c))`, because `P = c eta^2 / (4 k)`.
-Heat out of the metal enters the sand at all times when `F_0` is the same on both sides:
+Heat out of the metal enters the sand at all times when the two `F_0` have the same size (the signs
+differ, because the coordinates point away from each other):
 
     (T_p - T_c) / J_metal = (T_c - T_m) / J_sand
     T_c = (T_p J_sand + T_m J_metal) / (J_sand + J_metal).                              (7)
@@ -66,8 +74,9 @@ Heat out of the metal enters the sand at all times when `F_0` is the same on bot
 `T_c` lies between `T_m` and `T_p` and does not depend on time. `J_metal` depends only on the chosen
 `C(eta)` and `K(eta)`, so (7) is explicit; `T_s`, `T_l` and `L` follow afterwards.
 
-A finite heat transfer coefficient `h` has no solution of this kind, because `1 / h` does not scale
-with `sqrt(t)`. Its share of the resistance is `1 / (h sqrt(t) (J_metal + J_sand))`.
+**Not covered: a contact resistance.** A finite heat transfer coefficient `h` has no solution of this
+kind, because `1 / h` does not scale with `sqrt(t)`. For large `h sqrt(t)` its resistance is about
+`1 / (h sqrt(t) (J_metal + J_sand))` of the other two.
 
 ## 3. What is exact for a casting
 
@@ -79,30 +88,37 @@ with `sqrt(t)`. Its share of the resistance is `1 / (h sqrt(t) (J_metal + J_sand
 
 ## 4. Finite domain
 
-Cut at `x = D`. With an adiabatic end the run is colder than the half space, with the end held at
-`T_inf` it is warmer (comparison of two solutions of (1) with ordered data). The exact solution lies
-between the two, so their difference bounds the error of the cut without any estimate of reflection.
-The disturbance starts from `T_inf - T(D / sqrt(t)) = F_0 (J(inf) - J(D / sqrt(t)))`.
+Cut at `x = D`. With an adiabatic end the metal is colder than the half space, with the end held at
+`T_inf` it is warmer. In the sand it is the other way round. So the solution without a cut lies
 
-## 5. What the solver should do (stated before any run)
+- above that with an adiabatic metal end and the sand end held at `T_m`,
+- below that with the metal end held at `T_p` and an adiabatic sand end.
 
-Cells of width `h`, step `dt = r h^2` with fixed `r`. The start and the end conditions have no length,
-so the numbers of the run depend on cell `i` and step `n` only, not on `h`: the error at a fixed `eta`
-is a function of `sqrt(t) / h` alone. Halving `h` at a fixed time and waiting four times longer on the
-same grid are the same thing. This is a check of its own.
+A step that keeps the order of temperatures, as an explicit one within its limit does, has the same
+property. The difference of the two runs therefore bounds the part of the error that comes from the
+cut. The error of the grid comes on top, so the exact solution need not lie between two runs.
 
-| Case | Expected order in `h` (error at fixed `eta`) |
-|---|---|
-| smooth `H(T)`, range many cells wide | 2 |
-| piecewise linear `H(T)`, range many cells wide | 2 far from the kinks; 1.5 to 2 with ripples at them |
-| range narrower than a cell | about 1, with ripples of the period of one cell |
+## 5. Expected order
+
+Cells of width `h`, step `dt = r h^2` with fixed `r`. Without a cut the start and the end conditions
+have no length, so the numbers of the run depend on cell `i` and step `n` only: the error at a fixed
+`eta` is a function of `sqrt(t) / h` alone. One long run therefore holds the results of all coarser
+grids: the cell at depth `x` is the front seen with `x / h` cells.
+
+| Case | Stated before the runs | After the independent check |
+|---|---|---|
+| smooth `H(T)`, range many cells wide | 2 | 2 for constant `k`; for `k(T)` with a face value that is not the mean of `k` over the temperature, `h^2 log(1/h)`, seen as 1.5 to 1.9 |
+| piecewise linear `H(T)`, range many cells wide | 2 far from the kinks, 1.5 to 2 at them | 1.5 at them |
+| range narrower than a cell | about 1 | 1 for temperature and front |
 
 Reason for the kinks: the enthalpy at the mean temperature of a cell differs from its mean enthalpy.
 At a kink of `H` this defect is `O(h)` in one cell, so `O(h^2)` of heat per area, taken and given back
 while the front crosses the cell, a time `O(h)`. Such a pulse spreads over `O(h^(1/2))` and disturbs
-the temperature by `O(h^(3/2))`. For a jump of `H` the defect is `O(1)` in one cell, `O(h)` of heat, and
-the same estimate gives `O(h^(1/2))` for the ripple of the temperature near the front, while the front
-itself is misplaced by a part of a cell, `O(h)`. What counts is the number of cells in the range,
-`(eta_l - eta_s) sqrt(t) / h`: a very narrow range starts in the last row of the table and moves up.
+the temperature by `O(h^(3/2))`. For a range narrower than a cell, the freezing cell stays near the
+freezing temperature while the exact one differs by up to `h` times the gradient, so the error is
+`O(h)`. These are estimates and no proofs.
 
-The time of local solidification at depth `x` then has the relative error `O((h / x)^p)`.
+The times at which a cell passes the solidus and the liquidus have these orders in `h / x`. Their
+difference, the local solidification time, does not while the range is narrower than a cell: the cell
+then takes about as long as the front needs to cross it, and the relative error is about one cell width
+over the width of the range, `h eta_s / (x (eta_l - eta_s))`, which is above 1.
