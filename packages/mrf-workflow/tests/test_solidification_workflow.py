@@ -564,6 +564,39 @@ def test_the_comparison_reads_as_plain_times(
     assert comparison.describe().startswith(f"Riser 'x': {text}")
 
 
+@pytest.mark.parametrize(
+    ("riser_s", "casting_s", "text"),
+    [
+        (1.2718, 6.2622, "was solid after 1.27 s, before the casting (6.26 s): from then on it "),
+        # Three digits would give the same time twice.
+        (597.31, 597.42, "was solid after 597.3 s, before the casting (597.4 s): from then on it"),
+        (1234.0, 5678.0, "was solid after 1230 s, before the casting (5680 s): from then on it"),
+        (
+            500.0,
+            None,
+            "was solid after 500 s, before the casting (part of it not solid at the end of the "
+            "run, 2000 s): from then on it feeds nothing",
+        ),
+        (9.0, 9.0, None),
+        (7.0, 6.0, None),
+        (None, 6.0, None),
+        (None, None, None),
+    ],
+)
+def test_a_riser_that_is_solid_before_the_casting_has_a_line(
+    riser_s: float | None, casting_s: float | None, text: str | None
+) -> None:
+    bodies = [solid_at(CASTING_BODY, "casting", casting_s), solid_at(RISER_BODY, "x", riser_s)]
+    (comparison,) = compare_risers_with_casting(bodies, 2000.0)
+    line = comparison.describe_early()
+    if text is None:
+        assert line is None
+    else:
+        assert line is not None
+        assert line.startswith(f"riser 'x' {text}")
+        assert line.endswith("from then on it feeds nothing")
+
+
 def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:
     for said in (
         "whole casting, not with the part",

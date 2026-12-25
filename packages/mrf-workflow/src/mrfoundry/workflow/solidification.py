@@ -651,6 +651,27 @@ class RiserComparison:
             return None
         return self.riser_time_s - self.casting_time_s
 
+    def describe_early(self) -> str | None:
+        """One line for a riser that was solid before the casting, ``None`` for any other.
+
+        A fact for the table of results, not a warning: a riser can rightly be solid before a part
+        of the casting that another riser feeds, and a small lead can come from the grid.
+        """
+        if self.order is not SolidificationOrder.BEFORE:
+            return None
+        assert self.riser_time_s is not None
+        if self.casting_time_s is None:
+            return (
+                f"riser {self.name!r} was solid after {_three_digits(self.riser_time_s)} s, before "
+                f"the casting (part of it not solid at the end of the run, "
+                f"{_three_digits(self.end_time_s)} s): from then on it feeds nothing"
+            )
+        riser_s, casting_s = _told_apart(self.riser_time_s, self.casting_time_s)
+        return (
+            f"riser {self.name!r} was solid after {riser_s} s, before the casting "
+            f"({casting_s} s): from then on it feeds nothing"
+        )
+
     def describe(self) -> str:
         """The comparison with its times in one sentence, each rounded to three digits."""
         riser, end = f"Riser {self.name!r}", _three_digits(self.end_time_s)
@@ -687,6 +708,17 @@ class RiserComparison:
 
 def _three_digits(value: float) -> str:
     return f"{float(f'{value:.3g}'):g}"
+
+
+def _told_apart(first: float, second: float) -> tuple[str, str]:
+    """Two different values with three digits, or as many as it takes to tell them apart."""
+    for digits in range(3, 18):  # 17 digits tell any two floats apart
+        texts = tuple(
+            np.format_float_positional(float(f"{v:.{digits}g}"), trim="-") for v in (first, second)
+        )
+        if texts[0] != texts[1]:
+            break
+    return texts[0], texts[1]
 
 
 def _lead(difference_s: float) -> str:
