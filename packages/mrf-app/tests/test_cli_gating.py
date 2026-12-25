@@ -6,6 +6,7 @@ source keys that name no real source.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import io
 import json
@@ -18,7 +19,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, get_args
+from typing import Any
 
 import pytest
 import trimesh
@@ -28,12 +29,12 @@ from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing, gating_rows
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
 from mrfoundry.project import MoldOrientation, Project, load_project, save_project
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
-from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
+from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -119,6 +120,10 @@ def _main(capsys: pytest.CaptureFixture[str], *args: str | Path) -> tuple[int, s
     code = cli.main([str(arg) for arg in args])
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _set_mold(capsys: pytest.CaptureFixture[str], project: Path, *options: str) -> None:
@@ -442,6 +447,7 @@ def test_the_warnings_of_the_model_import_are_printed_and_written(
     class _Imported:
         def __init__(self, imported: ImportResult) -> None:
             self.mesh, self.warnings = imported.mesh, (_Warning(),)
+            self.sha256 = imported.sha256
 
     monkeypatch.setattr(
         workflow,
@@ -926,6 +932,48 @@ def test_the_json_file_has_every_value_in_si_the_warnings_and_the_sources(
     assert document["gate_level_source"] == "input_file"
 
 
+def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2511: a ring of 40 mm and one of 36 mm, both named ``ring.stl``."""
+    inputs = tmp_path / "inputs.toml"
+    inputs.write_text(_changed((POINT, "point_m = [0.06, 0.0, 0.01]\n")), encoding="utf-8")
+    hashes, versions = [], build_versions()
+    for height_mm in (40.0, 36.0):
+        folder = tmp_path / f"{height_mm:.0f}"
+        folder.mkdir()
+        model, project = folder / "ring.stl", folder / "ring.mrcast"
+        ring = trimesh.creation.annulus(r_min=40.0, r_max=60.0, height=height_mm)
+        ring.apply_translation((0.0, 0.0, height_mm / 2.0))
+        ring.export(model)
+        assert _main(capsys, "import", model, "-o", project, "--unit", "mm")[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        output, page = folder / "out.json", folder / "out.html"
+        argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+        argv += ["--html", page, "--pdf", folder / "out.pdf"]
+        code, _, err = _main(capsys, *argv)
+        assert code == cli.EXIT_OK, err
+
+        digest = _sha256(model)
+        hashes.append(digest)
+        document = json.loads(output.read_text("utf-8"))
+        assert document["project_name"] == "ring"
+        assert document["casting_model"] == {"path": "input/ring.stl", "sha256": digest}
+        assert document["program"] == {
+            "build_commit": versions[BUILD_COMMIT_KEY],
+            "app_version": versions[APP_VERSION_KEY],
+        }
+        for text in (page.read_text("utf-8"), pages[-1]):
+            assert "<code>input/ring.stl</code>" in text
+            assert text.count(f"<code>{digest}</code>") == 1
+            assert f"<code>{versions[BUILD_COMMIT_KEY]}</code>" in text
+        # No date: the same input gives the same files.
+        before = output.read_bytes(), page.read_bytes()
+        assert _main(capsys, *argv, "--force")[0] == cli.EXIT_OK
+        assert (output.read_bytes(), page.read_bytes()) == before
+    assert hashes[0] != hashes[1]
+
+
 def test_the_json_file_has_the_inputs_in_si_with_their_source_keys(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1073,7 +1121,7 @@ def test_the_html_page_has_the_section_of_the_printed_result(
 
     ((used, result),) = results  # calculated once
     page = output.read_text("utf-8")
-    assert render_gating_section(used, result) in page
+    assert render_gating_section(used, result, mold_top_shown=True) in page
     assert result.warnings
     assert all(html.escape(warning.message) in page for warning in result.warnings)
     name = load_project(project).project.name
@@ -1106,7 +1154,8 @@ def test_a_result_without_a_sizing_gives_a_page(
     result = _expected(project, inputs)
     assert result.value.sizing is None
     page = output.read_text("utf-8")
-    assert render_gating_section(read_gating_input_file(inputs).to_inputs(), result) in page
+    used = read_gating_input_file(inputs).to_inputs()
+    assert render_gating_section(used, result, mold_top_shown=True) in page
     assert page.endswith("</body></html>\n")
 
 
@@ -1249,8 +1298,12 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
         read_gating_input_file(inputs).to_inputs(),
         result,
         project_name=load_project(project).project.name,
+        model_path="input/block.stl",
+        model_sha256=_sha256(project.with_name("block.stl")),
         mold_top="+z",
         gate_level_source="the input file",
+        build_commit=build_versions()[BUILD_COMMIT_KEY],
+        app_version=build_versions()[APP_VERSION_KEY],
     )
     assert page == render(for_print=True)
     assert html_output.read_text("utf-8") == render()
@@ -1726,11 +1779,7 @@ def test_every_word_of_a_result_has_a_text() -> None:
     assert set(cli_gating._LABELS) == set(GatingQuantity)
     assert len(set(cli_gating._LABELS.values())) == len(cli_gating._LABELS)
     assert set(cli_gating._POUR_TIME_METHODS) == set(PourTimeMethod)
-    assert set(cli_gating._CHOKE_ELEMENTS) == set(GatingElement)
-    assert cli_gating._CHOKE_ELEMENTS[GatingElement.RUNNER] == "runner"
-    assert set(cli_gating._FILTER_CRITERIA) == set(FilterCriterion)
     assert set(cli_gating._MISSING_SIZING) == set(MissingSizing)
-    assert set(cli_gating._MASS_BASES) == set(get_args(MassBasis))
 
 
 def test_the_help_loads_no_model_libraries() -> None:
