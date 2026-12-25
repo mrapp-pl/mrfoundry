@@ -56,6 +56,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -837,6 +838,15 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The modulus of a feeding zone includes its thinner parts (walls, bars or a "
+                "taper): the thick part alone has a modulus of about {modulus} mm. A riser sized "
+                "from the modulus of the zone can freeze before the thick part, so use the modulus "
+                "of the thick part for the riser. That is usually on the safe side and can make "
+                "the riser larger than needed, much larger where walls join the thick part on "
+                "several sides. The volume to feed stays that of the whole zone."
+            ).format(modulus=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
             return self.tr(
                 "{share} % of the volume of a feeding zone could as well belong to another zone: "

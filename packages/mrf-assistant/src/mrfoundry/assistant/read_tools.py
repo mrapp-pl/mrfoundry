@@ -15,6 +15,7 @@ from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
+from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
@@ -122,6 +123,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_gating_inputs,
         analysis_hot_spots,
         analysis_modulus,
+        analysis_zone_block,
         mesh_fill_check,
         mesh_generate,
         mesh_resolution,

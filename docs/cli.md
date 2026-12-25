@@ -950,15 +950,18 @@ has low confidence. A source key for a value that is not given is a usage error.
   contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
   modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
   figures are volume over cooling area only, without the side of the neck.
-- `--zone-modulus-mm`: used as given. The `M` of a zone that `mrf hot-spots` lists includes the thin
-  walls of the zone, so for a thick part on a thin wall it is too low, and the riser can freeze
-  before the thick part
-  ([limits](user/hot-spots-and-feeding-zones.md#geometric-method-what-is-not-modeled)). The contact
-  with the riser takes cooling surface from the zone, so with the riser on it the zone has a higher
-  modulus than the `M` of the casting alone that `mrf hot-spots` lists. A cube of 100 mm has 16.67
-  mm, and 18.19 mm with a riser contact of 80 mm diameter on one face. The command does not correct
-  for this, so the real margin is smaller than the one entered, and counting the bottom does not
-  always make up for it.
+- `--zone-modulus-mm`: used as given. The `M` of a zone that `mrf hot-spots` lists includes the
+  thinner parts of the zone, so for a boss on a thin wall it is too low, and the riser can freeze
+  before the boss. `mrf hot-spots` warns when the thick part alone has a modulus more than 10 %
+  higher, and gives it: enter that one here, but keep the volume of the whole zone in
+  `--fed-volume-cm3`. It does not warn when the wall is more than about half as thick as the thick
+  part, nor where walls or ribs of similar thickness cross
+  ([limits](user/hot-spots-and-feeding-zones.md#warnings)). This command does not know the casting,
+  so it cannot warn. The contact with the riser takes cooling surface from the zone, so with the
+  riser on it the zone has a higher modulus than the `M` of the casting alone that `mrf hot-spots`
+  lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm diameter on one
+  face. The command does not correct for this, so the real margin is smaller than the one entered,
+  and counting the bottom does not always make up for it.
 
 Which values are checked against a range:
 

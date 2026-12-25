@@ -51,11 +51,9 @@ Look for such junctions yourself, or check them with a solidification simulation
 nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
-**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
-of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
-a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
-the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
-by hand instead, and do not count the area where the wall joins it as cooling surface.
+**The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
+sized from it can freeze before the thick part. The program warns about many such zones, not about
+all: see [Warnings](#warnings).
 
 ## Use the whole casting, not a half model
 
@@ -218,6 +216,27 @@ a neck only slightly thinner. "A feeding zone holds a local maximum N mm high th
 the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
+
+**A zone holds a thick part and thinner ones.** The modulus of a zone counts everything that drains
+into its hot spot, thin walls and bars too, and they pull it down. A plate of 120 x 120 x 8 mm with
+a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with a modulus of about 4.4
+mm, although the block alone has about 7.7 mm. When the thick part has a modulus more than 10 %
+higher than the zone, the zone warns: "The modulus of a feeding zone includes its thinner parts
+(walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
+modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
+riser. That is usually on the safe side and can make the riser larger than needed, much larger where
+walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
+thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
+a block around the crossing of three plates it was about 40 to 100 % above it.
+
+**No warning is no proof.** The program does not split off a wall that is more than about half as
+thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
+It does not warn then, although the modulus can be up to about 30 % too low in our examples: a pad
+of 60 x 60 x 18 mm on a plate of 10 mm, or crossing ribs of 12 mm on a plate of 12 mm. For such a
+casting, calculate the modulus of the thick part by hand, and do not count the area where the wall
+joins it as cooling surface. Near these limits the warning also depends on the voxel size and on how
+the part lies in the grid.
 
 **The zones share metal in an arbitrary way.** Metal without a hot spot of its own, such as a wall
 that joins several bosses or a bar between two blocks, can go as a whole to one zone. When it is
