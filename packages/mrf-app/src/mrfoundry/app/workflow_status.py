@@ -20,7 +20,7 @@ from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
 
 from mrfoundry.app.model_readers import STEP_SUFFIXES
-from mrfoundry.app.modulus_text import current_modulus_version
+from mrfoundry.app.modulus_text import current_modulus_version, newer_modulus_version
 from mrfoundry.project import CastingModelRef, LoadedProject, ModulusRecord
 
 
@@ -67,7 +67,7 @@ class StepReason(StrEnum):
     whether one was made."""
     ANALYSIS_NEEDS_RERUN = "analysis_needs_rerun"
     """Step 6: analyses are stored, but each of them ran on another model
-    than the project's casting model or has no modulus of the current method version."""
+    than the project's casting model or has no modulus of the current or a newer method version."""
     NEEDS_RISER_RULES = "needs_riser_rules"
     """Step 7: the riser rules (modulus method, feeding distance, neck)."""
     GATING_NOT_STORED = "gating_not_stored"
@@ -113,11 +113,16 @@ def _parting_reason(model: CastingModelRef | None) -> StepReason | None:
 
 
 def _is_current_modulus(record: ModulusRecord | None) -> bool:
-    """Whether an analysis stored a modulus value of the current method version."""
+    """Whether an analysis stored a modulus value of the current or a newer method version.
+
+    Running the analysis again here would only add a value of an older method to a newer one.
+    """
     return (
         record is not None
         and record.modulus_m is not None
-        and record.version == current_modulus_version()
+        and (
+            record.version == current_modulus_version() or newer_modulus_version(record) is not None
+        )
     )
 
 
@@ -177,7 +182,8 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
     6. Modulus analysis: at least one stored analysis (``Project.analyses``) is current. It
        ran on the project's casting model: the same ``path``, and the SHA-256 of that file
        when ``LoadedProject.files`` holds it. It also has a modulus of the current method
-       version (:func:`~mrfoundry.app.modulus_text.current_modulus_version`); an analysis
+       version (:func:`~mrfoundry.app.modulus_text.current_modulus_version`) or of a newer one,
+       which a later version of the program stored; an analysis
        stored without a modulus, or with an undefined one (``ModulusRecord.modulus_m`` is
        ``None``), does not count. When analyses are stored but none is current, the step is
        ``NOT_SET`` with the reason ``ANALYSIS_NEEDS_RERUN``.
