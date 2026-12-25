@@ -10,13 +10,13 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import trimesh
 
 from mrfoundry.app import child_jobs
-from mrfoundry.app.solver_process import JobCrashedError
+from mrfoundry.app.solver_process import JobCrashedError, SolverProcess
 from mrfoundry.workflow import STAGE_RESULTS_FILE
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ _SPACING_MM = 5.0
 _REASON = {
     "en": "The computation process stopped unexpectedly. A lack of memory is a possible cause. "
     "If so, a coarser resolution or closing other programs can help.",
-    "pl": "Proces obliczeń nieoczekiwanie się zakończył. Możliwą przyczyną jest brak pamięci. "
+    "pl": "Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. "
     "W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.",
 }
 _INTRODUCTION = {
@@ -96,26 +96,28 @@ def _analyze(window: "MainWindow") -> bool:
     return window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
 
 
-def _kill_child(window: "MainWindow") -> None:
-    """Kill the child process of the running job while it still starts, so before it answers."""
-    worker = window._worker
-    assert worker is not None
-    job = worker._job
-    assert isinstance(job, child_jobs.ChildJob)
+def _kill_next_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the next child process be killed right after its start, long before it can answer.
 
-    def child_pid() -> int | None:
-        process = job._process
-        return None if process is None else process.pid
+    The thread that started the child kills it, so a slow main thread cannot make the kill late.
+    """
+    original = SolverProcess.wait
 
-    _wait_until(lambda: child_pid() is not None)
-    pid = child_pid()
-    assert pid is not None
-    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    def kill_and_wait(process: SolverProcess[Any], *args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(SolverProcess, "wait", original)
+        assert process.pid is not None
+        os.kill(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        return original(process, *args, **kwargs)
+
+    monkeypatch.setattr(SolverProcess, "wait", kill_and_wait)
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_the_box_of_a_killed_job_names_a_lack_of_memory_as_a_possible_cause(
-    window: "MainWindow", boxes: list[tuple[str, str]], language: str
+    window: "MainWindow",
+    boxes: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
 ) -> None:
     window.set_language(language)
     steps: dict[str, Callable[[], bool]] = {
@@ -125,8 +127,8 @@ def test_the_box_of_a_killed_job_names_a_lack_of_memory_as_a_possible_cause(
     }
     for name, start in steps.items():
         boxes.clear()
+        _kill_next_child(monkeypatch)
         assert start()
-        _kill_child(window)
         _finish_job(window)
 
         [(text, details)] = boxes

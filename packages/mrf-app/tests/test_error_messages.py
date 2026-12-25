@@ -168,7 +168,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         ),
         (
             JobCrashedError("English detail", -9),
-            "Proces obliczeń nieoczekiwanie się zakończył. Możliwą przyczyną jest brak pamięci. "
+            "Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. "
             "W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.",
         ),
         (

@@ -479,9 +479,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
-  process stopped unexpectedly. ..."). The project file is
-  complete, with or without the new result. Open the project again to see which; if the result is
-  missing, close other programs and run the analysis again.
+  process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
+  Open the project again to see which; if the result is missing, close other programs and run the
+  analysis again.
 
 ### Save says the file holds another casting model
 
