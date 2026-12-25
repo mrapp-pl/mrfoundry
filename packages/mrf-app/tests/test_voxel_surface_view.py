@@ -102,7 +102,7 @@ def test_the_edges_are_the_voxel_edges_without_the_diagonals() -> None:
     assert edges is not None
     # A closed surface of quads in which two faces share each edge has two edges per face.
     assert edges.n_cells == edges.n_lines == 2 * boundary.face_count
-    ends = edges.lines.reshape(-1, 3)
+    ends = np.asarray(edges.lines, dtype=np.int64).reshape(-1, 3)
     assert (ends[:, 0] == 2).all()
     steps = np.abs(edges.points[ends[:, 1]] - edges.points[ends[:, 2]])
     # Along one axis by one voxel; a diagonal would go along two.
