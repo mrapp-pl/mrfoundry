@@ -431,7 +431,7 @@ def test_a_contact_beyond_many_nearer_triangles_is_found(floor_count: int) -> No
     # The point is far from the origin and from the corners of the ceiling. The floor of
     # small triangles is 3 voxels away and the ceiling 4, both within the contact reach.
     voxel_m = 0.001
-    point_m = np.array([0.5, -0.3, 0.2])
+    point_m = np.array([-0.5, -0.3, 0.2])
     small = np.array([[-1e-4, -1e-4, 0.0], [1e-4, -1e-4, 0.0], [0.0, 1e-4, 0.0]])
     large = np.array([[-1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, -1.0, 0.0]])
     floor = np.repeat((small - [0.0, 0.0, 3.0 * voxel_m])[None], floor_count, axis=0)
@@ -459,6 +459,42 @@ def test_a_near_face_seen_from_behind_is_opposite_to_the_face_above() -> None:
     triangles = np.stack([face + np.array([0.0, 0.0, side * voxel_m]) for side in (-1.0, 1.0)])
     contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]]))
     assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(0.0, abs=1e-9)
+
+
+def _faces_below_and_above(
+    below_voxels: list[float], above_voxels: float, voxel_m: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Large level faces at these distances from the origin, the one above last."""
+    face = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+    heights_m = np.array([*(-below for below in below_voxels), above_voxels]) * voxel_m
+    triangles = face + heights_m[:, None, None] * np.array([0.0, 0.0, 1.0])
+    normals = np.array([[0.0, 0.0, 1.0]] * len(below_voxels) + [[0.0, 0.0, -1.0]])
+    return triangles, normals
+
+
+@pytest.mark.parametrize("above_voxels", [2.0, 4.0])  # nearer and farther than the face below
+@pytest.mark.parametrize("below_count", [1, 100])
+def test_a_buried_face_does_not_lower_the_growth_rate(
+    below_count: int, above_voxels: float
+) -> None:
+    voxel_m = 0.001
+    triangles, normals = _faces_below_and_above([3.0] * below_count, above_voxels, voxel_m)
+    exposed = SurfaceContacts(triangles, normals)
+    assert exposed.growth_rate(np.zeros(3), voxel_m) == pytest.approx(0.0, abs=1e-9)
+    buried = SurfaceContacts(triangles, normals, lambda points, index: index < below_count)
+    assert buried.growth_rate(np.zeros(3), voxel_m) == pytest.approx(1.0)
+    assert buried.grows_faster(np.zeros(3), voxel_m, 0.5)
+
+
+def test_the_contact_reach_starts_at_the_nearest_of_many_faces() -> None:
+    # The face above is 2 voxels farther than the nearest one, beyond the reach of 1.73,
+    # but within 1.73 voxels of the 99 other faces below.
+    voxel_m = 0.001
+    triangles, normals = _faces_below_and_above([3.0] + [3.9] * 99, 5.0, voxel_m)
+    contacts = SurfaceContacts(
+        triangles, normals, lambda points, index: np.ones(len(index), dtype=bool)
+    )
+    assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(1.0)
 
 
 def test_a_point_without_a_contact_has_no_growth_rate() -> None:

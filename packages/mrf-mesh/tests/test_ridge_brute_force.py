@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 from scipy import ndimage
 
 from mrfoundry.mesh import VoxelGrid, estimate_thinnest_wall, resolution
-from mrfoundry.mesh.resolution import _across_ridge_values, _window_groups
+from mrfoundry.mesh.resolution import _across_ridge_values, _true_indices, _window_groups
 
 Spacing = tuple[float, float, float]
 SPACINGS: list[Spacing] = [(0.001, 0.001, 0.001), (0.001, 0.0015, 0.002), (0.02, 0.01, 0.01)]
@@ -82,7 +82,8 @@ def _by_definition(
 
 @pytest.mark.parametrize("batch", [262_144, 3])
 @pytest.mark.parametrize("spacing_m", SPACINGS)
-@pytest.mark.parametrize("seed", range(12))
+# In the last two solids the deciding voxel is on the last layer of a window.
+@pytest.mark.parametrize("seed", [*range(12), 952, 1278])
 def test_the_estimate_of_a_random_solid_follows_the_definition(
     seed: int, spacing_m: Spacing, batch: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -142,6 +143,11 @@ def test_every_candidate_is_in_one_group_with_its_own_window(
         for value in values[start:stop]:
             assert half.tolist() == [math.ceil((value + 0.006) / edge_m) for edge_m in spacing_m]
     assert stops[-1] == len(values)
+
+
+@pytest.mark.parametrize("flags", list(itertools.product([False, True], repeat=5)))
+def test_every_true_flag_is_found_once_and_in_order(flags: tuple[bool, ...]) -> None:
+    assert list(_true_indices(np.array(flags))) == [i for i, flag in enumerate(flags) if flag]
 
 
 def _boxes(*boxes: tuple[tuple[int, int, int], tuple[int, int, int]]) -> VoxelGrid:
