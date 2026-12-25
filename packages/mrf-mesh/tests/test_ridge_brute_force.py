@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 from scipy import ndimage
 
 from mrfoundry.mesh import VoxelGrid, estimate_thinnest_wall, resolution
-from mrfoundry.mesh.resolution import _across_ridge_values
+from mrfoundry.mesh.resolution import _across_ridge_values, _window_groups
 
 Spacing = tuple[float, float, float]
 SPACINGS: list[Spacing] = [(0.001, 0.001, 0.001), (0.001, 0.0015, 0.002), (0.02, 0.01, 0.01)]
@@ -111,3 +111,85 @@ def test_the_value_across_the_ridge_is_that_of_the_steepest_axis(spacing_m: Spac
     expected = [_across(padded, voxel, spacing_m) for voxel in np.ndindex(field.shape)]
     points = np.arange(field.size, dtype=np.int64)
     assert _across_ridge_values(field, points, spacing_m).tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("drop_m", "expected_m"),
+    [(0.001 + 1e-9, 0.005), (0.001 + 1e-7, 0.0045)],
+    ids=["equal-up-to-rounding", "steeper"],
+)
+def test_the_first_axis_wins_only_between_equal_falls(drop_m: float, expected_m: float) -> None:
+    # The middle value is 5 mm, so its rounding is 5e-9 m. It falls by 1 mm along x, where
+    # the other neighbor is as high as the middle, and by the given drop along y.
+    field = np.full((3, 3, 3), 0.005)
+    field[0, 1, 1] = 0.004
+    field[1, 0, 1], field[1, 2, 1] = 0.005 - drop_m, 0.0045
+    middle = np.array([13], dtype=np.int64)
+    assert _across_ridge_values(field, middle, (0.001,) * 3).tolist() == [expected_m]
+
+
+@pytest.mark.parametrize("batch", [1, 4, 1000])
+def test_every_candidate_is_in_one_group_with_its_own_window(
+    batch: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resolution, "_CANDIDATE_BATCH", batch)
+    spacing_m = (0.001, 0.0015, 0.002)
+    values = np.sort(np.random.default_rng(3).uniform(0.001, 0.012, size=30))
+    stops = [0]
+    for start, stop, half in _window_groups(values, spacing_m, 0.006):
+        assert start == stops[-1]
+        stops.append(stop)
+        for value in values[start:stop]:
+            assert half.tolist() == [math.ceil((value + 0.006) / edge_m) for edge_m in spacing_m]
+    assert stops[-1] == len(values)
+
+
+def _boxes(*boxes: tuple[tuple[int, int, int], tuple[int, int, int]]) -> VoxelGrid:
+    mask = np.zeros((44, 22, 24), dtype=bool)
+    for low, high in boxes:
+        mask[tuple(slice(a + 1, b + 1) for a, b in zip(low, high, strict=True))] = True
+    return VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1.0, 1.0, 1.0))
+
+
+BLOCK = ((0, 0, 0), (40, 20, 12))
+SMALL_BOSS = ((3, 3, 12), (5, 5, 14))
+"""2 voxels square: 1 voxel deep, less than the 1.5 voxels of a hidden section."""
+ODD_BOSS = ((12, 8, 12), (17, 13, 16))
+"""5 voxels square: 3 deep and 5 thick."""
+EVEN_BOSS = ((26, 8, 12), (32, 14, 16))
+"""6 voxels square: 3 deep and 6 thick."""
+
+
+def test_a_boss_of_one_voxel_depth_is_no_hidden_section() -> None:
+    estimate = estimate_thinnest_wall(_boxes(BLOCK, SMALL_BOSS))
+    assert estimate is not None
+    assert (estimate.thickness_m, estimate.hidden_thickness_m) == (12.0, None)
+
+
+def test_the_hidden_section_is_found_behind_a_shallower_boss() -> None:
+    estimate = estimate_thinnest_wall(_boxes(BLOCK, SMALL_BOSS, ODD_BOSS, EVEN_BOSS))
+    assert estimate is not None
+    assert estimate.thickness_m == 12.0
+    assert (estimate.hidden_max_distance_m, estimate.hidden_thickness_m) == (3.0, 5.0)
+
+
+def test_the_flank_of_an_edge_is_no_hidden_section() -> None:
+    grid = _boxes(BLOCK, SMALL_BOSS, ODD_BOSS, EVEN_BOSS)
+    estimate = estimate_thinnest_wall(grid, is_edge=lambda voxel: voxel[2] > 12 and voxel[0] < 20)
+    assert estimate is not None
+    assert (estimate.hidden_max_distance_m, estimate.hidden_thickness_m) == (3.0, 6.0)
+
+
+@pytest.mark.parametrize(
+    ("excluded_below", "depth_m", "thickness_m"), [(0, 2.0, 3.0), (6, 3.0, 5.0), (16, 3.0, 6.0)]
+)
+def test_the_flank_of_an_edge_does_not_set_the_thickness(
+    excluded_below: int, depth_m: float, thickness_m: float
+) -> None:
+    # Three separate plates, 3, 5 and 6 voxels thick: 2, 3 and 3 voxels deep. The block
+    # beside them holds the global maximum, which always counts.
+    plates = [((0, 0, low), (20, 20, high)) for low, high in ((0, 3), (8, 13), (17, 23))]
+    grid = _boxes(*plates, ((24, 0, 0), (40, 20, 23)))
+    estimate = estimate_thinnest_wall(grid, is_edge=lambda voxel: voxel[2] < excluded_below)
+    assert estimate is not None
+    assert (estimate.max_distance_m, estimate.thickness_m) == (depth_m, thickness_m)

@@ -337,6 +337,10 @@ def test_wall_count_band_is_the_layout_band_of_the_grid_box() -> None:
     below = VoxelGrid(mask=mask, origin_m=(-0.01, 0.0, 0.0), spacing_m=(0.001, 0.001, 0.001))
     expected = COORDINATE_BAND_ULPS * FLOAT32_EPS * 0.01 / 0.001
     assert wall_count_band_voxels(below) == pytest.approx(expected, rel=1e-12)
+    # On the other side of zero the far corner is the farther one, at 0.013 m.
+    above = VoxelGrid(mask=mask, origin_m=(0.01, 0.0, 0.0), spacing_m=(0.001, 0.001, 0.001))
+    expected = COORDINATE_BAND_ULPS * FLOAT32_EPS * 0.013 / 0.001
+    assert wall_count_band_voxels(above) == pytest.approx(expected, rel=1e-12)
     far = VoxelGrid(mask=mask, origin_m=(1.0e4, 0.0, 0.0), spacing_m=(0.001, 0.001, 0.001))
     assert wall_count_band_voxels(far) == MAX_COORDINATE_BAND_VOXELS
 

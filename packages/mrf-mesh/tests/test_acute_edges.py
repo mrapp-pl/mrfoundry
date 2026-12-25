@@ -426,7 +426,7 @@ def test_a_face_is_a_contact_up_to_a_voxel_diagonal_beyond_the_nearest_one(
     assert rate == pytest.approx(expected, abs=1e-9)
 
 
-@pytest.mark.parametrize("floor_count", [1, 300, 700])
+@pytest.mark.parametrize("floor_count", [1, 256, 700, 768])
 def test_a_contact_beyond_many_nearer_triangles_is_found(floor_count: int) -> None:
     # The point is far from the origin and from the corners of the ceiling. The floor of
     # small triangles is 3 voxels away and the ceiling 4, both within the contact reach.
@@ -450,6 +450,15 @@ def test_a_face_seen_from_behind_pushes_away_from_its_closest_point() -> None:
     triangles = np.stack([below - [0.0, 0.0, 3.0 * voxel_m], beside])
     contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0]]))
     assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(math.sqrt(0.5))
+
+
+def test_a_near_face_seen_from_behind_is_opposite_to_the_face_above() -> None:
+    # Both faces have a normal that points down, but the lower one pushes the point up.
+    voxel_m = 0.001
+    face = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+    triangles = np.stack([face + np.array([0.0, 0.0, side * voxel_m]) for side in (-1.0, 1.0)])
+    contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]]))
+    assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(0.0, abs=1e-9)
 
 
 def test_a_point_without_a_contact_has_no_growth_rate() -> None:
