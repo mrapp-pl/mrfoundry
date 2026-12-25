@@ -947,8 +947,8 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: bryły modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -1127,8 +1127,8 @@
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
     <message>
-        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a body inside another one is meant as a void, its normals must point into the void; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Parts or voids of the model overlap or are turned inside out, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a part inside the metal is meant as a void, its normals must point into the void; do not merge it. Join the other parts that overlap into one solid in CAD if they form one casting, or repair a part that is turned inside out.</source>
+        <translation>Części lub pustki modelu nachodzą na siebie albo są wywrócone na drugą stronę, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli część wewnątrz metalu ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe części, które nachodzą na siebie, połącz w programie CAD w jedną bryłę, jeśli tworzą jeden odlew, albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
@@ -3418,6 +3418,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Surface area: {area} cm²</source>
         <translation>Pole powierzchni: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Surface area: not available (the surface runs through itself)</source>
+        <translation>Pole powierzchni: niedostępne (powierzchnia przecina samą siebie)</translation>
     </message>
     <message>
         <source>Surface area: not available (separate bodies touch or overlap)</source>

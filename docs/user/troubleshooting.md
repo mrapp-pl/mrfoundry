@@ -304,8 +304,9 @@ column):
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice, and the modulus can be wrong there. A part can also
-  be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
+  the place where the parts cross counts twice, and the modulus can be wrong there. The Casting model
+  panel withholds the surface area as well, because it would count faces inside the metal. A part can
+  also be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
   the analysis leaves that part out. A finer voxel spacing does not bring it back. Join
   the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted
   part, and import the model again. The command line says how much volume counts wrongly. A crossing
