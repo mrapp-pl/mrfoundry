@@ -1077,6 +1077,7 @@ def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:
     assert table.hasFocus()
     assert panel.scroll_area.verticalScrollBar().value() == 0
     QTest.keyClick(table, Qt.Key.Key_End, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(table, Qt.Key.Key_Shift)  # no modifier stays held
     shown.settle()
     item = table.currentItem()
     assert item is not None
