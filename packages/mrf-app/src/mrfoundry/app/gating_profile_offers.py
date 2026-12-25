@@ -245,7 +245,20 @@ def gating_offers(profile: Profile, known: KnownInputs) -> GatingOffers:
 def _offer[T: OfferedValue](
     found: ProfileCandidates[T], for_mold_type: tuple[str, ...]
 ) -> Offer[T]:
-    return Offer(candidates=found.candidates, left_out=found.left_out, for_mold_type=for_mold_type)
+    """The offer of one input.
+
+    An entry that does not state its mass is offered when it holds for one of the two, and then it
+    is not also left out because the other one is missing.
+    """
+    offered = {candidate.id.rpartition("#")[2] for candidate in found.candidates}
+    left_out = tuple(
+        item
+        for item in found.left_out
+        if item.reason is not LeftOutReason.MISSING_MASS
+        or item.mass_basis is not None
+        or item.entry_id not in offered
+    )
+    return Offer(candidates=found.candidates, left_out=left_out, for_mold_type=for_mold_type)
 
 
 def _query(known: KnownInputs, mass: MassBasis, **changes: object) -> ProfileQuery:
@@ -271,8 +284,7 @@ def _for_each_basis[T](
     """Ask once per mass, and keep what holds for that mass.
 
     A value of the other basis is refused by the resolver, which is no reason to report: the other
-    query finds it. So what was left out is taken from a query that states no basis. An entry that
-    does not state its mass is offered when it holds for one of them, and then is not left out.
+    query finds it. So what was left out is taken from a query that states no basis.
     """
     found: list[ProfileCandidates[T]] = []
     for basis in get_args(MassBasis):
@@ -284,16 +296,7 @@ def _for_each_basis[T](
                 left_out=tuple(item for item in left_out if not _is_for_other_mass(item, basis)),
             )
         )
-    joined = _joined(found)
-    offered = {candidate.id.rpartition("#")[2] for candidate in joined.candidates}
-    left_out = tuple(
-        item
-        for item in joined.left_out
-        if item.reason is not LeftOutReason.MISSING_MASS
-        or item.mass_basis is not None
-        or item.entry_id not in offered
-    )
-    return replace(joined, left_out=left_out)
+    return _joined(found)
 
 
 def _is_for_other_mass(item: LeftOut, basis: MassBasis) -> bool:

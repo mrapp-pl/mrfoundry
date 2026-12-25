@@ -291,6 +291,20 @@ def test_a_range_that_does_not_name_its_mass_is_left_out_once_or_offered(
     assert item.reason is LeftOutReason.MISSING_MASS
 
 
+def test_a_velocity_that_another_one_replaces_is_still_named_as_left_out(
+    written: Callable[[str], Profile],
+) -> None:
+    gross = 'mass_basis = "gross_poured"\ninput_domain = { mass_kg = { min = 0.0, max = 90.0 } }'
+    ranged = "applies_to = { mass_range_kg = { min = 0.0, max = 50.0 } }"
+    profile = written(
+        _parameter("made_up_speed", 1.0, "m/s", f'entry_id = "gross"\n{gross}')
+        + _parameter("made_up_speed", 2.0, "m/s", f'entry_id = "ranged"\n{ranged}')
+    )
+    offer = gating_offers(profile, KnownInputs(casting_mass_kg=20.0)).velocity_limit
+    assert _entries(offer) == ["gross"]
+    assert [item.entry_id for item in offer.left_out] == ["ranged"]
+
+
 def test_a_chart_that_does_not_name_its_mass_has_that_of_its_method(
     written: Callable[[str], Profile],
 ) -> None:

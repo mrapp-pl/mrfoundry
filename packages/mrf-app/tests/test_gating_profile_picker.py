@@ -243,8 +243,10 @@ _GROSS_MISSING = {
         "poured mass is not known yet.\n"
         "• heavy: holds for a gross poured mass of 50.5 kg or more, and the gross poured mass is "
         "not known yet.\n\n"
-        "The gross poured mass needs the density of the solid metal, the mass of the gating system "
-        "and the volume of every riser."
+        "The casting mass needs a casting model with a reliable volume and the density of the "
+        "solid metal.\n\n"
+        "The gross poured mass needs the casting mass, the mass of the gating system and the "
+        "volume of every riser."
     ),
     "pl": (
         "Nie zaproponowano:\n"
@@ -252,8 +254,10 @@ _GROSS_MISSING = {
         "zalewana brutto nie jest jeszcze znana.\n"
         "• heavy: obowiązuje dla masy zalewanej brutto od 50,5 kg wzwyż, a masa zalewana brutto "
         "nie jest jeszcze znana.\n\n"
-        "Do masy zalewanej brutto potrzebne są gęstość metalu w stanie stałym, masa układu "
-        "wlewowego i objętość każdego nadlewu."
+        "Do masy odlewu potrzebne są model odlewu z wiarygodną objętością i gęstość metalu w "
+        "stanie stałym.\n\n"
+        "Do masy zalewanej brutto potrzebne są masa odlewu, masa układu wlewowego i objętość "
+        "każdego nadlewu."
     ),
 }
 
@@ -288,19 +292,21 @@ _SPEEDS_MISSING = {
         "mass is not known yet.\n"
         "• for_any: holds for a mass from 0 kg to less than 50 kg. The profile does not say "
         "whether this is the casting mass or the gross poured mass, and not both are known yet.\n\n"
-        "The casting mass needs the density of the solid metal.\n\n"
-        "The gross poured mass needs the density of the solid metal, the mass of the gating system "
-        "and the volume of every riser."
+        "The casting mass needs a casting model with a reliable volume and the density of the "
+        "solid metal.\n\n"
+        "The gross poured mass needs the casting mass, the mass of the gating system and the "
+        "volume of every riser."
     ),
     "pl": (
         "Nie zaproponowano:\n"
         "• for_casting: obowiązuje dla masy odlewu od 0 kg do mniej niż 50 kg, a masa odlewu nie "
         "jest jeszcze znana.\n"
         "• for_any: obowiązuje dla masy od 0 kg do mniej niż 50 kg. Profil nie mówi, czy to masa "
-        "odlewu, czy masa zalewana brutto, a nie obie są już znane.\n\n"
-        "Do masy odlewu potrzebna jest gęstość metalu w stanie stałym.\n\n"
-        "Do masy zalewanej brutto potrzebne są gęstość metalu w stanie stałym, masa układu "
-        "wlewowego i objętość każdego nadlewu."
+        "odlewu, czy masa zalewana brutto, a co najmniej jedna z nich nie jest jeszcze znana.\n\n"
+        "Do masy odlewu potrzebne są model odlewu z wiarygodną objętością i gęstość metalu w "
+        "stanie stałym.\n\n"
+        "Do masy zalewanej brutto potrzebne są masa odlewu, masa układu wlewowego i objętość "
+        "każdego nadlewu."
     ),
 }
 
@@ -320,13 +326,13 @@ def test_the_text_says_which_mass_is_missing(shown: _Shown, tmp_path: Path, lang
         (
             "en",
             "• zero: the calculation cannot take it. Technical details, in English: ",
-            "• loss_coefficient: the profile gives no definite value for the present inputs. "
+            "• loss_coefficient: the profile does not give it in a way that can be used here. "
             "Technical details, in English: ",
         ),
         (
             "pl",
             "• zero: obliczenie nie może tego przyjąć. Szczegóły techniczne, po angielsku: ",
-            "• loss_coefficient: profil nie daje jednoznacznej wartości dla obecnych danych. "
+            "• loss_coefficient: profil nie podaje tego w sposób, który można tu wykorzystać. "
             "Szczegóły techniczne, po angielsku: ",
         ),
     ],

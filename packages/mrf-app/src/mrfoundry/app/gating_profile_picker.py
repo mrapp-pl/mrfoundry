@@ -382,7 +382,7 @@ class OfferBox(QWidget):
             )
         else:
             text = self.tr(
-                "{entry}: the profile gives no definite value for the present inputs. Technical "
+                "{entry}: the profile does not give it in a way that can be used here. Technical "
                 "details, in English: {details}"
             )
         return text.format(entry=item.entry_id, details=item.message)
@@ -399,12 +399,15 @@ class OfferBox(QWidget):
         missing = {
             item.mass_basis for item in self.offer.left_out if item.mass_range_kg is not None
         }
-        if "casting" in missing:
-            yield self.tr("The casting mass needs the density of the solid metal.")
+        if missing:
+            yield self.tr(
+                "The casting mass needs a casting model with a reliable volume and the density of "
+                "the solid metal."
+            )
         if missing - {"casting"}:
             yield self.tr(
-                "The gross poured mass needs the density of the solid metal, the mass of the "
-                "gating system and the volume of every riser."
+                "The gross poured mass needs the casting mass, the mass of the gating system and "
+                "the volume of every riser."
             )
 
     def _details(self, candidate: ProfileCandidate[OfferedValue]) -> str:

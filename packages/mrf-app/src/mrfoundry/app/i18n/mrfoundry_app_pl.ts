@@ -3459,7 +3459,7 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>{entry}: holds for a mass {range}. The profile does not say whether this is the casting mass or the gross poured mass, and not both are known yet.</source>
-        <translation>{entry}: obowiązuje dla masy {range}. Profil nie mówi, czy to masa odlewu, czy masa zalewana brutto, a nie obie są już znane.</translation>
+        <translation>{entry}: obowiązuje dla masy {range}. Profil nie mówi, czy to masa odlewu, czy masa zalewana brutto, a co najmniej jedna z nich nie jest jeszcze znana.</translation>
     </message>
     <message>
         <source>The profile cannot be asked with the present inputs. Technical details, in English: {details}</source>
@@ -3470,8 +3470,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>{entry}: obliczenie nie może tego przyjąć. Szczegóły techniczne, po angielsku: {details}</translation>
     </message>
     <message>
-        <source>{entry}: the profile gives no definite value for the present inputs. Technical details, in English: {details}</source>
-        <translation>{entry}: profil nie daje jednoznacznej wartości dla obecnych danych. Szczegóły techniczne, po angielsku: {details}</translation>
+        <source>{entry}: the profile does not give it in a way that can be used here. Technical details, in English: {details}</source>
+        <translation>{entry}: profil nie podaje tego w sposób, który można tu wykorzystać. Szczegóły techniczne, po angielsku: {details}</translation>
     </message>
     <message>
         <source>of {min} kg or more</source>
@@ -3482,12 +3482,12 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>od {min} kg do mniej niż {max} kg</translation>
     </message>
     <message>
-        <source>The casting mass needs the density of the solid metal.</source>
-        <translation>Do masy odlewu potrzebna jest gęstość metalu w stanie stałym.</translation>
+        <source>The casting mass needs a casting model with a reliable volume and the density of the solid metal.</source>
+        <translation>Do masy odlewu potrzebne są model odlewu z wiarygodną objętością i gęstość metalu w stanie stałym.</translation>
     </message>
     <message>
-        <source>The gross poured mass needs the density of the solid metal, the mass of the gating system and the volume of every riser.</source>
-        <translation>Do masy zalewanej brutto potrzebne są gęstość metalu w stanie stałym, masa układu wlewowego i objętość każdego nadlewu.</translation>
+        <source>The gross poured mass needs the casting mass, the mass of the gating system and the volume of every riser.</source>
+        <translation>Do masy zalewanej brutto potrzebne są masa odlewu, masa układu wlewowego i objętość każdego nadlewu.</translation>
     </message>
     <message>
         <source>high</source>
