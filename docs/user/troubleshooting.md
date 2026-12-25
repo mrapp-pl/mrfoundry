@@ -95,6 +95,23 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 - **Code:** `mrf-app/src/mrfoundry/app/main.py` (`setup_logging`, `file_logging_off`),
   `main_window_help.py` (`about_text`).
 
+### The log file says that log records were lost
+
+- **You see:** in `mrfoundry.log`, a line that ends with
+  `<n> log record(s) lost here: the log file could not be written`. While records are being lost,
+  **Help > About** shows, instead of "Log file: \<path>", "The log file \<path> cannot be written:
+  \<error>. Messages are being lost." (in Polish: "Nie można zapisać pliku dziennika \<path>:
+  \<error>. Komunikaty są tracone."). Run from a terminal outside the installed build, the app
+  also prints `warning: cannot write to the log file <path>: <error>` on stderr, once until writing
+  works again.
+- **Cause:** the app started with a working log file, but later could not write to it for a while,
+  for example because the disk was full. The `<n>` messages of that time are not in the file.
+- **What to do:** free disk space, or fix what `<error>` in **Help > About** names. The app then
+  writes to the file again on its own, without a restart, and adds the line above. If the disk is
+  still full when the app closes, the file has no such line, although messages are missing.
+- **Code:** `mrf-app/src/mrfoundry/app/logging_setup.py` (`_RetryingRotatingFileHandler`,
+  `log_file_write_error`), `main_window_help.py` (`about_text`).
+
 ## Temporary files that a stopped program leaves behind
 
 - **You see:** no message, but files or folders you did not make:

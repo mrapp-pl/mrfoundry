@@ -2731,6 +2731,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
+        <source>The log file {path} cannot be written: {error}. Messages are being lost.</source>
+        <translation>Nie można zapisać pliku dziennika {path}: {error}. Komunikaty są tracone.</translation>
+    </message>
+    <message>
         <source>No log file is written: cannot write to {folder}: {error}</source>
         <translation>Plik dziennika nie jest zapisywany: nie można zapisać w {folder}: {error}</translation>
     </message>
