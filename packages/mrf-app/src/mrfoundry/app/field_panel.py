@@ -96,6 +96,7 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.mesh.fill_check import (
+    SURFACE_ORIENTATION_QUANTITY,
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -745,6 +746,13 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if warning.quantity == SURFACE_ORIENTATION_QUANTITY:
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Repair the "
+                "orientation in CAD."
+            )
         if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
@@ -754,8 +762,10 @@ class FieldPanel(QDockWidget):
         if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
-                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
-                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+                "has no voxel inside the solid nearby. If another warning says that the triangles "
+                "are not consistently oriented, repair that first: a finer voxel spacing does not "
+                "fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: "
+                "give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
             return self.tr(

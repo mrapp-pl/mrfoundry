@@ -843,12 +843,16 @@
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The voxel volume was not checked against the model: the triangles of the surface mesh are not consistently oriented, so the volume of the model is not known. Where bodies overlap, the voxel grid is empty, whatever its spacing. Repair the orientation in CAD.</source>
+        <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Popraw orientację w programie CAD.</translation>
+    </message>
+    <message>
         <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
-        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby, so walls thinner than a voxel are missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
-        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. If another warning says that the triangles are not consistently oriented, repair that first: a finer voxel spacing does not fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Jeśli inne ostrzeżenie mówi, że trójkąty nie mają zgodnej orientacji, najpierw ją popraw: mniejszy rozmiar woksela nie wypełni części wspólnej brył. W przeciwnym razie brakuje ścianek cieńszych niż woksel: podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them can be too large. Give a finer voxel spacing.</source>
@@ -3392,8 +3396,16 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
-        <source>Neighboring triangles have opposite orientation; the volume is unreliable. If the model has several separate bodies, overlaps between them were not checked.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
+        <source>Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap, the voxel grid is empty; repair the orientation in CAD. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta; popraw orientację w programie CAD. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
+    </message>
+    <message>
+        <source>Some triangles of the surface faced the other way than their neighbors and were turned at import. Each closed part of the surface now faces the way most of its area does in the file. If a repaired part contains, lies in or crosses another one, check that a cavity was not taken for metal, or metal for a cavity.</source>
+        <translation>Niektóre trójkąty siatki powierzchniowej miały orientację przeciwną do sąsiednich i zostały odwrócone przy imporcie. Każda zamknięta część siatki powierzchniowej ma teraz taką orientację, jaką w pliku ma większość jej pola. Jeśli naprawiona część zawiera inną, leży w niej lub ją przecina, sprawdź, czy pustki nie potraktowano jak metalu albo metalu jak pustki.</translation>
+    </message>
+    <message>
+        <source>Triangles turned: {count}.</source>
+        <translation>Liczba odwróconych trójkątów: {count}.</translation>
     </message>
     <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>

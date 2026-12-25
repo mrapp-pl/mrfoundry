@@ -2501,7 +2501,8 @@ def _broken(code: ImportWarningCode) -> SurfaceMesh:
         case ImportWarningCode.NOT_WATERTIGHT:
             faces = faces[1:]
         case ImportWarningCode.INCONSISTENT_WINDING:
-            faces[0] = faces[0][::-1]
+            # Half of the triangles: the import turns only a clear minority.
+            faces[: len(faces) // 2] = faces[: len(faces) // 2, ::-1]
         case ImportWarningCode.INVERTED:
             faces = faces[:, ::-1]
         case ImportWarningCode.OVERLAPPING_SHELLS:

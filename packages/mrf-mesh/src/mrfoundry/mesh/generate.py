@@ -715,7 +715,7 @@ class _FillSource:
 
     triangles_m: NDArray[np.float64]
     face_weights: NDArray[np.int8] | None
-    mesh_volume_m3: float
+    mesh_volume_m3: float | None
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
     structure: ShellStructure
@@ -733,9 +733,9 @@ class _FillSource:
         weights = structure.face_weights
         triangles = surface_mesh.triangles_m
         # With known roles the reference volume counts every body once, overlaps included,
-        # as the stacked voxel volume does; otherwise the parity fill is compared with the
-        # volume enclosed by the surface.
-        volume = structure.material_volume_m3 if weights is not None else surface_mesh.volume_m3
+        # as the stacked voxel volume does. Otherwise there is none: the signed volume of
+        # triangles that face both ways means nothing, and no finer grid would come closer.
+        volume = structure.material_volume_m3 if weights is not None else None
         inward: NDArray[np.float64] | None = None
         if weights is not None:
             # The material lies behind the normal times the weight (ShellStructure).
