@@ -1943,13 +1943,13 @@ def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: Main
         zones = tuple(
             SimpleNamespace(zone=n, warnings=(own,) if n in warned else ()) for n in range(1, 15)
         )
-        analysis: Any = SimpleNamespace(zones=zones, hot_spots=zones)
+        analysis: Any = SimpleNamespace(zones=zones, hot_spots=zones, warnings=(one,))
         for language, names, zone_word, spot_word, at in (
             ("en", english, "Several zones", "Hot spots", "at"),
             ("pl", polish, "Kilka stref", "Gorące węzły", "przy"),
         ):
             window.set_language(language)
-            assert panel._zone_subject(analysis, one) == f"{zone_word} ({names})"
+            assert panel._zone_subjects(analysis)[one] == f"{zone_word} ({names})"
             assert panel._grid_subject(one, analysis, "h/2") == f"{spot_word} {names} {at} h/2"
         window.set_language("en")
 
