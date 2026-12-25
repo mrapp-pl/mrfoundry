@@ -72,7 +72,7 @@ a whole triangle cannot always be told apart after that, so a caller that has th
 the mesh, not its triangles. Where the bodies stay unknown, all of the surface counts as
 casting surface. If two of them can then have surface inside each other,
 ``SurfaceAttribution.bodies_known`` is false, and :func:`unknown_bodies_warning` gives a
-warning. All of this needs a closed surface; an open one is not detected here.
+warning. The bodies of an open surface that are near each other are not known either.
 Joined triangles of two bodies with inner corners at a shared loop of edges can be separated
 the wrong way round. The shells are then not the real bodies and can cross themselves, but as a
 rule they enclose the same material, so the area stays right (issue #2461). It does not where such
@@ -326,11 +326,11 @@ def unknown_bodies_warning(attribution: SurfaceAttribution) -> RuleWarning | Non
         code=WarningCode.LOW_CONFIDENCE,
         quantity=SURFACE_BODIES_QUANTITY,
         message=(
-            "the bodies of the surface mesh cannot be told apart, because their triangles are "
-            "not consistently oriented or share edges; where bodies touch or overlap, the "
-            "faces inside the casting count as casting surface, so the cooling area can be too "
-            "large and the modulus too small; join the bodies into one in the CAD program, or "
-            "repair the orientation of the triangles"
+            "the bodies of the surface mesh cannot be told apart, because the surface is open or "
+            "their triangles are not consistently oriented or share edges; where bodies touch or "
+            "overlap, the faces inside the casting count as casting surface, so the cooling area "
+            "can be too large and the modulus too small; join the bodies into one in the CAD "
+            "program, or close the surface and repair the orientation of the triangles"
         ),
     )
 
@@ -712,7 +712,8 @@ class _Bodies:
             axis=2,
         )
         np.fill_diagonal(meeting, False)
-        if weights is None:
+        if weights is None or (meeting.any() and not mesh.is_watertight):
+            # What an open surface encloses is not known, so neither is what lies inside it.
             # Bodies apart from each other have no surface inside the casting.
             return None, not meeting.any() and not _has_shared_edge(mesh.faces)
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
