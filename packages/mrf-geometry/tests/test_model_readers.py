@@ -90,6 +90,7 @@ def test_wrong_unit_gives_implausible_size_warning(
 
     assert _codes(result) == {ImportWarningCode.IMPLAUSIBLE_SIZE}
     assert not PLAUSIBLE_DIAGONAL_RANGE_M.contains(result.mesh.diagonal_m)
+    assert f"when read in '{read_as}'" in result.warnings[0].message
     assert "length unit" in result.warnings[0].message
 
 
@@ -423,6 +424,18 @@ def test_ascii_stl_with_an_unreadable_body_on_the_solid_line_is_refused(tmp_path
         StlReader().read(path, "mm")
 
 
+def test_binary_stl_with_a_corner_that_is_not_a_number_is_refused(tmp_path: Path) -> None:
+    # Reading the other facets alone would import a part of the casting without notice.
+    data = bytearray(_binary_block_stl())
+    data[84 + 12 : 84 + 16] = np.float32(
+        np.nan
+    ).tobytes()  # x of the first corner, after the normal
+    path = tmp_path / "bad_corner.stl"
+    path.write_bytes(data)
+    with pytest.raises(ModelImportError, match="finite"):
+        StlReader().read(path, "m")
+
+
 def test_stl_too_far_from_the_origin_is_refused_instead_of_losing_a_body(tmp_path: Path) -> None:
     # Issue #2253: only one of the two bodies was imported, with a wrong size in the warning.
     casting, riser = _two_solid_ascii_mm()
@@ -466,14 +479,15 @@ def _ascii_block_stl() -> bytes:
         (lambda d: codecs.BOM_UTF8 + d, 0),
         (lambda d: d + bytes(64), 64),
         (lambda d: d.replace(b"\n", b"\r\n"), 0),
+        (lambda d: d.upper().replace(b"SOLID", b"SOLID ENDSOLID VERTEX", 1), 0),
     ],
-    ids=["utf8-bom", "zero-padding", "crlf-line-ends"],
+    ids=["utf8-bom", "zero-padding", "crlf-line-ends", "upper-case-keywords"],
 )
 def test_complete_ascii_stl_variants_import(
     tmp_path: Path, make: Callable[[bytes], bytes], ignored: int
 ) -> None:
-    # A byte order mark, zero padding and other line ends must not make a complete ASCII
-    # file look truncated or binary.
+    # A byte order mark, zero padding, other line ends and upper-case keywords (also in the
+    # name of a solid) must not make a complete ASCII file look truncated or binary.
     path = tmp_path / "block.stl"
     path.write_bytes(make(_ascii_block_stl()))
 
@@ -545,16 +559,20 @@ def test_binary_stl_with_wrong_size_is_rejected(
         StlReader().read(path, "m")
 
 
+@pytest.mark.parametrize("header", [b"", b"solid block"], ids=["other-header", "header-says-solid"])
 @pytest.mark.parametrize(
     "padding",
     [b"\n\x01\x02\x03\x04\x05\x06\x07", bytes(120)],
     ids=["8-bytes-shorter-than-a-triangle", "120-zero-bytes"],
 )
-def test_binary_stl_with_padding_imports_and_records_it(tmp_path: Path, padding: bytes) -> None:
+def test_binary_stl_with_padding_imports_and_records_it(
+    tmp_path: Path, padding: bytes, header: bytes
+) -> None:
     # Padding that cannot hold a lost triangle (shorter than one record, or all zero) is
-    # ignored and recorded in the reader parameters.
+    # ignored and recorded in the reader parameters. The header is free text: it may start
+    # like an ASCII STL.
     path = tmp_path / "padded.stl"
-    path.write_bytes(_binary_block_stl() + padding)
+    path.write_bytes(header.ljust(80, b" ") + _binary_block_stl()[80:] + padding)
 
     result = StlReader().read(path, "m")
 
@@ -616,6 +634,7 @@ def test_a_name_with_leading_dots_has_a_reader_on_every_python_version(
         ("..stl", ".", ".stl"),
         ("...STL", "..", ".STL"),
         ("a.tar.gz", "a.tar", ".gz"),
+        ("part.x", "part", ".x"),
         (".stl", ".stl", ""),
         ("stl", "stl", ""),
         ("a.", "a.", ""),
@@ -637,6 +656,7 @@ def test_registry_refuses_duplicate_suffix_unless_replacing() -> None:
 
 def test_stl_reader_satisfies_the_protocol() -> None:
     assert isinstance(StlReader(), SurfaceMeshReader)
+    assert not StlReader().declares_units
 
 
 def test_surface_mesh_validates_and_is_read_only() -> None:

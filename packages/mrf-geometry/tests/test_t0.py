@@ -34,6 +34,8 @@ def test_cylinder_properties() -> None:
     assert solid.inscribed_radius_m == pytest.approx(0.05)
     # A short cylinder is limited by its height.
     assert t0.cylinder(0.05, 0.04).inscribed_radius_m == pytest.approx(0.02)
+    # 256 sides by default: 256 triangles in each cap and two in each side face.
+    assert len(solid.mesh.faces) == 4 * 256
 
 
 @pytest.mark.parametrize("radius_m", [0.05, 1e-3, 9e-4, 5e-4, 1e-4, 1e-6])
@@ -56,6 +58,9 @@ def test_plate_properties() -> None:
     assert solid.volume_m3 == pytest.approx(0.02 * 0.4 * 0.3)
     assert solid.area_m2 == pytest.approx(2 * (0.4 * 0.3 + 0.4 * 0.02 + 0.3 * 0.02))
     assert solid.inscribed_radius_m == pytest.approx(0.01)
+    # Whichever dimension is the smallest limits the sphere.
+    assert t0.plate(0.4, 0.02, 0.3).inscribed_radius_m == pytest.approx(0.01)
+    assert t0.plate(0.4, 0.3, 0.02).inscribed_radius_m == pytest.approx(0.01)
 
 
 @pytest.mark.parametrize(
@@ -79,6 +84,56 @@ def test_mesh_matches_analytic_volume_and_area(solid: t0.T0Solid, rel: float) ->
     assert solid.mesh.area_m2 == pytest.approx(solid.area_m2, rel=rel)
 
 
+@pytest.mark.parametrize(
+    ("solid", "corner_m", "extent_m", "parameters"),
+    [
+        (lambda: t0.cube(0.1), (-0.05, -0.05, -0.05), (0.1, 0.1, 0.1), {"edge_m": 0.1}),
+        (
+            lambda: t0.plate(0.02, 0.4, 0.3),
+            (-0.2, -0.15, -0.01),
+            (0.4, 0.3, 0.02),
+            {"thickness_m": 0.02, "length_m": 0.4, "width_m": 0.3},
+        ),
+        (
+            lambda: t0.cylinder(0.05, 0.3),
+            (-0.05, -0.05, -0.15),
+            (0.1, 0.1, 0.3),
+            {"radius_m": 0.05, "height_m": 0.3},
+        ),
+        (
+            lambda: t0.l_junction(0.02, 0.1, 0.08),
+            (0.0, 0.0, 0.0),
+            (0.1, 0.1, 0.08),
+            {"thickness_m": 0.02, "leg_m": 0.1, "depth_m": 0.08},
+        ),
+        (
+            # The web of 0.07 m stands on the flange of 0.02 m.
+            lambda: t0.t_junction(0.02, 0.12, 0.07, 0.1),
+            (-0.06, 0.0, 0.0),
+            (0.12, 0.09, 0.1),
+            {"thickness_m": 0.02, "flange_width_m": 0.12, "web_height_m": 0.07, "depth_m": 0.1},
+        ),
+        (
+            lambda: t0.x_junction(0.02, 0.12, 0.1),
+            (-0.06, -0.06, 0.0),
+            (0.12, 0.12, 0.1),
+            {"thickness_m": 0.02, "span_m": 0.12, "depth_m": 0.1},
+        ),
+    ],
+    ids=["cube", "plate", "cylinder", "l_junction", "t_junction", "x_junction"],
+)
+def test_solids_lie_where_their_docstrings_say(
+    solid: Callable[[], t0.T0Solid],
+    corner_m: tuple[float, float, float],
+    extent_m: tuple[float, float, float],
+    parameters: dict[str, float],
+) -> None:
+    built = solid()
+    np.testing.assert_allclose(built.mesh.bounds_m[0], corner_m, atol=1e-12)
+    np.testing.assert_allclose(built.mesh.extent_m, extent_m, rtol=1e-12)
+    assert built.parameters == parameters
+
+
 def test_junction_inscribed_radius_closed_forms() -> None:
     t = 0.02
     assert t0.l_junction(t, 0.1, 0.1).inscribed_radius_m == pytest.approx((2 - math.sqrt(2)) * t)
@@ -86,6 +141,21 @@ def test_junction_inscribed_radius_closed_forms() -> None:
     assert t0.x_junction(t, 0.12, 0.1).inscribed_radius_m == pytest.approx(t / math.sqrt(2))
     # A shallow extrusion limits the ball to half the depth.
     assert t0.x_junction(t, 0.12, 0.01).inscribed_radius_m == pytest.approx(0.005)
+    assert t0.l_junction(t, 0.1, 0.01).inscribed_radius_m == pytest.approx(0.005)
+    assert t0.t_junction(t, 0.12, 0.08, 0.01).inscribed_radius_m == pytest.approx(0.005)
+
+
+def test_junction_inscribed_radius_with_the_shortest_arms_that_hold_the_circle() -> None:
+    # T, thickness 8: the circle of radius 5 needs a flange of 10 and a height of 8 + 2 = 10.
+    assert t0.t_junction(8.0, 10.0, 2.0, 20.0).inscribed_radius_m == 5.0
+    assert t0.t_junction(8.0, 9.99, 2.0, 20.0).inscribed_radius_m is None
+    assert t0.t_junction(8.0, 10.0, 1.99, 20.0).inscribed_radius_m is None
+    # L: the legs must hold the diameter 2 (2 - sqrt(2)) t = 1.1716 t.
+    assert t0.l_junction(1.0, 1.172, 2.0).inscribed_radius_m == pytest.approx(2 - math.sqrt(2))
+    assert t0.l_junction(1.0, 1.171, 2.0).inscribed_radius_m is None
+    # X: the span must hold the diameter sqrt(2) t = 1.4142 t.
+    assert t0.x_junction(1.0, 1.415, 2.0).inscribed_radius_m == pytest.approx(1 / math.sqrt(2))
+    assert t0.x_junction(1.0, 1.414, 2.0).inscribed_radius_m is None
 
 
 def test_junction_inscribed_radius_is_none_when_arms_are_too_short() -> None:
@@ -106,12 +176,41 @@ def test_junction_inscribed_radius_is_none_when_arms_are_too_short() -> None:
         lambda: t0.sphere(math.nan),
         lambda: t0.l_junction(0.02, 0.02, 0.1),
         lambda: t0.t_junction(0.02, 0.01, 0.05, 0.1),
+        lambda: t0.t_junction(0.02, 0.02, 0.05, 0.1),
         lambda: t0.x_junction(0.02, 0.01, 0.1),
+        lambda: t0.x_junction(0.02, 0.02, 0.1),
     ],
 )
 def test_invalid_parameters_raise(make: Callable[[], t0.T0Solid]) -> None:
     with pytest.raises(ValueError, match="must"):
         make()
+
+
+@pytest.mark.parametrize("bad", [0.0, -0.05, math.nan, math.inf])
+@pytest.mark.parametrize(
+    ("build", "lengths_m"),
+    [
+        (t0.cube, {"edge_m": 0.1}),
+        (t0.plate, {"thickness_m": 0.02, "length_m": 0.4, "width_m": 0.3}),
+        (t0.cylinder, {"radius_m": 0.05, "height_m": 0.1}),
+        (t0.sphere, {"radius_m": 0.05}),
+        (t0.l_junction, {"thickness_m": 0.02, "leg_m": 0.1, "depth_m": 0.1}),
+        (
+            t0.t_junction,
+            {"thickness_m": 0.02, "flange_width_m": 0.1, "web_height_m": 0.1, "depth_m": 0.1},
+        ),
+        (t0.x_junction, {"thickness_m": 0.02, "span_m": 0.1, "depth_m": 0.1}),
+    ],
+    ids=lambda value: getattr(value, "__name__", ""),
+)
+def test_every_length_must_be_positive_and_finite(
+    build: Callable[..., t0.T0Solid], lengths_m: dict[str, float], bad: float
+) -> None:
+    # A cylinder or a sphere with a negative radius would get a mesh all the same, with a
+    # negative area or volume as its analytic value.
+    for name in lengths_m:
+        with pytest.raises(ValueError, match=f"^{name} must be a positive finite length"):
+            build(**{**lengths_m, name: bad})
 
 
 def test_boxes_union_rejects_empty_and_degenerate_boxes() -> None:
@@ -188,6 +287,14 @@ def test_boxes_union_rejects_corners_beyond_the_reach_of_the_vertex_merge(far_m:
     ]
     with pytest.raises(ValueError, match="from the origin"):
         t0.boxes_union_mesh(boxes)
+
+
+@pytest.mark.parametrize("far_m", [2e11, -2e11])
+def test_boxes_union_names_the_distance_of_a_far_corner_on_either_side(far_m: float) -> None:
+    # One face near the origin and one far from it, which may be on the negative side.
+    lo, hi = sorted((far_m, 1.0))
+    with pytest.raises(ValueError, match=r"along x lies 2e\+11 m from the origin"):
+        t0.boxes_union_mesh([((lo, 0.0, 0.0), (hi, 1.0, 1.0))])
 
 
 @pytest.mark.parametrize(
