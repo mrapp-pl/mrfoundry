@@ -91,6 +91,10 @@
         <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
+        <source>The analysis cannot be canceled once it has started.</source>
+        <translation>Rozpoczętej analizy nie można anulować.</translation>
+    </message>
+    <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
         <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
     </message>
@@ -490,6 +494,10 @@
     <message>
         <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
         <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+    </message>
+    <message>
+        <source>The computation cannot be canceled once it has started.</source>
+        <translation>Rozpoczętych obliczeń nie można anulować.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>

@@ -670,6 +670,26 @@ def test_the_hint_says_the_spacing_is_the_largest_edge_in_the_current_language(
     assert english_both in dialog.hint_label.text()
 
 
+def test_the_dialog_says_that_a_running_analysis_cannot_be_canceled(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    english = "The analysis cannot be canceled once it has started."
+    dialog = AnalysisResolutionDialog(window)
+    dialog.show()
+    qapp.processEvents()
+    assert dialog.no_cancel_label.isVisible()
+    assert dialog.no_cancel_label.text() == english
+    window.set_language("pl")
+    qapp.processEvents()  # the LanguageChange event that Qt posts
+    assert dialog.no_cancel_label.text() == "Rozpoczętej analizy nie można anulować."
+    window.set_language("en")
+    qapp.processEvents()
+    assert dialog.no_cancel_label.text() == english
+    dialog.close()
+
+
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_the_hints_are_not_clipped_when_the_dialog_opens(
     window: "MainWindow", qapp: "QApplication", language: str
@@ -681,7 +701,7 @@ def test_the_hints_are_not_clipped_when_the_dialog_opens(
     dialog = AnalysisResolutionDialog(window)
     dialog.show()
     qapp.processEvents()
-    for label in (dialog.hint_label, dialog.spacing_hint_label):
+    for label in (dialog.hint_label, dialog.spacing_hint_label, dialog.no_cancel_label):
         assert label.height() >= label.heightForWidth(label.width())
     dialog.close()
 
@@ -788,7 +808,9 @@ def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
     assert not dialog.hasHeightForWidth()
     assert dialog.frameGeometry().top() >= 0
     assert dialog.frameGeometry().bottom() < screen_px
-    for widget in (dialog.error_label, dialog.buttons):
+    # The sentence about canceling too: the user must see it before pressing OK.
+    for widget in (dialog.no_cancel_label, dialog.error_label, dialog.buttons):
+        assert widget.parentWidget() is dialog  # not in the part that scrolls
         assert dialog.rect().contains(widget.geometry())
     area = dialog.scroll_area
 
