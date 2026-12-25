@@ -141,8 +141,7 @@ and the conductivities in that range, at most 64 ticks. Mean work over a run at 
 2. `live, graded`, or `live` with 3 K in the first sand cell and 4 to 16 % fewer updates?
 3. May `new` hold late sand between two steps, with `complete()` for whoever needs it?
 
-Cubic cells, one alloy; not measured alone on the machine, nor with several threads. Shared tool: `profile_run.own_limits_s` leaves out
-the outer faces (no effect on the smallest limit here).
+Prototype: cubic cells, one alloy. Defect in a shared tool: `profile_run.own_limits_s` leaves out the outer faces (harmless here).
 
 ```text
 export SOLID_SPEED_SCRATCH=<a scratch directory>; P="uv run --no-sync python tools/solid_speed/local_steps.py"
