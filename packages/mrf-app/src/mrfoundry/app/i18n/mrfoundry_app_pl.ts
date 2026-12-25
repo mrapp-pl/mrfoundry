@@ -404,6 +404,22 @@
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
     </message>
     <message>
+        <source>Zone {far} runs across a gap of {gap} mm at {position} mm.</source>
+        <translation>Przez strefę {far} przebiega szczelina {gap} mm w położeniu {position} mm.</translation>
+    </message>
+    <message>
+        <source>The neck between zones {far} and {near} lies in the gap between two bodies, {gap} mm wide, at {position} mm.</source>
+        <translation>Przewężenie między strefami {far} i {near} leży w szczelinie między dwiema bryłami o szerokości {gap} mm, w położeniu {position} mm.</translation>
+    </message>
+    <message>
+        <source>The body with zone {zone}, which carries a riser, is {gap} mm away, and the voxel grid keeps the two apart. If they form one casting, merge them in CAD and repeat the analysis instead of adding a riser.</source>
+        <translation>Bryła ze strefą {zone}, która ma nadlew, jest oddalona o {gap} mm, a siatka wokseli rozdziela obie bryły. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę zamiast dodawać nadlew.</translation>
+    </message>
+    <message>
+        <source>The body with zone {zone} is {gap} mm away, and the voxel grid keeps the two apart. If they form one casting, merge them in CAD and repeat the analysis.</source>
+        <translation>Bryła ze strefą {zone} jest oddalona o {gap} mm, a siatka wokseli rozdziela obie bryły. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę.</translation>
+    </message>
+    <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
         <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
     </message>
@@ -965,6 +981,10 @@
     <message>
         <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
         <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>The route from this feeding zone to the riser leads across a gap between two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, nothing feeds across it: give the part behind it its own riser or put a chill on it.</source>
+        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema oddzielnymi bryłami, które siatka wokseli połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, nic przez nią nie zasila: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
     </message>
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>

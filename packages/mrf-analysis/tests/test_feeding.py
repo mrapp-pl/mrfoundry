@@ -459,6 +459,8 @@ def _reference_route_records(
                     "inversion_m": 0.0,
                     "undecided_inversion": None,
                     "undecided_inversion_m": 0.0,
+                    "gaps": [],
+                    "kept_apart": None,
                     "necks": [],
                 }
             )
@@ -515,6 +517,8 @@ def _reference_route_records(
                 "inversion_m": excess_m if real else 0.0,
                 "undecided_inversion": list(excess) if excess and not real else None,
                 "undecided_inversion_m": 0.0 if real else excess_m,
+                "gaps": [],
+                "kept_apart": None,
                 "necks": necks,
             }
         )

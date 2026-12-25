@@ -85,7 +85,9 @@ from mrfoundry.app.side_panel import (
     fit_width_to_body,
     name_after_panel,
 )
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
@@ -110,6 +112,8 @@ _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
 _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
+_GAP_DIGITS = 3
+"""Significant digits of the gap between two bodies, as in the warning about near bodies."""
 _GRID_H = "h"
 _GRID_H_HALF = "h/2"
 _CASTING_QUANTITIES = frozenset(
@@ -659,8 +663,12 @@ class FeedingZonePanel(QDockWidget):
         return subjects
 
     def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
-        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit."""
+        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit, unless
+        its route leads across a gap (:meth:`_gaps_text` gives the place then)."""
         if not route.necks:
+            return self.tr("Zone {zone}").format(zone=route.zone)
+        spacing_m = result.analysis.field.grid.spacing_m
+        if route.gaps:
             return self.tr("Zone {zone}").format(zone=route.zone)
         # The first of equal deficits, as in the message of mrfoundry.analysis.feeding.
         worst = max(route.necks, key=lambda neck: neck.deficit_m)
@@ -670,7 +678,7 @@ class FeedingZonePanel(QDockWidget):
             zone=route.zone,
             far=worst.far_zone,
             near=worst.near_zone,
-            position=self._position(worst.position_m, result.analysis.field.grid.spacing_m),
+            position=self._position(worst.position_m, spacing_m),
         )
 
     def risers_text(self) -> str:
@@ -772,12 +780,56 @@ class FeedingZonePanel(QDockWidget):
                 self._warning_line(
                     analysis_warning(warning),
                     self._route_subject(result, route),
-                    self._deficit_error_text(route),
+                    self._gaps_text(route, result.analysis.field.grid.spacing_m)
+                    or self._kept_apart_text(route)
+                    or self._deficit_error_text(route),
                 )
                 for route in result.routes
                 for warning in route.warnings
             ]
         )
+
+    def _gaps_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:
+        """The gaps between bodies on ``route``, one sentence each; empty without one."""
+        sentences = []
+        for gap in route.gaps[:MAX_LISTED_PAIRS]:
+            text = (
+                self.tr("Zone {far} runs across a gap of {gap} mm at {position} mm.")
+                if len(gap.zones) == 1
+                else self.tr(
+                    "The neck between zones {far} and {near} lies in the gap between two bodies, "
+                    "{gap} mm wide, at {position} mm."
+                )
+            )
+            sentences.append(
+                text.format(
+                    far=gap.zones[0],
+                    near=gap.zones[-1],
+                    gap=self.number(format_significant(m_to_mm(gap.gap_m), _GAP_DIGITS)),
+                    position=self._position(gap.place_m, spacing_m),
+                )
+            )
+        return " ".join(sentences)
+
+    def _kept_apart_text(self, route: FeedingRoute) -> str:
+        """The near body that the grid kept apart from an unfed zone; empty without one."""
+        near = route.kept_apart
+        if near is None:
+            return ""
+        text = (
+            self.tr(
+                "The body with zone {zone}, which carries a riser, is {gap} mm away, and the voxel "
+                "grid keeps the two apart. If they form one casting, merge them in CAD and repeat "
+                "the analysis instead of adding a riser."
+            )
+            if near.has_riser
+            else self.tr(
+                "The body with zone {zone} is {gap} mm away, and the voxel grid keeps the two "
+                "apart. If they form one casting, merge them in CAD and repeat the analysis."
+            )
+        )
+        gap = format_significant(m_to_mm(near.gap_m), _GAP_DIGITS)
+        return text.format(zone=near.zone, gap=self.number(gap))
 
     def _deficit_error_text(self, route: FeedingRoute) -> str:
         """How much larger the deficit of ``route`` can be; empty when that is not known."""

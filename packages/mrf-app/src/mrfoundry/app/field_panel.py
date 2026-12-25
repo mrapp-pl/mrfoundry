@@ -25,6 +25,7 @@ from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
 from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
+    FEEDING_ACROSS_GAP_QUANTITY,
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
@@ -928,6 +929,13 @@ class FieldPanel(QDockWidget):
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
                 "part of the casting without a riser, so it is not fed. Add a riser to it."
             ).format(radius=self.mm(warning.value))
+        if warning.quantity == FEEDING_ACROSS_GAP_QUANTITY:
+            return self.tr(
+                "The route from this feeding zone to the riser leads across a gap between two "
+                "separate bodies that the voxel grid joined. If they form one casting, merge them "
+                "in CAD and repeat the analysis. If the gap is meant, nothing feeds across it: "
+                "give the part behind it its own riser or put a chill on it."
+            )
         if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone without its own riser is an isolated hot spot: it can only be "
