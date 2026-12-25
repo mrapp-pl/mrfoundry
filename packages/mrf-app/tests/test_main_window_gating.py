@@ -1482,6 +1482,7 @@ def test_shift_tab_brings_the_inputs_to_the_front(session: _Session) -> None:
     results.scroll_area.setFocus()
     for _ in range(3):
         QTest.keyClick(_focused(window), Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyRelease(window, Qt.Key.Key_Shift)  # no modifier stays held
         assert panel.isAncestorOf(_focused(window))
         assert _is_in_front(panel)
 
