@@ -1,3 +1,6 @@
+CORRECTION: the columns 'marked unusable' and 'mixed' are wrong for cubic cells. The cells of this run were 1 mm long but
+10 mm wide, and both marks use the widest side of a cell. The errors of G, R and Ny do not depend on that.
+
 relative errors in %, cells 35-45 deep (solidus): median [min, max]; n = width of the freezing zone in cells at 40 cells depth
 n=1: range 7.59 K, latent 3e+07 J/m3
   T at 0.00 of range  exact Ny  1342.6 G  -16.60 [  -18.6,  -15.0]  R 1092.68 [  180.0, 1833.5]  Ny  -75.90 [  -81.2,  -49.4]  marked unusable 100% mixed 100%
