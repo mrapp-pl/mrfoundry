@@ -28,9 +28,18 @@ SECTION = {"ring": 2}
 """The axis across the picture; the plate, the steps and the sprue are cut across y."""
 
 
+def _find(folder: str, method: str, stem: str, kind: str) -> Path | None:
+    """A file of a run; the default model of C may carry its name as a tag."""
+    for tag in ("", "_combined"):
+        path = ROOT / folder / method / f"{stem}{tag}.{kind}"
+        if path.exists():
+            return path
+    return None
+
+
 def _load(method: str, stem: str) -> dict[str, Any] | None:
-    path = ROOT / "out" / method / f"{stem}.npz"
-    if not path.exists():
+    path = _find("out", method, stem, "npz")
+    if path is None:
         return None
     with np.load(path) as data:
         return {k: data[k] for k in data.files}
@@ -41,21 +50,21 @@ def _middle(field: Any, axis: int, index: int) -> Any:
 
 
 def arrival(name: str, n: int) -> None:
-    """The time at which the metal arrives, side by side for the methods."""
+    """The time at which the metal comes to stay, side by side for the methods."""
     found = [(m, f) for m in NAMES if (f := _load(m, f"{name}_n{n}")) is not None]
     if not found:
         return
     axis = SECTION.get(name, 1)
     # The steps share one side wall: cut inside the thinnest one.
     index = 1 + (n // 4 if name == "steps" else n // 2)
-    top = max(float(np.nanpercentile(f["arrival_s"], 99)) for _, f in found)
+    top = max(float(np.nanpercentile(f["settled_s"], 99)) for _, f in found)
     fig, axes = plt.subplots(
         1, len(found), figsize=(4.2 * len(found), 3.9), layout="constrained", squeeze=False
     )
     levels = np.linspace(0, top, 13)
     image = None
     for ax, (method, f) in zip(axes[0], found, strict=True):
-        t = _middle(f["arrival_s"], axis, index)
+        t = _middle(f["settled_s"], axis, index)
         kind = _middle(f["cell_type"], axis, index)
         solid = (kind == CellType.WALL) | (kind == CellType.SLIP)
         ax.imshow(np.where(solid, 0.75, np.nan), origin="lower", cmap="gray", vmin=0, vmax=1)
@@ -65,8 +74,8 @@ def arrival(name: str, n: int) -> None:
         ax.set_xticks([])
         ax.set_yticks([])
     assert image is not None
-    fig.colorbar(image, ax=axes[0].tolist(), label="arrival of the metal, s", shrink=0.8)
-    fig.suptitle(f"{name}, {n} cells per 12 mm (white: never reached)", fontsize=10)
+    fig.colorbar(image, ax=axes[0].tolist(), label="metal comes to stay, s", shrink=0.8)
+    fig.suptitle(f"{name}, {n} cells per 12 mm (white: not filled)", fontsize=10)
     fig.savefig(TARGET / f"arrival_{name}_n{n}.png", dpi=110)
     plt.close(fig)
 
@@ -104,8 +113,8 @@ def oscillation(n: int) -> None:
     fig, ax = plt.subplots(figsize=(7, 3), layout="constrained")
     info = None
     for method, label in NAMES.items():
-        path = ROOT / "data" / method / f"u_oscillation_n{n}.json"
-        if not path.exists():
+        path = _find("data", method, f"u_oscillation_n{n}", "json")
+        if path is None:
             continue
         record = json.loads(path.read_text())
         info = record["info"]
