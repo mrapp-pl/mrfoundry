@@ -337,8 +337,6 @@ def _for_mold_type(
 ) -> tuple[str, ...]:
     """The entries that only their mold type, which is not the chosen one, keeps from matching."""
     assert resolver.profile is not None
-    # Without the chosen mold type, which would imply a kind of mold that is not entered.
-    query = _query(known, "gross_poured", mold_type=None)
     keys = []
     for entry in entries:
         mold_type = entry.applies_to.mold_type
@@ -348,6 +346,8 @@ def _for_mold_type(
         if known.mold is not None and mold is not None and mold != known.mold:
             continue
         others = entry.applies_to.model_copy(update={"mold_type": None, "mass_range_kg": None})
+        # As if this mold type were the chosen one, which implies its kind of mold.
+        query = _query(known, "gross_poured", mold=known.mold or mold, mold_type=None)
         if resolver.matches(others, query):
             keys.append(entry.entry_key)
     return tuple(dict.fromkeys(keys))

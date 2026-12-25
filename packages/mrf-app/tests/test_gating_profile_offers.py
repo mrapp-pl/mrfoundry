@@ -176,6 +176,16 @@ def test_a_value_for_another_mold_type_stays_out_and_is_named(
     assert velocity(mold=None, mold_type="sand_1") == (["for_sand_1"], ("for_sand_2", "for_die"))
 
 
+def test_a_value_that_also_states_the_kind_of_mold_is_named(
+    written: Callable[[str], Profile],
+) -> None:
+    extra = 'applies_to = { mold = "sand", mold_type = "sand_2" }'
+    profile = written(_MOLD_TYPES + _parameter("made_up_speed", 0.2, "m/s", extra))
+    for mold_type in (None, "sand_1", "die"):
+        known = dataclasses.replace(_FOR_ANY_ALLOY, mold=None, mold_type=mold_type)
+        assert gating_offers(profile, known).velocity_limit.for_mold_type == ("made_up_speed",)
+
+
 def test_the_mold_types_are_those_of_the_kind_of_mold(
     written: Callable[[str], Profile], foundry_a: Profile
 ) -> None:

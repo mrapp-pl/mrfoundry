@@ -191,8 +191,9 @@ def test_a_choice_stays_while_it_is_offered(panel: GatingInputPanel) -> None:
     assert panel.ratio_offer.chosen is None
 
 
-def test_the_mouse_wheel_does_not_change_the_choice(panel: GatingInputPanel) -> None:
-    box = panel.loss_offer.list
+@pytest.mark.parametrize("name", ["loss_offer", "mold_type_box"])
+def test_the_mouse_wheel_does_not_change_the_choice(panel: GatingInputPanel, name: str) -> None:
+    box = getattr(panel, name).list
     event = QWheelEvent(
         QPointF(5, 5),
         box.mapToGlobal(QPointF(5, 5)),
@@ -560,6 +561,8 @@ def test_another_kind_of_mold_clears_the_mold_type_and_says_so(
     assert box.list.isHidden()
     assert not box.isHidden()
     assert box.text_label.full_text().startswith("The choice of the mold type a_green_sand was")
+    # The values are looked up without it, not refused for the contradiction.
+    assert not any(offer.isHidden() for offer in _boxes(panel))
     # It does not come back by itself, and the text stays until another choice is made.
     panel.mold_class.set_choice("sand")
     assert box.chosen is None
@@ -605,8 +608,11 @@ def test_another_profile_clears_the_mold_type(
     assert _listed(panel) == ["(not chosen)", "b_no_bake"]
     assert box.chosen is None
     assert "b_no_bake was cleared" in box.text()
+    # The text is about the last change of the profile only.
+    panel.set_profile(foundry_a, "fictitious_steel_a", _VOLUME_M3)
+    assert "was cleared" not in box.text()
 
-    box.choose("b_no_bake")
+    box.choose("a_green_sand")
     panel.set_profile(None, None, None)
     assert box.chosen is None
     assert box.isHidden()
@@ -634,6 +640,22 @@ def test_emptying_the_panel_forgets_the_mold_type(panel: GatingInputPanel) -> No
     panel.clear()
     assert panel.mold_type_box.chosen is None
     assert "was cleared" not in panel.mold_type_box.text()
+
+    panel.mold_type_box.choose("a_green_sand")
+    panel.mold_class.set_choice("permanent")
+    assert "was cleared" in panel.mold_type_box.text()
+    panel.clear()
+    assert "was cleared" not in panel.mold_type_box.text()
+
+
+def test_a_mold_type_can_replace_a_general_value_in_the_offer(
+    calibrated_fits: GatingInputPanel,
+) -> None:
+    panel = calibrated_fits
+    _pick(panel.loss_offer, "a_loss_coefficient_steel")
+    panel.mold_type_box.choose("a_green_sand")
+    assert panel.loss.number.value == 0.111
+    assert "for the present inputs and mold type" in panel.loss_offer.text()
 
 
 @pytest.mark.parametrize(

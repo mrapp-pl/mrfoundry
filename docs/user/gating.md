@@ -71,16 +71,19 @@ the fields that they fill. Choose one and press "Use this value"; nothing is fil
 button replaces what is in these fields, also a value that you typed.
 
 - **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
-  there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
+  there while the value is in the fields and still offered. The calculation does not repeat them. They follow the inputs,
   so read them again when a mass has changed.
 - **Mold type.** A profile can state a value for one of its mold types. "Mold type of the profile" lists
   the mold types that fit the "Mold" you entered, or all of them while you have entered none. Choose
-  one to be offered its values too. Where the profile has a value for the mold type and a more general
-  one of the same parameter, only the one for the mold type is offered. The choice only selects which
-  values are offered: it does not fill in "Mold", is not an input of the calculation and is not saved
-  in the file, so choose it again after you start the program. It is cleared when you change "Mold" to
-  a kind that does not fit, or load a profile or a file with which it does not hold, and the panel
-  says so. The list is hidden when the profile has no mold type that fits.
+  one to be offered its values too, and those that the profile states for its kind of mold. Where the
+  profile has a value for the mold type and a more general one of the same parameter, only the one for
+  the mold type is offered. A general value that is already in the fields stays there, but the panel
+  then says that it is not offered and no longer shows its warnings.
+- **What the mold type does not do.** The choice only selects which values are offered: it does not fill
+  in "Mold", is not an input of the calculation and is not saved in the file. It is cleared when you
+  change "Mold" to a kind that does not fit, or load a profile or a file with which it does not hold,
+  and the panel says so. Another casting model clears it together with the inputs. The list is hidden
+  when the profile has no mold type that fits.
 - **Not offered.** The panel names values that need a mass that is not known yet, that belong to a mold
   type of the profile that is not chosen, or that the calculation cannot take. The casting mass
   needs the density of the solid metal; the gross poured mass also needs the mass of the gating system

@@ -157,6 +157,8 @@ class MoldTypeBox(QWidget):
         self.list.blockSignals(blocked)
         if chosen is not None and self.chosen is None:
             self._cleared = chosen
+        elif not keep_choice:
+            self._cleared = ""  # that was in a profile before the last one
         self.label.setText(self.tr("Mold type of the profile"))
         self.list.setAccessibleName(self.label.text())
         for widget in (self.label, self.list):
@@ -311,8 +313,8 @@ class OfferBox(QWidget):
             paragraphs.append(
                 self.tr(
                     "The source key in the fields names a foundry profile, but the loaded profile "
-                    "does not offer this value for the present inputs. Check whether it still "
-                    "holds."
+                    "does not offer this value for the present inputs and mold type. Check whether "
+                    "it still holds."
                 )
             )
         if chosen is not None and (in_fields is None or chosen.id != in_fields.id):
