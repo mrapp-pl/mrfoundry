@@ -297,8 +297,8 @@ again.
 Whether the hot spots depend on the grid is tested by finding them on two grids of the same
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
 spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
-its grid and its position in front of the text, except for the number of hot spots). The result
-also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
+its grid and its position in front of the text, for a neck its zones on both grids, and nothing for
+the number of hot spots). The result also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
 with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
