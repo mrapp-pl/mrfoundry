@@ -64,13 +64,15 @@ Not tested: particles (moving or on a grid), an artificially compressible finite
 hand and derived again independently before use; all eight held, several measures were corrected (that check left no record in the repository). Each prototype was written from
 the equations by one author and then repeated and attacked by another: 155 of 156 repeated records agreed in every
 digit apart from times; the start of the other one depends on the number of threads of a library. That
-was before some code was repaired. **This code was only tested on the cases that had failed; no second author reviewed it again:**
+was before some code was repaired. **This code was only tested by its own author, mainly on the cases that had failed; no second author reviewed it again:**
 
 | Repaired after the review | Tested with |
 |---|---|
 | A, `vof/solver.cpp`: the pressure inlet, which lost one velocity head, and the speeds along its opening | `python -m vof.study ducts` |
 | A, `vof/solver.cpp`: the new option `void_time_s` (off by default) | energy of the collapsing column, `vof/NOTES.md` |
-| C, `quasistatic/`: defects 1, 2, 7 and 8 of its review, and the new error for defect 9 | `python -m quasistatic.traps` |
+| A, `vof/study.py`: the new duct check itself | hand values |
+| C, `quasistatic/`: defects 1, 2, 7 and 8 of its review, and the new error for defect 9 (not tested for several pools over a drain) | `python -m quasistatic.traps` |
+| C, `quasistatic/`: the new option `flow="energy"` (off by default) | `python -m quasistatic.gates`, hand values only |
 
 `report/preview.py`, written after an independent reading of this report, was not reviewed by a second author either.
 
@@ -298,6 +300,7 @@ From `studies/filling-method`, after `uv sync --all-packages --locked` in the re
     uv run python -m common.run lbm --case plate ring --n 16                        # half an hour
     uv run python -m vof.study ducts       # the pressure inlet
     uv run python -m quasistatic.traps     # the repaired defects of C
+    uv run python -m quasistatic.gates     # the split between ingates in C
     uv run python -m report.evaluate       # data/summary.json
     uv run python -m report.preview        # data/preview.json
     uv run python -m report.tables         # the tables of sections 6 and 11
