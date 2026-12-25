@@ -1,0 +1,37 @@
+sand contact, range 40.0: range 40 K, latent 3e+07 J/m3, es 0.0071268 el 0.014249, mush 0.999 x/h cells, steps 84004, cells 2023
+  solidus time           rms  1.6e-02  5.4e-03  1.9e-03  6.6e-04      nan      nan  order  1.52  1.52  1.52   nan   nan  max 2.2e-02 8.3e-03 3.0e-03 1.1e-03     nan     nan  mean  1.5e-02  5.2e-03  1.8e-03  6.3e-04      nan      nan
+  liquidus time          rms  2.8e-02  1.0e-02  3.6e-03  1.3e-03  4.5e-04      nan  order  1.45  1.50  1.50  1.50   nan  max 3.7e-02 1.6e-02 5.6e-03 2.0e-03 7.3e-04     nan  mean -2.7e-02 -9.7e-03 -3.4e-03 -1.2e-03 -4.3e-04      nan
+  local solid. time      rms  3.0e-02  1.1e-02  3.7e-03  1.3e-03      nan      nan  order  1.49  1.51  1.51   nan   nan  max 4.2e-02 1.6e-02 5.9e-03 2.1e-03     nan     nan  mean  2.9e-02  1.0e-02  3.6e-03  1.2e-03      nan      nan
+  Tc exact 836.5723276674971 run 836.5723923767209  sand max error K 0.0008675135536009293 16.6
+  h 10000.0 solidus time at 40 cells rel. to perfect 0.035117237675257096 estimate share 0.006803139745118274
+  h 1000000.0 solidus time at 40 cells rel. to perfect 0.00034926758466991004 estimate share 6.803139745118274e-05
+sand contact, range 1.0: range 1 K, latent 3e+07 J/m3, es 0.0083203 el 0.008486, mush 0.0199 x/h cells, steps 61634, cells 1732
+  solidus time           rms  1.2e-01  5.1e-02  1.9e-02  5.9e-03      nan      nan  order  1.16  1.44  1.70   nan   nan  max 1.5e-01 7.4e-02 3.1e-02 9.0e-03     nan     nan  mean  1.1e-01  5.0e-02  1.8e-02  5.7e-03      nan      nan
+  liquidus time          rms  1.1e-01  4.9e-02  1.4e-02  6.7e-03      nan      nan  order  1.22  1.79  1.08   nan   nan  max 1.5e-01 7.2e-02 2.6e-02 8.0e-03     nan     nan  mean -1.1e-01 -4.7e-02 -1.2e-02 -6.5e-03      nan      nan
+  local solid. time      rms  5.8e+00  2.5e+00  8.4e-01  3.2e-01      nan      nan  order  1.19  1.60  1.41   nan   nan  max 7.6e+00 3.7e+00 1.5e+00 4.1e-01     nan     nan  mean  5.7e+00  2.5e+00  7.7e-01  3.1e-01      nan      nan
+  Tc exact 827.5612100143652 run 827.5538913497336  sand max error K 0.011104256993462513 60.0
+  h 10000.0 solidus time at 40 cells rel. to perfect 0.03383434304272526 estimate share 0.007778104636296013
+  h 1000000.0 solidus time at 40 cells rel. to perfect 0.0003370058098504103 estimate share 7.778104636296014e-05
+scaling 0.0 0.0
+range 100, safety 1.0: range 100 K, latent 3e+07 J/m3, es 0.022028 el 0.03176, mush 0.442 x/h cells, steps 11871, cells 655
+  solidus time           rms  2.6e-02  9.1e-03  3.2e-03  1.1e-03      nan      nan  order  1.52  1.53  1.53   nan   nan  max 3.7e-02 1.4e-02 5.0e-03 1.8e-03     nan     nan  mean  2.5e-02  8.7e-03  3.0e-03  1.0e-03      nan      nan
+  liquidus time          rms  3.9e-02  1.4e-02  4.7e-03  1.6e-03      nan      nan  order  1.48  1.55  1.55   nan   nan  max 5.2e-02 2.1e-02 7.5e-03 2.6e-03     nan     nan  mean -3.7e-02 -1.3e-02 -4.5e-03 -1.5e-03      nan      nan
+  local solid. time      rms  8.6e-02  3.0e-02  1.0e-02  3.6e-03      nan      nan  order  1.50  1.54  1.54   nan   nan  max 1.2e-01 4.7e-02 1.7e-02 5.8e-03     nan     nan  mean  8.3e-02  2.9e-02  1.0e-02  3.4e-03      nan      nan
+range 100, safety 0.9: range 100 K, latent 3e+07 J/m3, es 0.022028 el 0.03176, mush 0.442 x/h cells, steps 13190, cells 655
+  solidus time           rms  2.7e-02  9.2e-03  3.2e-03  1.1e-03      nan      nan  order  1.53  1.54  1.53   nan   nan  max 3.8e-02 1.4e-02 5.1e-03 1.8e-03     nan     nan  mean  2.6e-02  8.8e-03  3.0e-03  1.1e-03      nan      nan
+  liquidus time          rms  3.9e-02  1.4e-02  4.8e-03  1.6e-03      nan      nan  order  1.48  1.55  1.55   nan   nan  max 5.3e-02 2.2e-02 7.6e-03 2.7e-03     nan     nan  mean -3.8e-02 -1.3e-02 -4.6e-03 -1.6e-03      nan      nan
+  local solid. time      rms  8.8e-02  3.1e-02  1.1e-02  3.6e-03      nan      nan  order  1.51  1.54  1.54   nan   nan  max 1.2e-01 4.7e-02 1.7e-02 5.9e-03     nan     nan  mean  8.4e-02  2.9e-02  1.0e-02  3.5e-03      nan      nan
+range 100, safety 0.45: range 100 K, latent 3e+07 J/m3, es 0.022028 el 0.03176, mush 0.442 x/h cells, steps 26380, cells 655
+  solidus time           rms  2.9e-02  9.8e-03  3.3e-03  1.1e-03      nan      nan  order  1.55  1.56  1.55   nan   nan  max 4.1e-02 1.5e-02 5.3e-03 1.9e-03     nan     nan  mean  2.8e-02  9.4e-03  3.2e-03  1.1e-03      nan      nan
+  liquidus time          rms  4.2e-02  1.5e-02  5.0e-03  1.7e-03      nan      nan  order  1.49  1.56  1.56   nan   nan  max 5.6e-02 2.3e-02 8.0e-03 2.8e-03     nan     nan  mean -4.0e-02 -1.4e-02 -4.8e-03 -1.6e-03      nan      nan
+  local solid. time      rms  9.4e-02  3.3e-02  1.1e-02  3.8e-03      nan      nan  order  1.53  1.56  1.56   nan   nan  max 1.3e-01 5.0e-02 1.8e-02 6.1e-03     nan     nan  mean  9.0e-02  3.1e-02  1.1e-02  3.6e-03      nan      nan
+range 100, safety 0.1: range 100 K, latent 3e+07 J/m3, es 0.022028 el 0.03176, mush 0.442 x/h cells, steps 118709, cells 655
+  solidus time           rms  3.1e-02  1.0e-02  3.5e-03  1.2e-03      nan      nan  order  1.57  1.57  1.56   nan   nan  max 4.4e-02 1.6e-02 5.5e-03 1.9e-03     nan     nan  mean  2.9e-02  9.8e-03  3.3e-03  1.1e-03      nan      nan
+  liquidus time          rms  4.4e-02  1.5e-02  5.2e-03  1.7e-03      nan      nan  order  1.50  1.58  1.57   nan   nan  max 5.9e-02 2.4e-02 8.2e-03 2.8e-03     nan     nan  mean -4.2e-02 -1.5e-02 -4.9e-03 -1.7e-03      nan      nan
+  local solid. time      rms  9.9e-02  3.4e-02  1.1e-02  3.9e-03      nan      nan  order  1.54  1.57  1.57   nan   nan  max 1.4e-01 5.3e-02 1.8e-02 6.3e-03     nan     nan  mean  9.5e-02  3.2e-02  1.1e-02  3.7e-03      nan      nan
+margin 5.2 cells 328 max dT K 3.637978807091713e-11 solidus time rel 0.0 erfc 4.934008757118136e-11
+margin 3.0 cells 189 max dT K 0.005226151772149024 solidus time rel 5.551115123125783e-16 erfc 0.005670827912581444
+margin 2.0 cells 126 max dT K 1.1441353651987356 solidus time rel 2.5298163530695916e-07 erfc 1.2008163555592546
+margin 1.5 cells 95 max dT K 8.155703166394915 solidus time rel 0.00019525567941158783 erfc 8.701111680469694
+margin 1.2 cells 76 max dT K 20.167551981951306 solidus time rel 0.004268258810773973 erfc 23.023202948274957
+91.1

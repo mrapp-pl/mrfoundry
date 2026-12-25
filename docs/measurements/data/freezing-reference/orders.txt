@@ -1,0 +1,42 @@
+smooth, table of 1501: range 292.8 K, latent 6.73e+07 J/m3, es 0.012 el 0.03, mush 1.5 x/h cells, steps 231112, cells 2402
+  solidus time           rms  2.0e-03  5.7e-04  1.5e-04  4.2e-05  1.1e-05      nan  order  1.84  1.87  1.89  1.89   nan  max 3.1e-03 9.3e-04 2.7e-04 7.4e-05 2.0e-05     nan  mean  1.9e-03  5.3e-04  1.4e-04  3.9e-05  1.0e-05      nan
+  liquidus time          rms  1.1e-02  2.8e-03  6.3e-04  1.4e-04  2.7e-05  3.1e-06  order  1.95  2.15  2.20  2.36  3.14  max 1.6e-02 4.8e-03 1.2e-03 2.6e-04 5.5e-05 8.3e-06  mean -1.0e-02 -2.6e-03 -5.8e-04 -1.3e-04 -2.4e-05 -1.2e-06
+  local solid. time      rms  4.5e-03  1.2e-03  3.0e-04  7.6e-05  1.8e-05      nan  order  1.89  1.99  2.00  2.04   nan  max 6.7e-03 2.0e-03 5.4e-04 1.4e-04 3.4e-05     nan  mean  4.2e-03  1.1e-03  2.8e-04  7.0e-05  1.7e-05      nan
+smooth, table of 151: range 292.8 K, latent 6.73e+07 J/m3, es 0.012 el 0.03, mush 1.5 x/h cells, steps 231112, cells 2402
+  solidus time           rms  2.0e-03  5.8e-04  1.7e-04  5.7e-05  2.6e-05      nan  order  1.82  1.77  1.58  1.11   nan  max 3.1e-03 9.4e-04 2.8e-04 8.9e-05 3.5e-05     nan  mean  1.9e-03  5.4e-04  1.6e-04  5.4e-05  2.6e-05      nan
+  liquidus time          rms  1.0e-02  2.3e-03  3.0e-04  3.8e-04  4.7e-04  4.9e-04  order  2.15  2.93 -0.30 -0.32 -0.07  max 1.5e-02 4.1e-03 6.1e-04 4.7e-04 4.9e-04 5.0e-04  mean -9.7e-03 -2.1e-03 -8.8e-05  3.7e-04  4.7e-04  4.9e-04
+  local solid. time      rms  4.4e-03  1.1e-03  2.4e-04  2.9e-05  5.9e-05      nan  order  1.96  2.24  3.02 -1.01   nan  max 6.6e-03 1.9e-03 4.5e-04 5.3e-05 6.8e-05     nan  mean  4.1e-03  1.0e-03  2.1e-04 -6.0e-06 -5.9e-05      nan
+smooth, table of 41: range 292.8 K, latent 6.73e+07 J/m3, es 0.012 el 0.03, mush 1.5 x/h cells, steps 231112, cells 2402
+  solidus time           rms  2.1e-03  8.0e-04  3.7e-04  2.5e-04  2.2e-04      nan  order  1.36  1.11  0.54  0.18   nan  max 3.1e-03 1.2e-03 5.3e-04 3.0e-04 2.4e-04     nan  mean  1.9e-03  7.4e-04  3.6e-04  2.5e-04  2.2e-04      nan
+  liquidus time          rms  7.7e-03  5.4e-03  6.3e-03  6.9e-03  7.0e-03  7.0e-03  order  0.52 -0.23 -0.12 -0.02 -0.00  max 1.2e-02 6.5e-03 7.0e-03 7.0e-03 7.0e-03 7.0e-03  mean -5.1e-03  5.3e-03  6.3e-03  6.9e-03  7.0e-03  7.0e-03
+  local solid. time      rms  3.8e-03  4.7e-04  7.9e-04  1.0e-03  1.1e-03      nan  order  2.98 -0.74 -0.35 -0.08   nan  max 5.6e-03 8.6e-04 1.1e-03 1.1e-03 1.1e-03     nan  mean  3.3e-03 -1.3e-04 -7.7e-04 -1.0e-03 -1.1e-03      nan
+20 T rms K: solid 2.68e-02 zone 5.86e-02 liquid 2.99e-03 max 1.22e-01 116.7
+40 T rms K: solid 7.24e-03 zone 1.53e-02 liquid 5.92e-04 max 3.15e-02 117.6
+80 T rms K: solid 1.95e-03 zone 3.98e-03 liquid 7.06e-05 max 8.19e-03 123.4
+160 T rms K: solid 5.29e-04 zone 1.05e-03 liquid 3.86e-05 max 2.10e-03 165.5
+range 100.0: range 100 K, latent 3e+07 J/m3, es 0.022028 el 0.03176, mush 0.442 x/h cells, steps 211037, cells 2617
+  solidus time           rms  2.7e-02  9.2e-03  3.2e-03  1.1e-03  3.8e-04  1.3e-04  order  1.53  1.54  1.53  1.53  1.52  max 3.8e-02 1.4e-02 5.1e-03 1.8e-03 6.2e-04 2.2e-04  mean  2.6e-02  8.8e-03  3.0e-03  1.1e-03  3.6e-04  1.3e-04
+  liquidus time          rms  3.9e-02  1.4e-02  4.8e-03  1.6e-03  5.6e-04  1.9e-04  order  1.48  1.55  1.55  1.54  1.53  max 5.3e-02 2.2e-02 7.6e-03 2.7e-03 9.2e-04 3.2e-04  mean -3.8e-02 -1.3e-02 -4.6e-03 -1.6e-03 -5.4e-04 -1.9e-04
+  local solid. time      rms  8.8e-02  3.1e-02  1.1e-02  3.6e-03  1.3e-03  4.4e-04  order  1.51  1.54  1.54  1.53  1.53  max 1.2e-01 4.7e-02 1.7e-02 5.9e-03 2.0e-03 7.1e-04  mean  8.4e-02  2.9e-02  1.0e-02  3.5e-03  1.2e-03  4.2e-04
+20 T rms K: solid 2.82e-02 zone 1.23e-01 liquid 1.07e-02 max 3.38e-01 197.8
+40 T rms K: solid 6.75e-03 zone 3.74e-02 liquid 2.65e-03 max 1.16e-01 197.9
+80 T rms K: solid 1.68e-03 zone 1.15e-02 liquid 6.79e-04 max 4.04e-02 198.6
+160 T rms K: solid 2.79e-04 zone 3.38e-03 liquid 1.68e-04 max 1.41e-02 203.2
+range 10.0: range 10 K, latent 3e+07 J/m3, es 0.02236 el 0.0231, mush 0.0331 x/h cells, steps 51204, cells 1289
+  solidus time           rms  9.3e-02  4.0e-02  1.4e-02  5.3e-03  1.8e-03      nan  order  1.21  1.53  1.39  1.52   nan  max 1.2e-01 5.9e-02 2.2e-02 8.4e-03 3.1e-03     nan  mean  9.1e-02  3.9e-02  1.3e-02  5.0e-03  1.8e-03      nan
+  liquidus time          rms  8.6e-02  3.1e-02  1.2e-02  5.1e-03  1.8e-03      nan  order  1.45  1.39  1.23  1.53   nan  max 1.1e-01 5.1e-02 1.3e-02 9.1e-03 2.7e-03     nan  mean -8.4e-02 -2.9e-02 -1.2e-02 -4.9e-03 -1.7e-03      nan
+  local solid. time      rms  2.8e+00  1.1e+00  4.0e-01  1.6e-01  5.6e-02      nan  order  1.32  1.48  1.31  1.52   nan  max 3.6e+00 1.7e+00 5.2e-01 2.7e-01 8.9e-02     nan  mean  2.7e+00  1.0e+00  3.9e-01  1.5e-01  5.3e-02      nan
+20 T rms K: solid 1.48e-01 zone 1.26e+00 liquid 1.98e-01 max 2.73e+00 207.7
+40 T rms K: solid 5.52e-02 zone 3.77e-01 liquid 9.17e-02 max 8.31e-01 207.8
+80 T rms K: solid 1.70e-02 zone 8.15e-02 liquid 2.60e-02 max 2.23e-01 208.5
+160 T rms K: solid 4.28e-03 zone 2.31e-02 liquid 6.77e-03 max 6.68e-02 212.8
+range 1.0: range 1 K, latent 3e+07 J/m3, es 0.022393 el 0.022466, mush 0.00325 x/h cells, steps 51051, cells 1288
+  solidus time           rms  1.1e-01  5.9e-02  3.0e-02  1.4e-02  6.2e-03      nan  order  0.93  0.98  1.06  1.20   nan  max 1.4e-01 7.8e-02 4.1e-02 2.0e-02 9.5e-03     nan  mean  1.1e-01  5.8e-02  2.9e-02  1.4e-02  6.0e-03      nan
+  liquidus time          rms  1.1e-01  5.9e-02  3.0e-02  1.4e-02  5.0e-03      nan  order  0.88  0.98  1.13  1.45   nan  max 1.3e-01 7.8e-02 4.1e-02 2.0e-02 8.4e-03     nan  mean -1.1e-01 -5.8e-02 -2.9e-02 -1.3e-02 -4.6e-03      nan
+  local solid. time      rms  3.4e+01  1.8e+01  9.2e+00  4.3e+00  1.7e+00      nan  order  0.91  0.98  1.09  1.31   nan  max 4.3e+01 2.4e+01 1.3e+01 6.3e+00 2.8e+00     nan  mean  3.3e+01  1.8e+01  9.0e+00  4.2e+00  1.6e+00      nan
+20 T rms K: solid 7.23e-01 zone 2.20e+00 liquid 1.92e-01 max 3.72e+00 217.2
+40 T rms K: solid 1.23e-01 zone 1.06e+00 liquid 8.37e-02 max 2.71e+00 217.3
+80 T rms K: solid 1.11e-02 zone 4.20e-01 liquid 3.93e-02 max 1.47e+00 218.0
+160 T rms K: solid 4.92e-03 zone 1.41e-01 liquid 2.32e-02 max 5.29e-01 222.4
+
+[exited with code 0]

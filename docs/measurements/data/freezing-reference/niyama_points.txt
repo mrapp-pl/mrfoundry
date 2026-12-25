@@ -1,0 +1,78 @@
+relative errors in %, cells 35-45 deep (solidus): median [min, max]; n = width of the freezing zone in cells at 40 cells depth
+n=1: range 7.59 K, latent 3e+07 J/m3
+  T at 0.00 of range  exact Ny  1342.6 G  -16.60 [  -18.6,  -15.0]  R 1092.68 [  180.0, 1833.5]  Ny  -75.90 [  -81.2,  -49.4]  marked unusable 100% mixed 100%
+  T at 0.10 of range  exact Ny  1302.7 G  -14.21 [  -16.5,  -12.3]  R  -41.22 [  -41.7,  -40.8]  Ny   11.89 [    9.4,   14.0]  marked unusable 100% mixed 100%
+  T at 0.25 of range  exact Ny  1240.5 G  -10.93 [  -13.5,   -8.6]  R  -27.17 [  -28.1,  -26.7]  Ny    4.37 [    2.0,    6.8]  marked unusable 100% mixed 100%
+  T at 0.50 of range  exact Ny  1129.1 G    1.57 [    1.4,    1.8]  R   -7.56 [  -16.2,    0.9]  Ny    5.65 [    0.9,   11.2]  marked unusable 100% mixed 100%
+  T at 0.75 of range  exact Ny  1005.6 G   22.85 [   22.2,   23.3]  R   10.16 [   -0.7,   20.2]  Ny   17.05 [   11.5,   23.7]  marked unusable 100% mixed 100%
+  T at 0.90 of range  exact Ny   923.6 G   32.69 [    7.2,   37.6]  R    5.56 [  -45.0,    8.7]  Ny   32.11 [   26.8,   44.5]  marked unusable 100% mixed 100%
+  T at 1.00 of range  exact Ny   864.6 G    4.43 [    3.8,    4.9]  R   -6.23 [  -91.7,   37.6]  Ny    8.02 [  -10.6,  260.9]  marked unusable 100% mixed 100%
+n=2: range 14.9 K, latent 3e+07 J/m3
+  T at 0.00 of range  exact Ny  1344.7 G  -10.52 [  -11.6,   -9.3]  R  515.95 [   63.7,  980.8]  Ny  -64.20 [  -73.0,  -30.7]  marked unusable 100% mixed 100%
+  T at 0.10 of range  exact Ny  1302.8 G   -7.23 [   -7.5,   -6.2]  R  -25.03 [  -29.7,  -24.3]  Ny    7.72 [    7.0,   10.4]  marked unusable 100% mixed 100%
+  T at 0.25 of range  exact Ny  1237.3 G   -0.53 [   -1.1,   -0.4]  R  -14.84 [  -19.8,   -8.9]  Ny    7.79 [    4.4,   10.4]  marked unusable 100% mixed 100%
+  T at 0.50 of range  exact Ny  1119.8 G    8.37 [    7.1,    8.7]  R   20.21 [   16.5,   25.7]  Ny   -1.01 [   -3.4,   -0.5]  marked unusable 100% mixed 100%
+  T at 0.75 of range  exact Ny   988.6 G   -0.24 [   -0.4,   -0.2]  R    5.65 [   -3.8,   14.0]  Ny   -2.89 [   -6.7,    1.6]  marked unusable 100% mixed 100%
+  T at 0.90 of range  exact Ny   900.8 G    9.94 [    7.0,   10.7]  R   -0.63 [   -7.3,    1.8]  Ny    9.50 [    7.9,   14.9]  marked unusable 100% mixed 100%
+  T at 1.00 of range  exact Ny   837.3 G    3.61 [    3.0,    4.0]  R  -22.05 [  -70.4,   60.8]  Ny   17.41 [  -18.0,   90.7]  marked unusable 100% mixed 100%
+n=4: range 28.9 K, latent 3e+07 J/m3
+  T at 0.00 of range  exact Ny  1348.8 G   -5.78 [   -6.2,   -5.3]  R  326.83 [  -10.6,  702.7]  Ny  -54.28 [  -66.7,   -0.9]  marked unusable 100% mixed 100%
+  T at 0.10 of range  exact Ny  1303.0 G   -2.07 [   -2.8,   -1.7]  R  -15.46 [  -16.6,  -12.7]  Ny    6.40 [    5.2,    6.7]  marked unusable 100% mixed 100%
+  T at 0.25 of range  exact Ny  1231.4 G    2.76 [    2.5,    3.2]  R    9.50 [    4.1,   14.0]  Ny   -1.80 [   -3.4,    0.5]  marked unusable 100% mixed 100%
+  T at 0.50 of range  exact Ny  1102.1 G    1.58 [   -0.1,    2.0]  R   -0.03 [   -2.9,    5.5]  Ny    1.44 [   -0.7,    2.0]  marked unusable 100% mixed 100%
+  T at 0.75 of range  exact Ny   956.2 G    2.05 [    1.0,    2.4]  R   -2.79 [   -9.4,    0.6]  Ny    3.80 [    1.3,    6.2]  marked unusable 100% mixed 100%
+  T at 0.90 of range  exact Ny   857.1 G    0.71 [    0.1,    1.7]  R    6.64 [    2.5,   10.6]  Ny   -2.46 [   -4.9,   -0.4]  marked unusable 100% mixed 100%
+  T at 1.00 of range  exact Ny   784.4 G    2.79 [    2.7,    3.5]  R  -40.41 [  -71.9,   16.6]  Ny   33.08 [   -4.6,   95.0]  marked unusable 100% mixed 100%
+n=10: range 65.2 K, latent 3e+07 J/m3
+  T at 0.00 of range  exact Ny  1359.2 G   -2.62 [   -2.9,   -2.4]  R  190.99 [   28.7,  359.7]  Ny  -42.92 [  -54.5,  -14.4]  marked unusable 100% mixed 100%
+  T at 0.10 of range  exact Ny  1303.7 G    0.72 [    0.5,    0.9]  R   -0.28 [   -2.5,    2.1]  Ny    0.86 [   -0.1,    1.7]  marked unusable 100% mixed 20%
+  T at 0.25 of range  exact Ny  1216.2 G    0.58 [    0.1,    0.8]  R    0.66 [   -3.0,    4.7]  Ny    0.25 [   -1.5,    1.6]  marked unusable 100% mixed 50%
+  T at 0.50 of range  exact Ny  1056.4 G    0.24 [   -0.4,    0.3]  R   -0.61 [   -3.7,    1.7]  Ny    0.41 [   -0.6,    1.5]  marked unusable 100% mixed 100%
+  T at 0.75 of range  exact Ny   870.8 G    0.22 [   -0.2,    0.3]  R   -0.62 [   -1.1,    1.4]  Ny    0.57 [   -0.8,    0.8]  marked unusable 30% mixed 100%
+  T at 0.90 of range  exact Ny   739.6 G    0.85 [    0.2,    1.3]  R   -0.61 [   -3.8,    2.2]  Ny    1.16 [   -0.9,    3.3]  marked unusable 0% mixed 100%
+  T at 1.00 of range  exact Ny   638.4 G    2.13 [    1.9,    2.4]  R   -8.54 [  -73.5,   14.0]  Ny    6.93 [   -4.4,   98.5]  marked unusable 0% mixed 100%
+smooth: range 293 K, latent 6.73e+07 J/m3
+  T at 0.00 of range  exact Ny  2217.1 G   -0.00 [   -0.0,   -0.0]  R    0.00 [   -0.0,    0.0]  Ny   -0.00 [   -0.0,    0.0]  marked unusable 0% mixed 0%
+  T at 0.10 of range  exact Ny  2117.3 G   -0.00 [   -0.0,   -0.0]  R    0.00 [   -0.0,    0.0]  Ny   -0.00 [   -0.0,    0.0]  marked unusable 0% mixed 0%
+  T at 0.25 of range  exact Ny  1979.1 G   -0.01 [   -0.0,   -0.0]  R   -0.08 [   -0.2,   -0.0]  Ny    0.03 [   -0.0,    0.1]  marked unusable 0% mixed 100%
+  T at 0.50 of range  exact Ny  1708.9 G   -0.05 [   -0.1,   -0.0]  R   -0.00 [   -0.1,    0.1]  Ny   -0.05 [   -0.1,    0.0]  marked unusable 0% mixed 100%
+  T at 0.75 of range  exact Ny  1197.0 G    0.05 [    0.0,    0.1]  R   -0.04 [   -0.1,   -0.0]  Ny    0.07 [    0.1,    0.1]  marked unusable 0% mixed 80%
+  T at 0.90 of range  exact Ny   750.3 G    0.17 [    0.1,    0.2]  R   -0.53 [   -0.7,   -0.2]  Ny    0.46 [    0.2,    0.5]  marked unusable 0% mixed 100%
+  T at 1.00 of range  exact Ny   599.8 G    0.00 [    0.0,    0.0]  R    0.02 [   -0.1,    0.1]  Ny   -0.01 [   -0.0,    0.0]  marked unusable 0% mixed 0%
+median |error| of Ny in % at depth 10-15, 20-30, 40-60 cells
+n=1 0.0 [67.55, 74.21, 74.61]
+n=1 0.1 [50.28, 12.51, 15.18]
+n=1 0.25 [58.26, 18.07, 9.31]
+n=1 0.5 [75.8, 29.69, 4.74]
+n=1 0.75 [102.77, 46.26, 8.82]
+n=1 0.9 [134.36, 61.86, 31.66]
+n=1 1.0 [15.21, 44.27, 15.76]
+n=2 0.0 [65.64, 64.18, 67.54]
+n=2 0.1 [12.73, 14.07, 8.93]
+n=2 0.25 [18.32, 8.77, 3.54]
+n=2 0.5 [30.28, 4.23, 4.2]
+n=2 0.75 [47.59, 8.74, 7.27]
+n=2 0.9 [65.54, 32.11, 7.68]
+n=2 1.0 [31.29, 41.59, 16.45]
+n=4 0.0 [49.77, 60.73, 53.91]
+n=4 0.1 [12.57, 8.12, 5.13]
+n=4 0.25 [8.67, 3.55, 5.36]
+n=4 0.5 [2.42, 3.14, 2.38]
+n=4 0.75 [10.91, 5.77, 1.77]
+n=4 0.9 [32.5, 8.24, 5.48]
+n=4 1.0 [52.63, 31.07, 31.13]
+n=10 0.0 [45.56, 46.82, 40.0]
+n=10 0.1 [6.5, 3.7, 1.51]
+n=10 0.25 [3.54, 4.35, 1.88]
+n=10 0.5 [2.72, 1.36, 0.39]
+n=10 0.75 [3.23, 0.86, 0.43]
+n=10 0.9 [4.77, 5.09, 1.7]
+n=10 1.0 [67.34, 23.91, 20.5]
+smooth 0.0 [0.0, 0.0, 0.0]
+smooth 0.1 [0.0, 0.01, 0.0]
+smooth 0.25 [0.2, 0.06, 0.03]
+smooth 0.5 [0.7, 0.16, 0.03]
+smooth 0.75 [0.87, 0.21, 0.04]
+smooth 0.9 [2.82, 0.89, 0.33]
+smooth 1.0 [0.06, 0.04, 0.01]
+32.3
