@@ -62,7 +62,9 @@ holds this besides the two states of the caller (32 B).
 
 Errors against the **present solver with small steps** on the same grid (safety factor 0.05 for `plain`, 0.1 for the others, 0.25
 for `copper chill` and at 2 mm, which hides part of the error of "present"). Times in %, curves in K. The sand column is the
-largest error of the three sand thermocouples; it falls in the first 10 s. The cases without a row "present" have about that of `chill`.
+largest error of the three sand thermocouples; it falls in the first 10 s. Not shown:
+`half` is like `plain`, `all` at 4 mm like `chill`. "present" is at most as in `chill` everywhere, and a tenth of it with
+`copper chill`, where all cells now take 8.5 times shorter steps than the metal needs.
 
 | Case | Scheme | Last solid | Cell time: mean | p99 | max | Gradient p99 | Niyama median / p99 | Metal | Sand |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -73,22 +75,22 @@ largest error of the three sand thermocouples; it falls in the first 10 s. The c
 | | **live, graded** | 0.032 | -0.01 | 0.18 | 0.31 | 0.88 | 0.06 / 1.03 | 0.40 | 1.2 |
 | chill | present | 0.006 | -0.05 | 0.35 | 0.43 | 1.05 | 0.06 / 1.05 | 0.87 | 0.8 |
 | | live, graded | 0.028 | -0.02 | 0.35 | 0.43 | 1.03 | 0.06 / 1.00 | 0.86 | 1.0 |
-| copper chill | present | 0.000 | 0.00 | 0.03 | 0.03 | 0.08 | 0.01 / 0.09 | 0.08 | 0.1 |
-| | live, graded | 0.030 | -0.01 | 0.18 | 0.31 | 1.14 | 0.06 / 1.06 | 0.56 | 1.2 |
+| copper chill | live, graded | 0.030 | -0.01 | 0.18 | 0.31 | 1.14 | 0.06 / 1.06 | 0.56 | 1.2 |
 | sleeve, open top | live, graded | 0.022 | 0.00 | 0.10 | 0.25 | 0.75 | 0.04 / 0.86 | 0.39 | 1.1 |
-| half | live, graded | 0.031 | 0.00 | 0.15 | 0.27 | 0.77 | 0.05 / 0.92 | 0.44 | 1.1 |
-| all | live, graded | 0.021 | -0.02 | 0.35 | 0.43 | 1.02 | 0.05 / 0.93 | 0.82 | 1.0 |
 | thin sand | live, graded | 0.027 | 0.00 | 0.15 | 0.27 | 0.78 | 0.05 / 0.91 | 0.24 | 1.1 |
-@TWO@
+| plain, 2 mm | present | 0.001 | -0.01 | 0.05 | 0.12 | 0.09 | 0.01 / 0.11 | 0.12 | 0.4 |
+| | live, graded | 0.012 | 0.02 | 0.06 | 0.17 | 0.08 | 0.01 / 0.09 | 0.33 | 0.6 |
+| all, 2 mm | held | -0.001 | -0.06 | 0.40 | 0.76 | 0.20 | 0.02 / 0.33 | 0.50 | 12.4 |
+| | live, graded | 0.008 | 0.01 | 0.07 | 0.17 | 0.15 | 0.01 / 0.19 | 0.19 | 0.6 |
 
 - In every run and every step the balance is open by at most 1e-15 of the latent heat and no temperature is outside the initial
-  range. Each run has one isolated region, as the reference. In `plain` no cell melts again, as at present (counted there only). 1, 2 and 3 threads give the
-  same bits.
+  range. Each run has one isolated region, as the reference. In `plain` no cell melts again, as at present (counted there
+  only). 1, 2 and 3 threads give the same bits.
 - **Plate against the one-dimensional solution on the same cells** (4 voxels of 4 mm, h = 800 / 3000 W/(m2 K)), so only the time
   error: last solid -0.06 / -0.07 % at present, -0.20 / -0.25 % `held`, -0.004 / -0.008 % `live, graded`. First sand cell: 2.0 / 2.6 K,
   7.9 / 10.5 K, 2.5 / 3.2 K.
-- **The level of the sand beside the metal matters** for the first seconds in that sand: 8 K, 3 K with `live`, 1 K with
-  graded levels or fine layers. `held` also makes the cell times 0.3 % too short, so it is not good enough.
+- **The level of the sand beside the metal matters** for the first seconds in that sand: 8 to 12 K with `held`,
+  3 K with `live`, 1 K with graded levels or fine layers. `held` also makes the cell times 0.3 % too short, so it is not good enough.
 
 ## Contract
 
@@ -127,7 +129,7 @@ and the conductivities in that range, at most 64 ticks. Mean work over a run at 
 | thin sand | 0.252 | 0.215 / 0.232 | 0.161 / 0.207 | 0.104 / 0.156 |
 
 - **Better first: one longer step for all metal.** The bounds of the metal go down to 300 K, where this alloy conducts best and
-  stores least, but freezing metal never gets there. With the bounds from the coldest metal cell **now**, its limit is 3.1 times
+  stores least, but no metal got near that while it froze. With the bounds from the coldest metal cell **now**, its limit is 3.1 times
   longer at the start and 2.0 at the end. I estimate 0.13 instead of 0.18 for `plain` and 2.2 times fewer calls. **The present
   solver and the other prototypes could use it too.** For the proof: assume a floor temperature, step, and repeat the step if
   a metal cell ended below it. Not tested; it depends on the alloy.
@@ -136,11 +138,11 @@ and the conductivities in that range, at most 64 ticks. Mean work over a run at 
 
 ## Decisions for partner A
 
-1. Is a change of the last solidification time by about 0.03 % and of single cells by up to 0.4 % acceptable as a new version?
+1. Is a change of the last solidification time by about 0.03 % (0.01 % at 2 mm) and of single cells by up to 0.4 % acceptable as a new version?
 2. `live, graded`, or `live` with 3 K in the first sand cell and 4 to 16 % fewer updates?
 3. May `new` hold late sand between two steps, with `complete()` for whoever needs it?
 
-Limits: cubic cells, one alloy; the scaling with threads is not measured alone. Shared tool: `profile_run.own_limits_s` leaves out
+Limits: cubic cells, one alloy; not measured alone on the machine, nor with several threads. Shared tool: `profile_run.own_limits_s` leaves out
 the outer faces (no effect on the smallest limit here).
 
 ## Commands
