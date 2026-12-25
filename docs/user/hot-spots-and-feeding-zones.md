@@ -382,17 +382,17 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   every fed zone, because two touching zones are always two hot spots whose neck is thinner than
   the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
   need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
-  radius inversion), the app adds: "Zone N, farther from the riser, is thicker than zone M by X mm,
+  radius inversion), the app adds: "Zone A, farther from the riser, is thicker than zone B by X mm,
   so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
-  cannot tell which of the two is thicker, it adds instead: "Zone N, farther from the riser,
-  measures X mm thicker than zone M, too little for this voxel grid to tell which is thicker (limit
-  Y mm). If it is thicker, padding the necks alone is not enough." A difference that rounds to
-  0.00 mm is left out. `mrf hot-spots` says the same.
-  The app also adds: "Because of the voxel grid the deficit on this route can be larger, by at
-  most N mm." The deficit is that number. The radii are read at voxel centers, so the hot spot can
-  be a little thicker, and a very short neck a little thinner, than reported. N lies between half
-  a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
-  the table. When two routes have necks of nearly the same radius, the grid can also change which
+  cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
+  measures X mm thicker than zone B, too little for this voxel grid to tell which is thicker (limit
+  Y mm). If it is thicker, padding the necks alone is not enough." It leaves this second sentence
+  out when the difference rounds to 0.00 mm. `mrf hot-spots` says the same. The app also adds:
+  "Because of the voxel grid the deficit on this route can be larger, by at most N mm." The deficit
+  is the number in the first sentence of the warning. The radii are read at voxel centers, so the
+  hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
+  between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for
+  the route in the table. When two routes have necks of nearly the same radius, the grid can also change which
   one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
   routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
   sentence is left out when the distances were not measured to the surface (see [the shape

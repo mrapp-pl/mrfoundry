@@ -1040,6 +1040,10 @@ def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow)
         panel.set_routes(replace(result, routes=(changed,)))
         assert ("measures 0.01 mm thicker" in panel.routes_warnings_label.text()) is named
         assert ("farther" in panel.routes_warnings_label.text()) is named
+    # An inversion that the grid can tell is always named, never as a difference of 0.00 mm.
+    changed = replace(route, inversion=(2, 1), inversion_m=4e-6)
+    panel.set_routes(replace(result, routes=(changed,)))
+    assert "is thicker than zone 1 by 0.004 mm" in panel.routes_warnings_label.text()
 
 
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
