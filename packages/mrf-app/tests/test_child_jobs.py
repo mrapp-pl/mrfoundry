@@ -484,6 +484,8 @@ def test_a_kill_during_the_save_leaves_the_project_as_it_was(
         job(kill)
 
     assert during == [len(before) + 1]  # the new file was there
+    assert job.save_allowed
+    assert not job.stored
     assert _snapshot(project.parent) == before
     assert list(temporary_folder.iterdir()) == []
 
@@ -542,8 +544,11 @@ def test_a_cancel_before_the_start_starts_no_process(monkeypatch: pytest.MonkeyP
         job(_no_stage)
 
 
-def test_a_cancel_while_the_process_starts_ends_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    job = model_analysis_job(DUMBBELL, COARSE)
+def test_a_cancel_while_the_process_starts_leaves_the_project_as_it_was(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _snapshot(project.parent)
+    job = project_analysis_job(project, load_project(project), COARSE)
     start = solver_process.SolverProcess
 
     def cancel_and_start(*args: Any) -> Any:
@@ -553,6 +558,59 @@ def test_a_cancel_while_the_process_starts_ends_it(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(child_jobs, "SolverProcess", cancel_and_start)
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+    assert _snapshot(project.parent) == before
+    assert not job.save_allowed
+
+
+@pytest.mark.parametrize("answer", ["a result", "an error"])
+def test_a_canceled_job_gives_no_answer_that_came_just_before(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    job = model_analysis_job(DUMBBELL, COARSE)
+    process = solver_process.SolverProcess
+    wait = process.wait
+
+    def answer_after_a_cancel(self: Any, on_progress: Any) -> Any:
+        assert job.cancel() is True
+        with pytest.raises(JobCancelledError):
+            wait(self, on_progress)
+        if answer == "an error":
+            raise ValueError(answer)
+        return answer
+
+    monkeypatch.setattr(process, "wait", answer_after_a_cancel)
+    with pytest.raises(JobCancelledError):
+        job(_no_stage)
+
+
+def test_only_new_files_beside_the_project_and_temporary_folders_are_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Report:
+        def __init__(self) -> None:
+            self.paths: list[str] = []
+
+        def temporary_path(self, path: str) -> None:
+            self.paths.append(path)
+
+    hooks: list[Callable[..., None]] = []
+    monkeypatch.setattr(sys, "addaudithook", hooks.append)
+    report: Any = Report()
+    child_jobs._name_temporary_paths(report, tmp_path / "part.mrcast")
+    (hook,) = hooks
+    folder = os.path.realpath(tmp_path)
+    new = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    beside = os.path.join(folder, "new.tmp")
+
+    hook("open", (beside, None, new))
+    hook("open", (os.path.join(folder, "existing"), "w", os.O_WRONLY | os.O_CREAT))
+    hook("open", (os.path.join(folder, "part.mrcast"), "rb", os.O_RDONLY))
+    hook("open", (os.path.join(folder, "other", "new.tmp"), None, new))
+    hook("open", (3, "w", new))
+    hook("tempfile.mkdtemp", ("model folder",))
+    hook("os.remove", (beside, -1))
+
+    assert report.paths == [beside, "model folder"]
 
 
 def test_a_job_runs_once_and_cannot_be_canceled_afterwards() -> None:
@@ -635,9 +693,9 @@ def test_a_project_replaced_after_the_save_is_reported_by_the_caller(
     monkeypatch.setattr(job, "_finish", replace_and_finish)
     error = _error_of(job)
 
-    # No RemoteTraceback: the analysis had been stored when this went wrong.
     assert isinstance(error, ProjectReplacedError)
-    assert not isinstance(error.__cause__, RemoteTraceback)
+    assert job.save_allowed
+    assert job.stored
 
 
 def test_an_error_of_the_hot_spot_step_is_the_same(shown: ShownAnalysis) -> None:
@@ -677,6 +735,16 @@ def test_a_result_that_does_not_fit_gives_the_error_the_window_knows(
     assert type(error) is type(expected)
     assert str(error) == str(expected)
     assert vars(error) == vars(expected)
+
+
+def test_a_job_that_failed_before_the_save_says_that_nothing_was_stored(project: Path) -> None:
+    held = load_project(project)
+    project.unlink()
+    job = project_analysis_job(project, held, COARSE)
+
+    assert isinstance(_error_of(job), FileNotFoundError)
+    assert not job.save_allowed
+    assert not job.stored
 
 
 def test_child_jobs_can_be_imported_without_qt() -> None:

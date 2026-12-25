@@ -15,7 +15,7 @@ picklable too. Its arrays are sent in chunks, straight from the memory of the ch
 the parent, so a result may hold large ones; read-only arrays stay read-only.
 
 A job that changes a file calls :meth:`JobReport.wait_for_go_ahead` right before it does. The
-parent answers unless the job was cancelled, and refuses a cancel from then on, so a cancelled
+parent answers unless the job was canceled, and refuses a cancel from then on, so a canceled
 job has changed nothing. A job names the temporary files it makes with
 :meth:`JobReport.temporary_path`; the parent removes those that a killed child left behind.
 
@@ -250,7 +250,7 @@ class JobReport:
     def wait_for_go_ahead(self) -> None:
         """Ask the parent whether the job may do its final step; return once it may.
 
-        For a job that was cancelled this does not return: the parent ends the process. After
+        For a job that was canceled this does not return: the parent ends the process. After
         it returned, a cancel is refused, so only a short step may follow.
         """
         self._send(_KIND_FINAL_STEP, None)
@@ -503,6 +503,8 @@ class SolverProcess[R]:
         self._cancelled = False
         self._progress_stopped = False
         self._waiter: int | None = None  # the id of the thread in :meth:`wait`
+        self._no_waiter = threading.Event()  # set while ``_waiter`` is ``None``
+        self._no_waiter.set()
         self._closing = False
         self._closed = False
         self._finished = False
@@ -543,13 +545,19 @@ class SolverProcess[R]:
         """The process id of the child."""
         return self._pid
 
+    @property
+    def final_step_allowed(self) -> bool:
+        """Whether the job got the go-ahead for its final step; before that it changed no file."""
+        with self._lock:
+            return self._final_step
+
     def is_alive(self) -> bool:
         """Whether the child process still runs."""
         with self._lock:
             return not self._closed and self._process.is_alive()
 
     def cancel(self) -> bool:
-        """End the child process; return whether the job was cancelled.
+        """End the child process; return whether the job was canceled.
 
         A :meth:`wait` running meanwhile raises :class:`JobCancelledError`, unless the child
         had already sent its answer: then :meth:`wait` returns that answer. A job that got the
@@ -603,6 +611,7 @@ class SolverProcess[R]:
             if self._finished:
                 raise RuntimeError("the job has ended and its outcome was reported already")
             self._waiter = threading.get_ident()
+            self._no_waiter.clear()
         try:
             return self._receive(on_progress)
         finally:
@@ -610,6 +619,7 @@ class SolverProcess[R]:
                 self._waiter = None
                 if self._closed:
                     self._release()
+                self._no_waiter.set()
 
     def close(self) -> None:
         """End the child if it still runs and release the pipe and the process handle.
@@ -637,9 +647,11 @@ class SolverProcess[R]:
                 with self._lock:
                     self._kill()
                 self._process.join()
-                if read_here:
+                # The thread that waits sees the end now. It is given time to read what is left,
+                # because at the exit of the program it does not run on after this.
+                if read_here or self._no_waiter.wait(_EXIT_WAIT_S):
                     self._drain(0.0)
-                    self._remove_leftovers()
+                self._remove_leftovers()
                 with self._lock:
                     self._closed = True
                     if self._waiter is None:
@@ -741,8 +753,10 @@ class SolverProcess[R]:
         """Remove the temporary files of a child that ended without an answer."""
         if self._answered:
             return  # the job removed them itself
-        while self._temporary_paths:
-            _remove_leftover(self._temporary_paths.pop())
+        with self._lock:
+            paths, self._temporary_paths = self._temporary_paths, []
+        for path in paths:
+            _remove_leftover(path)
 
     def _readable(self, timeout_s: float | None = None) -> bool:
         """Wait for data of the child; ``False`` if it ended and left none, or at the timeout."""

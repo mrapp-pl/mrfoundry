@@ -315,6 +315,24 @@ if __name__ == "__main__":
 """
 
 
+EXIT_DURING_A_JOB = """
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+if __name__ == "__main__":
+    process = SolverProcess(solver_process_jobs.make_temporary_files_and_sleep, (sys.argv[2],))
+    threading.Thread(target=process.wait, daemon=True).start()
+    while not (Path(sys.argv[2]) / "ready").exists():
+        time.sleep(0.01)
+"""
+
+
 def test_the_interpreter_exits_with_a_dropped_unclosed_runner(tmp_path: Path) -> None:
     script = tmp_path / "drop_an_unclosed_runner.py"
     script.write_text(DROP_AN_UNCLOSED_RUNNER, encoding="utf-8")
@@ -537,6 +555,56 @@ def test_the_temporary_files_of_an_ended_child_are_removed(tmp_path: Path, endin
 
     assert sorted(path.name for path in tmp_path.iterdir()) == ["kept.tmp", "ready"]
     process.close()
+
+
+def test_the_exit_of_the_program_removes_the_temporary_files_of_a_job(tmp_path: Path) -> None:
+    script = tmp_path / "exit_during_a_job.py"
+    script.write_text(EXIT_DURING_A_JOB, encoding="utf-8")
+    folder = tmp_path / "work"
+    folder.mkdir()
+
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY, str(folder)],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert [path.name for path in folder.iterdir()] == ["ready"]
+
+
+def test_no_go_ahead_is_given_to_a_job_that_is_being_closed() -> None:
+    with SolverProcess(jobs.sleep_quietly) as process:
+        process._closing = True
+        process._allow_final_step()
+        assert not process.final_step_allowed
+        assert process.cancel() is True
+        process._closing = False
+
+
+def test_a_file_that_is_still_open_elsewhere_is_removed_a_little_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As on Windows, while the process that holds the file is ending.
+    path = tmp_path / "file.tmp"
+    path.touch()
+    unlink = os.unlink
+    refused: list[str] = []
+
+    def refuse_twice(name: str) -> None:
+        if len(refused) < 2:
+            refused.append(name)
+            raise PermissionError(13, "in use", name)
+        unlink(name)
+
+    monkeypatch.setattr(os, "unlink", refuse_twice)
+    solver_process._remove_leftover(str(path))
+    monkeypatch.undo()
+
+    assert refused == [str(path)] * 2
+    assert not path.exists()
 
 
 def test_a_temporary_path_of_a_job_that_answered_is_left_alone(tmp_path: Path) -> None:

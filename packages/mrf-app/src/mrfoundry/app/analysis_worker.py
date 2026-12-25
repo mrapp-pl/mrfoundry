@@ -118,8 +118,8 @@ def project_analysis_job(
 
     A canceled job has left the project file unchanged. The cancel is refused from the stage
     ``STAGE_RESULTS_FILE`` on, in which the child stores the analysis. The project is read back
-    here and not in the child, so an error whose ``__cause__`` is no
-    :class:`~mrfoundry.app.solver_process.RemoteTraceback` came after the analysis was stored.
+    here and not in the child. After an error, :attr:`ChildJob.stored` tells whether the analysis
+    is in the file.
     """
 
     def finish(run: DistanceAnalysisRun) -> ProjectAnalysis:

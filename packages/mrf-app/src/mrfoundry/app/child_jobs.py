@@ -14,8 +14,8 @@ killed from outside during the save, the file is the old one or the complete new
 of one, and the parent removes the temporary file of the save.
 
 The functions that run in the child are at module level, because the child imports them by name.
-This module therefore loads neither Qt nor PyVista nor OCP: the child does not need the first two,
-and takes the third only to read a STEP model.
+This module therefore loads neither Qt nor PyVista, which the child does not need, nor OCP, which
+only the reader registry for the analysis of a project loads.
 """
 
 from __future__ import annotations
@@ -88,7 +88,28 @@ class ChildJob[R]:
         self._started = False
         self._canceled = False
         self._ended = False
+        self._save_allowed = False
+        self._answered = False
         self._process: SolverProcess[Any] | None = None
+
+    @property
+    def save_allowed(self) -> bool:
+        """Whether the child was allowed to save; if not, the job has changed no file.
+
+        For an ended job. If it is ``True`` and the job failed, :attr:`stored` tells more.
+        """
+        return self._save_allowed
+
+    @property
+    def stored(self) -> bool:
+        """Whether the child gave its result, so what it saves is in the file.
+
+        An error of the call then comes from ``finish``. If this is ``False`` although
+        :attr:`save_allowed` is ``True``, the save failed, or, after a
+        :class:`~mrfoundry.app.solver_process.SolverProcessError` or a :class:`MemoryError`, it is
+        not known whether it did: the child may have ended or failed after the save.
+        """
+        return self._save_allowed and self._answered
 
     def __call__(self, report_stage: StageReporter) -> R:
         """Run the job in a child process and return its result.
@@ -108,6 +129,11 @@ class ChildJob[R]:
             self._started = True
         try:
             received = self._run(report_stage)
+            self._answered = True
+        except Exception:
+            # The child can have sent an error of its own just before the cancel ended it.
+            self._raise_if_canceled()
+            raise
         finally:
             with self._lock:
                 self._ended = True
@@ -127,12 +153,15 @@ class ChildJob[R]:
             except JobOutOfMemoryError as error:
                 # What the job raises in a thread, which the window has a text for.
                 out_of_memory = error.__cause__ or MemoryError(str(error))
+            finally:
+                self._save_allowed = process.final_step_allowed
         raise out_of_memory
 
     def _raise_if_canceled(self) -> None:
         with self._lock:
-            if self._canceled:
-                raise JobCancelledError("the computation was cancelled")
+            canceled = self._canceled
+        if canceled:
+            raise JobCancelledError("the computation was cancelled") from None
 
     def cancel(self) -> bool:
         """Cancel the job, from any thread; return whether it is canceled.
