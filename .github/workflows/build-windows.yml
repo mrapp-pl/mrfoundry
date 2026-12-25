@@ -490,6 +490,19 @@ jobs:
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
+      # Trial branch only (#2453): facts for the report, in the log.
+      - name: "Trial: h5py, HDF5 and zlib in the bundle"
+        run: |
+          $root = (Resolve-Path dist\mrfoundry).Path
+          $files = Get-ChildItem $root -Recurse -File
+          $files | Where-Object { $_.FullName -match 'h5py' -or $_.Name -match 'hdf5|zlib|^z\.dll$|aec|szip' } | ForEach-Object {
+            $sha = (Get-FileHash $_.FullName).Hash.Substring(0, 16)
+            Write-Host "trial-file $($_.FullName.Substring($root.Length + 1)) $($_.Length) $sha"
+          }
+          Write-Host "trial-bytes onedir $(($files | Measure-Object Length -Sum).Sum)"
+          Write-Host "trial-bytes h5py $(($files | Where-Object { $_.FullName -match '_internal\\h5py' } | Measure-Object Length -Sum).Sum)"
+          Select-String -Path "$root\licenses\THIRD-PARTY-NOTICES.txt" -Pattern '^(h5py|HDF5|uthash|zlib|libaec|LibLZF)\b.*' | ForEach-Object { Write-Host "trial-notice $($_.LineNumber): $($_.Line)" }
+
       - name: Check that Windows finds the DLLs the mrf-native module links to (#1775)
         run: |
           # The runner has the Visual C++ runtime system-wide, so the smoke test passes even when
@@ -684,6 +697,7 @@ jobs:
           "SETUP_EXE=$($setup.FullName)" >> $env:GITHUB_ENV
           "SETUP_NAME=$($setup.Name)" >> $env:GITHUB_ENV
           "SETUP_MB=$([math]::Round($setup.Length / 1MB, 1))" >> $env:GITHUB_ENV
+          Write-Host "trial-bytes setup $($setup.Length)"
 
       - name: Install silently and smoke-test the installed app
         run: |
