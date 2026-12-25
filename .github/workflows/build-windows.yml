@@ -375,6 +375,9 @@ jobs:
           if (-not $native) { throw "$Name smoke test: no native module line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
+          # The window runs its analysis in a child process, which is this executable again.
+          $child = Select-String -Path $Log -Pattern 'child process: analysis stored in [0-9.]+ s, second analysis canceled in [0-9.]+ s, project file unchanged, no temporary file left$'
+          if (-not $child) { throw "$Name smoke test: no child process line in the log" }
           # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):
           # the bundle has no .git, so a missing or wrong stamp shows here as another commit or
           # "unknown". The checked-out commit is the one PyInstaller stamped.
