@@ -136,6 +136,10 @@ _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
+# Length of a box, as a fraction of the largest coordinate, up to which it is taken as rounding when
+# the cell size is chosen: a few times the rounding of an STL in single precision (2**-24). A
+# software limit, for speed only: the pairs do not depend on it.
+_FLAT_BOX: Final = 2.5e-7
 # Test points of a shell that the overlap test tries first, before all the others: most
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
@@ -995,16 +999,23 @@ def _cell_size(
     fewer (thin sticks in three directions), each takes many cells along its long axis;
     the entry cap and the doubling of the cell size in :func:`_box_pairs` bound those.
     Boxes without a length along an axis (the test points of a point-in-shell test, a flat
-    sheet) do not set the cell along it. A cell is never smaller than the tolerance or than
+    sheet) do not set the cell along it, nor do those whose length is only rounding (a flat
+    end cap of a turned body, issue #2592: its cells were so thin that every tall box took a
+    thousand of them). A cell is never smaller than the tolerance or than
     1/1024 of the largest side of the region where the two sets of boxes meet, which bounds
     the cells per axis. The pairs found do not depend on the cell size.
     """
     lengths = np.concatenate([a[:, 1] - a[:, 0], b[:, 1] - b[:, 0]])
     cell = np.empty(3)
     floor = max(float((hi - lo).max()) / 1024.0, tolerance_m)
+    # Never above the smallest cell: far from the origin real triangles are as short as rounding.
+    flat = min(
+        _FLAT_BOX * max(float(np.abs(boxes).max(initial=0.0)) for boxes in (a, b)),
+        floor,
+    )
     for axis in range(3):
         along = lengths[:, axis]
-        along = along[along > 0.0]
+        along = along[along > flat]
         typical = float(np.median(along)) if len(along) else 0.0
         cell[axis] = max(typical, floor)
     # All boxes are the same single point: any cell size puts them in one cell.
