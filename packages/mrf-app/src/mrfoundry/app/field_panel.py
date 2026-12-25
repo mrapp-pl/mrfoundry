@@ -778,12 +778,11 @@ class FieldPanel(QDockWidget):
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
-        if (
-            warning.quantity == MODULUS_CLOSED_GAPS_QUANTITY
-            and warning.value
-            and warning.valid_max is not None
-        ):
-            share = 1.0 - warning.valid_max / warning.value
+        if warning.quantity == MODULUS_CLOSED_GAPS_QUANTITY and warning.value:
+            given_m = warning.valid_max
+            share = "?"
+            if given_m is not None:
+                share = self.number(f"{100.0 * (1.0 - given_m / warning.value):.1f}")
             return self.tr(
                 "{share} % of the cooling area lies in gaps narrower than a voxel between bodies "
                 "that the voxel grid joins. If the gaps are real, the solidification modulus of "
@@ -792,8 +791,8 @@ class FieldPanel(QDockWidget):
                 "into the other, without a hole for it. A finer voxel spacing does not "
                 "correct this."
             ).format(
-                share=self.number(f"{100.0 * share:.1f}"),
-                modulus=self.mm(warning.valid_max),
+                share=share,
+                modulus=self.mm(given_m) if given_m is not None else "?",
                 joined=self.mm(warning.value),
             )
         counted = volume_count_reason((warning,))

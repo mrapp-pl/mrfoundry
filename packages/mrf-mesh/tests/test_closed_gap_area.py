@@ -19,7 +19,8 @@ SAMPLING_RTOL = 0.02
 
 
 def _box(low: tuple[float, float, float], high: tuple[float, float, float]) -> trimesh.Trimesh:
-    return trimesh.creation.box(bounds=[low, high])
+    box: trimesh.Trimesh = trimesh.creation.box(bounds=[low, high])
+    return box
 
 
 def _joined(*parts: trimesh.Trimesh) -> SurfaceMesh:
