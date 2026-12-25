@@ -654,8 +654,11 @@ status bar and in the project list.
   part with two shape representations in the same place, which were both read. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
   are checked for watertightness one by one and give no warning; the faces where they touch are
-  not cooling surface in the modulus. An inverted body that shares edges with another body, and
-  two overlapping bodies that share an edge, are still reported only as not watertight.
+  not cooling surface in the modulus. The solids of a STEP file are also told apart when they
+  overlap and share an edge, or lie in the same place: the warning is then that separate bodies
+  overlap. In an STL file, and for STEP bodies stored as loose shells instead of solids, an inverted
+  body that shares edges with another body, and two overlapping bodies that share an edge, are
+  still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the

@@ -356,11 +356,6 @@ def test_ball_in_a_matching_socket_can_be_analyzed(tmp_path: Path) -> None:
     assert modulus.surface_area_m2 == pytest.approx(BALL_AND_BLOCK_AREA_M2, rel=TESSELLATION_RTOL)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#2192: the modulus merges the vertices of all bodies again and counts the "
-    "surface between them as cooling surface",
-)
 def test_cooling_area_of_a_ball_in_a_socket_leaves_out_the_surface_between_them(
     tmp_path: Path,
 ) -> None:
@@ -372,6 +367,29 @@ def test_cooling_area_of_a_ball_in_a_socket_leaves_out_the_surface_between_them(
     assert modulus.cooling_area_m2 == pytest.approx(
         BALL_AND_BLOCK_AREA_M2 - contact_area_m2, rel=2e-2
     )
+
+
+@pytest.mark.parametrize(
+    ("second_mm", "volume_mm3", "area_mm2"),
+    [
+        # The same box again: the metal is one box of 60 x 30 x 40 mm.
+        ((60, 30, 40), 60 * 30 * 40, 2 * (60 * 30 + 60 * 40 + 30 * 40)),
+        # An L of equal height; the boxes share the edge at the origin.
+        ((30, 60, 40), 2700 * 40, 2 * 2700 + 240 * 40),
+    ],
+    ids=["coincident", "shared edge"],
+)
+def test_modulus_of_overlapping_solids_that_share_an_edge_is_that_of_their_union(
+    tmp_path: Path, second_mm: Corner, volume_mm3: float, area_mm2: float
+) -> None:
+    # The analysis refused these models before #2258. The modulus must count neither the
+    # overlap twice nor the surface inside the metal (#2192).
+    boxes = [_box_between((0, 0, 0), (60, 30, 40)), _box_between((0, 0, 0), second_mm)]
+    result = _read_shapes(tmp_path / "overlap.step", boxes)
+    modulus = analyze_casting_model(result.mesh, 2.5e-3).modulus
+
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
+    assert modulus.modulus_m == pytest.approx(volume_mm3 / area_mm2 * 1e-3, rel=1e-6)
 
 
 # Two boxes at the same place share every edge whatever the tessellation tolerance is, so
