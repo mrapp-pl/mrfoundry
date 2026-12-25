@@ -396,6 +396,14 @@
         <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
     </message>
     <message>
+        <source>Narrowest neck on the widest way between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Najwęższe przewężenie na najszerszej drodze między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -520,8 +528,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Voxel volume of the zone</source>
-        <translation>Objętość wokseli strefy</translation>
+        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -576,6 +584,26 @@
         <translation>Promień przewężenia (mm)</translation>
     </message>
     <message>
+        <source>Smaller by up to (mm)</source>
+        <translation>Mniejszy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much smaller than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Larger by up to (mm)</source>
+        <translation>Większy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much larger than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+    <message>
         <source>Zone without a riser</source>
         <translation>Strefa bez nadlewu</translation>
     </message>
@@ -618,6 +646,14 @@
     <message>
         <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
+    </message>
+    <message>
+        <source>Uncertainty not known: the distances were not measured to the surface</source>
+        <translation>Niepewność nie jest znana: odległości nie zmierzono do powierzchni</translation>
+    </message>
+    <message>
+        <source>The grid cannot tell whether the zones are connected here</source>
+        <translation>Siatka nie pozwala stwierdzić, czy strefy są tu połączone</translation>
     </message>
 </context>
 <context>

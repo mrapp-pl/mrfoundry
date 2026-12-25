@@ -588,7 +588,8 @@ whole voxels), the check box "Show markers in the 3D view" (a semi-transparent s
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
+warnings), the necks between touching zones (with how much smaller or larger the true radius can be
+because of the grid) and the warnings: those of the shown analysis, as in
 the Distance field panel, then those of the step, the same text once.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
@@ -597,11 +598,11 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and compares them with the zones shown. The text below the buttons gives the two spacings,
   the numbers of hot spots, the matched pairs, the largest shift of a matched hot spot, the
   largest offset of a hot spot from its position region at h/2 with that region's limit, and
-  a result line. The result is either that every hot spot has a counterpart on the other grid
+  a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  or that the hot spots depend on the grid. When the estimated voxel count at h/2 reaches
-  5 x 10^6, a question "Check convergence (h/2)" asks first.
+  that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
+  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
