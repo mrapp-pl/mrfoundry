@@ -12,9 +12,11 @@ mesh area. Overlapping bodies are known from the import warning ``OVERLAPPING_SH
 bodies that touch on flat faces are found by
 :func:`~mrfoundry.app.touching_faces.check_touching_faces` (its docstring states what it
 misses). When that check stops at its work limit, the area is withheld too, with a note that
-says so. The panel does not show the area of the material boundary instead: a triangle that a
-neighboring body covers only in part would have to be split along the contact, which the
-modulus does per voxel, with the voxel grid, and the panel has no grid.
+says so. One closed body that runs through itself (import warning ``SELF_CROSSING``) also has
+triangles inside the metal; its area is withheld with a reason of its own. The panel does not
+show the area of the material boundary instead: a triangle that a neighboring body covers only
+in part would have to be split along the contact, which the modulus does per voxel, with the
+voxel grid, and the panel has no grid.
 """
 
 from __future__ import annotations
@@ -89,12 +91,15 @@ class _MeshNumbers:
     ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the
     mesh area would count surface inside the material, and when the touching-face test stopped
     at its work limit (``touching_check_stopped``), so the mesh area may count such surface.
+    It is also ``None`` when the surface runs through itself. ``runs_through_itself`` is set only
+    when that is the reason to give: when separate bodies overlap too, the overlap is named.
     """
 
     extent_m: tuple[float, float, float]
     is_watertight: bool
     area_m2: float | None
     touching_check_stopped: bool
+    runs_through_itself: bool
     volume_m3: float | None
 
     @classmethod
@@ -102,20 +107,23 @@ class _MeshNumbers:
         """Read the quantities of ``result.mesh`` once each."""
         mesh = result.mesh
         is_watertight = mesh.is_watertight
-        volume_reliable = is_watertight and not any(
-            w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
-        )
-        overlapping = any(w.code is ImportWarningCode.OVERLAPPING_SHELLS for w in result.warnings)
+        codes = {w.code for w in result.warnings}
+        overlapping = ImportWarningCode.OVERLAPPING_SHELLS in codes
+        self_crossing = ImportWarningCode.SELF_CROSSING in codes
         touching = TouchingFaces.NOT_FOUND
         if is_watertight and not warnings_settle_the_area(result):
             touching = kept_touching_faces(mesh)
-        area_reliable = not overlapping and touching is TouchingFaces.NOT_FOUND
+        area_reliable = (
+            not overlapping and not self_crossing and touching is TouchingFaces.NOT_FOUND
+        )
+        volume_reliable = is_watertight and codes.isdisjoint(VOLUME_UNRELIABLE_CODES)
         x_m, y_m, z_m = (float(edge_m) for edge_m in mesh.extent_m)
         return cls(
             extent_m=(x_m, y_m, z_m),
             is_watertight=is_watertight,
             area_m2=mesh.area_m2 if area_reliable else None,
             touching_check_stopped=touching is TouchingFaces.STOPPED,
+            runs_through_itself=self_crossing and not overlapping,
             volume_m3=mesh.volume_m3 if volume_reliable else None,
         )
 
@@ -224,13 +232,16 @@ class ModelPanel(QDockWidget):
 
         The area of a model whose separate bodies touch or overlap is withheld: the mesh
         area counts the faces inside the material (module docstring). It is withheld with its
-        own note when the check for touching bodies stopped before it had an answer.
+        own note when the check for touching bodies stopped before it had an answer, and when
+        the surface of one body runs through itself.
         """
         numbers = self._mesh_numbers()
         if numbers is not None and numbers.touching_check_stopped:
             return self.tr(
                 "Surface area: not available (could not check whether separate bodies touch)"
             )
+        if numbers is not None and numbers.runs_through_itself:
+            return self.tr("Surface area: not available (the surface runs through itself)")
         if numbers is None or numbers.area_m2 is None:
             return self.tr("Surface area: not available (separate bodies touch or overlap)")
         return self.tr("Surface area: {area} cm²").format(

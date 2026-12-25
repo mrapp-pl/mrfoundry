@@ -489,6 +489,9 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
+  It reads "Surface area: not available (the surface runs through itself)" when the import
+  warnings say that one closed body runs through itself, for the same reason. When separate bodies
+  overlap as well, the text about the separate bodies is shown.
   It reads "Surface area: not available (could not check whether separate bodies touch)" when
   the search for touching faces would take too much work for this model and stops before it has
   checked everything. No contact was found then, and the bodies may well be apart, but the area

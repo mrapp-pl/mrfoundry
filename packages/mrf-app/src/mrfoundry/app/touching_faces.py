@@ -374,13 +374,14 @@ def precompute_touching_faces(result: ImportResult) -> None:
 def warnings_settle_the_area(result: ImportResult) -> bool:
     """Whether the import warnings make :func:`check_touching_faces` needless or meaningless.
 
-    An overlap warning withholds the area anyway, and the test means nothing for normals that
-    are not consistently outwards.
+    A warning about bodies that overlap, or about a surface that runs through itself, withholds
+    the area anyway, and the test means nothing for normals that are not consistently outwards.
     """
     return any(
         w.code
         in (
             ImportWarningCode.OVERLAPPING_SHELLS,
+            ImportWarningCode.SELF_CROSSING,
             ImportWarningCode.INCONSISTENT_WINDING,
             ImportWarningCode.INVERTED,
         )

@@ -288,8 +288,8 @@ reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
 give the first warning although the voxel volume is right; a finer spacing clears it.
-On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
-bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked:
+parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so
 the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
 If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
 cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
