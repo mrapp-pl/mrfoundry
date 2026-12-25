@@ -246,7 +246,9 @@ If one body lies largely inside another and the volume is counted in whole voxel
 give the first warning although the voxel volume is right; a finer spacing clears it. "The
 solidification modulus cannot be checked: it is not known how much the bodies of the model overlap,
 or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no
-reference volume. Repair the model or give a finer voxel spacing."
+reference volume. Repair the model or give a finer voxel spacing." This message also appears for a
+single body whose triangles are not consistently oriented, because the volume it encloses is then
+not known. Repair the model in that case; a finer spacing does not help.
 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
