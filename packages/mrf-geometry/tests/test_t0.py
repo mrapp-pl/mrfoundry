@@ -25,6 +25,7 @@ def test_sphere_properties() -> None:
     assert solid.area_m2 == pytest.approx(4 * math.pi * 0.05**2)
     assert solid.modulus_m == pytest.approx(0.05 / 3)
     assert solid.inscribed_radius_m == pytest.approx(0.05)
+    assert solid.parameters == {"radius_m": 0.05}
 
 
 def test_cylinder_properties() -> None:
