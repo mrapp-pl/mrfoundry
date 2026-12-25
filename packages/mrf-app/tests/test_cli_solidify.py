@@ -547,7 +547,10 @@ def test_a_result_that_cannot_be_saved_is_still_printed(
     assert code == cli.EXIT_ERROR
     assert "all metal solid after: " in out
     assert "wrote" not in out
-    assert err.splitlines()[-1] == "error: the results file was not written: disk full"
+    assert (
+        err.splitlines()[-1]
+        == f"error: the results file {bench.results} was not written: disk full"
+    )
 
 
 # --- Ctrl-C -------------------------------------------------------------------------------
@@ -748,6 +751,68 @@ def test_a_disk_without_hard_links_works(
 
 
 @posix_only
+@pytest.mark.parametrize("case", ["link", "long name"])
+def test_the_numbered_file_can_always_be_made(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """The name of a link can be on another disk than its file; a long name has no room."""
+    place, output = bench.results, bench.results
+    expected = bench.folder / "r-2.h5"
+    if case == "link":
+        (bench.folder / "elsewhere").mkdir()
+        output = bench.folder / "elsewhere" / "link.h5"
+        output.symlink_to(place)
+    else:
+        place = output = bench.folder / ("n" * 252 + ".h5")
+        expected = bench.folder / ("n" * 250 + "-2.h5")
+
+    def slow(run: SolidificationRun, path: Path) -> None:
+        save_solidification_run(run, path)
+        place.write_text("theirs")
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", slow)
+    code, out, _ = bench.solidify("-o", output, "--yes")
+    assert code == cli.EXIT_OK
+    assert out.endswith(f"wrote {expected}\n")
+    load_solidification_result(expected)
+    assert place.read_text() == "theirs"
+
+
+def test_ctrl_c_right_after_the_link_leaves_nothing_behind(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(run: SolidificationRun, path: Path) -> None:
+        signal.raise_signal(signal.SIGINT)
+        save_solidification_run(run, path)
+
+    link = os.link
+
+    def link_then_ctrl_c(source: Path, target: Path) -> None:
+        link(source, target)
+        signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", interrupted)
+    monkeypatch.setattr(os, "link", link_then_ctrl_c)
+    code, out, _ = bench.solidify("-o", bench.results, "--yes")
+    assert code == 130
+    assert out.endswith(f"wrote {bench.results}\n")
+    assert not list(bench.folder.glob(".mrf-*"))
+
+
+@posix_only
+def test_a_failed_save_names_the_file_of_the_user(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(run: object, path: Path) -> None:
+        raise OSError(27, "File too large", str(path))
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", full)
+    _, _, err = bench.solidify("-o", bench.results, "--yes")
+    last = err.splitlines()[-1]
+    assert last == f"error: the results file {bench.results} was not written: File too large"
+
+
+@posix_only
 def test_a_link_to_a_new_file_stays_a_link(bench: Bench) -> None:
     link = bench.folder / "link.h5"
     link.symlink_to(bench.results)
@@ -846,7 +911,10 @@ def test_a_failed_save_is_reported_without_a_reader(
     monkeypatch.setattr(sys, "stdout", _Gone())
     code, _, err = bench.solidify("-o", bench.results, "--yes")
     assert code == cli.EXIT_ERROR
-    assert err.splitlines()[-1] == "error: the results file was not written: disk full"
+    assert (
+        err.splitlines()[-1]
+        == f"error: the results file {bench.results} was not written: disk full"
+    )
 
 
 @posix_only
@@ -872,6 +940,20 @@ def test_the_file_is_written_without_any_reader(
     monkeypatch.setattr(sys, "stdout", _Gone())
     monkeypatch.setattr(sys, "stderr", _BrokenFromResult())
     assert cli.main(bench.argv("-o", bench.results, "--yes")) == cli.EXIT_ERROR
+    load_solidification_result(bench.results)
+
+
+def test_ctrl_c_without_any_reader_still_ends_as_ctrl_c(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(run: SolidificationRun, path: Path) -> None:
+        signal.raise_signal(signal.SIGINT)
+        save_solidification_run(run, path)
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", interrupted)
+    monkeypatch.setattr(sys, "stdout", _Gone())
+    monkeypatch.setattr(sys, "stderr", _BrokenFromResult())
+    assert cli.main(bench.argv("-o", bench.results, "--yes")) == 130
     load_solidification_result(bench.results)
 
 

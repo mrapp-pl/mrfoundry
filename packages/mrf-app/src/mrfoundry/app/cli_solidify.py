@@ -141,6 +141,9 @@ _BYTES_PER_CELL: Final = 17
 _BYTES_PER_CURVE_VALUE: Final = 8
 """Size of one time or temperature in the curve of a thermocouple."""
 
+_MAX_NAME_BYTES: Final = 255
+"""Longest name of a file on the usual file systems."""
+
 _STATES_WITHOUT_OUTPUT_TIMES: Final = 2
 """The states a run stores besides those asked for, at most: its start and its end."""
 
@@ -309,7 +312,11 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         run = _simulate(prepared, err, interrupted)
         # The command has read the models of the bodies, so the run does not know their warnings.
         run = replace(run, warnings=(*bodies.warnings, *run.warnings))
-        _finish(run, shown, output, printer, err, overwrite=args.force)
+        try:
+            _finish(run, shown, output, printer, err, overwrite=args.force)
+        except BrokenPipeError:  # stderr has no reader
+            if not interrupted():
+                raise
         if interrupted():
             raise KeyboardInterrupt  # cli.main ends the program as for any other Ctrl-C
     printer.raise_failure()
@@ -409,7 +416,9 @@ def _finish(
         try:
             target = _save(run, output, overwrite=overwrite)
         except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
-            raise ValueError(f"the results file was not written: {exc}") from exc
+            # Without the name in an OSError, which is that of a temporary file.
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            raise ValueError(f"the results file {output} was not written: {reason}") from exc
         if no_stderr is None:
             printer.show_result([f"wrote {target}"], err)
             if target != output:
@@ -434,17 +443,32 @@ def _save(run: SolidificationRun, output: Path, *, overwrite: bool) -> Path:
         save_solidification_run(run, output)
         return output
     place = Path(os.path.realpath(output))
-    with tempfile.TemporaryDirectory(dir=place.parent, prefix=".mrf-") as folder:
-        written = Path(folder) / "results.h5"
+    folder = tempfile.TemporaryDirectory(dir=place.parent, prefix=".mrf-")
+    try:
+        written = Path(folder.name) / "results.h5"
         save_solidification_run(run, written)
-        name, number = output.name, 1
-        while True:
-            # A link has the name of the file that it leads to only while no number is needed.
-            target = place if number == 1 else output.with_name(name)
-            if _put(written, target):
-                return output if number == 1 else target
-            number += 1
-            name = f"{output.stem}-{number}{output.suffix}"
+        with _no_ctrl_c():  # it could leave the folder behind; the rest takes no time
+            try:
+                if _put(written, place):
+                    return output
+                # Beside the file that a link leads to: the link can be on another disk.
+                beside = place if output.is_symlink() else output
+                number = 2
+                while not _put(written, target := _numbered(beside, number)):
+                    number += 1
+                return target
+            finally:
+                folder.cleanup()
+    finally:
+        folder.cleanup()  # after a failed or interrupted save
+
+
+def _numbered(path: Path, number: int) -> Path:
+    """``path`` with ``number`` in its name, which is shortened when it gets too long."""
+    stem, end = path.stem, f"-{number}{path.suffix}"
+    while len(os.fsencode(stem + end)) > _MAX_NAME_BYTES and len(stem) > 1:
+        stem = stem[:-1]
+    return path.with_name(stem + end)
 
 
 def _put(written: Path, target: Path) -> bool:
@@ -584,8 +608,8 @@ def _require_room(
         if needed > limit:
             raise ValueError(
                 f"the results file would need up to {_megabytes(needed)} MB, more than {name}, "
-                f"{_megabytes(limit)} MB; give fewer output_times_s "
-                f"or thermocouples or a larger spacing_m in the input file, or use --no-file"
+                f"{_megabytes(limit)} MB; give fewer output_times_s or thermocouples, "
+                f"a shorter end_time_s or a larger spacing_m in the input file, or use --no-file"
             )
 
 
@@ -686,6 +710,22 @@ def _stop_on_ctrl_c() -> Iterator[Callable[[], bool]]:
             replaced = True
     try:
         yield lambda: came
+    finally:
+        if replaced:
+            signal.signal(signal.SIGINT, previous)
+
+
+@contextlib.contextmanager
+def _no_ctrl_c() -> Iterator[None]:
+    """Ignore Ctrl-C, where it can be handled at all: in the main thread."""
+    previous = signal.getsignal(signal.SIGINT)
+    replaced = False
+    if previous is not None:
+        with contextlib.suppress(ValueError):  # not the main thread
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            replaced = True
+    try:
+        yield
     finally:
         if replaced:
             signal.signal(signal.SIGINT, previous)
