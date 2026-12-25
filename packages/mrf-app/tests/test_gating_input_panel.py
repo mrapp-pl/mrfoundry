@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app import gating_input_panel
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
     read_gating_input_file,
@@ -1324,6 +1325,42 @@ def test_a_save_never_replaces_the_open_project_whatever_its_name(
     assert not project.exists() if missing else project.read_bytes() == before
     assert panel.path == loaded
     assert panel.is_modified
+
+
+def test_another_file_is_not_the_one_of_the_panel_after_that_was_deleted(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    assert panel.load_file(path)
+    path.unlink()
+    other = _write(tmp_path / "other.toml", _SMALL)
+    other.write_text(f"# A note.\n{other.read_text('utf-8')}", "utf-8")
+    assert not panel.save_file(other)
+    (question,) = dialogs.losses
+    assert "other.toml has comments." in question
+    assert "Another program changed" not in question
+    assert not panel.is_modified
+
+
+def test_a_target_that_cannot_be_checked_gives_the_error_without_a_question(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enter_full(panel)
+    # Without the suffix, so the panel itself checks whether the file with it exists.
+    dialogs.chosen = str(tmp_path / "missing" / "out")
+    checked: list[Path] = []
+
+    def refuse(path: Path) -> bool:
+        checked.append(path)
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    monkeypatch.setattr(gating_input_panel, "path_exists", refuse)
+    assert not panel.save_dialog()
+    assert checked == [tmp_path / "missing" / "out.toml"]
+    assert (dialogs.losses, dialogs.questions) == ([], [])
+    (error,) = dialogs.errors
+    assert "out.toml" in error
+    assert panel.path is None
 
 
 @pytest.mark.parametrize("chosen", ["box.toml", "box"], ids=["suffix", "no_suffix"])

@@ -73,6 +73,7 @@ __all__ = [
     "ShapeSignature",
     "Vector3",
     "area_m2",
+    "center_and_inertia",
     "fuse_solids",
     "fuse_with_casting",
     "is_closed_solid",
@@ -115,20 +116,20 @@ numerical tolerance, not a physical constant."""
 _Floats = NDArray[np.float64]
 
 _FREE_FORM_AREA_RTOL: Final = 1e-7
-"""Relative precision that :func:`area_m2` asks for a shape with free-form faces: a tenth of
-``STEP_VERIFY_RTOL``, so that two areas of the same shape agree within that. A numerical
-tolerance, not a physical constant."""
+"""Relative precision that :func:`area_m2` and :func:`center_and_inertia` ask for a shape with
+free-form faces: a tenth of ``STEP_VERIFY_RTOL``, so that two values of the same shape agree
+within that. A numerical tolerance, not a physical constant."""
 
 _AREA_MAX_POINTS: Final = 3_000_000
-"""After about how many points of a shape :func:`area_m2` stops splitting and takes what it has,
-so that the integration always ends. Each face has an equal share, but at least
-:data:`_AREA_MIN_POINTS`. The first pass, split at the knots only, is always complete."""
+"""After about how many points of a shape :func:`area_m2` and :func:`center_and_inertia` stop
+splitting and take what they have, so that they always end. Each face has an equal share, but at
+least :data:`_AREA_MIN_POINTS`. The first pass, split at the knots only, is always complete."""
 
 _AREA_MIN_POINTS: Final = 300_000
 """The share of a face in a shape with many faces."""
 
 _AREA_POINTS_AT_ONCE: Final = 100_000
-"""About how many points of a face :func:`area_m2` evaluates in one step, to bound the memory."""
+"""About how many points of a face are evaluated in one step, to bound the memory."""
 
 _SPLINE_ROUNDING: Final = 1e-10
 """Relative difference below which two poles or weights of a spline count as equal."""
@@ -139,6 +140,10 @@ point counts as on the knot."""
 
 _CROSSING_SAMPLES: Final = 9
 """At how many points of a smooth piece of an edge the crossings with the knots are looked for."""
+
+_SAMPLE_SHIFT: Final = 1.0 / math.pi
+"""How far the points along an edge are moved from even spacing, as a share of the spacing. Any
+number that is not a simple fraction does."""
 
 _OUTLINE_GAP: Final = 1e-2
 """How open a wire may be, as a share of the size of its face in the parameters."""
@@ -630,7 +635,7 @@ def _free_form_volume_m3(shape: TopoDS_Shape) -> float | None:
     return volume if math.isfinite(volume) else None
 
 
-def _xyz(point: gp_Pnt) -> Vector3:
+def _xyz(point: gp_Pnt | gp_Vec) -> Vector3:
     return point.X(), point.Y(), point.Z()
 
 
@@ -689,7 +694,9 @@ class _AreaDensity:
     tells, otherwise the one with fewer knots.
     """
 
-    def __init__(self, surface: BRepAdaptor_Surface) -> None:
+    def __init__(self, surface: BRepAdaptor_Surface, reference: _Floats | None = None) -> None:
+        """``reference`` is the point that :meth:`_point_and_normal` measures from, by default
+        the middle of the poles."""
         kind = surface.GetType()
         base = surface
         offset_m = 0.0
@@ -707,13 +714,14 @@ class _AreaDensity:
                 spline = base.BSpline()
             else:
                 spline = GeomConvert.SurfaceToBSplineSurface_s(base.Bezier())
-            u_basis, v_basis, poles = _spline_parts(spline)
+            u_basis, v_basis, poles, reference = _spline_parts(spline, reference)
             constant_in_u = _is_translated_line(poles)
             constant_in_v = _is_translated_line(poles.swapaxes(0, 1))
         self.is_constant_in_p = constant_in_u or constant_in_v
         self.p_is_u = constant_in_u or (not constant_in_v and len(u_knots) <= len(v_knots))
         self.p_knots, self.q_knots = (u_knots, v_knots) if self.p_is_u else (v_knots, u_knots)
         self._surface = surface
+        self._reference = np.zeros(3) if reference is None else reference
         self._poles = poles
         if poles is not None:
             self._p_basis, self._q_basis = u_basis, v_basis
@@ -722,33 +730,47 @@ class _AreaDensity:
             else:
                 self._p_basis, self._q_basis = v_basis, u_basis
         self._offset_m = offset_m if self.p_is_u else -offset_m  # the normal is along p x q
-        if offset_m and not self._agrees_with_surface():
+        if offset_m and poles is not None and not self._agrees_with_surface():
             self._poles = None
 
     def _agrees_with_surface(self) -> bool:
-        """Whether the poles give the density of the surface itself, at a few points."""
+        """Whether the poles give the points and normals of the surface itself, at a few places."""
         p = self.p_knots[0] + np.ptp(self.p_knots) * np.array([0.21, 0.47, 0.83])
         q = self.q_knots[0] + np.ptp(self.q_knots) * np.array([0.17, 0.59, 0.88])
-        return bool(np.allclose(self.at(p, q), self._from_surface(p, q), rtol=1e-6))
+        return all(
+            np.abs(mine - exact).max() <= 1e-6 * np.abs(exact).max()
+            for mine, exact in zip(self._from_poles(p, q), self._from_surface(p, q), strict=True)
+        )
 
     def at(self, p: _Floats, q: _Floats) -> _Floats:
         """Density at ``(p[i, k], q[i])``, or at ``(p[k], q[i])`` for a one-dimensional ``p``."""
+        _, normal = self._point_and_normal(p, q)
+        density: _Floats = np.sqrt((normal * normal).sum(axis=-1))
+        return density
+
+    def _point_and_normal(self, p: _Floats, q: _Floats) -> tuple[_Floats, _Floats]:
+        """The point from the reference, and the cross product of its derivatives by p and q."""
         if self._poles is None:
             return self._from_surface(p, q)
         return self._from_poles(p, q)
 
-    def _from_surface(self, p: _Floats, q: _Floats) -> _Floats:
-        p = np.broadcast_to(p, (len(q), p.shape[-1]))
-        density = np.empty(p.shape)
+    def _from_surface(self, p: _Floats, q: _Floats) -> tuple[_Floats, _Floats]:
+        point, along_p, along_q = self._derivatives(np.broadcast_to(p, (len(q), p.shape[-1])), q)
+        return point, _cross(along_p, along_q)
+
+    def _derivatives(self, p: _Floats, q: _Floats) -> tuple[_Floats, _Floats, _Floats]:
+        """The point from the reference and its derivatives by p and q, by OCCT."""
+        values = np.empty((*p.shape, 9))
         point, along_u, along_v = gp_Pnt(), gp_Vec(), gp_Vec()
+        along_p, along_q = (along_u, along_v) if self.p_is_u else (along_v, along_u)
         for i, q_i in enumerate(q.tolist()):
             for k, p_k in enumerate(p[i].tolist()):
                 u, v = (p_k, q_i) if self.p_is_u else (q_i, p_k)
                 self._surface.D1(u, v, point, along_u, along_v)
-                density[i, k] = along_u.Crossed(along_v).Magnitude()
-        return density
+                values[i, k] = (*_xyz(point), *_xyz(along_p), *_xyz(along_q))
+        return values[..., :3] - self._reference, values[..., 3:6], values[..., 6:]
 
-    def _from_poles(self, p: _Floats, q: _Floats) -> _Floats:
+    def _from_poles(self, p: _Floats, q: _Floats) -> tuple[_Floats, _Floats]:
         assert self._poles is not None
         # First the poles of the curves q = const and of their derivatives by q, then the points.
         columns, by_q = self._q_basis.at(q)
@@ -776,13 +798,13 @@ class _AreaDensity:
         b, b_weight = derivative(0, 1)
         b = (b - point * b_weight) / weight
         normal = _cross(a, b)
-        density: _Floats = np.sqrt((normal * normal).sum(axis=-1))
         if not self._offset_m:
-            return density
+            return point, normal
 
         # The offset moves the point along the unit normal n, so the derivatives a and b change
         # by the offset times those of n.
-        length = np.where(density > 0.0, density, np.inf)[..., None]  # no normal at a pole
+        length = np.sqrt((normal * normal).sum(axis=-1, keepdims=True))
+        length = np.where(length > 0.0, length, np.inf)  # no normal at a pole
         unit = normal / length
         aa, aa_weight = derivative(2, 0)
         aa = (aa - 2.0 * a * a_weight - point * aa_weight) / weight
@@ -798,9 +820,85 @@ class _AreaDensity:
             along = (change * unit).sum(axis=-1, keepdims=True)
             turn = (change - along * unit) / length
             moved.append(side + self._offset_m * turn)
-        normal = _cross(moved[0], moved[1])
-        density = np.sqrt((normal * normal).sum(axis=-1))
-        return density
+        return point + self._offset_m * unit, _cross(moved[0], moved[1])
+
+
+class _MomentDensity(_AreaDensity):
+    """Mass, and first and second moments about ``reference``, per unit of ``(p, q)``.
+
+    They are on a new last axis: 1, x, y, z, xx, yy, zz, xy, xz and yz. Lengths are divided by
+    ``size_m``, so that one bound for the error suits them all. The mass is the area of the
+    face, or the volume of the cone from ``reference`` to the face with its sign.
+    """
+
+    def __init__(
+        self,
+        surface: BRepAdaptor_Surface,
+        reference: _Floats,
+        size_m: float,
+        *,
+        of_surface: bool,
+    ) -> None:
+        kind = surface.GetType()
+        if kind == GeomAbs_OffsetSurface:
+            kind = surface.BasisSurface().GetType()
+        self._p_shifts = kind in (GeomAbs_Plane, GeomAbs_SurfaceOfExtrusion)
+        self._p_turns = not self._p_shifts and (
+            kind in _ELEMENTARY_SURFACES or kind == GeomAbs_SurfaceOfRevolution
+        )
+        super().__init__(surface, reference)
+        self._size_m, self._of_surface = size_m, of_surface
+        # The point moves even where the area per unit of p does not change.
+        self.is_constant_in_p = False
+
+    def at(self, p: _Floats, q: _Floats) -> _Floats:
+        point, normal = self._point_and_normal(p, q)
+        x, y, z = np.moveaxis(point / self._size_m, -1, 0)
+        normal = normal / self._size_m**2
+        if self._of_surface:
+            mass = first = second = np.sqrt((normal * normal).sum(axis=-1))
+        else:
+            # A cone over a small piece of the face at r: the integrals of 1, r and r r from the
+            # apex to the piece are 1/3, 1/4 and 1/5 of their values at the piece.
+            height = (point * normal).sum(axis=-1) / self._size_m
+            if not self.p_is_u:
+                height = -height  # the normal of the face is along u x v
+            mass, first, second = height / 3.0, height / 4.0, height / 5.0
+        return np.stack(
+            (
+                mass,
+                *(first * x, first * y, first * z),
+                *(second * x * x, second * y * y, second * z * z),
+                *(second * x * y, second * x * z, second * y * z),
+            ),
+            axis=-1,
+        )
+
+    def _derivatives(self, p: _Floats, q: _Floats) -> tuple[_Floats, _Floats, _Floats]:
+        """As in the base class, but where ``p`` only turns or shifts the point, OCCT is asked
+        at three values of ``p`` or at one."""
+        if not (self._p_shifts or self._p_turns):
+            return super()._derivatives(p, q)
+        if self._p_shifts:
+            start = float(self.p_knots[0])
+            point, along_p, along_q = super()._derivatives(np.full((len(q), 1), start), q)
+            shape = (*p.shape, 3)
+            return (
+                point + (p - start)[..., None] * along_p,
+                np.broadcast_to(along_p, shape),
+                np.broadcast_to(along_q, shape),
+            )
+        angles = np.broadcast_to(np.array([0.0, math.pi / 2.0, math.pi]), (len(q), 3))
+        cosine, sine = np.cos(p)[..., None], np.sin(p)[..., None]
+        turned = []
+        points, _, by_q = super()._derivatives(angles, q)
+        for values in (points, by_q):
+            middle = (values[:, :1] + values[:, 2:]) / 2.0
+            to_cosine, to_sine = values[:, :1] - middle, values[:, 1:2] - middle
+            turned.append(middle + to_cosine * cosine + to_sine * sine)
+            if values is points:
+                along_p = to_sine * cosine - to_cosine * sine
+        return turned[0], along_p, turned[1]
 
 
 def _cross(a: _Floats, b: _Floats) -> _Floats:
@@ -856,8 +954,11 @@ class _BSplineBasis:
         return index, [np.stack(part, axis=-1) for part in (values, slopes, bends)]
 
 
-def _spline_parts(spline: Geom_BSplineSurface) -> tuple[_BSplineBasis, _BSplineBasis, _Floats]:
-    """The functions along u and v, and the poles by u and v as ``(w x, w y, w z, w)``."""
+def _spline_parts(
+    spline: Geom_BSplineSurface, reference: _Floats | None
+) -> tuple[_BSplineBasis, _BSplineBasis, _Floats, _Floats]:
+    """The functions along u and v, the poles by u and v as ``(w x, w y, w z, w)``, and the point
+    they are measured from: ``reference``, or the middle of the poles."""
     u_period = spline.UPeriod() if spline.IsUPeriodic() else 0.0
     v_period = spline.VPeriod() if spline.IsVPeriodic() else 0.0
     if u_period or v_period:
@@ -868,7 +969,9 @@ def _spline_parts(spline: Geom_BSplineSurface) -> tuple[_BSplineBasis, _BSplineB
             spline.SetVNotPeriodic()
     rows, columns = range(1, spline.NbUPoles() + 1), range(1, spline.NbVPoles() + 1)
     points = np.array([[_xyz(spline.Pole(i, j)) for j in columns] for i in rows])
-    points -= points.mean(axis=(0, 1))  # keeps the precision of a body far from the origin
+    if reference is None:
+        reference = points.mean(axis=(0, 1))
+    points -= reference  # keeps the precision of a body far from the origin
     weights = np.ones((*points.shape[:2], 1))
     if spline.IsURational() or spline.IsVRational():
         weights[..., 0] = [[spline.Weight(i, j) for j in columns] for i in rows]
@@ -876,6 +979,7 @@ def _spline_parts(spline: Geom_BSplineSurface) -> tuple[_BSplineBasis, _BSplineB
         _BSplineBasis(_to_array(spline.UKnotSequence()), spline.UDegree(), u_period),
         _BSplineBasis(_to_array(spline.VKnotSequence()), spline.VDegree(), v_period),
         np.concatenate((points * weights, weights), axis=2),
+        reference,
     )
 
 
@@ -1008,16 +1112,30 @@ def _outlines(face: TopoDS_Face, density: _AreaDensity) -> list[list[_Outline]] 
 
 
 def _strip_integrals(density: _AreaDensity, ends: _Floats, q: _Floats, weights: _Floats) -> _Floats:
-    """Weighted sums over ``ends[j]`` to ``ends[j + 1]`` at ``q[i]``, as ``[i, j]``."""
+    """Weighted sums over ``ends[j]`` to ``ends[j + 1]`` at ``q[i]``, as ``[i, j]``.
+
+    As in all functions below, the axes of a density with several values come after those.
+    """
     size = np.diff(ends)
     p = (ends[:-1, None] + size[:, None] * _GAUSS_NODES).ravel()
     rows = max(1, _AREA_POINTS_AT_ONCE // len(p))
-    sums = np.empty((len(q), len(size)))
+    sums = []
     for start in range(0, len(q), rows):
-        part = slice(start, start + rows)
-        values = density.at(p, q[part])
-        sums[part] = values.reshape(len(values), len(size), -1) @ weights
-    return sums * size
+        values = density.at(p, q[start : start + rows])
+        values = values.reshape(len(values), len(size), len(weights), *values.shape[2:])
+        sums.append(_weighted(values, weights))
+    return _times(np.concatenate(sums), size[None, :])
+
+
+def _weighted(values: _Floats, weights: _Floats) -> _Floats:
+    """The sum of ``values[i, j, k]`` times ``weights[k]``."""
+    total: _Floats = np.tensordot(values, weights, axes=(2, 0))
+    return total
+
+
+def _times(values: _Floats, factors: _Floats) -> _Floats:
+    """``values`` times ``factors``, which has the first axes of ``values`` only."""
+    return values * factors.reshape(factors.shape + (1,) * (values.ndim - factors.ndim))
 
 
 def _strip_ends(density: _AreaDensity, allowed_m2: float, max_strips: int) -> _Floats:
@@ -1032,14 +1150,15 @@ def _strip_ends(density: _AreaDensity, allowed_m2: float, max_strips: int) -> _F
     q = np.concatenate((middle - offset, middle, middle + offset))
     q_size = float(q_ends[-1] - q_ends[0])
     while True:
-        error = np.abs(_strip_integrals(density, ends, q, _GAUSS_ERROR_WEIGHTS)).max(axis=0)
+        errors = np.abs(_strip_integrals(density, ends, q, _GAUSS_ERROR_WEIGHTS))
+        error = np.moveaxis(errors, 1, 0).reshape(len(ends) - 1, -1).max(axis=1)
         poor = np.flatnonzero(error * q_size > allowed_m2 / len(error))
         if not len(poor) or len(error) + len(poor) > max_strips:
             return ends
         ends = np.sort(np.concatenate((ends, (ends[poor] + ends[poor + 1]) / 2.0)))
 
 
-def _strips_m2(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> _Floats:
+def _strips(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> _Floats:
     """Integral of ``density`` along ``p`` from ``ends[0]`` to ``p[i]``, at ``q[i]``."""
     strips: _Floats
     if density.is_constant_in_p:
@@ -1047,7 +1166,7 @@ def _strips_m2(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> 
         return strips
     ends = ends[: max(2, int(np.searchsorted(ends, p.max())) + 1)]  # no strips beyond the edges
     whole = _strip_integrals(density, ends, q, _GAUSS_WEIGHTS)
-    before = np.concatenate((np.zeros((len(q), 1)), np.cumsum(whole, axis=1)), axis=1)
+    before = np.concatenate((np.zeros_like(whole[:, :1]), np.cumsum(whole, axis=1)), axis=1)
     part = np.clip(np.searchsorted(ends, p, side="right") - 1, 0, len(ends) - 2)
     rest = p - ends[part]
     strips = before[np.arange(len(q)), part]
@@ -1055,40 +1174,43 @@ def _strips_m2(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> 
     for start in range(0, len(q), rows):
         some = slice(start, start + rows)
         nodes = ends[part[some]][:, None] + rest[some, None] * _GAUSS_NODES
-        strips[some] += density.at(nodes, q[some]) @ _GAUSS_WEIGHTS * rest[some]
+        values = _weighted(density.at(nodes, q[some])[:, None], _GAUSS_WEIGHTS)[:, 0]
+        strips[some] += _times(values, rest[some])
     return strips
 
 
-def _face_area_m2(face: TopoDS_Face, allowed_m2: float, max_points: int) -> float | None:
-    """Area of ``face`` with an error near ``allowed_m2``, or ``None``: see :func:`_outlines`.
+def _face_integral(
+    face: TopoDS_Face, density: _AreaDensity, allowed: float, max_points: int
+) -> _Floats | None:
+    """Integral of ``density`` over ``face`` with an error near ``allowed``, or ``None``: see
+    :func:`_outlines`.
 
-    Like OCCT's fixed rule: by Green's theorem the area is the integral, along the edges, of
-    the integral across the face (:func:`_strips_m2`). Unlike it, both integrals are split at
-    the knots, and further until two Gauss rules agree.
+    Like OCCT's fixed rule: by Green's theorem it is the integral, along the edges, of the
+    integral across the face (:func:`_strips`). Unlike it, both integrals are split at the
+    knots, and further until two Gauss rules agree.
     """
-    density = _AreaDensity(BRepAdaptor_Surface(face, True))
     outlines = _outlines(face, density)
     if outlines is None:
         return None
     if density.is_constant_in_p:
         outlines = [[outline for wire in outlines for outline in wire]]  # nothing to save below
     wires = [_smooth_parts(wire, density) for wire in outlines]
-    face_allowed_m2 = allowed_m2
-    allowed_m2 /= max(1, sum(len(parts) for parts in wires))
+    all_parts = max(1, sum(len(parts) for parts in wires))
+    face_allowed = allowed
+    allowed /= all_parts
     ends = density.p_knots
     if not density.is_constant_in_p:
         # So that the first pass along the edges takes a quarter of the points at most.
         edge_points = sum(len(parts) for parts in wires) * len(_GAUSS_NODES)
         strips = max_points // (4 * max(1, edge_points) * len(_GAUSS_NODES))
-        ends = _strip_ends(density, face_allowed_m2, strips)
-    max_points //= max(1, len(wires))
+        ends = _strip_ends(density, face_allowed, strips)
     closed = _has_wires(face)
-    area = math.fsum(
-        _enclosed_area_m2(density, ends, parts, closed, allowed_m2, max_points)
-        for parts in wires
-        if parts
-    )
-    return area if density.p_is_u else -area
+    total = np.zeros(())
+    for parts in wires:
+        if parts:
+            share = max_points * len(parts) // all_parts
+            total = total + _enclosed_integral(density, ends, parts, closed, allowed, share)
+    return total if density.p_is_u else -total
 
 
 _Part = tuple[_Outline, float, float]
@@ -1104,26 +1226,47 @@ def _smooth_parts(wire: list[_Outline], density: _AreaDensity) -> list[_Part]:
             # With both ends: a knot next to an end is not seen by the nodes of the rule.
             cuts: list[float] = []
             if len(density.p_knots) > 2 or len(density.q_knots) > 2:
-                t = np.linspace(low, high, _CROSSING_SAMPLES)
-                cuts = sorted(outline.crossings(t, outline.at(t), density))
+                t = _samples(low, high, _CROSSING_SAMPLES)
+                points = outline.at(t)
+                # One crossing is found between two neighbors, so none may be knots apart.
+                most = _most_knots_between(points, density)
+                if most > 1:
+                    t = _samples(low, high, 2 * most * (_CROSSING_SAMPLES - 1) + 1)
+                    points = outline.at(t)
+                cuts = sorted(outline.crossings(t, points, density))
             parts += [(outline, a, b) for a, b in itertools.pairwise((low, *cuts, high))]
     return parts
 
 
-def _enclosed_area_m2(
+def _samples(low: float, high: float, count: int) -> _Floats:
+    """``low``, ``high`` and points between them that do not fall on evenly spaced knots, where
+    :meth:`_Outline.crossings` finds none."""
+    inside = (np.arange(1, count - 1) + _SAMPLE_SHIFT) / (count - 1)
+    return np.concatenate(([low], low + (high - low) * inside, [high]))
+
+
+def _most_knots_between(points: _Floats, density: _AreaDensity) -> int:
+    """The largest number of knots of the face, in one direction, between two neighbors."""
+    return max(
+        int(np.abs(np.diff(np.searchsorted(ends[1:-1], points[:, axis]))).max())
+        for axis, ends in enumerate((density.p_knots, density.q_knots))
+    )
+
+
+def _enclosed_integral(
     density: _AreaDensity,
     ends: _Floats,
     parts: list[_Part],
     closed: bool,
-    allowed_m2: float,
+    allowed: float,
     max_points: int,
-) -> float:
-    """Signed area inside the wire of ``parts``, each with an error near ``allowed_m2``.
+) -> _Floats:
+    """Signed integral inside the wire of ``parts``, each with an error near ``allowed``.
 
     For a ``closed`` wire the strips may start anywhere. They start at its lowest ``p``, so
     that a small hole in a large face takes only the strips it covers.
     """
-    area = 0.0
+    integral = np.zeros(())
     points_used = 0
     from_wire: _Floats | None = None
     while parts:
@@ -1135,14 +1278,17 @@ def _enclosed_area_m2(
         if from_wire is None:
             first = int(np.searchsorted(ends, p.min())) - 1 if closed else 0
             from_wire = ends[min(max(first, 0), len(ends) - 2) :]
-        strips = np.zeros(len(p))
         # An edge at a constant q adds nothing.
         used = np.flatnonzero(slope)
-        if len(used):
-            strips[used] = _strips_m2(density, from_wire, p[used], q[used]) * slope[used]
-        values = strips.reshape(t.shape) * size[:, None]
-        totals = values @ _GAUSS_WEIGHTS
-        poor = np.abs(values @ _GAUSS_ERROR_WEIGHTS) > allowed_m2
+        if not len(used):
+            break
+        strips = _strips(density, from_wire, p[used], q[used])
+        values = np.zeros((len(p), *strips.shape[1:]))
+        values[used] = _times(strips, slope[used])
+        values = _times(values.reshape(*t.shape, *strips.shape[1:]), size[:, None])[:, None]
+        totals = _weighted(values, _GAUSS_WEIGHTS)[:, 0]
+        errors = np.abs(_weighted(values, _GAUSS_ERROR_WEIGHTS)[:, 0])
+        poor = errors.reshape(len(parts), -1).max(axis=1) > allowed
         points_per_part = len(from_wire) * len(_GAUSS_NODES) ** 2
         points_used += len(parts) * points_per_part
         if points_used + 2 * int(poor.sum()) * points_per_part > max_points:
@@ -1150,7 +1296,7 @@ def _enclosed_area_m2(
         split: list[_Part] = []
         for i, (outline, start, end) in enumerate(parts):
             if not poor[i]:
-                area += outline.sign * float(totals[i])
+                integral = integral + outline.sign * totals[i]
                 continue
             order = np.argsort(t[i])
             cuts = sorted(outline.crossings(t[i][order], points[i][order], density)) or [
@@ -1158,7 +1304,24 @@ def _enclosed_area_m2(
             ]
             split += [(outline, a, b) for a, b in itertools.pairwise((start, *cuts, end))]
         parts = split
-    return area
+    return integral
+
+
+def _face_area(face: TopoDS_Face, allowed_m2: float, max_points: int) -> _Floats | None:
+    density = _AreaDensity(BRepAdaptor_Surface(face, True))
+    return _face_integral(face, density, allowed_m2, max_points)
+
+
+def _or_none(integrate: Callable[..., _Floats | None], *args: object) -> _Floats | None:
+    """The result of ``integrate``, or ``None`` when OCCT fails or it is not finite."""
+    try:
+        integral = integrate(*args)
+    except Exception as exc:
+        # OCCT exceptions have no common base class but Exception; see :func:`_occt_errors`.
+        if not type(exc).__module__.startswith("OCP."):
+            raise
+        return None
+    return integral if integral is not None and np.isfinite(integral).all() else None
 
 
 def _fixed_area_m2(shape: TopoDS_Shape) -> float:
@@ -1188,16 +1351,8 @@ def _free_form_area_m2(shape: TopoDS_Shape) -> float | None:
     for face, face_fixed_m2 in zip(faces, fixed_m2, strict=True):
         # These add up to the precision of the whole; a small face need not be as exact.
         allowed_m2 = _FREE_FORM_AREA_RTOL * (abs(face_fixed_m2) + mean_m2) / 2.0
-        face_m2: float | None = None
-        try:
-            face_m2 = _face_area_m2(face, allowed_m2, max_points)
-        except Exception as exc:
-            # OCCT exceptions have no common base class but Exception; see :func:`_occt_errors`.
-            if not type(exc).__module__.startswith("OCP."):
-                raise
-        if face_m2 is None or not math.isfinite(face_m2):
-            face_m2 = face_fixed_m2
-        areas_m2.append(face_m2)
+        integral = _or_none(_face_area, face, allowed_m2, max_points)
+        areas_m2.append(face_fixed_m2 if integral is None else float(integral))
     return math.fsum(areas_m2)
 
 
@@ -1218,6 +1373,125 @@ def area_m2(shape: TopoDS_Shape) -> float:
     if free_form_m2 is not None:
         return free_form_m2
     return _fixed_area_m2(shape)
+
+
+def _face_moments(
+    face: TopoDS_Face,
+    reference: gp_Pnt,
+    size_m: float,
+    of_surface: bool,
+    allowed: float,
+    max_points: int,
+) -> _Floats | None:
+    """The moments of :class:`_MomentDensity` over ``face``, or ``None``: see :func:`_outlines`."""
+    density = _MomentDensity(
+        BRepAdaptor_Surface(face, True), np.array(_xyz(reference)), size_m, of_surface=of_surface
+    )
+    moments = _face_integral(face, density, allowed, max_points)
+    if moments is not None and not of_surface and face.Orientation() == TopAbs_REVERSED:
+        return -moments
+    return moments
+
+
+def _fixed_face_moments(
+    face: TopoDS_Face, reference: gp_Pnt, size_m: float, of_surface: bool
+) -> _Floats:
+    """The moments of :func:`_face_moments` by OCCT's fixed Gauss rule."""
+    if of_surface:
+        properties = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, properties)
+    elif _has_wires(face):
+        properties = BRepGProp_Vinert(BRepGProp_Face(face), BRepGProp_Domain(face), reference)
+    else:
+        properties = BRepGProp_Vinert(BRepGProp_Face(face), reference)
+    mass = properties.Mass()
+    center = np.array(_xyz(properties.CentreOfMass())) - _xyz(reference)
+    inertia = properties.MatrixOfInertia()
+    about_center = np.array([[inertia.Value(i, j) for j in (1, 2, 3)] for i in (1, 2, 3)])
+    # From the inertia matrix, trace(S) I - S, back to the matrix S of the second moments.
+    second = np.trace(about_center) / 2.0 * np.eye(3) - about_center
+    second += mass * np.outer(center, center)
+    pairs = [second[i, j] for i, j in _SECOND_MOMENTS]
+    unit = size_m**2 if of_surface else size_m**3
+    return np.array([mass, *(mass * center / size_m), *(np.array(pairs) / size_m**2)]) / unit
+
+
+_SECOND_MOMENTS: Final = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
+"""The axes of the second moments of :class:`_MomentDensity`, in their order."""
+
+
+def _free_form_center_and_inertia(
+    shape: TopoDS_Shape, *, of_surface: bool
+) -> tuple[Vector3, list[float]] | None:
+    """As :func:`center_and_inertia`, integrated adaptively, or ``None`` when OCCT's fixed rule
+    has to do, for the reasons of :func:`_free_form_volume_m3`.
+
+    A single face keeps the fixed rule in the cases of :func:`_free_form_area_m2`.
+    """
+    if not of_surface and not _encloses_volume(shape):
+        return None
+    found = _free_form_faces(shape)
+    if found is None:
+        return None
+    faces, box = found
+    low, high = box.CornerMin(), box.CornerMax()
+    reference = gp_Pnt(*((a + b) / 2.0 for a, b in zip(_xyz(low), _xyz(high), strict=True)))
+    size_m = low.Distance(high)
+    if not size_m > 0.0:
+        return None
+    fixed = [_fixed_face_moments(face, reference, size_m, of_surface) for face in faces]
+    whole = math.fsum(abs(float(moments[0])) for moments in fixed)
+    if not (math.isfinite(whole) and whole > 0.0):
+        return None
+    max_points = max(_AREA_MAX_POINTS // len(faces), _AREA_MIN_POINTS)
+    total = np.zeros(10)
+    for face, face_fixed in zip(faces, fixed, strict=True):
+        # As in :func:`_free_form_area_m2`: these add up to the precision of the whole.
+        allowed = _FREE_FORM_AREA_RTOL * (abs(float(face_fixed[0])) + whole / len(faces)) / 2.0
+        moments = _or_none(_face_moments, face, reference, size_m, of_surface, allowed, max_points)
+        total += face_fixed if moments is None else moments
+
+    mass = float(total[0])
+    if mass == 0.0:
+        return None
+    center = total[1:4] / mass
+    second = np.empty((3, 3))
+    for (i, j), value in zip(_SECOND_MOMENTS, total[4:], strict=True):
+        second[i, j] = second[j, i] = value
+    second -= mass * np.outer(center, center)
+    inertia = (np.trace(second) * np.eye(3) - second) * size_m ** (4 if of_surface else 5)
+    if not (np.isfinite(center).all() and np.isfinite(inertia).all()):
+        return None
+    x, y, z = (np.array(_xyz(reference)) + center * size_m).tolist()
+    return (x, y, z), inertia.ravel().tolist()
+
+
+def center_and_inertia(
+    shape: TopoDS_Shape, *, of_surface: bool = False
+) -> tuple[Vector3, list[float]]:
+    """Center of mass of ``shape`` in meters, and its inertia matrix about that point, by rows.
+
+    They are those of the volume for a density of 1 (the matrix in m5), or with ``of_surface``
+    those of the faces for a mass of 1 per area (the matrix in m4).
+
+    A shape with only planes, cylinders, cones, spheres and tori gets the values of OCCT's fixed
+    Gauss rule. A shape with free-form faces is integrated as in :func:`area_m2`, because the
+    fixed rule has the same error for them as for the area and the volume: up to 6e-5 m on
+    primitives with holes converted to NURBS (#2716).
+    """
+    free_form = _free_form_center_and_inertia(shape, of_surface=of_surface)
+    if free_form is not None:
+        return free_form
+    properties = GProp_GProps()
+    if of_surface:
+        BRepGProp.SurfaceProperties_s(shape, properties)
+    else:
+        BRepGProp.VolumeProperties_s(shape, properties)
+    inertia = properties.MatrixOfInertia()
+    return (
+        _xyz(properties.CentreOfMass()),
+        [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
+    )
 
 
 @dataclass(frozen=True)
