@@ -930,7 +930,9 @@ def test_on_a_low_screen_focus_starts_on_the_first_checkbox_and_shows_on_the_tex
     QTest.keyClick(dialog.spacing_check, Qt.Key.Key_Tab)
     assert _focused(qapp, dialog) is area
     with_focus = dialog.grab().toImage()
-    dialog.wall_check.setFocus()
+    # With the keyboard: after setFocus() the style draws no focus frame at all.
+    QTest.keyClick(area, Qt.Key.Key_Backtab)
+    assert _focused(qapp, dialog) is dialog.spacing_check
     area.verticalScrollBar().setValue(0)
     without_focus = dialog.grab().toImage()
     changed = [
