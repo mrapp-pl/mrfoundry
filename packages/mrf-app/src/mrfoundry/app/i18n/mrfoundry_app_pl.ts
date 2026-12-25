@@ -931,6 +931,10 @@
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
+        <translation>{share} % powierzchni leży na przekrojach cieńszych niż {thickness} mm; dopuszcza się najwyżej {limit} %.</translation>
+    </message>
+    <message>
         <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} % (at most {limit} % allowed), and the modulus carries this error. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
     </message>

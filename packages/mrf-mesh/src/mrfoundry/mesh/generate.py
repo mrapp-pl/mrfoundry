@@ -239,6 +239,7 @@ from mrfoundry.mesh.fill_check import (
     BoundaryTest,
     FillCheck,
     LocatedFillCheck,
+    SectionShare,
     _rounded_down,
     check_fill,
     fill_check_warnings,
@@ -822,7 +823,7 @@ class _FillSource:
 
     def thinner_section(
         self, grid: VoxelGrid, estimate: WallEstimate, min_voxels: float
-    ) -> float | None:
+    ) -> SectionShare | None:
         """A section thinner than the estimate allows, which its ridges do not show.
 
         The estimate states that the thinnest wall lies within its uncertainty ``u`` of
@@ -837,8 +838,11 @@ class _FillSource:
         The surface is sampled as for a grid with ``(t - u) / min_voxels`` voxels (but not
         finer than ``grid``): the threshold then spans ``min_voxels`` of them, so the samples
         are as dense relative to it as those of the thin-section measure of the fill check
-        relative to its threshold of ``min_voxels`` voxels of the grid. Sampling as densely
-        as the grid would only add cost: on the 0.3 mm grid of a 12 mm web it took 1.2 s.
+        relative to its threshold of ``min_voxels`` voxels of the grid. On a large threshold
+        that is too few points for a share near the tolerance, so a minimum number is taken,
+        and the order of the triangles in the file does not matter (issue #2618). Sampling
+        as densely as the grid would only add cost: on the 0.3 mm grid of a 12 mm web it
+        took 1.2 s.
 
         Args:
             grid: The grid the estimate was taken on.
@@ -846,9 +850,10 @@ class _FillSource:
             min_voxels: Required voxels across the thinnest wall.
 
         Returns:
-            The section thickness at the tolerated share, or ``None`` when there is no such
-            section, the estimate states no uncertainty (it then has too few voxels and is
-            warned about) or the material side of the triangles is not known.
+            The share of the surface on sections thinner than ``t - u``, with the section
+            thickness at the tolerated share, or ``None`` when there is no such section, the
+            estimate states no uncertainty (it then has too few voxels and is warned about) or
+            the material side of the triangles is not known.
         """
         uncertainty = estimate.uncertainty_m
         if self.inward_normals is None or uncertainty is None:
@@ -863,8 +868,9 @@ class _FillSource:
             lower,
             (sample_m, sample_m, sample_m),
             on_boundary=self.on_boundary,
+            for_warning=True,
         )
-        return None if share.within_tolerance else share.section_m
+        return None if share.within_tolerance else share
 
 
 def _denser_spacing(
@@ -1293,9 +1299,14 @@ def generate_voxel_grid(
             if stable is not False and not any(
                 w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings
             ):
-                section = fill_source.thinner_section(grid, estimate, min_voxels_across_wall)
-                if section is not None:
-                    warnings.append(thinner_section_warning(section, estimate))
+                share = fill_source.thinner_section(grid, estimate, min_voxels_across_wall)
+                if share is not None:
+                    assert share.section_m is not None  # the share exceeds the tolerance
+                    warnings.append(
+                        thinner_section_warning(
+                            share.section_m, estimate, share_text=share.limit_text
+                        )
+                    )
     count: float | None = None
     band_voxels = wall_count_band_voxels(grid)
     wall_too_coarse = False

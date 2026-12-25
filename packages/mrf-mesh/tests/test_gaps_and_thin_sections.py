@@ -15,6 +15,7 @@ from collections.abc import Iterator
 import edt
 import numpy as np
 import pytest
+import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh, t0
@@ -340,6 +341,60 @@ def test_the_thinner_section_share_follows_its_threshold() -> None:
     assert above.section_m == pytest.approx(0.012, rel=1e-6)
     with pytest.raises(ValueError, match="thickness_m"):
         sections_thinner_than(web.triangles_m, inward, 0.0, spacing)
+
+
+_WEDGE_UNIT_M = 2.0**-8
+_WEDGE_CORNERS_M = _WEDGE_UNIT_M * np.array(
+    [(0, 0, 0), (22, 0, 0), (0, 14, 0), (22, 14, 0), (3, 2, 16), (9, 2, 16), (3, 9, 11)]
+)
+"""Corners of the fictitious convex casting of issue #2618, about 86 x 55 x 63 mm."""
+
+
+def _listed_anew(mesh: SurfaceMesh, rng: np.random.Generator) -> SurfaceMesh:
+    """The same triangles in another order, each from another corner."""
+    faces = rng.permutation(mesh.faces)
+    turns = rng.integers(3, size=(len(faces), 1))
+    return SurfaceMesh.from_arrays(
+        mesh.vertices_m, np.take_along_axis(faces, (turns + np.arange(3)) % 3, axis=1)
+    )
+
+
+def test_the_order_of_the_triangles_does_not_decide_about_a_thinner_section() -> None:
+    # Issue #2618: 1.54 % of the surface lies on thinner sections (2 million random points
+    # with exact distances). About 500 points gave 0 to 2.6 %, and 7 of 40 orders the warning.
+    hull = trimesh.convex.convex_hull(_WEDGE_CORNERS_M)
+    wedge = SurfaceMesh.from_arrays(np.asarray(hull.vertices), np.asarray(hull.faces))
+    rng = np.random.default_rng(2618)
+    messages = set()
+    for mesh in (wedge, *(_listed_anew(wedge, rng) for _ in range(8))):
+        (warning,) = (
+            w
+            for w in generate_voxel_grid(mesh, 0.77 * _WEDGE_UNIT_M).warnings
+            if w.quantity == HIDDEN_SECTION_QUANTITY
+        )
+        messages.add(warning.message)
+    (message,) = messages
+    found = re.search(
+        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) m, at", message
+    )
+    assert found is not None, message
+    # Measured: 1.4 %. The samples miss a little of the wedge at its sharp edges.
+    assert float(found[1]) == pytest.approx(1.54, abs=0.2)
+    assert float(found[2]) == pytest.approx(0.03287, abs=1e-5)
+    assert message.count("at most 1% is tolerated") == 1
+
+
+def test_the_share_for_a_warning_is_the_same_for_every_order() -> None:
+    web = _web(0.012, 0.006)
+    rng = np.random.default_rng(1)
+    shares = [
+        sections_thinner_than(
+            mesh.triangles_m, _inward_normals(mesh), 0.02, (0.005,) * 3, for_warning=True
+        )
+        for mesh in (web, *(_listed_anew(web, rng) for _ in range(4)))
+    ]
+    assert len({share.fraction for share in shares}) == 1
+    assert [s.section_m for s in shares] == [pytest.approx(0.012, rel=1e-6)] * len(shares)
 
 
 def _bodies(*boxes: t0.Box, void: t0.Box | None = None) -> SurfaceMesh:
