@@ -26,12 +26,8 @@ package is searched until it is named here."""
 _NO_WARNING_NAMES = {"INPUT_QUANTITIES": "the units of the inputs of a foundry profile"}
 """Constants that are named like quantities of warnings and are something else."""
 
-_TWO_GRIDS = "no tool compares an analysis with one on a finer grid"
 _SOLIDIFICATION = "no tool runs a solidification calculation or reads its results"
 NOT_RETURNED = {
-    "mrfoundry.analysis.convergence": _TWO_GRIDS,
-    "mrfoundry.analysis.feeding_convergence": _TWO_GRIDS,
-    "mrfoundry.analysis.hot_spot_convergence": _TWO_GRIDS,
     "mrfoundry.mesh.material_domain": _SOLIDIFICATION,
     "mrfoundry.rules.riser": "no tool sizes a riser",
     "mrfoundry.solid": _SOLIDIFICATION,

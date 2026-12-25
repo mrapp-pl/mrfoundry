@@ -641,6 +641,7 @@ def test_every_line_of_the_program_is_in_the_words_of_the_language(
         times=" x{}",
         not_listed="hidden {}",
         no_result="failed {}",
+        refused="refused {tool} ({reason})",
         unknown_tool="unknown",
     )
     monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
@@ -656,7 +657,8 @@ def test_every_line_of_the_program_is_in_the_words_of_the_language(
         "S x2 <{twice}>",
         *(f"S <note {n}>" for n in range(MAX_STORED_WARNINGS - 2)),
         "hidden 2",
-        "P failed gating_calculation",
+        "P refused gating_calculation (the project has no mold top, which the levels are measured "
+        "along)",
         "P failed unknown",
     ]
 
@@ -762,7 +764,10 @@ def test_failed_tool_is_named_when_another_one_worked(fine: ToolContext) -> None
     result = _ask(fine, calls, DONE)
     assert result.answer is not None
     (part,) = (part for part in result.answer.parts if part.kind is AnswerPartKind.WARNING)
-    assert part.text == "Warning from the program: gating_calculation gave no result"
+    assert part.text == (
+        "Warning from the program: gating_calculation gave no result: the project has no mold "
+        "top, which the levels are measured along"
+    )
     assert part.call_id == "call-2"
 
 
