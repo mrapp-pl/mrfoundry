@@ -9,6 +9,7 @@ from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     SURFACE_ORIENTATION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
     UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
@@ -26,10 +27,11 @@ def _overlapping_blocks(turned: int) -> SurfaceMesh:
 
 
 def _boxes(bounds: list[_Box], turned: int) -> SurfaceMesh:
-    """Two boxes given by their corners, the first ``turned`` triangles reversed."""
+    """Boxes given by their corners, the first ``turned`` triangles reversed."""
     parts = [trimesh.creation.box(bounds=corners) for corners in bounds]
     vertices = np.vstack([part.vertices for part in parts])
-    faces = np.vstack([parts[0].faces, parts[1].faces + len(parts[0].vertices)])
+    offsets = np.cumsum([0, *(len(part.vertices) for part in parts[:-1])])
+    faces = np.vstack([part.faces + offset for part, offset in zip(parts, offsets, strict=True)])
     faces[:turned] = faces[:turned, ::-1]
     return SurfaceMesh.from_arrays(vertices, faces)
 
@@ -126,13 +128,66 @@ def test_a_contact_of_bodies_does_not_refine_the_automatic_spacing() -> None:
     np.testing.assert_array_equal(found.grid.mask, clean.grid.mask)
 
 
-def test_a_known_orientation_still_refines_for_a_lost_wall() -> None:
-    # The first voxels of 25 mm lose the 10 mm fin on the 200 mm block.
-    fin = [((0.0, 0.0, 0.0), (0.2, 0.2, 0.2)), ((0.05, 0.095, 0.1), (0.15, 0.105, 0.3))]
-    generated = generate_voxel_grid(_boxes(fin, 0), max_cells=2_000_000)
-    assert generated.fill_check is not None
-    assert generated.fill_check.resolved
-    assert generated.grid.max_spacing_m < 0.01
+_BLOCK: _Box = ((0.0, 0.0, 0.0), (0.2, 0.2, 0.2))
+_TIE: list[_Box] = [((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)), ((0.03, 0.01, 0.0), (0.09, 0.07, 0.12))]
+_SAME_GRID: dict[str, list[_Box]] = {
+    # The first voxels of 25 mm lose the 5 mm fin that stands on the block.
+    "fin": [_BLOCK, ((0.05, 0.0975, 0.2), (0.15, 0.1025, 0.3))],
+    "fin_reaching_into_the_block": [_BLOCK, ((0.05, 0.0975, 0.1), (0.15, 0.1025, 0.3))],
+    "gap": [((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)), ((0.051, 0.0, 0.0), (0.1, 0.05, 0.05))],
+    "contact_and_gap": [
+        ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
+        ((0.05, 0.01, 0.01), (0.1, 0.03, 0.03)),
+        ((0.0, 0.051, 0.0), (0.05, 0.1, 0.05)),
+    ],
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SAME_GRID))
+def test_a_lost_wall_or_gap_is_searched_for_as_on_the_repaired_model(name: str) -> None:
+    clean = generate_voxel_grid(_boxes(_SAME_GRID[name], 0), max_cells=1_000_000)
+    found = generate_voxel_grid(_boxes(_SAME_GRID[name], 6), max_cells=1_000_000)
+    assert found.grid.spacing_m == clean.grid.spacing_m
+    assert found.grid.shape == clean.grid.shape
+    assert found.fill_check is not None
+    assert found.fill_check.surface_resolved
+
+
+def test_an_empty_overlap_does_not_stop_the_search_for_a_lost_wall() -> None:
+    fin: _Box = ((0.1, 0.0385, 0.03), (0.18, 0.0415, 0.1))
+    with_fin = generate_voxel_grid(_boxes([*_TIE, fin], 6), max_cells=1_000_000)
+    without = generate_voxel_grid(_boxes(_TIE, 6), max_cells=1_000_000)
+    # The 3 mm fin asks for finer voxels than the 10 mm walls that the overlap leaves.
+    assert with_fin.grid.max_spacing_m < without.grid.max_spacing_m
+    layer = with_fin.grid.mask[
+        int((0.17 - with_fin.grid.origin_m[0]) / with_fin.grid.spacing_m[0]),
+        :,
+        int((0.09 - with_fin.grid.origin_m[2]) / with_fin.grid.spacing_m[2]),
+    ]
+    assert layer.any()
+
+
+def test_the_share_of_lost_surface_rises_before_a_pass_brings_the_wall_back() -> None:
+    # So a pass that does not lower the share is no reason to stop.
+    found = generate_voxel_grid(_boxes(_SAME_GRID["fin"], 6), max_cells=1_000_000)
+    shares = [p.fill_check.unresolved_surface_fraction for p in found.estimate_passes]
+    assert shares[0] < shares[1] < shares[2]
+    assert shares[3] == 0.0
+
+
+def test_a_contact_that_counts_as_a_gap_asks_for_a_repair_first() -> None:
+    contact: list[_Box] = _SAME_GRID["contact_and_gap"][:2]
+    warnings = generate_voxel_grid(_boxes(contact, 6), 2e-3).warnings
+    (warning,) = (w for w in warnings if w.quantity == UNRESOLVED_GAP_QUANTITY)
+    assert "repair the orientation of the triangles in CAD first" in warning.message
+    assert "give a finer voxel spacing" not in warning.message
+
+
+def test_a_closed_gap_of_a_known_orientation_still_asks_for_a_finer_spacing() -> None:
+    warnings = generate_voxel_grid(_boxes(_SAME_GRID["gap"], 0), 6.25e-3).warnings
+    (warning,) = (w for w in warnings if w.quantity == UNRESOLVED_GAP_QUANTITY)
+    assert "give a finer voxel spacing" in warning.message
+    assert "orientation" not in warning.message
 
 
 def test_the_generator_version_tells_these_grids_from_older_ones() -> None:

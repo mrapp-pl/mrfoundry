@@ -76,12 +76,15 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   the grid or a gap that closed on it cannot be seen by the estimate, so only a finer
   grid can bring it back (issue #239: a 5 mm slot between two 30 mm arms closed on the
   11.4 mm grid that used to be accepted, with a distance-field maximum of 32.5 mm instead
-  of 15 mm). Where the triangles are not consistently oriented, this does not refine the
-  grid: the overlap of bodies is then empty at any spacing and a contact of two bodies
-  looks like a closed gap, so the search ended at the cell limit (issue #2571: two
-  overlapping blocks with a longest edge of 120 mm took 99 million cells). The spacing then
-  comes from the walls on the grid alone. The fill check still reports what is missing, and
-  the thinnest wall is then not determined;
+  of 15 mm). Where the triangles are not consistently oriented, places where two faces lie
+  on each other do not count here
+  (:func:`~mrfoundry.mesh.fill_check.finer_grid_can_resolve`): no grid resolves the common
+  face of two overlapping bodies, which is empty on both sides, or the contact of two bodies,
+  so the search ended at the cell limit (issue #2571: two overlapping blocks with a longest
+  edge of 120 mm took 99 million cells). The fill check still reports them, and the thinnest
+  wall is then not determined. The unresolved share itself does not tell whether to go on: a
+  wall can stay lost for several passes, with a rising share, before one brings it back (a
+  5 mm fin on a 200 mm block: 6.2 %, 7.2 % and 7.7 %, then 0);
 * at most ``t / N``, and at most ``h /`` :data:`CONFIRMED_REFINEMENT_RATIO`, while more
   than the tolerated share of the surface lies on sections with fewer than ``N`` voxels
   across them (the thin-section measure of :mod:`mrfoundry.mesh.fill_check`, threshold
@@ -97,8 +100,7 @@ the last earlier one with at least ``N`` voxels across it on a grid that resolve
 solid (so never from an estimate on the same grid, on a too coarse one or on one that lost
 part of the solid), (2) no hidden ridge is too shallow, (3) ``h <= s``, and (4) the grid
 resolves the whole solid and every section with ``N`` voxels (in this module, "resolves
-the whole solid" for a pass means both; without a consistent orientation neither is asked
-for, as above).
+the whole solid" for a pass means both, leaving out what no grid resolves, as above).
 When the accepted grid is finer than needed (``h`` more than :data:`MAX_OVERRESOLUTION`
 below ``s``) and shows no hidden ridge, one more pass at ``s`` is tried; it is kept when it
 confirms the estimate with at least ``N`` voxels, otherwise the finer grid is kept. To
@@ -207,7 +209,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.shells import MaterialBoundary, find_shells
+from mrfoundry.geometry.shells import MaterialBoundary, ParitySurface, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
@@ -231,6 +233,7 @@ from mrfoundry.mesh.fill_check import (
     _rounded_down,
     check_fill,
     fill_check_warnings,
+    finer_grid_can_resolve,
     locate_fill_check,
     sections_thinner_than,
     thin_section_warnings,
@@ -721,6 +724,8 @@ class _FillSource:
     mesh_volume_m3: float | None
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
+    separates: BoundaryTest
+    """Where the surface separates inside and outside by the parity rule."""
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -748,7 +753,7 @@ class _FillSource:
         on_boundary: BoundaryTest | None = None
         if len(structure.shells) > 1:
             on_boundary = MaterialBoundary(surface_mesh, structure)
-        return cls(triangles, weights, volume, inward, on_boundary)
+        return cls(triangles, weights, volume, inward, on_boundary, ParitySurface(surface_mesh))
 
     def fill(self, layout: GridLayout) -> MaterialFill:
         return fill_material(self.triangles_m, layout, self.face_weights)
@@ -782,6 +787,14 @@ class _FillSource:
             on_boundary=self.on_boundary,
             thin_section_m=thin_section_m,
         )
+
+    def finer_grid_helps(self, grid: VoxelGrid, fill: FillCheck) -> bool:
+        """Whether the grid lost part of the solid or a gap that a finer grid can bring back."""
+        if fill.resolved:
+            return False
+        if self.face_weights is not None:
+            return True
+        return finer_grid_can_resolve(grid, self.triangles_m, self.separates)
 
     def locate(self, grid: VoxelGrid, thin_section_m: float | None) -> LocatedFillCheck:
         """The fill check located on the triangles; arguments as in :meth:`check`."""
@@ -883,21 +896,6 @@ def _denser_spacing(
     return _rounded_down(section_m / min_voxels), False
 
 
-def _finer_grid_may_restore(fill: FillCheck) -> bool:
-    """Whether a finer grid is tried because the grid lost part of the solid or a gap.
-
-    Not without a consistent orientation (the fill check then has no reference volume): the
-    overlap of bodies is empty at any spacing and cannot be told from a wall that vanished,
-    nor a contact of bodies from a gap that closed (issue #2571).
-    """
-    return fill.mesh_volume_m3 is not None and not fill.resolved
-
-
-def _pass_resolved(fill: FillCheck) -> bool:
-    """Whether a pass grid needs no refinement for lost solid, closed gaps or thin sections."""
-    return not _finer_grid_may_restore(fill) and fill.sections_resolved
-
-
 def _auto_spacing(
     fill_source: _FillSource,
     bounds: NDArray[np.float64],
@@ -940,7 +938,8 @@ def _auto_spacing(
         grid = filled.grid
         estimate = fill_source.estimate(grid, parallel)
         fill = fill_source.check(filled, min_voxels * grid.max_spacing_m)
-        resolved = _pass_resolved(fill)
+        lost = fill_source.finer_grid_helps(grid, fill)
+        resolved = not lost and fill.sections_resolved
         current = _Pass(grid, estimate, fill, spacing, used, limited, index)
         change: float | None = None
         laid_out = (grid.shape, grid.spacing_m)
@@ -1004,7 +1003,7 @@ def _auto_spacing(
             refining=estimated_before,
             confirmed=confirmed,
         )
-        if _finer_grid_may_restore(fill):
+        if lost:
             # A wall that vanished from the grid or a gap that closed on it: only a finer
             # grid can bring it back.
             spacing = min(spacing, grid.max_spacing_m / UNRESOLVED_REFINEMENT_RATIO)

@@ -129,6 +129,7 @@ __all__ = [
     "SectionShare",
     "check_fill",
     "fill_check_warnings",
+    "finer_grid_can_resolve",
     "locate_fill_check",
     "sections_thinner_than",
     "thin_section_warnings",
@@ -718,6 +719,35 @@ def check_fill(
     )
 
 
+def finer_grid_can_resolve(
+    grid: VoxelGrid, triangles_m: NDArray[np.float64], separates: BoundaryTest
+) -> bool:
+    """Whether a finer grid can bring back surface or gaps that ``grid`` does not resolve.
+
+    For a surface whose triangles are not consistently oriented (issue #2571). The parity rule
+    then fills the grid, and where two faces lie on each other the parity is the same on both
+    sides (:class:`~mrfoundry.geometry.shells.ParitySurface`): no grid puts an inside voxel
+    next to the common face of two overlapping bodies, or an outside voxel next to a contact.
+    These samples are left out of the surface and the gap measure of the module docstring.
+    What is left is a wall that vanished or a gap that closed.
+
+    Args:
+        grid: The voxel grid, filled by the parity rule.
+        triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
+        separates: Which surface points separate the inside from the outside.
+
+    Returns:
+        Whether one of the two shares, without those samples, exceeds
+        :data:`UNRESOLVED_SURFACE_TOLERANCE`.
+    """
+    samples = _Samples.of(triangles_m, grid.spacing_m)
+    surface = _Boundary(samples.points, samples.index, separates)
+    flags = _neighborhood_flags(grid, samples.points, surface)
+    lost = np.flatnonzero(flags.without_inside)
+    counts = np.count_nonzero(surface.of(lost)), np.count_nonzero(flags.without_outside)
+    return bool(max(counts) > UNRESOLVED_SURFACE_TOLERANCE * len(samples.points))
+
+
 @dataclass(frozen=True, eq=False)
 class LocatedFillCheck:
     """The surface, gap and thin-section measures located on the surface triangles.
@@ -1008,6 +1038,16 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
         gap_text = percent_above_limit_text(
             check.unresolved_gap_fraction, UNRESOLVED_SURFACE_TOLERANCE
         )
+        cause = (
+            "gaps narrower than a voxel are closed on the grid, which joins the metal on both "
+            "sides; give a finer voxel spacing, or merge separate bodies that should touch in CAD"
+        )
+        if check.mesh_volume_m3 is None:
+            cause = (
+                "bodies touch there, or gaps narrower than a voxel are closed on the grid; repair "
+                "the orientation of the triangles in CAD first, because a finer voxel spacing does "
+                "not change this where bodies touch"
+            )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -1017,9 +1057,7 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                 message=(
                     f"{prefix}: {gap_text} of its surface has no "
                     f"voxel outside the solid within one voxel (at most "
-                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps narrower than a "
-                    "voxel are closed on the grid, which joins the metal on both sides; give a "
-                    "finer voxel spacing, or merge separate bodies that should touch in CAD"
+                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so {cause}"
                 ),
             )
         )

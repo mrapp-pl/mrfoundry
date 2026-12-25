@@ -12,6 +12,7 @@ from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mes
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     MaterialBoundary,
+    ParitySurface,
     Shell,
     ShellRole,
     ShellStructure,
@@ -1393,3 +1394,34 @@ def test_broken_mesh_of_many_shells_is_counted_without_the_shell_tests(
     warning = check_surface_mesh(mesh, source_unit="m")[-1]
     assert warning.code is ImportWarningCode.NOT_WATERTIGHT
     assert f"the surface has {count} separate shells" in warning.message
+
+
+@pytest.mark.parametrize(
+    ("second", "contact"),
+    [
+        ([[1.0, 0.0, 0.0], [2.0, 1.0, 1.0]], (1.0, 0.4, 0.3)),
+        ([[0.25, 0.25, 0.0], [0.75, 0.75, 2.0]], (0.45, 0.6, 0.0)),
+    ],
+    ids=["touching", "common_bottom"],
+)
+def test_the_parity_does_not_change_where_two_faces_lie_on_each_other(
+    second: list[list[float]], contact: tuple[float, float, float]
+) -> None:
+    # Issue #2571. Turned triangles do not change the answer.
+    parts = [
+        trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]),
+        trimesh.creation.box(bounds=second),
+    ]
+    vertices = np.vstack([part.vertices for part in parts])
+    faces = np.vstack([parts[0].faces, parts[1].faces + len(parts[0].vertices)])
+    faces[:5] = faces[:5, ::-1]
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    free = (0.0, 0.4, 0.3)
+    for point, expected in ((contact, False), (free, True)):
+        at = np.array([point])
+        corners = mesh.triangles_m
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        heights = np.einsum("ij,ij->i", corners[:, 0] - at, normals)
+        # The first triangle in the plane of the point: only its normal is used.
+        k = int(np.flatnonzero(np.abs(heights) < 1e-12)[0])
+        assert ParitySurface(mesh)(at, np.array([k])).tolist() == [expected]

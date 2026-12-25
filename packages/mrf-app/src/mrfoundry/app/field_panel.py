@@ -717,8 +717,10 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them can be too large. Give a finer voxel "
-                "spacing."
+                "closed and the distance field next to them can be too large. If another warning "
+                "says that the triangles are not consistently oriented, repair that first: bodies "
+                "that touch then count as a closed gap, whatever the spacing. Otherwise give a "
+                "finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
             return self.tr(

@@ -545,7 +545,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
-  solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
+  solid nearby ..." (gap check) If the triangles are not consistently oriented, repair that first:
+  bodies that touch then count as a closed gap, whatever the spacing. Otherwise a gap narrower than a
+  voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
   helps; giving the thinnest wall does not. The text says that the distance field next to the gap
   can be too large. That holds for a gap between two separate bodies, where the distance is measured
@@ -564,8 +566,6 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
-  The automatic spacing of such a model comes only from the walls that are on the voxel grid. It is
-  not refined to look for missing walls or closed gaps, and other warnings name what is missing.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
