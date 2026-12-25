@@ -167,7 +167,10 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
 that the distance field was stored by an older distance analysis; run **Analyze** again and use the
-new analysis (the old entry stays in the list).
+new analysis (the old entry stays in the list). They do the same for an analysis from before the
+program turned triangles that face the wrong way at import, of a model that has such triangles: the
+overlap of two bodies was then empty in the voxel grid, so the necks, the radii and the modulus can
+be much too small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
@@ -289,8 +292,8 @@ reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
 give the first warning although the voxel volume is right; a finer spacing clears it.
-On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
-bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked:
+parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so
 the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
 If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
 cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of

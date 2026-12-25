@@ -63,7 +63,9 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
+    UNTURNED_TRIANGLES_QUANTITY,
     outdated_analysis_version,
+    predates_triangle_repair,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -506,6 +508,13 @@ class FieldPanel(QDockWidget):
                     "run the analysis again."
                 ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
             )
+        if predates_triangle_repair(analysis.record):
+            lines.append(
+                self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                )
+            )
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
@@ -732,6 +741,13 @@ class FieldPanel(QDockWidget):
                 "the necks, the feeding routes and the padding advice taken from it can be wrong. "
                 "Run the analysis again."
             ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
+        if warning.quantity == UNTURNED_TRIANGLES_QUANTITY:
+            return self.tr(
+                "The analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
+                "at import, and the model has such triangles: the modulus, the hot spots, the "
+                "feeding zones, the necks, the feeding routes and the padding advice can be wrong. "
+                "Run the analysis again."
+            )
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
             return self.tr(
@@ -868,7 +884,8 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
             # Only the overlap gives a (not positive) reference volume; inconsistently oriented
-            # triangles give none.
+            # triangles give none. "Parts" are separate bodies, or parts of one body that runs
+            # through itself: the warning does not tell which.
             if warning.value is None:
                 return self.tr(
                     "The solidification modulus cannot be checked: the triangles of the surface "
@@ -876,8 +893,8 @@ class FieldPanel(QDockWidget):
                     "and the voxel volume has no reference volume. Repair the model."
                 )
             return self.tr(
-                "The solidification modulus cannot be checked: the bodies of the model overlap, "
-                "and the voxel grid counts more overlap than the bodies have volume, so the voxel "
+                "The solidification modulus cannot be checked: parts of the model overlap, "
+                "and the voxel grid counts more overlap than the parts have volume, so the voxel "
                 "volume has no reference volume. Repair the model or give a finer voxel spacing."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
@@ -1198,11 +1215,13 @@ class FieldPanel(QDockWidget):
                 height=self.mm(height) if height is not None else "?",
             )
         if warning.quantity == FILL_VOLUME_QUANTITY:
+            # Also for one body that runs through itself, as with the modulus above.
             return self.tr(
-                "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
-                "effective head computed from them, are not those of the casting. If a body inside "
-                "another one is meant as a void, its normals must point into the void; do not "
-                "merge it. Merge the other bodies in CAD if they form one casting."
+                "Parts or voids of the model overlap or are turned inside out, so the volumes of "
+                "the fill profile, and an effective head computed from them, are not those of the "
+                "casting. If a part inside the metal is meant as a void, its normals must point "
+                "into the void; do not merge it. Join the other parts that overlap into one solid "
+                "in CAD if they form one casting, or repair a part that is turned inside out."
             )
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(

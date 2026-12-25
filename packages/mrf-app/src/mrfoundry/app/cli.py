@@ -102,7 +102,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
@@ -143,6 +143,7 @@ if TYPE_CHECKING:
     # The model readers, the report and the workflow are imported in the commands that use
     # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
     # model (``mrf profile``, ``mrf hardware``) do not need.
+    from mrfoundry.geometry import ImportWarning
     from mrfoundry.geometry.model_readers import ReaderRegistry
     from mrfoundry.project import LoadedProject
     from mrfoundry.workflow import ImportResult
@@ -596,7 +597,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
     result = import_casting_model(model, unit, registry=registry, unit_assumed=unit_assumed)
-    _print_warnings(result, err)
+    _print_warnings(result.warnings, err)
     project = create_project_from_import(result, output, name=args.name, overwrite=args.force)
     print(f"created {output}", file=out)
     print(f"project: {project.name}", file=out)
@@ -659,8 +660,8 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"mold top: {_mold_top_text(reference.mold_orientation)}", file=out)
         print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
-        _print_warnings(result, err)
-        _print_model(result, out, unit_assumed=unit_was_assumed(loaded))
+        _print_warnings(result.warnings, err)
+        _print_model(result, out, unit_assumed=unit_was_assumed(loaded, result))
     for name, content in loaded.cad_files.items():
         digest = hashlib.sha256(content).hexdigest()
         print(f"cad file: {name} ({len(content)} bytes, SHA-256 {digest})", file=out)
@@ -732,8 +733,8 @@ def _print_model(result: ImportResult, out: TextIO, *, unit_assumed: bool = Fals
         print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
 
 
-def _print_warnings(result: ImportResult, err: TextIO) -> None:
-    for warning in result.warnings:
+def _print_warnings(warnings: Iterable[ImportWarning], err: TextIO) -> None:
+    for warning in warnings:
         print(f"warning: {warning.message}", file=err)
 
 

@@ -16,6 +16,7 @@ import stat
 from pathlib import Path
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.app.analysis_version_text import predates_triangle_repair
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.app.path_checks import path_exists, path_is_file
@@ -203,6 +204,7 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
         for_print=fmt == "pdf",
         current_modulus_version=current_modulus_version(),
         current_analysis_version=ANALYSIS_VERSION,
+        predates_triangle_repair=predates_triangle_repair,
     )
 
 

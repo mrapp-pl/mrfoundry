@@ -332,7 +332,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # Every text is made before the first one is printed, so an error leaves no partial output.
     mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
-    unit_assumed = unit_was_assumed(loaded)
+    unit_assumed = unit_was_assumed(loaded, imported)
     lines = gating_lines(
         rows,
         inputs=inputs,
