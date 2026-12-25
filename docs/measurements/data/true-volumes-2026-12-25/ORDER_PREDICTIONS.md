@@ -21,7 +21,7 @@ The limit of 10 % is reported as a second column only. Hits, misses, false alarm
 4. The grid fitted to both has at most half as many dangerous runs as the automatic grid, at a cell size within 5 %.
 5. It lowers the median error of the margin by at least a third.
 
-## Amended at 2026-12-25 02:00 UTC, before the first counted case
+## Amended at 2026-12-25 01:56 UTC, before the first counted case
 
 At this time 9 draws were finished and all of them had been skipped (sand, or far from zero), so no result was known.
 
