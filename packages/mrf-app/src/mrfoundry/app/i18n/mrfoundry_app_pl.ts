@@ -3293,7 +3293,7 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>Triangles turned: {count}.</source>
-        <translation>Liczba obróconych trójkątów: {count}.</translation>
+        <translation>Liczba odwróconych trójkątów: {count}.</translation>
     </message>
     <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>

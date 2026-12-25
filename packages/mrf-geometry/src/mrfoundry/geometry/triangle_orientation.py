@@ -63,6 +63,7 @@ from mrfoundry.geometry.shells import (
     _INSIDE_OFFSET_FRACTION,
     _PIERCE_TOLERANCE_FRACTION,
     ShellRole,
+    ShellStructure,
     _enclosures,
     _ShellGeometry,
     _surfaces_cross,
@@ -84,6 +85,18 @@ _SHELLS_NAMED: Final = 3
 """Number of repaired shells the warning describes; it gives the number of the others."""
 
 
+_CHECK_ROLES: Final = "check that no cavity was taken for a body and no body for a cavity"
+
+
+def _counted(cavities: int, bodies: int) -> str:
+    """For example "2 cavities and 1 body"; a count of zero is left out."""
+    return " and ".join(
+        f"{count} {one if count == 1 else many}"
+        for count, one, many in ((cavities, "cavity", "cavities"), (bodies, "body", "bodies"))
+        if count
+    )
+
+
 @dataclass(frozen=True)
 class RepairedShell:
     """A repaired shell whose direction decides between cavity and metal.
@@ -95,7 +108,12 @@ class RepairedShell:
         center_m: Center of its bounding box.
         extent_m: Edge lengths of its bounding box.
         inside_another: Whether it lies completely inside another shell.
-        crosses_another: Whether it lies partly inside another shell.
+        bodies_crossed: Number of shells it lies partly in, or that lie partly in it, that were
+            taken for bodies.
+        cavities_crossed: Number of such shells that were taken for cavities.
+        crossing_undecided: Whether the opposite direction of this shell would change the role of
+            this shell or of one it crosses. Only examined for the shells the warning describes;
+            ``True`` for the others that cross a shell.
         bodies_inside: Number of shells completely inside it that were taken for bodies.
         cavities_inside: Number of shells completely inside it that were taken for cavities.
     """
@@ -106,7 +124,9 @@ class RepairedShell:
     center_m: tuple[float, float, float]
     extent_m: tuple[float, float, float]
     inside_another: bool
-    crosses_another: bool
+    bodies_crossed: int
+    cavities_crossed: int
+    crossing_undecided: bool
     bodies_inside: int
     cavities_inside: int
 
@@ -121,25 +141,24 @@ class RepairedShell:
             found.append(
                 f"lies inside another one and was taken for {taken} (check that it is not {other})"
             )
-        if self.crosses_another:
+        if self.cavities_crossed or (void and self.bodies_crossed):
+            itself = "" if self.inside_another else f", and was itself taken for {taken}"
             found.append(
-                "crosses another one and was taken for a cavity (check that it is not a body)"
-                if void
-                else "overlaps another one, as a riser sunk into a casting does, and was taken for "
+                "crosses other shells, which were taken for "
+                f"{_counted(self.cavities_crossed, self.bodies_crossed)}{itself} ({_CHECK_ROLES})"
+            )
+        elif self.bodies_crossed:
+            text = (
+                "overlaps another one, as a riser sunk into a casting does, and was taken for "
                 "metal like it"
             )
+            if self.crossing_undecided:
+                text += " (check that neither of them is a cavity)"
+            found.append(text)
         if self.bodies_inside or self.cavities_inside:
-            counts = [
-                f"{count} {one if count == 1 else many}"
-                for count, one, many in (
-                    (self.cavities_inside, "cavity", "cavities"),
-                    (self.bodies_inside, "body", "bodies"),
-                )
-                if count
-            ]
             found.append(
-                f"contains other shells, which were taken for {' and '.join(counts)} (check that "
-                "no cavity was taken for a body and no body for a cavity)"
+                "contains other shells, which were taken for "
+                f"{_counted(self.cavities_inside, self.bodies_inside)} ({_CHECK_ROLES})"
             )
         if not found:
             found.append(
@@ -234,7 +253,8 @@ def orient_triangles(mesh: SurfaceMesh) -> OrientedSurface:
         return unchanged
     turned ^= (difference > 0.0)[shell]
     repaired = replace(mesh, faces=np.where(turned[:, None], faces[:, ::-1], faces))
-    agreeing = np.maximum(wrong, total - wrong) / total
+    # A closed shell can have no area; it is never mixed here, as that is a tie.
+    agreeing = np.maximum(wrong, total - wrong) / np.where(total > 0.0, total, 1.0)
     relations = _Relations(repaired, shell)
     rows = np.flatnonzero(mixed).tolist()
     related = {k: relation for k in rows if (relation := relations.of(k)) is not None}
@@ -286,7 +306,7 @@ class _Relation:
     """Where a shell lies in relation to the others."""
 
     inside: bool = False
-    crosses: bool = False
+    crosses: list[int] = field(default_factory=list)
     contains: list[int] = field(default_factory=list)
 
 
@@ -339,7 +359,7 @@ class _Relations:
                 or _surfaces_cross(own, other, tolerance, offset)
                 or _surfaces_cross(other, own, tolerance, offset)
             ):
-                found.crosses = True
+                found.crosses.append(j)
             elif within.any():
                 found.inside = True
             elif around.any():
@@ -381,11 +401,19 @@ def _described(
         return ()
     structure = find_shells(mesh)
 
-    def role(k: int) -> ShellRole:
-        return structure.shells[int(structure.face_shell[relations.members[k][0]])].role
+    def role(k: int, among: ShellStructure = structure) -> ShellRole:
+        return among.shells[int(among.face_shell[relations.members[k][0]])].role
+
+    def undecided(k: int, crossed: list[int]) -> bool:
+        faces = np.array(mesh.faces)
+        faces[relations.members[k]] = faces[relations.members[k], ::-1]
+        opposite = find_shells(replace(mesh, faces=faces))
+        return any(role(j) is not role(j, opposite) for j in (k, *crossed))
 
     found = []
-    for k, relation in sorted(related.items(), key=lambda item: float(agreeing[item[0]])):
+    weakest_first = sorted(related.items(), key=lambda item: float(agreeing[item[0]]))
+    for place, (k, relation) in enumerate(weakest_first):
+        crossed = [role(j) for j in relation.crosses]
         inside = [role(j) for j in relation.contains]
         low, high = relations.low[k], relations.high[k]
         cx, cy, cz = (0.5 * (low + high)).tolist()
@@ -398,7 +426,10 @@ def _described(
                 center_m=(cx, cy, cz),
                 extent_m=(dx, dy, dz),
                 inside_another=relation.inside,
-                crosses_another=relation.crosses,
+                bodies_crossed=crossed.count(ShellRole.BODY),
+                cavities_crossed=crossed.count(ShellRole.VOID),
+                crossing_undecided=bool(crossed)
+                and (place >= _SHELLS_NAMED or undecided(k, relation.crosses)),
                 bodies_inside=inside.count(ShellRole.BODY),
                 cavities_inside=inside.count(ShellRole.VOID),
             )

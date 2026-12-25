@@ -200,7 +200,8 @@ def test_a_shell_inside_another_one_is_named_with_its_role(
     assert shell.agreeing_area_fraction == pytest.approx(max(sides, 6 - sides) / 6)
     assert shell.center_m == pytest.approx((0.06, 0.04, 0.02))
     assert shell.extent_m == pytest.approx((0.02, 0.02, 0.02))
-    assert (shell.inside_another, shell.crosses_another) == (True, False)
+    assert shell.inside_another
+    assert shell.bodies_crossed + shell.cavities_crossed == 0
     (warning,) = result.warnings()
     taken, other = ("a cavity", "a body") if sides < 3 else ("a body", "a cavity")
     assert (
@@ -264,7 +265,7 @@ def test_a_shell_apart_that_decides_whether_the_model_is_inverted_needs_two_thir
     result = orient_triangles(_flipped(mesh, 2 * COUNT + np.arange(150)))
     (shell,) = result.shells_to_check
     assert not shell.inside_another
-    assert not shell.crosses_another
+    assert shell.bodies_crossed + shell.cavities_crossed == 0
     (warning,) = result.warnings()
     assert "its direction decides whether the normals of the whole model count" in warning.message
 
@@ -314,13 +315,70 @@ def test_a_shell_that_crosses_another_one_is_named() -> None:
     result = orient_triangles(_flipped(_joined(bar, across), [0]))
     (shell,) = result.shells_to_check
     assert shell.role is ShellRole.BODY
-    assert (shell.inside_another, shell.crosses_another) == (False, True)
+    assert (shell.inside_another, shell.bodies_crossed) == (False, 1)
     (warning,) = result.warnings()
     assert "overlaps another one, as a riser sunk into a casting does" in warning.message
     assert "cavity" not in warning.message
     touching = orient_triangles(_flipped(CLEAN["touching-bodies"], [0, 15]))
     assert touching.triangles_turned == 2
     assert touching.shells_to_check == ()
+
+
+REACHING_OUT = _subdivided(_inward(_box([0.02, 0.02, 0.02], [0.1, 0.1, 0.14])))
+RIB = _subdivided(_box([0.01, 0.05, 0.05], [0.05, 0.07, 0.07]))
+CHECK = "(check that no cavity was taken for a body and no body for a cavity)"
+
+
+@pytest.mark.parametrize(
+    ("parts", "turned", "role", "text"),
+    [
+        (
+            (CUBE, REACHING_OUT),
+            np.arange(150),
+            ShellRole.BODY,
+            "m overlaps another one, as a riser sunk into a casting does, and was taken for metal "
+            "like it (check that neither of them is a cavity)",
+        ),
+        (
+            (CUBE, REACHING_OUT),
+            np.arange(1),
+            ShellRole.BODY,
+            "m crosses other shells, which were taken for 1 cavity, and was itself taken for a "
+            f"body {CHECK}",
+        ),
+        (
+            (CUBE, REACHING_OUT),
+            np.arange(COUNT, COUNT + 1),
+            ShellRole.VOID,
+            "m crosses other shells, which were taken for 1 body, and was itself taken for a "
+            f"cavity {CHECK}",
+        ),
+        (
+            (CUBE, CAVITY, RIB),
+            np.arange(2 * COUNT, 2 * COUNT + 1),
+            ShellRole.BODY,
+            "m lies inside another one and was taken for a body (check that it is not a cavity), "
+            f"and crosses other shells, which were taken for 1 cavity {CHECK}",
+        ),
+    ],
+    ids=["cavity-taken-for-a-body", "cavity-kept", "cavity-repaired", "rib-in-a-cavity-wall"],
+)
+def test_the_warning_gives_the_roles_of_crossing_shells(
+    parts: tuple[Part, ...], turned: NDArray[np.int64], role: ShellRole, text: str
+) -> None:
+    result = orient_triangles(_flipped(_joined(*parts), turned))
+    (shell,) = result.shells_to_check
+    assert shell.role is role
+    (warning,) = result.warnings()
+    assert warning.message.endswith(text)
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_closed_shell_without_area_is_accepted() -> None:
+    corners = [[0.2, 0.0, 0.0], [0.21, 0.0, 0.0], [0.22, 0.0, 0.0]]
+    line = trimesh.Trimesh(corners, [[0, 1, 2], [0, 2, 1]], process=False)
+    result = orient_triangles(_flipped(_joined(BLOCK, line), [0]))
+    assert result.triangles_turned == 1
 
 
 @pytest.mark.parametrize("flipped", [0, 12], ids=["plate", "needle"])
@@ -330,7 +388,7 @@ def test_a_crossing_is_found_from_both_shells(flipped: int) -> None:
     plate = _box([-0.05, -0.05, -0.002], [0.05, 0.05, 0.002])
     needle = _box([0.029, -0.011, -0.1], [0.031, -0.009, 0.1])
     (shell,) = orient_triangles(_flipped(_joined(plate, needle), [flipped])).shells_to_check
-    assert shell.crosses_another
+    assert shell.bodies_crossed == 1
 
 
 def test_the_warning_names_a_few_shells_and_counts_the_others() -> None:
