@@ -107,12 +107,17 @@ _EDGE_HALVINGS: Final = 4
 software limit: it changes the time, not the bound on the error."""
 
 _MANY_TRIANGLES: Final = 1000
-"""From so many triangles near the other body on, :data:`_EDGE_HALVINGS_OF_MANY` holds: measuring
-triangles against each other takes the product of their numbers. Below it, the gap of plain bodies
-is measured and not bounded. A software limit, as above."""
+"""From so many triangles near the other body on, :data:`_FAN_HALVINGS` can hold. Fewer are quick to
+measure, which gives the exact gap for long edges. A software limit, as above."""
 
-_EDGE_HALVINGS_OF_MANY: Final = 8
-"""The limit of the halvings for many triangles, such as the fan of a finely divided round cap."""
+_FAN_HALVINGS: Final = 8
+"""The limit of the halvings for the long edges of a fan, such as a finely divided round cap. The
+boxes of its triangles overlap, so measuring them takes nearly the product of their numbers."""
+
+_FAN_EDGES: Final = 10_000
+"""Up to so many edges are halved :data:`_FAN_HALVINGS` times, which bounds the memory: each edge
+gives up to 256 pieces. The many edges of a fine flat face are measured faster than they are halved,
+because the boxes of its triangles are small. A software limit, as above."""
 
 
 @dataclass(frozen=True)
@@ -125,7 +130,8 @@ class JoinedBodies:
         voxel_faces: Number of voxel faces between a voxel of one and a voxel of the other.
         place_m: The center of one of those faces, the one nearest to the middle of them all.
         gap_m: Smallest distance between the surfaces of the two bodies, anywhere. Never larger than
-            it, and at most 1 % smaller (on meshes much finer than the gap; else exact).
+            it, and at most 1 % smaller (exact for bodies of few triangles with edges much longer
+            than the gap).
     """
 
     bodies: tuple[int, int]
@@ -264,8 +270,8 @@ def _edges_to_measure(
     from_m, to_m = distance_m[ends[:, 0]], distance_m[ends[:, 1]]
     open_edges = np.zeros(len(ends), dtype=bool)
     least_bound_m = math.inf
-    most = _EDGE_HALVINGS if len(faces) < _MANY_TRIANGLES else _EDGE_HALVINGS_OF_MANY
-    for halvings in range(most, -1, -1):
+    halvings = _FAN_HALVINGS if len(faces) >= _MANY_TRIANGLES else _EDGE_HALVINGS
+    while True:
         length = np.sum((end_m - start_m) ** 2, axis=1)
         # The bound is smallest at t = (p**2 - q**2 + L**2) / (2 L**2).
         whole = np.where(length > 0.0, 2.0 * length, 1.0)
@@ -277,7 +283,11 @@ def _edges_to_measure(
         least_bound_m = min(least_bound_m, float(np.min(bound_m, initial=math.inf, where=~left)))
         # Between two ends as far as nearest_m the bound is below it by L**2 / 4, in squares.
         # Halving divides that by four each time.
-        halved = left & (length <= 4.0**halvings * 4.0 * (nearest_m**2 - limit_m**2))
+        settled_at = 4.0 * (nearest_m**2 - limit_m**2)
+        halved = left & (length <= 4.0**halvings * settled_at)
+        if halvings == _FAN_HALVINGS and np.count_nonzero(halved) > _FAN_EDGES:
+            halvings = _EDGE_HALVINGS
+            halved &= length <= 4.0**halvings * settled_at
         if halvings == 0:
             halved[:] = False
         open_edges[edge[left & ~halved]] = True
@@ -294,6 +304,7 @@ def _edges_to_measure(
             np.concatenate([from_m[halved], at_middle_m]),
             np.concatenate([at_middle_m, to_m[halved]]),
         )
+        halvings -= 1
     return open_edges[edge_of.reshape(faces.shape)].any(axis=1), nearest_m, least_bound_m
 
 

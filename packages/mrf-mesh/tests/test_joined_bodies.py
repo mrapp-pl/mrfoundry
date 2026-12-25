@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any, cast
+
 import numpy as np
 import pytest
 import trimesh
@@ -177,6 +180,50 @@ def test_finely_divided_round_caps_are_not_measured_pair_by_pair(
     upper.apply_translation((0.001, 0.002, 0.024))  # no corner is right above another
     gap_m = _gap_m(_mesh(lower, upper), len(lower.faces))
     assert 0.99 * 0.004 <= gap_m <= 0.004 * (1.0 + 1e-9)
+
+
+def test_the_edges_of_fine_flat_faces_are_not_cut_into_many_pieces() -> None:
+    # Two flat faces of 80 x 80 squares of 2 mm, 0.1 mm apart. Halving their 19,360 edges, 20 gaps
+    # long, until they are settled took gigabytes on larger faces; measuring them does not.
+    across = np.arange(81) * 0.002
+    x, y = np.meshgrid(across, across, indexing="ij")
+    lower_m = np.stack([x, y, np.zeros_like(x)], axis=-1).reshape(-1, 3)
+    corner = (np.arange(80)[:, None] * 81 + np.arange(80)).ravel()
+    faces = np.concatenate(
+        [
+            np.stack([corner, corner + 81, corner + 82], axis=1),
+            np.stack([corner, corner + 82, corner + 1], axis=1),
+        ]
+    )
+    upper_m = lower_m + np.array([0.0007, 0.0005, 0.0001])
+    asked: list[int] = []
+
+    class Counted:
+        def __init__(self, points_m: NDArray[np.float64]) -> None:
+            self._tree = TriangleBvh(points_m, faces)
+
+        def nearest(self, points_m: NDArray[np.float64], *, threads: int) -> object:
+            asked.append(len(points_m))
+            return self._tree.nearest(points_m, threads=threads)
+
+    mesh = SimpleNamespace(
+        vertices_m=np.concatenate([lower_m, upper_m]),
+        faces=np.concatenate([faces, faces + len(lower_m)]),
+        triangles_m=np.concatenate([lower_m[faces], upper_m[faces]]),
+    )
+    first, second = np.split(np.arange(2 * len(faces)), 2)
+    everywhere = (np.full(3, -np.inf), np.full(3, np.inf))
+    gap_m = joined_bodies_module._gap_m(
+        cast(Any, mesh),
+        first,
+        second,
+        cast(Any, Counted(lower_m)),
+        cast(Any, Counted(upper_m)),
+        everywhere,
+        1,
+    )
+    assert gap_m == pytest.approx(0.0001, rel=0.01)
+    assert sum(asked) < 100_000  # the corners, and few pieces of edges
 
 
 def test_a_contact_wider_than_the_first_blocks_is_counted_whole() -> None:
