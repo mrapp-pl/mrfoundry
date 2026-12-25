@@ -1,0 +1,106 @@
+"""Write the extra models of the measurement of 2026-12-25 as .npz (vertices in m, faces).
+
+Usage: uv run python make_models.py.txt <folder>
+
+All models are fictitious; no casting is copied. ``housing`` is the open housing "thin" of
+issue #2619 (300 x 200 x 150 mm, walls 6 mm), along the axes and turned by 17, 29 and 41 degrees
+about x, y and z (``housing_turned``). ``plate_80_bosses`` is the plate of issue #2688 (700 x 500
+x 25 mm, 80 bosses, turned by 17 and 11 degrees about x and y) as the app reads it from STEP;
+``plate_80_bosses_fine`` is the same solid cut into triangles more finely and then divided to more than 600 000.
+"""
+
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.cad import fuse_solids, tessellate, write_step
+from mrfoundry.workflow import import_casting_model
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
+from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS
+
+X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+MM = 1e-3
+
+
+def box(x0, y0, z0, x1, y1, z1):
+    low, high = gp_Pnt(x0 * MM, y0 * MM, z0 * MM), gp_Pnt(x1 * MM, y1 * MM, z1 * MM)
+    return BRepPrimAPI_MakeBox(low, high).Shape()
+
+
+def cylinder(x, y, z, r, h, axis=Z):
+    place = gp_Ax2(gp_Pnt(x * MM, y * MM, z * MM), gp_Dir(*axis))
+    return BRepPrimAPI_MakeCylinder(place, r * MM, h * MM).Shape()
+
+
+def turn(shape, turns):
+    for axis, degrees in turns:
+        move = gp_Trsf()
+        move.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(*axis)), math.radians(degrees))
+        shape = BRepBuilderAPI_Transform(shape, move, True).Shape()
+    return shape
+
+
+def solid(shape):
+    return TopoDS.Solid(TopExp_Explorer(shape, TopAbs_SOLID).Current())
+
+
+def housing():
+    shape = BRepAlgoAPI_Cut(box(0, 0, 0, 300, 200, 150), box(6, 6, 6, 294, 194, 160)).Shape()
+    parts = [cylinder(x, y, 0, 13, 150) for x in (16, 284) for y in (16, 184)]
+    parts += [cylinder(150, 100, 0, 27, 60), box(6, 97, 3, 125, 103, 35)]
+    parts += [box(175, 97, 3, 294, 103, 35), cylinder(290, 100, 95, 30, 22, X)]
+    for part in parts:
+        shape = BRepAlgoAPI_Fuse(shape, part).Shape()
+    for hole in (cylinder(150, 100, -5, 14, 80), cylinder(280, 100, 95, 17, 60, X)):
+        shape = BRepAlgoAPI_Cut(shape, hole).Shape()
+    return shape
+
+
+def plate_80_bosses():
+    shape = solid(box(0, 0, 0, 700, 500, 25))
+    for i in range(10):
+        for j in range(8):
+            f = 0.75 + 0.5 * ((i * 7 + j * 3) % 10) / 10
+            boss = cylinder(70 * (i + 0.5), 62.5 * (j + 0.5), 0, 18 * f, 25 + 50 * f)
+            shape = fuse_solids(shape, solid(boss))
+    return turn(shape, ((X, 17), (Y, 11)))
+
+
+def main(folder):
+    folder.mkdir(exist_ok=True)
+    shapes = {
+        "housing": housing(),
+        "housing_turned": turn(housing(), ((X, 17), (Y, 29), (Z, 41))),
+        "plate_80_bosses": plate_80_bosses(),
+    }
+    for name, shape in shapes.items():
+        write_step(shape, folder / f"{name}.step")
+        path = folder / f"{name}.step"
+        mesh = import_casting_model(path, registry=build_reader_registry()).mesh
+        save(folder / f"{name}.npz", mesh.vertices_m, mesh.faces)
+    raw = tessellate(solid(shapes["plate_80_bosses"]), 2e-5, 0.05)
+    raw = getattr(raw, "mesh", raw)
+    fine = trimesh.Trimesh(raw.vertices_m, raw.faces)
+    fine.merge_vertices()
+    while len(fine.faces) < 600_000:
+        fine = fine.subdivide()
+    save(folder / "plate_80_bosses_fine.npz", fine.vertices, fine.faces)
+
+
+def save(path, vertices_m, faces):
+    np.savez(path, vertices_m=vertices_m, faces=faces)
+    solid_mesh = trimesh.Trimesh(vertices_m, faces)
+    print(path.stem, len(faces), "triangles, watertight", solid_mesh.is_watertight, end=", ")
+    print(f"{solid_mesh.volume * 1e6:.1f} cm3")
+
+
+if __name__ == "__main__":  # the STEP reader starts a process of its own
+    main(Path(sys.argv[1]))

@@ -1,7 +1,7 @@
-"""Indicative cost of the hot spot step (docs/measurements/hot-spots.md, tables "Result" and
-"Windows, step" of the 2026-12-08 re-measurement; for the convergence check the section
-"Convergence step with the exact distance field (2026-12-24)")."""
+"""Indicative cost of the hot spot step and of the convergence check
+(docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)")."""
 
+import inspect
 import math
 
 import pytest
@@ -9,257 +9,303 @@ import pytest
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
 from mrfoundry.app import hot_spot_cost
 from mrfoundry.app.hot_spot_cost import (
+    BLOCK_ONLY_MAX_CELLS,
     BLOCK_ONLY_MAX_VOXELS,
     BYTES_PER_GIB,
+    CONVERGENCE_BLOCK_ONLY_MAX_CELLS,
     CONVERGENCE_BLOCK_ONLY_MAX_VOXELS,
+    CONVERGENCE_MEASURED_MAX_CELLS,
     CONVERGENCE_MEASURED_VOXELS_RANGE,
-    CONVERGENCE_MEMORY_BYTES_PER_VOXEL,
     CONVERGENCE_TIME_RANGE_S,
+    CONVERGENCE_WARNING_CELLS,
     CONVERGENCE_WARNING_VOXELS,
-    DEFAULT_MEMORY_BYTES_PER_VOXEL,
-    DEFAULT_TIME_WARNING_VOXELS,
+    MEASURED_MAX_CELLS,
     MEASURED_VOXELS_RANGE,
     REFINEMENT_VOXEL_FACTOR,
     TIME_RANGE_AT_WARNING_S,
+    WARNING_CELLS,
+    WARNING_VOXELS,
     convergence_check_cost,
     hot_spot_step_cost,
 )
 
 MIB = 1024 * 1024
 
+# Rows of the tables of the page: shape, voxels in the metal, cells of the box, median time in
+# s, largest added memory of the 3 runs in MiB (rounded up to 0.1).
+Row = tuple[str, int, int, float, float]
+STEP_ROWS: list[Row] = [
+    ("block", 1_021_650, 1_086_264, 0.65, 53.3),
+    ("block", 3_000_000, 3_131_808, 1.52, 71.4),
+    ("block", 5_041_316, 5_227_200, 2.51, 153.8),
+    ("block", 10_091_250, 10_385_704, 5.07, 350.0),
+    ("block", 30_163_104, 30_772_444, 14.76, 1105.1),
+    ("tilted_plate", 1_009_714, 4_468_156, 1.95, 56.2),
+    ("tilted_plate", 3_023_973, 13_238_784, 5.25, 244.4),
+    ("tilted_plate", 5_023_517, 21_917_348, 8.59, 412.4),
+    ("tilted_plate", 10_022_951, 43_506_960, 17.07, 848.0),
+    ("tilted_cylinder", 1_010_137, 4_553_440, 2.06, 105.8),
+    ("tilted_cylinder", 3_023_308, 13_476_650, 5.38, 234.5),
+    ("tilted_cylinder", 5_037_498, 22_365_200, 8.34, 423.7),
+    ("tilted_cylinder", 10_033_651, 44_351_142, 15.90, 795.0),
+    ("housing", 1_588_685, 9_392_200, 5.86, 188.7),
+    ("housing", 5_062_202, 29_693_118, 13.34, 463.1),
+    ("housing_turned", 1_004_897, 27_157_634, 11.41, 423.6),
+    ("housing_turned", 1_574_253, 42_427_212, 17.14, 693.0),
+    ("housing_turned", 3_006_773, 80_760_966, 30.33, 1354.6),
+    ("plate_80_bosses", 1_009_206, 9_650_330, 7.25, 147.3),
+    ("plate_80_bosses", 5_015_329, 47_368_776, 24.12, 800.9),
+    ("plate_80_bosses_fine", 5_029_102, 47_368_776, 81.59, 737.5),
+]
+# The same for the check: counts at h, four threads and then one.
+CONVERGENCE_ROWS: list[Row] = [
+    ("block", 305_970, 335_160, 1.50, 213.7),
+    ("block", 642_600, 690_184, 3.16, 451.5),
+    ("block", 1_021_650, 1_086_264, 4.97, 689.5),
+    ("block", 3_000_000, 3_131_808, 13.44, 1683.6),
+    ("tilted_plate", 304_249, 1_372_800, 4.49, 396.0),
+    ("tilted_plate", 635_082, 2_827_440, 9.52, 724.3),
+    ("tilted_plate", 1_009_714, 4_468_156, 14.92, 1111.7),
+    ("tilted_cylinder", 306_621, 1_407_132, 4.89, 395.0),
+    ("tilted_cylinder", 634_162, 2_875_904, 9.69, 734.0),
+    ("tilted_cylinder", 1_010_137, 4_553_440, 16.89, 1127.4),
+    ("housing_turned", 126_440, 3_486_000, 10.69, 812.9),
+    ("housing_turned", 302_727, 8_262_306, 25.46, 1843.6),
+    ("plate_80_bosses", 304_076, 2_949_408, 10.62, 699.4),
+    ("plate_80_bosses", 1_009_206, 9_650_330, 35.96, 2197.5),
+    ("plate_80_bosses_fine", 638_611, 6_118_000, 46.52, 1439.3),
+    ("block", 305_970, 335_160, 1.82, 213.2),
+    ("block", 642_600, 690_184, 3.75, 448.4),
+    ("block", 1_021_650, 1_086_264, 5.78, 693.4),
+    ("block", 3_000_000, 3_131_808, 16.32, 1677.8),
+    ("tilted_plate", 304_249, 1_372_800, 4.93, 365.9),
+    ("tilted_plate", 635_082, 2_827_440, 10.27, 726.2),
+    ("tilted_plate", 1_009_714, 4_468_156, 15.66, 1112.7),
+    ("tilted_cylinder", 306_621, 1_407_132, 6.26, 375.0),
+    ("tilted_cylinder", 634_162, 2_875_904, 12.80, 736.7),
+    ("tilted_cylinder", 1_010_137, 4_553_440, 21.70, 1124.3),
+    ("housing_turned", 126_440, 3_486_000, 11.19, 810.1),
+    ("housing_turned", 302_727, 8_262_306, 26.70, 1839.5),
+    ("plate_80_bosses", 304_076, 2_949_408, 12.04, 703.1),
+    ("plate_80_bosses", 1_009_206, 9_650_330, 41.38, 2197.4),
+]
+SHAPES_OF_EVERY_SIZE = ("block", "tilted_plate", "tilted_cylinder")
 
-def test_defaults_are_the_measurement_page_values() -> None:
-    assert DEFAULT_TIME_WARNING_VOXELS == 5_000_000
-    # Second measurement (docs/measurements/hot-spots.md, "Re-measured after #377 and #378
-    # (2026-12-08)", table "Windows, step"): "The highest B/voxel of the table is now 88.2
-    # and the time range of the rows at or above 5e6 inside voxels is 4.62 to 10.37 s".
-    assert DEFAULT_MEMORY_BYTES_PER_VOXEL == 88.2
-    assert TIME_RANGE_AT_WARNING_S == (4.62, 10.37)
-    # Every shape of the table: smallest row .. smallest of the shapes' largest rows (plate).
-    assert MEASURED_VOXELS_RANGE == (1_009_714, 5_023_517)
-    assert BLOCK_ONLY_MAX_VOXELS == 10_091_250
+
+def _largest(rows: list[Row], shape: str) -> int:
+    return max(voxels for name, voxels, *_ in rows if name == shape)
 
 
-def test_convergence_memory_per_voxel_is_the_measured_figure_rounded_up() -> None:
-    # docs/measurements/hot-spots.md, "Convergence step with the exact distance field
-    # (2026-12-24)", four threads, tilted_cylinder 1 010 137: 1410.9 B per inside
-    # voxel at h, rounded up to a whole byte.
-    assert CONVERGENCE_MEMORY_BYTES_PER_VOXEL == 1411
-    assert convergence_check_cost(1_010_137).memory_estimate_bytes == 1_010_137 * 1411
+@pytest.mark.parametrize("row", STEP_ROWS, ids=lambda row: f"{row[0]}-{row[1]}")
+def test_step_memory_estimate_is_not_below_the_largest_run(row: Row) -> None:
+    _shape, voxels, cells, _seconds, peak_mib = row
+    estimate = hot_spot_step_cost(voxels, cells=cells).memory_estimate_bytes
+    # The peak is rounded up to 0.1 MiB, so 0.1 MiB is allowed for that.
+    assert (peak_mib - 0.1) * MIB <= estimate <= 2.5 * peak_mib * MIB
 
 
-def test_time_range_covers_every_measured_row_at_or_above_the_threshold() -> None:
-    # Medians of the second measurement's rows with >= 5e6 inside voxels: block 1e7,
-    # cylinder 5e6, plate 5e6.
-    low, high = TIME_RANGE_AT_WARNING_S
-    for measured_s in (4.62, 8.19, 10.37):
-        assert low <= measured_s <= high
+@pytest.mark.parametrize("row", CONVERGENCE_ROWS, ids=lambda row: f"{row[0]}-{row[1]}")
+def test_convergence_memory_estimate_is_not_below_the_largest_run(row: Row) -> None:
+    _shape, voxels, cells, _seconds, peak_mib = row
+    estimate = convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
+    assert (peak_mib - 0.1) * MIB <= estimate <= 1.45 * peak_mib * MIB
 
 
-def test_memory_estimate_is_not_below_any_measured_peak_in_the_table() -> None:
-    # (inside voxels, median peak in MiB) of all nine rows of the second measurement's table
-    # "Windows, step". The page rounds the peaks to whole MiB and the B/voxel to 0.1 (the
-    # raw value of the cylinder at 1.0e6 is 88.21), so the estimate may fall short of a
-    # rounded peak by at most half a MiB (the cylinder at 1.0e6: 84.97 MiB against 85).
-    rows = [
-        (1_021_650, 37),
-        (3_000_000, 105),
-        (10_091_250, 351),
-        (1_009_714, 69),
-        (3_023_973, 201),
-        (5_023_517, 335),
-        (1_010_137, 85),
-        (3_023_308, 202),
-        (5_037_498, 334),
-    ]
-    for voxels, peak_mib in rows:
-        assert hot_spot_step_cost(voxels).memory_estimate_bytes >= (peak_mib - 0.5) * MIB
+@pytest.mark.parametrize(
+    ("voxels", "cells", "peak_mib"),
+    [(642_600, 690_184, 455.1), (648_000, 695_888, 460.1), (126_440, 3_486_000, 817.9)],
+)
+def test_the_margin_covers_the_repeated_runs(voxels: int, cells: int, peak_mib: float) -> None:
+    # The runs of the check that went above the fit without its 10 % (``repeat_*.json``).
+    estimate = convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
+    assert 1.05 * peak_mib * MIB <= estimate
 
 
-def test_memory_estimate_is_a_whole_number_of_bytes() -> None:
-    # 88.2 B per voxel: the estimate is rounded to whole bytes.
-    cost = hot_spot_step_cost(1_010_137)
-    assert isinstance(cost.memory_estimate_bytes, int)
-    assert cost.memory_estimate_bytes == 89_094_083
-
-
-def test_below_threshold_does_not_warn_and_gives_no_time() -> None:
-    cost = hot_spot_step_cost(DEFAULT_TIME_WARNING_VOXELS - 1)
-    assert not cost.warn
-    assert cost.time_range_s is None
-
-
-def test_at_threshold_warns_with_the_measured_time_range() -> None:
-    cost = hot_spot_step_cost(DEFAULT_TIME_WARNING_VOXELS)
+def test_the_thin_housing_is_asked_about_and_gets_the_memory_of_its_box() -> None:
+    # Issue #2619: 4 % of the box is metal. By the voxels in the metal alone the estimate was
+    # 132 MiB and the window did not ask.
+    cost = hot_spot_step_cost(1_574_253, cells=42_427_212)
     assert cost.warn
-    assert cost.time_range_s == (4.62, 10.37)
-    assert cost.memory_estimate_bytes == 441_000_000  # 5e6 x 88.2 B
+    assert cost.memory_estimate_bytes == 42_427_212 * 18 + 1_574_253 * 42  # 791 MiB
     assert not cost.outside_measured_range
 
 
-def test_zero_voxels_is_outside_the_measured_range() -> None:
-    cost = hot_spot_step_cost(0)
-    assert (cost.inside_voxels, cost.memory_estimate_bytes, cost.warn) == (0, 0, False)
-    assert cost.time_range_s is None
-    assert cost.outside_measured_range
-
-
-@pytest.mark.parametrize(
-    ("voxels", "outside"),
-    [
-        (MEASURED_VOXELS_RANGE[0] - 1, True),
-        (MEASURED_VOXELS_RANGE[0], False),
-        (MEASURED_VOXELS_RANGE[1], False),
-        (5_037_498, True),  # tilted cylinder row: the plate was not measured that far
-        (MEASURED_VOXELS_RANGE[1] + 1, True),
-    ],
-)
-def test_measured_range_flag(voxels: int, outside: bool) -> None:
-    assert hot_spot_step_cost(voxels).outside_measured_range is outside
-
-
-def test_band_above_the_tilted_shapes_is_flagged_block_only() -> None:
-    # 8e6 was measured only for no shape; only the block reached 1.0e7. It must not read as
-    # "in range" with the time range of the tilted rows.
-    cost = hot_spot_step_cost(8_000_000)
-    assert cost.outside_measured_range
-    assert cost.only_block_measured
-    for voxels in (MEASURED_VOXELS_RANGE[1] + 1, BLOCK_ONLY_MAX_VOXELS):
-        assert hot_spot_step_cost(voxels).only_block_measured
-    for voxels in (MEASURED_VOXELS_RANGE[1], BLOCK_ONLY_MAX_VOXELS + 1, 0):
-        assert not hot_spot_step_cost(voxels).only_block_measured
-
-
-def test_thresholds_are_parameters() -> None:
-    cost = hot_spot_step_cost(100, time_warning_voxels=100, memory_bytes_per_voxel=8)
+def test_the_plate_with_bosses_below_the_voxel_limit_is_asked_about() -> None:
+    # Issue #2688: 4.97 million voxels in the metal, just below 5 million, and a step of 81 s.
+    cost = hot_spot_step_cost(4_970_000, cells=47_000_000)
     assert cost.warn
-    assert cost.memory_estimate_bytes == 800
+    assert cost.time_range_s == TIME_RANGE_AT_WARNING_S
 
 
-@pytest.mark.parametrize("bad", [-1, -5_000_000])
-def test_negative_voxels_rejected(bad: int) -> None:
-    with pytest.raises(ValueError, match="must be"):
-        hot_spot_step_cost(bad)
+def test_both_counts_raise_the_estimate() -> None:
+    def step(voxels: int, cells: int) -> int:
+        return hot_spot_step_cost(voxels, cells=cells).memory_estimate_bytes
+
+    def check(voxels: int, cells: int) -> int:
+        return convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
+
+    for estimate in (step, check):
+        base = estimate(1_000_000, 2_000_000)
+        assert estimate(1_000_001, 2_000_000) > base
+        assert estimate(1_000_000, 2_000_001) > base
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [{"time_warning_voxels": 0}, {"time_warning_voxels": -1}, {"memory_bytes_per_voxel": 0}],
-)
-def test_bad_thresholds_rejected(kwargs: dict[str, int]) -> None:
-    with pytest.raises(ValueError, match="must be"):
-        hot_spot_step_cost(10, **kwargs)
+def test_the_cells_of_the_box_have_no_default() -> None:
+    # A caller that forgets them would get the estimate of issue #2619 back.
+    empty = inspect.Parameter.empty
+    assert inspect.signature(hot_spot_step_cost).parameters["cells"].default is empty
+    assert inspect.signature(convergence_check_cost).parameters["cells_at_h"].default is empty
 
 
-# -- convergence check: docs/measurements/hot-spots.md, "Convergence step with the exact
-# distance field (2026-12-24)" -------------------------------------------------------------
-
-# (inside voxels at h, median total s, "B/voxel at h") of the rows of the two tables, four
-# threads and then one: block, tilted_plate, tilted_cylinder, block 3e6. Both constants
-# come from these rows.
-CONVERGENCE_ROWS = [
-    (105_105, 0.55, 684.0),
-    (305_970, 1.63, 674.0),
-    (1_021_650, 4.57, 678.9),
-    (102_383, 1.59, 1477.4),
-    (304_249, 4.27, 1195.3),
-    (1_009_714, 14.21, 1272.6),
-    (101_913, 2.62, 1297.3),
-    (306_621, 6.69, 1205.3),
-    (1_010_137, 24.18, 1410.9),
-    (3_000_000, 13.88, 545.4),
-    (105_105, 0.70, 684.0),
-    (305_970, 1.84, 750.2),
-    (1_021_650, 5.78, 667.3),
-    (102_383, 1.86, 1364.1),
-    (304_249, 4.87, 1178.8),
-    (1_009_714, 15.75, 1378.4),
-    (101_913, 4.26, 1298.0),
-    (306_621, 11.66, 1223.0),
-    (1_010_137, 40.48, 1397.9),
-    (3_000_000, 16.52, 544.6),
-]
-CONVERGENCE_ROWS_FROM_1E6 = [row for row in CONVERGENCE_ROWS if row[0] >= 1_000_000]
+def test_step_time_range_is_that_of_the_rows_from_a_limit_on() -> None:
+    times = [
+        seconds
+        for _shape, voxels, cells, seconds, _peak in STEP_ROWS
+        if voxels >= WARNING_VOXELS or cells >= WARNING_CELLS
+    ]
+    assert (min(times), max(times)) == TIME_RANGE_AT_WARNING_S
 
 
-def test_convergence_defaults_are_the_measurement_page_values() -> None:
-    assert CONVERGENCE_TIME_RANGE_S == (4.57, 40.48)
-    assert CONVERGENCE_MEASURED_VOXELS_RANGE == (105_105, 1_009_714)
-    assert CONVERGENCE_BLOCK_ONLY_MAX_VOXELS == 3_000_000
-    assert CONVERGENCE_WARNING_VOXELS == 625_000  # 5e6 at h/2 divided by 2**3
+def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
+    times = [seconds for _shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS if voxels > 1e6]
+    assert (min(times), max(times)) == CONVERGENCE_TIME_RANGE_S
+    # The texts say "fewer voxels took less"; only the plate with 1 290 432 triangles did not.
+    longer = {
+        shape
+        for shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS
+        if voxels < 1e6 and seconds > CONVERGENCE_TIME_RANGE_S[1]
+    }
+    assert longer == {"plate_80_bosses_fine"}
 
 
-def test_convergence_time_range_covers_the_rows_from_1e6_at_h() -> None:
-    low, high = CONVERGENCE_TIME_RANGE_S
-    # The range is exactly the (min, max) of those rows, not only a cover of them.
-    from_1e6 = [seconds for _voxels, seconds, _bytes in CONVERGENCE_ROWS_FROM_1E6]
-    assert (low, high) == (min(from_1e6), max(from_1e6))
+def test_measured_sizes_are_those_of_the_rows() -> None:
+    for rows, voxel_range, max_cells, block_voxels, block_cells in (
+        (
+            STEP_ROWS,
+            MEASURED_VOXELS_RANGE,
+            MEASURED_MAX_CELLS,
+            BLOCK_ONLY_MAX_VOXELS,
+            BLOCK_ONLY_MAX_CELLS,
+        ),
+        (
+            CONVERGENCE_ROWS,
+            CONVERGENCE_MEASURED_VOXELS_RANGE,
+            CONVERGENCE_MEASURED_MAX_CELLS,
+            CONVERGENCE_BLOCK_ONLY_MAX_VOXELS,
+            CONVERGENCE_BLOCK_ONLY_MAX_CELLS,
+        ),
+    ):
+        smallest = min(voxels for _shape, voxels, *_ in rows)
+        assert voxel_range == (smallest, min(_largest(rows, s) for s in SHAPES_OF_EVERY_SIZE))
+        assert max_cells == max(row[2] for row in rows)
+        assert block_voxels == max(row[1] for row in rows) == _largest(rows, "block")
+        assert block_cells == next(row[2] for row in rows if row[1] == block_voxels)
 
 
-def test_convergence_memory_estimate_is_not_below_a_measured_figure_from_1e6_at_h() -> None:
-    for voxels, _seconds, bytes_per_voxel in CONVERGENCE_ROWS_FROM_1E6:
-        assert convergence_check_cost(voxels).memory_estimate_bytes >= voxels * bytes_per_voxel
-    # The constant is the highest of those figures rounded up, not only a bound above them.
-    highest = max(
-        bytes_per_voxel for _voxels, _seconds, bytes_per_voxel in CONVERGENCE_ROWS_FROM_1E6
-    )
-    assert math.ceil(highest) == CONVERGENCE_MEMORY_BYTES_PER_VOXEL
-
-
-def test_convergence_cost_uses_its_own_figures_not_the_step_estimate_at_h_over_2() -> None:
-    # The audit case: 1 009 714 voxels at h. The check is estimated from its own measured
-    # 1411 B per voxel at h, not from the hot spot step at h/2 (8 x 88.2 = 705.6 B per voxel
-    # at h in the second measurement): the check also builds the grids and distance fields,
-    # which the step measurement does not include.
-    voxels = 1_009_714
-    check = convergence_check_cost(voxels)
-    step_at_h2 = hot_spot_step_cost(voxels * 8)
-    assert check.memory_estimate_bytes == voxels * 1411
-    assert check.time_range_s == (4.57, 40.48)
-    # The step at h/2 would now under-state the check by half: 705.6 against 1411 B.
-    assert step_at_h2.memory_estimate_bytes < 0.51 * check.memory_estimate_bytes
-
-
-def test_convergence_cost_warns_from_the_threshold() -> None:
-    below = convergence_check_cost(CONVERGENCE_WARNING_VOXELS - 1)
-    assert not below.warn
-    assert below.time_range_s is None
-    at = convergence_check_cost(CONVERGENCE_WARNING_VOXELS)
-    assert at.warn
-    assert at.time_range_s == CONVERGENCE_TIME_RANGE_S
-    assert (
-        at.memory_estimate_bytes == CONVERGENCE_WARNING_VOXELS * CONVERGENCE_MEMORY_BYTES_PER_VOXEL
-    )
+def test_the_limits_of_the_check_are_those_of_the_step_at_h_over_2() -> None:
+    assert (WARNING_VOXELS, WARNING_CELLS) == (5_000_000, 20_000_000)
+    assert CONVERGENCE_WARNING_VOXELS * REFINEMENT_VOXEL_FACTOR == WARNING_VOXELS
+    assert CONVERGENCE_WARNING_CELLS * REFINEMENT_VOXEL_FACTOR == WARNING_CELLS
 
 
 @pytest.mark.parametrize(
-    ("voxels", "outside", "block_only"),
+    ("voxels", "cells", "warn"),
     [
-        (CONVERGENCE_MEASURED_VOXELS_RANGE[0] - 1, True, False),
-        (CONVERGENCE_MEASURED_VOXELS_RANGE[0], False, False),
-        (CONVERGENCE_MEASURED_VOXELS_RANGE[1], False, False),
-        (CONVERGENCE_MEASURED_VOXELS_RANGE[1] + 1, True, True),
-        (CONVERGENCE_BLOCK_ONLY_MAX_VOXELS, True, True),
-        (CONVERGENCE_BLOCK_ONLY_MAX_VOXELS + 1, True, False),
+        (WARNING_VOXELS - 1, WARNING_CELLS - 1, False),
+        (WARNING_VOXELS, WARNING_VOXELS, True),
+        (1, WARNING_CELLS, True),
     ],
 )
-def test_convergence_measured_range_flags(voxels: int, outside: bool, block_only: bool) -> None:
-    cost = convergence_check_cost(voxels)
+def test_step_warns_from_either_limit(voxels: int, cells: int, warn: bool) -> None:
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert cost.warn is warn
+    assert cost.time_range_s == (TIME_RANGE_AT_WARNING_S if warn else None)
+    assert (cost.inside_voxels, cost.cells) == (voxels, cells)
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "warn"),
+    [
+        (CONVERGENCE_WARNING_VOXELS - 1, CONVERGENCE_WARNING_CELLS - 1, False),
+        (CONVERGENCE_WARNING_VOXELS, CONVERGENCE_WARNING_VOXELS, True),
+        (1, CONVERGENCE_WARNING_CELLS, True),
+    ],
+)
+def test_convergence_warns_from_either_limit(voxels: int, cells: int, warn: bool) -> None:
+    cost = convergence_check_cost(voxels, cells_at_h=cells)
+    assert cost.warn is warn
+    assert cost.time_range_s == (CONVERGENCE_TIME_RANGE_S if warn else None)
+    assert (cost.inside_voxels, cost.cells) == (voxels, cells)
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "outside", "block_only"),
+    [
+        (MEASURED_VOXELS_RANGE[0] - 1, 5_000_000, True, False),
+        (MEASURED_VOXELS_RANGE[0], 5_000_000, False, False),
+        (MEASURED_VOXELS_RANGE[1], MEASURED_MAX_CELLS, False, False),
+        (MEASURED_VOXELS_RANGE[1], MEASURED_MAX_CELLS + 1, True, False),
+        (MEASURED_VOXELS_RANGE[1] + 1, BLOCK_ONLY_MAX_CELLS, True, True),
+        # As many voxels as the block had, in a larger box: no shape like this was measured.
+        (MEASURED_VOXELS_RANGE[1] + 1, BLOCK_ONLY_MAX_CELLS + 1, True, False),
+        (BLOCK_ONLY_MAX_VOXELS, BLOCK_ONLY_MAX_CELLS, True, True),
+        (BLOCK_ONLY_MAX_VOXELS + 1, BLOCK_ONLY_MAX_CELLS, True, False),
+        (0, 0, True, False),
+    ],
+)
+def test_step_measured_range_flags(
+    voxels: int, cells: int, outside: bool, block_only: bool
+) -> None:
+    cost = hot_spot_step_cost(voxels, cells=cells)
     assert cost.outside_measured_range is outside
     assert cost.only_block_measured is block_only
 
 
-def test_convergence_cost_rejects_bad_arguments() -> None:
+@pytest.mark.parametrize(
+    ("voxels", "cells", "outside", "block_only"),
+    [
+        (CONVERGENCE_MEASURED_VOXELS_RANGE[0] - 1, 3_000_000, True, False),
+        (CONVERGENCE_MEASURED_VOXELS_RANGE[0], 3_000_000, False, False),
+        (CONVERGENCE_MEASURED_VOXELS_RANGE[1], CONVERGENCE_MEASURED_MAX_CELLS, False, False),
+        (CONVERGENCE_MEASURED_VOXELS_RANGE[1], CONVERGENCE_MEASURED_MAX_CELLS + 1, True, False),
+        (CONVERGENCE_BLOCK_ONLY_MAX_VOXELS, CONVERGENCE_BLOCK_ONLY_MAX_CELLS, True, True),
+        (CONVERGENCE_BLOCK_ONLY_MAX_VOXELS, CONVERGENCE_BLOCK_ONLY_MAX_CELLS + 1, True, False),
+        (CONVERGENCE_BLOCK_ONLY_MAX_VOXELS + 1, CONVERGENCE_BLOCK_ONLY_MAX_CELLS, True, False),
+    ],
+)
+def test_convergence_measured_range_flags(
+    voxels: int, cells: int, outside: bool, block_only: bool
+) -> None:
+    cost = convergence_check_cost(voxels, cells_at_h=cells)
+    assert cost.outside_measured_range is outside
+    assert cost.only_block_measured is block_only
+
+
+def test_the_limits_are_parameters() -> None:
+    assert hot_spot_step_cost(100, cells=200, warning_voxels=100).warn
+    assert hot_spot_step_cost(100, cells=200, warning_cells=200).warn
+    assert convergence_check_cost(100, cells_at_h=200, warning_voxels=100).warn
+    assert convergence_check_cost(100, cells_at_h=200, warning_cells=200).warn
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "limits"),
+    [
+        (-1, 10, {}),
+        (10, 9, {}),  # the box holds the metal
+        (10, 10, {"warning_voxels": 0}),
+        (10, 10, {"warning_cells": -1}),
+    ],
+)
+def test_bad_arguments_are_rejected(voxels: int, cells: int, limits: dict[str, int]) -> None:
     with pytest.raises(ValueError, match="must be"):
-        convergence_check_cost(-1)
+        hot_spot_step_cost(voxels, cells=cells, **limits)
     with pytest.raises(ValueError, match="must be"):
-        convergence_check_cost(10, warning_voxels=0)
-    with pytest.raises(ValueError, match="must be"):
-        convergence_check_cost(10, memory_bytes_per_voxel=0)
+        convergence_check_cost(voxels, cells_at_h=cells, **limits)
 
 
 def test_the_text_conversion_factors_are_their_definitions() -> None:
     # One definition for the CLI note and the window's question (issue #664).
     assert BYTES_PER_GIB == 1024**3
-    assert REFINEMENT_VOXEL_FACTOR == REFINEMENT_FACTOR**3
+    assert math.isclose(REFINEMENT_VOXEL_FACTOR, REFINEMENT_FACTOR**3)
     assert {"BYTES_PER_GIB", "REFINEMENT_VOXEL_FACTOR"} <= set(hot_spot_cost.__all__)
