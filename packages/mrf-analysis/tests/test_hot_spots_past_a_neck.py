@@ -1,7 +1,7 @@
 """A feeding zone must not take metal from the other side of a neck (issue #2557).
 
 This holds for any way of drawing the borders between zones. A trial that divided more metal by
-nearness kept all neck radii, but gave up to a third of a bar to the block on the other side of
+nearness kept all neck radii, but gave about a third of a bar to the block on the other side of
 a neck.
 """
 
