@@ -16,8 +16,9 @@ A query has one mass and one mass basis:
   is kept only for the basis that the value states. The calculation takes the same mass for it. A
   value that states no basis gets the warnings of both masses.
 
-Values that the profile states for a mold type of its own are never offered, because the panel knows
-only the kind of mold. :attr:`Offer.for_mold_type` names them.
+A value that the profile states for one of its mold types is offered only while that mold type is
+chosen (:attr:`KnownInputs.mold_type`). :attr:`Offer.for_mold_type` names those of the others. The
+mold type only selects values: the calculation knows no more than the kind of mold.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from mrfoundry.core.profile import (
     FilterUse,
     MassBasis,
     MoldClass,
+    MoldRecord,
     Parameter,
     Preset,
     Profile,
@@ -73,6 +75,7 @@ __all__ = [
     "OfferedValue",
     "gating_offers",
     "known_masses_kg",
+    "mold_types",
 ]
 
 OfferedValue = (
@@ -97,6 +100,7 @@ class KnownInputs:
     Attributes:
         alloy_id: The alloy of the project.
         mold: The kind of mold.
+        mold_type: The mold type of the profile that the engineer chose, one of :func:`mold_types`.
         system: The system type.
         filter: Whether the gating system has a filter.
         casting_mass_kg: Mass of the casting.
@@ -105,6 +109,7 @@ class KnownInputs:
 
     alloy_id: str | None = None
     mold: MoldClass | None = None
+    mold_type: str | None = None
     system: SystemType | None = None
     filter: FilterUse | None = None
     casting_mass_kg: float | None = None
@@ -116,7 +121,8 @@ class Offer[T: OfferedValue](ProfileCandidates[T]):
     """The candidates of one input and what was left out.
 
     Attributes:
-        for_mold_type: The entries that would fit too, but hold for one mold type of the foundry.
+        for_mold_type: The entries that would fit too, but hold for a mold type of the foundry that
+            is not chosen.
     """
 
     for_mold_type: tuple[str, ...] = ()
@@ -168,6 +174,15 @@ def known_masses_kg(
         return casting, math.fsum(parts)
     except OverflowError:
         return casting, None
+
+
+def mold_types(profile: Profile, mold: MoldClass | None) -> tuple[MoldRecord, ...]:
+    """The mold types of ``profile`` that are of the kind ``mold``; all while it is not known."""
+    return tuple(
+        record
+        for record in profile.records
+        if isinstance(record, MoldRecord) and mold in (None, record.mold_class)
+    )
 
 
 def gating_offers(profile: Profile, known: KnownInputs) -> GatingOffers:
@@ -239,6 +254,7 @@ def _query(known: KnownInputs, mass: MassBasis, **changes: object) -> ProfileQue
     values: dict[str, object] = {
         "alloy_id": known.alloy_id,
         "mold": known.mold,
+        "mold_type": known.mold_type,
         "system": known.system,
         "filter": known.filter,
         "inputs": {} if mass_kg is None else {"mass_kg": mass_kg},
@@ -319,17 +335,19 @@ def _for_mold_type(
     known: KnownInputs,
     entries: Iterable[Parameter | Preset | ProfileTable],
 ) -> tuple[str, ...]:
-    """The entries that only their mold type, which the query cannot state, keeps from matching."""
+    """The entries that only their mold type, which is not the chosen one, keeps from matching."""
     assert resolver.profile is not None
     keys = []
     for entry in entries:
         mold_type = entry.applies_to.mold_type
-        if mold_type is None:
+        if mold_type in (None, known.mold_type):
             continue
         mold = resolver.profile.mold_class(mold_type)
         if known.mold is not None and mold is not None and mold != known.mold:
             continue
         others = entry.applies_to.model_copy(update={"mold_type": None, "mass_range_kg": None})
-        if resolver.matches(others, _query(known, "gross_poured")):
+        # As if this mold type were the chosen one, which implies its kind of mold.
+        query = _query(known, "gross_poured", mold=known.mold or mold, mold_type=None)
+        if resolver.matches(others, query):
             keys.append(entry.entry_key)
     return tuple(dict.fromkeys(keys))
