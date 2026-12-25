@@ -76,8 +76,7 @@ The same **with** a grid warning:
 Fine grids have more cells, so they count more. The message of the warning gives the numbers of all runs together for 1
 to 4 voxels: 3 to 38 % for the middle 8 of 10 cells. It says "at least" because of the coarse reference.
 
-**Limit.** With 4 voxels the cells above the limit were within 11 % when the grid itself was fine enough. That holds for
-the 10 cases that did not set the limit too: the tables hold both groups together.
+**Limit.** With 4 voxels the cells above the limit were within 11 % when the grid itself was fine enough. That holds for the 10 cases that did not set the limit too: the tables hold both groups together.
 
 ## A narrow step in a wide range
 
@@ -93,9 +92,11 @@ of the heat released in the last 0.1 K (part `step`):
 | 50 % | 16 | 0.14 | +2.5 | +4.5 |
 
 All these runs warn, although the times are far better than in the tables above. The message therefore says that the
-time *can* be too long. It calls the freezing range too narrow only when the zone between liquidus and solidus is
-thinner than 1.25 voxels. That value is above the 1.09 to 1.15 voxels that the coarsest grids showed with a range of 2
-K.
+time *can* be too long. It says that the time is largely that of crossing a voxel only when the whole zone between
+liquidus and solidus is thinner than 1.25 voxels. That value is a little above 1 because with a range of 2 K and 4
+voxels across the wall the median zone was 1.1 voxels. A zone can be that thin because the range is narrow or because
+the gradient is steep, as next to a chill. In the second case smaller voxels help: with a range of 40 K the median error
+next to the chill fell from 74 to 33 and 10 %.
 
 ## When the warning comes
 

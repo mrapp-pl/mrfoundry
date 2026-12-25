@@ -271,29 +271,27 @@ def test_a_zone_of_four_voxels_gives_no_warning() -> None:
 
 
 @pytest.mark.parametrize(
-    ("voxels", "narrow"),
+    ("voxels", "thin"),
     [
         # The middle one of the thin cells decides, not the thinnest one nor the wide ones.
         ([0.2, 1.2, 1.2, 9.0, 9.0], True),
         ([0.2, 1.3, 1.3], False),
     ],
 )
-def test_a_range_that_is_too_narrow_gives_no_advice_about_voxels(
-    voxels: list[float], narrow: bool
-) -> None:
+def test_a_zone_as_thin_as_a_voxel_has_its_own_text(voxels: list[float], thin: bool) -> None:
     (warning,) = judged(voxels)
-    assert ("The freezing range is so narrow" in warning.message) == narrow
-    assert ("another voxel size" in warning.message) != narrow
+    assert ("about as thin as a voxel" in warning.message) == thin
+    assert ("another voxel size" in warning.message) != thin
 
 
-def test_a_narrow_step_in_a_wide_range_is_no_narrow_range() -> None:
+def test_a_narrow_step_in_a_wide_range_does_not_make_the_whole_zone_thin() -> None:
     # The last 1 K releases 5000 + 100 of the 60 000 J/kg, so the freezing width is 11.8 K and the
     # range of 100 K is 8.5 times as wide: 4.2 voxels where the width is 0.5, 0.85 where it is 0.1.
     step = {700.0: 1.0, 701.0: 0.9, 800.0: 0.0}
-    (narrow,) = judged([0.1, 0.1], freezing=step)
-    assert "The freezing range is so narrow" in narrow.message
+    (thin,) = judged([0.1, 0.1], freezing=step)
+    assert "about as thin as a voxel" in thin.message
     (warning,) = judged([0.5, 0.5], freezing=step)
-    assert "The freezing range is so narrow" not in warning.message
+    assert "about as thin as a voxel" not in warning.message
     assert "can be too long" in warning.message
 
 

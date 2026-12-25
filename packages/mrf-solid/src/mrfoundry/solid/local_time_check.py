@@ -45,10 +45,10 @@ MIN_FREEZING_ZONE_VOXELS: Final = 4.0
 """Width of the freezing zone in voxels from which on a cell gives no warning. A numerical
 parameter (module docstring)."""
 
-NARROW_RANGE_VOXELS: Final = 1.25
+THIN_ZONE_VOXELS: Final = 1.25
 """Width in voxels of the zone between liquidus and solidus below which the message says that the
-range is too narrow, and gives no advice about voxels. A numerical parameter: on a coarse grid a
-zone much thinner than a voxel shows up as 1.09 to 1.15 voxels wide."""
+time is largely that of crossing a voxel. A numerical parameter. It is a little above 1 because
+with a range of 2 K and 4 voxels across the wall the median zone in the study was 1.1 voxels."""
 
 FREEZING_ZONE_QUANTITY: Final = "freezing_zone_voxels"
 """Quantity of the warning that the grid is too coarse for the local solidification times."""
@@ -119,10 +119,12 @@ class LocalTimeCheck:
                 f"{volume_m3:.6g} m3 of the solid metal ({share:.1%}) froze in a zone less than "
                 f"{MIN_FREEZING_ZONE_VOXELS:g} voxels wide. "
             )
-            if float(np.median(thin)) * self._range_over_width < NARROW_RANGE_VOXELS:
+            if float(np.median(thin)) * self._range_over_width < THIN_ZONE_VOXELS:
                 message += (
-                    "The freezing range is so narrow that the time between liquidus and solidus of "
-                    "these cells is largely the time that the front takes to cross a voxel"
+                    "It was about as thin as a voxel or thinner, so the time between liquidus and "
+                    "solidus of these cells is largely the time that the front takes to cross a "
+                    "voxel. Much smaller voxels are needed, and for a freezing range of a few "
+                    "kelvin they may not be enough"
                 )
             else:
                 message += (
