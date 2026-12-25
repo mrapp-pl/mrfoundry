@@ -398,14 +398,34 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   without a message but with a wrong size, orientation or position of a part, or without that part.
   The analyses stored in the project were calculated from that wrong shape. The reason is explained
   in the table of [Opening a model](#opening-a-model).
+- **For other reasons the dialog shows:** "The STEP model in the project was refused, because the
+  shape read from it would be wrong or incomplete. Earlier versions of mrFOUNDRY could read it
+  without a warning, so any results stored in the project may come from a wrong shape: do not use
+  them. Export the model again from CAD, as STL if STEP does not work, and create a new project from
+  it. See the details." The details then start with one of these messages, each explained in the
+  table of [Opening a model](#opening-a-model):
+  - `STEP file has syntax errors`
+  - `STEP file needs entities from its REFERENCE section`
+  - `STEP file has geometry OCCT could not transfer`
+  - `STEP file has solids of a type OCCT does not translate`
+  - `STEP file has solids behind entities OCCT does not follow`
+  - `STEP file has components whose shape is in another file`
+  - `STEP file has faces that OCCT reads on the wrong side of their edges`
+  - `STEP file has entity names OCCT cannot use`
+  - `STEP file has N entities, but OCCT read M`
+  - `the length unit of STEP file ... has an invalid conversion factor`
+
+  An earlier version could leave out a part of such a model or read it with a wrong shape or size.
+  It did not do so for every such file, so the stored results may also be right, but the program
+  cannot tell.
 - **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh`, `mrf hot-spots`
   and `mrf export-step` end with an error that gives the message above, but `mrf report` prints the
   stored numbers (volume, modulus and the others) without reading the model again, so it gives no
   warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
   the app or run `mrf info <project>`.
 - **What to do:** export the model again from CAD as one part instead of an assembly, or without a
-  scaled or mirrored placement, make a new project from it and run the analysis there. Do not
-  use the old project or its reports any more.
+  scaled or mirrored placement, or as the table says for the other reasons, make a new project from
+  it and run the analysis there. Do not use the old project or its reports any more.
 
 ### The project file is damaged
 

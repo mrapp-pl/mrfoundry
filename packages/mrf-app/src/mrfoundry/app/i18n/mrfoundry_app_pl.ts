@@ -225,6 +225,10 @@
         <translation>Model STEP w projekcie umieszcza kształt za pomocą przekształcenia, które wcześniejsze wersje mrFOUNDRY odczytywały błędnie. Jeśli w projekcie są zapisane wyniki, obliczono je z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD jako jedną część albo bez elementów wstawionych ze skalą lub odbiciem lustrzanym i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>The STEP model in the project was refused, because the shape read from it would be wrong or incomplete. Earlier versions of mrFOUNDRY could read it without a warning, so any results stored in the project may come from a wrong shape: do not use them. Export the model again from CAD, as STL if STEP does not work, and create a new project from it. See the details.</source>
+        <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt byłby błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY mogły odczytać go bez ostrzeżenia, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The casting model could not be imported. See the details.</source>
         <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>

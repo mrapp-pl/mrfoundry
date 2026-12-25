@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 import sys
 import zipfile
 
@@ -53,6 +54,30 @@ _REFUSED_PLACEMENT = "STEP file places a shape with a transformation OCCT does n
 does not tell this reason from the other reasons for which a model is not imported.
 """
 
+_REFUSED_WRONG_SHAPE = re.compile(
+    r"STEP file (?:"
+    r"has syntax errors "
+    r"|needs entities from its REFERENCE section "
+    r"|has geometry OCCT could not transfer "
+    r"|has solids of a type OCCT does not translate "
+    r"|has solids behind entities OCCT does not follow "
+    r"|has components whose shape is in another file "
+    r"|has faces that OCCT reads on the wrong side of their edges "
+    r"|has entity names OCCT cannot use "
+    r"|has \d+ entities, but OCCT read \d+;"
+    r")"
+    r"|the length unit of STEP file .* has an invalid conversion factor ",
+    re.DOTALL,
+)
+"""Start of the message of a STEP file that an earlier version read with a wrong shape.
+
+Each reason was measured with the versions before its check (#2792): they accepted such a file and
+could store an analysis of a shape that lacked a part or had a wrong size. ``step_read``,
+``step_damage``, ``step_entities`` and ``step_face_sides`` in ``mrfoundry.cad`` raise them. The
+other reasons are not here: those files were not read before either, or had no volume to analyze,
+or were read right.
+"""
+
 
 def describe_error(
     error: BaseException, *, automatic_spacing: bool = False, opening_project: bool = False
@@ -65,7 +90,8 @@ def describe_error(
     the automatic spacing search, so advice to enter a larger spacing would not fit.
     ``opening_project`` tells that the error stopped the opening of a project: a STEP model
     with a placement that is refused today was then read with a wrong shape by the version
-    that made the project, and so the results stored in it are wrong (#2165).
+    that made the project, and so the results stored in it are wrong (#2165). For the reasons in
+    :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -122,6 +148,19 @@ def describe_error(
             "calculated from a wrong shape: do not use them. Export the model again from CAD as "
             "one part, or without scaled or mirrored placements, and create a new project from "
             "it. See the details.",
+        )
+    if (
+        opening_project
+        and isinstance(error, ModelImportError)
+        and _REFUSED_WRONG_SHAPE.match(str(error))
+    ):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The STEP model in the project was refused, because the shape read from it would be "
+            "wrong or incomplete. Earlier versions of mrFOUNDRY could read it without a warning, "
+            "so any results stored in the project may come from a wrong shape: do not use them. "
+            "Export the model again from CAD, as STL if STEP does not work, and create a new "
+            "project from it. See the details.",
         )
     if isinstance(error, ModelImportError):
         # Not only damaged files raise it: also an STL without a stated unit, a file that
