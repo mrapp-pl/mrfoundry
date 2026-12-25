@@ -70,7 +70,10 @@ def _with_grid_version(project: Path, version: Any) -> None:
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     data = json.loads(members["project.json"])
-    data["analyses"][0]["grid"]["generator"]["version"] = version
+    record = data["analyses"][0]
+    record["grid"]["generator"]["version"] = version
+    # No program with a grid before version 17 gave this warning.
+    record["warnings"] = [w for w in record["warnings"] if w["quantity"] != "surface_orientation"]
     members["project.json"] = json.dumps(data).encode()
     with zipfile.ZipFile(project, "w") as archive:
         for name, content in members.items():
@@ -357,7 +360,7 @@ def test_only_warnings_about_the_orientation_are_left_out(old: Path, repeated: P
     )
     assert without_unturned_triangles(others, record, [TURNED]) == others
 
-    unknown = warning("modulus_unattributed_surface_unknown_orientation", value=0.2)
+    unknown = warning("surface_bodies", "low_confidence")
     assert without_unturned_triangles([unknown], record, [TURNED]) == ()
     # The triangles are not turned now, or the analysis has no notice.
     assert without_unturned_triangles([unknown], record, []) == (unknown,)
@@ -419,8 +422,8 @@ def test_the_window_leaves_out_the_same_warnings(
     window = open_window(unrepaired)
     field, zones = window.field_panel.warnings_text(), window.feeding_zone_panel.warnings_text()
     assert len(field.splitlines()) == 1 + len(_record(unrepaired).warnings)
-    assert "Repair the orientation in CAD" in field
-    assert "Repair the orientation in CAD" in zones
+    assert _asks_for_a_repair(field)
+    assert _asks_for_a_repair(zones)
 
 
 @pytest.mark.gui
@@ -441,3 +444,14 @@ def test_the_field_panel_does_not_say_that_there_were_no_warnings(
     assert panel.warnings_text() == ""
     panel.set_result(shown)
     assert len(panel.warnings_text().splitlines()) == 1 + len(warnings)
+
+    # This one can have another cause, so it stays, but not with advice about a left out warning.
+    unresolved = AnalysisWarning(
+        code="out_of_range", message="m", quantity="unresolved_surface_fraction", value=0.059
+    )
+    assert "If another warning says" in panel.warning_message(unresolved)
+    panel.set_result(shown, [TURNED])
+    text = panel.warning_message(unresolved)
+    assert "5.9 %" in text
+    assert "run the analysis again first" in text
+    assert "another warning" not in text

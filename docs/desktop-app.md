@@ -697,7 +697,9 @@ status bar and in the project list.
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
-- The import warnings stored with an analysis appear in the Distance field panel too.
+- The import warnings stored with an analysis appear in the Distance field panel too. For an analysis
+  from before mrFOUNDRY turned triangles that face the wrong way, the warnings caused by such triangles
+  are left out when the import turns them now: running the analysis again is enough.
 
 ## Saving and the .mrcast file
 

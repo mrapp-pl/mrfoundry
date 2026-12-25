@@ -66,6 +66,7 @@ from mrfoundry.app.analysis_version_text import (
     UNTURNED_TRIANGLES_QUANTITY,
     outdated_analysis_version,
     predates_triangle_repair,
+    turned_since_stored,
     without_unturned_triangles,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
@@ -836,6 +837,19 @@ class FieldPanel(QDockWidget):
                 "from the volume of the model by {deviation} %, so walls thinner than a voxel "
                 "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(deviation=self.number(f"{100.0 * warning.value:+.1f}"))
+        if (
+            warning.quantity == UNRESOLVED_SURFACE_QUANTITY
+            and warning.value is not None
+            and self._result is not None
+            and turned_since_stored(self._result.record, self._import_warnings)
+        ):
+            # The warning about the triangles, which the text below refers to, is left out.
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby. The triangles that faced the wrong way can "
+                "be the cause, so run the analysis again first. If the new analysis gives this "
+                "warning too, give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "

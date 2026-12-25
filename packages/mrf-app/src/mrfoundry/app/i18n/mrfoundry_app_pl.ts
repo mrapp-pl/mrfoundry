@@ -891,6 +891,10 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause, so run the analysis again first. If the new analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji, więc najpierw uruchom analizę ponownie. Jeśli nowa analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. If another warning says that the triangles are not consistently oriented, repair that first: a finer voxel spacing does not fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Jeśli inne ostrzeżenie mówi, że trójkąty nie mają zgodnej orientacji, najpierw ją popraw: mniejszy rozmiar woksela nie wypełni części wspólnej brył. W przeciwnym razie brakuje ścianek cieńszych niż woksel: podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>

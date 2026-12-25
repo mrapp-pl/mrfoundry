@@ -30,12 +30,10 @@ from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
-    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
-from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
@@ -52,6 +50,7 @@ __all__ = [
     "old_distance_analysis_warnings",
     "outdated_analysis_version",
     "predates_triangle_repair",
+    "turned_since_stored",
     "without_unturned_triangles",
 ]
 
@@ -84,13 +83,12 @@ _IMPORT_QUANTITY: Final = "import"
 
 _ORIENTATION_QUANTITIES: Final = frozenset(
     {
-        SURFACE_ORIENTATION_QUANTITY,
         SURFACE_BODIES_QUANTITY,
-        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
         MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNKNOWN_ORIENTATION],
     }
 )
-"""Quantities of the warnings that come from triangles facing both ways. An open surface and shared
+"""Quantities of the warnings that come from triangles facing both ways, as programs from before
+:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface and shared
 edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
 turns no triangle of such a surface."""
 
@@ -146,6 +144,15 @@ def predates_triangle_repair(record: AnalysisRecord | None) -> bool:
     )
 
 
+def turned_since_stored(record: AnalysisRecord | None, current: Iterable[ImportWarning]) -> bool:
+    """Whether the import now turns triangles that it did not turn when ``record`` was stored.
+
+    ``current`` are the warnings of reading the model now.
+    """
+    turned = any(warning.code is ImportWarningCode.TRIANGLES_TURNED for warning in current)
+    return turned and predates_triangle_repair(record)
+
+
 def without_unturned_triangles(
     stored: Iterable[AnalysisWarning],
     record: AnalysisRecord | None,
@@ -154,14 +161,13 @@ def without_unturned_triangles(
     """``stored`` without the advice to repair triangles that the import turns today.
 
     ``stored`` are the warnings of ``record`` and ``current`` those of reading its model now. When
-    the analysis is from before the import turned triangles (:func:`predates_triangle_repair`) and
-    the import turns them now, the warnings caused by the orientation of the triangles are left out:
-    they advise to repair the model in CAD, but running the analysis again is enough. A warning that
-    can have another cause stays, such as the one about bodies less than a voxel diagonal apart.
+    the import turns the triangles only now (:func:`turned_since_stored`), the warnings caused by
+    their orientation are left out: they advise to repair the model in CAD, but running the analysis
+    again is enough. A warning that can have another cause stays, such as the one about bodies less
+    than a voxel diagonal apart or about surface without a voxel nearby.
     """
     warnings = tuple(stored)
-    turned = any(warning.code is ImportWarningCode.TRIANGLES_TURNED for warning in current)
-    if not (turned and predates_triangle_repair(record)):
+    if not turned_since_stored(record, current):
         return warnings
     return tuple(warning for warning in warnings if not _is_about_orientation(warning))
 

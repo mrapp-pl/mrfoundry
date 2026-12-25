@@ -559,7 +559,8 @@ warning about it with the hot spots: some triangles of the model face the other 
 neighbors, and an earlier version of the program left the overlap of two bodies of such a model
 empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
 modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
-such triangles where it can. Follow the advice of the stored warnings to repair the orientation in
+such triangles where it can. When it can, the desktop app and `mrf hot-spots` leave out the stored
+advice to repair the orientation in CAD; the report still shows it. Follow the advice of the stored warnings to repair the orientation in
 CAD only when the new analysis gives it too: then the import could not turn them, and the results
 stay unreliable.
 
