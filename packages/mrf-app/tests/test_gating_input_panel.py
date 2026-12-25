@@ -793,6 +793,67 @@ def test_a_file_with_an_error_shows_the_message_and_changes_nothing(
     assert "cannot read file" in dialogs.errors[-1]
 
 
+@pytest.mark.parametrize(
+    ("language", "unchanged", "not_saved", "lost", "in_english"),
+    [
+        (
+            "en",
+            "{name} was not loaded. The inputs in the panel did not change.",
+            "{name} was not saved.",
+            "{name} cannot be read, so changes by another program or comments in it may be lost.",
+            "The reason, in English: ",
+        ),
+        (
+            "pl",
+            "Plik {name} nie został wczytany. Dane w panelu się nie zmieniły.",
+            "Plik {name} nie został zapisany.",
+            "Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub "
+            "komentarze w nim mogą zostać utracone.",
+            "Powód, po angielsku: ",
+        ),
+    ],
+)
+def test_a_reason_in_english_is_announced(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    unchanged: str,
+    not_saved: str,
+    lost: str,
+    in_english: str,
+) -> None:
+    shown.set_language(language)
+    panel = shown.panel
+    path = _write(tmp_path / "in.toml", _FULL)
+    text = path.read_text("utf-8")
+    assert panel.load_file(path)
+
+    wrong = tmp_path / "wrong.toml"
+    start = f"{unchanged.format(name=wrong.name)}\n\n{in_english}"
+    wrong.write_text(text.replace("gating_mass_kg", "gating_mass"), "utf-8")
+    assert not panel.load_file(wrong)
+    assert dialogs.errors[-1].startswith(f"{start}gating_mass: unknown key")
+    wrong.write_text(f"gate_level_m = 0.0\nx = \n{text}", "utf-8")
+    assert not panel.load_file(wrong)
+    assert dialogs.errors[-1].startswith(f"{start}invalid TOML: ")
+    assert "line 2" in dialogs.errors[-1]
+
+    assert not panel.save_file(tmp_path / "missing" / "out.toml")
+    start = f"{not_saved.format(name='out.toml')}\n\n{in_english}"
+    assert dialogs.errors[-1].startswith(f"{start}cannot write file: ")
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert not panel.save_file(path)
+    assert dialogs.losses[-1].startswith(
+        f"{lost.format(name=path.name)} {in_english}Permission denied"
+    )
+
+
 @pytest.mark.parametrize("split", [(), (1.0,), (0.2, 0.3, 0.5)])
 def test_a_flow_split_that_does_not_fit_the_ingates_is_not_loaded(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, split: tuple[float, ...]
@@ -1098,7 +1159,7 @@ def test_a_file_that_cannot_be_read_is_not_replaced_silently(
         assert not panel.save_file(path)
     (question,) = dialogs.losses
     assert question.startswith("in.toml cannot be read")
-    assert "Permission denied" in question
+    assert " The reason, in English: Permission denied\n" in question
     assert path.read_bytes() == before
     assert panel.is_modified
 

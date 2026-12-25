@@ -368,6 +368,9 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- A file with an error is not loaded, and the inputs in the panel stay as they are. The dialog gives
+  the reason in English, also when the program is in Polish, and says so. For an error in a value the
+  reason names the key, for an error in the TOML text usually the line.
 - Saving from the panel does not keep comments. See the next section.
 
 ### When saving asks before it replaces a file
@@ -380,7 +383,8 @@ if the save would lose something, even if you already agreed to replace the file
   loaded or saved last.
 - "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
   line that the panel itself writes at the top does not count.
-- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+- "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
+  English: \<reason>"
 
 If several of these apply, they are in one question. If the program added `.toml` to the name you
 typed, the question also says that the file already exists. Its buttons are:

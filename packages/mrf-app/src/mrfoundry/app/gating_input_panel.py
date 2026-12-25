@@ -1841,7 +1841,8 @@ class GatingInputPanel(QDockWidget):
             content = read_gating_input_file(path)
         except GatingInputFileError as error:
             _log.warning("cannot load gating inputs: %s", error)
-            self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{error.message}")
+            reason = self._english_text(error.message)
+            self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
         reason = self._cannot_show(content)
         if reason:
@@ -1934,7 +1935,7 @@ class GatingInputPanel(QDockWidget):
             write_gating_input_file(content)
         except GatingInputFileError as error:
             _log.warning("cannot save gating inputs: %s", error)
-            self._show_not_saved(path, error.message)
+            self._show_not_saved(path, self._english_text(error.message))
             return False
         self._path = path
         self._file_bytes = text.encode("utf-8")
@@ -2011,7 +2012,7 @@ class GatingInputPanel(QDockWidget):
             return [
                 self.tr(
                     "{name} cannot be read, so changes by another program or comments in it may "
-                    "be lost: {reason}"
+                    "be lost. The reason, in English: {reason}"
                 ).format(name=path.name, reason=present)
             ]
         # A lone surrogate cannot be written; the writer says so.
@@ -2110,6 +2111,10 @@ class GatingInputPanel(QDockWidget):
         if answer == buttons.Save:
             return self.save_dialog()
         return answer == buttons.Discard
+
+    def _english_text(self, message: str) -> str:
+        """``message`` of the reader or the writer, which is not translated, with a word on that."""
+        return self.tr("The reason, in English: {message}").format(message=message)
 
     def _show_not_saved(self, path: Path, reason: str) -> None:
         problem = self.tr("{name} was not saved.").format(name=path.name)
