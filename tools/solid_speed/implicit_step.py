@@ -594,7 +594,8 @@ def main() -> int:
     print(
         f"implicit: {ns / run.steps:.1f} ns per cell and step, {run.steps} steps, "
         f"{extra['cycles'] / run.steps:.2f} cycles per step (at most "
-        f"{max(extra['cycles_per_step'])}), {extra['sweeps'] / run.steps:.2f} full sweeps, {run.step_wall_s:.1f} s in the steps of a run of "
+        f"{max(extra['cycles_per_step'])}), "
+        f"{extra['sweeps'] / run.steps:.2f} full sweeps, {run.step_wall_s:.1f} s in the steps of a run of "
         f"{run.run_wall_s:.1f} s"
     )
     parts = {k: round(1e9 * v / cells / run.steps, 1) for k, v in extra["phase_s"].items() if v}
