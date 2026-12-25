@@ -1,0 +1,10 @@
+bracket chill 4: red 1.00 black 0.21 (4, 638.32) step 72/469, steps over tol 0, cells over 0, |T(H)-T| 0.62, own report 0.62, cyc 1.3/2, retry 0, flux 5.4e-13, out 0.0e+00/0.0e+00 K raises 0
+bracket copper chill 4: red 1.00 black 0.24 (4, 1265.1) step 204/511, steps over tol 0, cells over 0, |T(H)-T| 0.94, own report 0.94, cyc 1.5/5, retry 0, flux 5.4e-13, out 1.7e-11/0.0e+00 K raises 0
+bracket sleeve and open top 4: red 1.00 black 0.19 (1, 1666.6) step 101/482, steps over tol 0, cells over 0, |T(H)-T| 0.62, own report 0.62, cyc 1.5/2, retry 0, flux 5.4e-13, out 0.0e+00/0.0e+00 K raises 0
+bracket half 4: red 0.99 black 0.14 (1, 1668.05) step 134/461, steps over tol 0, cells over 0, |T(H)-T| 0.62, own report 0.62, cyc 1.1/2, retry 0, flux 5.4e-13, out 0.0e+00/0.0e+00 K raises 0
+bracket all 4: red 1.00 black 0.23 (4, 823.05) step 87/477, steps over tol 0, cells over 0, |T(H)-T| 0.63, own report 0.63, cyc 1.5/3, retry 0, flux 5.4e-13, out 0.0e+00/0.0e+00 K raises 0
+bracket chill 2: red 1.00 black 0.24 (4, 816.71) step 124/495, steps over tol 0, cells over 0, |T(H)-T| 0.98, own report 0.98, cyc 2.1/4, retry 0, flux 5.4e-13, out 1.2e-08/0.0e+00 K raises 5
+bracket copper chill 2: red 1.00 black 0.24 (1, 1466.6) step 320/537, steps over tol 0, cells over 0, |T(H)-T| 0.97, own report 0.97, cyc 2.9/5, retry 0, flux 5.4e-13, out 1.7e-09/0.0e+00 K raises 15
+bracket sleeve and open top 2: red 1.00 black 0.24 (1, 1516.48) step 342/504, steps over tol 0, cells over 0, |T(H)-T| 0.63, own report 0.63, cyc 2.3/4, retry 0, flux 5.4e-13, out 2.8e-14/0.0e+00 K raises 0
+bracket half 2: red 1.00 black 0.22 (1, 1665.15) step 160/486, steps over tol 0, cells over 0, |T(H)-T| 0.63, own report 0.63, cyc 1.8/3, retry 0, flux 5.4e-13, out 1.9e-14/0.0e+00 K raises 0
+bracket all 2: red 1.00 black 0.24 (4, 1094.03) step 160/501, steps over tol 0, cells over 0, |T(H)-T| 0.98, own report 0.98, cyc 2.4/4, retry 0, flux 5.4e-13, out 3.5e-09/0.0e+00 K raises 7

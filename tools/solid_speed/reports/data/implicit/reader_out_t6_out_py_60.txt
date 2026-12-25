@@ -1,0 +1,61 @@
+0 (19, 27, 20) h2 eut hc1e+12 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 487, retries 0, reported 300.000..1800.000, final T 575.189
+1 (17, 15, 27) h4 r50 hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 453, retries 0, reported 300.000..1800.000, final T 305.636
+2 (25, 15, 19) h4 plateau hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 428, retries 0, reported 300.000..1800.000, final T 301.709
+3 (28, 20, 14) h1 eut hc1e+12 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 521, retries 0, reported 300.000..1800.000, final T 1155.284
+4 (18, 14, 18) h4 eut hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 469, retries 0, reported 300.000..1800.000, final T 356.355
+5 (21, 15, 24) h1 plateau hc1e+12 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 479, retries 0, reported 300.000..1800.000, final T 529.993
+6 (29, 27, 15) h1 r50 hc1e+12 peak True outer False: outside by 1.21e-01/0.00e+00 K, steps 37 of 495, retries 0, reported 299.879..1800.000, final T 369.615 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+7 (19, 29, 25) h0.5 plateau hc800 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 484, retries 0, reported 300.000..1800.000, final T 606.812
+8 (17, 18, 14) h2 eut hc1e+12 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 392, retries 0, reported 300.000..1798.595, final T 330.372
+9 (20, 27, 26) h4 eut hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 422, retries 0, reported 300.000..1800.000, final T 300.240
+10 (24, 24, 21) h0.5 r2 hc800 peak True outer False: outside by 1.81e-01/0.00e+00 K, steps 19 of 520, retries 0, reported 299.819..1800.000, final T 620.030 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs fine
+11 (29, 23, 26) h4 r2 hc800 peak False outer True: outside by 4.43e-03/0.00e+00 K, steps 1 of 482, retries 0, reported 299.996..1799.990, final T 300.137 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+12 (17, 16, 25) h4 eut hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 444, retries 0, reported 300.000..1799.991, final T 304.107
+13 (15, 17, 30) h6 plateau hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 441, retries 0, reported 300.000..1799.995, final T 300.000
+14 (23, 21, 20) h2 r50 hc800 peak False outer True: outside by 2.14e-04/0.00e+00 K, steps 6 of 522, retries 0, reported 300.000..1800.000, final T 307.111 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+15 (16, 25, 24) h6 eut hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 446, retries 0, reported 300.000..1800.000, final T 300.009
+16 (18, 19, 26) h0.5 r2 hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 528, retries 0, reported 300.000..1800.000, final T 494.390
+17 (26, 14, 19) h6 r50 hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 429, retries 0, reported 300.000..1800.000, final T 300.084
+18 (27, 29, 26) h2 plateau hc800 peak True outer False: outside by 1.23e-01/0.00e+00 K, steps 22 of 516, retries 0, reported 299.877..1800.000, final T 315.380 | output inside the step: no error, lowest T 300.0000 | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+19 (18, 15, 23) h6 r2 hc1e+12 peak True outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 451, retries 0, reported 300.000..1800.000, final T 300.684
+20 (17, 29, 26) h0.5 eut hc1e+12 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 544, retries 0, reported 300.000..1799.999, final T 306.801
+21 (20, 24, 18) h4 r2 hc1e+12 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 440, retries 0, reported 300.000..1800.000, final T 300.156
+22 (24, 28, 22) h0.5 plateau hc800 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 489, retries 0, reported 300.000..1800.000, final T 908.903
+23 (15, 30, 28) h2 r2 hc800 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 461, retries 0, reported 300.000..1800.000, final T 500.273
+24 (26, 14, 26) h0.5 r2 hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 523, retries 0, reported 300.000..1800.000, final T 372.499
+25 (20, 23, 19) h6 plateau hc800 peak True outer False: outside by 5.62e-04/0.00e+00 K, steps 1 of 475, retries 0, reported 299.999..1800.000, final T 300.022 | output inside the step: no error, lowest T 300.0002 | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+26 (14, 26, 25) h4 plateau hc1e+12 peak True outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 531, retries 0, reported 300.000..1800.000, final T 303.152
+27 (25, 15, 21) h1 r50 hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 507, retries 0, reported 300.000..1799.969, final T 364.565
+28 (25, 29, 25) h2 r50 hc800 peak True outer True: outside by 7.00e-02/0.00e+00 K, steps 17 of 451, retries 0, reported 299.930..1800.000, final T 319.036 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+29 (14, 27, 23) h0.5 r50 hc1e+12 peak False outer True: outside by 9.65e-02/0.00e+00 K, steps 31 of 604, retries 0, reported 299.903..1799.997, final T 306.828 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs fine
+30 (27, 14, 22) h0.5 r2 hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 489, retries 0, reported 300.000..1800.000, final T 476.515
+31 (28, 24, 28) h4 eut hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 483, retries 0, reported 300.000..1800.000, final T 300.061
+32 (18, 26, 22) h6 r50 hc1e+12 peak True outer False: outside by 2.28e-04/0.00e+00 K, steps 2 of 481, retries 0, reported 300.000..1800.000, final T 300.002 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+33 (24, 27, 24) h0.5 r2 hc800 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 527, retries 0, reported 300.000..1800.000, final T 311.309
+34 (25, 28, 26) h6 r2 hc1e+12 peak False outer True: outside by 1.51e-05/0.00e+00 K, steps 18 of 480, retries 0, reported 300.000..1799.999, final T 300.000 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+35 (27, 22, 29) h2 eut hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 453, retries 0, reported 300.000..1800.000, final T 316.711
+36 (24, 27, 16) h1 eut hc1e+12 peak False outer False: outside by 1.13e-01/0.00e+00 K, steps 28 of 547, retries 0, reported 299.887..1800.000, final T 520.369 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+37 (19, 14, 18) h6 r2 hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 455, retries 0, reported 300.000..1800.000, final T 300.859
+38 (20, 24, 22) h6 plateau hc1e+12 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 497, retries 0, reported 300.000..1799.997, final T 300.040
+39 (20, 29, 30) h1 r50 hc1e+12 peak False outer False: outside by 5.67e-02/0.00e+00 K, steps 37 of 499, retries 0, reported 299.943..1798.507, final T 379.053 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+40 (27, 20, 29) h4 eut hc1e+12 peak False outer False: outside by 1.23e-03/0.00e+00 K, steps 3 of 459, retries 0, reported 299.999..1799.986, final T 301.318 | output inside the step: no error, lowest T 300.0000 | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+41 (25, 21, 16) h6 eut hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 490, retries 0, reported 300.000..1799.994, final T 300.003
+42 (27, 25, 26) h2 r50 hc800 peak False outer True: outside by 1.62e-06/0.00e+00 K, steps 1 of 493, retries 0, reported 300.000..1800.000, final T 304.578 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs fine
+43 (30, 28, 23) h1 r2 hc1e+12 peak False outer False: outside by 7.80e-02/0.00e+00 K, steps 32 of 560, retries 0, reported 299.922..1800.000, final T 454.848 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+44 (28, 22, 14) h4 eut hc1e+12 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 470, retries 0, reported 300.000..1799.974, final T 305.537
+45 (27, 18, 28) h1 eut hc800 peak True outer True: outside by 5.38e-04/0.00e+00 K, steps 6 of 515, retries 0, reported 299.999..1800.000, final T 304.362 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+46 (21, 16, 30) h4 r50 hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 437, retries 0, reported 300.000..1799.980, final T 300.657
+47 (30, 25, 17) h4 r50 hc800 peak False outer False: outside by 3.27e-02/0.00e+00 K, steps 4 of 410, retries 0, reported 299.967..1800.000, final T 301.114 | output inside the step: no error, lowest T 300.0000 | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+48 (16, 18, 24) h0.5 r50 hc1e+12 peak False outer False: outside by 0.00e+00/0.00e+00 K, steps 0 of 586, retries 0, reported 300.000..1800.000, final T 826.985
+49 (23, 23, 22) h1 eut hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 500, retries 0, reported 300.000..1800.000, final T 320.675
+50 (27, 25, 30) h2 eut hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 525, retries 0, reported 300.000..1800.000, final T 311.795
+51 (15, 22, 15) h1 r50 hc1e+12 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 580, retries 0, reported 300.000..1800.000, final T 625.043
+52 (20, 23, 29) h2 plateau hc1e+12 peak True outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 532, retries 0, reported 300.000..1800.000, final T 305.340
+53 (25, 21, 29) h1 eut hc800 peak True outer True: outside by 2.08e-01/0.00e+00 K, steps 16 of 510, retries 0, reported 299.792..1800.000, final T 357.427 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs fine
+54 (15, 30, 27) h2 eut hc800 peak True outer True: outside by 3.69e-03/0.00e+00 K, steps 1 of 499, retries 0, reported 299.996..1800.000, final T 302.452 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs fine
+55 (26, 19, 18) h4 plateau hc800 peak False outer True: outside by 0.00e+00/0.00e+00 K, steps 0 of 443, retries 0, reported 300.000..1800.000, final T 352.674
+56 (25, 30, 29) h0.5 r50 hc1e+12 peak False outer True: outside by 6.99e-07/0.00e+00 K, steps 13 of 560, retries 0, reported 300.000..1800.000, final T 308.254 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs fine
+57 (24, 27, 20) h1 plateau hc800 peak False outer False: outside by 1.06e-01/0.00e+00 K, steps 11 of 527, retries 0, reported 299.894..1800.000, final T 584.969 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+58 (22, 30, 23) h6 plateau hc1e+12 peak True outer False: outside by 3.08e-06/0.00e+00 K, steps 4 of 468, retries 0, reported 300.000..1800.000, final T 300.000 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+59 (27, 22, 18) h2 eut hc1e+12 peak True outer True: outside by 3.85e-02/0.00e+00 K, steps 15 of 500, retries 0, reported 299.962..1800.000, final T 321.845 | output inside the step: ValueError | output at its end: no error, lowest T 300.0000 | 40 outputs: ValueError
+runs, with a value outside, other errors [60, 23, 0] largest K [np.float64(0.20819293738528052), 0.0]

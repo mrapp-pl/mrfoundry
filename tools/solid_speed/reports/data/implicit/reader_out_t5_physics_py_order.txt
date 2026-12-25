@@ -1,0 +1,53 @@
+(10, 10, 10) (7, 14, 14) untuned gap [(0.0, np.float64(-12.584968014632677)), (0.2, np.float64(0.8596855375252483))]
+  gap aimed -2.00: explicit -1.9072 (0.125: +nan) frozen -1.9016
+  gap aimed -1.00: explicit -0.9490 (0.125: +nan) frozen -0.9475
+  gap aimed -0.30: explicit -0.2837 (0.125: +nan) frozen -0.2764
+  gap aimed -0.10: explicit -0.0945 (0.125: -0.0857) frozen -0.0777
+  gap aimed -0.03: explicit -0.0284 (0.125: -0.0196) frozen -0.0166
+  gap aimed -0.01: explicit -0.0095 (0.125: -0.0007) frozen -0.0005
+  gap aimed +0.01: explicit +0.0094 (0.125: +0.0182) frozen +0.0156
+  gap aimed +0.03: explicit +0.0283 (0.125: +0.0371) frozen +0.0316
+  gap aimed +0.10: explicit +0.0943 (0.125: +0.1031) frozen +0.0973
+  gap aimed +0.30: explicit +0.2821 (0.125: +nan) frozen +0.2885
+  gap aimed +1.00: explicit +0.9310 (0.125: +nan) frozen +0.9364
+  gap aimed +2.00: explicit +1.8361 (0.125: +nan) frozen +1.8518
+(9, 9, 20) (12, 12, 9) untuned gap [(0.0, np.float64(6.707331081381637)), (-0.15, np.float64(-6.592781618238088))]
+  gap aimed -2.00: explicit -2.0967 (0.125: +nan) frozen -2.0930
+  gap aimed -1.00: explicit -1.0440 (0.125: +nan) frozen -1.0277
+  gap aimed -0.30: explicit -0.3123 (0.125: +nan) frozen -0.3106
+  gap aimed -0.10: explicit -0.1040 (0.125: -0.1087) frozen -0.1248
+  gap aimed -0.03: explicit -0.0312 (0.125: -0.0359) frozen -0.0385
+  gap aimed -0.01: explicit -0.0104 (0.125: -0.0151) frozen -0.0141
+  gap aimed +0.01: explicit +0.0104 (0.125: +0.0057) frozen +0.0109
+  gap aimed +0.03: explicit +0.0312 (0.125: +0.0265) frozen +0.0352
+  gap aimed +0.10: explicit +0.1038 (0.125: +0.0991) frozen +0.1190
+  gap aimed +0.30: explicit +0.3106 (0.125: +nan) frozen +0.3080
+  gap aimed +1.00: explicit +1.0248 (0.125: +nan) frozen +1.0089
+  gap aimed +2.00: explicit +2.0206 (0.125: +nan) frozen +2.0272
+(8, 16, 16) (11, 11, 13) untuned gap [(0.0, np.float64(9.542602792190202)), (-0.15, np.float64(-3.731556787497541))]
+  gap aimed -2.00: explicit -2.2301 (0.125: +nan) frozen -2.2537
+  gap aimed -1.00: explicit -1.1103 (0.125: +nan) frozen -1.1351
+  gap aimed -0.30: explicit -0.3321 (0.125: +nan) frozen -0.3406
+  gap aimed -0.10: explicit -0.1106 (0.125: -0.1127) frozen -0.1318
+  gap aimed -0.03: explicit -0.0332 (0.125: -0.0352) frozen -0.0559
+  gap aimed -0.01: explicit -0.0111 (0.125: -0.0131) frozen -0.0341
+  gap aimed +0.01: explicit +0.0111 (0.125: +0.0090) frozen -0.0119 FLIP
+  gap aimed +0.03: explicit +0.0332 (0.125: +0.0311) frozen +0.0102
+  gap aimed +0.10: explicit +0.1104 (0.125: +0.1084) frozen +0.0891
+  gap aimed +0.30: explicit +0.3302 (0.125: +nan) frozen +0.3130
+  gap aimed +1.00: explicit +1.0890 (0.125: +nan) frozen +1.0654
+  gap aimed +2.00: explicit +2.1456 (0.125: +nan) frozen +2.1290
+(13, 7, 18) (10, 10, 11) untuned gap [(0.0, np.float64(14.613438405097986)), (-0.15, np.float64(2.1376965262525056))]
+  gap aimed -2.00: explicit -2.4992 (0.125: +nan) frozen -2.4943
+  gap aimed -1.00: explicit -1.2441 (0.125: +nan) frozen -1.2478
+  gap aimed -0.30: explicit -0.3721 (0.125: +nan) frozen -0.3664
+  gap aimed -0.10: explicit -0.1239 (0.125: -0.1315) frozen -0.1361
+  gap aimed -0.03: explicit -0.0372 (0.125: -0.0448) frozen -0.0434
+  gap aimed -0.01: explicit -0.0124 (0.125: -0.0200) frozen -0.0173
+  gap aimed +0.01: explicit +0.0124 (0.125: +0.0048) frozen +0.0089
+  gap aimed +0.03: explicit +0.0371 (0.125: +0.0295) frozen +0.0352
+  gap aimed +0.10: explicit +0.1237 (0.125: +0.1160) frozen +0.1274
+  gap aimed +0.30: explicit +0.3697 (0.125: +nan) frozen +0.3521
+  gap aimed +1.00: explicit +1.2183 (0.125: +nan) frozen +1.2171
+  gap aimed +2.00: explicit +2.3971 (0.125: +nan) frozen +2.3966
+flips 1 of 48

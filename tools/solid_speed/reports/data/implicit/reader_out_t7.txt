@@ -1,0 +1,12 @@
+rod done
+rod1 done
+plate done
+cross sleeve done
+block+plate h2 hc800: ok, cyc max 27 mean 3.5, red 1.00 black 0.24, solid at 53.1
+block+plate h1 hc800: ok, cyc max 43 mean 5.6, red 1.00 black 0.24, solid at 17.1
+block+plate h1 hc3000: ok, cyc max 25 mean 3.2, red 1.00 black 0.23, solid at 11.1
+block+plate h0.5 hc800: ok, cyc max 101 mean 9.7, red 1.00 black 0.26, solid at 5.8
+block+plate h0.5 hc3000: ok, cyc max 71 mean 5.4, red 1.00 black 0.23, solid at 3.4
+block+plate h0.25 hc800: RuntimeError (no solution of step 531 in 200 cycles) at 445.5 s, step length 21.21, all metal solid at 2.1; with 20000 allowed: max 235, steps over 200: 3; sweeps alone max 2065
+block+plate h0.25 hc3000: ok, cyc max 184 mean 10.6, red 1.00 black 0.25, solid at 1.1
+block+plate done

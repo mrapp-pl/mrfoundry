@@ -1,0 +1,7 @@
+Fri Dec 25 06:32:11 UTC 2026 start; machine rule: waiting for final.log FINISHED
+Hypotheses from reading: H1 add_correction pending uses (1+stiff), ignores slope dH/dT/capacity in mush -> black residual > tol. H2 skipped red rows add up to .25 tol -> 1.25 tol. H3 BE retry result not range-checked; H up to ~1.25 K out of table, may give RuntimeError in the next step.
+scripts t1..t6 written before any run
+Read fix/: author's b.py outs/hard already shows RuntimeError of frozen settings (P) at h1mm hc3000, step 519, run past freezing; ValueErrors with 40 outputs. My tests designed before reading.
+Fri Dec 25 07:41:53 UTC 2026 FINISHED seen, runs start
+07:5x results: threads same bits all (10 domains, 1-4). Residual: red<=1.00 in all; black up to 1.09 (r0.5 alloy, metal block h2, 3 cells) H1 confirmed, mild. half space: explicit itself warms 3.3/16.7 K in the first cell against conductive mold (exact: 0) => 'physical' is wrong there, it is a grid effect; frozen less. t2 first second: <=1.8%. heat per material closes 1e-16. chains 1 of 44 missed (lives 0.12 s). ValueError at the FINAL output without output times, metal beside a face at 300 K.
+d1_early: explicit 0.5 is itself -5..-8 % off in the first cell (ref sf .01); frozen <=2.1 %. Now t7 (RuntimeError hunt), wheel 2/1 mm, warm castings

@@ -1,0 +1,14 @@
+h 0.004 steps 496 heat of the metal J 537489.086884098
+  material 1: stored -481290.795271 J, through its faces -481290.795271 J, open 1.1e-16 of the heat of the metal
+  material 2: stored -56198.291613 J, through its faces -56198.291613 J, open 5.4e-17 of the heat of the metal
+  material 3: stored 378579.016622 J, through its faces 378579.016622 J, open 2.2e-16 of the heat of the metal
+  material 4: stored 135707.397220 J, through its faces 135707.397220 J, open -4.3e-16 of the heat of the metal
+  material 5: stored 8112.398512 J, through its faces 8112.398512 J, open -1.4e-17 of the heat of the metal
+  outer heat frozen/explicit at the same time -15090.2745312274 -15089.872358205206 +0.003% max dT 0.74
+h 0.002 steps 497 heat of the metal J 66621.25059197395
+  material 1: stored -59844.443982 J, through its faces -59844.443982 J, open 2.2e-16 of the heat of the metal
+  material 2: stored -6776.806610 J, through its faces -6776.806610 J, open 1.4e-17 of the heat of the metal
+  material 3: stored 47913.986086 J, through its faces 47913.986086 J, open -3.3e-16 of the heat of the metal
+  material 4: stored 16400.871784 J, through its faces 16400.871784 J, open 1.1e-16 of the heat of the metal
+  material 5: stored 994.131232 J, through its faces 994.131232 J, open -3.4e-18 of the heat of the metal
+  outer heat frozen/explicit at the same time -1312.2614895836884 -1312.2155572926558 +0.004% max dT 1.01

@@ -1,0 +1,60 @@
+wall copper perfect h8 range 50 nothing freezes in the first second
+wall iron 3000 h8 range 50 nothing freezes in the first second
+wall sand perfect h8 range 50 nothing freezes in the first second
+wall copper perfect h8 range 2 nothing freezes in the first second
+wall iron 3000 h8 range 2 nothing freezes in the first second
+wall sand perfect h8 range 2 nothing freezes in the first second
+wall copper perfect h4 range 50: limit 0.07307 s first step 0.01827, 49 steps to 1.5 s; 1 cells first 0.6279 s | explicit 0.5 median 0.42 max 0.42 % (at 0.6279 s, 2.7 ms) | frozen median 0.02 max 0.02 % (at 0.6279 s, 0.1 ms)
+wall iron 3000 h4 range 50 nothing freezes in the first second
+wall sand perfect h4 range 50 nothing freezes in the first second
+wall copper perfect h4 range 2: limit 0.07307 s first step 0.01827, 49 steps to 1.5 s; 1 cells first 0.5325 s | explicit 0.5 median 0.28 max 0.28 % (at 0.5325 s, 1.5 ms) | frozen median 0.55 max 0.55 % (at 0.5325 s, 2.9 ms)
+wall iron 3000 h4 range 2 nothing freezes in the first second
+wall sand perfect h4 range 2 nothing freezes in the first second
+wall copper perfect h2 range 50: limit 0.01827 s first step 0.004567, 78 steps to 1.5 s; 2 cells first 0.1570 s | explicit 0.5 median 0.21 max 0.42 % (at 0.1570 s, 0.7 ms) | frozen median 0.04 max 0.06 % (at 0.8486 s, 0.5 ms)
+wall iron 3000 h2 range 50 nothing freezes in the first second
+wall sand perfect h2 range 50 nothing freezes in the first second
+wall copper perfect h2 range 2: limit 0.01827 s first step 0.004567, 78 steps to 1.5 s; 2 cells first 0.1331 s | explicit 0.5 median 0.19 max 0.28 % (at 0.1331 s, 0.7 ms) | frozen median 0.33 max 0.55 % (at 0.1331 s, 0.9 ms)
+wall iron 3000 h2 range 2 nothing freezes in the first second
+wall sand perfect h2 range 2 nothing freezes in the first second
+wall copper perfect h1 range 50: limit 0.004567 s first step 0.001142, 106 steps to 1.5 s; 4 cells first 0.0392 s | explicit 0.5 median 0.00 max 0.42 % (at 0.0392 s, 0.2 ms) | frozen median 0.09 max 0.15 % (at 0.9355 s, 1.4 ms)
+wall iron 3000 h1 range 50: limit 0.036 s first step 0.009, 64 steps to 1.5 s; 1 cells first 0.9108 s | explicit 0.5 median 0.46 max 0.46 % (at 0.9108 s, 4.2 ms) | frozen median 0.16 max 0.16 % (at 0.9108 s, 1.4 ms)
+wall sand perfect h1 range 50 nothing freezes in the first second
+wall copper perfect h1 range 2: limit 0.004567 s first step 0.001142, 107 steps to 1.5 s; 4 cells first 0.0333 s | explicit 0.5 median 0.07 max 0.28 % (at 0.0333 s, 0.3 ms) | frozen median 0.09 max 0.55 % (at 0.0333 s, 0.6 ms)
+wall iron 3000 h1 range 2: limit 0.036 s first step 0.009, 64 steps to 1.5 s; 1 cells first 0.6865 s | explicit 0.5 median 0.24 max 0.24 % (at 0.6865 s, 1.7 ms) | frozen median 0.14 max 0.14 % (at 0.6865 s, 1.0 ms)
+wall sand perfect h1 range 2 nothing freezes in the first second
+wall copper perfect h0.5 range 50: limit 0.001142 s first step 0.0002854, 135 steps to 1.5 s; 8 cells first 0.0098 s | explicit 0.5 median 0.00 max 0.42 % (at 0.0098 s, 0.1 ms) | frozen median 0.29 max 0.78 % (at 0.9727 s, 7.6 ms)
+wall iron 3000 h0.5 range 50: limit 0.009 s first step 0.00225, 92 steps to 1.5 s; 1 cells first 0.5390 s | explicit 0.5 median 0.23 max 0.23 % (at 0.5390 s, 1.2 ms) | frozen median 0.10 max 0.10 % (at 0.5390 s, 0.5 ms)
+wall sand perfect h0.5 range 50 nothing freezes in the first second
+wall copper perfect h0.5 range 2: limit 0.001142 s first step 0.0002854, 135 steps to 1.5 s; 8 cells first 0.0083 s | explicit 0.5 median 0.03 max 0.28 % (at 0.0083 s, 0.1 ms) | frozen median 0.26 max 0.55 % (at 0.0083 s, 3.7 ms)
+wall iron 3000 h0.5 range 2: limit 0.009 s first step 0.00225, 92 steps to 1.5 s; 2 cells first 0.3547 s | explicit 0.5 median 0.09 max 0.10 % (at 0.3547 s, 0.5 ms) | frozen median 0.41 max 0.63 % (at 0.7395 s, 4.6 ms)
+wall sand perfect h0.5 range 2: limit 0.009722 s first step 0.002431, 91 steps to 1.5 s; 1 cells first 0.7502 s | explicit 0.5 median 0.37 max 0.37 % (at 0.7502 s, 2.8 ms) | frozen median 0.04 max 0.04 % (at 0.7502 s, 0.3 ms)
+wall copper perfect h0.25 range 50: limit 0.0002854 s first step 7.136e-05, 163 steps to 1.5 s; 16 cells first 0.0025 s | explicit 0.5 median 0.00 max 0.40 % (at 0.0025 s, 0.0 ms) | frozen median 0.78 max 1.39 % (at 0.9985 s, 13.9 ms)
+wall iron 3000 h0.25 range 50: limit 0.00225 s first step 0.0005625, 121 steps to 1.5 s; 3 cells first 0.3751 s | explicit 0.5 median 0.05 max 0.07 % (at 0.3751 s, 0.4 ms) | frozen median 0.70 max 0.79 % (at 0.8521 s, 6.7 ms)
+wall sand perfect h0.25 range 50 nothing freezes in the first second
+wall copper perfect h0.25 range 2: limit 0.0002854 s first step 7.136e-05, 163 steps to 1.5 s; 16 cells first 0.0021 s | explicit 0.5 median 0.01 max 0.27 % (at 0.0021 s, 0.0 ms) | frozen median 0.40 max 1.29 % (at 0.6790 s, 9.3 ms)
+wall iron 3000 h0.25 range 2: limit 0.00225 s first step 0.0005625, 121 steps to 1.5 s; 5 cells first 0.1950 s | explicit 0.5 median 0.02 max 0.04 % (at 0.1950 s, 0.1 ms) | frozen median 0.82 max 1.36 % (at 0.7642 s, 11.5 ms)
+wall sand perfect h0.25 range 2: limit 0.002431 s first step 0.0006076, 119 steps to 1.5 s; 2 cells first 0.1875 s | explicit 0.5 median 0.22 max 0.35 % (at 0.1875 s, 0.7 ms) | frozen median 0.51 max 0.97 % (at 0.6165 s, 6.0 ms)
+sheet h4: limit 0.07307 s first step 0.01827, 49 steps to 1.5 s; 1 cells first 0.2886 s | explicit 0.5 median 0.42 max 0.42 % (at 0.2886 s, 1.2 ms) | frozen median 0.22 max 0.22 % (at 0.2886 s, 0.6 ms)
+dot h4: limit 0.02436 s first step 0.006089, 72 steps to 1.5 s; 1 cells first 0.0903 s | explicit 0.5 median 0.12 max 0.12 % (at 0.0903 s, 0.1 ms) | frozen median 0.27 max 0.27 % (at 0.0903 s, 0.2 ms)
+dot2 iron, poured 1 K above liquidus h4: limit 0.192 s first step 0.048, 30 steps to 1.5 s; 2 cells first 0.1126 s | explicit 0.5 median 0.43 max 0.43 % (at 0.1126 s, 0.5 ms) | frozen median 1.77 max 1.78 % (at 0.1126 s, 2.0 ms)
+sheet h2: limit 0.01827 s first step 0.004567, 78 steps to 1.5 s; 1 cells first 0.0721 s | explicit 0.5 median 0.42 max 0.42 % (at 0.0721 s, 0.3 ms) | frozen median 0.22 max 0.22 % (at 0.0721 s, 0.2 ms)
+dot h2: limit 0.006089 s first step 0.001522, 100 steps to 1.5 s; 1 cells first 0.0226 s | explicit 0.5 median 0.12 max 0.12 % (at 0.0226 s, 0.0 ms) | frozen median 0.27 max 0.27 % (at 0.0226 s, 0.1 ms)
+dot2 iron, poured 1 K above liquidus h2: limit 0.048 s first step 0.012, 58 steps to 1.5 s; 2 cells first 0.0282 s | explicit 0.5 median 0.43 max 0.43 % (at 0.0282 s, 0.1 ms) | frozen median 1.77 max 1.78 % (at 0.0282 s, 0.5 ms)
+sheet h1: limit 0.004567 s first step 0.001142, 106 steps to 1.5 s; 1 cells first 0.0180 s | explicit 0.5 median 0.42 max 0.42 % (at 0.0180 s, 0.1 ms) | frozen median 0.22 max 0.22 % (at 0.0180 s, 0.0 ms)
+dot h1: limit 0.001522 s first step 0.0003806, 129 steps to 1.5 s; 1 cells first 0.0056 s | explicit 0.5 median 0.12 max 0.12 % (at 0.0056 s, 0.0 ms) | frozen median 0.27 max 0.27 % (at 0.0056 s, 0.0 ms)
+dot2 iron, poured 1 K above liquidus h1: limit 0.012 s first step 0.003, 86 steps to 1.5 s; 2 cells first 0.0070 s | explicit 0.5 median 0.43 max 0.43 % (at 0.0070 s, 0.0 ms) | frozen median 1.77 max 1.78 % (at 0.0070 s, 0.1 ms)
+sheet h0.5: limit 0.001142 s first step 0.0002854, 135 steps to 1.5 s; 1 cells first 0.0045 s | explicit 0.5 median 0.42 max 0.42 % (at 0.0045 s, 0.0 ms) | frozen median 0.22 max 0.22 % (at 0.0045 s, 0.0 ms)
+dot h0.5: limit 0.0003806 s first step 9.515e-05, 157 steps to 1.5 s; 1 cells first 0.0014 s | explicit 0.5 median 0.12 max 0.12 % (at 0.0014 s, 0.0 ms) | frozen median 0.27 max 0.27 % (at 0.0014 s, 0.0 ms)
+dot2 iron, poured 1 K above liquidus h0.5: limit 0.003 s first step 0.00075, 115 steps to 1.5 s; 2 cells first 0.0018 s | explicit 0.5 median 0.43 max 0.43 % (at 0.0018 s, 0.0 ms) | frozen median 1.77 max 1.78 % (at 0.0018 s, 0.0 ms)
+tiny copper False h4: first 0.05 limit 0.2074 last +0.007% cell med/p99/max 0.09/0.34/0.57% steps 393 cyc mean 1.01 p95 1 max 2 sw/step 1.00 res 0.47K range 300.00..1800.00 retry 0 remelt 0
+   first second, copper False nothing freezes in the first second
+tiny copper True h4: first 0.05 limit 0.2074 last +0.007% cell med/p99/max 0.09/0.34/0.57% steps 393 cyc mean 1.01 p95 1 max 2 sw/step 1.00 res 0.47K range 300.00..1800.00 retry 0 remelt 0
+   first second, copper True nothing freezes in the first second
+tiny copper False h2: first 0.01296 limit 0.05185 last +0.024% cell med/p99/max 0.07/0.34/0.44% steps 389 cyc mean 1.01 p95 1 max 2 sw/step 1.00 res 0.46K range 300.00..1800.00 retry 0 remelt 0
+   first second, copper False nothing freezes in the first second
+tiny copper True h2: first 0.01296 limit 0.05185 last +0.024% cell med/p99/max 0.07/0.34/0.44% steps 389 cyc mean 1.01 p95 1 max 2 sw/step 1.00 res 0.46K range 300.00..1800.00 retry 0 remelt 0
+   first second, copper True nothing freezes in the first second
+tiny copper False h1: first 0.003241 limit 0.01296 last +0.016% cell med/p99/max 0.06/0.25/0.55% steps 385 cyc mean 1.01 p95 1 max 2 sw/step 1.00 res 0.52K range 300.00..1800.00 retry 0 remelt 0
+   first second, copper False: limit 0.01296 s first step 0.003241, 91 steps to 1.5 s; 4 cells first 0.9857 s | explicit 0.5 median 0.30 max 0.30 % (at 0.9857 s, 3.0 ms) | frozen median 0.25 max 0.25 % (at 0.9857 s, 2.4 ms)
+tiny copper True h1: first 0.003241 limit 0.01296 last +0.016% cell med/p99/max 0.06/0.25/0.55% steps 385 cyc mean 1.01 p95 1 max 2 sw/step 1.00 res 0.52K range 300.00..1800.00 retry 0 remelt 0
+   first second, copper True: limit 0.01296 s first step 0.003241, 91 steps to 1.5 s; 4 cells first 0.9857 s | explicit 0.5 median 0.30 max 0.30 % (at 0.9857 s, 3.0 ms) | frozen median 0.25 max 0.25 % (at 0.9857 s, 2.4 ms)

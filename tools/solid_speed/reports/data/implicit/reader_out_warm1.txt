@@ -1,0 +1,3 @@
+casting 1 mm iron 3000 explicit steps 13130: rise in a step 0.021 K at 11.9 s; in all: max 67.454 p99 29.525 cells>0.1K 3.0% >1K 2.7%
+casting 1 mm iron 3000 frozen steps 475: rise in a step 0.812 K at 12.1 s; in all: max 67.428 p99 29.506 cells>0.1K 3.0% >1K 2.7%
+    per cell frozen - explicit: max 0.020 min -0.087 K, cells with excess >0.2 K 0.00%, worst cell (np.int64(27), np.int64(12), np.int64(20)) explicit 11.706 frozen 11.725; difference of the maxima -0.026 | last +0.074% cell med/p99/max 0.11/0.88/1.45% steps 475 cyc mean 2.22 p95 4 max 4 sw/step 1.16 res 0.73K range 300.00..1800.00 retry 0 remelt 0

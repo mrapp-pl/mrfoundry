@@ -1,0 +1,87 @@
+## 4 mm 1 threads
+plain, 104000 cells, 225.99 s simulated, 1 threads
+explicit: 9.5 ns per cell and step, 2179 steps
+implicit: 26.8 ns per cell and step, 285 steps, 1.91 cycles per step (at most 3), 1.09 full sweeps, residual at most 0.40 K, 0.8 s in the steps of a run of 0.9 s
+ns per cell and step: {'setup': 7.5, 'sweep': 9.4, 'finish': 9.9}
+807 explicit cell updates per cell, 3.57 per simulated second; gain 2.7
+## 4 mm 2 threads
+plain, 104000 cells, 225.99 s simulated, 2 threads
+explicit: 7.9 ns per cell and step, 2179 steps
+implicit: 27.4 ns per cell and step, 285 steps, 1.91 cycles per step (at most 3), 1.09 full sweeps, residual at most 0.40 K, 0.8 s in the steps of a run of 0.9 s
+ns per cell and step: {'setup': 7.8, 'sweep': 11.1, 'finish': 8.5}
+990 explicit cell updates per cell, 4.38 per simulated second; gain 2.2
+## 4 mm 4 threads
+plain, 104000 cells, 225.99 s simulated, 4 threads
+explicit: 6.6 ns per cell and step, 2179 steps
+implicit: 21.1 ns per cell and step, 285 steps, 1.91 cycles per step (at most 3), 1.09 full sweeps, residual at most 0.40 K, 0.6 s in the steps of a run of 0.7 s
+ns per cell and step: {'setup': 6.1, 'sweep': 8.2, 'finish': 6.9}
+914 explicit cell updates per cell, 4.04 per simulated second; gain 2.4
+## 2 mm 1 threads
+plain, 832000 cells, 222.16 s simulated, 1 threads
+explicit: 10.3 ns per cell and step, 8569 steps
+implicit: 37.9 ns per cell and step, 283 steps, 2.91 cycles per step (at most 5), 1.31 full sweeps, residual at most 0.48 K, 8.9 s in the steps of a run of 9.4 s
+ns per cell and step: {'setup': 11.5, 'sweep': 12.0, 'residual': 2.4, 'coarse': 1.2, 'prolong': 1.2, 'finish': 9.6}
+1038 explicit cell updates per cell, 4.67 per simulated second; gain 8.3
+## 2 mm 2 threads
+plain, 832000 cells, 222.16 s simulated, 2 threads
+explicit: 6.3 ns per cell and step, 8569 steps
+implicit: 29.9 ns per cell and step, 283 steps, 2.91 cycles per step (at most 5), 1.31 full sweeps, residual at most 0.48 K, 7.0 s in the steps of a run of 7.5 s
+ns per cell and step: {'setup': 8.0, 'sweep': 9.2, 'residual': 1.5, 'coarse': 1.4, 'prolong': 0.7, 'finish': 9.1}
+1334 explicit cell updates per cell, 6.01 per simulated second; gain 6.4
+## 2 mm 4 threads
+plain, 832000 cells, 222.16 s simulated, 4 threads
+explicit: 4.1 ns per cell and step, 8569 steps
+implicit: 20.1 ns per cell and step, 283 steps, 2.91 cycles per step (at most 5), 1.31 full sweeps, residual at most 0.48 K, 4.7 s in the steps of a run of 5.2 s
+ns per cell and step: {'setup': 5.1, 'sweep': 6.2, 'residual': 0.9, 'coarse': 1.3, 'prolong': 0.4, 'finish': 6.2}
+1389 explicit cell updates per cell, 6.25 per simulated second; gain 6.2
+## 1 mm 1 threads
+plain, 6656000 cells, 220.37 s simulated, 1 threads
+explicit: 11.1 ns per cell and step, 34000 steps
+implicit: 67.7 ns per cell and step, 282 steps, 4.54 cycles per step (at most 7), 2.15 full sweeps, residual at most 0.48 K, 127.0 s in the steps of a run of 130.2 s
+ns per cell and step: {'setup': 17.1, 'sweep': 20.9, 'residual': 9.5, 'coarse': 5.0, 'prolong': 5.4, 'finish': 9.8}
+1712 explicit cell updates per cell, 7.77 per simulated second; gain 19.9
+## 1 mm 2 threads
+plain, 6656000 cells, 220.37 s simulated, 2 threads
+explicit: 5.7 ns per cell and step, 34000 steps
+implicit: 44.6 ns per cell and step, 282 steps, 4.54 cycles per step (at most 7), 2.15 full sweeps, residual at most 0.48 K, 83.8 s in the steps of a run of 86.8 s
+ns per cell and step: {'setup': 13.6, 'sweep': 12.7, 'residual': 5.6, 'coarse': 4.0, 'prolong': 2.8, 'finish': 6.0}
+2207 explicit cell updates per cell, 10.02 per simulated second; gain 15.4
+## 1 mm 4 threads
+plain, 6656000 cells, 220.37 s simulated, 4 threads
+explicit: 3.1 ns per cell and step, 34000 steps
+implicit: 28.1 ns per cell and step, 282 steps, 4.54 cycles per step (at most 7), 2.15 full sweeps, residual at most 0.48 K, 52.7 s in the steps of a run of 55.6 s
+ns per cell and step: {'setup': 7.4, 'sweep': 7.7, 'residual': 2.9, 'coarse': 2.5, 'prolong': 1.4, 'finish': 6.2}
+2560 explicit cell updates per cell, 11.62 per simulated second; gain 13.3
+## ending 0.01
+plain, 832000 cells, 221.61 s simulated, 4 threads
+explicit: 3.3 ns per cell and step, 8548 steps
+implicit: 13.3 ns per cell and step, 458 steps, 2.26 cycles per step (at most 4), 1.09 full sweeps, residual at most 0.45 K, 5.1 s in the steps of a run of 5.6 s
+ns per cell and step: {'setup': 2.5, 'sweep': 4.1, 'residual': 0.0, 'coarse': 0.0, 'prolong': 0.0, 'finish': 6.7}
+1835 explicit cell updates per cell, 8.28 per simulated second; gain 4.7
+plain, 6656000 cells, 220.47 s simulated, 4 threads
+explicit: 4.2 ns per cell and step, 34016 steps
+implicit: 26.0 ns per cell and step, 458 steps, 3.95 cycles per step (at most 7), 1.64 full sweeps, residual at most 0.49 K, 79.3 s in the steps of a run of 83.5 s
+ns per cell and step: {'setup': 8.4, 'sweep': 6.1, 'residual': 2.0, 'coarse': 1.8, 'prolong': 0.9, 'finish': 6.7}
+2805 explicit cell updates per cell, 12.72 per simulated second; gain 12.1
+## graded
+| case | kernel | cells | ms per s | ns per cell update | over native (range) |
+|---|---|---:|---:|---:|---:|
+| plain 2 mm | native | 832000 | 280.78 | 8.7 | 1.000 (1.000 to 1.000) |
+| plain 2 mm | uniform, one step | 832000 | 410.30 | 12.8 | 1.461 (1.368 to 1.490) |
+| plain 2 mm | uniform, local steps | 832000 | 126.30 | 30.2 | 0.480 (0.433 to 0.484) |
+| plain 2 mm | 8,4, one step | 248214 | 119.67 | 12.5 | 0.448 (0.426 to 0.481) |
+| plain 2 mm | 8,4, local steps | 248214 | 71.24 | 27.5 | 0.264 (0.253 to 0.275) |
+| plain 2 mm | 12,12, one step | 387584 | 179.27 | 12.0 | 0.672 (0.638 to 0.712) |
+| plain 2 mm | 12,12, local steps | 387584 | 80.20 | 27.7 | 0.305 (0.286 to 0.319) |
+| plain 2 mm | 1:8,4, one step | 739684 | 375.60 | 13.2 | 1.445 (1.338 to 1.543) |
+| plain 2 mm | 1:8,4, local steps | 739684 | 256.72 | 22.1 | 1.010 (0.914 to 1.057) |
+## native
+plain 0.002 ['ready 832000', 'ready 832000']
+1 threads old  25.3 [24.3-27.9] new   9.7 [9.3-10.4] ratio 2.61
+2 threads old  16.2 [14.3-17.9] new   6.5 [5.8-7.3] ratio 2.49
+4 threads old   9.4 [8.5-10.3] new   3.6 [3.1-4.5] ratio 2.60
+plain 0.001 ['ready 6656000', 'ready 6656000']
+1 threads old  26.9 [25.7-27.6] new  11.1 [10.5-11.3] ratio 2.42
+2 threads old  14.5 [13.9-20.1] new   7.3 [6.1-8.9] ratio 1.98
+4 threads old   9.0 [8.5-10.1] new   4.0 [3.4-4.5] ratio 2.25
+## 104 M

@@ -1,0 +1,58 @@
+cold range 50 h4 explicit steps 133: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 6.99 max 8.71% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 50 h4 frozen steps 104: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 7.30 max 9.39% | vs explicit med 0.62 max 0.73% | early cells x/h<5 7.77%
+cold range 50 h4 frozen tight steps 104: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 7.31 max 9.40% | vs explicit med 0.63 max 0.73% | early cells x/h<5 7.77%
+cold range 50 h2 explicit steps 530: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 3.62 max 8.71% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 50 h2 frozen steps 104: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 4.60 max 9.09% | vs explicit med 0.94 max 1.49% | early cells x/h<5 9.40%
+cold range 50 h2 frozen tight steps 104: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 4.64 max 9.11% | vs explicit med 0.95 max 1.49% | early cells x/h<5 9.41%
+cold range 50 h1 explicit steps 2117: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 1.64 max 8.71% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 50 h1 frozen steps 130: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 2.83 max 9.37% | vs explicit med 0.89 max 1.98% | early cells x/h<5 8.70%
+cold range 50 h1 frozen tight steps 130: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 2.85 max 9.39% | vs explicit med 0.89 max 1.97% | early cells x/h<5 8.70%
+cold range 50 h0.5 explicit steps 8466: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 0.66 max 8.71% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 50 h0.5 frozen steps 159: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 2.54 max 9.37% | vs explicit med 1.36 max 2.40% | early cells x/h<5 8.70%
+cold range 50 h0.5 frozen tight steps 159: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 2.54 max 9.39% | vs explicit med 1.36 max 2.40% | early cells x/h<5 8.70%
+cold range 2 h4 explicit steps 118: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 11.94 max 13.90% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 2 h4 frozen steps 101: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 12.45 max 13.77% | vs explicit med 0.22 max 0.46% | early cells x/h<5 5.37%
+cold range 2 h4 frozen tight steps 101: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 12.47 max 13.77% | vs explicit med 0.24 max 0.48% | early cells x/h<5 5.37%
+cold range 2 h2 explicit steps 470: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 7.64 max 13.90% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 2 h2 frozen steps 101: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 8.11 max 14.23% | vs explicit med 0.40 max 1.59% | early cells x/h<5 6.06%
+cold range 2 h2 frozen tight steps 101: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 8.11 max 14.23% | vs explicit med 0.41 max 1.59% | early cells x/h<5 6.06%
+cold range 2 h1 explicit steps 1879: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 4.55 max 13.90% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 2 h1 frozen steps 128: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 5.86 max 14.00% | vs explicit med 0.88 max 2.59% | early cells x/h<5 7.03%
+cold range 2 h1 frozen tight steps 128: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 5.84 max 14.00% | vs explicit med 0.90 max 2.59% | early cells x/h<5 7.03%
+cold range 2 h0.5 explicit steps 7516: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 2.46 max 13.90% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+cold range 2 h0.5 frozen steps 156: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 4.73 max 14.00% | vs explicit med 1.52 max 3.29% | early cells x/h<5 7.03%
+cold range 2 h0.5 frozen tight steps 156: rise in a step 0.000 K at 0.0 s; in all: max 0.000 p99 0.000 cells>0.1K 0.0% >1K 0.0% | solidus vs exact median 4.73 max 14.00% | vs explicit med 1.52 max 3.29% | early cells x/h<5 7.03%
+mold8 range 50 h4 explicit steps 478: rise in a step 0.526 K at 10.5 s; in all: max 3.307 p99 0.198 cells>0.1K 1.1% >1K 1.1% | solidus vs exact median 3.27 max 4.25% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 50 h4 frozen steps 138: rise in a step 0.424 K at 13.3 s; in all: max 2.003 p99 0.120 cells>0.1K 1.1% >1K 1.1% | solidus vs exact median 3.78 max 5.59% | vs explicit med 1.12 max 1.28% | early cells x/h<5 9.49%
+mold8 range 50 h4 frozen tight steps 138: rise in a step 0.423 K at 13.3 s; in all: max 1.994 p99 0.120 cells>0.1K 1.1% >1K 1.1% | solidus vs exact median 3.79 max 5.64% | vs explicit med 1.13 max 1.34% | early cells x/h<5 9.49%
+mold8 range 50 h2 explicit steps 1909: rise in a step 0.526 K at 2.6 s; in all: max 3.307 p99 0.000 cells>0.1K 0.5% >1K 0.5% | solidus vs exact median 1.57 max 4.25% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 50 h2 frozen steps 138: rise in a step 0.413 K at 3.2 s; in all: max 1.736 p99 0.000 cells>0.1K 0.5% >1K 0.5% | solidus vs exact median 2.71 max 4.89% | vs explicit med 0.86 max 1.58% | early cells x/h<5 9.79%
+mold8 range 50 h2 frozen tight steps 138: rise in a step 0.412 K at 3.2 s; in all: max 1.729 p99 0.000 cells>0.1K 0.5% >1K 0.5% | solidus vs exact median 2.72 max 4.87% | vs explicit med 0.87 max 1.58% | early cells x/h<5 9.79%
+mold8 range 50 h1 explicit steps 7636: rise in a step 0.526 K at 0.7 s; in all: max 3.307 p99 0.000 cells>0.1K 0.3% >1K 0.3% | solidus vs exact median 0.69 max 4.25% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 50 h1 frozen steps 157: rise in a step 0.413 K at 0.8 s; in all: max 1.748 p99 0.025 cells>0.1K 0.8% >1K 0.3% | solidus vs exact median 2.15 max 5.02% | vs explicit med 0.96 max 1.98% | early cells x/h<5 10.37%
+mold8 range 50 h1 frozen tight steps 157: rise in a step 0.412 K at 0.8 s; in all: max 1.744 p99 0.000 cells>0.1K 0.3% >1K 0.3% | solidus vs exact median 2.17 max 5.03% | vs explicit med 0.97 max 1.98% | early cells x/h<5 10.36%
+mold8 range 50 h0.5 explicit steps 30542: rise in a step 0.526 K at 0.2 s; in all: max 3.307 p99 0.000 cells>0.1K 0.1% >1K 0.1% | solidus vs exact median 0.27 max 4.25% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 50 h0.5 frozen steps 185: rise in a step 0.413 K at 0.2 s; in all: max 1.754 p99 0.000 cells>0.1K 0.1% >1K 0.1% | solidus vs exact median 1.84 max 5.03% | vs explicit med 1.23 max 2.34% | early cells x/h<5 10.35%
+mold8 range 50 h0.5 frozen tight steps 185: rise in a step 0.412 K at 0.2 s; in all: max 1.743 p99 0.000 cells>0.1K 0.1% >1K 0.1% | solidus vs exact median 1.87 max 5.03% | vs explicit med 1.24 max 2.23% | early cells x/h<5 10.36%
+mold8 range 2 h4 explicit steps 308: rise in a step 3.357 K at 10.5 s; in all: max 16.667 p99 4.563 cells>0.1K 2.6% >1K 1.3% | solidus vs exact median 12.92 max 15.40% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 2 h4 frozen steps 129: rise in a step 2.287 K at 10.4 s; in all: max 10.658 p99 2.790 cells>0.1K 2.6% >1K 1.3% | solidus vs exact median 13.85 max 16.91% | vs explicit med 1.30 max 1.72% | early cells x/h<5 9.26%
+mold8 range 2 h4 frozen tight steps 129: rise in a step 2.286 K at 10.4 s; in all: max 10.594 p99 2.791 cells>0.1K 2.6% >1K 1.3% | solidus vs exact median 13.87 max 16.98% | vs explicit med 1.36 max 1.75% | early cells x/h<5 9.26%
+mold8 range 2 h2 explicit steps 1231: rise in a step 3.357 K at 2.6 s; in all: max 16.667 p99 0.436 cells>0.1K 1.3% >1K 0.6% | solidus vs exact median 7.70 max 15.40% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 2 h2 frozen steps 129: rise in a step 2.168 K at 2.5 s; in all: max 10.679 p99 0.251 cells>0.1K 1.9% >1K 0.6% | solidus vs exact median 8.65 max 15.76% | vs explicit med 0.97 max 2.34% | early cells x/h<5 9.82%
+mold8 range 2 h2 frozen tight steps 129: rise in a step 2.167 K at 2.5 s; in all: max 10.658 p99 0.380 cells>0.1K 3.9% >1K 0.6% | solidus vs exact median 8.64 max 15.81% | vs explicit med 0.97 max 2.33% | early cells x/h<5 9.82%
+mold8 range 2 h1 explicit steps 4923: rise in a step 3.357 K at 0.7 s; in all: max 16.667 p99 0.000 cells>0.1K 0.6% >1K 0.3% | solidus vs exact median 4.13 max 15.40% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 2 h1 frozen steps 148: rise in a step 2.180 K at 0.6 s; in all: max 10.607 p99 0.224 cells>0.1K 1.6% >1K 0.3% | solidus vs exact median 6.29 max 15.99% | vs explicit med 1.60 max 3.45% | early cells x/h<5 10.55%
+mold8 range 2 h1 frozen tight steps 148: rise in a step 2.179 K at 0.6 s; in all: max 10.709 p99 0.232 cells>0.1K 2.3% >1K 0.3% | solidus vs exact median 6.29 max 15.98% | vs explicit med 1.64 max 3.46% | early cells x/h<5 10.56%
+mold8 range 2 h0.5 explicit steps 19691: rise in a step 3.357 K at 0.2 s; in all: max 16.667 p99 0.000 cells>0.1K 0.3% >1K 0.2% | solidus vs exact median 1.89 max 15.40% | vs explicit med 0.00 max 0.00% | early cells x/h<5 0.00%
+mold8 range 2 h0.5 frozen steps 176: rise in a step 2.180 K at 0.2 s; in all: max 10.743 p99 0.000 cells>0.1K 0.6% >1K 0.2% | solidus vs exact median 5.21 max 15.94% | vs explicit med 2.04 max 4.24% | early cells x/h<5 10.57%
+mold8 range 2 h0.5 frozen tight steps 176: rise in a step 2.179 K at 0.2 s; in all: max 10.709 p99 0.000 cells>0.1K 1.0% >1K 0.2% | solidus vs exact median 5.20 max 15.98% | vs explicit med 2.04 max 4.23% | early cells x/h<5 10.56%
+Traceback (most recent call last):
+  File "SCRATCH/review-d3/t3_warm.py", line 14, in <module>
+    p=Piecewise(K,rho*cp,rho*L,1750.-rg,1750.,1800.,**(dict(t0=300.) if face=="cold" else dict(sand=(ks,rs*cs,300.))))
+  File "<string>", line 11, in __init__
+  File "SCRATCH/review-d1/exact.py", line 21, in __post_init__
+    brentq(g, tm + 1e-6 * (s.ts - tm), s.ts - 1e-6 * (s.ts - tm), xtol=1e-12, rtol=1e-15)
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPOS/wt-rd/.venv/lib/python3.13/site-packages/scipy/optimize/_zeros_py.py", line 858, in brentq
+    r = _zeros._brentq(f, a, b, xtol, rtol, maxiter, args, full_output, disp)
+ValueError: f(a) and f(b) must have different signs

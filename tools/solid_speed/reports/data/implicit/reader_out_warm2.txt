@@ -1,0 +1,12 @@
+casting 2 mm iron 3000 explicit steps 3366: rise in a step 0.074 K at 10.6 s; in all: max 54.676 p99 31.360 cells>0.1K 3.3% >1K 3.0%
+casting 2 mm iron 3000 frozen steps 445: rise in a step 0.707 K at 10.8 s; in all: max 54.584 p99 31.251 cells>0.1K 3.3% >1K 3.0%
+    per cell frozen - explicit: max 0.000 min -0.194 K, cells with excess >0.2 K 0.00%, worst cell (np.int64(10), np.int64(0), np.int64(10)) explicit 0.000 frozen 0.000; difference of the maxima -0.093 | last +0.031% cell med/p99/max 0.08/0.59/0.75% steps 445 cyc mean 1.32 p95 2 max 3 sw/step 1.03 res 0.98K range 300.00..1800.00 retry 0 remelt 0
+casting 2 mm copper 3000 explicit steps 26844: rise in a step 0.014 K at 9.9 s; in all: max 68.018 p99 44.640 cells>0.1K 3.6% >1K 3.4%
+casting 2 mm copper 3000 frozen steps 487: rise in a step 1.103 K at 10.2 s; in all: max 68.105 p99 44.713 cells>0.1K 3.6% >1K 3.4%
+    per cell frozen - explicit: max 0.096 min -0.064 K, cells with excess >0.2 K 0.00%, worst cell (np.int64(17), np.int64(4), np.int64(10)) explicit 67.350 frozen 67.446; difference of the maxima 0.087 | last +0.022% cell med/p99/max 0.05/0.43/0.74% steps 487 cyc mean 1.93 p95 4 max 5 sw/step 1.08 res 0.92K range 300.00..1800.00 retry 0 remelt 0
+casting 2 mm perfect iron explicit steps 2577: rise in a step 1.153 K at 1.5 s; in all: max 271.108 p99 239.160 cells>0.1K 7.8% >1K 7.2%
+casting 2 mm perfect iron frozen steps 460: rise in a step 4.649 K at 3.8 s; in all: max 270.021 p99 236.913 cells>0.1K 7.8% >1K 7.2%
+    per cell frozen - explicit: max 0.000 min -2.249 K, cells with excess >0.2 K 0.00%, worst cell (np.int64(10), np.int64(0), np.int64(12)) explicit 0.000 frozen 0.000; difference of the maxima -1.087 | last +0.014% cell med/p99/max 0.11/1.89/2.32% steps 460 cyc mean 1.27 p95 2 max 2 sw/step 1.02 res 0.70K range 300.00..1800.00 retry 0 remelt 0
+casting 2 mm range 2 iron explicit steps 3124: rise in a step 0.233 K at 4.1 s; in all: max 54.689 p99 31.760 cells>0.1K 8.3% >1K 3.6%
+casting 2 mm range 2 iron frozen steps 445: rise in a step 1.648 K at 4.1 s; in all: max 54.418 p99 31.351 cells>0.1K 8.2% >1K 3.6%
+    per cell frozen - explicit: max 0.115 min -0.947 K, cells with excess >0.2 K 0.00%, worst cell (np.int64(21), np.int64(9), np.int64(11)) explicit 0.000 frozen 0.115; difference of the maxima -0.271 | last +0.006% cell med/p99/max 0.11/0.60/0.83% steps 445 cyc mean 1.78 p95 2 max 3 sw/step 1.07 res 0.98K range 300.00..1800.00 retry 0 remelt 0

@@ -1,0 +1,12 @@
+long h4 r50: red 1.00 black 0.26 (3, 700.64) step 453/571, steps over tol 0, cells over 0, |T(H)-T| 0.96, own report 0.96, cyc 2.2/15, retry 0, flux 2.7e-13, out 4.5e-06/0.0e+00 K raises 2
+long outer h4 r50: red 0.99 black 0.26 (3, 700.64) step 453/571, steps over tol 0, cells over 0, |T(H)-T| 0.99, own report 0.99, cyc 2.3/16, retry 0, flux 2.7e-13, out 1.2e-01/0.0e+00 K raises 10
+long h4 plateau: red 1.00 black 0.27 (3, 705.47) step 455/572, steps over tol 0, cells over 0, |T(H)-T| 0.95, own report 0.95, cyc 2.2/15, retry 0, flux 5.4e-13, out 4.0e-06/0.0e+00 K raises 2
+long outer h4 plateau: red 1.00 black 0.27 (3, 705.47) step 455/572, steps over tol 0, cells over 0, |T(H)-T| 1.00, own report 1.00, cyc 2.3/16, retry 0, flux 5.4e-13, out 8.4e-05/0.0e+00 K raises 8
+long h1 r50: red 1.00 black 0.24 (3, 310.3) step 450/615, steps over tol 0, cells over 0, |T(H)-T| 0.96, own report 0.96, cyc 4.0/74, retry 0, flux 5.4e-13, out 6.1e-03/0.0e+00 K raises 13
+long outer h1 r50 EXC ValueError fictitious_alloy: enthalpy -240746.85556840047 J/m3 is outside the table (0.0 to 8706250000.0 J/m3) and it is not extrapolated (139 of 693 values); the table ends at 300.0 K by specific_heat_j_per_kg_
+long h1 plateau: red 1.00 black 0.25 (3, 313.55) step 453/617, steps over tol 0, cells over 0, |T(H)-T| 0.96, own report 0.96, cyc 4.5/88, retry 0, flux 2.7e-13, out 6.2e-03/0.0e+00 K raises 11
+long outer h1 plateau EXC ValueError fictitious_alloy: enthalpy -800536.2944956577 J/m3 is outside the table (0.0 to 8706250000.0 J/m3) and it is not extrapolated (432 of 693 values); the table ends at 300.0 K by specific_heat_j_per_kg_k
+long h0.5 r50: red 1.00 black 0.25 (3, 551.59) step 523/638, steps over tol 0, cells over 0, |T(H)-T| 0.96, own report 0.96, cyc 2.6/12, retry 0, flux 2.7e-13, out 5.4e-03/0.0e+00 K raises 9
+long outer h0.5 r50 EXC ValueError fictitious_alloy: enthalpy -16149.971719515503 J/m3 is outside the table (0.0 to 8706250000.0 J/m3) and it is not extrapolated (152 of 693 values); the table ends at 300.0 K by specific_heat_j_per_kg_
+long h0.5 plateau: red 1.00 black 0.23 (3, 304.31) step 447/641, steps over tol 0, cells over 0, |T(H)-T| 0.96, own report 0.96, cyc 2.6/13, retry 0, flux 2.7e-13, out 4.9e-03/0.0e+00 K raises 9
+long outer h0.5 plateau EXC ValueError fictitious_alloy: enthalpy -837337.4863161707 J/m3 is outside the table (0.0 to 8706250000.0 J/m3) and it is not extrapolated (205 of 693 values); the table ends at 300.0 K by specific_heat_j_per_kg_k

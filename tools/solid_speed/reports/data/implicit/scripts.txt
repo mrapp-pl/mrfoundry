@@ -1,0 +1,533 @@
+##### grid.py
+"""Grid error per cell of the explicit step: 4 and 2 mm against the 1 mm run, averaged over blocks."""
+import sys; sys.path.insert(0,'REPOS/wt-rb/tools/solid_speed')
+import numpy as np
+from cases import variants
+from outcome import run_case
+z=np.load('SCRATCH/one_mm.npz'); fine=z['native_t']; adv=z['advised_t']
+def block(t,n):
+    s=t.shape; assert all(k%n==0 for k in s),s
+    b=t.reshape(s[0]//n,n,s[1]//n,n,s[2]//n,n); return b.mean(axis=(1,3,5))  # nan where partly sand
+for h in (4,2):
+    r=run_case(variants(h/1e3)[0],observe=False); c=r.solidification_time_s; f=block(fine,h)
+    m=np.isfinite(c)&np.isfinite(f); e=np.abs(c-f)[m]; q=np.abs(c/f-1)[m]*100
+    print(h,'mm against 1 mm: cells',m.sum(),'of',np.isfinite(c).sum(),'last',np.nanmax(c),np.nanmax(fine),'s med %.2f p99 %.2f max %.2f'%(np.median(e),np.quantile(e,.99),e.max()),'percent med %.2f p99 %.2f'%(np.median(q),np.quantile(q,.99)),flush=True)
+
+##### rule.py
+"""Stop rule of the implicit step: whole runs on 4 threads against the native step (PR #2662)."""
+import sys,json,time,resource
+import numpy as np
+sys.path.insert(0,'REPOS/wt-rb/tools/solid_speed')
+from functools import partial
+from cases import variants
+from mrfoundry.solid import NativeUpdateStep
+from outcome import run_case, compare
+from implicit_step import Method, run_implicit
+THREADS=4
+M={'fine':Method(share=.05,ending=.03,threads=THREADS),'advised':Method(share=.05,ending=.01,first_step_s=.05,first_of_limit=.25,threads=THREADS)}
+native=partial(NativeUpdateStep,threads=THREADS)
+def go(h,name,observe,rounds):
+    c={v.name:v for v in variants(h)}[name]; runs={}
+    for i in range(rounds):
+        for k in ('native','fine','advised'):
+            t=time.perf_counter(),time.process_time()
+            r=run_case(c,native,observe=observe) if k=='native' else run_implicit(c,M[k],observe=observe)
+            w=time.perf_counter()-t[0]; p=time.process_time()-t[1]
+            print(f"{h*1e3:g} mm {name} observers={observe} {k}: wall {r.run_wall_s:.2f} s, in the steps {r.step_wall_s:.2f} s, with set-up {w:.2f} s, CPU {p:.1f} s, steps {r.steps}, cells {r.extra['cells']}",flush=True)
+            runs[k]=r
+    if h<=.001: np.savez('SCRATCH/one_mm.npz',**{k+'_t':r.solidification_time_s for k,r in runs.items()},**{k+'_n':r.niyama for k,r in runs.items()})
+    for k in ('fine','advised'):
+        if 'cycles' in runs[k].extra: e=runs[k].extra; print(k,'cycles',e['cycles']/runs[k].steps,'max',max(e['cycles_per_step']),'sweeps',e['sweeps']/runs[k].steps,'residual',e['residual_k'],'range',e['range_k'],'retries',e['retries'],'remelted',e['remelted'])
+        d=compare(runs[k],runs['native'])
+        print(k,json.dumps({x:d[x] for x in ('last_solid_s','last_solid_error','solid_time','gradient','niyama','curves_max_k','isolated','heat_error')},default=str),flush=True)
+for a in sys.argv[1:]:
+    h,name,o,n=a.split(':'); go(float(h),name,o=='1',int(n))
+
+##### huge.py
+import sys,resource,threading,time,os
+sys.path.insert(0,'REPOS/wt-rb/tools/solid_speed')
+import implicit_step as I, numpy as np
+R=lambda: resource.getrusage(resource.RUSAGE_SELF)
+def rss(): return int(open('/proc/self/statm').read().split()[1])*4096/1e9
+t=time.time()
+def beat():
+    while True:
+        time.sleep(60); print(f"[{time.time()-t:.0f} s] load {os.getloadavg()[0]:.1f} rss {rss():.2f} peak {R().ru_maxrss/1e6:.2f} GB",flush=True)
+threading.Thread(target=beat,daemon=True).start()
+def done(run,case,threads):
+    T=run.solidification_time_s
+    print(f"last solid {np.nanmax(T):.3f} s, heat error {run.heat_error:.2e}, range {run.extra['range_k']}, retries {run.extra['retries']}, wall {run.run_wall_s:.1f} s, steps {run.steps}, peak {R().ru_maxrss/1e6:.2f} GB, cycles {run.extra['cycles_per_step']}",flush=True)
+    return float(os.environ.get('EXPLICIT_NS','4.9'))
+I.explicit_ns_per_cell=done
+from cases import variants
+h=float(sys.argv[1]); M=I.Method(share=.05,ending=.01,first_step_s=.05,first_of_limit=.25,threads=4)
+c={v.name:v for v in variants(h/1e3)}['plain']
+r=I.run_implicit(c,M,observe=False); done(r,c,4)
+print('cells',r.extra['cells'],'cycles',r.extra['cycles']/r.steps,'sweeps',r.extra['sweeps']/r.steps,'residual',r.extra['residual_k'],'limit_s',r.extra['limit_s'],'end',r.end_time_s,'in steps',r.step_wall_s,'phases',r.extra['phase_s'],flush=True); print('peak',R().ru_maxrss/1e6,'GB CPU',R().ru_utime,flush=True)
+
+##### one.py
+import numpy as np
+z=np.load('SCRATCH/one_mm.npz')
+a,b,f=z['advised_n'],z['native_n'],z['fine_n']; k=np.isfinite(b)&np.isfinite(a)
+for q in (.1,.25,.5):
+    t=np.quantile(b[k],q); print(q,[float(100*np.mean((x[k]<t)!=(b[k]<t))) for x in (a,f)])
+t,s=z['native_t'],z['advised_t']; m=np.isfinite(t)
+for lo,hi in((0,1),(1,5),(5,50),(50,300)):
+    w=m&(t>=lo)&(t<hi)
+    if w.any(): e=np.abs(s[w]/t[w]-1)*100; print(lo,hi,w.sum(),'med %.3f p99 %.3f max %.3f'%(np.median(e),np.quantile(e,.99),e.max()))
+
+##### my.py
+"""Harness of review d3: residuals from the state of the solve, face heats, warming, excess outside the tables."""
+import os,sys,math,time,ctypes,hashlib
+D="SCRATCH/review-d3"
+os.environ["SOLID_SPEED_BUILD"]=D+"/build"; os.environ["NATIVE"]="own"   # the module of wt-rd itself
+sys.path.insert(0,"SCRATCH/review-d1")
+from lib import *
+import implicit_step
+FROZEN=Method(share=0.05,ending=0.01,first_step_s=0.05,first_of_limit=0.25)
+def show_lib():
+    l=ctypes.CDLL(D+"/build/shown.so"); l.make_solver.restype=ctypes.c_void_p; return l
+real=implicit_step.library
+def use_shown(on=True): implicit_step.library=show_lib if on else real
+class Mon:
+    """Around either step. Checks what is asked for in `want`: res, faces, warm, out."""
+    def __init__(s,inner,p,want,store):
+        s.i=inner; s.name=inner.name; s.p=p; s.want=want; s.st=store; s.t=0.; s.n=0; s.dt_last=0.
+        store.update(red=0.,black=0.,red_at=0,black_at=0,over=0,steps=0,kerr=0.,out_lo=0.,out_hi=0.,raises=0,rise1=0.,rise1_at=0.)
+        ids=np.asarray(p.material_ids); s.ids=ids
+        s.par=np.indices(ids.shape).sum(0)&1
+        s.cap=p.per_cell(lambda n,c:p.enthalpy_tables[n].minimum_heat_capacity_j_per_m3_k(*p.temperature_range_k))
+        s.metal=np.isin(ids,(1,2)); s.sol=[t for t in p.enthalpy_tables.values() if t.fully_solid_enthalpy_j_per_m3 is not None][0].fully_solid_enthalpy_j_per_m3
+        if "warm" in want: s.low=np.full(ids.shape,np.inf); store["rise"]=np.zeros(ids.shape); s.frozen=np.zeros(ids.shape,bool)
+        if "faces" in want: s.Q={}; s.first=None
+        s.faces=sorted((int(c),g.axis,g.temperature_k,g.resistance_m2_k_per_w) for g in p.outer_faces for c in g.cells)
+    def __getattr__(s,k): return getattr(s.i,k)
+    def H(s,T):
+        """lowest and highest enthalpy of the temperatures of the solve; my own, by interp on fine points of each segment"""
+        lo=np.zeros(T.shape); hi=np.zeros(T.shape)
+        for n,c in s.p.cells_of.items():
+            tb=s.p.enthalpy_tables[n]; t=T.reshape(-1)[c]; N=tb.node_temperature_k; E=tb.node_enthalpy_j_per_m3; A=tb._linear_j_per_m3; B=tb._quadratic_j_per_m3
+            def at(side):
+                k=np.clip(np.searchsorted(N,t,side=side)-1,0,N.size-2); w=N[k+1]-N[k]
+                x=np.where(w>0,(t-N[k])/np.where(w>0,w,1),1.0 if side=="right" else 0.0); return E[k]+x*(A[k]+B[k]*x)
+            lo.reshape(-1)[c]=at("left"); hi.reshape(-1)[c]=at("right")
+        return lo,hi
+    def rate(s,T,kx,ky,kz,ko):
+        q=np.zeros(T.shape)
+        for a,k in enumerate((kx,ky,kz)):
+            u=tuple(slice(1,None) if b==a else slice(None) for b in range(3)); l=tuple(slice(None,-1) if b==a else slice(None) for b in range(3))
+            f=k[l].astype(float)*(T[u]-T[l]); q[l]+=f; q[u]-=f
+        for (c,a,To,_),k in zip(s.faces,ko): q.reshape(-1)[c]+=k*(To-T.reshape(-1)[c])
+        return q
+    def advance(s,o,n,dt):
+        q=s.i.advance(o,n,dt); st=s.st; s.t+=dt; s.n+=1; st["steps"]=s.n
+        if "res" in s.want or "faces" in s.want:
+            sh=s.ids.shape; T=np.empty(sh); b=np.empty(sh); k=[np.empty(sh,np.float32) for _ in range(3)]; ko=np.empty(max(len(s.faces),1))
+            P=lambda a,t:a.ctypes.data_as(ctypes.POINTER(t)); s.i._lib.show(s.i._solver,P(T,ctypes.c_double),P(b,ctypes.c_double),*(P(x,ctypes.c_float) for x in k),P(ko,ctypes.c_double))
+        if "res" in s.want:
+            lo,hi=s.H(T); r=s.rate(T,*k,ko); w=b+r; e=np.abs(w-np.clip(w,lo,hi)); m=s.ids>0
+            e=np.where(m,e/np.where(m,s.cap,1),0.); st["flux_same"]=max(st.get("flux_same",0.),float(np.max(np.abs(w-n.enthalpy_j_per_m3)[m]/s.cap[m])))
+            red,bl=float(e[s.par==0].max()),float(e[s.par==1].max() if (s.par==1).any() else 0)
+            if red>st["red"]: st.update(red=red,red_at=s.n)
+            if bl>st["black"]:
+                j=np.unravel_index(np.argmax(np.where(s.par==1,e,0)),e.shape); st.update(black=bl,black_at=s.n,black_cell=(int(s.ids[j]),round(float(T[j]),2)))
+            st["over"]+=int(max(red,bl)>1.0000001); st["over_cells"]=st.get("over_cells",0)+int((e>1.0000001).sum())
+            # how far the temperatures T(H_new) of cells are from those of the solve
+            st["dT"]=max(st.get("dT",0.),float(np.abs(n.temperature_k-T)[m].max()))
+        if "out" in s.want:
+            for num,c in s.p.cells_of.items():
+                tb=s.p.enthalpy_tables[num]; a,z=tb.enthalpy_range_j_per_m3; h=n.enthalpy_j_per_m3.reshape(-1)[c]; cap=s.cap.reshape(-1)[c[0]]; tol=tb.enthalpy_rounding_j_per_m3
+                st["out_lo"]=max(st["out_lo"],(a-h.min())/cap); st["out_hi"]=max(st["out_hi"],(h.max()-z)/cap); bad=h.min()<a-tol or h.max()>z+tol
+                st["raises"]+=int(bad)
+                if bad: st.setdefault("raise_at",[]).append((s.n,num))
+        if "warm" in s.want:
+            Tn=n.temperature_k; d=(Tn-o.temperature_k); fr=s.frozen&s.metal
+            if fr.any():
+                g=float(d[fr].max())
+                if g>st["rise1"]: st.update(rise1=g,rise1_at=s.t)
+            np.minimum(s.low,np.where(fr,Tn,np.inf),out=s.low); np.maximum(st["rise"],np.where(fr,Tn-s.low,0),out=st["rise"],where=np.isfinite(s.low))
+            s.frozen|=s.metal&(n.enthalpy_j_per_m3<=s.sol)
+        if "faces" in s.want:
+            w=dt/s.dt_last if s.dt_last else 0.; hist=w*w/(1+2*w); V=s.p.cell_volume_m3; now={}
+            if s.first is None: s.first=o.enthalpy_j_per_m3.copy()
+            for a,kk in enumerate(k):
+                u=tuple(slice(1,None) if c==a else slice(None) for c in range(3)); l=tuple(slice(None,-1) if c==a else slice(None) for c in range(3))
+                f=kk[l].astype(float)*(T[u]-T[l])*V; A,Bm=s.ids[l],s.ids[u]
+                for x in np.unique(s.ids):
+                    for y in np.unique(s.ids):
+                        if x<y:
+                            g=math.fsum(f[(A==x)&(Bm==y)])-math.fsum(f[(A==y)&(Bm==x)])   # heat from y into x
+                            now[(int(x),int(y))]=now.get((int(x),int(y)),0.)+g
+            for (c,a,To,_),kq in zip(s.faces,ko):
+                x=int(s.ids.reshape(-1)[c]); j=np.unravel_index(c,s.ids.shape)[a]; key=("out",x,a,0 if j==0 else 1); now[key]=now.get(key,0.)+kq*(To-T.reshape(-1)[c])*V
+            hs=0. if getattr(s.i,"retries",0)>st.get("rt",0) else hist; st["rt"]=getattr(s.i,"retries",0)
+            s.last={key:hs*getattr(s,"last",{}).get(key,0.)+v for key,v in now.items()}
+            for key,v in s.last.items(): s.Q[key]=s.Q.get(key,0.)+v
+            st["Q"]=dict(s.Q); st["store"]={int(x):math.fsum((n.enthalpy_j_per_m3-s.first)[s.ids==x])*V for x in np.unique(s.ids) if x}
+        s.dt_last=dt; return q
+def go(d,m,M=FROZEN,want=("res",),**kw):
+    st={}; use_shown(bool({"res","faces"}&set(want)) and M is not None)
+    try: a=run(d,m,M,wrap=lambda i,p:Mon(i,p,want,st),**kw)
+    finally: use_shown(False)
+    a["st"]=st; return a
+def native_threads(n):
+    import lib; lib.NativeUpdateStep=lambda p:NativeUpdateStep(p,threads=n)
+def log(s):
+    with open(D+"/log.md","a") as f: f.write(time.strftime("%H:%M ")+s+"\n")
+
+##### patch.py
+"""Makes a copy of implicit_step.cpp that shows the temperatures of the solve and the conductances. Nothing else changes."""
+import subprocess,sys
+src=open("REPOS/wt-rd/tools/solid_speed/implicit_step.cpp").read()
+a="        finish(h_new, h_new, t_new, report);\n        report.outer_heat_w /= factor;"
+assert src.count(a)==1
+src=src.replace(a,"        shown.assign(t_new, t_new + cells);\n        shown_b.assign(h_new, h_new + cells);\n"+a)
+b="    std::vector<float> zero_k;\n"
+assert src.count(b)==1
+src=src.replace(b,"    std::vector<double> shown, shown_b;\n"+b)
+c="void free_solver(void* solver)"
+assert src.count(c)==1
+src=src.replace(c,"""void show(void* solver, double* t, double* b, float* kx, float* ky, float* kz, double* outer) {
+    auto& s = *static_cast<Solver*>(solver);
+    std::copy(s.shown.begin(), s.shown.end(), t); std::copy(s.shown_b.begin(), s.shown_b.end(), b);
+    std::copy(s.kx.begin(), s.kx.end(), kx); std::copy(s.ky.begin(), s.ky.end(), ky); std::copy(s.kz.begin(), s.kz.end(), kz);
+    for (size_t i = 0; i < s.outer.size(); ++i) outer[i] = s.outer[i].conductance;
+}
+"""+c)
+open("shown.cpp","w").write(src)
+subprocess.run("g++ -O3 -std=c++20 -ffp-contract=off -pthread -shared -fPIC -Wall -Wextra shown.cpp -o build/shown.so".split(),check=True)
+
+##### t1_residual.py
+"""1a: the residual of every cell in every step; RuntimeErrors. python t1_residual.py group"""
+from my import *
+np.set_printoptions(precision=3); COP=cases.COPPER_LIKE_MEDIUM
+def show(name,d,m,**kw):
+    M=kw.pop("M",FROZEN)
+    try:
+        a=go(d,m,M,want=("res","out"),obs=False,**kw); s=a["st"]
+        print(f"{name}: red {s['red']:.2f} black {s['black']:.2f} {s.get('black_cell')} step {s['black_at']}/{s['steps']}, steps over tol {s['over']}, cells over {s['over_cells']}, |T(H)-T| {s['dT']:.2f}, own report {a['res']:.2f}, cyc {a['cps'].mean():.1f}/{a['cps'].max()}, retry {a['retries']}, flux {s['flux_same']:.1e}, out {s['out_lo']:.1e}/{s['out_hi']:.1e} K raises {s['raises']}",flush=True)
+    except Exception as e: print(name,"EXC",type(e).__name__,str(e)[:200],flush=True)
+g=sys.argv[1]
+conv=OuterConditions({Side.Z_MAX:Convection(60.,300.,"fictitious"),Side.X_MIN:PrescribedTemperature(300.)},open_metal=Convection(60.,300.,"fictitious"))
+def rnd(N,seed,p=None):
+    r=np.random.default_rng(seed); return r.choice([1,2,3,4,5],size=N,p=p).astype(np.uint8)
+alloys={"r50":{},"r2":dict(metal=metal(2.)),"r0.5":dict(metal=metal(.5)),"plateau":dict(plateau=1725.)}
+def allo(al,**kw): return mats_fs(*EUT,**kw) if al=="eut" else mats(**alloys[al],**kw)
+AL=("r50","r2","r0.5","plateau","eut")
+if g=="cop": # copper beside sleeve, odd
+    ids=np.full((31,29,27),SAND); ids[9:22,9:20,8:21]=CASTING; ids[9:22,9:20,5:8]=CHILL; ids[9:22,20:23,5:21]=SLEEVE; ids[9:22,8:9,5:21]=CHILL; ids[9:22,7:8,5:21]=SLEEVE; ids[14:16,2:27,14]=CHILL; ids[14:16,2:27,15]=SLEEVE
+    for h in (.004,.001,.00025):
+        for al in AL:
+            for hc in (800.,1e12): show(f"cop h{h*1e3:g} {al} hc{hc:g}",dom(ids,h),allo(al,h_sand=hc,h_chill=hc,h_sleeve=hc,chill=COP),outer=conv,end=2000.)
+if g=="lay": # one-cell layers in x, y or z
+    for ax in range(3):
+        I=np.indices((21,23,25)); z=I[ax]%5; ids=np.choose(z,[CASTING,CHILL,SLEEVE,CASTING,SAND]).astype(np.uint8)
+        for h in (.004,.001,.00025):
+            for al in ("r50","r2","plateau"):
+                show(f"lay ax{ax} h{h*1e3:g} {al}",dom(ids,h),allo(al,h_sand=1e12,h_chill=1e12,h_sleeve=1e12,chill=COP),outer=conv,end=400.)
+if g=="rnd":
+    for seed in range(4):
+        for h in (.004,.001,.0003):
+            for al in ("r50","r2","plateau","eut"):
+                show(f"rnd {seed} h{h*1e3:g} {al}",dom(rnd((17,19,21),seed,[.3,.1,.2,.2,.2]),h),allo(al,h_sand=1e12,h_chill=1e12,h_sleeve=1e12,chill=COP),outer=conv if seed%2 else OuterConditions(open_metal=Convection(60.,300.,"fictitious")),end=400.)
+if g=="metal": # mostly metal: large mushy zones where the correction moves black cells
+    for h in (.008,.004,.002,.001):
+        n=round(.12/h); ids=np.full((n+1,n//2+1,n//2+1),CASTING); ids[:max(1,round(.01/h))]=CHILL; ids[:,:max(2,round(.02/h))]=SAND
+        if n>60: ids=ids[:61,:41,:41]
+        for al in AL: show(f"metal h{h*1e3:g} {al}",dom(ids,h),allo(al,h_sand=1e12,h_chill=1e12,chill=COP),outer=conv,end=3000.)
+if g=="long": # far past the end of freezing
+    ids=np.full((25,27,23),SAND); ids[8:17,8:19,8:15]=CASTING; ids[8:17,8:19,6:8]=CHILL
+    for h in (.004,.001,.0005):
+        for al in ("r50","plateau"): show(f"long h{h*1e3:g} {al}",dom(ids,h),allo(al,h_sand=1e12,chill=COP),end=2e4,stop=False); show(f"long outer h{h*1e3:g} {al}",dom(ids,h),allo(al,h_sand=1e12,chill=COP),outer=conv,end=2e4,stop=False)
+if g=="br":
+    for h in (.004,.002):
+        for c in variants(h)[1:6]: show(f"bracket {c.name} {h*1e3:g}",make_domain(c),make_materials(c),outer=make_outer(c),end=400.)
+
+##### t1_threads.py
+"""1a: same bits on 1, 2, 3, 4 threads, also nx smaller than the threads; and the copy with the window gives the bits of the original"""
+from my import *
+r=np.random.default_rng(3); COP=cases.COPPER_LIKE_MEDIUM
+conv=OuterConditions({Side.Z_MAX:Convection(60.,300.,"fictitious"),Side.X_MIN:PrescribedTemperature(300.)},open_metal=Convection(60.,300.,"fictitious"))
+for N in ((1,31,33),(2,45,41),(3,9,71),(37,35,33),(61,43,39)):
+    ids=np.full(N,SAND); g=np.indices(N);
+    for _ in range(14):
+        s=[int(r.integers(1,max(2,n//2+1))) for n in N]; p=[int(r.integers(0,n-k+1)) for n,k in zip(N,s)]; ids[tuple(slice(a,a+b) for a,b in zip(p,s))]=r.choice([1,1,1,2,4,5])
+    for al,m in (("r50",mats(chill=COP,h_chill=1e12,h_sand=1e12)),("eut",mats_fs(*EUT,chill=COP,h_chill=1e12))):
+        h=[]
+        for th in (1,2,3,4,"shown"):
+            M=replace(FROZEN,threads=1 if th=="shown" else th)
+            try: a=go(dom(ids,.001),m,M,want=("res",) if th=="shown" else (),outer=conv,end=60.,stop=False,regions=False); h.append(hashlib.md5(a["T"].tobytes()+a["ts"].tobytes()+a["ny"][0].tobytes()+a["cps"].tobytes()).hexdigest()[:8])
+            except Exception as e: h.append(type(e).__name__+str(e)[:60])
+        print(N,al,h,"SAME" if len(set(h))==1 else "DIFFERENT",flush=True)
+
+##### t2_first.py
+"""1b: cells that freeze in the first second"""
+from my import *
+COP=cases.COPPER_LIKE_MEDIUM; S=OuterConditions({s:SymmetryPlane() for s in (Side.X_MIN,Side.X_MAX,Side.Y_MIN,Side.Y_MAX,Side.Z_MIN,Side.Z_MAX)})
+def one(name,ids,h,m,outer=S,end=1.5,ref=.02):
+    x=run(dom(ids,h),m,None,outer,sf=ref,obs=False,end=end,stop=False); e=run(dom(ids,h),m,None,outer,obs=False,end=end,stop=False); a=run(dom(ids,h),m,FROZEN,outer,obs=False,end=end,stop=False)
+    k=np.isfinite(x["ts"])&(x["ts"]<1.); lim=a["r"].time_step.limit_s
+    if not k.any(): print(name,"nothing freezes in the first second"); return
+    s=lambda v:(lambda q:f"median {np.nanmedian(q):.2f} max {np.nanmax(q):.2f} % (at {x['ts'][k][np.nanargmax(q)]:.4f} s, {1e3*np.nanmax(np.abs(v['ts'][k]-x['ts'][k])):.1f} ms)")(100*np.abs(v["ts"][k]/x["ts"][k]-1))
+    print(f"{name}: limit {lim:.4g} s first step {a['dt'][0]:.4g}, {a['steps']} steps to {end} s; {k.sum()} cells first {np.nanmin(x['ts']):.4f} s | explicit 0.5 {s(e)} | frozen {s(a)}",flush=True)
+for h in (.008,.004,.002,.001,.0005,.00025):
+    n=max(12,round(.02/h));
+    for rg in (50.,2.):
+        for nm,wall,md in (("copper perfect",CHILL,dict(chill=COP,h_chill=1e12)),("iron 3000",CHILL,dict(h_chill=3000.)),("sand perfect",SAND,dict(h_sand=1e12))):
+            ids=np.full((1,1,2*n),wall); ids[...,n:]=CASTING; one(f"wall {nm} h{h*1e3:g} range {rg:g}",ids,h,mats(metal=metal(rg),**md),ref=.02 if h>.0004 else .05)
+# one-cell metal between copper; a wire
+for h in (.004,.002,.001,.0005):
+    ids=np.full((1,1,13),CHILL); ids[...,6]=CASTING; one(f"sheet h{h*1e3:g}",ids,h,mats(chill=COP,h_chill=1e12),ref=.005)
+    ids=np.full((9,9,9),CHILL); ids[4,4,4]=CASTING; one(f"dot h{h*1e3:g}",ids,h,mats(chill=COP,h_chill=1e12),ref=.005)
+    ids=np.full((9,9,9),CHILL); ids[4,4,4]=CASTING; ids[4,4,5]=CASTING; one(f"dot2 iron, poured 1 K above liquidus h{h*1e3:g}",ids,h,mats(metal=metal(2.,1799.),h_chill=1e12),ref=.005)
+# tiny copper far away in the sand sets the limit
+for h in (.004,.002,.001):
+    ids=np.full((25,25,30),SAND); ids[8:17,8:17,8:17]=CASTING; ids[8:17,8:17,6:8]=SLEEVE; base=mats(h_sand=3000.,chill=COP,h_chill=1e12)
+    for t in (0,1):
+        if t: ids[12,12,26]=CHILL
+        st=run(dom(ids,h),base,FROZEN,None,obs=False); x=run(dom(ids,h),base,None,None,obs=False); print(f"tiny copper {bool(t)} h{h*1e3:g}: first {st['dt'][0]:.4g} limit {st['r'].time_step.limit_s:.4g}",cmp(st,x),flush=True)
+        one(f"   first second, copper {bool(t)}",ids,h,base,outer=None)
+# conductive needle: contact sets nothing, sleeve metal
+
+##### t3_warm.py
+"""1c: warming after freezing. Half space (nothing may warm) and castings at 1 and 2 mm. rise = T - lowest T since frozen, largest over the run"""
+from my import *
+from exact import Piecewise
+rho=7000.;cp=700.;L=250e3;K=30.
+def rep(st,metal):
+    r=st["rise"][metal]; return f"rise in a step {st['rise1']:.3f} K at {st['rise1_at']:.1f} s; in all: max {r.max():.3f} p99 {np.quantile(r,.99):.3f} cells>0.1K {100*np.mean(r>.1):.1f}% >1K {100*np.mean(r>1):.1f}%"
+g=sys.argv[1]
+if g=="half":
+  for face in ("cold","mold8","sand"):
+    for rg in (50.,2.):
+      ks,cs,rs=(8.,1000.,3000.) if face=="mold8" else (.7,1000.,1600.)
+      sandM=radial.Medium(density_kg_per_m3=rs,temperature_k=(300.,1800.),specific_heat_j_per_kg_k=(cs,cs),conductivity_w_per_m_k=(ks,ks))
+      ME=replace(study.METAL,temperature_k=(300.,1750.-rg,1750.,1800.),specific_heat_j_per_kg_k=(cp,)*4,conductivity_w_per_m_k=(K,)*4,solidus_k=1750.-rg)
+      p=Piecewise(K,rho*cp,rho*L,1750.-rg,1750.,1800.,**(dict(t0=300.) if face=="cold" else dict(sand=(ks,rs*cs,300.))))
+      X=.03; tend=1.1*((X+.002)/p.es)**2; depth=min(max(X+4*p.w*math.sqrt(tend),.06),.4); sd=0 if face=="cold" else 8*math.sqrt(ks/rs/cs*tend)
+      for h in (.004,.002,.001,.0005):
+        if face=="sand" and h<.001: continue
+        n=round(depth/h); s=math.ceil(sd/h); ids=np.full((1,1,n+s),CASTING); ids[...,:s]=SAND
+        sides={k:SymmetryPlane() for k in (Side.X_MIN,Side.X_MAX,Side.Y_MIN,Side.Y_MAX,Side.Z_MAX)}
+        if not s: sides[Side.Z_MIN]=PrescribedTemperature(300.)
+        x=(np.arange(n)+.5)*h; keep=(x/h>=5)&(x<=X+h/2); ts0=None
+        for nm,M in (("explicit",None),("frozen",FROZEN),("frozen tight",tight(FROZEN,1000))):
+            a=go(dom(ids,h),mats(metal=ME,sand=sandM,h_sand=1e12),M,want=("warm",),outer=OuterConditions(sides),obs=False,end=tend); ts=a["ts"][0,0,s:]; e=100*(ts/(x/p.es)**2-1)
+            if M is None: ts0=ts
+            te=np.abs(100*(ts/ts0-1))[keep]
+            print(f"{face} range {rg:g} h{h*1e3:g} {nm} steps {a['steps']}: {rep(a['st'],np.asarray(ids)==1)} | solidus vs exact median {np.nanmedian(np.abs(e[keep])):.2f} max {np.nanmax(np.abs(e[keep])):.2f}% | vs explicit med {np.nanmedian(te):.2f} max {np.nanmax(te):.2f}% | early cells x/h<5 {np.nanmax(np.abs(100*(ts/ts0-1))[:5]):.2f}%",flush=True)
+else:
+  h=float(g)/1e3; native_threads(4); F4=replace(FROZEN,threads=4)
+  def L_(h):  # quarter-ish casting: thick block with a thin fin, iron or copper chill
+    n=lambda a:round(a/h); ids=np.full((n(.1),n(.06),n(.076)),SAND); ids[n(.02):n(.05),n(.0):n(.03),n(.02):n(.05)]=CASTING; ids[n(.05):n(.084),0:n(.02),n(.028):n(.034)]=CASTING; ids[n(.026):n(.044),0:n(.02),n(.014):n(.02)]=CHILL; return ids
+  sy=OuterConditions({Side.Y_MIN:SymmetryPlane()})
+  for nm,m in (("iron 3000",mats()),("copper 3000",mats(chill=cases.COPPER_LIKE_MEDIUM)),("perfect iron",mats(h_sand=1e12,h_chill=1e12)),("range 2 iron",mats(metal=metal(2.)))):
+    ids=L_(h); R={}
+    for k,M,sf in (("explicit",None,.5),("frozen",F4,.5)):
+        a=go(dom(ids,h),m,M,want=("warm",),outer=sy,obs=False,sf=sf); R[k]=a; print(f"casting {h*1e3:g} mm {nm} {k} steps {a['steps']}: {rep(a['st'],np.isin(ids,(1,2)))}",flush=True)
+    x,a=R["explicit"]["st"]["rise"],R["frozen"]["st"]["rise"]; mt=np.isin(ids,(1,2)); dd=(a-x)[mt]; j=np.unravel_index(np.argmax(np.where(mt,a-x,-9)),a.shape)
+    print(f"    per cell frozen - explicit: max {dd.max():.3f} min {dd.min():.3f} K, cells with excess >0.2 K {100*np.mean(dd>.2):.2f}%, worst cell {j} explicit {x[j]:.3f} frozen {a[j]:.3f}; difference of the maxima {a.max()-x.max():.3f} |",cmp(R['frozen'],R['explicit']),flush=True)
+
+##### t4_unseen.py
+"""2: a casting nobody used: a wheel with three spokes at odd angles, hub, sleeved riser on the rim, chill under the hub. Chosen before any result. python t4_unseen.py voxel_mm sf"""
+from my import *
+from scipy import ndimage as nd
+import pickle
+def wheel(h):
+    mar=.030; nx=round((.104+2*mar)/h); ny=nx; nz=round((.030+.086+.030)/h); x=(np.arange(nx)+.5)*h-(.052+mar); z=(np.arange(nz)+.5)*h-.030
+    X,Y=np.meshgrid(x,x,indexing="ij"); R=np.hypot(X,Y); ids=np.full((nx,ny,nz),SAND)
+    rim=(R>.0361)&(R<.0507); hub=(R<.0153)&(R>.0052)    # the bore holds a sand core
+    sp=np.zeros_like(rim)
+    for a in (17.,137.,257.):
+        c,s=math.cos(math.radians(a)),math.sin(math.radians(a)); u=X*c+Y*s; v=-X*s+Y*c; sp|=(u>.010)&(u<.040)&(np.abs(v)<.0047)
+    ra=math.radians(77.); r2=np.hypot(X-.0434*math.cos(ra),Y-.0434*math.sin(ra))
+    for k,zz in enumerate(z):
+        q=ids[:,:,k]
+        if -.012<zz<0: q[R<.0153]=CHILL
+        if 0<zz<.022: q[rim]=CASTING
+        if .006<zz<.016: q[sp]=CASTING
+        if 0<zz<.040: q[hub]=CASTING
+        if .022<zz<.028: q[r2<.0081]=RISER   # neck
+        if .028<zz<.076: q[r2<.0231]=SLEEVE; q[r2<.0171]=RISER
+    return ids
+def zones(t,h):
+    f=np.where(np.isfinite(t),t,0); mx=nd.maximum_filter(f,size=2*round(.004/h)+1); lab,n=nd.label((f==mx)&(f>0)); pk=[]
+    for i in range(1,n+1):
+        j=np.argwhere(lab==i)[0]; pk.append((float(f[tuple(j)]),tuple(int(v) for v in j)))
+    return sorted(pk,reverse=True)
+if __name__=="__main__":
+    h=float(sys.argv[1])/1e3; sfs=[float(v) for v in sys.argv[2:]]; native_threads(4); ids=wheel(h); d=dom(ids,h); m=mats(); print("cells",ids.size,{i:int((ids==i).sum()) for i in range(1,6)})
+    from mrfoundry.solid import Thermocouple
+    pts={"hub":(.0,.0100,.020),"rim":(-.0434,.0,.011),"spoke":(.025*math.cos(.2967),.025*math.sin(.2967),.011),"riser":(.0434*math.cos(1.3439),.0434*math.sin(1.3439),.055),"sand 6 mm out":(-.0567,0.,.011)}
+    o=.052+.030; tc=[Thermocouple(k,((math.floor((a+o)/h)+.5)*h,(math.floor((b+o)/h)+.5)*h,(math.floor((c+.03)/h)+.5)*h)) for k,(a,b,c) in pts.items()]
+    R={}
+    for k,M,sf in [(f"explicit {s:g}",None,s) for s in sfs]+[("frozen",replace(FROZEN,threads=4),.5)]:
+        t0=time.time(); w=("out",) if M else (); a=go(d,m,M,want=w,sf=sf,tc=tc,every=1 if M else 10,outs=(5.,20.,60.,120.)); a["wall"]=time.time()-t0; R[k]=a; print(k,f"wall {a['wall']:.0f} s last {a['last']:.3f} steps {a['steps']}",a["st"] if M else "",flush=True)
+    ref=R[f"explicit {sfs[0]:g}"]
+    for k,a in R.items():
+        if a is ref: continue
+        print("==",k,"against explicit",sfs[0],cmp(a,ref)); e=100*np.abs(a["ts"]/ref["ts"]-1); mt=np.isfinite(ref["ts"]); j=np.unravel_index(np.nanargmax(e),e.shape); print("  worst cell",j,ref["ts"][j],a["ts"][j],"max s",np.nanmax(np.abs(a["ts"]-ref["ts"])))
+        tt=np.linspace(0,min(a["end"],ref["end"]),3001); print("  curves max K",{c:round(float(np.max(np.abs(np.interp(tt,*a['curves'][c])-np.interp(tt,*ref['curves'][c])))),2) for c in pts})
+        print("  fields at 5,20,60,120 s: max/p99 K",[f"{np.nanmax(np.abs(p.temperature_k-q.temperature_k)):.1f}/{np.nanquantile(np.abs(p.temperature_k-q.temperature_k),.99):.2f}" for p,q in zip(a['r'].outputs,ref['r'].outputs) if p.time_s==q.time_s])
+        x,y=a["ny"][0],ref["ny"][0]; print("  Niyama median/p99/max %",[round(v,2) for v in rel(x,y)],"nan mismatch",int((np.isfinite(x)!=np.isfinite(y)).sum())); kk=np.isfinite(x)&np.isfinite(y)
+        print("  side changes % of cells at quantile 5,10,25,50",[round(100*float(np.mean((x[kk]<np.quantile(y[kk],q))!=(y[kk]<np.quantile(y[kk],q)))),3) for q in (.05,.1,.25,.5)])
+        print("  liquidus med/p99/max",[round(v,2) for v in rel(a["tl"],ref["tl"])],"remelt",a["remelt"],ref["remelt"])
+    for k,a in R.items():
+        z=zones(a["ts"],h)[:12]; print(k,"zones",[(round(v,2),j) for v,j in z]); print("   isolated",[(round(e[0],2),round(e[1],2),round(e[2]*1e9)) for e in a["iso"]],"splits",[(round(s.time_s,2)) for s in a["lr"].splits])
+    if not hasattr(sys,"nodump"): pickle.dump({k:{q:a[q] for q in ("ts","tl","ny","last","iso","T")} for k,a in R.items()},open(f"{D}/wheel_{sys.argv[1]}.pkl","wb"))
+
+##### t5_physics.py
+"""3: heat per material and per face; order of zones with set gaps; chains with thin necks"""
+from my import *
+g=sys.argv[1]
+if g=="heat":
+    ids=np.full((31,25,29),SAND); ids[8:23,6:18,8:20]=CASTING; ids[12:18,9:15,20:29]=RISER; ids[8:23,6:18,5:8]=CHILL; ids[10:20,7:17,22:27]=np.where(ids[10:20,7:17,22:27]==RISER,RISER,SLEEVE)
+    out=OuterConditions({Side.Z_MAX:Convection(60.,300.,"fictitious"),Side.X_MIN:PrescribedTemperature(300.),Side.Y_MAX:Convection(20.,300.,"fictitious")},open_metal=Convection(60.,300.,"fictitious"))
+    for h in (.004,.002):
+        a=go(dom(ids,h),mats(chill=cases.COPPER_LIKE_MEDIUM),want=("faces",),outer=out,obs=False); s=a["st"]; scale=sum(abs(s["store"][k]) for k in (1,2))
+        print("h",h,"steps",a["steps"],"heat of the metal J",scale)
+        for x in s["store"]:
+            into=math.fsum([v for k,v in s["Q"].items() if k[0]==x]+[-v for k,v in s["Q"].items() if k[0]!="out" and k[1]==x]+[v for k,v in s["Q"].items() if k[0]=="out" and k[1]==x])
+            print(f"  material {x}: stored {s['store'][x]:.6f} J, through its faces {into:.6f} J, open {(s['store'][x]-into)/scale:.1e} of the heat of the metal")
+        # against the explicit solver: stored heat per material at the same time (its own end)
+        T=a["end"]; e=run(dom(ids,h),mats(chill=cases.COPPER_LIKE_MEDIUM),None,out,obs=False,end=T,stop=False,sf=.25,wrap=lambda i,p:Mon(i,p,("sum",),{}) ); print("  outer heat frozen/explicit at the same time",a["r"].outputs[-1].outer_heat_j,e["r"].outputs[-1].outer_heat_j, f"{100*(a['r'].outputs[-1].outer_heat_j/e['r'].outputs[-1].outer_heat_j-1):+.3f}%","max dT",round(float(np.nanmax(np.abs(a['T']-e['T']))),2),flush=True)
+if g=="order":
+    H=.003; shapes=[((10,10,10),(7,14,14)),((9,9,20),(12,12,9)),((8,16,16),(11,11,13)),((13,7,18),(10,10,11))]
+    targets=(-2.,-1.,-.3,-.1,-.03,-.01,.01,.03,.1,.3,1.,2.); s=12
+    def make(A,B):
+        W,Z=max(A[1],B[1]),max(A[2],B[2]); gap=30; ids=np.full((2*s+A[0]+B[0]+gap,W+2*s,Z+2*s),SAND); ids[s:s+A[0],s:s+A[1],s:s+A[2]]=CASTING
+        x=s+A[0]+gap; mid=x-gap//2; ids[mid:][ids[mid:]==SAND]=CHILL; ids[x:x+B[0],s:s+B[1],s:s+B[2]]=CASTING; return ids,mid
+    def tune(eps):  # the sand around B: a sand with its density and conductivity times (1+eps)
+        S_=study.SAND; return mats(chill=replace(S_,density_kg_per_m3=S_.density_kg_per_m3*(1+eps),conductivity_w_per_m_k=tuple(k*(1+eps) for k in S_.conductivity_w_per_m_k)),h_chill=800.)
+    def gap(a,mid): t=a["ts"]; u,v=np.nanmax(t[:mid]),np.nanmax(t[mid:]); return 100*(u-v)/max(u,v)
+    flips=0;n=0
+    for A,B in shapes:
+        ids,mid=make(A,B); d=dom(ids,H); f=lambda e,M=None,sf=.5:gap(run(d,tune(e),M,None,sf=sf,obs=False),mid)
+        ga=f(0.); e0,e1=0.,.2 if ga<0 else -.15; pts=[(e0,ga),(e1,f(e1))]
+        print(A,B,"untuned gap",pts,flush=True)
+        for _ in range(4):
+            pts.sort(key=lambda p:p[1]); G=[p[1] for p in pts]; E=[p[0] for p in pts]; k=min(range(len(pts)),key=lambda i:abs(pts[i][1])); q=[pts[k],min((p for i,p in enumerate(pts) if i!=k),key=lambda p:abs(p[1]))]
+            e=q[0][0]-q[0][1]*(q[1][0]-q[0][0])/(q[1][1]-q[0][1]); pts.append((e,f(e)))
+        k=sorted(pts,key=lambda p:abs(p[1]))[:3]; slope=(k[1][1]-k[0][1])/(k[1][0]-k[0][0]) if abs(k[1][0]-k[0][0])>1e-9 else (pts[1][1]-pts[0][1])/(pts[1][0]-pts[0][0]); wide=(max(pts,key=lambda p:p[0])); sl=(max(pts)[1]-min(pts)[1])/(max(pts)[0]-min(pts)[0])
+        for t in targets:
+            e=k[0][0]+(t-k[0][1])/sl; x=f(e); x2=f(e,None,.125) if abs(t)<=.1 else np.nan; y=f(e,FROZEN); fl=x*y<0; n+=1; flips+=fl
+            print(f"  gap aimed {t:+.2f}: explicit {x:+.4f} (0.125: {x2:+.4f}) frozen {y:+.4f} {'FLIP' if fl else ''}",flush=True)
+    print("flips",flips,"of",n)
+if g=="chain":
+    r=np.random.default_rng(int(sys.argv[2]) if len(sys.argv)>2 else 11)
+    tot=[0,0,0,0]
+    for c in range(8):
+        h=.003; ids=np.full((30,120,30),SAND); y=8
+        k=int(r.integers(4,7)); L=[]
+        for i in range(k):
+            a,b,cc=int(r.integers(5,14)),int(r.integers(7,13)),int(r.integers(5,14));
+            if y+b>110: break
+            ids[15-a//2:15-a//2+a,y:y+b,15-cc//2:15-cc//2+cc]=CASTING if i!=1 else RISER; y+=b
+            if i<k-1: w=int(r.integers(1,4)); g_=int(r.integers(2,7)); ids[15:15+w,y:y+g_,15:15+w]=CASTING; y+=g_
+        ids=ids[:,:min(y+8,120)]; d=dom(ids,h); m=mats(metal=metal(50. if c%2 else 10.))
+        x=run(d,m,None,None,sf=.25,every=1); a=run(d,m,FROZEN,None)
+        ev=lambda v:sorted((e[3][1],e[0],e[1],e[2]*1e9) for e in v["iso"]); X,A=ev(x),ev(a); used=set(); miss=0; late=[]; vol=[]
+        for e in X:
+            cand=[(abs(q[0]-e[0])*1e3+abs(q[1]-e[1])/5,i) for i,q in enumerate(A) if i not in used and abs(q[0]-e[0])<.004]
+            if not cand: miss+=1; print("     missed",[round(v,3) for v in e]); continue
+            i=min(cand)[1]; used.add(i); late.append(A[i][1]-e[1]); vol.append(100*(A[i][3]/e[3]-1))
+        for i,q in enumerate(A):
+            if i not in used: print("     extra",[round(v,3) for v in q])
+        tot[0]+=len(X); tot[1]+=miss; tot[2]+=len(A)-len(used); print(f"chain {c}: explicit {len(X)} isolated, {len(x['lr'].splits)} splits; frozen {len(A)}, {len(a['lr'].splits)}; missed {miss} extra {len(A)-len(used)}; time off s {[round(v,2) for v in late]}; volume off % {[round(v,1) for v in vol]} |",cmp(a,x),flush=True)
+    print("total explicit, missed, extra",tot[:3])
+
+##### t6_out.py
+"""4: enthalpies outside the tables with the frozen settings, with and without output times"""
+from my import *
+COP=cases.COPPER_LIKE_MEDIUM; r=np.random.default_rng(21); tot=[0,0,0]; worst=[0.,0.]; ntest=int(sys.argv[1])
+for c in range(ntest):
+    N=r.integers(14,31,3); ids=np.full(N,SAND);
+    for v,k,hi in ((CASTING,3,12),(RISER,1,7),(CHILL,2,6),(SLEEVE,2,6)):
+        for _ in range(k):
+            s=np.minimum(r.integers(1,hi+1,3),N-4); p=[int(r.integers(2,N[a]-s[a]-1)) for a in range(3)]; ids[tuple(slice(a,a+b) for a,b in zip(p,s))]=v
+    h=float(r.choice([.0005,.001,.002,.004,.006])); hc=float(r.choice([800.,1e12])); al=str(r.choice(["r50","r2","plateau","eut"])); kw=dict(h_sand=hc,h_chill=hc,h_sleeve=hc,chill=COP if r.random()<.5 else None,sand=study.SAND_WITH_PEAK if r.random()<.4 else None)
+    m=mats_fs(*EUT,**kw) if al=="eut" else mats(**({"r50":{},"r2":dict(metal=metal(2.)),"plateau":dict(plateau=1725.)}[al]),**kw)
+    o=[None,OuterConditions({Side.Z_MAX:Convection(60.,300.,"fictitious")},open_metal=Convection(60.,300.,"fictitious")),OuterConditions({Side.X_MIN:PrescribedTemperature(300.),Side.Z_MAX:PrescribedTemperature(1000.)})][int(r.integers(3))]
+    tag=f"{c} {tuple(int(v) for v in N)} h{h*1e3:g} {al} hc{hc:g} peak {kw['sand'] is not None} outer {o is not None}"
+    try: a=go(dom(ids,h),m,want=("out",),outer=o,obs=False,end=300.,stop=False)
+    except Exception as e: print(tag,"EXC without outputs",type(e).__name__,str(e)[:160],flush=True); tot[2]+=1; continue
+    s=a["st"]; tot[0]+=1; worst=[max(worst[0],s["out_lo"]),max(worst[1],s["out_hi"])]
+    line=f"{tag}: outside by {s['out_lo']:.2e}/{s['out_hi']:.2e} K, steps {s['raises']} of {s['steps']}, retries {a['retries']}, reported {a['lo']:.3f}..{a['hi']:.3f}, final T {np.nanmin(a['T']):.3f}"
+    if s["raises"]:
+        tot[1]+=1; ends=np.cumsum(a["dt"]); k=s["raise_at"][0][0]-1; at=float(ends[k]);
+        for nm,t in (("inside the step",at-.3*a["dt"][k]),("at its end",at)):
+            try: b=run(dom(ids,h),m,FROZEN,o,obs=False,end=300.,stop=False,outs=(t,)); line+=f" | output {nm}: no error, lowest T {np.nanmin(b['r'].outputs[0].temperature_k):.4f}"
+            except Exception as e: line+=f" | output {nm}: {type(e).__name__}"
+        try: b=run(dom(ids,h),m,FROZEN,o,obs=False,end=300.,stop=False,outs=tuple(np.linspace(2,299,40))); line+=" | 40 outputs fine"
+        except Exception as e: line+=f" | 40 outputs: {type(e).__name__}"
+    print(line,flush=True)
+print("runs, with a value outside, other errors",tot,"largest K",worst)
+
+##### t7_fail.py
+"""1a: does the solve end? own layouts, run on past the end of freezing; what happens when it does not; mean cycles"""
+from my import *
+COP=cases.COPPER_LIKE_MEDIUM
+def lay(k):
+    N=32; ids=np.full((N,N,N),SAND); ids[9:23,9:23,9:23]=CASTING
+    if k=="rod": ids[15:17,2:30,24]=CHILL                  # thin copper rod through the sand
+    if k=="rod1": ids[16,1:31,25]=CHILL
+    if k=="plate": ids[9:23,9:23,6:8]=CHILL
+    if k=="cross sleeve": ids[16,2:30,24]=CHILL; ids[2:30,16,25]=SLEEVE; ids[9:23,9:23,23]=SLEEVE; ids[5,5,2:30]=CHILL
+    if k=="block+plate": ids[9:23,9:23,3:9]=CHILL; ids[9:23,23:25,9:23]=SLEEVE; ids[4:28,16,16]=CASTING
+    return ids
+air=OuterConditions(open_metal=Convection(60.,300.,"fictitious"))
+for k in ("rod","rod1","plate","cross sleeve","block+plate"):
+    for h in (.002,.001,.0005,.00025):
+        for hc in (800.,3000.,1e12):
+            try: m=mats(chill=COP,h_chill=hc,h_sleeve=1e12,h_sand=hc); g=[]
+            except Exception as e: print(e); continue
+            box=[];
+            try:
+                a=go(dom(lay(k),h),m,want=("res",),outer=air,obs=False,end=600.,stop=False); r=f"ok, cyc max {a['cps'].max()} mean {a['cps'].mean():.1f}, red {a['st']['red']:.2f} black {a['st']['black']:.2f}, solid at {a['last']:.1f}"
+            except RuntimeError as e:
+                a=go(dom(lay(k),h),m,replace(FROZEN,max_cycles=20000),want=("res",),outer=air,obs=False,end=600.,stop=False); c=a["cps"]; i=int(np.argmax(c>=200)); r=f"RuntimeError ({e}) at {sum(a['dt'][:i+1]):.1f} s, step length {a['dt'][i]:.2f}, all metal solid at {a['last']:.1f}; with 20000 allowed: max {c.max()}, steps over 200: {(c>=200).sum()}"
+                try: b=go(dom(lay(k),h),m,replace(FROZEN,max_cycles=20000,levels=0),want=("res",),outer=air,obs=False,end=600.,stop=False); r+=f"; sweeps alone max {b['cps'].max()}"
+                except Exception as e2: r+=str(e2)
+            except Exception as e: r=type(e).__name__+str(e)[:150]
+            if not r.startswith("ok") or a["cps"].max()>20: print(k,f"h{h*1e3:g} hc{hc:g}:",r,flush=True)
+            else: g.append(r)
+    print(k,"done",flush=True)
+
+##### t8_syn.py
+"""1a, not a run: single steps from made-up states, to find how large the residual can be when the test says stop"""
+from my import *
+COP=cases.COPPER_LIKE_MEDIUM; r=np.random.default_rng(5); W=[]; fail=0; n=0
+use_shown(True)
+from mrfoundry.solid.run_setup import set_up_run
+for c in range(600):
+    N=r.integers(8,26,3); h=float(r.choice([.0005,.001,.002,.004])); al=str(r.choice(["r.5","r.1","r2","plateau"])); kind=int(r.integers(3))
+    ids=np.full(N,CASTING) if kind==0 else r.choice([1,1,1,1,3,4,5],size=N) if kind==1 else np.where(np.indices(N)[0]<N[0]//2,CASTING,int(r.choice([3,4,5])))
+    kw=dict(h_sand=1e12,h_chill=1e12,h_sleeve=1e12,chill=COP); m=mats(plateau=1725.,**kw) if al=="plateau" else mats(metal=metal(float(al[1:])),**kw)
+    p=set_up_run(dom(ids,h),m,cases.FILL,OuterConditions(open_metal=Convection(60.,300.,"fictitious")),None).problem
+    H=np.zeros(N); s=[]
+    for num,cells in p.cells_of.items():
+        a,z=p.enthalpy_tables[num].enthalpy_range_j_per_m3; H.reshape(-1)[cells]=a+(z-a)*(np.clip(.8+r.normal(0,float(r.choice([.001,.01,.1])),cells.size),0,1) if num<3 else r.uniform(.2,.8)+r.normal(0,.01,cells.size))
+    old=ThermalState(H,p.temperature_k(H)); new=ThermalState(H.copy(),old.temperature_k.copy()); st={}; i=ImplicitStep(p,FROZEN); M_=Mon(i,p,("res",),st); dt=float(10**r.uniform(-2,1)); n+=1
+    try: M_.advance(old,new,dt)
+    except RuntimeError: fail+=1; print("RuntimeError",c,N,h,al,kind,dt); continue
+    W.append((max(st["red"],st["black"]),st["red"],st["black"],c,h,al,kind,round(dt,3),i.cycles,st["over_cells"]))
+    # tight solution: the error of the temperature
+W.sort(reverse=True); print("steps",n,"not solved",fail,"residual over the tolerance in",sum(w[0]>1.0001 for w in W)); print("largest red",max(w[1] for w in W),"largest black",max(w[2] for w in W)); [print(w) for w in W[:12]]
+
+##### d1_early.py
+"""early cells of the half space: which one is off, the explicit step at 0.5 or the frozen settings"""
+from my import *
+rho=7000.;cp=700.;K=30.
+S={k:SymmetryPlane() for k in (Side.X_MIN,Side.X_MAX,Side.Y_MIN,Side.Y_MAX,Side.Z_MAX)}
+for face in ("cold","mold8"):
+  for rg in (50.,2.):
+    ME=replace(study.METAL,temperature_k=(300.,1750.-rg,1750.,1800.),specific_heat_j_per_kg_k=(cp,)*4,conductivity_w_per_m_k=(K,)*4,solidus_k=1750.-rg)
+    sm=radial.Medium(density_kg_per_m3=3000.,temperature_k=(300.,1800.),specific_heat_j_per_kg_k=(1000.,)*2,conductivity_w_per_m_k=(8.,)*2)
+    for h in (.004,.001):
+        s=0 if face=="cold" else 40; ids=np.full((1,1,60+s),CASTING); ids[...,:s]=SAND; o=dict(S)
+        if not s: o[Side.Z_MIN]=PrescribedTemperature(300.)
+        g=lambda M,sf=.5:run(dom(ids,h),mats(metal=ME,sand=sm,h_sand=1e12),M,OuterConditions(o),sf=sf,obs=False,end=(h/.004)**2*(60 if s==0 else 200))
+        x=g(None,.01); r=x["ts"][0,0,s:s+8]
+        for nm,a in (("explicit .5",g(None)),("frozen",g(FROZEN)),("frozen, share .02",g(replace(FROZEN,share=.02))),("frozen, first .05 of limit",g(replace(FROZEN,first_of_limit=.05)))):
+            print(face,rg,h,nm,a["steps"],"first dt",round(a["dt"][0],5),"error % of cells 0..7",np.round(100*(a["ts"][0,0,s:s+8]/r-1),2),"" if nm!="explicit .5" else np.round(r,3),flush=True)
+

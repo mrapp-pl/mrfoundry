@@ -4,7 +4,9 @@ One page for partner A. All materials are fictitious. Settings were frozen befor
 d4223fb1). "Native" is the explicit step of PR #2662, on the same machine and the same 4 threads. It
 stays the reference and the default in any case.
 
-**DRAFT: an independent reader is still checking the three repairs and a casting of their own.**
+**DRAFT, not ready for a decision.** The independent review was cut short. What it found so far is in
+[review-d3.md](review-d3.md); it refuted three statements of the first draft, corrected here. The review
+of session A5 is open.
 
 ## What it gives
 
@@ -42,8 +44,9 @@ The bracket at 1 mm freezes in 220 s.
 | Grid of 4 mm instead of 1 mm | 5.7 s | 11.6 s | 15.5 s |
 
 What the 1 mm grid itself still has is not measured by an explicit run. The implicit run at 0.4 mm ends
-0.6 s earlier than that at 1 mm, so it is at least about that much. **The grid error is the larger one,
-by about three times or more in the last time.** In
+0.6 s earlier than that at 1 mm, so it is at least about that much. **For this bracket the grid error is
+the larger one, by about three times or more in the last time.** That is not a rule: in an exact half
+space at 0.5 mm the implicit step is off by 1.8 to 5.2 % and the explicit one by 0.3 to 2.5 %. In
 the 100 s that the implicit step needs for 1 mm, the native step manages about 1.7 mm (estimated: its
 time grows with the fifth power of the fineness).
 
@@ -54,8 +57,11 @@ time grows with the fifth power of the fineness).
 
 ## What it does not do yet
 
-- **Output times:** a run can stop with a `ValueError`, because an enthalpy may lie a hair outside its
-  table. The repair belongs in the solver.
+- **It can stop with a `ValueError`**, because an enthalpy may lie a hair outside its table: with output
+  times (17 of 60 random runs), and without them in runs that go on until the metal is cold. **To be
+  repaired before anything else.**
+- **The stopping test is not a bound.** Residuals up to 1.09 K were seen in whole runs, but up to 27 K
+  in single steps from made-up states with narrow freezing ranges. The repair is known, not made.
 - **Observers** work, but see only the ends of the steps. Isolated regions were the same as in the
   native runs; their starts differed by up to 0.6 s.
 - **Order of the last zones and Niyama:** the tail of Niyama moves by 1 to 4 %. At 1 mm at most 0.4 %
@@ -89,6 +95,9 @@ So in sand: more than about 24 voxels across the thickest part. This should hold
 too, because the time to freeze and the explicit step both grow with the square of the size (reasoned,
 not run). With a copper-like chill: always. Below that the explicit step is fast enough and closer to
 the reference. It stays the reference and the default.
+
+**Before that:** repair the `ValueError` and the stopping test, measure again on cases nobody has seen,
+and finish the independent review.
 
 For partner A to decide:
 
