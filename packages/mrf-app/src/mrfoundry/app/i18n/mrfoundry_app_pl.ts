@@ -1310,6 +1310,10 @@
         <translation>Zapisz dane układu wlewowego</translation>
     </message>
     <message>
+        <source>The reason, in English: {message}</source>
+        <translation>Powód, po angielsku: {message}</translation>
+    </message>
+    <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
     </message>
@@ -1330,8 +1334,8 @@
         <translation>Zastąp plik</translation>
     </message>
     <message>
-        <source>{name} cannot be read, so changes by another program or comments in it may be lost: {reason}</source>
-        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone: {reason}</translation>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone. Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was loaded or saved here. Saving replaces those changes with the inputs in the panel.</source>
@@ -1372,6 +1376,14 @@
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
         <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The gating inputs have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
     </message>
     <message>
         <source>Gating inputs</source>

@@ -392,7 +392,7 @@ class MainWindow(QMainWindow):
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
         self._project_panels_appeared = False
-        # Built by the first job that reads a model, in its thread (it loads OCP).
+        # Built by the first job that reads a model, in its thread (a STEP read loads OCP).
         self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
         self._outline_actor: pv.Actor | None = None
@@ -963,8 +963,9 @@ class MainWindow(QMainWindow):
     def reader_registry(self) -> ReaderRegistry:
         """The readers of the model import (STL and STEP), built on first use.
 
-        Building it loads OCP, which takes about a second, so the window itself never asks
-        for it on the GUI thread: its jobs get the provider and build it in their thread.
+        Building it does not load OCP, but the first read of a STEP file does, which takes
+        about a second, so the window itself never reads a model on the GUI thread: its jobs
+        get the provider and read in their thread.
         """
         return self._reader_registry()
 
