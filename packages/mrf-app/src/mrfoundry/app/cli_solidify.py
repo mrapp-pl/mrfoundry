@@ -44,10 +44,10 @@ import argparse
 import contextlib
 import os
 import re
+import secrets
 import shutil
 import signal
 import sys
-import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
@@ -143,6 +143,12 @@ _BYTES_PER_CURVE_VALUE: Final = 8
 
 _MAX_NAME_BYTES: Final = 255
 """Longest name of a file on the usual file systems."""
+
+_WORK_FILE: Final = "results.h5"
+"""Name of the results file until it gets its place."""
+
+_LONGEST_WORK_FILE: Final = f".{_WORK_FILE}.{'0' * 16}.tmp"
+"""A name as long as that of the temporary file from which the save makes ``_WORK_FILE``."""
 
 _STATES_WITHOUT_OUTPUT_TIMES: Final = 2
 """The states a run stores besides those asked for, at most: its start and its end."""
@@ -417,7 +423,8 @@ def _finish(
             target = _save(run, output, overwrite=overwrite)
         except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
             # Without the name in an OSError, which is that of a temporary file.
-            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+            reason = reason or type(exc).__name__  # a MemoryError has no text
             raise ValueError(f"the results file {output} was not written: {reason}") from exc
         if no_stderr is None:
             printer.show_result([f"wrote {target}"], err)
@@ -443,9 +450,9 @@ def _save(run: SolidificationRun, output: Path, *, overwrite: bool) -> Path:
         save_solidification_run(run, output)
         return output
     place = Path(os.path.realpath(output))
-    folder = tempfile.TemporaryDirectory(dir=place.parent, prefix=".mrf-")
+    folder = _work_folder(place.parent)
     try:
-        written = Path(folder.name) / "results.h5"
+        written = folder / _WORK_FILE
         save_solidification_run(run, written)
         with _no_ctrl_c():  # it could leave the folder behind; the rest takes no time
             try:
@@ -458,17 +465,36 @@ def _save(run: SolidificationRun, output: Path, *, overwrite: bool) -> Path:
                     number += 1
                 return target
             finally:
-                folder.cleanup()
+                _remove_folder(folder)
     finally:
-        folder.cleanup()  # after a failed or interrupted save
+        _remove_folder(folder)  # after a failed or interrupted save
+
+
+def _work_folder(parent: Path) -> Path:
+    """Make a new folder in ``parent`` for a file that gets its final name later.
+
+    Not with ``tempfile``: on Windows its folders are for one user only, and a file keeps those
+    permissions when it leaves the folder.
+    """
+    folder = parent / f".mrf-{secrets.token_hex(8)}"
+    folder.mkdir()
+    return folder
+
+
+def _remove_folder(folder: Path) -> None:
+    """Remove ``folder``. That this fails (a virus scanner reads the file) loses no result."""
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def _numbered(path: Path, number: int) -> Path:
     """``path`` with ``number`` in its name, which is shortened when it gets too long."""
-    stem, end = path.stem, f"-{number}{path.suffix}"
-    while len(os.fsencode(stem + end)) > _MAX_NAME_BYTES and len(stem) > 1:
-        stem = stem[:-1]
-    return path.with_name(stem + end)
+    stem, count, suffix = path.stem, f"-{number}", path.suffix
+    while len(os.fsencode(stem + count + suffix)) > _MAX_NAME_BYTES:
+        if len(stem) > 1:
+            stem = stem[:-1]
+        else:
+            suffix = suffix[:-1]
+    return path.with_name(stem + count + suffix)
 
 
 def _put(written: Path, target: Path) -> bool:
@@ -478,9 +504,12 @@ def _put(written: Path, target: Path) -> bool:
     except FileExistsError:
         return False
     except OSError:  # a file system without hard links, such as a memory stick
-        if path_exists(target):
+        if os.path.lexists(target):
             return False
-        os.replace(written, target)
+        try:
+            os.rename(written, target)
+        except FileExistsError:  # Windows, where a rename never replaces a file either
+            return False
     return True
 
 
@@ -580,8 +609,12 @@ def _require_results_place(output: Path, args: argparse.Namespace) -> None:
         if folder is not None and target.is_relative_to(os.path.realpath(folder)):
             raise ValueError(f"the results file cannot be in the folder of {name}: {output}")
     try:
-        with tempfile.TemporaryFile(dir=target.parent):
-            pass
+        # As in the save, whose paths are longer than that of the results file.
+        folder = _work_folder(target.parent)
+        try:
+            (folder / _LONGEST_WORK_FILE).touch()
+        finally:
+            _remove_folder(folder)
     except OSError as exc:
         raise ValueError(
             f"the results file cannot be written to {target.parent}: {exc.strerror or exc}"

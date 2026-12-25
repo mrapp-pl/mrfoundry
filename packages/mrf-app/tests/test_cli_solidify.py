@@ -752,7 +752,7 @@ def test_a_disk_without_hard_links_works(
 
 
 @posix_only
-@pytest.mark.parametrize("case", ["link", "long name"])
+@pytest.mark.parametrize("case", ["link", "long name", "long suffix"])
 def test_the_numbered_file_can_always_be_made(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -763,6 +763,9 @@ def test_the_numbered_file_can_always_be_made(
         (bench.folder / "elsewhere").mkdir()
         output = bench.folder / "elsewhere" / "link.h5"
         output.symlink_to(place)
+    elif case == "long suffix":
+        place = output = bench.folder / ("a." + "b" * 253)
+        expected = bench.folder / ("a-2." + "b" * 251)
     else:
         place = output = bench.folder / ("n" * 252 + ".h5")
         expected = bench.folder / ("n" * 250 + "-2.h5")
@@ -851,6 +854,80 @@ def test_a_second_ctrl_c_during_the_save_costs_the_file_only(
     assert "wrote" not in out
     assert not bench.results.exists()
     assert not list(bench.folder.glob(".mrf-*"))
+
+
+def test_a_folder_that_stays_behind_does_not_hide_the_result(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rmdir = os.rmdir
+
+    def in_use(path: str | Path, **kwargs: int | None) -> None:  # by a virus scanner, for example
+        if ".mrf-" in str(path):
+            raise PermissionError("in use")
+        rmdir(path, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", in_use)
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK, err
+    assert out.endswith(f"wrote {bench.results}\n")
+    load_solidification_result(bench.results)
+
+
+@posix_only
+def test_a_folder_whose_path_is_too_long_for_the_save_is_refused_before_the_run(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    longest = os.pathconf(bench.folder, "PC_PATH_MAX") - 1  # its zero at the end counts
+    folder = bench.folder
+    while len(str(folder)) < longest - 20:  # room for r.h5, not for a file of the save
+        folder /= "d" * min(200, longest - 21 - len(str(folder)))
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(cli_solidify, "_prepare", lambda *args: pytest.fail("too late"))
+    message = bench.error("-o", folder / "r.h5", "--yes")
+    assert "cannot be written" in message
+    assert "too long" in message
+
+
+def test_the_longest_work_file_is_that_of_the_save(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names: list[str] = []
+    replace = os.replace
+
+    def noted(source: str | Path, target: str | Path) -> None:
+        names.append(Path(source).name)
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", noted)
+    assert bench.solidify("-o", bench.results, "--yes")[0] == cli.EXIT_OK
+    assert [len(name) for name in names] == [len(cli_solidify._LONGEST_WORK_FILE)]
+
+
+def test_a_failure_without_a_text_is_named(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(run: object, path: Path) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", full)
+    _, _, err = bench.solidify("-o", bench.results, "--yes")
+    assert err.splitlines()[-1].endswith("was not written: MemoryError")
+
+
+@posix_only
+def test_a_link_made_during_the_save_is_kept_without_hard_links(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(run: SolidificationRun, path: Path) -> None:
+        save_solidification_run(run, path)
+        bench.results.symlink_to(bench.folder / "nowhere")
+
+    def link(source: object, target: object) -> None:
+        raise PermissionError("no hard links here")
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", slow)
+    monkeypatch.setattr(os, "link", link)
+    assert bench.solidify("-o", bench.results, "--yes")[0] == cli.EXIT_OK
+    assert bench.results.is_symlink()
+    load_solidification_result(bench.folder / "r-2.h5")
 
 
 def test_the_curves_of_thermocouples_count_in_the_size(
