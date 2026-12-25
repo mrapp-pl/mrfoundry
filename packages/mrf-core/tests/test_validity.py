@@ -432,7 +432,7 @@ def test_a_generator_value_is_read_once() -> None:
 
 
 @pytest.mark.parametrize("value", ["12", b"12", bytearray(b"12"), {1.0: 5.0, 2.0: 6.0}])
-def test_a_string_is_not_split_into_tuple_items(value: object) -> None:
+def test_a_string_byte_buffer_or_mapping_is_not_split_into_tuple_items(value: object) -> None:
     # A str, a byte buffer (its items are its bytes) or a mapping (its items are its keys) is
     # not taken as an iterable of items; pydantic rejects it as a tuple.
     with pytest.raises(ValidationError, match="valid tuple"):

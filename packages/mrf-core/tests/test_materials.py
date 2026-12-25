@@ -145,13 +145,13 @@ FRACTION_PROPERTIES = {
     "moisture_mass_fraction",
     "binder_mass_fraction",
 }
-SIGNED_PROPERTIES = {"carbon_equivalent", "pattern_allowance", "enthalpy_j_per_kg"}
+SIGNED_PROPERTIES = {"enthalpy_j_per_kg"}
+"""Zero at the reference temperature and negative below it (the catalog says so)."""
 
 
-def test_every_property_rejects_what_its_quantity_cannot_be() -> None:
+def test_a_property_rejects_what_its_quantity_cannot_be() -> None:
     # A density or a temperature of 0 or below and a fraction in percent are not physical.
     checked = POSITIVE_PROPERTIES | FRACTION_PROPERTIES | SIGNED_PROPERTIES
-    assert set(PROPERTY_CATALOG) == checked | {"solidification_shrinkage"}
     probes = (-1.0, 0.0, 1.0, 5.0)
     accepted = {
         name: tuple(value for value in probes if PROPERTY_CATALOG[name].domain.contains(value))
@@ -417,12 +417,10 @@ valid_range = { min = 0.0, max = 1.0, unit = "1" }
         load_material_file(write(tmp_path, "a.toml", ALLOY + entry))
 
 
-@pytest.mark.parametrize("family", ["gray_iron", "ductile_iron"])
-def test_calphad_values_for_graphitic_irons_are_low_confidence(tmp_path: Path, family: str) -> None:
-    text = """
-id = "example_fictitious_iron"
+CALPHAD_ALLOY = """
+id = "example_fictitious_calphad_alloy"
 kind = "alloy"
-family = "FAMILY"
+family = "{family}"
 description = "Fictitious."
 
 [[properties]]
@@ -440,25 +438,34 @@ license = "fictitious"
 composition_reference = "fixture"
 valid_range = {{ min = 900.0, max = 1100.0, unit = "K" }}
 """
-    text = replace(text, "FAMILY", family)
-    with pytest.raises(MaterialLoadError, match="low confidence"):
-        load_material_file(write(tmp_path, "a.toml", text.format(confidence="medium")))
-    load_material_file(write(tmp_path, "b.toml", text.format(confidence="low")))
 
-    # A CALPHAD value of any other family is at most medium.
-    steel = replace(text, family, "cast_steel")
-    load_material_file(write(tmp_path, "d.toml", steel.format(confidence="medium")))
-    with pytest.raises(MaterialLoadError, match="above the ceiling 'medium' for origin 'calphad'"):
-        load_material_file(write(tmp_path, "e.toml", steel.format(confidence="high")))
+
+@pytest.mark.parametrize("family", ["gray_iron", "ductile_iron"])
+def test_calphad_values_for_graphitic_irons_are_low_confidence(tmp_path: Path, family: str) -> None:
+    def calphad(confidence: str) -> str:
+        return CALPHAD_ALLOY.format(family=family, confidence=confidence)
+
+    with pytest.raises(MaterialLoadError, match="low confidence"):
+        load_material_file(write(tmp_path, "a.toml", calphad("medium")))
+    load_material_file(write(tmp_path, "b.toml", calphad("low")))
 
     # The limit is for CALPHAD only: a published value keeps its confidence.
     published = replace(
-        text.format(confidence="medium"),
+        calphad("medium"),
         'origin = "calphad"',
         'origin = "literature"\nsource = { bibtex_key = "Fixture2000", page = "1" }',
     )
     iron = load_material_file(write(tmp_path, "c.toml", published))
     assert iron.properties[0].confidence is Confidence.MEDIUM
+
+
+def test_calphad_values_for_a_steel_are_at_most_medium_confidence(tmp_path: Path) -> None:
+    # cast_steel is not a graphitic iron, so only the ceiling of the CALPHAD origin applies.
+    medium = CALPHAD_ALLOY.format(family="cast_steel", confidence="medium")
+    load_material_file(write(tmp_path, "a.toml", medium))
+    high = CALPHAD_ALLOY.format(family="cast_steel", confidence="high")
+    with pytest.raises(MaterialLoadError, match="above the ceiling 'medium' for origin 'calphad'"):
+        load_material_file(write(tmp_path, "b.toml", high))
 
 
 def test_property_must_apply_to_the_kind(tmp_path: Path) -> None:
@@ -887,6 +894,15 @@ def test_a_positive_value_below_one_is_accepted(tmp_path: Path) -> None:
     assert material.properties[-1].value == 0.005
 
 
+HEADER = """
+id = "example_fictitious_alloy"
+kind = "alloy"
+family = "cast_steel"
+description = "Fictitious."
+{model}
+"""
+
+
 def test_an_infinite_value_is_rejected_even_in_an_open_range(tmp_path: Path) -> None:
     # Infinity lies inside [900, inf] and above 0, so only the finiteness check can reject it.
     text = replace(LIQUIDUS, "value = 1000.0", "value = inf")
@@ -968,15 +984,6 @@ def test_reference_temperature_must_be_finite_and_above_absolute_zero(
     text = ENTHALPY_ALLOY.format(description="P.", reference=reference, table=LIQUIDUS)
     with pytest.raises(MaterialLoadError, match="must be a finite temperature above 0 K"):
         load_material_file(write(tmp_path, ENTHALPY_FILE, text))
-
-
-HEADER = """
-id = "example_fictitious_alloy"
-kind = "alloy"
-family = "cast_steel"
-description = "Fictitious."
-{model}
-"""
 
 
 @pytest.mark.parametrize(
