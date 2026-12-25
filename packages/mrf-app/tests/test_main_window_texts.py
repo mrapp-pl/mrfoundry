@@ -42,6 +42,7 @@ def window(
         ("window_title", "window_title", ()),
         ("stage_text", "stage_text", ("some stage",)),
         ("job_text", "job_text", ("some kind",)),
+        ("job_canceled_text", "job_canceled_text", ("some kind",)),
         ("_job_message", "job_message", ()),
         ("status_text", "status_text", ()),
         ("_with_elapsed_time", "with_elapsed_time", ("Working...",)),

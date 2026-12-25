@@ -139,6 +139,8 @@ def _state(window: "MainWindow") -> tuple[object, ...]:
         ("_show_busy_progress", (), {}),
         ("_on_job_succeeded", ("a result",), {}),
         ("_on_job_failed", (_ERROR,), {}),
+        ("_on_job_canceled", (), {}),
+        ("cancel_job", (), {}),
         ("_after_job_handler", (), {}),
         ("_on_worker_finished", (), {}),
         ("_finish_job", (), {}),
@@ -164,7 +166,7 @@ def test_every_job_method_delegates_to_the_module(
         patch.setattr(main_window_jobs, method.removeprefix("_"), record)
         result = getattr(window, method)(*args, **kwargs)
     assert calls == [((window, *args), kwargs)]
-    assert result is (True if method in ("_start_job", "_job_is_current") else None)
+    assert result is (True if method in ("_start_job", "_job_is_current", "cancel_job") else None)
 
 
 def test_a_started_job_is_shown_and_a_second_one_is_refused(window: "MainWindow") -> None:
