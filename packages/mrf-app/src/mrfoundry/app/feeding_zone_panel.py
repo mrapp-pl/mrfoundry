@@ -23,7 +23,7 @@ deficits of the routes are shown as values, as :mod:`mrfoundry.analysis.feeding`
 The translated sentence of a warning does not say which zone it is about, so the panel puts
 the zone or the hot spot in front of it. The link comes from the results, never from the
 English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
-the warnings of the hot spots, pairs and unmatched hot spots of the convergence check, and
+the warnings of the hot spots, pairs, unmatched hot spots and necks of the convergence check, and
 :attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
 about the whole casting stands without a name, or with its grid in the convergence check.
 
@@ -37,7 +37,7 @@ Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QShowEvent
@@ -56,14 +56,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.body_gaps import RiserGap
+from mrfoundry.analysis.body_gaps import KeptApartBody, RiserGap
 from mrfoundry.analysis.feeding import (
     FEEDING_RISER_GAP_QUANTITY,
     FeedingAnalysis,
     FeedingRoute,
     deficit_error_mm,
 )
-from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
@@ -72,7 +73,6 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
-    NeckRow,
     ZoneRow,
     length_mm_text,
     neck_rows,
@@ -114,6 +114,7 @@ without its title bar."""
 _ZONE_TABLE_ROWS_SHOWN = 6
 _NECK_TABLE_ROWS_SHOWN = 4
 _ZONE_COLUMNS = 10
+_NECK_COLUMNS = 6
 _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
 _ROUTE_ARROW = " → "
@@ -264,8 +265,10 @@ class FeedingZonePanel(QDockWidget):
         layout.addWidget(self.zone_table)
         self.necks_label = self._label(body)
         layout.addWidget(self.necks_label)
-        self.neck_table = QTableWidget(0, 3, body)
+        self.neck_table = QTableWidget(0, _NECK_COLUMNS, body)
         self._set_up_table(self.neck_table, _NECK_TABLE_ROWS_SHOWN)
+        # A stretched column gets the width that is left, which can cut the note off.
+        self.neck_table.horizontalHeader().setStretchLastSection(False)
         layout.addWidget(self.neck_table)
         self.warnings_label = self._label(body)
         layout.addWidget(self.warnings_label)
@@ -628,12 +631,12 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def _convergence_subjects(self, result: HotSpotConvergence) -> dict[int, str]:
-        """The hot spot, or else the grid, each warning of the check is about, by its ``id``.
+        """The hot spot, neck or else grid each warning of the check is about, by its ``id``.
 
         :attr:`HotSpotConvergence.warnings` lists the warning objects of the hot spots, the
-        unmatched hot spots and the pairs themselves, so the identity tells them apart even
-        when two are equal. A hot spot is named with its grid and position: the zone table
-        shows only the zones at h.
+        unmatched hot spots, the pairs and the necks themselves, so the identity tells them
+        apart even when two are equal. A hot spot is named with its grid and position, and a
+        neck with its zones on both grids: the zone table shows only the zones at h.
         """
         subjects: dict[int, str] = {}
         comparison = result.comparison
@@ -664,7 +667,35 @@ class FeedingZonePanel(QDockWidget):
                     ),
                     fine_zone=match.fine_zone,
                 )
+        for neck in comparison.necks:
+            if neck.warning is not None:
+                subjects[id(neck.warning)] = self._neck_subject(neck)
         return subjects
+
+    def _neck_subject(self, neck: NeckComparison) -> str:
+        """The zones of ``neck`` on both grids, first those of the grid its warning starts from.
+
+        That is the grid that has the neck, or h when both grids join the zones. The warning is
+        about the widest way between the zones, which can lead through other zones.
+        """
+        grids = [(_GRID_H, neck.coarse_zones), (_GRID_H_HALF, neck.fine_zones)]
+        joined = min(neck.coarse_way_m, neck.fine_way_m) > 0.0
+        if neck.coarse_way_m == 0.0:
+            grids.reverse()
+        if joined and (neck.coarse_way_m, neck.fine_way_m) != (
+            neck.coarse_radius_m,
+            neck.fine_radius_m,
+        ):
+            text = self.tr(
+                "Narrowest neck on the widest way between zones {a} and {b} at {grid} "
+                "(zones {c} and {d} at {other})"
+            )
+        else:
+            text = self.tr(
+                "Neck between zones {a} and {b} at {grid} (zones {c} and {d} at {other})"
+            )
+        (grid, (a, b)), (other, (c, d)) = grids
+        return text.format(a=a, b=b, grid=grid, c=c, d=d, other=other)
 
     def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """The zone of ``route`` and, for a fed zone, the neck with the largest deficit, unless
@@ -796,10 +827,10 @@ class FeedingZonePanel(QDockWidget):
                 self._warning_line(
                     analysis_warning(warning),
                     self._route_subject(result, route),
-                    self._gaps_text(route, result.analysis.field.grid.spacing_m)
-                    or self._kept_apart_text(route)
-                    or self._deficit_error_text(route),
+                    self._gaps_text(route, spacing_m) or self._deficit_error_text(route),
                 )
+                if route.kept_apart is None
+                else self._kept_apart_line(route.zone, route.kept_apart)
                 for route in result.routes
                 for warning in route.warnings
             ]
@@ -819,8 +850,8 @@ class FeedingZonePanel(QDockWidget):
                 self.tr("Zone {far} runs across a gap of {gap} mm at {position} mm.")
                 if len(gap.zones) == 1
                 else self.tr(
-                    "The neck between zones {far} and {near} lies in the gap between two bodies, "
-                    "{gap} mm wide, at {position} mm."
+                    "The neck between zones {far} and {near} lies in the gap between two bodies. "
+                    "The gap is {gap} mm wide, at {position} mm."
                 )
             )
             sentences.append(
@@ -831,27 +862,33 @@ class FeedingZonePanel(QDockWidget):
                     position=self._position(gap.place_m, spacing_m),
                 )
             )
+        if len(route.gaps) > MAX_LISTED_PAIRS:
+            more = str(len(route.gaps) - MAX_LISTED_PAIRS)
+            sentences.append(self.tr("More gaps on this route: {count}.").format(count=more))
         return " ".join(sentences)
 
-    def _kept_apart_text(self, route: FeedingRoute) -> str:
-        """The near body that the grid kept apart from an unfed zone; empty without one."""
-        near = route.kept_apart
-        if near is None:
-            return ""
+    def _kept_apart_line(self, zone: int, near: KeptApartBody) -> str:
+        """The warning of an unfed zone next to a body that the grid kept apart from its own. It
+        takes the place of the advice to add a riser: one may be drawn already."""
         text = (
             self.tr(
-                "The body with zone {zone}, which carries a riser, is {gap} mm away, and the voxel "
-                "grid keeps the two apart. If they form one casting, merge them in CAD and repeat "
-                "the analysis instead of adding a riser."
+                "This feeding zone is in a part of the casting without a riser, so it is not fed. "
+                "Zone {zone}, which carries a riser, lies behind a gap of {gap} mm between two "
+                "separate bodies, which the voxel grid keeps apart. If they form one casting, "
+                "merge them in CAD and repeat the analysis. If the gap is meant, add a riser to "
+                "this zone."
             )
             if near.has_riser
             else self.tr(
-                "The body with zone {zone} is {gap} mm away, and the voxel grid keeps the two "
-                "apart. If they form one casting, merge them in CAD and repeat the analysis."
+                "This feeding zone is in a part of the casting without a riser, so it is not fed. "
+                "Zone {zone} lies behind a gap of {gap} mm between two separate bodies, which the "
+                "voxel grid keeps apart. If they form one casting, merge them in CAD and repeat "
+                "the analysis. If the gap is meant, add a riser to this zone."
             )
         )
         gap = format_significant(m_to_mm(near.gap_m), GAP_DIGITS)
-        return text.format(zone=near.zone, gap=self.number(gap))
+        subject = self.tr("Zone {zone}").format(zone=zone)
+        return f"• {subject}: {text.format(zone=near.zone, gap=self.number(gap))}"
 
     def _deficit_error_text(self, route: FeedingRoute) -> str:
         """How much larger the deficit of ``route`` can be; empty when that is not known."""
@@ -978,7 +1015,13 @@ class FeedingZonePanel(QDockWidget):
                     "higher one; empty for the highest hot spot of a connected body"
                 ),
             ),
-            (self.tr("V (cm³)"), self.tr("Voxel volume of the zone")),
+            (
+                self.tr("V (cm³)"),
+                self.tr(
+                    "Volume of the zone, exact or counted in whole voxels; the summary above the "
+                    "table says which"
+                ),
+            ),
             (
                 self.tr("M (mm)"),
                 self.tr("Modulus of the zone, volume divided by cooling surface"),
@@ -997,14 +1040,37 @@ class FeedingZonePanel(QDockWidget):
             ),
             (self.tr("Warnings"), self.tr("Number of warnings of the zone, listed below")),
         ]
-        self.zone_table.setHorizontalHeaderLabels([text for text, _tip in zone_headers])
-        for column, (_text, tip) in enumerate(zone_headers):
-            header_item = self.zone_table.horizontalHeaderItem(column)
+        self._set_headers(self.zone_table, zone_headers)
+        neck_headers = [
+            (self.tr("Zone A"), ""),
+            (self.tr("Zone B"), ""),
+            (self.tr("Neck radius (mm)"), ""),
+            (
+                self.tr("Smaller by up to (mm)"),
+                self.tr(
+                    "How much smaller than the neck radius the true radius can be because of the "
+                    "voxel grid"
+                ),
+            ),
+            (
+                self.tr("Larger by up to (mm)"),
+                self.tr(
+                    "How much larger than the neck radius the true radius can be because of the "
+                    "voxel grid"
+                ),
+            ),
+            (self.tr("Note"), ""),
+        ]
+        self._set_headers(self.neck_table, neck_headers)
+
+    @staticmethod
+    def _set_headers(table: QTableWidget, headers: list[tuple[str, str]]) -> None:
+        """Set the text and the tool tip of every column of ``table``."""
+        table.setHorizontalHeaderLabels([text for text, _tip in headers])
+        for column, (_text, tip) in enumerate(headers):
+            header_item = table.horizontalHeaderItem(column)
             if header_item is not None:
                 header_item.setToolTip(tip)
-        self.neck_table.setHorizontalHeaderLabels(
-            [self.tr("Zone A"), self.tr("Zone B"), self.tr("Neck radius (mm)")]
-        )
 
     def _fill_route_table(self) -> None:
         headers = [
@@ -1033,11 +1099,7 @@ class FeedingZonePanel(QDockWidget):
                 ),
             ),
         ]
-        self.route_table.setHorizontalHeaderLabels([text for text, _tip in headers])
-        for column, (_text, tip) in enumerate(headers):
-            header_item = self.route_table.horizontalHeaderItem(column)
-            if header_item is not None:
-                header_item.setToolTip(tip)
+        self._set_headers(self.route_table, headers)
         routes = self._routes.routes if self._routes is not None else ()
         self.route_table.setRowCount(len(routes))
         for row, route in enumerate(routes):
@@ -1065,15 +1127,36 @@ class FeedingZonePanel(QDockWidget):
             else MISSING,
         )
 
+    def _neck_cells(self, necks: Sequence[ZoneConnection]) -> list[tuple[str, ...]]:
+        """The cells of the neck table: the numbers that ``mrf hot-spots`` prints and a note."""
+        decimal_point = self.decimal_point()
+        return [
+            (
+                *row.cells(),
+                length_mm_text(neck.neck_radius_uncertainty_m, decimal_point),
+                length_mm_text(neck.neck_radius_uncertainty_above_m, decimal_point),
+                self._neck_note(neck),
+            )
+            for neck, row in zip(necks, neck_rows(necks, decimal_point), strict=True)
+        ]
+
+    def _neck_note(self, neck: ZoneConnection) -> str:
+        """What the grid cannot tell about ``neck``; empty when it shows the connection."""
+        if neck.neck_radius_uncertainty_m is None or neck.neck_radius_uncertainty_above_m is None:
+            return self.tr("Uncertainty not known: the distances were not measured to the surface")
+        if not neck.connection_shown:
+            return self.tr("The grid cannot tell whether the zones are connected here")
+        return ""
+
     def _fill_tables(self) -> None:
         analysis = self._analysis
         decimal_point = self.decimal_point()
         zones: tuple[ZoneRow, ...] = ()
-        necks: tuple[NeckRow, ...] = ()
+        necks: list[tuple[str, ...]] = []
         if analysis is not None:
             spacing_m = analysis.hot_spots.field.grid.spacing_m
             zones = zone_rows(analysis.zones, spacing_m, decimal_point)
-            necks = neck_rows(analysis.necks, decimal_point)
+            necks = self._neck_cells(analysis.necks)
         self.zone_table.setRowCount(len(zones))
         for row, zone_row in enumerate(zones):
             for column, text in enumerate(zone_row.cells()):
@@ -1090,9 +1173,14 @@ class FeedingZonePanel(QDockWidget):
                     )
                 self.zone_table.setItem(row, column, item)
         self.neck_table.setRowCount(len(necks))
-        for row, neck_row in enumerate(necks):
-            for column, text in enumerate(neck_row.cells()):
+        for row, cells in enumerate(necks):
+            for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+                alignment = Qt.AlignmentFlag.AlignVCenter | (
+                    Qt.AlignmentFlag.AlignLeft
+                    if column == _NECK_COLUMNS - 1
+                    else Qt.AlignmentFlag.AlignRight
+                )
+                item.setTextAlignment(alignment)
                 self.neck_table.setItem(row, column, item)
         self.neck_table.setVisible(bool(necks))

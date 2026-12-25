@@ -14,7 +14,8 @@ necks, because it depends on where the risers are.
 What counts as a difference
 ---------------------------
 
-* **The zone is fed on one grid only.** This is always a difference.
+* **The zone is fed on one grid only.** This is always a difference. When the route leads across a
+  gap between two bodies and the other grid keeps the two apart, the warning says so.
 * **The largest deficit** of the route. Each grid allows a range for the true value. With ``r`` the
   radius of the hot spot behind a neck, ``k`` the neck radius and ``g`` the voxel diagonal, the true
   hot spot radius is not below ``r`` and at most ``g / 2`` above it, and the true neck radius is at
@@ -87,6 +88,7 @@ __all__ = [
     "FEEDING_CONVERGENCE_VERSION",
     "FEEDING_DEFICIT_CHANGE_QUANTITY",
     "FEEDING_FED_ON_ONE_GRID_QUANTITY",
+    "FEEDING_GAP_ON_ONE_GRID_QUANTITY",
     "FEEDING_ROUTES_UNCHECKED_QUANTITY",
     "FeedingRouteComparison",
     "RouteComparison",
@@ -107,6 +109,10 @@ FEEDING_DEFICIT_CHANGE_QUANTITY: Final = "feeding_deficit_change"
 FEEDING_FED_ON_ONE_GRID_QUANTITY: Final = "feeding_fed_on_one_grid"
 """Quantity name of the warning about a zone that is fed on one grid only; its value is the largest
 deficit of the zone on that grid, in meters."""
+
+FEEDING_GAP_ON_ONE_GRID_QUANTITY: Final = "feeding_gap_on_one_grid"
+"""Quantity name of the same warning when a gap between two separate bodies, which only one of the
+grids joins, makes the difference; its value is the gap in meters."""
 
 FEEDING_ROUTES_UNCHECKED_QUANTITY: Final = "feeding_routes_unchecked"
 """Quantity name of the one warning about zones whose deficit was not checked; its value is their
@@ -364,6 +370,20 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
             (route.coarse, "h", "h/2") if route.coarse.fed else (route.fine, "h/2", "h")
         )
         path = coarse_path if route.coarse.fed else route.fine_route_text
+        near = (route.fine if route.coarse.fed else route.coarse).kept_apart
+        if near is not None and fed.gaps:
+            return RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=FEEDING_GAP_ON_ONE_GRID_QUANTITY,
+                value=near.gap_m,
+                message=(
+                    f"zone {zone} is fed at {grid} (route {path}) but unfed at {other}: the route "
+                    "leads across a gap between two separate bodies that the voxel grid joins at "
+                    f"{grid} and keeps apart at {other}; if they form one casting, merge them in "
+                    "CAD and repeat the analysis; if the gap is meant, give the zone a riser of "
+                    "its own"
+                ),
+            )
         return RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=FEEDING_FED_ON_ONE_GRID_QUANTITY,

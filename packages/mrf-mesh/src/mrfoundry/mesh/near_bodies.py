@@ -28,8 +28,9 @@ grid joins:
 **Which spacing keeps them apart.** The sampled points of two voxels that share a face are one voxel
 edge apart, and the way from one body to the other is at least as long as the gap between them
 (:attr:`NearBodies.gap_m`, the smallest distance of their surfaces). So no grid whose voxel edges
-are all smaller than the gap (by 1 %, see below) joins them, and every joined pair is a near one. A
-coarser grid may or may not join them, depending on where its voxel centers lie.
+are all smaller than the gap (by 1 %, see below) joins them directly, and none whose edges are all
+smaller than the narrowest gap joins any. Every pair joined directly is a near one. A coarser grid
+may or may not join two bodies, depending on where its voxel centers lie.
 
 **What it costs.** The two sampled points lie within one voxel edge of the surfaces of both bodies.
 Only voxels in such places are looked at: blocks of voxels that are farther from one of the two
@@ -128,11 +129,12 @@ _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
 
 _JOINED: Final = "joined by the grid"
+_THROUGH_ANOTHER: Final = f"{_JOINED} through another body"
 _KEPT_APART: Final = "kept apart"
 
 _LISTED_PAIR: Final = re.compile(
     r"([0-9.]+) mm apart at \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\) mm, "
-    rf"({_JOINED}|{_KEPT_APART})"
+    rf"({_THROUGH_ANOTHER}|{_JOINED}|{_KEPT_APART})"
 )
 """A pair as :func:`near_bodies_warning` writes it."""
 
@@ -235,6 +237,7 @@ def near_bodies(
     first_point_m = _first_center_m(grid) + shift_m
     whole: TriangleBvh | None = None
     found = []
+    contacts_m: dict[tuple[int, int], NDArray[np.float64]] = {}
     for a in range(count):
         meets = np.all((low[a] <= high + near_m) & (low <= high[a] + near_m), axis=1)
         for b in (a + 1 + np.flatnonzero(meets[a + 1 :])).tolist():
@@ -254,23 +257,53 @@ def near_bodies(
                 body = label[whole.nearest(points_m, threads=threads)[1]]
                 places_m = _shared_faces_m(grid, cells, body, pair)
             voxel_faces = len(places_m)
-            if voxel_faces == 0:
+            if voxel_faces:
+                contacts_m[pair] = places_m
+            else:
                 places_m = _places_in_gap_m(grid, box, *two, gap_m, threads)
             x, y, z = _most_central(places_m).tolist()
             found.append(NearBodies(pair, voxel_faces, (x, y, z), gap_m))
-    piece = np.arange(count)
-    for near in found:
-        if near.voxel_faces:
-            first, second = piece[list(near.bodies)]
-            piece[piece == second] = first
+    through_others = _joined_through_others(grid, found, contacts_m)
     return tuple(
-        replace(
-            near,
-            joined_through_others=near.voxel_faces == 0
-            and bool(piece[near.bodies[0]] == piece[near.bodies[1]]),
-        )
-        for near in found
+        replace(near, joined_through_others=near.bodies in through_others) for near in found
     )
+
+
+def _joined_through_others(
+    grid: VoxelGrid,
+    found: list[NearBodies],
+    contacts_m: dict[tuple[int, int], NDArray[np.float64]],
+) -> set[tuple[int, int]]:
+    """The pairs without a shared voxel face of which some voxels are still one piece of the solid.
+
+    Args:
+        grid: The voxel grid.
+        found: The near bodies.
+        contacts_m: The centers of the voxel faces that each directly joined pair shares.
+    """
+    touching: dict[int, list[NDArray[np.float64]]] = {}
+    for pair, places_m in contacts_m.items():
+        for body in pair:
+            touching.setdefault(body, []).append(places_m)
+    open_pairs = [
+        near.bodies
+        for near in found
+        if near.voxel_faces == 0 and all(body in touching for body in near.bodies)
+    ]
+    if not open_pairs:
+        return set()
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    # The way between two such bodies leaves the one and enters the other through such faces. The
+    # labels of the bodies alone do not tell: the grid can break a thin body between them.
+    piece_of, _ = ndimage.label(grid.mask)
+    origin_m, spacing = np.asarray(grid.origin_m), np.asarray(grid.spacing_m)
+    pieces: dict[int, set[int]] = {}
+    for body in {body for pair in open_pairs for body in pair}:
+        # Both voxels of a face belong to one piece, so the rounding along its axis does not matter.
+        index = np.floor((np.concatenate(touching[body]) - origin_m) / spacing).astype(np.int64)
+        pieces[body] = set(np.unique(piece_of[tuple(index.T)]).tolist())
+    return {pair for pair in open_pairs if pieces[pair[0]] & pieces[pair[1]]}
 
 
 def _first_center_m(grid: VoxelGrid) -> NDArray[np.float64]:
@@ -532,6 +565,12 @@ def _coordinate_mm(coordinate_m: float) -> str:
     return "0" if text == "-0" else text
 
 
+def _state(pair: NearBodies) -> str:
+    if pair.joined_through_others:
+        return _THROUGH_ANOTHER
+    return _JOINED if pair.joined else _KEPT_APART
+
+
 def near_bodies_warning(
     pairs: tuple[NearBodies, ...], spacing_m: tuple[float, float, float]
 ) -> RuleWarning | None:
@@ -543,7 +582,7 @@ def near_bodies_warning(
     texts = [
         f"{format_significant(m_to_mm(pair.gap_m), _GAP_DIGITS)} mm apart at "
         f"({', '.join(_coordinate_mm(x) for x in pair.place_m)}) mm, "
-        f"{_JOINED if pair.joined else _KEPT_APART}"
+        f"{_state(pair)}"
         for pair in listed
     ]
     if len(pairs) > len(listed):
@@ -575,8 +614,9 @@ def near_bodies_warning(
             f"separate bodies of the casting model nearly touch, {pairs_text} "
             f"({joined} {_JOINED}, {len(pairs) - joined} {_KEPT_APART}): {'; '.join(texts)}; "
             f"{'; '.join(follows)}; bodies that belong together, such as a riser and its casting, "
-            "should be merged in CAD; if a gap is meant, voxel edges smaller than the gap keep the "
-            f"bodies apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
+            "should be merged in CAD; if the gaps are meant, voxel edges smaller than the "
+            "narrowest one keep the bodies apart (now up to "
+            f"{format_significant(m_to_mm(max(spacing_m)))} mm)"
         ),
     )
 
@@ -588,6 +628,7 @@ class ListedPair:
     gap_mm: str
     place_mm: tuple[str, str, str]
     joined: bool
+    through_another: bool = False
 
 
 @dataclass(frozen=True)
@@ -620,7 +661,7 @@ def read_near_bodies_message(message: str) -> NearBodiesText | None:
         joined=int(counts[1]),
         kept_apart=int(counts[2]),
         listed=tuple(
-            ListedPair(gap, (x, y, z), state == _JOINED)
+            ListedPair(gap, (x, y, z), state != _KEPT_APART, state == _THROUGH_ANOTHER)
             for gap, x, y, z, state in _LISTED_PAIR.findall(message)
         ),
         diagonal_mm=None if diagonal is None else diagonal[1],

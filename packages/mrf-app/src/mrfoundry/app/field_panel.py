@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
-from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
@@ -33,6 +33,7 @@ from mrfoundry.analysis.feeding import (
 from mrfoundry.analysis.feeding_convergence import (
     FEEDING_DEFICIT_CHANGE_QUANTITY,
     FEEDING_FED_ON_ONE_GRID_QUANTITY,
+    FEEDING_GAP_ON_ONE_GRID_QUANTITY,
     FEEDING_ROUTES_UNCHECKED_QUANTITY,
 )
 from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
@@ -59,6 +60,10 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.app.analysis_version_text import (
+    OLD_DISTANCE_ANALYSIS_QUANTITY,
+    outdated_analysis_version,
+)
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -142,6 +147,7 @@ from mrfoundry.workflow.gating import (
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spot_check import (
@@ -178,11 +184,12 @@ _PANEL_MIN_WIDTH_PX = 260
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
 
-# Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 GAP_DIGITS = 3
 """Significant digits of the gap between two bodies, as in the warning about near bodies."""
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
+
+# Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
 _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
@@ -490,6 +497,14 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
+        stored_analysis = outdated_analysis_version(analysis.record)
+        if stored_analysis is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
+            )
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
@@ -699,8 +714,8 @@ class FieldPanel(QDockWidget):
         parts.append(
             self.tr(
                 "If the bodies belong together, such as a riser and its casting, merge them in "
-                "CAD. If a gap is meant, give a voxel spacing smaller than the gap: the grid then "
-                "keeps the bodies apart."
+                "CAD. If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+                "the grid then keeps the bodies apart."
             )
         )
         return " ".join(parts)
@@ -708,9 +723,10 @@ class FieldPanel(QDockWidget):
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
         """The pairs, and what follows from those joined and those kept apart."""
         joined = self.tr("{gap} mm at ({place}) mm: bodies joined by the grid")
+        through = self.tr("{gap} mm at ({place}) mm: bodies joined through another body")
         apart = self.tr("{gap} mm at ({place}) mm: bodies kept apart")
         pairs = " | ".join(
-            (joined if pair.joined else apart).format(
+            (through if pair.through_another else joined if pair.joined else apart).format(
                 gap=self.number(pair.gap_mm),
                 place="; ".join(self.number(x) for x in pair.place_mm),
             )
@@ -744,6 +760,17 @@ class FieldPanel(QDockWidget):
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
+        if (
+            warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
+            and warning.value is not None
+            and warning.valid_min is not None
+        ):
+            return self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones, "
+                "the necks, the feeding routes and the padding advice taken from it can be wrong. "
+                "Run the analysis again."
+            ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
             return self.tr(
@@ -953,13 +980,13 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "There is a gap of {gap} mm between two separate bodies here. If they form one "
                 "casting, such as a riser and the part it feeds, merge them in CAD and repeat the "
-                "analysis. If the gap is meant, nothing feeds across it."
+                "analysis. If the gap is meant, no metal flows across it."
             ).format(gap=self.number(format_significant(m_to_mm(warning.value), GAP_DIGITS)))
         if warning.quantity == FEEDING_ACROSS_GAP_QUANTITY:
             return self.tr(
                 "The route from this feeding zone to the riser leads across a gap between two "
                 "separate bodies that the voxel grid joined. If they form one casting, merge them "
-                "in CAD and repeat the analysis. If the gap is meant, nothing feeds across it: "
+                "in CAD and repeat the analysis. If the gap is meant, no metal flows across it: "
                 "give the part behind it its own riser or put a chill on it."
             )
         if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
@@ -977,6 +1004,13 @@ class FieldPanel(QDockWidget):
                 "when two ways to a riser are nearly equally wide. Plan for at least the larger "
                 "deficit, or check on a finer grid."
             ).format(change=self.mm(warning.value))
+        if warning.quantity == FEEDING_GAP_ON_ONE_GRID_QUANTITY:
+            return self.tr(
+                "A feeding zone is fed at one voxel spacing and unfed at the other, because its "
+                "route leads across a gap between two separate bodies that only one of the grids "
+                "joins. If they form one casting, merge them in CAD and repeat the analysis. If "
+                "the gap is meant, give the zone a riser of its own."
+            )
         if warning.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY:
             return self.tr(
                 "A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone "
@@ -1218,6 +1252,14 @@ class FieldPanel(QDockWidget):
                 "the casting. Ingates of this size cannot exist: check the unit in which the "
                 "areas were entered. An ingate velocity calculated from a wrong area, and its "
                 "velocity check, have no meaning until the areas are corrected."
+            )
+        if warning.quantity == RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
+            return self.tr(
+                "The areas of all ingates together from the gating ratio are larger than the whole "
+                "surface of the casting. Ingates of this size cannot exist: check the inputs and "
+                "their units, above all the riser volumes, the mass of the gating system, the "
+                "density of the liquid metal, the pour time and the size of the casting model. "
+                "The calculated areas have no meaning until the wrong input is corrected."
             )
         if warning.quantity == UNMATCHED_HOT_SPOTS_QUANTITY and warning.value is not None:
             return self.tr(

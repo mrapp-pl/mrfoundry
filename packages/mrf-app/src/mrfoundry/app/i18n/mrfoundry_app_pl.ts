@@ -396,6 +396,14 @@
         <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
     </message>
     <message>
+        <source>Narrowest neck on the widest way between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Najwęższe przewężenie na najszerszej drodze między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -413,19 +421,23 @@
     </message>
     <message>
         <source>Zone {far} runs across a gap of {gap} mm at {position} mm.</source>
-        <translation>Przez strefę {far} przebiega szczelina {gap} mm w położeniu {position} mm.</translation>
+        <translation>Przez strefę {far} przebiega szczelina o szerokości {gap} mm, w położeniu {position} mm.</translation>
     </message>
     <message>
-        <source>The neck between zones {far} and {near} lies in the gap between two bodies, {gap} mm wide, at {position} mm.</source>
-        <translation>Przewężenie między strefami {far} i {near} leży w szczelinie między dwiema bryłami o szerokości {gap} mm, w położeniu {position} mm.</translation>
+        <source>The neck between zones {far} and {near} lies in the gap between two bodies. The gap is {gap} mm wide, at {position} mm.</source>
+        <translation>Przewężenie między strefami {far} i {near} leży w szczelinie między dwiema bryłami. Szczelina ma szerokość {gap} mm, w położeniu {position} mm.</translation>
     </message>
     <message>
-        <source>The body with zone {zone}, which carries a riser, is {gap} mm away, and the voxel grid keeps the two apart. If they form one casting, merge them in CAD and repeat the analysis instead of adding a riser.</source>
-        <translation>Bryła ze strefą {zone}, która ma nadlew, jest oddalona o {gap} mm, a siatka wokseli rozdziela obie bryły. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę zamiast dodawać nadlew.</translation>
+        <source>More gaps on this route: {count}.</source>
+        <translation>Dalsze szczeliny na tej drodze: {count}.</translation>
     </message>
     <message>
-        <source>The body with zone {zone} is {gap} mm away, and the voxel grid keeps the two apart. If they form one casting, merge them in CAD and repeat the analysis.</source>
-        <translation>Bryła ze strefą {zone} jest oddalona o {gap} mm, a siatka wokseli rozdziela obie bryły. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę.</translation>
+        <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
+    </message>
+    <message>
+        <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone} lies behind a gap of {gap} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone} leży za szczeliną o szerokości {gap} mm między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
     <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
@@ -544,8 +556,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Voxel volume of the zone</source>
-        <translation>Objętość wokseli strefy</translation>
+        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -600,6 +612,26 @@
         <translation>Promień przewężenia (mm)</translation>
     </message>
     <message>
+        <source>Smaller by up to (mm)</source>
+        <translation>Mniejszy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much smaller than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Larger by up to (mm)</source>
+        <translation>Większy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much larger than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+    <message>
         <source>Zone without a riser</source>
         <translation>Strefa bez nadlewu</translation>
     </message>
@@ -642,6 +674,14 @@
     <message>
         <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
+    </message>
+    <message>
+        <source>Uncertainty not known: the distances were not measured to the surface</source>
+        <translation>Niepewność nie jest znana: odległości nie zmierzono do powierzchni</translation>
+    </message>
+    <message>
+        <source>The grid cannot tell whether the zones are connected here</source>
+        <translation>Siatka nie pozwala stwierdzić, czy strefy są tu połączone</translation>
     </message>
 </context>
 <context>
@@ -725,6 +765,14 @@
     <message>
         <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -843,6 +891,10 @@
         <translation>{gap} mm w punkcie ({place}) mm: bryły połączone przez siatkę</translation>
     </message>
     <message>
+        <source>{gap} mm at ({place}) mm: bodies joined through another body</source>
+        <translation>{gap} mm w punkcie ({place}) mm: bryły połączone przez siatkę za pośrednictwem innej bryły</translation>
+    </message>
+    <message>
         <source>{gap} mm at ({place}) mm: bodies kept apart</source>
         <translation>{gap} mm w punkcie ({place}) mm: bryły rozdzielone</translation>
     </message>
@@ -864,11 +916,11 @@
     </message>
     <message>
         <source>Where two bodies face each other across less than one voxel diagonal ({diagonal} mm), the distances in the whole casting can be too large by up to about that, and by more next to the gap.</source>
-        <translation>Gdy dwie bryły leżą naprzeciw siebie bliżej niż jedna przekątna woksela ({diagonal} mm), odległości w całym odlewie mogą być za duże nawet o około tyle, a obok szczeliny jeszcze bardziej.</translation>
+        <translation>Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej niż jedna przekątna woksela ({diagonal} mm), odległości w całym odlewie mogą być za duże nawet mniej więcej o tę wartość, a obok szczeliny jeszcze bardziej.</translation>
     </message>
     <message>
-        <source>If the bodies belong together, such as a riser and its casting, merge them in CAD. If a gap is meant, give a voxel spacing smaller than the gap: the grid then keeps the bodies apart.</source>
-        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, połącz je w CAD. Jeśli szczelina jest zamierzona, podaj rozmiar woksela mniejszy niż szczelina: siatka rozdzieli wtedy bryły.</translation>
+        <source>If the bodies belong together, such as a riser and its casting, merge them in CAD. If the gaps are meant, give a voxel spacing smaller than the narrowest one: the grid then keeps the bodies apart.</source>
+        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, połącz je w CAD. Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
     </message>
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
@@ -995,12 +1047,12 @@
         <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
     </message>
     <message>
-        <source>There is a gap of {gap} mm between two separate bodies here. If they form one casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the gap is meant, nothing feeds across it.</source>
-        <translation>Między dwiema osobnymi bryłami jest tu szczelina {gap} mm. Jeśli bryły tworzą jeden odlew, na przykład nadlew i zasilana przez niego część, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, nic przez nią nie zasila.</translation>
+        <source>There is a gap of {gap} mm between two separate bodies here. If they form one casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it.</source>
+        <translation>Między dwiema osobnymi bryłami jest tu szczelina o szerokości {gap} mm. Jeśli bryły tworzą jeden odlew, na przykład nadlew i zasilana przez niego część, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie.</translation>
     </message>
     <message>
-        <source>The route from this feeding zone to the riser leads across a gap between two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, nothing feeds across it: give the part behind it its own riser or put a chill on it.</source>
-        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka wokseli połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, nic przez nią nie zasila: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
+        <source>The route from this feeding zone to the riser leads across a gap between two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its own riser or put a chill on it.</source>
+        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka wokseli połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
     </message>
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
@@ -1013,6 +1065,10 @@
     <message>
         <source>A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone a riser of its own.</source>
         <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie. Daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone is fed at one voxel spacing and unfed at the other, because its route leads across a gap between two separate bodies that only one of the grids joins. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
+        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema osobnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>
     <message>
         <source>The change of the feeding between the two voxel spacings was not checked (zones: {count}).</source>
@@ -1157,6 +1213,10 @@
     <message>
         <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio are larger than the whole surface of the casting. Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2113,10 @@
     <message>
         <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
     <message>
         <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
@@ -3400,6 +3464,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
+    </message>
+    <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
         <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
     </message>
@@ -3414,6 +3482,25 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
         <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
+    </message>
+</context>
+<context>
+    <name>MoldTypeBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Mold type of the profile</source>
+        <translation>Typ formy z profilu</translation>
+    </message>
+    <message>
+        <source>The choice of the mold type {mold_type} was cleared, because it did not belong to the loaded profile or did not fit the kind of mold.</source>
+        <translation>Wybór typu formy {mold_type} został usunięty, bo ten typ nie należał do wczytanego profilu albo nie pasował do rodzaju formy.</translation>
+    </message>
+    <message>
+        <source>The mold type only selects which values are offered. It is not an input of the calculation and is not saved in the file.</source>
+        <translation>Typ formy decyduje tylko o tym, które wartości są proponowane. Nie jest daną do obliczeń i nie jest zapisywany w pliku.</translation>
     </message>
 </context>
 <context>
@@ -3443,8 +3530,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>W polach: {value}</translation>
     </message>
     <message>
-        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
-        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs and mold type. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych i typu formy. Sprawdź, czy nadal obowiązuje.</translation>
     </message>
     <message>
         <source>Chosen, not in the fields: {value}</source>
@@ -3459,8 +3546,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie zaproponowano:</translation>
     </message>
     <message>
-        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
-        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+        <source>Not offered, because the profile states it for one of its mold types that is not chosen: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie wybrano: {entries}</translation>
     </message>
     <message>
         <source>high</source>

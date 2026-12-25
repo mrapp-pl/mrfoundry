@@ -6,16 +6,19 @@ found on the grid, so it can lead across a gap that the grid joined, and a zone 
 because the grid kept its body apart from that of the riser (issue #2681). This module tells
 :mod:`.feeding` about both. It changes no route and no number.
 
-* **A gap on a route.** Every pair of bodies that the grid joined has a place on their contact, the
-  center of a voxel face (:attr:`~mrfoundry.mesh.near_bodies.NearBodies.place_m`). When both voxels
-  of that face lie in one zone, the gap runs through this zone; when they lie in two, it lies at the
-  neck between them. The contact can reach into other zones than those at that place. So the way
-  between two hot spots of a route is checked too: the two hot spots and the two voxels of the neck
-  between them each lie in a body, that of the surface point nearest to their center
-  (:func:`body_of_cells`), and where the body changes there is a gap.
+* **A gap on a route.** The way from one hot spot of a route to the next leads across a gap when it
+  cannot do without one: :func:`route_gaps` keeps the voxels in which the field is at least the
+  radius of the neck between the two, cuts every link between voxels of different bodies, and looks
+  whether the two hot spots still hang together. If they do, there is a way through metal that is
+  as wide, and a body that only stands beside it changes nothing. If not, the gaps are those on the
+  way through the two zones with the fewest of them. Each is given where that way is widest across it, at the two voxels
+  with the largest smaller distance. When these lie in two zones, the gap is at the neck.
+  The body of a voxel is that of the surface point nearest to its center.
 * **A body kept apart.** :func:`kept_apart_neighbors` takes the pairs of :func:`near_bodies`, joins
   the bodies that the grid joins, and gives every unfed zone the nearest group of bodies that the
-  grid kept apart from its own. One with a riser zone comes first.
+  grid kept apart from its own. One with a riser zone comes first. A body so thin that it has no
+  zone is not named. The bodies are those of the mesh: when the grid breaks a thin one into pieces,
+  a zone on one piece counts for the whole body.
 * **A riser that does not touch.** A riser zone has no route, so nothing above speaks of a gap
   inside it, between two riser zones, or between a riser and a zone that is fed another way.
   :func:`riser_gaps` gives these, without the gaps that a route or an unfed zone names already.
@@ -23,9 +26,11 @@ because the grid kept its body apart from that of the riser (issue #2681). This 
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from itertools import product
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -38,10 +43,12 @@ if TYPE_CHECKING:
     from mrfoundry.mesh.near_bodies import NearBodies
 
 __all__ = [
+    "Contacts",
     "KeptApartBody",
     "RiserGap",
     "RouteGap",
     "body_of_cells",
+    "find_contacts",
     "kept_apart_neighbors",
     "mesh_bodies",
     "riser_gaps",
@@ -50,6 +57,13 @@ __all__ = [
 
 
 Cell = tuple[int, int, int]
+
+_HALF_OFFSETS: Final = tuple(o for o in product((-1, 0, 1), repeat=3) if o > (0, 0, 0))
+"""One of the two directions between every two voxels that share a face, an edge or a corner, as the
+necks of :mod:`.hot_spots`."""
+
+_VOXELS_AT_ONCE: Final = 1_000_000
+"""Voxels whose bodies are looked up at once: a software limit on memory use."""
 
 
 @dataclass(frozen=True)
@@ -60,12 +74,14 @@ class RouteGap:
         zones: The zone the gap runs through, or the two zones at whose neck it lies, the one
             farther from the riser first.
         gap_m: The gap between the two bodies, as in :mod:`mrfoundry.mesh.near_bodies`.
-        place_m: A place on their contact on the grid.
+        place_m: Where the route crosses it: halfway between the centers of two voxels.
+        bodies: The labels of the two bodies in the mesh, the lower one first.
     """
 
     zones: tuple[int, ...]
     gap_m: float
     place_m: tuple[float, float, float]
+    bodies: tuple[int, int]
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record."""
@@ -109,12 +125,15 @@ class KeptApartBody:
         has_riser: Whether ``zone`` is a riser zone.
         gap_m: The gap between the two bodies, as in :mod:`mrfoundry.mesh.near_bodies`.
         place_m: Where the gap is.
+        bodies: The labels of the two bodies in the mesh. ``zone`` can lie in another body, one
+            that the grid joins to the near one.
     """
 
     zone: int
     has_riser: bool
     gap_m: float
     place_m: tuple[float, float, float]
+    bodies: tuple[int, int]
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record."""
@@ -136,82 +155,199 @@ def mesh_bodies(field: DistanceField) -> NDArray[np.int64] | None:
     return body_of_face if body_of_face.any() else None
 
 
+def _body_of(
+    field: DistanceField, body_of_face: NDArray[np.int64], index: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """The body in which each voxel of the solid lies (module docstring), of rows of indices."""
+    body: NDArray[np.int64] = np.empty(len(index), dtype=np.int64)
+    for start in range(0, len(index), _VOXELS_AT_ONCE):
+        rows = slice(start, start + _VOXELS_AT_ONCE)
+        if field.triangle is not None:
+            triangle = field.triangle[tuple(index[rows].T)].astype(np.int64)
+        else:
+            assert field.surface_mesh is not None  # it gave body_of_face
+            centers_m = [field.grid.centers_m(axis)[index[rows, axis]] for axis in range(3)]
+            triangle = nearest_triangle(field.surface_mesh, np.column_stack(centers_m))
+        body[rows] = body_of_face[triangle]
+    return body
+
+
 def body_of_cells(
-    field: DistanceField, body_of_face: NDArray[np.int64], cells: Iterable[Cell]
-) -> dict[Cell, int]:
-    """The body in which each voxel of the solid lies (module docstring)."""
-    wanted = sorted(set(cells))
-    if not wanted:
-        return {}
-    index = np.array(wanted, dtype=np.int64)
-    if field.triangle is not None:
-        triangle = field.triangle[tuple(index.T)].astype(np.int64)
-    else:
-        assert field.surface_mesh is not None  # it gave body_of_face
-        centers_m = [field.grid.centers_m(axis)[index[:, axis]] for axis in range(3)]
-        triangle = nearest_triangle(field.surface_mesh, np.column_stack(centers_m))
-    return dict(zip(wanted, body_of_face[triangle].tolist(), strict=True))
+    field: DistanceField, body_of_face: NDArray[np.int64], cells: Sequence[Cell]
+) -> list[int]:
+    """The body in which each of these voxels of the solid lies (module docstring)."""
+    index = np.array(cells, dtype=np.int64).reshape(-1, 3)
+    return [int(body) for body in _body_of(field, body_of_face, index)]
 
 
-def _cells_at(field: DistanceField, place_m: tuple[float, float, float]) -> tuple[Cell, Cell]:
-    """The two voxels that share the face with the center ``place_m``."""
-    grid = field.grid
-    # In voxels: a whole number along the normal of the face, halfway between two along the others.
-    at = (np.asarray(place_m) - np.asarray(grid.origin_m)) / np.asarray(grid.spacing_m)
-    low, high = (np.floor(at + step).astype(np.int64).tolist() for step in (-0.25, 0.25))
-    return (low[0], low[1], low[2]), (high[0], high[1], high[2])
+@dataclass(frozen=True)
+class Contacts:
+    """The links between neighboring voxels of the solid that lie in different bodies.
+
+    Attributes:
+        body: The body of every voxel, -1 outside the solid.
+        first: Index of one voxel of each link, shape ``(n, 3)``.
+        second: That of the other one.
+        width_m: The smaller distance of the two.
+    """
+
+    body: NDArray[np.int32]
+    first: NDArray[np.int64]
+    second: NDArray[np.int64]
+    width_m: NDArray[np.float64]
+
+    def bodies_of(self, link: int) -> tuple[int, int]:
+        """The two bodies of a link, the lower one first."""
+        one, other = (int(self.body[tuple(end[link])]) for end in (self.first, self.second))
+        return min(one, other), max(one, other)
+
+    def place_m(self, field: DistanceField, link: int) -> tuple[float, float, float]:
+        """The point halfway between the centers of the two voxels of a link."""
+        x, y, z = (
+            0.5 * float(centers[self.first[link, axis]] + centers[self.second[link, axis]])
+            for axis, centers in enumerate(field.grid.centers_m(a) for a in range(3))
+        )
+        return x, y, z
+
+    def widest(self, field: DistanceField, links: NDArray[np.int64]) -> int:
+        """The widest of these links; of equally wide ones the one nearest to their middle."""
+        links = links[self.width_m[links] == self.width_m[links].max()]
+        middle = 0.5 * (self.first[links] + self.second[links]) * np.asarray(field.grid.spacing_m)
+        away = np.sum((middle - middle.mean(axis=0)) ** 2, axis=1)
+        return int(links[int(np.argmin(away))])
+
+
+def find_contacts(
+    field: DistanceField, body_of_face: NDArray[np.int64], pairs: Sequence[NearBodies]
+) -> Contacts | None:
+    """The contacts of the bodies on the grid; ``None`` when it joins none of the pairs."""
+    known = {pair.bodies for pair in pairs if pair.voxel_faces}
+    if not known:
+        return None
+    solid = np.argwhere(field.grid.mask)
+    body = np.full(field.grid.shape, -1, dtype=np.int32)
+    body[tuple(solid.T)] = _body_of(field, body_of_face, solid)
+    first, second = [np.empty((0, 3), dtype=np.int64)], [np.empty((0, 3), dtype=np.int64)]
+    count = int(body_of_face.max()) + 1
+    keys = np.array([low * count + high for low, high in known], dtype=np.int64)
+    for offset in _HALF_OFFSETS:
+        here = tuple(
+            slice(max(0, -d), n - max(0, d)) for d, n in zip(offset, body.shape, strict=True)
+        )
+        there = tuple(
+            slice(max(0, d), n - max(0, -d)) for d, n in zip(offset, body.shape, strict=True)
+        )
+        one, other = body[here], body[there]
+        index = np.argwhere((one != other) & (one >= 0) & (other >= 0))
+        a, b = (part[tuple(index.T)].astype(np.int64) for part in (one, other))
+        # Bodies that touch only at edges or corners of voxels are not joined.
+        index = index[np.isin(np.minimum(a, b) * count + np.maximum(a, b), keys)]
+        first.append(index + np.array([part.start for part in here], dtype=np.int64))
+        second.append(index + np.array([part.start for part in there], dtype=np.int64))
+    ends = np.concatenate(first), np.concatenate(second)
+    width_m = np.minimum(*(field.values_m[tuple(end.T)] for end in ends)).astype(np.float64)
+    return Contacts(body, *ends, width_m)
+
+
+def _pieces(
+    body: NDArray[np.int32], wide: NDArray[np.bool_], wanted: Collection[int]
+) -> dict[int, tuple[tuple[slice, ...], NDArray[np.int32]]]:
+    """For each wanted body its box and, there, the pieces of its part in ``wide``: 1, 2, ... and 0
+    elsewhere."""
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    boxes = ndimage.find_objects(body + 1)
+    found = {}
+    for one in sorted(wanted):
+        box = boxes[one]
+        inside = (body[box] == one) & wide[box]
+        found[one] = box, ndimage.label(inside, structure=np.ones((3, 3, 3)), output=np.int32)[0]
+    return found
+
+
+def _crossings(
+    field: DistanceField, contacts: Contacts, wide: NDArray[np.bool_], start: Cell, end: Cell
+) -> list[int]:
+    """The links on the way through ``wide`` between two of its voxels with the fewest of them, in
+    order; empty when there is a way without one."""
+    links = np.flatnonzero(wide[tuple(contacts.first.T)] & wide[tuple(contacts.second.T)])
+    if len(links) == 0:
+        return []
+    ends = [part[links] for part in (contacts.first, contacts.second)]
+    wanted = {int(contacts.body[start]), int(contacts.body[end])}
+    for part in ends:
+        wanted.update(np.unique(contacts.body[tuple(part.T)]).tolist())
+    pieces = _pieces(contacts.body, wide, wanted)
+
+    def piece(cell: Sequence[int]) -> tuple[int, int]:
+        one = int(contacts.body[tuple(cell)])
+        box, label = pieces[one]
+        return one, int(label[tuple(c - part.start for c, part in zip(cell, box, strict=True))])
+
+    goal = piece(end)
+    came: dict[tuple[int, int], tuple[tuple[int, int], int] | None] = {piece(start): None}
+    if goal in came:
+        return []
+    between: dict[tuple[int, int], dict[tuple[int, int], list[int]]] = {}
+    for link, one, other in zip(
+        links.tolist(), *(map(piece, part.tolist()) for part in ends), strict=True
+    ):
+        between.setdefault(one, {}).setdefault(other, []).append(link)
+        between.setdefault(other, {}).setdefault(one, []).append(link)
+    queue = deque(came)
+    while queue and goal not in came:
+        here = queue.popleft()
+        for there, ways in sorted(between.get(here, {}).items()):
+            if there not in came:
+                came[there] = here, contacts.widest(field, np.array(ways, dtype=np.int64))
+                queue.append(there)
+    way: list[int] = []
+    step = came.get(goal)
+    while step is not None:
+        way.append(step[1])
+        step = came[step[0]]
+    return way[::-1]
 
 
 def route_gaps(
     field: DistanceField,
     zones: NDArray[np.integer[Any]],
     pairs: Sequence[NearBodies],
+    contacts: Contacts,
     parent: Mapping[int, int],
-    ways: Mapping[int, tuple[Cell, Cell, Cell, Cell]],
-    body: Mapping[Cell, int],
-) -> dict[tuple[int, ...], tuple[RouteGap, ...]]:
-    """The gaps on the feeding routes, by the zone or the two zones they lie in (module docstring).
+    ways: Mapping[int, tuple[Cell, Cell, float]],
+) -> dict[int, tuple[RouteGap, ...]]:
+    """The gaps between the hot spot of a fed zone and that of the next zone on its route (module
+    docstring), for the zones that have one.
 
     Args:
         field: The distance field with its mesh.
         zones: The zone of every voxel.
         pairs: The near bodies.
+        contacts: From :func:`find_contacts`.
         parent: The next zone on the route of every fed zone.
-        ways: For every fed zone the four voxels on the way to the next one: its hot spot, its voxel
-            of the neck, the one of the next zone, and the hot spot of that zone.
-        body: The body of these voxels.
+        ways: For every fed zone the voxels of the two hot spots and the radius of the neck
+            between them.
     """
-    # Bodies joined only by way of others have no contact of their own.
-    joined = [pair for pair in pairs if pair.voxel_faces]
-    found: dict[tuple[int, ...], dict[NearBodies, None]] = {}
-
-    def add(zones: tuple[int, ...], pair: NearBodies) -> None:
-        found.setdefault(zones, {})[pair] = None
-
-    for pair in joined:
-        first, second = (int(zones[cell]) for cell in _cells_at(field, pair.place_m))
-        if first == second:
-            add((first,), pair)
-        elif parent.get(second) == first:
-            add((second, first), pair)
-        else:
-            add((first, second), pair)  # on a route, or between two zones that no route joins
-    for far, way in ways.items():
-        near = parent[far]
-        for where, one, other in zip(
-            ((far,), (far, near), (near,)), way[:-1], way[1:], strict=True
-        ):
-            if body[one] == body[other]:
-                continue
-            between = {body[one], body[other]}
-            # Two bodies joined only by way of a third one are no pair: take one with either.
-            meeting = [pair for pair in joined if between & set(pair.bodies)]
-            if meeting:
-                add(where, max(meeting, key=lambda pair: set(pair.bodies) == between))
-    return {
-        where: tuple(RouteGap(where, pair.gap_m, pair.place_m) for pair in here)
-        for where, here in found.items()
-    }
+    gap_of = {pair.bodies: pair.gap_m for pair in pairs}
+    found: dict[int, tuple[RouteGap, ...]] = {}
+    for far, (start, end, radius_m) in ways.items():
+        gaps = []
+        wide = field.values_m >= radius_m
+        links = _crossings(field, contacts, wide, start, end)
+        if links:
+            # A way through a third zone can be just as wide. The route takes the two zones, and
+            # their voxels alone hang together at this radius: it is that of the neck between them.
+            wide &= (zones == far) | (zones == parent[far])
+            links = _crossings(field, contacts, wide, start, end)
+        for link in links:
+            sides = {int(zones[tuple(part[link])]) for part in (contacts.first, contacts.second)}
+            bodies = contacts.bodies_of(link)
+            where = tuple(sorted(sides, key=lambda zone: (zone != far, zone)))
+            gaps.append(RouteGap(where, gap_of[bodies], contacts.place_m(field, link), bodies))
+        if gaps:
+            found[far] = tuple(gaps)
+    return found
 
 
 def _groups(
@@ -256,48 +392,58 @@ def kept_apart_neighbors(
             others = zones_of.get(second if first == own else first)
             if others:
                 named = next((other for other in others if other in risers), others[0])
-                near.append(KeptApartBody(named, named in risers, pair.gap_m, pair.place_m))
+                near.append(
+                    KeptApartBody(named, named in risers, pair.gap_m, pair.place_m, pair.bodies)
+                )
         if near:
             found[zone] = min(near, key=lambda body: (not body.has_riser, body.gap_m, body.zone))
     return found
 
 
 def riser_gaps(
+    field: DistanceField,
+    zones: NDArray[np.integer[Any]],
     pairs: Sequence[NearBodies],
+    contacts: Contacts | None,
     body_of_zone: Sequence[int],
-    risers: Sequence[int],
-    gaps_at: Mapping[tuple[int, ...], tuple[RouteGap, ...]],
-    named: Collection[tuple[float, float, float]],
+    risers: Collection[int],
+    named: Collection[tuple[int, int]],
 ) -> tuple[RiserGap, ...]:
-    """The gaps at riser zones that no route and no unfed zone names.
+    """The gaps at riser zones that no route and no unfed zone names, by their zones.
 
     Args:
+        field: The distance field with its mesh.
+        zones: The zone of every voxel.
         pairs: The near bodies.
+        contacts: From :func:`find_contacts`.
         body_of_zone: The body of the hot spot of the zones 1, 2, ...
-        risers: The riser zones, in rising order.
-        gaps_at: From :func:`route_gaps`.
-        named: The places of the gaps that have a warning already.
+        risers: The riser zones.
+        named: The pairs of bodies whose gap has a warning already.
     """
-    found = [
-        RiserGap(tuple(sorted(zones)), True, gap.gap_m, gap.place_m)
-        for zones, gaps in gaps_at.items()
-        if set(zones) & set(risers)
-        for gap in gaps
-    ]
+    found = []
+    if contacts is not None:
+        sides = [zones[tuple(part.T)] for part in (contacts.first, contacts.second)]
+        links = np.flatnonzero(np.isin(sides, sorted(risers)).any(axis=0))
+        by_pair: dict[tuple[int, int], list[int]] = {}
+        for link in links.tolist():
+            by_pair.setdefault(contacts.bodies_of(link), []).append(link)
+        for pair in pairs:
+            if pair.bodies in by_pair and pair.bodies not in named:
+                link = contacts.widest(field, np.array(by_pair[pair.bodies], dtype=np.int64))
+                where = tuple(sorted({int(side[link]) for side in sides}))
+                place_m = contacts.place_m(field, link)
+                found.append(RiserGap(where, True, pair.gap_m, place_m))
     group, zones_of = _groups(pairs, body_of_zone)
     for pair in pairs:
-        sides = [int(group[body]) for body in pair.bodies]
-        if sides[0] == sides[1] or not all(side in zones_of for side in sides):
+        pieces = [int(group[body]) for body in pair.bodies]
+        apart = pieces[0] != pieces[1] and all(piece in zones_of for piece in pieces)
+        if not apart or pair.bodies in named:
             continue
-        zones = tuple(
+        where = tuple(
             # A riser zone first, then one of the body itself and not of one joined to it.
-            min(zones_of[side], key=lambda z: (z not in risers, body_of_zone[z - 1] != body, z))
-            for side, body in zip(sides, pair.bodies, strict=True)
+            min(zones_of[piece], key=lambda z: (z not in risers, body_of_zone[z - 1] != body, z))
+            for piece, body in zip(pieces, pair.bodies, strict=True)
         )
-        if set(zones) & set(risers):
-            found.append(RiserGap(tuple(sorted(zones)), False, pair.gap_m, pair.place_m))
-    kept: dict[tuple[float, float, float], RiserGap] = {}
-    for gap in sorted(found, key=lambda gap: (-len(gap.zones), gap.zones, gap.gap_m)):
-        if gap.place_m not in named:
-            kept.setdefault(gap.place_m, gap)
-    return tuple(sorted(kept.values(), key=lambda gap: (gap.zones, gap.gap_m, gap.place_m)))
+        if set(where) & set(risers):
+            found.append(RiserGap(tuple(sorted(where)), False, pair.gap_m, pair.place_m))
+    return tuple(sorted(found, key=lambda gap: (gap.zones, gap.gap_m, gap.place_m)))

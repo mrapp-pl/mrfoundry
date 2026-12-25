@@ -100,12 +100,12 @@ For each zone the step gives:
 The volume of a zone is the exact volume of the metal in its voxels. A voxel that the surface cuts
 counts only with the part of it that is metal. If its center lies outside the metal, that part
 belongs to the zone of the nearest voxel whose center lies inside. The volumes of all zones add up
-to the volume of the model. What is left is the place of the border between two zones. It follows
-the voxels, and in a long neck of the same section all along, such as a bar, the method has no reason
-to put it in the middle: if the model lies at an angle to the grid, the border can be far from it.
-The two zones then share the bar unevenly, and their moduli can differ by several percent from those
-of an even split, without a warning. Compare the volumes of the zones before you compare moduli that
-are close to each other.
+to the volume of the model, except for a separate body too thin for the grid (see below). What is
+left is the place of the border between two zones. It follows the voxels, and in a long neck of the
+same section all along, such as a bar, the method has no reason to put it in the middle: if the
+model lies at an angle to the grid, the border can be far from it. The two zones then share the bar
+unevenly, and their moduli can differ by several percent from those of an even split, without a
+warning. Compare the volumes of the zones before you compare moduli that are close to each other.
 
 Two cubes of 60 mm and 62 mm joined by a bar of 24 mm x 24 mm x 82.5 mm show what the exact volume
 changes, on the automatic grid, with the bar along a grid axis. `V / A` of the geometry, with the bar cut in the middle, is 9.60 mm and 9.91 mm.
@@ -113,10 +113,19 @@ The program gives 9.64 mm and 9.86 mm. Before modulus method version 8 it counte
 or not at all and gave 10.20 mm and 9.59 mm: up to 6 % off, and the smaller cube had the larger
 modulus.
 
+Separate bodies of a model, with mold between them, keep their own metal and their own surface, also
+where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
+metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
+of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
+into one zone, or put the border of two zones inside a body. The warning that the bodies lie less
+than one voxel diagonal apart points to it. A separate body so thin that no voxel center lies in it
+has no zone of its own. When the model has two or more zones, its metal and its surface are in none
+of them.
+
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
-between the voxel centers. Its metal is in the volume, but its surface has no voxel near it and is
-missing from the cooling area, so the modulus is too large. The warning about surface without a
-zone (see [Warnings](#warnings)) says by how much at most.
+between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
+surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
+warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
 
 **Models drawn as several bodies are often still counted in whole voxels**, for all zones and for
 the whole casting. It is enough that the surfaces of two bodies pass through the same voxel. That is
@@ -152,20 +161,21 @@ measured by the code's authors: with 20 voxels across, a sphere of radius 50 mm 
 against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels across, both gave
 `k` within 0.1 %. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
-high, by up to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry
-stays in the list).
+high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
+that the distance field was stored by an older distance analysis; run **Analyze** again and use the
+new analysis (the old entry stays in the list).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
-cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
-voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
-between them would look like cuts through the metal. With a voxel spacing close to the width of the
-slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
-CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
-surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
-the error smaller but does not bring the distance to the surface back. The analysis warns when it
-measured the old way: "Separate bodies of the casting model nearly touch ..." then also says that
-the distances can be too large. For bodies that touch or overlap the text is "Bodies of the model
-that touch or overlap meet in a sharp notch ..."
+cylinder, is still measured the old way, and so is any model whose separate bodies face each other
+across less than one voxel diagonal. The surface meshes of such bodies do not fit exactly, and the
+narrow slits between them would look like cuts through the metal. With a voxel spacing close to the
+width of the slits the grid itself shows them: the neck between the bodies is then too small. Merge
+the bodies in CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless
+their surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing
+makes the error smaller but does not bring the distance to the surface back. The analysis warns when
+it measured the old way. For bodies with a gap between them, the warning "Separate bodies of the
+casting model nearly touch ..." then also says that the distances can be too large. For bodies that
+touch or overlap the text is "Bodies of the model that touch or overlap meet in a sharp notch ..."
 ([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 
 ## Settings
@@ -196,7 +206,8 @@ joined by the grid: it can run through the mold. A riser that is kept apart feed
 the grid and of the modulus are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
 spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
-prints the warnings of the analysis first too.
+prints the warnings of the analysis first too. When the distance field was stored by an older
+analysis version, a warning about that comes before all others.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
@@ -302,8 +313,8 @@ again.
 Whether the hot spots depend on the grid is tested by finding them on two grids of the same
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
 spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
-its grid and its position in front of the text, except for the number of hot spots). The result
-also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
+its grid and its position in front of the text, for a neck its zones on both grids, and nothing for
+the number of hot spots). The result also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
 with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
@@ -323,20 +334,24 @@ comparison warnings are:
   thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
   no warning when only the neck between two zones is missing and the metal still joins them as
   widely through other zones: where several zones meet around a point, the position of the grid
-  decides which of them touch.
+  decides which of them touch. In front of it stands, for example, "Neck between zones 1 and 2 at
+  h/2 (zones 1 and 3 at h)": first the zones on the grid that has the neck, then the same two on the
+  other grid. The zone table shows the zones at `h`.
 - **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
   neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
-  voxel spacing."
+  voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
+  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
+  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
 the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
-engineer would put them, nor that the radius of a thin neck is accurate. `mrf hot-spots` prints next
-to each neck radius how much smaller or larger the true one can be, and says so when the grid cannot
-tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
-a voxel diagonal, and a finer grid lowers this limit.
+engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app
+and `mrf hot-spots` give next to each neck radius how much smaller or larger the true one can be, and
+say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
+route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
@@ -365,24 +380,29 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-  When the voxel grid kept a body near this zone apart, the app names it: "The body with zone N,
-  which carries a riser, is N mm away, and the voxel grid keeps the two apart. If they form one
-  casting, merge them in CAD and repeat the analysis instead of adding a riser." Near means a gap
-  below two voxel edges.
+  When the voxel grid kept a body near this zone apart from it, there may be a riser already that
+  does not touch. The text then reads "This feeding zone is in a part of the casting without a
+  riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm between two
+  separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
+  repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
+  left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
+  has no feeding zone is not named.
 - **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
   two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
-  repeat the analysis. If the gap is meant, nothing feeds across it: give the part behind it its own
-  riser or put a chill on it." This is typical of a riser drawn a small gap above the casting. The
-  app adds where each gap is: "The neck between zones N and N lies in the gap between two bodies,
-  N mm wide, at N; N; N mm.", or "Zone N runs across a gap of N mm at N; N; N mm." when both bodies
-  lie in one zone. The warning takes the place of the next one, whose advice to pad the necks does
-  not help there. The routes and their numbers stay the same.
+  repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
+  own riser or put a chill on it." The app adds where each gap is: "The neck between zones N and N
+  lies in the gap between two bodies. The gap is N mm wide, at N; N; N mm.", or "Zone N runs across
+  a gap of N mm at N; N; N mm." when the gap is not at a neck. The warning is given when the route
+  cannot do without the gap: no way through metal is as wide. A separate body that only stands
+  beside the route does not count. The warning takes the place of the one about an isolated hot spot
+  (below), because padding a neck does not close a gap. The routes and their numbers stay the same.
 - **Gap at a riser.** "There is a gap of N mm between two separate bodies here. If they form one
   casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the
-  gap is meant, nothing feeds across it." The app puts the zone and the place in front, "Riser zone
-  N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a
-  riser zone that no route names, for example when every zone carries a riser, or when another riser
-  feeds the zone behind the gap. This riser may not touch the casting.
+  gap is meant, no metal flows across it." The app puts the zone and the place in front, "Riser zone
+  N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
+  zone that no route and no unfed zone names, for example when every zone carries a riser, when
+  another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
+  then not touch the casting.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone
@@ -405,7 +425,9 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 `mrf hot-spots` with both `--convergence` and `--riser-zone` finds the routes on the grid at `h / 2`
 as well and compares them zone by zone. The app does not do this yet. A warning is given when
 
-- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own.
+- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own. When the
+  route leads across a gap between two separate bodies that only one of the grids joins, the warning
+  says so: merge the bodies in CAD first if they form one casting.
 - **the largest deficit of a zone changes by more than the grid error allows.** This can happen when
   two ways to a riser are nearly equally wide: a small change then turns the route to the other way,
   which can pass a much larger hot spot. The warning names both routes and both deficits. In it,
@@ -476,10 +498,15 @@ opens at the bottom of the window. It shows:
   The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
   "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
-  spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
-  zones touch.";
+  spots, in mm):", as a table, or "Necks: no two zones touch.". The columns are "Zone A", "Zone B",
+  "Neck radius (mm)", "Smaller by up to (mm)" and "Larger by up to (mm)" (how far the true radius can
+  be from the shown one because of the voxel grid) and "Note" (Polish: "Mniejszy o najwyżej (mm)",
+  "Większy o najwyżej (mm)" and Uwaga). The note is "The grid cannot tell whether the zones are
+  connected here" when the two parts may not touch at all, and "Uncertainty not known: the distances
+  were not measured to the surface" when there is an em dash in the two columns before it;
 - the warnings, as "Warnings:" and a list, or "No warnings.": those of the analysis first, then
-  those of the hot spot step (see [Warnings](#warnings)).
+  those of the hot spot step (see [Warnings](#warnings)). A warning that the distance field is of an
+  older analysis version comes before them.
 
 Numbers have four significant digits, with two exceptions. The coordinates of the hot spot are
 rounded to at most half the voxel spacing of their axis, like the layer position in the Distance

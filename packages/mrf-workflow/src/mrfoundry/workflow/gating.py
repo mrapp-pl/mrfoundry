@@ -44,15 +44,15 @@ has the default of :mod:`mrfoundry.analysis.fill_profile`.
 Warnings and errors
 -------------------
 
-A warning never stops the calculation. An error is left for input that gives nothing to
-calculate: an invalid number, a surface that does not enclose a volume (also when bodies
-overlap, because the mass is then unknown), a metal level that reaches no part of the casting,
-or a gating ratio that contradicts its system type. A mass outside the foundry's pour time
-chart gives no pour time, because a chart is never extrapolated: the result then has the
-warning and everything that does not need a pour time, and its ``sizing`` is ``None``. The steps
-that need a pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid
-density, the mold class, the gating ratio, the ingate areas, the flow split, the velocity limit
-and the filter data) are not checked either.
+A warning never stops the calculation. An error is left for input that gives nothing to calculate:
+an invalid number, a surface that does not enclose a volume (also when bodies overlap or a body runs
+through itself, because the mass is then unknown), a metal level that reaches no part of the
+casting, or a gating ratio that contradicts its system type. A mass outside the foundry's pour time
+chart gives no pour time, because a chart is never extrapolated: the result then has the warning and
+everything that does not need a pour time, and its ``sizing`` is ``None``. The steps that need a
+pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid density, the mold
+class, the gating ratio, the ingate areas, the flow split, the velocity limit and the filter data)
+are not checked either.
 
 What the result is not
 ----------------------
@@ -81,9 +81,9 @@ and not a filling simulation:
   the pour time are not adjusted: the left-out ingate keeps its share of the total ingate area.
   Another warning says when the ingates that remain are together narrower than the calculated
   choke;
-* entered ingate areas are compared with the surface of the casting only as a whole: a warning
-  says when they are together larger than it. An area that is wrong but still fits on the casting
-  is not found, and areas from the gating ratio are not compared with the surface;
+* the ingate areas, entered or from the gating ratio, are compared with the surface of the casting
+  only as a whole: a warning says when they are together larger than it. An area that is wrong but
+  still fits on the casting is not found;
 * the layout checks of the rules that need more than these inputs (velocity reducer, filter in
   free fall, one-sided runner) and the sprue taper (``G5``) are not called.
 
@@ -162,6 +162,7 @@ __all__ = [
     "LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY",
     "OPEN_INGATE_AREA_QUANTITY",
     "POURED_MASS_QUANTITY",
+    "RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY",
     "RISER_VOLUME_QUANTITY",
     "ChartPourTime",
     "FilterInput",
@@ -205,6 +206,10 @@ ENTERED_INGATE_AREA_QUANTITY: Final = "entered_ingate_area_m2"
 
 ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY: Final = "entered_ingate_area_on_casting_m2"
 """Quantity of the warning that the entered areas of all ingates are together larger than the
+surface of the casting."""
+
+RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY: Final = "ratio_ingate_area_on_casting_m2"
+"""Quantity of the warning that the total ingate area from the gating ratio is larger than the
 surface of the casting."""
 
 OPEN_INGATE_AREA_QUANTITY: Final = "open_ingate_area_m2"
@@ -622,14 +627,17 @@ def calculate_gating(
           choke. With entered areas the warning above says it;
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY` when the entered
           areas of all ingates, also of those left out, are together larger than the surface area
+          of ``mesh``. No number changes;
+        * ``out_of_range`` on :data:`RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY` when no areas are
+          entered and the total ingate area from the gating ratio is larger than the surface area
           of ``mesh``. No number changes.
 
     Raises:
         ValueError: The metal level is not above the gate level or reaches no part of the
             casting; there is no ingate or more than
             :data:`~mrfoundry.rules.gating.MAX_COUNT`; only some ingates have an area; the mesh
-            does not enclose the casting volume (open, badly oriented or overlapping bodies); or
-            an input is not valid for the step that takes it.
+            does not enclose the casting volume (open, badly oriented or overlapping bodies, a
+            body that runs through itself); or an input is not valid for the step that takes it.
         TypeError: An input has the wrong type.
     """
     steps = _Steps()
@@ -1083,6 +1091,10 @@ def _sizing(
         # The areas are checked by ingate_velocities, also those of the ingates left out. This
         # warning is first: the ones below take the areas as they were entered.
         steps.warn(*_area_above_surface_warnings(entered, surface_m2=surface_m2))
+    else:
+        steps.warn(
+            *_ratio_area_above_surface_warnings(areas.ingate_total_m2, surface_m2=surface_m2)
+        )
     velocities = None if velocities_result is None else steps.take(velocities_result)
     smallest_element = areas.choke
     if velocities is not None:
@@ -1195,6 +1207,34 @@ def _area_above_surface_warnings(
                 "cannot exist, so check the unit in which the areas were entered; an ingate "
                 "velocity calculated from a wrong area, and its comparison with the velocity "
                 "limit, have no meaning until the areas are corrected"
+            ),
+        )
+    ]
+
+
+def _ratio_area_above_surface_warnings(total_m2: float, *, surface_m2: float) -> list[RuleWarning]:
+    """Warn when the ingates of the gating ratio are together larger than the casting's surface.
+
+    The limit is that of :func:`_area_above_surface_warnings`. These areas are calculated, so the
+    cause is an input: for example a riser volume in cm3 read as m3, a density in g/cm3 read as
+    kg/m3, a pour time that is far too short, or a casting model in the wrong unit.
+    """
+    if total_m2 <= surface_m2 or math.isclose(total_m2, surface_m2, rel_tol=_AREA_RTOL):
+        return []
+    total_text, surface_text = _different_area_texts(total_m2, surface_m2)
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
+            value=total_m2,
+            valid_range=ValidityRange(min=0.0, max=surface_m2, unit="m2"),
+            message=(
+                f"the ingate areas from the gating ratio, {total_text} for all ingates together, "
+                f"are larger than the whole surface of the casting, {surface_text}: ingates of "
+                "this size cannot exist, so check the inputs and their units, above all the riser "
+                "volumes, the mass of the gating system, the density of the liquid metal, the pour "
+                "time and the size of the casting model; the calculated areas have no meaning "
+                "until the wrong input is corrected"
             ),
         )
     ]

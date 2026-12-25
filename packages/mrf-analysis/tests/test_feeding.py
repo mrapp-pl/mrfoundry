@@ -557,6 +557,7 @@ def test_the_routes_match_the_reference_for_every_set_of_risers(mesh: SurfaceMes
                 "riser_zones",
                 "riser_position",
                 "routes",
+                "riser_gaps",
             }
 
 
