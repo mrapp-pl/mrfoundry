@@ -213,6 +213,8 @@ class GradedGrid:
         self, problem: ConductionProblem, sand_ids: Sequence[int], grading: Grading
     ) -> None:
         self.problem, self.grading = problem, grading
+        if np.count_nonzero(np.isin(sand_ids, sorted(problem.enthalpy_tables))) > 1:
+            raise ValueError("two sands: blocks across their border are not checked for")
         p = grading.refine
         ids = problem.material_ids
         for axis in range(3 if p else 0):
