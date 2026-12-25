@@ -266,6 +266,15 @@ def test_every_name_of_the_rows_has_an_english_and_a_polish_label(shown: _Window
     assert [name for name in english if english[name] == polish[name]] == []
 
 
+def test_polish_keeps_a_validated_model_apart_from_a_verified_source(shown: _Window) -> None:
+    # Validation compares the model with measurements; "verified" ("zweryfikowane") is the
+    # word for the source of the velocity limit, in the warnings of the same panel.
+    shown.set_language("pl")
+    text = shown.panel.validation_text()
+    assert text.startswith("Ten model nie został zwalidowany pomiarami rzeczywistych zalewań.")
+    assert "zweryfikowan" not in text
+
+
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_no_two_names_share_a_label(shown: _Window, language: str) -> None:
     shown.set_language(language)

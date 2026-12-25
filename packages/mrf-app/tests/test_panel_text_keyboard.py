@@ -2,7 +2,8 @@
 
 The Casting model panel got this in #779; the Distance field and Project panels follow here,
 and the Feeding zones panel in #1246. An empty label is no Tab stop (#1257). The Gating inputs
-panel follows in #2364; ``test_gating_input_panel.py`` checks where its texts stand in the chain.
+panel follows in #2364 and #2450; ``test_gating_input_panel.py`` checks where its texts stand in
+the chain.
 """
 
 from collections.abc import Iterator
@@ -29,6 +30,7 @@ _PANEL_LABELS = [
 ]
 # Two of these are hidden until they have something to say, so they are not in the list above.
 _GATING_INPUT_LABELS = [
+    (GatingInputPanel, "stored_label"),
     (GatingInputPanel, "status_label"),
     (GatingInputPanel, "calculate_label"),
     (GatingInputPanel, "levels_note"),

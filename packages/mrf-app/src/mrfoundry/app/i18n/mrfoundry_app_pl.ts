@@ -867,6 +867,30 @@
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
+        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so less heat flows between them than through a contact. If they are meant to touch, make them touch in the model. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
+        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi mniej ciepła niż przez styk. Jeśli mają się stykać, popraw to w modelu. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
+        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
+    </message>
+    <message>
+        <source>On the grid a chill, a sleeve, a riser or gating has no contact with the casting. Check its position and the length unit.</source>
+        <translation>Ochładzalnik, otulina, nadlew albo układ wlewowy nie ma na siatce styku z odlewem. Sprawdź jego położenie i jednostkę długości.</translation>
+    </message>
+    <message>
+        <source>A chill, a sleeve or a core overlaps metal, and the metal keeps the shared voxels. This is right for a body drawn around the metal, such as a sleeve given as a full cylinder. But a core needs its hole in the casting, and a chill must not reach into the metal.</source>
+        <translation>Ochładzalnik, otulina albo rdzeń nachodzi na metal, a wspólne woksele zostają przy metalu. To poprawne dla bryły narysowanej wokół metalu, na przykład otuliny podanej jako pełny walec. Rdzeń wymaga jednak otworu w odlewie, a ochładzalnik nie może wchodzić w metal.</translation>
+    </message>
+    <message>
+        <source>Only the highest top of a body is open. This body has a lower one with mold above it. If they belong to two risers, give each as a body of its own.</source>
+        <translation>Otwarta jest tylko najwyższa górna powierzchnia bryły. Ta bryła ma też niższą, nad którą jest masa formierska. Jeśli należą do dwóch nadlewów, podaj każdy jako osobną bryłę.</translation>
+    </message>
+    <message>
+        <source>Metal that is connected to an open top stands above its level, where the liquid would run out. Check the model and the direction up.</source>
+        <translation>Metal połączony z otwartą górną powierzchnią stoi powyżej jej poziomu, więc ciekły metal by się wylał. Sprawdź model i kierunek do góry.</translation>
+    </message>
+    <message>
         <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
@@ -1035,6 +1059,10 @@
         <translation>Obszary, które nie zakrzepły do końca symulacji: {count}. Nie wiadomo, gdzie zakrzepną jako ostatnie.</translation>
     </message>
     <message>
+        <source>Hot spots whose feeding zone touches a face where the casting is cut: {count}. The geometric analysis takes that face for a cooling surface, so the radius and the solidification modulus there can be too small and the place can be wrong. Compare the hot spots of the whole casting with its simulation.</source>
+        <translation>Gorące węzły, których strefa zasilania dochodzi do powierzchni przecięcia odlewu: {count}. Analiza geometryczna traktuje tę powierzchnię jako chłodzącą, więc promień i moduł krzepnięcia mogą być tam za małe, a położenie błędne. Porównaj gorące węzły całego odlewu z jego symulacją.</translation>
+    </message>
+    <message>
         <source>The comparison of the hot spots with the simulation depends on whether liquid cells that touch only at an edge or a corner count as connected.</source>
         <translation>Porównanie gorących węzłów z symulacją zależy od tego, czy ciekłe komórki stykające się tylko krawędzią lub narożem uznaje się za połączone.</translation>
     </message>
@@ -1176,6 +1204,10 @@
     <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
     </message>
     <message>
         <source>Cannot save gating inputs</source>
@@ -1559,7 +1591,7 @@
     </message>
     <message>
         <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
-        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+        <translation>Spód odlewu jest na wysokości {low} mm, a wierzch na {high} mm.</translation>
     </message>
     <message>
         <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
@@ -1614,7 +1646,7 @@
     </message>
     <message>
         <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
-        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+        <translation>Ten model nie został zwalidowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
     </message>
     <message>
         <source>Not stored in the project: saving the project does not save this result.</source>

@@ -1,0 +1,617 @@
+set,body,voxels_across,contact_w_per_m2_k,materials,layer_pouring_voxels,layer_limited_voxels,error_percent
+study,plate,4,300,,2.763,2.332,4.56
+study,plate,8,300,,5.437,4.588,1.22
+study,plate,16,300,,10.825,9.135,0.31
+study,plate,32,300,,21.625,18.248,0.08
+study,plate,4,3000,,2.245,1.895,10.03
+study,plate,8,3000,,4.342,3.664,2.88
+study,plate,16,3000,,8.596,7.254,0.79
+study,plate,32,3000,,17.142,14.465,0.2
+study,plate,4,perfect,,2.174,1.835,11.46
+study,plate,8,perfect,,4.189,3.535,3.4
+study,plate,16,perfect,,8.279,6.986,0.97
+study,plate,32,perfect,,16.499,13.923,0.27
+study,cube,4,300,,1.188,1.003,29.13
+study,cube,8,300,,2.188,1.846,9.49
+study,cube,16,300,,4.241,3.579,2.82
+study,cube,32,300,,8.399,7.088,0.84
+study,cube,4,3000,,1.048,0.885,58.43
+study,cube,8,3000,,1.822,1.538,19.7
+study,cube,16,3000,,3.435,2.898,6.31
+study,cube,32,3000,,6.729,5.679,2.02
+study,cube,4,perfect,,1.031,0.87,65.72
+study,cube,8,perfect,,1.772,1.495,22.48
+study,cube,16,perfect,,3.319,2.801,7.41
+study,cube,32,perfect,,6.483,5.471,2.45
+study,cylinder,4,300,,1.306,1.102,2.48
+study,cylinder,8,300,,2.576,2.174,-0.36
+study,cylinder,16,300,,5.066,4.275,-3.67
+study,cylinder,32,300,,9.97,8.413,-6.73
+study,cylinder,4,3000,,1.138,0.961,24.01
+study,cylinder,8,3000,,2.154,1.817,10.97
+study,cylinder,16,3000,,4.167,3.516,3.82
+study,cylinder,32,3000,,8.167,6.892,-0.28
+study,cylinder,4,perfect,,1.117,0.943,29.15
+study,cylinder,8,perfect,,2.097,1.769,13.71
+study,cylinder,16,perfect,,4.04,3.409,5.54
+study,cylinder,32,perfect,,7.906,6.671,1.06
+study,cylinder,12,300,,3.73,3.148,-7.16
+study,cylinder,24,300,,7.412,6.254,-8.36
+study,cylinder,48,300,,14.847,12.528,-8.07
+study,cylinder,12,3000,,3.078,2.597,0.72
+study,cylinder,24,3000,,6.074,5.125,-1.95
+study,cylinder,48,3000,,12.157,10.259,-1.8
+study,cylinder,12,perfect,,2.987,2.52,2.56
+study,cylinder,24,perfect,,5.881,4.963,-0.57
+study,cylinder,48,perfect,,11.764,9.927,-0.55
+study,sphere,4,300,,0.953,0.804,-0.42
+study,sphere,8,300,,1.838,1.551,-7.49
+study,sphere,16,300,,3.564,3.007,-13.01
+study,sphere,32,300,,7.104,5.995,-13.59
+study,sphere,4,3000,,0.836,0.705,31.84
+study,sphere,8,3000,,1.535,1.296,11.24
+study,sphere,16,3000,,2.908,2.454,-0.27
+study,sphere,32,3000,,5.75,4.853,-2.49
+study,sphere,4,perfect,,0.821,0.693,40.79
+study,sphere,8,perfect,,1.494,1.261,16.51
+study,sphere,16,perfect,,2.811,2.372,3.11
+study,sphere,32,perfect,,5.544,4.678,0.25
+study,plate,2,400,,1.635,1.379,10.79
+study,plate,3,400,,2.399,2.024,6.05
+study,plate,4,400,,3.15,2.658,2.83
+study,plate,5,400,,3.926,3.313,2.25
+study,plate,6,400,,4.689,3.957,1.32
+study,plate,7,400,,5.467,4.613,1.16
+study,plate,8,400,,6.235,5.262,0.75
+study,plate,9,400,,7.013,5.918,0.71
+study,plate,10,400,,7.784,6.568,0.49
+study,plate,12,400,,9.334,7.876,0.34
+study,plate,14,400,,10.884,9.185,0.25
+study,plate,16,400,,12.436,10.494,0.19
+study,plate,24,400,,18.644,15.733,0.08
+study,plate,2,2000,,1.317,1.111,26.91
+study,plate,3,2000,,1.876,1.583,14.55
+study,plate,4,2000,,2.423,2.045,7.45
+study,plate,5,2000,,3.004,2.535,5.66
+study,plate,6,2000,,3.568,3.011,3.54
+study,plate,7,2000,,4.151,3.503,2.98
+study,plate,8,2000,,4.723,3.986,2.06
+study,plate,9,2000,,5.308,4.479,1.84
+study,plate,10,2000,,5.883,4.965,1.34
+study,plate,12,2000,,7.046,5.946,0.94
+study,plate,14,2000,,8.21,6.928,0.7
+study,plate,16,2000,,9.376,7.912,0.54
+study,plate,24,2000,,14.043,11.85,0.24
+study,plate,2,400,,1.406,1.187,20.06
+study,plate,3,400,,2.028,1.711,10.94
+study,plate,4,400,,2.636,2.224,5.43
+study,plate,5,400,,3.275,2.763,4.17
+study,plate,6,400,,3.899,3.29,2.55
+study,plate,7,400,,4.54,3.831,2.17
+study,plate,8,400,,5.171,4.364,1.47
+study,plate,9,400,,5.814,4.906,1.33
+study,plate,10,400,,6.447,5.441,0.95
+study,plate,12,400,,7.726,6.519,0.67
+study,plate,14,400,,9.006,7.599,0.49
+study,plate,16,400,,10.286,8.68,0.38
+study,plate,24,400,,15.413,13.007,0.17
+study,plate,2,2000,,1.258,1.062,33.41
+study,plate,3,2000,,1.775,1.498,17.98
+study,plate,4,2000,,2.279,1.923,9.44
+study,plate,5,2000,,2.819,2.379,7.14
+study,plate,6,2000,,3.342,2.82,4.56
+study,plate,7,2000,,3.885,3.279,3.82
+study,plate,8,2000,,4.416,3.726,2.69
+study,plate,9,2000,,4.961,4.186,2.39
+study,plate,10,2000,,5.495,4.637,1.77
+study,plate,12,2000,,6.577,5.55,1.26
+study,plate,14,2000,,7.662,6.465,0.94
+study,plate,16,2000,,8.747,7.381,0.72
+study,plate,24,2000,,13.094,11.05,0.33
+study,plate,2,perfect,,1.217,1.027,39.65
+study,plate,3,perfect,,1.701,1.436,21.32
+study,plate,5,perfect,,2.684,2.265,8.68
+study,plate,6,perfect,,3.176,2.68,5.66
+study,plate,7,perfect,,3.689,3.113,4.74
+study,plate,9,perfect,,4.704,3.969,3.02
+study,plate,10,perfect,,5.208,4.394,2.28
+study,plate,12,perfect,,6.23,5.257,1.64
+study,plate,14,perfect,,7.253,6.121,1.24
+study,plate,24,perfect,,12.386,10.452,0.46
+study,plate,2,400,,1.285,1.084,30.2
+study,plate,3,400,,1.821,1.537,16.28
+study,plate,4,400,,2.345,1.979,8.44
+study,plate,5,400,,2.904,2.45,6.4
+study,plate,6,400,,3.445,2.907,4.04
+study,plate,7,400,,4.007,3.382,3.4
+study,plate,8,400,,4.557,3.845,2.37
+study,plate,9,400,,5.12,4.321,2.11
+study,plate,10,400,,5.673,4.787,1.55
+study,plate,12,400,,6.793,5.732,1.09
+study,plate,14,400,,7.914,6.678,0.81
+study,plate,16,400,,9.036,7.625,0.63
+study,plate,24,400,,13.53,11.418,0.28
+study,plate,2,2000,,1.231,1.039,37.32
+study,plate,3,2000,,1.727,1.457,20.07
+study,plate,4,2000,,2.21,1.865,10.69
+study,plate,5,2000,,2.73,2.304,8.09
+study,plate,6,2000,,3.233,2.728,5.23
+study,plate,7,2000,,3.756,3.17,4.38
+study,plate,8,2000,,4.267,3.601,3.12
+study,plate,9,2000,,4.792,4.044,2.77
+study,plate,10,2000,,5.306,4.478,2.07
+study,plate,12,2000,,6.349,5.358,1.48
+study,plate,14,2000,,7.394,6.239,1.11
+study,plate,16,2000,,8.44,7.122,0.87
+study,plate,24,2000,,12.631,10.658,0.4
+study,cube,5,300,,1.459,1.231,24.7
+study,cube,6,300,,1.687,1.423,15.74
+study,cube,7,300,,1.952,1.647,13.84
+study,cube,9,300,,2.454,2.071,8.87
+study,cube,10,300,,2.697,2.276,6.5
+study,cube,12,300,,3.209,2.708,4.74
+study,cube,14,300,,3.724,3.143,3.62
+study,cube,24,300,,6.316,5.33,1.43
+study,cube,5,3000,,1.267,1.069,48.08
+study,cube,6,3000,,1.434,1.21,31.88
+study,cube,7,3000,,1.645,1.388,27.43
+study,cube,9,3000,,2.035,1.717,17.99
+study,cube,10,3000,,2.22,1.873,13.73
+study,cube,12,3000,,2.622,2.213,10.18
+study,cube,14,3000,,3.027,2.555,7.89
+study,cube,24,3000,,5.077,4.284,3.25
+study,cube,5,perfect,,1.242,1.048,53.86
+study,cube,6,perfect,,1.401,1.182,35.99
+study,cube,7,perfect,,1.604,1.353,30.92
+study,cube,9,perfect,,1.977,1.669,20.41
+study,cube,10,perfect,,2.154,1.817,15.7
+study,cube,12,perfect,,2.539,2.143,11.71
+study,cube,14,perfect,,2.928,2.471,9.12
+study,cube,24,perfect,,4.896,4.132,3.81
+study,cylinder,5,300,,1.707,1.441,12.02
+study,cylinder,6,300,,2.049,1.729,12.09
+study,cylinder,7,300,,2.199,1.856,-5.15
+study,cylinder,9,300,,2.962,2.499,4.06
+study,cylinder,10,300,,3.159,2.666,-4.1
+study,cylinder,14,300,,4.393,3.707,-5.39
+study,sphere,5,300,,1.291,1.09,16.95
+study,sphere,6,300,,1.463,1.234,4.23
+study,sphere,7,300,,1.626,1.372,-5.37
+study,sphere,9,300,,2.03,1.713,-10.76
+study,sphere,10,300,,2.283,1.927,-8.6
+study,sphere,12,300,,2.698,2.276,-11.4
+study,sphere,14,300,,3.147,2.656,-11.39
+study,sphere,24,300,,5.328,4.496,-13.57
+study,cylinder,5,3000,,1.469,1.239,32.13
+study,cylinder,6,3000,,1.736,1.465,28.12
+study,cylinder,7,3000,,1.853,1.564,7.32
+study,cylinder,9,3000,,2.47,2.085,15.34
+study,cylinder,10,3000,,2.615,2.207,4.7
+study,cylinder,14,3000,,3.619,3.054,2.33
+study,sphere,5,3000,,1.121,0.946,51.68
+study,sphere,6,3000,,1.25,1.055,30.98
+study,sphere,7,3000,,1.371,1.157,15.76
+study,sphere,9,3000,,1.699,1.434,7.58
+study,sphere,10,3000,,1.883,1.589,7.03
+study,sphere,12,3000,,2.209,1.864,2.29
+study,sphere,14,3000,,2.571,2.17,1.87
+study,sphere,24,3000,,4.311,3.638,-2.59
+study,cylinder,5,perfect,,1.438,1.213,36.93
+study,cylinder,6,perfect,,1.694,1.43,31.99
+study,cylinder,7,perfect,,1.807,1.525,10.32
+study,cylinder,9,perfect,,2.403,2.028,18.06
+study,cylinder,10,perfect,,2.54,2.143,6.8
+study,cylinder,14,perfect,,3.512,2.963,4.16
+study,sphere,5,perfect,,1.099,0.927,61.26
+study,sphere,6,perfect,,1.222,1.031,38.45
+study,sphere,7,perfect,,1.336,1.128,21.72
+study,sphere,9,perfect,,1.653,1.395,12.65
+study,sphere,10,perfect,,1.826,1.541,11.42
+study,sphere,12,perfect,,2.139,1.805,6.11
+study,sphere,14,perfect,,2.488,2.1,5.51
+study,sphere,24,perfect,,4.158,3.508,0.24
+study,plate,4,300,latent heat x 0.5,1.967,1.66,7.82
+study,plate,8,300,latent heat x 0.5,3.829,3.231,2.11
+study,plate,4,3000,latent heat x 0.5,1.543,1.302,20.32
+study,plate,8,3000,latent heat x 0.5,2.896,2.444,5.92
+study,plate,4,300,latent heat x 2,4.3,3.628,2.2
+study,plate,8,300,latent heat x 2,8.532,7.199,0.59
+study,plate,4,3000,latent heat x 2,3.689,3.113,4.03
+study,plate,8,3000,latent heat x 2,7.275,6.139,1.15
+study,plate,4,300,solidus 1500 K instead of 1700 K,4.148,3.5,2.1
+study,plate,8,300,solidus 1500 K instead of 1700 K,8.232,6.947,0.54
+study,plate,4,3000,solidus 1500 K instead of 1700 K,3.6,3.038,3.66
+study,plate,8,3000,solidus 1500 K instead of 1700 K,7.109,5.999,1.03
+study,plate,4,300,metal conductivity x 0.5,2.808,2.369,3.87
+study,plate,8,300,metal conductivity x 0.5,5.54,4.675,1.1
+study,plate,4,3000,metal conductivity x 0.5,2.306,1.946,8.46
+study,plate,8,3000,metal conductivity x 0.5,4.485,3.785,2.54
+study,plate,4,300,metal conductivity x 4,2.73,2.304,5.12
+study,plate,8,300,metal conductivity x 4,5.36,4.523,1.33
+study,plate,4,3000,metal conductivity x 4,2.2,1.857,11.34
+study,plate,8,3000,metal conductivity x 4,4.236,3.575,3.18
+study,plate,4,300,sand conductivity x 0.5,2.472,2.086,7.18
+study,plate,8,300,sand conductivity x 0.5,4.82,4.068,1.92
+study,plate,4,3000,sand conductivity x 0.5,2.179,1.839,11.63
+study,plate,8,3000,sand conductivity x 0.5,4.194,3.539,3.33
+study,plate,4,300,sand conductivity x 2,3.236,2.731,2.23
+study,plate,8,300,sand conductivity x 2,6.421,5.418,0.63
+study,plate,4,3000,sand conductivity x 2,2.371,2.001,7.54
+study,plate,8,3000,sand conductivity x 2,4.623,3.901,2.23
+study,plate,4,300,sand conductivity 1 everywhere,2.18,2.18,1.65
+study,plate,8,300,sand conductivity 1 everywhere,4.334,4.334,0.46
+study,plate,4,3000,sand conductivity 1 everywhere,1.785,1.785,2.76
+study,plate,8,3000,sand conductivity 1 everywhere,3.534,3.534,0.74
+study,plate,4,300,heat peak in the sand at 380 K,2.604,2.083,5.0
+study,plate,8,300,heat peak in the sand at 380 K,5.117,4.093,1.37
+study,plate,4,3000,heat peak in the sand at 380 K,2.097,1.678,11.65
+study,plate,8,3000,heat peak in the sand at 380 K,4.036,3.229,3.39
+study,cube,4,perfect,latent heat x 0.5,0.793,0.669,75.73
+study,cube,8,perfect,latent heat x 0.5,1.373,1.159,31.57
+study,cube,4,perfect,sand conductivity x 0.5,0.978,0.825,91.56
+study,cube,8,perfect,sand conductivity x 0.5,1.617,1.365,30.98
+random 1,plate,2,,,1.61,1.61,2.6
+random 1,cylinder,4,,,1.62,1.62,-8.9
+random 1,cylinder,8,,,1.69,1.585,8.3
+random 1,sphere,14,,,1.7,1.381,-7.8
+random 1,sphere,14,,,2.02,2.02,-24.1
+random 1,sphere,12,,,2.06,1.675,2.4
+random 1,plate,6,,,2.16,2.16,-0.4
+random 1,plate,9,,,2.31,2.31,1.3
+random 1,cylinder,11,,,2.4,2.4,0.7
+random 1,plate,13,,,2.72,2.72,1.3
+random 1,cylinder,27,,,2.78,2.78,0.0
+random 1,plate,5,,,2.8,2.8,0.8
+random 1,sphere,14,,,2.89,2.127,-2.3
+random 1,sphere,14,,,3.04,3.04,-1.6
+random 1,sphere,14,,,3.14,3.14,-18.6
+random 1,plate,4,,,3.62,3.62,-0.4
+random 1,cylinder,48,,,3.82,3.82,-2.0
+random 1,cylinder,39,,,3.86,3.86,-7.5
+random 1,cylinder,18,,,4.04,4.04,-1.6
+random 1,cylinder,11,,,4.14,4.14,1.0
+random 1,plate,6,,,4.15,4.15,-0.1
+random 1,cylinder,24,,,4.18,3.389,-0.3
+random 1,sphere,7,,,4.22,2.932,-9.2
+random 1,cylinder,20,,,4.26,3.288,-1.1
+random 1,cylinder,21,,,4.26,3.741,-3.3
+random 1,plate,7,,,4.27,4.27,0.1
+random 1,plate,15,,,4.32,4.32,0.7
+random 1,plate,4,,,4.36,4.36,-0.0
+random 1,cylinder,13,,,4.47,4.47,1.9
+random 1,plate,12,,,4.51,4.51,0.8
+random 1,cylinder,10,,,4.53,4.53,-2.5
+random 1,cylinder,25,,,4.54,4.54,-11.6
+random 1,plate,13,,,4.57,2.829,4.2
+random 1,cylinder,10,,,4.59,4.59,0.3
+random 1,plate,4,,,4.6,4.36,1.2
+random 1,cylinder,10,,,4.6,4.6,-1.0
+random 1,plate,10,,,4.62,4.62,-0.0
+random 1,cylinder,11,,,4.63,3.393,3.6
+random 1,plate,6,,,4.69,4.69,0.7
+random 1,plate,11,,,4.76,4.212,1.3
+random 1,cylinder,8,,,4.78,4.78,3.5
+random 1,cylinder,10,,,4.89,4.669,0.2
+random 1,plate,19,,,4.92,4.92,-0.2
+random 1,plate,26,,,4.94,4.94,-0.0
+random 1,plate,10,,,4.94,4.94,0.2
+random 1,plate,4,,,5.19,4.391,0.9
+random 1,plate,7,,,5.21,5.21,0.2
+random 1,cylinder,13,,,5.37,5.37,1.5
+random 1,cylinder,48,,,5.55,4.21,-3.1
+random 1,cylinder,14,,,5.83,3.341,3.7
+random 1,plate,11,,,5.83,5.83,0.3
+random 1,plate,12,,,5.84,5.596,0.6
+random 1,cylinder,11,,,5.96,5.477,-4.2
+random 1,cylinder,25,,,6.04,6.04,-4.1
+random 1,plate,7,,,6.22,6.22,0.6
+random 1,plate,12,,,6.32,6.057,0.6
+random 1,cylinder,20,,,6.32,6.32,-2.8
+random 1,plate,4,,,6.59,5.096,0.9
+random 1,cylinder,28,,,6.74,5.745,-1.0
+random 1,plate,15,,,7.47,7.47,0.1
+random 1,cylinder,15,,,7.5,6.727,-0.8
+random 2,plate,2,,,2.055,1.283,19.64
+random 2,plate,6,,,3.376,3.28,2.85
+random 2,plate,8,,,1.814,1.814,-0.89
+random 2,plate,8,,,8.604,6.317,1.51
+random 2,plate,2,,,0.852,0.673,38.28
+random 2,plate,10,,,6.082,5.112,0.98
+random 2,bar,8,,,5.622,3.863,7.04
+random 2,plate,6,,,2.788,1.819,9.47
+random 2,plate,12,,,12.075,7.979,1.7
+random 2,bar,2,,,1.859,0.833,23.32
+random 2,plate,2,,,1.583,1.583,2.62
+random 2,plate,8,,,5.633,3.567,1.69
+random 2,plate,4,,,2.737,2.315,1.77
+random 2,plate,12,,,12.101,7.728,1.25
+random 2,plate,6,,,4.852,4.852,0.68
+random 2,plate,2,,,2.111,1.62,10.62
+random 2,plate,2,,,3.895,1.818,24.24
+random 2,plate,8,,,10.627,3.982,7.11
+random 2,plate,8,,,3.366,2.748,2.86
+random 2,plate,10,,,12.474,12.022,0.11
+random 2,plate,8,,,9.089,4.007,4.26
+random 2,plate,2,,,2.258,1.111,15.05
+random 2,plate,10,,,2.453,1.723,12.93
+random 2,plate,6,,,3.183,3.183,2.1
+random 2,plate,2,,,0.886,0.886,14.48
+random 2,bar,12,,,4.439,4.439,2.63
+random 2,bar,2,,,0.398,0.398,30.31
+random 2,bar,6,,,1.116,1.116,4.42
+random 2,plate,6,,,17.348,9.814,0.74
+random 2,plate,4,,,2.436,1.148,33.13
+random 2,bar,2,,,1.032,0.906,42.61
+random 2,plate,12,,,9.545,6.137,1.42
+random 2,plate,8,,,4.06,3.866,0.77
+random 2,bar,6,,,0.982,0.712,122.43
+random 2,plate,8,,,2.952,1.454,20.32
+random 2,plate,10,,,6.336,3.943,2.93
+random 2,bar,8,,,4.708,2.353,24.0
+random 2,plate,6,,,4.955,3.034,2.61
+random 2,plate,4,,,4.058,1.593,30.09
+random 2,plate,6,,,2.667,2.075,5.42
+random 2,plate,10,,,7.354,7.354,-0.13
+random 2,plate,2,,,1.065,0.968,14.96
+random 2,bar,4,,,1.668,1.161,90.82
+random 2,plate,8,,,2.722,2.21,8.73
+random 2,plate,12,,,8.129,5.23,1.32
+random 2,plate,2,,,0.955,0.78,21.45
+random 2,plate,10,,,13.08,5.309,2.99
+random 2,plate,6,,,5.116,4.134,2.42
+random 2,plate,2,,,1.221,0.716,98.74
+random 2,plate,4,,,3.131,2.667,2.86
+random 2,plate,6,,,7.373,7.038,0.55
+random 2,plate,2,,,3.042,2.077,5.09
+random 2,plate,6,,,4.451,1.724,27.58
+random 2,plate,4,,,1.444,1.444,3.43
+random 2,plate,2,,,2.097,1.544,4.66
+random 2,plate,8,,,8.588,6.399,0.98
+random 2,plate,12,,,7.466,6.913,0.45
+random 2,plate,10,,,22.659,11.245,0.66
+random 2,plate,4,,,8.918,4.419,1.95
+random 2,plate,12,,,13.146,11.171,0.24
+random 2,plate,12,,,4.762,4.657,1.28
+random 2,plate,8,,,4.133,1.652,13.34
+random 2,plate,8,,,3.042,3.042,0.34
+random 2,plate,12,,,2.822,2.822,2.11
+random 2,plate,12,,,9.654,6.725,1.97
+random 2,plate,6,,,3.015,3.015,0.34
+random 2,plate,8,,,3.502,3.084,2.16
+random 2,plate,6,,,3.848,2.585,4.52
+random 2,plate,2,,,1.18,0.989,25.88
+random 2,plate,10,,,12.242,6.317,4.1
+random 2,plate,10,,,12.036,5.722,4.06
+random 2,bar,12,,,6.815,6.815,1.37
+random 2,bar,8,,,3.566,3.054,3.53
+random 2,plate,8,,,8.997,8.196,0.57
+random 2,plate,2,,,5.059,2.991,5.02
+random 2,plate,12,,,4.324,4.324,0.01
+random 2,plate,12,,,3.097,3.097,1.22
+random 2,bar,4,,,3.031,1.325,47.95
+random 2,plate,4,,,5.631,3.343,3.5
+random 2,plate,4,,,5.407,4.732,0.99
+random 2,plate,10,,,2.058,2.058,2.72
+random 2,plate,8,,,5.358,4.141,1.49
+random 2,plate,4,,,6.053,3.055,6.83
+random 2,bar,12,,,4.611,3.393,3.88
+random 2,bar,2,,,1.981,0.952,39.39
+random 2,plate,10,,,29.218,24.294,0.06
+random 2,plate,4,,,0.869,0.679,78.17
+random 2,plate,2,,,1.929,1.067,26.46
+random 2,plate,8,,,13.331,7.405,1.01
+random 2,plate,10,,,9.403,9.403,0.16
+random 2,plate,4,,,2.387,2.387,3.67
+random 2,plate,12,,,7.323,7.11,0.32
+random 2,bar,8,,,5.636,5.636,1.74
+random 2,bar,4,,,1.423,0.784,192.26
+random 2,plate,12,,,13.805,10.072,0.11
+random 2,plate,10,,,9.256,5.628,2.09
+random 2,bar,10,,,4.855,2.319,4.62
+random 2,bar,12,,,2.816,2.34,5.88
+random 2,bar,10,,,4.982,2.525,8.77
+random 2,bar,6,,,1.208,0.923,76.33
+random 2,bar,10,,,7.209,2.363,15.08
+random 2,bar,6,,,3.898,1.873,49.18
+random 2,bar,2,,,0.709,0.615,59.04
+random 2,bar,4,,,0.992,0.784,41.59
+random 2,bar,12,,,5.881,2.509,17.34
+random 2,bar,6,,,3.579,3.579,0.76
+random 2,bar,2,,,0.392,0.392,36.44
+random 2,bar,6,,,1.012,1.012,11.92
+random 2,bar,12,,,4.598,2.625,9.87
+random 2,bar,2,,,0.554,0.482,137.81
+random 2,bar,6,,,1.578,1.176,47.11
+random 2,bar,8,,,3.418,3.012,7.7
+random 2,bar,4,,,2.814,1.527,17.72
+random 2,bar,2,,,0.685,0.498,150.09
+random 2,bar,12,,,2.234,2.234,1.92
+random 2,bar,2,,,0.903,0.516,212.55
+random 2,bar,12,,,2.25,1.456,15.64
+random 2,bar,6,,,1.906,1.896,7.05
+random 2,bar,2,,,0.899,0.899,16.26
+random 2,bar,10,,,2.206,2.206,3.43
+random 3,plate,2,,,1.557,0.685,243.91
+random 3,plate,2,,,1.175,1.041,18.69
+random 3,bar,8,,,1.828,1.206,20.91
+random 3,plate,8,,,8.299,4.634,4.42
+random 3,plate,6,,,2.235,2.235,0.75
+random 3,plate,2,,,0.929,0.837,19.03
+random 3,plate,8,,,6.315,2.855,10.19
+random 3,plate,12,,,7.634,7.332,0.49
+random 3,plate,8,,,29.594,13.343,0.54
+random 3,plate,4,,,2.571,2.328,4.24
+random 3,bar,12,,,9.517,4.024,6.67
+random 3,plate,2,,,1.503,1.503,1.0
+random 3,bar,12,,,2.761,1.42,25.61
+random 3,plate,2,,,2.89,1.76,11.68
+random 3,bar,6,,,3.46,1.371,16.75
+random 3,bar,6,,,1.075,1.075,2.33
+random 3,bar,10,,,8.486,2.709,14.82
+random 3,plate,12,,,32.308,23.477,0.08
+random 3,bar,8,,,3.036,2.938,6.69
+random 3,plate,8,,,6.014,2.371,8.71
+random 3,plate,8,,,5.349,2.871,5.21
+random 3,plate,6,,,3.453,3.26,3.59
+random 3,plate,8,,,2.085,2.085,1.19
+random 3,plate,10,,,4.024,3.455,1.75
+random 3,plate,10,,,11.088,8.819,0.44
+random 3,plate,12,,,9.018,5.248,2.07
+random 3,plate,4,,,11.426,4.177,4.97
+random 3,plate,12,,,36.661,24.336,0.07
+random 3,plate,8,,,15.02,11.589,0.23
+random 3,plate,8,,,12.387,11.727,0.16
+random 3,plate,2,,,2.515,2.083,2.27
+random 3,plate,12,,,16.161,11.304,0.21
+random 3,plate,8,,,19.208,9.921,0.72
+random 3,plate,8,,,20.922,12.336,0.54
+random 3,plate,4,,,3.28,2.368,7.07
+random 3,plate,8,,,3.123,2.657,3.97
+random 3,plate,12,,,2.792,2.792,1.95
+random 3,plate,2,,,1.715,0.725,196.3
+random 3,plate,10,,,8.117,3.929,4.45
+random 3,plate,6,,,6.574,3.948,2.77
+random 3,plate,8,,,5.16,5.16,0.66
+random 3,plate,2,,,1.634,1.168,13.74
+random 3,plate,2,,,0.805,0.587,76.78
+random 3,bar,6,,,4.499,2.113,30.18
+random 3,plate,8,,,19.649,12.241,0.25
+random 3,plate,10,,,4.02,2.704,10.69
+random 3,plate,4,,,4.827,1.964,34.4
+random 3,plate,6,,,2.809,2.358,5.38
+random 3,plate,6,,,3.668,2.854,2.35
+random 3,plate,4,,,1.36,0.672,209.78
+random 3,bar,4,,,2.63,2.063,16.83
+random 3,plate,10,,,7.146,7.146,-0.09
+random 3,plate,2,,,1.015,0.745,5.68
+random 3,plate,8,,,2.268,2.268,1.08
+random 3,plate,10,,,4.142,4.142,-0.13
+random 3,plate,6,,,6.562,6.562,0.4
+random 3,plate,6,,,2.286,2.286,1.22
+random 3,plate,8,,,5.283,5.283,0.31
+random 3,plate,4,,,1.871,1.321,17.42
+random 3,plate,6,,,2.829,2.829,1.3
+random 3,plate,10,,,4.628,4.628,-0.26
+random 3,plate,12,,,12.001,6.299,1.45
+random 3,plate,8,,,7.099,3.587,4.03
+random 3,plate,2,,,2.918,1.597,75.71
+random 3,plate,12,,,7.413,7.318,0.35
+random 3,bar,12,,,3.3,3.3,2.26
+random 3,bar,2,,,2.211,1.841,19.99
+random 3,bar,8,,,7.215,4.187,6.19
+random 3,bar,2,,,1.165,1.021,16.08
+random 3,bar,8,,,1.994,1.994,2.4
+random 3,plate,12,,,6.235,3.998,7.0
+random 3,bar,4,,,1.981,0.7,66.23
+random 3,plate,2,,,2.622,1.228,41.3
+random 3,plate,2,,,0.848,0.691,41.88
+random 3,bar,12,,,7.831,6.772,2.17
+random 3,bar,10,,,5.868,3.1,16.41
+random 3,bar,8,,,3.853,3.206,5.98
+random 3,bar,4,,,2.751,2.751,7.79
+random 3,bar,2,,,1.305,0.823,122.99
+random 3,bar,2,,,1.007,1.007,31.31
+random 3,bar,2,,,0.943,0.853,67.25
+random 3,bar,2,,,1.367,0.845,24.53
+random 3,bar,2,,,0.515,0.331,327.77
+random 3,bar,4,,,0.742,0.742,34.07
+random 3,bar,2,,,0.99,0.99,7.34
+random 3,bar,2,,,0.771,0.586,51.24
+random 3,bar,6,,,1.085,0.716,41.73
+random 3,bar,6,,,3.209,1.127,33.39
+random 3,bar,4,,,1.353,1.149,29.19
+new,plate,6,,,2.442,1.519,25.93
+new,plate,6,,,1.891,1.768,7.61
+new,plate,8,,,3.341,1.627,29.37
+new,plate,2,,,0.869,0.869,3.25
+new,plate,6,,,5.596,3.358,3.97
+new,plate,4,,,3.54,1.873,13.86
+new,plate,10,,,8.887,8.604,0.21
+new,plate,12,,,6.62,4.163,1.9
+new,plate,10,,,12.815,6.017,2.19
+new,plate,8,,,8.471,8.471,-0.02
+new,plate,12,,,18.794,7.953,0.97
+new,plate,2,,,0.722,0.432,82.08
+new,plate,8,,,3.579,1.222,74.9
+new,plate,8,,,2.733,2.452,2.88
+new,plate,4,,,2.85,2.451,3.68
+new,plate,6,,,4.864,3.713,2.22
+new,plate,10,,,4.225,3.973,1.58
+new,plate,8,,,7.935,7.935,0.17
+new,plate,2,,,1.188,1.188,-0.85
+new,plate,8,,,19.274,12.728,0.71
+new,bar,12,,,8.152,4.922,6.62
+new,plate,10,,,11.98,6.363,1.84
+new,plate,2,,,1.324,1.07,28.69
+new,bar,8,,,3.757,3.156,6.77
+new,plate,12,,,9.591,6.488,1.17
+new,bar,6,,,1.05,0.713,41.67
+new,plate,10,,,15.167,5.748,3.6
+new,plate,6,,,4.648,4.648,0.99
+new,plate,12,,,3.926,3.926,-0.53
+new,plate,6,,,2.189,1.71,11.08
+new,plate,2,,,3.042,3.042,2.27
+new,bar,6,,,1.27,1.27,8.07
+new,bar,8,,,2.329,1.708,19.24
+new,plate,10,,,16.667,9.433,0.38
+new,bar,2,,,1.295,0.668,49.9
+new,plate,10,,,16.265,12.772,0.11
+new,plate,4,,,1.855,1.036,54.72
+new,bar,8,,,3.009,1.973,14.02
+new,plate,8,,,14.285,6.817,1.88
+new,plate,6,,,8.742,5.711,1.19
+new,plate,10,,,7.121,7.121,0.22
+new,bar,6,,,3.206,1.75,45.34
+new,plate,8,,,11.394,9.949,-0.07
+new,plate,12,,,10.017,6.533,1.14
+new,plate,4,,,2.083,1.978,4.23
+new,plate,8,,,11.38,4.273,4.91
+new,plate,4,,,2.793,2.793,0.82
+new,plate,8,,,3.424,2.276,9.18
+new,bar,4,,,2.323,2.323,4.05
+new,bar,10,,,4.186,3.152,5.0
+new,bar,12,,,3.681,2.301,13.3
+new,bar,12,,,8.84,7.102,1.0
+new,bar,2,,,2.258,1.097,100.93
+new,bar,8,,,1.508,1.508,7.0
+new,bar,10,,,2.583,2.365,10.36
+new,bar,8,,,3.348,1.894,12.8
+new,bar,8,,,6.278,3.02,15.29
+new,bar,10,,,2.247,2.089,12.99
+new,bar,8,,,5.06,5.06,0.99
+new,bar,8,,,2.107,2.107,2.51
+small cubes,cube,2,perfect,,0.41,0.41,82.1
+small cubes,cube,2,perfect,,1.17,0.475,385.1
+small cubes,cube,2,perfect,,0.84,0.708,107.6
+small cubes,cube,4,perfect,,1.04,0.88,65.1
+small cubes,cube,4,perfect,,1.01,1.01,26.7
+small cubes,cube,4,perfect,,2.07,0.841,93.7
+small cubes,cube,6,perfect,,1.01,1.01,21.0
+small cubes,cube,6,perfect,,2.09,0.854,74.2
+small cubes,cube,6,perfect,,1.95,1.642,24.0
+small cubes,cube,2,perfect,,0.59,0.496,109.8
+small cubes,cube,2,perfect,,0.57,0.57,64.2
+small cubes,cube,2,perfect,,1.51,0.613,311.3
+small cubes,cube,4,perfect,,0.72,0.72,39.5
+small cubes,cube,4,perfect,,1.68,0.683,151.4
+small cubes,cube,4,perfect,,1.41,1.186,45.6
+small cubes,cube,6,perfect,,1.42,1.194,35.4
+small cubes,cube,6,perfect,,1.44,1.44,14.5
+small cubes,cube,6,perfect,,2.72,1.108,49.3
+small cubes,cube,2,perfect,,0.84,0.84,47.8
+small cubes,cube,2,perfect,,1.88,0.767,189.7
+small cubes,cube,4,perfect,,2.02,1.705,30.1
+small cubes,cube,6,perfect,,2.18,2.18,10.4
+small cubes,cube,6,perfect,,3.78,1.539,29.6
+small cubes,cube,2,perfect,,1.21,1.021,86.6
+small cubes,cube,4,perfect,,1.51,1.51,18.5
+small cubes,cube,4,perfect,,2.78,1.13,57.5
+small cubes,cube,6,perfect,,2.87,2.416,16.1
+review,cube,4,perfect,,3.05,3.05,11.9
+review,cube,8,perfect,,5.89,5.89,4.3
+review,cube,2,perfect,,7.57,3.793,26.6
+review,cube,4,perfect,,14.03,7.032,8.7
+review,bar,6,perfect,,5.43,2.373,13.3
+review,bar,12,perfect,,10.42,4.547,4.3
+review,bar,10,perfect,,7.03,4.347,5.3
+review,plate,6,perfect,,5.96,2.494,10.8
