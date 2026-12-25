@@ -49,7 +49,8 @@ def test_a_neck_thinner_than_the_hot_spot_reads_thinner(
     assert f"pad the necks on its route by up to {deficit} mm of radius" in message
 
 
-@pytest.mark.parametrize("neck_m", [0.0041, 0.005, 0.0051, 0.0067, 0.0123])
+# 4.2 mm and 13.1 mm: this float and the next one are the same number of millimeters.
+@pytest.mark.parametrize("neck_m", [0.0041, 0.0042, 0.005, 0.0051, 0.0067, 0.0123, 0.0131])
 def test_a_neck_one_float_thinner_than_the_hot_spot_reads_thinner(neck_m: float) -> None:
     message = _message(neck_m, 0.02, math.nextafter(neck_m, 1.0), 0.0)
     neck, peak = message.split("has a radius of ")[1].split(" of hot spot")[0].split(" against ")

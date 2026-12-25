@@ -247,6 +247,8 @@ def test_chain_of_decreasing_blocks_is_monotone_with_deficits_at_each_neck() -> 
     assert route_2.necks == (near,)
     for neck in route_3.necks:
         _assert_neck_voxels(analysis, neck)
+    # Deficits of 20 - 10 = 10 mm and 30 - 15 = 15 mm: the warning names the larger one.
+    assert f"the worst, between zones {second} and {first} at" in route_3.warnings[0].message
     assert len(feeding.warnings) == 2
     assert {w.quantity for w in feeding.warnings} == {FEEDING_HEUVERS_DEFICIT_QUANTITY}
 
@@ -264,6 +266,88 @@ def test_chain_with_the_riser_on_the_smallest_block_is_not_monotone() -> None:
     assert near.deficit_m == pytest.approx(_radius(analysis, 1) - _neck_radius(analysis, 2, 3))
     assert route_1.inversion == (1, 3)
     assert route_2.inversion == (2, 3)
+
+
+@pytest.mark.parametrize(
+    ("riser", "radii_m", "far_peak"),
+    [
+        # Equal hot spots behind the second neck: the smaller label, from either end.
+        (3, {1: 0.03, 2: 0.03}, 1),
+        (1, {3: 0.03, 2: 0.03}, 2),
+        # A smaller label does not make a thinner hot spot the far peak.
+        (1, {3: 0.03, 2: 0.025}, 3),
+    ],
+)
+def test_the_far_peak_is_the_largest_radius_then_the_smaller_label(
+    riser: int, radii_m: dict[int, float], far_peak: int
+) -> None:
+    analysis = _analyze(CHAIN)
+    for zone, radius_m in radii_m.items():
+        analysis = _with_radius(analysis, zone, radius_m)
+    route = feeding_routes(analysis, {riser}).route(4 - riser)
+    assert route is not None
+    assert route.necks[-1].far_peak_zone == far_peak
+    assert route.necks[-1].far_peak_radius_m == 0.03
+
+
+def test_the_inversion_can_start_at_a_zone_inside_the_route() -> None:
+    # Radii of 10, 30 and 20 mm toward the riser: only the middle zone is thicker than a
+    # nearer one, by 10 mm.
+    analysis = _analyze(CHAIN)
+    for zone, radius_m in ((3, 0.01), (2, 0.03), (1, 0.02)):
+        analysis = _with_radius(analysis, zone, radius_m)
+    route = feeding_routes(analysis, {1}).route(3)
+    assert route is not None
+    assert route.inversion == (2, 1)
+    assert route.inversion_m == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize("block_cells", [1, 1 << 18])
+@pytest.mark.parametrize(
+    ("axis", "cut", "position_mm"),
+    [
+        # The cut is ``cut`` edges from the origin; along the other axes the center of voxel 0.
+        (0, 4, (108.0, 202.0, 303.0)),
+        (1, 2, (101.0, 208.0, 303.0)),
+        (2, 2, (101.0, 202.0, 312.0)),
+    ],
+)
+def test_a_neck_is_located_at_its_lowest_voxel_pair(
+    axis: int,
+    cut: int,
+    position_mm: tuple[float, float, float],
+    block_cells: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A field of one value, cut into two zones by a plane between voxels ``cut - 1`` and
+    ``cut`` of ``axis``: every pair across the plane has the neck radius, up to the edge of the
+    grid."""
+    monkeypatch.setattr(feeding_module, "_BLOCK_CELLS", block_cells)
+    shape = (6, 3, 4)
+    grid = VoxelGrid(
+        mask=np.ones(shape, dtype=bool),
+        origin_m=(0.1, 0.2, 0.3),
+        spacing_m=(0.002, 0.004, 0.006),
+    )
+    field = DistanceField(grid=grid, values_m=np.full(shape, 0.005))
+    (spot,) = find_hot_spots(field).hot_spots
+    analysis = HotSpotAnalysis(
+        field=field,
+        zones=np.where(np.indices(shape)[axis] >= cut, 1, 2).astype(np.int32),
+        hot_spots=tuple(
+            dataclasses.replace(spot, zone=zone, inscribed_radius_m=0.01) for zone in (1, 2)
+        ),
+        connections=(ZoneConnection(1, 2, 0.005),),
+        min_prominence_m=0.001,
+        regional_maxima=2,
+    )
+    (route,) = feeding_routes(analysis, {2}).routes
+    (neck,) = route.necks
+    assert neck.far_index == tuple(cut * int(i == axis) for i in range(3))
+    assert neck.near_index == tuple((cut - 1) * int(i == axis) for i in range(3))
+    assert neck.position_m == pytest.approx([v / 1e3 for v in position_mm])
+    x, y, z = position_mm
+    assert f"at voxel {neck.far_index} ({x}, {y}, {z}) mm" in route.warnings[0].message
 
 
 def test_the_route_takes_the_widest_neck() -> None:
@@ -316,6 +400,15 @@ def test_a_body_without_a_riser_is_unfed() -> None:
 
     other = feeding_routes(analysis, {2})
     assert other.unfed_zones == (1,)
+
+
+def test_only_the_zones_that_no_riser_reaches_are_unfed() -> None:
+    # The chain without its second neck: the riser on zone 1 feeds zone 2, not zone 3.
+    analysis = _analyze(CHAIN)
+    first_neck = tuple(c for c in analysis.connections if (c.zone_a, c.zone_b) == (1, 2))
+    feeding = feeding_routes(dataclasses.replace(analysis, connections=first_neck), {1})
+    assert [route.fed for route in feeding.routes] == [True, False]
+    assert feeding.unfed_zones == (3,)
 
 
 def test_without_risers_every_zone_is_unfed() -> None:
@@ -726,6 +819,19 @@ def test_on_a_bare_grid_the_inversion_tolerance_is_at_most_a_voxel_diagonal(
     assert beyond.routes[0].undecided_inversion is None
 
 
+def test_a_difference_of_exactly_the_tolerance_is_undecided() -> None:
+    # Powers of two, so that the difference of the radii is the threshold exactly.
+    threshold_m = 2.0**-9
+    analysis = _analyze(DUMBBELL, min_prominence_m=threshold_m)
+    analysis = _with_radius(_with_radius(analysis, 1, 2.0**-5 + threshold_m), 2, 2.0**-5)
+    feeding = feeding_routes(analysis, {2})
+    assert feeding.inversion_tolerance_m == threshold_m
+    (route,) = feeding.routes
+    assert route.inversion is None
+    assert route.undecided_inversion == (1, 2)
+    assert route.undecided_inversion_m == threshold_m
+
+
 def test_a_pin_thinner_than_the_journal_behind_it_is_an_inversion_on_a_coarse_grid() -> None:
     """Issue #2524: a journal fed through a pin 5 mm thinner in radius. At 3 mm spacing the
     difference is below the voxel diagonal (5.2 mm), and it was not reported."""
@@ -780,6 +886,18 @@ def test_a_non_finite_hot_spot_radius_is_refused(bad: float) -> None:
     small = _zone_at(analysis, 0.2, 0.26)
     with pytest.raises(ValueError, match=f"inscribed radius of zone {small}"):
         feeding_routes(_with_radius(analysis, small, bad), {big})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_non_finite_neck_radius_is_refused(bad: float) -> None:
+    # Also on a neck that no route passes: a NaN has no place in the order of the necks.
+    analysis = _analyze(DUMBBELL)
+    (connection,) = analysis.connections
+    broken = dataclasses.replace(
+        analysis, connections=(dataclasses.replace(connection, neck_radius_m=bad),)
+    )
+    with pytest.raises(ValueError, match="neck radius between zones 1 and 2 must be finite"):
+        feeding_routes(broken, {1, 2})
 
 
 def test_a_neck_radius_that_is_not_on_the_zone_boundary_is_refused() -> None:
