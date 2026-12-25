@@ -269,7 +269,10 @@ line that names the options to use follows them, for the first of these cases th
 
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
-all when both options were given.
+all when both options were given. The exception is an estimate that is unreliable only because a
+section next to a thicker one is not counted as a wall. That comes from the shape of the part, not
+from a coarse grid, so the hint says to keep `--spacing-mm` and to add the thickness of that section
+with `--thinnest-wall-mm`, if the section matters.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives

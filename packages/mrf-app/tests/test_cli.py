@@ -377,6 +377,10 @@ FINER_SPACING_OR_WALL_INSTEAD = (
     "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the thinnest "
     "wall in --thinnest-wall-mm"
 )
+ADD_SECTION_THICKNESS = (
+    "if the section next to a thicker one matters, keep --spacing-mm and add the thickness of "
+    "that section with --thinnest-wall-mm"
+)
 
 
 def _hint(stderr: str) -> str:
@@ -426,6 +430,77 @@ def test_the_hint_does_not_advise_an_option_that_cannot_help(tmp_path: Path, com
         MISSING_PART + "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall "
         "with --thinnest-wall-mm"
     )
+
+
+def _stepped_cube_project(tmp_path: Path) -> Path:
+    """Project with a 40 mm cube and a 10 x 40 x 30 mm step on its side (issue #2635)."""
+    from mrfoundry.geometry import t0
+
+    stepped = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.04, 0.0, 0.0), (0.05, 0.04, 0.03))]
+    )
+    model = tmp_path / "stepped.stl"
+    trimesh.Trimesh(np.asarray(stepped.vertices) * 1000.0, stepped.faces, process=False).export(
+        model, file_type="stl"
+    )
+    project = tmp_path / "stepped.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    return project
+
+
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_the_hint_asks_for_the_thickness_of_a_section_next_to_a_thicker_one(
+    tmp_path: Path, command: str
+) -> None:
+    project = _stepped_cube_project(tmp_path)
+
+    # A finer spacing does not remove the warning, so the hint does not ask for one.
+    for spacing_mm in ("2", "0.8"):
+        done = _mrf(command, project, "--spacing-mm", spacing_mm, "--no-field")
+        assert done.returncode == 0, done.stderr
+        assert done.stderr.count("warning:") == 1
+        assert "next to a thicker one is not counted as a wall" in done.stderr
+        assert _hint(done.stderr) == f"hint: {ADD_SECTION_THICKNESS}"
+
+    # What the hint advises removes the warning.
+    done = _mrf(command, project, "--spacing-mm", "2", "--thinnest-wall-mm", "30", "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "warning:" not in done.stderr
+    assert "hint:" not in done.stderr
+
+
+def test_too_few_voxels_across_the_wall_keep_the_hint_at_a_finer_spacing(tmp_path: Path) -> None:
+    import argparse
+    import io
+
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
+
+    records = []
+    for project, spacing_mm in (
+        (_stepped_cube_project(tmp_path), "2"),
+        (_dumbbell_project(tmp_path), "4"),
+    ):
+        done = _mrf("analyze", project, "--spacing-mm", spacing_mm, "--no-field")
+        assert done.returncode == 0, done.stderr
+        records.append(load_project(project).project.analyses[0])
+    section, coarse = records
+    both = coarse.model_copy(update={"warnings": [*section.warnings, *coarse.warnings]})
+
+    def hint(spacing_mm: float | None) -> str:
+        err = io.StringIO()
+        _print_analysis_notes(both, err, argparse.Namespace(spacing_mm=spacing_mm))
+        return _hint(err.getvalue())
+
+    assert hint(4.0) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
+    # Without --spacing-mm there is no spacing to keep.
+    without_spacing = (
+        "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+        "--spacing-mm"
+    )
+    assert hint(None) == without_spacing
+    err = io.StringIO()
+    _print_analysis_notes(section, err, argparse.Namespace(spacing_mm=None))
+    assert _hint(err.getvalue()) == without_spacing
 
 
 def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:

@@ -261,7 +261,9 @@ def _print_analysis_notes(
     """Print the warnings of an analysis and the hint that names the options to use.
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
-    the grid comes from that value alone, so a thinnest wall helps only instead of it.
+    the grid comes from that value alone, so a thinnest wall helps only instead of it. The
+    exception is a section next to a thicker one: the shape of the part causes that warning, not
+    a coarse grid, and the thickness of the section answers it next to ``--spacing-mm``.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, UNRESOLVED_GAP_QUANTITY
@@ -313,12 +315,18 @@ def _print_analysis_notes(
             )
         print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        remedy = (
-            finer_spacing_or_wall_instead
-            if _spacing_given(args)
-            else "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
-            "--spacing-mm"
-        )
+        if not _spacing_given(args):
+            remedy = (
+                "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+                "--spacing-mm"
+            )
+        elif quantities & estimate_quantities == {HIDDEN_SECTION_QUANTITY}:
+            remedy = (
+                "if the section next to a thicker one matters, keep --spacing-mm and add the "
+                "thickness of that section with --thinnest-wall-mm"
+            )
+        else:
+            remedy = finer_spacing_or_wall_instead
         print(f"hint: {remedy}", file=err)
 
 
