@@ -315,7 +315,7 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
     assert _input_labels(_lines(out)) == {
         "input liquid density": "7000.125 kg/m3",
         "input loss coefficient mu": (
-            "0.5, valid range [0.25, 0.75], effective head from the real shape"
+            "0.5, valid range [0.25, 0.75], determined with the effective head from the real shape"
         ),
         "input gravity g": "10 m/s2",
         "input mold class": "sand mold",
@@ -352,7 +352,10 @@ def test_the_chosen_inputs_are_words_in_the_text_and_identifiers_in_the_json(
     )
     assert code == cli.EXIT_OK, err
     printed = _lines(out)
-    assert printed["input loss coefficient mu"] == f"0.5, effective head {head_words}"
+    assert (
+        printed["input loss coefficient mu"]
+        == f"0.5, determined with the effective head {head_words}"
+    )
     assert printed["input mold class"] == "permanent mold"
     assert printed["input gating ratio"] == (
         "1 : 1 : 1 (sprue bottom : runner : ingates), naturally pressurized"
@@ -407,7 +410,7 @@ def test_the_other_forms_of_the_inputs_are_printed_and_written(
         (
             ("value = 0.5\nsource_keys", "value = 0.05\nsource_keys"),
             "loss coefficient mu",
-            "0.05, effective head from the real shape",
+            "0.05, determined with the effective head from the real shape",
             "loss_coefficient",
             0.05,
         ),
@@ -688,7 +691,9 @@ def test_the_inputs_of_the_steps_left_out_are_marked_as_not_used(
     assert code == cli.EXIT_OK, err
     assert _input_labels(_lines(out)) == {
         "input liquid density (not used)": "7000 kg/m3",
-        "input loss coefficient mu (not used)": "0.5, effective head from the real shape",
+        "input loss coefficient mu (not used)": (
+            "0.5, determined with the effective head from the real shape"
+        ),
         "input gravity g (not used)": "10 m/s2",
         "input mold class (not used)": "sand mold",
         "input gating ratio (not used)": (

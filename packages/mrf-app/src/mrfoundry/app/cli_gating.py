@@ -576,7 +576,7 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
     head_method = (
         "effective-head method not stated"
         if mu.effective_head_method is None
-        else f"effective head {HEAD_METHOD_WORDS[mu.effective_head_method]}"
+        else f"determined with the effective head {HEAD_METHOD_WORDS[mu.effective_head_method]}"
     )
     mu_range = "" if mu.valid_range is None else f", valid range {mu.valid_range.format_bounds()}"
     verified = "verified" if limit.verified else "not verified"

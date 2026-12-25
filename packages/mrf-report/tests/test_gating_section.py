@@ -1209,10 +1209,14 @@ def test_hostile_source_keys_are_escaped() -> None:
 def test_hostile_names_are_escaped() -> None:
     # Without a pour time the names and the key of the gating ratio are not checked, so any
     # text reaches the section.
+    hostile_method: Any = HOSTILE_NAME
     chart = dataclasses.replace(_chart(30.0, 40.0), source_keys=(HOSTILE_KEY,))
     inputs = _inputs(
         pour_time=chart,
         mold_class=HOSTILE_NAME,
+        loss_coefficient=dataclasses.replace(
+            _inputs().loss_coefficient, effective_head_method=hostile_method
+        ),
         gating_ratio=GatingRatioInput(
             ratio=(1.0, 2.0, 2.0),
             system_type=HOSTILE_NAME,
@@ -1221,7 +1225,7 @@ def test_hostile_names_are_escaped() -> None:
     )
     out = _render(inputs)
     _assert_harmless(out, _render(_inputs()))
-    assert out.count(f"<td>{html.escape(HOSTILE_NAME)}{PDF}</td>") == 2
+    assert out.count(f"<td>{html.escape(HOSTILE_NAME)}{PDF}</td>") == 3
 
 
 def test_the_reason_without_a_pour_time_is_escaped() -> None:
