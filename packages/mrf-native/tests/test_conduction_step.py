@@ -584,6 +584,66 @@ def test_an_enthalpy_at_the_end_of_its_segment_gives_the_temperature_of_the_node
     assert new[1].item() == high
 
 
+def temperatures_of(entry: tuple[Any, ...], *enthalpy: float) -> list[float]:
+    """The new temperatures of a row of cells that exchange no heat and so keep their enthalpy."""
+    old = floats(*enthalpy).reshape(1, 1, -1)
+    new = output(old.shape)
+    step_of(np.ones(old.shape), materials=[entry]).advance(
+        old, np.full(old.shape, 800.0), *new, 1.0
+    )
+    np.testing.assert_array_equal(new[0], old)
+    return new[1].ravel().tolist()
+
+
+def curve(temperature: Floats, enthalpy: Floats, linear: Floats, quadratic: Floats) -> Any:
+    """A material with this enthalpy curve. The rounding it accepts at the ends is 1.0."""
+    return (1, temperature, enthalpy, linear, quadratic, *material(1)[5:])
+
+
+def test_the_whole_rounding_is_accepted_at_both_ends_and_no_more() -> None:
+    low, high = -1000.0 * CAPACITY, 1000.0 * CAPACITY
+    assert temperatures_of(material(1), low - 1.0, high + 1.0) == [0.0, 2000.0]
+    for outside in (math.nextafter(low - 1.0, -math.inf), math.nextafter(high + 1.0, math.inf)):
+        with pytest.raises(ValueError, match="outside the enthalpy table"):
+            temperatures_of(material(1), outside)
+
+
+def test_a_plateau_at_the_first_node_gives_its_upper_temperature() -> None:
+    """Of the segments that start at the lowest enthalpy the last one counts, also below it."""
+    # The first segment rises by less than the rounding of its end.
+    entry = curve(floats(300, 500, 900), floats(1e8, 1e8, 2e8), floats(1e-9, 1e8), floats(0, 0))
+    assert temperatures_of(entry, 1e8 - 0.5, 1e8) == [500.0, 500.0]
+
+
+def test_a_node_belongs_to_the_segment_above_it() -> None:
+    """The lower segment is too long for its two nodes, so it would give 700 K at the upper one."""
+    entry = curve(floats(300, 1100, 1900), floats(0, 1e8, 2e8), floats(2e8, 1e8), floats(0, 0))
+    assert temperatures_of(entry, 1e8) == [1100.0]
+    assert temperatures_of(entry, 5e7, 1e8, 1e8, 1.5e8) == [500.0, 1100.0, 1100.0, 1500.0]
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "linear", "quadratic"),
+    [
+        # At the end of the first segment the root is of a number below zero, at the end of the
+        # second one the share of the segment is above one. Both only by rounding.
+        (-7599999.7, 400000.30000000075, 1.6e7, -8e6),
+        (-7299999.7, 14300000.3, 2.7e7, -5.4e6),
+    ],
+)
+def test_rounding_at_the_end_of_a_segment_does_not_leave_it(
+    low: float, high: float, linear: float, quadratic: float
+) -> None:
+    below = math.nextafter(high, -math.inf)
+    r = (below - low) / linear
+    square = 1.0 + 4.0 * (quadratic / linear) * r
+    assert square < 0.0 or 2.0 * r / (1.0 + math.sqrt(square)) > 1.0
+    entry = curve(floats(0, 1e6), floats(low, high), floats(linear), floats(quadratic))
+    (temperature,) = temperatures_of(entry, below)
+    assert temperature == temperature_at(entry, below)
+    assert temperature <= 1e6
+
+
 def test_the_step_keeps_its_own_copy_of_the_problem() -> None:
     ids = np.ones((3, 3, 3), dtype=np.uint8)
     step = step_of(ids)

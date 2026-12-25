@@ -245,11 +245,12 @@ NATIVE_RUN_BYTES_PER_CELL: Final = 74
 """The same with the native step. A numerical parameter.
 
 73 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
-15 800 000 cells, 2 % to 70 % of them metal. The last one is the copy of the material numbers in the
-C++ core, which only the memory of the process shows. An outer side with a condition for heat takes
-about 24 bytes more per voxel face, which is not counted; it matters only for a domain a few cells
-thick. The process can hold 15 % more than all this for a while, because the C library keeps freed
-memory. The metal cells and the stored fields take the
+15 800 000 cells, 2 % to 70 % of them metal. The last one is for the runs of cells of one
+material in the C++ core, which only the memory of the process shows. They take less than that in a
+casting, and more only where the material changes every few cells along z. An outer side with a
+condition for heat takes about 24 bytes more per voxel face, which is not counted; it matters only
+for a domain a few cells thick. The process can hold 15 % more than all this for a while, because
+the C library keeps freed memory. The metal cells and the stored fields take the
 same as with the NumPy step, and the number of threads makes no difference. With outputs and more
 than 70 % metal the arrays take up to 5 % more than estimated. An alloy described by an
 enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
