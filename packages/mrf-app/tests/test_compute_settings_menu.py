@@ -109,9 +109,9 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
 
 
 @pytest.fixture
-def parallel_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+def parallel_calls(child_jobs_in_thread: None, monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """The ``parallel`` argument of every analysis; the analysis itself still runs."""
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
 
     calls: list[int] = []
 
@@ -119,7 +119,7 @@ def parallel_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         calls.append(parallel)
         return analyze_casting_model(*args, parallel=parallel, **kwargs)
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", recorded)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", recorded)
     return calls
 
 
@@ -250,6 +250,7 @@ def test_a_chosen_number_of_threads_reaches_the_analysis(
     assert parallel_calls == [2]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_chosen_number_of_threads_reaches_the_analysis_of_a_project(
     window: "MainWindow",
     settings: "QSettings",
@@ -259,7 +260,7 @@ def test_a_chosen_number_of_threads_reaches_the_analysis_of_a_project(
 ) -> None:
     import trimesh
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
 
     model = tmp_path / "box.stl"
     trimesh.creation.box(extents=[20.0, 20.0, 20.0]).export(model, file_type="stl")
@@ -271,7 +272,7 @@ def test_a_chosen_number_of_threads_reaches_the_analysis_of_a_project(
         calls.append(parallel)
         return run_distance_analysis(*args, parallel=parallel, **kwargs)
 
-    monkeypatch.setattr(analysis_worker, "run_distance_analysis", recorded)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", recorded)
     save_compute_settings(settings, ComputeSettings(threads=2))
     _analyze(window, wait_until)
     assert calls == [2]
@@ -314,6 +315,7 @@ def test_the_result_does_not_depend_on_the_number_of_threads(
         np.testing.assert_array_equal(field.values_m, fields[0].values_m)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_entry_is_disabled_during_a_run_and_the_run_keeps_its_threads(
     window: "MainWindow",
     settings: "QSettings",
@@ -321,19 +323,18 @@ def test_the_entry_is_disabled_during_a_run_and_the_run_keeps_its_threads(
     wait_until: WaitUntil,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app import analysis_worker, main_window_analysis
+    from mrfoundry.app import child_jobs
 
     in_job, release = threading.Event(), threading.Event()
-    calls: list[int | None] = []
-    real = analysis_worker.analyze_model
+    calls: list[int] = []
 
-    def gated(*args: Any, threads: int | None = None) -> Any:
+    def gated(*args: Any, parallel: int, **kwargs: Any) -> Any:
         in_job.set()
         assert release.wait(timeout=_WAIT_TIMEOUT_S)
-        calls.append(threads)
-        return real(*args, threads=threads)
+        calls.append(parallel)
+        return analyze_casting_model(*args, parallel=parallel, **kwargs)
 
-    monkeypatch.setattr(main_window_analysis, "analyze_model", gated)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", gated)
     save_compute_settings(settings, ComputeSettings(threads=2))
     assert window.compute_settings_action.isEnabled()
     assert window.start_analysis()

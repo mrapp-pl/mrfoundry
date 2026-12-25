@@ -102,6 +102,10 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
     window.analysis_menu.addAction(window.analyze_action)
     window.find_hot_spots_action.triggered.connect(window.find_hot_spots)
     window.analysis_menu.addAction(window.find_hot_spots_action)
+    # Shown only while a job runs that can be canceled, as the button that
+    # MainWindow.__init__ puts next to the progress bar (main_window_jobs.show_cancel_controls).
+    window.cancel_job_action.triggered.connect(window.cancel_job)
+    window.analysis_menu.addAction(window.cancel_job_action)
     window.analysis_menu.addSeparator()
     window.gating_inputs_action.triggered.connect(window.show_gating_inputs)
     window.analysis_menu.addAction(window.gating_inputs_action)
