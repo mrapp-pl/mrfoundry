@@ -424,6 +424,14 @@
         <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
     </message>
     <message>
+        <source>Zone {farther}, farther from the riser, is thicker than zone {nearer} by {excess} mm, so padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest grubsza niż strefa {nearer} o {excess} mm, więc samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
+        <source>Zone {farther}, farther from the riser, measures {excess} mm thicker than zone {nearer}, too little for this voxel grid to tell which is thicker (limit {limit} mm). If it is thicker, padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest w pomiarze grubsza o {excess} mm niż strefa {nearer}, a to za mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica {limit} mm). Jeśli jest grubsza, samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -1302,6 +1310,10 @@
         <translation>Zapisz dane układu wlewowego</translation>
     </message>
     <message>
+        <source>The reason, in English: {message}</source>
+        <translation>Powód, po angielsku: {message}</translation>
+    </message>
+    <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
     </message>
@@ -1322,8 +1334,8 @@
         <translation>Zastąp plik</translation>
     </message>
     <message>
-        <source>{name} cannot be read, so changes by another program or comments in it may be lost: {reason}</source>
-        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone: {reason}</translation>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone. Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was loaded or saved here. Saving replaces those changes with the inputs in the panel.</source>
@@ -1364,6 +1376,14 @@
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
         <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The gating inputs have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
     </message>
     <message>
         <source>Gating inputs</source>
