@@ -517,7 +517,7 @@
     </message>
     <message>
         <source>At h/2 the solid has about {inside} voxels and the box around it about {cells} cells: {factor} times as many as at h, the cube of the refinement factor of the check.</source>
-        <translation>Przy h/2 bryła ma około {inside} wokseli, a prostopadłościan wokół niej około {cells} komórek: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {inside}, a liczba komórek prostopadłościanu wokół niej około {cells}: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
         <source>At h/2 the box around the solid has about {count} cells: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>

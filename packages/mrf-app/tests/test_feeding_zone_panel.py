@@ -379,8 +379,8 @@ def test_the_step_question_names_the_size_that_caused_it(
             2_500_000,
             "At h/2 the solid has about 5,000,000 voxels and the box around it about 20,000,000 "
             "cells: 8 times as many as at h, ",
-            "Przy h/2 bryła ma około 5 000 000 wokseli, a prostopadłościan wokół niej około "
-            "20 000 000 komórek: 8 razy więcej niż przy h, ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół niej około 20 000 000: 8 razy więcej niż przy h, ",
         ),
     ],
     ids=["metal", "box", "both"],
