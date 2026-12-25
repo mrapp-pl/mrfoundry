@@ -1,0 +1,2200 @@
+Changes that no test noticed when the module was run. See mutation_testing.md.
+Format: line, function, kind of change, status | old text => new text (cut at 60 characters).
+
+## analysis.modulus
+L357  swapargs SURVIVED | math.nextafter(0.0, 1.0) => math.nextafter(1.0, 0.0)
+L357  const SURVIVED | 0.0 => 1.0
+L357  const SURVIVED | 1.0 => 1.1
+L361  swapargs SURVIVED | math.nextafter(0.0, 1.0) => math.nextafter(1.0, 0.0)
+L361  const SURVIVED | 0.0 => 1.0
+L361  const SURVIVED | 1.0 => 1.1
+L367  bin SURVIVED | 1 << 20 => 1 >> 20
+L367  dropR SURVIVED | 1 << 20 => 1
+L367  const SURVIVED | 1 => 2
+L367  const SURVIVED | 20 => 21
+L404 RegionModulus const SURVIVED | 0.0 => 1.0
+L433 RegionModulus.to_provenance true SURVIVED | self.volume_fallback is None => True
+L450 shape_factor_modulus_m dropcond SURVIVED | math.isfinite(inscribed_radius_m) and inscribed_radius_m >=  => inscribed_radius_m >= 0.0
+L450 shape_factor_modulus_m cmp SURVIVED | inscribed_radius_m >= 0.0 => inscribed_radius_m > 0.0
+L513 region_modulus delstmt SURVIVED | _check_reference_volume(reference_volume_m3) => pass
+L515 region_modulus true SURVIVED | attribution is None => True
+L559 _region_moduli true SURVIVED | attribution is None => True
+L596 _region_counts const SURVIVED | 1 => 2
+L597 _region_counts cmp SURVIVED | cap <= np.iinfo(labels.dtype).max => cap < np.iinfo(labels.dtype).max
+L598 _region_counts dropkw SURVIVED | dtype= in np.zeros(cap + 1, dtype=np.int64) => np.zeros(cap + 1)
+L599 _region_counts const SURVIVED | 3 => 4
+L599 _region_counts dropkw SURVIVED | dtype= in np.zeros((3, cap + 1), dtype=np.int64) => np.zeros((3, cap + 1))
+L601 _region_counts dropR SURVIVED | labels.shape[1] * labels.shape[2] => labels.shape[1]
+L601 _region_counts dropL SURVIVED | labels.shape[1] * labels.shape[2] => labels.shape[2]
+L601 _region_counts const SURVIVED | 1 => 2
+L602 _region_counts const SURVIVED | 1 => 2
+L602 _region_counts bin SURVIVED | _SLAB_CELLS // max(plane_cells, 1) => _SLAB_CELLS * max(plane_cells, 1)
+L602 _region_counts dropR SURVIVED | _SLAB_CELLS // max(plane_cells, 1) => _SLAB_CELLS
+L602 _region_counts func SURVIVED | max(plane_cells, 1) => min(plane_cells, 1)
+L602 _region_counts const SURVIVED | 1 => 2
+L603 _region_counts const SURVIVED | 0 => 1
+L642 _region_result dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=MODULUS_
+L642 _region_result dropkw SURVIVED | valid_range= in RuleWarning(code=WarningCode.OUT_OF_RANGE, q => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=MODULUS_
+L643 _region_result code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L645 _region_result const SURVIVED | 0.0 => 1.0
+L646 _region_result const SURVIVED | 1.0 => 1.1
+L653 _region_result code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L666 _region_result dropcond SURVIVED | reference_volume_m3 is not None and count > 0 => reference_volume_m3 is not None
+L666 _region_result cmp SURVIVED | count > 0 => count >= 0
+L666 _region_result const SURVIVED | 0 => 1
+L683 _region_result dropkw SURVIVED | volume_method= in RegionModulus(region=region, modulus_m=mod => RegionModulus(region=region, modulus_m=modulus, volume_m3=vo
+L726 _unattributed_surface_warning cmp SURVIVED | share <= UNRESOLVED_SURFACE_TOLERANCE => share < UNRESOLVED_SURFACE_TOLERANCE
+L730 _unattributed_surface_warning false SURVIVED | modulus_m is None => False
+L746 _unattributed_surface_warning dropkw SURVIVED | valid_range= in RuleWarning(code=WarningCode.OUT_OF_RANGE, q => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=MODULUS_
+L747 _unattributed_surface_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L757 _check_reference_volume dropcond SURVIVED | math.isfinite(reference_volume_m3) and reference_volume_m3 > => reference_volume_m3 > 0.0
+L788 union_reference_volume_m3 false SURVIVED | overlap_voxels == 0 => False
+L788 union_reference_volume_m3 const SURVIVED | 0 => 1
+L811 region_reference_volume_m3 cmp uncovered | overlap_m3 is None => overlap_m3 is not None
+L811 region_reference_volume_m3 true uncovered | overlap_m3 is None => True
+L811 region_reference_volume_m3 false uncovered | overlap_m3 is None => False
+L811 region_reference_volume_m3 bin uncovered | enclosed_volume_m3 - overlap_m3 => enclosed_volume_m3 + overlap_m3
+L811 region_reference_volume_m3 dropR uncovered | enclosed_volume_m3 - overlap_m3 => enclosed_volume_m3
+L825 reference_volume_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L862 volume_deviation_warning delstmt SURVIVED | _check_reference_volume(reference_volume_m3) => pass
+L864 volume_deviation_warning cmp SURVIVED | abs(deviation) <= MODULUS_VOLUME_DEVIATION_RTOL => abs(deviation) < MODULUS_VOLUME_DEVIATION_RTOL
+L868 volume_deviation_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+
+## analysis.zone_block
+L111  const SURVIVED | 0.25 => 0.275
+L138 zone_blocks dropkw SURVIVED | dtype= in np.asarray(grid.spacing_m, dtype=np.float64) => np.asarray(grid.spacing_m)
+L157 zone_blocks cmp SURVIVED | field.values_m[box] >= level => field.values_m[box] > level
+L160 zone_blocks bool SURVIVED | True => False
+L162 zone_blocks bin SURVIVED | radius + reach_m => radius - reach_m
+L162 zone_blocks dropR SURVIVED | radius + reach_m => radius
+L174 zone_blocks true SURVIVED | ascent is None => True
+L185 zone_blocks false SURVIVED | not rest.any() => False
+L186 zone_blocks nojump SURVIVED | continue => pass
+L192 zone_blocks false SURVIVED | not centers.any() => False
+L193 zone_blocks nojump uncovered | continue => pass
+L198 zone_blocks swapargs SURVIVED | _inside(near, _bounds(rest[near])) => _inside(_bounds(rest[near]), near)
+L213 _bounds dropR SURVIVED | int(held[-1]) + 1 => int(held[-1])
+L213 _bounds const SURVIVED | 1 => 2
+L220 _inside bool SURVIVED | True => False
+L226 _widened dropR SURVIVED | int(by_m / h) + 1 => int(by_m / h)
+L226 _widened const SURVIVED | 1 => 2
+L229 _widened bool SURVIVED | True => False
+L238 _within dropkw SURVIVED | black_border= in edt.edt(np.ascontiguousarray(~centers), ani => edt.edt(np.ascontiguousarray(~centers), anisotropy=spacing_m
+L238 _within dropkw SURVIVED | parallel= in edt.edt(np.ascontiguousarray(~centers), anisotr => edt.edt(np.ascontiguousarray(~centers), anisotropy=spacing_m
+L244 _within cmp SURVIVED | distance <= np.float64(reach_m) => distance < np.float64(reach_m)
+L262 _not_climbing false SURVIVED | not cells.size => False
+L264 _not_climbing cmp SURVIVED | covered.size < np.iinfo(np.int32).max => covered.size <= np.iinfo(np.int32).max
+L264 _not_climbing true SURVIVED | covered.size < np.iinfo(np.int32).max => True
+L264 _not_climbing false SURVIVED | covered.size < np.iinfo(np.int32).max => False
+L265 _not_climbing const SURVIVED | 0 => 1
+L265 _not_climbing const SURVIVED | 0 => 1
+L265 _not_climbing const SURVIVED | 0 => 1
+L265 _not_climbing dropkw SURVIVED | dtype= in np.array([*_OFFSETS, (0, 0, 0)], dtype=np.int64) => np.array([*_OFFSETS, (0, 0, 0)])
+L268 _not_climbing dropkw SURVIVED | dtype= in np.array([shape[1] * shape[2], shape[2], 1], dtype => np.array([shape[1] * shape[2], shape[2], 1])
+L273 _not_climbing cmp SURVIVED | (values[target] - values[cells]) / lengths[code] >= WALL_SLO => (values[target] - values[cells]) / lengths[code] > WALL_SLOP
+L275 _not_climbing delstmt timeout | climbs &= ~met => pass
+L275 _not_climbing aug timeout | climbs &= ~met => climbs |= ~met
+L278 _not_climbing dropkw SURVIVED | dtype= in np.arange(cells.size, dtype=index_dtype) => np.arange(cells.size)
+L279 _not_climbing dropkw SURVIVED | dtype= in np.zeros(covered.size, dtype=index_dtype) => np.zeros(covered.size)
+L285 _not_climbing false timeout | np.array_equal(following, pointer) => False
+L315 attribute_zones_and_blocks const SURVIVED | 0 => 1
+L315 attribute_zones_and_blocks const SURVIVED | 1 => 2
+L338 block_moduli true SURVIVED | parts is None => True
+L355 block_modulus_warning dropcond SURVIVED | zone_modulus_m is None or block_modulus_m is None or zone_mo => zone_modulus_m is None or block_modulus_m is None
+L355 block_modulus_warning cmp SURVIVED | zone_modulus_m <= 0.0 => zone_modulus_m < 0.0
+L358 block_modulus_warning cmp SURVIVED | block_modulus_m <= limit_m => block_modulus_m < limit_m
+L360 block_modulus_warning dropkw SURVIVED | limit_spec= in outside_limit_texts((block_modulus_m / zone_m => outside_limit_texts((block_modulus_m / zone_modulus_m - 1.0)
+L368 block_modulus_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+
+## analysis.convergence
+L74  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L87  code SURVIVED | WarningCode.LOW_CONFIDENCE => WarningCode.OUT_OF_RANGE
+L102 _relative false SURVIVED | value == 0.0 => False
+L102 _relative const SURVIVED | 0.0 => 1.0
+L103 _relative abs SURVIVED | abs(reference) => reference
+L156 ConvergenceQuantity.coarse_error_is_zero cmp SURVIVED | self.coarse_error <= self.coarse_zero_rtol => self.coarse_error < self.coarse_zero_rtol
+L165 ConvergenceQuantity.fine_error_is_zero false SURVIVED | fine is None => False
+L167 ConvergenceQuantity.fine_error_is_zero cmp SURVIVED | fine <= self.fine_zero_rtol => fine < self.fine_zero_rtol
+L182 ConvergenceQuantity.error_decreased false SURVIVED | self.coarse_error_is_zero => False
+L197 ConvergenceQuantity.observed_order dropcond SURVIVED | not math.isfinite(fine) or not math.isfinite(coarse) => not math.isfinite(coarse)
+L197 ConvergenceQuantity.observed_order dropcond SURVIVED | not math.isfinite(fine) or not math.isfinite(coarse) => not math.isfinite(fine)
+L197 ConvergenceQuantity.observed_order false SURVIVED | not math.isfinite(fine) or not math.isfinite(coarse) => False
+L200 ConvergenceQuantity.observed_order cmp SURVIVED | ratio <= 1.0 => ratio < 1.0
+L200 ConvergenceQuantity.observed_order false SURVIVED | ratio <= 1.0 => False
+L200 ConvergenceQuantity.observed_order const SURVIVED | 1.0 => 1.1
+L280 _spacing const SURVIVED | 0 => 1
+L280 _spacing const SURVIVED | 1 => 2
+L288 _reference cmp SURVIVED | reference > 0.0 => reference >= 0.0
+L302 _analyze bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L302 _analyze dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L303 _analyze dropkw SURVIVED | parallel= in analyze_distance_field(generated, min_voxels_ac => analyze_distance_field(generated, min_voxels_across_wall=min
+L319 convergence_study const SURVIVED | 1 => 2
+L353 convergence_study const SURVIVED | 0 => 1
+L354 convergence_study const SURVIVED | 1 => 2
+L362 convergence_study false SURVIVED | check_cancelled is not None => False
+L365 convergence_study false SURVIVED | check_cancelled is not None => False
+L386 convergence_study.quantity const SURVIVED | 0 => 1
+
+## analysis.hot_spot_convergence
+L238  const SURVIVED | 16.0 => 17.6
+L281  dropkw SURVIVED | dtype= in np.ones((3, 3, 3), dtype=bool) => np.ones((3, 3, 3))
+L299 position_regions_m dropkw SURVIVED | dtype= in np.asarray(grid.spacing_m, dtype=np.float64) => np.asarray(grid.spacing_m)
+L300 position_regions_m dropkw SURVIVED | dtype= in np.asarray(grid.origin_m, dtype=np.float64) => np.asarray(grid.origin_m)
+L301 position_regions_m dropL SURVIVED | POSITION_REGION_DEPTH_DIAGONALS * _voxel_diagonal_m(analysis => _voxel_diagonal_m(analysis)
+L309 position_regions_m dropkw SURVIVED | dtype= in np.array([s.start for s in box], dtype=np.int64) => np.array([s.start for s in box])
+L313 position_regions_m cmp SURVIVED | values[box] >= spot.inscribed_radius_m - depth - rounding => values[box] > spot.inscribed_radius_m - depth - rounding
+L317 position_regions_m cmp SURVIVED | values[box] > spot.unresolved_saddle_m + rounding => values[box] >= spot.unresolved_saddle_m + rounding
+L319 position_regions_m dropkw SURVIVED | dtype= in np.asarray(spot.peak_index, dtype=np.int64) => np.asarray(spot.peak_index)
+L333 _reach_m bool SURVIVED | True => False
+L401 HotSpotMatch.position_converged cmp SURVIVED | self.offset_m <= self.offset_limit_m => self.offset_m < self.offset_limit_m
+L521 NeckComparison.converged cmp SURVIVED | abs(self.way_change_m) <= self.limit_m => abs(self.way_change_m) < self.limit_m
+L532 NeckComparison.to_provenance false SURVIVED | ends is None => False
+L607 HotSpotComparison.hot_spots_agree dropcond SURVIVED | not self.unmatched_coarse and (not self.unmatched_fine) and  => not self.unmatched_fine and all((m.position_converged for m 
+L620 HotSpotComparison.max_shift_m func SURVIVED | max((m.shift_m for m in self.matches), default=None) => min((m.shift_m for m in self.matches), default=None)
+L643 _positions const SURVIVED | 1 => 2
+L643 _positions dropkw SURVIVED | dtype= in np.array([spot.position_m for spot in spots], dtyp => np.array([spot.position_m for spot in spots])
+L657 _unmatched cmp SURVIVED | grid == 'coarse' => grid != 'coarse'
+L657 _unmatched true SURVIVED | grid == 'coarse' => True
+L657 _unmatched false SURVIVED | grid == 'coarse' => False
+L661 _unmatched true SURVIVED | distances.size => True
+L662 _unmatched func SURVIVED | np.argmin(distances) => np.argmax(distances)
+L663 _unmatched dropL SURVIVED | j + 1 => 1
+L665 _unmatched dropL SURVIVED | reach_m + other_reach_m[j] => other_reach_m[j]
+L670 _unmatched dropcond SURVIVED | nearest_distance is None or nearest_tolerance is None => nearest_tolerance is None
+L670 _unmatched dropcond SURVIVED | nearest_distance is None or nearest_tolerance is None => nearest_distance is None
+L670 _unmatched false SURVIVED | nearest_distance is None or nearest_tolerance is None => False
+L672 _unmatched cmp SURVIVED | nearest_distance > nearest_tolerance => nearest_distance >= nearest_tolerance
+L710 _solid_box_m false SURVIVED | occupied.size == 0 => False
+L710 _solid_box_m const SURVIVED | 0 => 1
+L711 _solid_box_m noraise uncovered | raise ValueError('compare_hot_spots needs grids with at leas => pass
+L712 _solid_box_m dropkw SURVIVED | dtype= in np.asarray(grid.spacing_m, dtype=np.float64) => np.asarray(grid.spacing_m)
+L713 _solid_box_m dropkw SURVIVED | dtype= in np.asarray(grid.origin_m, dtype=np.float64) => np.asarray(grid.origin_m)
+L714 _solid_box_m bin SURVIVED | origin + occupied.min(axis=0) * spacing => origin - occupied.min(axis=0) * spacing
+L714 _solid_box_m dropR SURVIVED | origin + occupied.min(axis=0) * spacing => origin
+L714 _solid_box_m dropL SURVIVED | occupied.min(axis=0) * spacing => spacing
+L714 _solid_box_m dropR SURVIVED | occupied.max(axis=0) + 1 => occupied.max(axis=0)
+L714 _solid_box_m const SURVIVED | 1 => 2
+L714 _solid_box_m dropkw SURVIVED | axis= in occupied.min(axis=0) => occupied.min()
+L714 _solid_box_m dropkw SURVIVED | axis= in occupied.max(axis=0) => occupied.max()
+L728 _check_pair bool SURVIVED | True => False
+L729 _check_pair dropcond SURVIVED | any((f > c for f, c in pairs)) or not any((f < c for f, c in => not any((f < c for f, c in pairs))
+L729 _check_pair func SURVIVED | any((f > c for f, c in pairs)) => all((f > c for f, c in pairs))
+L729 _check_pair cmp SURVIVED | f > c => f >= c
+L729 _check_pair func SURVIVED | any((f < c for f, c in pairs)) => all((f < c for f, c in pairs))
+L737 _check_pair dropcond SURVIVED | np.any(coarse_low > fine_high) or np.any(fine_low > coarse_h => np.any(fine_low > coarse_high)
+L737 _check_pair func SURVIVED | np.any(coarse_low > fine_high) => np.all(coarse_low > fine_high)
+L737 _check_pair cmp SURVIVED | coarse_low > fine_high => coarse_low >= fine_high
+L737 _check_pair func SURVIVED | np.any(fine_low > coarse_high) => np.all(fine_low > coarse_high)
+L737 _check_pair cmp SURVIVED | fine_low > coarse_high => fine_low >= coarse_high
+L751 _match cmp SURVIVED | distance <= tolerance => distance < tolerance
+L752 _match false SURVIVED | not admissible.any() => False
+L759 _match dropR SURVIVED | math.fsum(distance[admissible].tolist()) + 1.0 => math.fsum(distance[admissible].tolist())
+L759 _match dropL SURVIVED | math.fsum(distance[admissible].tolist()) + 1.0 => 1.0
+L759 _match const SURVIVED | 1.0 => 1.1
+L764 _match bool SURVIVED | True => False
+L764 _match true SURVIVED | admissible[i, j] => True
+L771 _position_rounding_m bin SURVIVED | low + np.asarray(grid.shape) * np.asarray(grid.spacing_m) => low - np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+L771 _position_rounding_m dropL SURVIVED | low + np.asarray(grid.shape) * np.asarray(grid.spacing_m) => np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+L771 _position_rounding_m bin SURVIVED | np.asarray(grid.shape) * np.asarray(grid.spacing_m) => np.asarray(grid.shape) / np.asarray(grid.spacing_m)
+L771 _position_rounding_m dropR SURVIVED | np.asarray(grid.shape) * np.asarray(grid.spacing_m) => np.asarray(grid.shape)
+L771 _position_rounding_m dropL SURVIVED | np.asarray(grid.shape) * np.asarray(grid.spacing_m) => np.asarray(grid.spacing_m)
+L772 _position_rounding_m func SURVIVED | np.maximum(np.abs(low), np.abs(high)).max() => np.maximum(np.abs(low), np.abs(high)).min()
+L772 _position_rounding_m abs SURVIVED | np.abs(low) => low
+L772 _position_rounding_m abs SURVIVED | np.abs(high) => high
+L773 _position_rounding_m bin SURVIVED | POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) *  => POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) / 
+L773 _position_rounding_m dropR SURVIVED | POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) *  => POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps)
+L773 _position_rounding_m dropL SURVIVED | POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) => float(np.finfo(np.float64).eps)
+L801 _way_range_m dropcond SURVIVED | below_m is None or above_m is None => above_m is None
+L801 _way_range_m dropcond SURVIVED | below_m is None or above_m is None => below_m is None
+L812 _way_limit_m dropcond SURVIVED | below_m is None or above_m is None => below_m is None
+L826 _neck_warning cmp SURVIVED | grid == 'fine' => grid != 'fine'
+L826 _neck_warning true SURVIVED | grid == 'fine' => True
+L826 _neck_warning false SURVIVED | grid == 'fine' => False
+L829 _neck_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L840 _neck_warning swapargs SURVIVED | outside_limit_texts(change_m, neck.limit_m, side='above') => outside_limit_texts(neck.limit_m, change_m, side='above')
+L842 _neck_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L871 _compare_necks.radii_m unary SURVIVED | -1 => 1
+L871 _compare_necks.radii_m const SURVIVED | 1 => 2
+L889 _compare_necks bool SURVIVED | True => False
+L932 compare_hot_spots swapargs SURVIVED | np.add.outer(np.asarray(coarse_reach, dtype=np.float64), np. => np.add.outer(np.asarray(fine_reach, dtype=np.float64), np.as
+L933 compare_hot_spots dropkw SURVIVED | dtype= in np.asarray(coarse_reach, dtype=np.float64) => np.asarray(coarse_reach)
+L933 compare_hot_spots dropkw SURVIVED | dtype= in np.asarray(fine_reach, dtype=np.float64) => np.asarray(fine_reach)
+L940 compare_hot_spots func SURVIVED | max(_position_rounding_m(coarse), _position_rounding_m(fine) => min(_position_rounding_m(coarse), _position_rounding_m(fine)
+L961 compare_hot_spots swapargs SURVIVED | _position_warning(coarse_spot, fine_spot, shift, offset, off => _position_warning(fine_spot, coarse_spot, shift, offset, off
+L999 compare_hot_spots false SURVIVED | unchecked => False
+L1002 compare_hot_spots code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1028 _required_voxels true SURVIVED | warning.valid_range is not None => True
+L1028 _required_voxels unary SURVIVED | -math.inf => math.inf
+L1047 _repeated_wall_warnings true SURVIVED | w.quantity == VOXELS_ACROSS_WALL_QUANTITY => True
+L1048 _repeated_wall_warnings true SURVIVED | w.quantity == VOXELS_ACROSS_WALL_QUANTITY => True
+L1103 HotSpotConvergence.warnings dropR SURVIVED | _repeated_wall_warnings(self.study.coarse.warnings, self.coa => _repeated_wall_warnings(self.study.coarse.warnings, self.coa
+L1105 HotSpotConvergence.warnings swapargs SURVIVED | _repeated_wall_warnings(self.study.fine.warnings, self.fine. => _repeated_wall_warnings(self.fine.warnings, self.study.fine.
+L1106 HotSpotConvergence.warnings dropR SURVIVED | self.study.warnings + self.coarse.warnings + self.fine.warni => self.study.warnings + self.coarse.warnings
+L1140 hot_spot_convergence const SURVIVED | 1 => 2
+L1174 hot_spot_convergence false SURVIVED | not (math.isfinite(threshold_m) and threshold_m >= 0.0) => False
+L1174 hot_spot_convergence dropcond SURVIVED | math.isfinite(threshold_m) and threshold_m >= 0.0 => threshold_m >= 0.0
+L1174 hot_spot_convergence dropcond SURVIVED | math.isfinite(threshold_m) and threshold_m >= 0.0 => math.isfinite(threshold_m)
+L1175 hot_spot_convergence noraise SURVIVED | raise ValueError(f'min_prominence_m must be finite and >= 0, => pass
+L1177 hot_spot_convergence dropkw SURVIVED | alignment= in convergence_study(surface_mesh, spacing_m, ali => convergence_study(surface_mesh, spacing_m, min_voxels_across
+L1177 hot_spot_convergence dropkw SURVIVED | parallel= in convergence_study(surface_mesh, spacing_m, alig => convergence_study(surface_mesh, spacing_m, alignment=alignme
+
+## analysis.feeding_convergence
+L161 RouteComparison._fine_zone_texts bool SURVIVED | True => False
+L179 RouteComparison.agrees cmp SURVIVED | abs(self.deficit_change_m) <= self.limit_m => abs(self.deficit_change_m) < self.limit_m
+L189 RouteComparison.to_provenance true SURVIVED | self.coarse.fed => True
+L189 RouteComparison.to_provenance false SURVIVED | self.coarse.fed => False
+L190 RouteComparison.to_provenance true SURVIVED | self.fine.fed => True
+L190 RouteComparison.to_provenance false SURVIVED | self.fine.fed => False
+L244 FeedingRouteComparison.to_provenance false SURVIVED | self.fine is None => False
+L300 _equal_ways dropR SURVIVED | pairs | other_pairs => pairs
+L306 _equal_ways dropcond SURVIVED | neck is None or neck.neck_radius_uncertainty_m is None => neck.neck_radius_uncertainty_m is None
+L306 _equal_ways dropcond SURVIVED | neck is None or neck.neck_radius_uncertainty_m is None => neck is None
+L306 _equal_ways false SURVIVED | neck is None or neck.neck_radius_uncertainty_m is None => False
+L311 _equal_ways cmp SURVIVED | low_m <= other_high_m => low_m < other_high_m
+L311 _equal_ways cmp SURVIVED | other_low_m <= high_m => other_low_m < high_m
+L320 _cause true SURVIVED | equal is None => True
+L330 _cause bool SURVIVED | True => False
+L342 _cause bool SURVIVED | True => False
+L343 _cause dropcond SURVIVED | a is not None and b is not None and (pair not in _necks(anal => b is not None and pair not in _necks(analysis)
+L343 _cause dropcond SURVIVED | a is not None and b is not None and (pair not in _necks(anal => a is not None and pair not in _necks(analysis)
+L345 _cause true SURVIVED | contacts => True
+L367 _route_warning dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=FEEDING_
+L368 _route_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L382 _route_warning cmp SURVIVED | route.deficit_change_m > 0.0 => route.deficit_change_m >= 0.0
+L396 _route_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L421 _compare_route cmp SURVIVED | route.deficit_change_m > 0.0 => route.deficit_change_m >= 0.0
+L424 _compare_route dropcond SURVIVED | larger_range_m is not None and smaller.max_deficit_error_m i => smaller.max_deficit_error_m is not None
+L424 _compare_route dropcond SURVIVED | larger_range_m is not None and smaller.max_deficit_error_m i => larger_range_m is not None
+L434 _compare_route dropcond SURVIVED | route.agrees is False and (not route.same_route) => not route.same_route
+L434 _compare_route dropcond SURVIVED | route.agrees is False and (not route.same_route) => route.agrees is False
+L434 _compare_route true SURVIVED | route.agrees is False and (not route.same_route) => True
+L442 _same_zones dropcond SURVIVED | a is b or (a.zones.shape == b.zones.shape and len(a.hot_spot => a.zones.shape == b.zones.shape and len(a.hot_spots) == len(b
+L443 _same_zones dropcond SURVIVED | a.zones.shape == b.zones.shape and len(a.hot_spots) == len(b => a.zones.shape == b.zones.shape and all((b.zones[spot.index] 
+L445 _same_zones func SURVIVED | all((b.zones[spot.index] == spot.zone for spot in a.hot_spot => any((b.zones[spot.index] == spot.zone for spot in a.hot_spot
+L467 compare_feeding_routes swapargs SURVIVED | _same_zones(routes.analysis, comparison.coarse) => _same_zones(comparison.coarse, routes.analysis)
+L477 compare_feeding_routes true SURVIVED | len(lost) == 1 => True
+L477 compare_feeding_routes swapargs SURVIVED | map(str, lost) => map(lost, str)
+L482 compare_feeding_routes code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L497 compare_feeding_routes true SURVIVED | count => True
+L501 compare_feeding_routes false SURVIVED | routes.analysis is comparison.coarse => False
+L516 compare_feeding_routes code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+
+## analysis.distance_analysis
+L195 analyze_distance_field const SURVIVED | 1 => 2
+L228 analyze_distance_field true SURVIVED | isinstance(grid, VoxelGrid) => True
+L231 analyze_distance_field noraise SURVIVED | raise TypeError(f'analyze_distance_field takes a VoxelGrid o => pass
+L236 analyze_distance_field false SURVIVED | generated => False
+L246 analyze_distance_field cmp SURVIVED | generation_s >= 0.0 => generation_s > 0.0
+L254 analyze_distance_field bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L254 analyze_distance_field dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L270 analyze_distance_field dropcond SURVIVED | thickness is not None and source is not None and (minimum != => source is not None and minimum != generated.min_voxels_acros
+L270 analyze_distance_field dropcond SURVIVED | thickness is not None and source is not None and (minimum != => thickness is not None and minimum != generated.min_voxels_ac
+L270 analyze_distance_field dropcond SURVIVED | thickness is not None and source is not None and (minimum != => thickness is not None and source is not None
+L275 analyze_distance_field false SURVIVED | w.quantity != VOXELS_ACROSS_WALL_QUANTITY => False
+L287 analyze_distance_field dropkw SURVIVED | distance_m= in estimate_thinnest_wall(voxel_grid, distance_m => estimate_thinnest_wall(voxel_grid)
+L288 analyze_distance_field bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L288 analyze_distance_field dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L290 analyze_distance_field cmp SURVIVED | estimate is None => estimate is not None
+L290 analyze_distance_field true SURVIVED | estimate is None => True
+L290 analyze_distance_field false SURVIVED | estimate is None => False
+L293 analyze_distance_field delstmt SURVIVED | warnings.extend(hidden_section_warnings(estimate)) => pass
+L301 analyze_distance_field dropcond SURVIVED | generated is not None and generated.surface_mesh is not None => generated is not None and field.reference is DistanceReferen
+L307 analyze_distance_field dropcond SURVIVED | estimate is None and (not voxel_grid.mask.any()) => not voxel_grid.mask.any()
+L307 analyze_distance_field dropcond SURVIVED | estimate is None and (not voxel_grid.mask.any()) => estimate is None
+L307 analyze_distance_field func SURVIVED | voxel_grid.mask.any() => voxel_grid.mask.all()
+L308 analyze_distance_field dropcond SURVIVED | no_inside and (not any((w.quantity == 'inside_cells' for w i => no_inside
+L308 analyze_distance_field cmp SURVIVED | w.quantity == 'inside_cells' => w.quantity != 'inside_cells'
+L310 analyze_distance_field dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity='inside_
+L310 analyze_distance_field dropkw SURVIVED | valid_range= in RuleWarning(code=WarningCode.OUT_OF_RANGE, q => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity='inside_
+L311 analyze_distance_field code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L313 analyze_distance_field const SURVIVED | 0.0 => 1.0
+L314 analyze_distance_field const SURVIVED | 1.0 => 1.1
+L336 _body_gap_warning code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L352 _wall_source true SURVIVED | source == 'given' => True
+L354 _wall_source true SURVIVED | source == 'estimated' => True
+L356 _wall_source noraise uncovered | raise ValueError(f'unknown thinnest-wall source {source!r}') => pass
+
+## analysis.edt_field
+L79  const SURVIVED | 1.0 => 1.1
+L85  const SURVIVED | 0.25 => 0.275
+L96  const SURVIVED | 16.0 => 17.6
+L148 DistanceField bool SURVIVED | False => True
+L148 DistanceField dropkw SURVIVED | repr= in field(default=None, repr=False) => field(default=None)
+L158 DistanceField.__post_init__ delstmt SURVIVED | object.__setattr__(self, 'computed_dtype', dtype) => pass
+L191 DistanceField.rounding_rtol true SURVIVED | distance_m == 0.0 => True
+L194 DistanceField.rounding_rtol bin SURVIVED | low + np.asarray(self.grid.shape) * np.asarray(self.grid.spa => low - np.asarray(self.grid.shape) * np.asarray(self.grid.spa
+L194 DistanceField.rounding_rtol dropR SURVIVED | low + np.asarray(self.grid.shape) * np.asarray(self.grid.spa => low
+L194 DistanceField.rounding_rtol dropL SURVIVED | low + np.asarray(self.grid.shape) * np.asarray(self.grid.spa => np.asarray(self.grid.shape) * np.asarray(self.grid.spacing_m
+L194 DistanceField.rounding_rtol dropR SURVIVED | np.asarray(self.grid.shape) * np.asarray(self.grid.spacing_m => np.asarray(self.grid.shape)
+L194 DistanceField.rounding_rtol dropL SURVIVED | np.asarray(self.grid.shape) * np.asarray(self.grid.spacing_m => np.asarray(self.grid.spacing_m)
+L195 DistanceField.rounding_rtol func SURVIVED | np.maximum(np.abs(low), np.abs(high)).max() => np.maximum(np.abs(low), np.abs(high)).min()
+L195 DistanceField.rounding_rtol func SURVIVED | np.maximum(np.abs(low), np.abs(high)) => np.minimum(np.abs(low), np.abs(high))
+L195 DistanceField.rounding_rtol abs SURVIVED | np.abs(low) => low
+L195 DistanceField.rounding_rtol abs SURVIVED | np.abs(high) => high
+L196 DistanceField.rounding_rtol dropR SURVIVED | SURFACE_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) * l => SURFACE_ROUNDING_EPS64 * float(np.finfo(np.float64).eps)
+L196 DistanceField.rounding_rtol dropL SURVIVED | SURFACE_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) => float(np.finfo(np.float64).eps)
+L197 DistanceField.rounding_rtol dropR SURVIVED | 0.5 * eps + noise_m / abs(distance_m) => 0.5 * eps
+L197 DistanceField.rounding_rtol bin SURVIVED | noise_m / abs(distance_m) => noise_m * abs(distance_m)
+L197 DistanceField.rounding_rtol dropR SURVIVED | noise_m / abs(distance_m) => noise_m
+L197 DistanceField.rounding_rtol abs SURVIVED | abs(distance_m) => distance_m
+L198 DistanceField.rounding_rtol abs SURVIVED | abs(distance_m) => distance_m
+L203 exact_field_surface const SURVIVED | 1 => 2
+L216 exact_field_surface dropkw SURVIVED | threads= in shells_face_across_gap(surface_mesh, structure,  => shells_face_across_gap(surface_mesh, structure, surface, wid
+L221 exact_field_surface func SURVIVED | min(grid.spacing_m) => max(grid.spacing_m)
+L227 distance_field_m const SURVIVED | 1 => 2
+L265 distance_field_m delstmt SURVIVED | require_mesh_in_grid(surface_mesh, grid) => pass
+L266 distance_field_m dropkw SURVIVED | parallel= in exact_field_surface(grid, surface_mesh, paralle => exact_field_surface(grid, surface_mesh)
+L268 distance_field_m dropkw SURVIVED | parallel= in surface_distance(grid, surface_mesh, parallel=t => surface_distance(grid, surface_mesh, surface=surface)
+L268 distance_field_m dropkw SURVIVED | surface= in surface_distance(grid, surface_mesh, parallel=th => surface_distance(grid, surface_mesh, parallel=threads)
+L280 distance_field_m dropkw SURVIVED | order= in np.array(grid.mask, order='C', copy=True) => np.array(grid.mask, copy=True)
+L280 distance_field_m dropkw SURVIVED | copy= in np.array(grid.mask, order='C', copy=True) => np.array(grid.mask, order='C')
+L289 distance_field_m dropkw SURVIVED | surface_mesh= in DistanceField(grid=grid, values_m=values, c => DistanceField(grid=grid, values_m=values, computed_dtype=np.
+
+## analysis.feeding
+L192  cmp SURVIVED | (i, j, k) > (0, 0, 0) => (i, j, k) >= (0, 0, 0)
+L192  true SURVIVED | (i, j, k) > (0, 0, 0) => True
+L192  const SURVIVED | 0 => 1
+L196  bin SURVIVED | 1 << 18 => 1 >> 18
+L196  dropR SURVIVED | 1 << 18 => 1
+L196  const SURVIVED | 1 => 2
+L196  const SURVIVED | 18 => 19
+L385 FeedingAnalysis.unfed_zones true SURVIVED | not route.fed => True
+L432 _feeding_forest const SURVIVED | 1 => 2
+L435 _feeding_forest.find cmp timeout | root[i] != i => root[i] == i
+L435 _feeding_forest.find true timeout | root[i] != i => True
+L442 _feeding_forest const SURVIVED | 1 => 2
+L451 _feeding_forest false SURVIVED | a == 0 => False
+L459 _feeding_forest const SURVIVED | 0 => 1
+L461 _feeding_forest true timeout | frontier => True
+L465 _feeding_forest true timeout | other not in parent => True
+L483 _neck_voxels const SURVIVED | 1 => 2
+L484 _neck_voxels dropkw SURVIVED | dtype= in np.array([a * zone_count + b for a, b in necks], d => np.array([a * zone_count + b for a, b in necks])
+L485 _neck_voxels dropkw SURVIVED | dtype= in np.array(list(necks.values()), dtype=np.float64) => np.array(list(necks.values()))
+L489 _neck_voxels func SURVIVED | max(1, _BLOCK_CELLS // (shape[1] * shape[2])) => min(1, _BLOCK_CELLS // (shape[1] * shape[2]))
+L489 _neck_voxels const SURVIVED | 1 => 2
+L489 _neck_voxels bin SURVIVED | _BLOCK_CELLS // (shape[1] * shape[2]) => _BLOCK_CELLS * (shape[1] * shape[2])
+L489 _neck_voxels dropR SURVIVED | _BLOCK_CELLS // (shape[1] * shape[2]) => _BLOCK_CELLS
+L489 _neck_voxels dropR SURVIVED | shape[1] * shape[2] => shape[1]
+L489 _neck_voxels dropL SURVIVED | shape[1] * shape[2] => shape[2]
+L489 _neck_voxels const SURVIVED | 1 => 2
+L491 _neck_voxels.span const SURVIVED | 0 => 1
+L494 _neck_voxels.span true SURVIVED | high is None => True
+L498 _neck_voxels const SURVIVED | 0 => 1
+L498 _neck_voxels const SURVIVED | 0 => 1
+L499 _neck_voxels func SURVIVED | min(shape[0], i0 + rows) => max(shape[0], i0 + rows)
+L508 _neck_voxels bool SURVIVED | True => False
+L511 _neck_voxels bin SURVIVED | (here > 0) & (there > 0) & (here != there) => (here > 0) & (there > 0) | (here != there)
+L511 _neck_voxels dropR SURVIVED | (here > 0) & (there > 0) & (here != there) => (here > 0) & (there > 0)
+L511 _neck_voxels bin SURVIVED | (here > 0) & (there > 0) => (here > 0) | (there > 0)
+L511 _neck_voxels dropR SURVIVED | (here > 0) & (there > 0) => here > 0
+L511 _neck_voxels cmp SURVIVED | here > 0 => here >= 0
+L511 _neck_voxels cmp SURVIVED | there > 0 => there >= 0
+L512 _neck_voxels false SURVIVED | not cross.any() => False
+L513 _neck_voxels nojump SURVIVED | continue => pass
+L517 _neck_voxels swapargs SURVIVED | np.clip(np.searchsorted(wanted_keys, key), 0, wanted_keys.si => np.clip(0, np.searchsorted(wanted_keys, key), wanted_keys.si
+L520 _neck_voxels false SURVIVED | not hit.any() => False
+L521 _neck_voxels nojump SURVIVED | continue => pass
+L522 _neck_voxels bool SURVIVED | True => False
+L523 _neck_voxels bool SURVIVED | True => False
+L526 _neck_voxels cmp SURVIVED | za[hit] > zb[hit] => za[hit] >= zb[hit]
+L529 _neck_voxels bool SURVIVED | True => False
+L531 _neck_voxels dropcond SURVIVED | pair not in best or (f, s) < best[pair] => pair not in best
+L531 _neck_voxels true SURVIVED | pair not in best or (f, s) < best[pair] => True
+L531 _neck_voxels cmp SURVIVED | (f, s) < best[pair] => (f, s) <= best[pair]
+L531 _neck_voxels cmpneg SURVIVED | (f, s) < best[pair] => (f, s) >= best[pair]
+L543 _check_finite delstmt SURVIVED | values += [(f'the neck radius between zones {c.zone_a} and { => pass
+L571 _neck_geometry false SURVIVED | not far_zones => False
+L578 _neck_geometry cmp SURVIVED | far < near => far <= near
+L579 _neck_geometry cmp SURVIVED | far < near => far <= near
+L581 _neck_geometry dropkw SURVIVED | dtype= in np.asarray(grid.origin_m, dtype=np.float64) => np.asarray(grid.origin_m)
+L582 _neck_geometry dropkw SURVIVED | dtype= in np.asarray(grid.spacing_m, dtype=np.float64) => np.asarray(grid.spacing_m)
+L583 _neck_geometry dropkw SURVIVED | dtype= in np.array(far_flat, dtype=np.int64) => np.array(far_flat)
+L584 _neck_geometry dropkw SURVIVED | dtype= in np.array(near_flat, dtype=np.int64) => np.array(near_flat)
+L590 _neck_geometry bool SURVIVED | True => False
+L595 _neck_geometry const SURVIVED | 1 => 2
+L596 _neck_geometry const SURVIVED | 1 => 2
+L597 _neck_geometry const SURVIVED | 1 => 2
+L614 _largest_excess cmp SURVIVED | radius[zone] > radius[farthest] => radius[zone] >= radius[farthest]
+L614 _largest_excess false SURVIVED | radius[zone] > radius[farthest] => False
+L624 _inversion_tolerance_m dropL SURVIVED | DEFAULT_MIN_PROMINENCE_DIAGONALS * diagonal_m => diagonal_m
+L634 _neck_texts_mm unary SURVIVED | -math.inf => math.inf
+L637 _neck_texts_mm cmp timeout | (neck_text := f'{neck_mm:.{decimals}f}') == (peak_text := f' => (neck_text := f'{neck_mm:.{decimals}f}') != (peak_text := f'
+L637 _neck_texts_mm true timeout | (neck_text := f'{neck_mm:.{decimals}f}') == (peak_text := f' => True
+L638 _neck_texts_mm delstmt timeout | decimals += 1 => pass
+L695 feeding_routes const SURVIVED | 1 => 2
+L700 feeding_routes delstmt timeout | walk.append(parent[walk[-1]]) => pass
+L753 feeding_routes dropcond SURVIVED | radius[far] > radius[peak_zone] or (radius[far] == radius[pe => radius[far] > radius[peak_zone]
+L753 feeding_routes cmp SURVIVED | radius[far] > radius[peak_zone] => radius[far] >= radius[peak_zone]
+L754 feeding_routes dropcond SURVIVED | radius[far] == radius[peak_zone] and far < peak_zone => far < peak_zone
+L754 feeding_routes dropcond SURVIVED | radius[far] == radius[peak_zone] and far < peak_zone => radius[far] == radius[peak_zone]
+L754 feeding_routes cmp SURVIVED | radius[far] == radius[peak_zone] => radius[far] != radius[peak_zone]
+L754 feeding_routes cmp SURVIVED | far < peak_zone => far <= peak_zone
+L754 feeding_routes cmpneg SURVIVED | far < peak_zone => far >= peak_zone
+L758 feeding_routes true SURVIVED | check is None => True
+L761 feeding_routes dropkw SURVIVED | neck_radius_uncertainty_m= in NeckCheck(near_zone=parent[far => NeckCheck(near_zone=parent[far], far_zone=far, neck_radius_m
+L779 feeding_routes cmp SURVIVED | excess_m > inversion_tolerance_m => excess_m >= inversion_tolerance_m
+L790 feeding_routes func SURVIVED | max(checks, key=lambda check: check.deficit_m) => min(checks, key=lambda check: check.deficit_m)
+L791 feeding_routes bin SURVIVED | value * 1000.0 => value / 1000.0
+L791 feeding_routes dropR SURVIVED | value * 1000.0 => value
+L791 feeding_routes dropL SURVIVED | value * 1000.0 => 1000.0
+L791 feeding_routes const SURVIVED | 1000.0 => 1100.0
+L807 feeding_routes dropcond SURVIVED | undecided is not None and f'{excess_m * 1000.0:.2f}' != '0.0 => f'{excess_m * 1000.0:.2f}' != '0.00'
+
+## workflow.gating
+L221  const SURVIVED | 1e-06 => 1.1e-06
+L226  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L314  dropR SURVIVED | SqrtMassPourTime | ChartPourTime | ManualPourTime => SqrtMassPourTime | ChartPourTime
+L314  dropR SURVIVED | SqrtMassPourTime | ChartPourTime => SqrtMassPourTime
+L555 _Steps.warn bool SURVIVED | True => False
+L686 calculate_gating dropkw SURVIVED | dtype= in np.asarray(up, dtype=np.float64) => np.asarray(up)
+L687 calculate_gating abs SURVIVED | np.abs(mesh.vertices_m) => mesh.vertices_m
+L694 calculate_gating cmp SURVIVED | level - head >= -tolerance => level - head > -tolerance
+L696 calculate_gating bool SURVIVED | True => False
+L707 calculate_gating delstmt SURVIVED | steps.take(snapped_result) => pass
+L747 _checked_ingates cmp SURVIVED | 1 <= len(ingates) <= MAX_COUNT => 1 <= len(ingates) < MAX_COUNT
+L750 _checked_ingates cmp SURVIVED | ingate.area_m2 is None => ingate.area_m2 is not None
+L757 _for_comparison emptykw SURVIVED | Result[float](value=result.value, unit=result.unit, warnings => Result[float](value=result.value, unit=result.unit, warnings
+L784 _mass_warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.LOW_CONFIDENCE, quant => RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity=RISER_
+L795 _mass_warnings cmp timeout | fill_head.filled_volume_fraction < 1.0 => fill_head.filled_volume_fraction <= 1.0
+L795 _mass_warnings true timeout | fill_head.filled_volume_fraction < 1.0 => True
+L795 _mass_warnings const timeout | 1.0 => 1.1
+L805 _mass_warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.LOW_CONFIDENCE, quant => RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity=POURED
+L824 _share_text true timeout | float(format_significant(share, digits)) >= 1.0 => True
+L825 _share_text delstmt timeout | digits += 1 => pass
+L825 _share_text const SURVIVED | 1 => 2
+L835 _level_warnings dropkw SURVIVED | key= in max(levels, key=abs) => max(levels)
+L836 _level_warnings cmp SURVIVED | abs(farthest) > tolerance_m => abs(farthest) >= tolerance_m
+L839 _level_warnings cmp SURVIVED | abs(level) <= tolerance_m => abs(level) < tolerance_m
+L839 _level_warnings abs SURVIVED | abs(level) => level
+L843 _level_warnings cmp SURVIVED | high - low <= tolerance_m => high - low < tolerance_m
+L870 _level_warnings swapargs SURVIVED | math.nextafter(-tolerance_m, -math.inf) => math.nextafter(-math.inf, -tolerance_m)
+L870 _level_warnings unary SURVIVED | -math.inf => math.inf
+L892 _pour_time dropR SURVIVED | float | None => float
+L916 _pour_time dropR SURVIVED | float | None => float
+L986 _velocities false SURVIVED | not any(left_out) => False
+L992 _velocities true SURVIVED | flow_split is not None => True
+L1010 _velocities true SURVIVED | warning.quantity == INGATE_VELOCITY_QUANTITY => True
+L1017 _velocities emptykw SURVIVED | Result[IngateVelocities](value=result.value, unit=result.uni => Result[IngateVelocities](value=result.value, unit=result.uni
+L1082 _sizing true SURVIVED | entered => True
+L1098 _sizing true SURVIVED | any(left_out) => True
+L1100 _sizing true SURVIVED | entered or any(left_out) => True
+L1112 _sizing false SURVIVED | capacity is None => False
+L1113 _sizing false SURVIVED | capacity is None => False
+L1114 _sizing false SURVIVED | ratio is None => False
+L1115 _sizing false SURVIVED | ratio is None => False
+L1151 _smallest_element dropkw SURVIVED | rel_tol= in math.isclose(size, smallest, rel_tol=_AREA_RTOL) => math.isclose(size, smallest)
+L1183 _area_above_surface_warnings cmp SURVIVED | total <= surface_m2 => total < surface_m2
+L1183 _area_above_surface_warnings dropkw SURVIVED | rel_tol= in math.isclose(total, surface_m2, rel_tol=_AREA_RT => math.isclose(total, surface_m2)
+L1208 _different_area_texts swapargs SURVIVED | _different_digits(first_m2, second_m2) => _different_digits(second_m2, first_m2)
+L1219 _different_digits true timeout | format_significant(first_m2, digits) == format_significant(s => True
+L1220 _different_digits delstmt timeout | digits += 1 => pass
+L1233 _open_area_warnings false timeout | total >= choke_m2 or math.isclose(total, choke_m2, rel_tol=_ => False
+L1233 _open_area_warnings cmp SURVIVED | total >= choke_m2 => total > choke_m2
+L1233 _open_area_warnings dropkw SURVIVED | rel_tol= in math.isclose(total, choke_m2, rel_tol=_AREA_RTOL => math.isclose(total, choke_m2)
+L1269 _entered_area_warnings false timeout | math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL) => False
+L1269 _entered_area_warnings dropkw SURVIVED | rel_tol= in math.isclose(smallest, choke_m2, rel_tol=_AREA_R => math.isclose(smallest, choke_m2)
+L1271 _entered_area_warnings cmp SURVIVED | smallest < choke_m2 => smallest <= choke_m2
+L1272 _entered_area_warnings swapargs SURVIVED | _different_digits(smallest, choke_m2) => _different_digits(choke_m2, smallest)
+L1281 _entered_area_warnings true SURVIVED | areas.choke is GatingElement.INGATE => True
+
+## workflow.project_merge
+L78  dropR SURVIVED | MoldSetting | str | None => MoldSetting | str
+L78  dropR SURVIVED | MoldSetting | str => MoldSetting
+L98 SettingConflictError.__init__ delstmt SURVIVED | super().__init__(f'changed in the file and in the program, t => pass
+L139 merge_stored_analyses swapargs SURVIVED | _check_same_model(on_disk, held) => _check_same_model(held, on_disk)
+L146 merge_stored_analyses false SURVIVED | record in disk_analyses => False
+L147 merge_stored_analyses nojump SURVIVED | continue => pass
+L149 merge_stored_analyses true SURVIVED | name is not None => True
+L155 merge_stored_analyses dropcond SURVIVED | name in files and files[name] != content => name in files
+L155 merge_stored_analyses true SURVIVED | name in files and files[name] != content => True
+L158 merge_stored_analyses dropcond SURVIVED | record.results_file or name => record.results_file
+L215 _setting_value false SURVIVED | model is None => False
+L229 _with_setting_of dropcond SURVIVED | ours is None or theirs is None => theirs is None
+L229 _with_setting_of dropcond SURVIVED | ours is None or theirs is None => ours is None
+L229 _with_setting_of false SURVIVED | ours is None or theirs is None => False
+L255 _stored_results_file dropcond SURVIVED | stored_name is not None and stored.model_copy(update={'resul => stored.model_copy(update={'results_file': record.results_fil
+L255 _stored_results_file dropcond SURVIVED | stored_name is not None and stored.model_copy(update={'resul => stored_name is not None and stored.model_copy(update={'resul
+L272 check_same_model swapargs SURVIVED | _check_same_model(on_disk, held) => _check_same_model(held, on_disk)
+L277 _check_same_model dropcond SURVIVED | _model_identity(disk_model) != _model_identity(held_model) o => _model_bytes(on_disk, disk_model) != _model_bytes(held, held
+L277 _check_same_model dropcond SURVIVED | _model_identity(disk_model) != _model_identity(held_model) o => _model_identity(disk_model) != _model_identity(held_model)
+L288 _model_identity cmp SURVIVED | model is not None => model is None
+L288 _model_identity true SURVIVED | model is not None => True
+L288 _model_identity false SURVIVED | model is not None => False
+L292 _model_bytes cmp SURVIVED | model is not None => model is None
+L292 _model_bytes true SURVIVED | model is not None => True
+L292 _model_bytes false SURVIVED | model is not None => False
+
+## workflow.hot_spots
+L243 FeedingZone.to_provenance dropkw SURVIVED | mode= in warning.model_dump(mode='json') => warning.model_dump()
+L323 FeedingZoneAnalysis.to_provenance dropkw SURVIVED | mode= in warning.model_dump(mode='json') => warning.model_dump()
+L372 analyze_hot_spots cmp SURVIVED | field.surface_mesh is None => field.surface_mesh is not None
+L372 analyze_hot_spots true SURVIVED | field.surface_mesh is None => True
+L372 analyze_hot_spots false SURVIVED | field.surface_mesh is None => False
+L379 analyze_hot_spots bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L379 analyze_hot_spots dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L386 analyze_hot_spots dropkw SURVIVED | attribution= in zone_moduli(hot_spots, mesh, reference_volum => zone_moduli(hot_spots, mesh, reference_volume_m3=reference_v
+L386 analyze_hot_spots dropkw SURVIVED | volumes= in zone_moduli(hot_spots, mesh, reference_volume_m3 => zone_moduli(hot_spots, mesh, reference_volume_m3=reference_v
+L395 analyze_hot_spots bool SURVIVED | True => False
+L398 analyze_hot_spots bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L398 analyze_hot_spots dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L406 analyze_hot_spots bool SURVIVED | True => False
+L418 analyze_hot_spots dropkw SURVIVED | requested_min_prominence_m= in FeedingZoneAnalysis(hot_spots => FeedingZoneAnalysis(hot_spots=hot_spots, moduli=moduli, zone
+L426 analyze_hot_spots true SURVIVED | min_prominence_m is None => True
+L442 _check_mesh_bounds false SURVIVED | occupied.size == 0 => False
+L442 _check_mesh_bounds const SURVIVED | 0 => 1
+L444 _check_mesh_bounds const SURVIVED | 0 => 1
+L446 _check_mesh_bounds const SURVIVED | 0 => 1
+L447 _check_mesh_bounds cmp SURVIVED | outside > tolerance => outside >= tolerance
+L466 _reference_volume dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=ZONE_REF
+L466 _reference_volume dropkw SURVIVED | valid_range= in RuleWarning(code=WarningCode.OUT_OF_RANGE, q => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=ZONE_REF
+L467 _reference_volume code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L469 _reference_volume true SURVIVED | math.isfinite(volume) => True
+L469 _reference_volume false SURVIVED | math.isfinite(volume) => False
+L470 _reference_volume const SURVIVED | 0.0 => 1.0
+L483 _reference_volume false SURVIVED | structure.face_weights is None => False
+L484 _reference_volume swapret uncovered | return (None, (unknown_volume_warning('the zone moduli'),)) => return ((unknown_volume_warning('the zone moduli'),), None)
+L488 _reference_volume dropcond SURVIVED | math.isfinite(volume) and volume > 0.0 => volume > 0.0
+L488 _reference_volume cmp SURVIVED | volume > 0.0 => volume >= 0.0
+L490 _reference_volume dropkw SURVIVED | valid_range= in RuleWarning(code=WarningCode.OUT_OF_RANGE, q => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=ZONE_REF
+L491 _reference_volume code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L493 _reference_volume true SURVIVED | math.isfinite(volume) => True
+L494 _reference_volume const SURVIVED | 0.0 => 1.0
+L505 _reference_volume dropcond SURVIVED | reference_m3 is not None and reference_m3 > 0.0 => reference_m3 is not None
+L505 _reference_volume cmp SURVIVED | reference_m3 > 0.0 => reference_m3 >= 0.0
+L528 _feeding_zone false SURVIVED | modulus.region != spot.zone => False
+L529 _feeding_zone noraise uncovered | raise RuntimeError(f'modulus of region {modulus.region} give => pass
+
+## workflow.distance_analysis
+L152  const SURVIVED | 1980 => 1981
+L152  const SURVIVED | 1 => 2
+L152  const SURVIVED | 1 => 2
+L152  const SURVIVED | 0 => 1
+L152  const SURVIVED | 0 => 1
+L152  const SURVIVED | 0 => 1
+L195 analyze_casting_model const SURVIVED | 1 => 2
+L217 analyze_casting_model delstmt SURVIVED | _check_positive('spacing_m', spacing_m) => pass
+L218 analyze_casting_model delstmt SURVIVED | _check_positive('thinnest_wall_m', thinnest_wall_m) => pass
+L222 analyze_casting_model dropkw SURVIVED | thinnest_wall_m= in generate_voxel_grid(mesh, spacing_m, thi => generate_voxel_grid(mesh, spacing_m, parallel=parallel)
+L222 analyze_casting_model dropkw SURVIVED | parallel= in generate_voxel_grid(mesh, spacing_m, thinnest_w => generate_voxel_grid(mesh, spacing_m, thinnest_wall_m=thinnes
+L225 analyze_casting_model bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L225 analyze_casting_model dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L228 analyze_casting_model dropkw SURVIVED | parallel= in analyze_distance_field(generated, grid_generati => analyze_distance_field(generated, grid_generation_s=grid_s)
+L237 analyze_casting_model true SURVIVED | reference_warnings => True
+L239 analyze_casting_model bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L239 analyze_casting_model dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L259 _reference_volume false SURVIVED | fill is None => False
+L261 _reference_volume dropcond uncovered | math.isfinite(volume) and volume > 0.0 => volume > 0.0
+L261 _reference_volume dropcond uncovered | math.isfinite(volume) and volume > 0.0 => math.isfinite(volume)
+L261 _reference_volume true uncovered | math.isfinite(volume) and volume > 0.0 => True
+L261 _reference_volume false uncovered | math.isfinite(volume) and volume > 0.0 => False
+L261 _reference_volume cmp uncovered | volume > 0.0 => volume >= 0.0
+L261 _reference_volume cmpneg uncovered | volume > 0.0 => volume <= 0.0
+L261 _reference_volume const uncovered | 0.0 => 1.0
+L261 _reference_volume swapret uncovered | return (volume if math.isfinite(volume) and volume > 0.0 els => return ((), volume if math.isfinite(volume) and volume > 0.0
+L263 _reference_volume dropcond SURVIVED | reference_m3 is not None and reference_m3 > 0.0 => reference_m3 is not None
+L263 _reference_volume false SURVIVED | reference_m3 is not None and reference_m3 > 0.0 => False
+L263 _reference_volume cmp SURVIVED | reference_m3 > 0.0 => reference_m3 >= 0.0
+L263 _reference_volume cmpneg SURVIVED | reference_m3 > 0.0 => reference_m3 <= 0.0
+L263 _reference_volume const SURVIVED | 0.0 => 1.0
+L288 union_reference_volume cmp SURVIVED | volume > 0.0 => volume >= 0.0
+L304 modulus_record dropkw SURVIVED | region= in ModulusRecord(method=MODULUS_METHOD, version=MODU => ModulusRecord(method=MODULUS_METHOD, version=MODULUS_METHOD_
+L304 modulus_record dropkw SURVIVED | contact_area_m2= in ModulusRecord(method=MODULUS_METHOD, ver => ModulusRecord(method=MODULUS_METHOD, version=MODULUS_METHOD_
+L304 modulus_record dropkw SURVIVED | unattributed_area_m2= in ModulusRecord(method=MODULUS_METHOD => ModulusRecord(method=MODULUS_METHOD, version=MODULUS_METHOD_
+L327 format_megabytes const SURVIVED | 7 => 8
+L389 run_distance_analysis const SURVIVED | 1 => 2
+L432 run_distance_analysis delstmt SURVIVED | _check_positive('thinnest_wall_m', thinnest_wall_m) => pass
+L437 run_distance_analysis false SURVIVED | reference is None => False
+L438 run_distance_analysis noraise SURVIVED | raise ValueError(f'project {loaded.project.name!r} has no ca => pass
+L443 run_distance_analysis dropkw SURVIVED | now= in import_casting_model_from_project(loaded, registry,  => import_casting_model_from_project(loaded, registry)
+L444 run_distance_analysis bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L444 run_distance_analysis dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L446 run_distance_analysis dropkw SURVIVED | thinnest_wall_m= in analyze_casting_model(imported.mesh, spa => analyze_casting_model(imported.mesh, spacing_m, parallel=par
+L446 run_distance_analysis dropkw SURVIVED | parallel= in analyze_casting_model(imported.mesh, spacing_m, => analyze_casting_model(imported.mesh, spacing_m, thinnest_wal
+L455 run_distance_analysis false SURVIVED | generated is None => False
+L456 run_distance_analysis noraise uncovered | raise RuntimeError('the analysis carries no generated grid') => pass
+L465 run_distance_analysis bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L465 run_distance_analysis dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L529 run_distance_analysis dropcond SURVIVED | exc.size_bytes is None or exc.limit_bytes is None => exc.limit_bytes is None
+L529 run_distance_analysis dropcond SURVIVED | exc.size_bytes is None or exc.limit_bytes is None => exc.size_bytes is None
+L529 run_distance_analysis false SURVIVED | exc.size_bytes is None or exc.limit_bytes is None => False
+L530 run_distance_analysis noraise uncovered | raise => pass
+L554 _read_again swapargs SURVIVED | check_same_model(current, loaded) => check_same_model(loaded, current)
+L576 read_distance_field bool SURVIVED | False => True
+L576 read_distance_field dropkw SURVIVED | allow_pickle= in np.load(io.BytesIO(loaded.files[record.resu => np.load(io.BytesIO(loaded.files[record.results_file]))
+L599 load_distance_field dropL SURVIVED | DISTANCE_FIELD_ARRAYS + (() if from_voxel_centers else (DIST => () if from_voxel_centers else (DISTANCE_REFERENCE_ARRAY,)
+L606 load_distance_field dropcond SURVIVED | values.ndim != 3 or (isinstance(shape, list) and list(values => isinstance(shape, list) and list(values.shape) != shape
+L606 load_distance_field dropcond SURVIVED | isinstance(shape, list) and list(values.shape) != shape => list(values.shape) != shape
+L614 load_distance_field bool SURVIVED | False => True
+L636 next_results_file cmp timeout | (name := f'{RESULTS_DIR}{_RESULTS_FILE_STEM}_{index:03d}.npz => (name := f'{RESULTS_DIR}{_RESULTS_FILE_STEM}_{index:03d}.npz
+L636 next_results_file true timeout | (name := f'{RESULTS_DIR}{_RESULTS_FILE_STEM}_{index:03d}.npz => True
+L637 next_results_file delstmt timeout | index += 1 => pass
+L647 _distance_field_npz dropkw SURVIVED | dtype= in np.asarray(grid.origin_m, dtype=np.float64) => np.asarray(grid.origin_m)
+L648 _distance_field_npz dropkw SURVIVED | dtype= in np.asarray(grid.spacing_m, dtype=np.float64) => np.asarray(grid.spacing_m)
+L654 _distance_field_npz dropkw SURVIVED | date_time= in zipfile.ZipInfo(f'{name}.npy', date_time=_FIXE => zipfile.ZipInfo(f'{name}.npy')
+L656 _distance_field_npz bin SURVIVED | 420 << 16 => 420 >> 16
+L656 _distance_field_npz dropR SURVIVED | 420 << 16 => 420
+L656 _distance_field_npz const SURVIVED | 420 => 421
+L656 _distance_field_npz const SURVIVED | 16 => 17
+L657 _distance_field_npz bool SURVIVED | True => False
+L657 _distance_field_npz dropkw SURVIVED | force_zip64= in archive.open(info, 'w', force_zip64=True) => archive.open(info, 'w')
+L658 _distance_field_npz bool SURVIVED | False => True
+L658 _distance_field_npz dropkw SURVIVED | allow_pickle= in np.lib.format.write_array(handle, np.ascont => np.lib.format.write_array(handle, np.ascontiguousarray(array
+L663 _wall_source false SURVIVED | source == 'given' => False
+L665 _wall_source true SURVIVED | source == 'estimated' => True
+L667 _wall_source cmp uncovered | source is None => source is not None
+L667 _wall_source true uncovered | source is None => True
+L667 _wall_source false uncovered | source is None => False
+L669 _wall_source noraise uncovered | raise ValueError(f'unknown thinnest-wall source {source!r}') => pass
+L678 _rule_warning dropkw SURVIVED | unit= in AnalysisWarning(code=warning.code.value, message=wa => AnalysisWarning(code=warning.code.value, message=warning.mes
+L685 _rule_warning false SURVIVED | valid is not None => False
+
+## workflow.model_import
+L61  bin SURVIVED | 1024 ** 2 => 1024 * 2
+L61  dropR SURVIVED | 1024 ** 2 => 1024
+L61  const SURVIVED | 1024 => 1025
+L61  const SURVIVED | 2 => 3
+L81  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L149 require_casting_model_file noraise uncovered | raise => pass
+L205 import_casting_model delstmt SURVIVED | registry.reader_for(file_path) => pass
+L295 create_project_from_import swapargs SURVIVED | _same_file(target, result.source_path) => _same_file(result.source_path, target)
+L302 create_project_from_import dropcond SURVIVED | error.strerror or str(error) => str(error)
+L302 create_project_from_import dropcond SURVIVED | error.strerror or str(error) => error.strerror
+L335 _same_file swapargs SURVIVED | os.path.samefile(first, second) => os.path.samefile(second, first)
+L380 import_casting_model_from_project const SURVIVED | 1 => 2
+L382 import_casting_model_from_project cmp SURVIVED | reference.original_units in LENGTH_UNITS => reference.original_units not in LENGTH_UNITS
+L383 import_casting_model_from_project dropcond SURVIVED | known or not reader.declares_units => not reader.declares_units
+L383 import_casting_model_from_project dropcond SURVIVED | known or not reader.declares_units => known
+L383 import_casting_model_from_project true SURVIVED | known or not reader.declares_units => True
+L383 import_casting_model_from_project not SURVIVED | not reader.declares_units => reader.declares_units
+L388 import_casting_model_from_project dropkw SURVIVED | dir= in tempfile.TemporaryDirectory(prefix='mrfoundry-model- => tempfile.TemporaryDirectory(prefix='mrfoundry-model-')
+L392 import_casting_model_from_project dropkw SURVIVED | now= in import_casting_model(model_path, unit, registry=regi => import_casting_model(model_path, unit, registry=registry)
+L408 _blames_directory false SURVIVED | isinstance(named, (str, bytes)) => False
+L421 _temporary_folder_error true SURVIVED | model_path is not None => True
+L428 _temporary_folder_error false SURVIVED | folder is None => False
+L429 _temporary_folder_error false SURVIVED | folder is None => False
+L440 _name_member const SURVIVED | 1 => 2
+L440 _name_member const SURVIVED | 1 => 2
+L447 _check_stored_scale dropcond SURVIVED | result.source_unit == reference.original_units and math.iscl => math.isclose(result.scale_to_m, reference.scale_to_m, rel_to
+L447 _check_stored_scale dropkw SURVIVED | rel_tol= in math.isclose(result.scale_to_m, reference.scale_ => math.isclose(result.scale_to_m, reference.scale_to_m)
+L499 _safe_file_name const SURVIVED | 1 => 2
+L501 _safe_file_name dropR SURVIVED | max_length - 1 => max_length
+L501 _safe_file_name const SURVIVED | 1 => 2
+L527 tool_versions nojump SURVIVED | continue => pass
+
+## workflow.hot_spot_check
+L168  const SURVIVED | 3.5 => 3.8500000000000005
+L179  const SURVIVED | 1e-06 => 1.1e-06
+L182  const SURVIVED | 2.0 => 2.2
+L182  const SURVIVED | 1.0 => 1.1
+L469 _plain dropR SURVIVED | tuple | list => tuple
+L471 _plain false SURVIVED | isinstance(value, StrEnum) => False
+L528 check_hot_spots cmp SURVIVED | np.array(position_reach_m(analysis)) > compact_m => np.array(position_reach_m(analysis)) >= compact_m
+L550 check_hot_spots const SURVIVED | 1 => 2
+L595 _places_m bool SURVIVED | True => False
+L603 _places_m cmp SURVIVED | values_m >= radius_m * (1.0 - analysis.field.rounding_rtol(r => values_m > radius_m * (1.0 - analysis.field.rounding_rtol(ra
+L603 _places_m cmpneg SURVIVED | values_m >= radius_m * (1.0 - analysis.field.rounding_rtol(r => values_m < radius_m * (1.0 - analysis.field.rounding_rtol(ra
+L603 _places_m dropR SURVIVED | radius_m * (1.0 - analysis.field.rounding_rtol(radius_m)) => radius_m
+L603 _places_m dropR SURVIVED | 1.0 - analysis.field.rounding_rtol(radius_m) => 1.0
+L621 _covered_shares bool SURVIVED | True => False
+L631 _away_m false SURVIVED | len(place_m) == 1 => False
+L631 _away_m const SURVIVED | 1 => 2
+L632 _away_m dropkw SURVIVED | dtype= in np.asarray(np.linalg.norm(points_m - place_m[0], a => np.asarray(np.linalg.norm(points_m - place_m[0], axis=1))
+L635 _away_m dropkw SURVIVED | dtype= in np.asarray(cKDTree(place_m).query(points_m)[0], dt => np.asarray(cKDTree(place_m).query(points_m)[0])
+L669 _why_of_another_run const SURVIVED | 1 => 2
+L675 _why_of_another_run cmp SURVIVED | int(last.cells[-1]) >= solid_s.size => int(last.cells[-1]) > solid_s.size
+L678 _why_of_another_run func SURVIVED | np.any(times < last.seen_s - slack_s) => np.all(times < last.seen_s - slack_s)
+L678 _why_of_another_run cmp SURVIVED | times < last.seen_s - slack_s => times <= last.seen_s - slack_s
+L695 _melted_again cmp SURVIVED | solid_s <= solid_by_s => solid_s < solid_by_s
+L717 _goes_on_beyond const SURVIVED | 0.5 => 0.55
+L721 _goes_on_beyond cmp SURVIVED | beyond_m > grid.spacing_m[axis] => beyond_m >= grid.spacing_m[axis]
+L741 _check_same_casting true SURVIVED | c.is_metal => True
+L743 _check_same_casting false SURVIVED | not casting.any() => False
+L744 _check_same_casting noraise uncovered | raise ValueError('the run has no cells of a casting') => pass
+L746 _check_same_casting swapargs SURVIVED | _cells_coincide(grid, domain) => _cells_coincide(domain, grid)
+L760 _check_same_casting false SURVIVED | not only.any() => False
+L761 _check_same_casting nojump SURVIVED | continue => pass
+L763 _check_same_casting const SURVIVED | 1 => 2
+L765 _check_same_casting cmp SURVIVED | thick_m > limit_m => thick_m >= limit_m
+L781 _cells_coincide false SURVIVED | not np.allclose(one.spacing_m, other.spacing_m, rtol=SAME_GR => False
+L781 _cells_coincide const SURVIVED | 0.0 => 1.0
+L781 _cells_coincide dropkw SURVIVED | rtol= in np.allclose(one.spacing_m, other.spacing_m, rtol=SA => np.allclose(one.spacing_m, other.spacing_m, atol=0.0)
+L781 _cells_coincide dropkw SURVIVED | atol= in np.allclose(one.spacing_m, other.spacing_m, rtol=SA => np.allclose(one.spacing_m, other.spacing_m, rtol=SAME_GRID_R
+L782 _cells_coincide bool SURVIVED | False => True
+L783 _cells_coincide bin SURVIVED | np.asarray(one.origin_m) - np.asarray(other.origin_m) => np.asarray(one.origin_m) + np.asarray(other.origin_m)
+L783 _cells_coincide dropR SURVIVED | np.asarray(one.origin_m) - np.asarray(other.origin_m) => np.asarray(one.origin_m)
+L784 _cells_coincide cmp SURVIVED | np.abs(offset - np.round(offset)) <= SAME_GRID_RTOL => np.abs(offset - np.round(offset)) < SAME_GRID_RTOL
+L784 _cells_coincide abs SURVIVED | np.abs(offset - np.round(offset)) => offset - np.round(offset)
+L797 _cells_at swapargs SURVIVED | np.clip(cell, 0, at.shape[axis] - 1) => np.clip(0, cell, at.shape[axis] - 1)
+L824 _zones_on false SURVIVED | not np.any(casting & (zones == 0)) => False
+L824 _zones_on bin SURVIVED | casting & (zones == 0) => casting | (zones == 0)
+L824 _zones_on dropR SURVIVED | casting & (zones == 0) => casting
+L824 _zones_on cmp SURVIVED | zones == 0 => zones != 0
+L824 _zones_on const SURVIVED | 0 => 1
+L833 _zones_on bin SURVIVED | casting[box] & (inner == 0) & (away_m <= limit_m) => casting[box] & (inner == 0) | (away_m <= limit_m)
+L833 _zones_on dropR SURVIVED | casting[box] & (inner == 0) & (away_m <= limit_m) => casting[box] & (inner == 0)
+L833 _zones_on bin SURVIVED | casting[box] & (inner == 0) => casting[box] | (inner == 0)
+L833 _zones_on dropR SURVIVED | casting[box] & (inner == 0) => casting[box]
+L833 _zones_on cmp SURVIVED | away_m <= limit_m => away_m < limit_m
+L851 _surroundings false SURVIVED | not cells.any() => False
+L852 _surroundings nojump SURVIVED | continue => pass
+L859 _surroundings dropR SURVIVED | other[1:] & ~other[:-1] & (zone[:-1] > 0) => other[1:] & ~other[:-1]
+L859 _surroundings dropR SURVIVED | other[1:] & ~other[:-1] => other[1:]
+L859 _surroundings cmp SURVIVED | zone[:-1] > 0 => zone[:-1] >= 0
+L889 _sand_gaps const SURVIVED | 1 => 2
+L894 _sand_gaps false SURVIVED | not len(middle) => False
+L908 _sand_gaps dropR SURVIVED | way * (1.0 + edges * edge_m / away_m)[:, None] + 0.5 => way * (1.0 + edges * edge_m / away_m)[:, None]
+L908 _sand_gaps const SURVIVED | 0.5 => 0.55
+L909 _sand_gaps cmp SURVIVED | there >= 0 => there > 0
+L909 _sand_gaps const SURVIVED | 0 => 1
+L918 _sand_gaps dropkw SURVIVED | mode= in np.pad(to_metal_m, 1, mode='edge') => np.pad(to_metal_m, 1)
+L923 _sand_gaps bin SURVIVED | SAME_GRID_RTOL * away_m => SAME_GRID_RTOL / away_m
+L923 _sand_gaps dropR SURVIVED | SAME_GRID_RTOL * away_m => SAME_GRID_RTOL
+L924 _sand_gaps dropR SURVIVED | (one_m <= away_m + rounding) | (opposite_m >= away_m - round => one_m <= away_m + rounding
+L924 _sand_gaps cmp SURVIVED | one_m <= away_m + rounding => one_m < away_m + rounding
+L924 _sand_gaps dropR SURVIVED | away_m + rounding => away_m
+L924 _sand_gaps cmp SURVIVED | opposite_m >= away_m - rounding => opposite_m > away_m - rounding
+L924 _sand_gaps bin SURVIVED | away_m - rounding => away_m + rounding
+L924 _sand_gaps dropR SURVIVED | away_m - rounding => away_m
+L936 _last_cells bin SURVIVED | last.solid_by_s + case.slack_s => last.solid_by_s - case.slack_s
+L936 _last_cells dropR SURVIVED | last.solid_by_s + case.slack_s => last.solid_by_s
+L937 _last_cells func SURVIVED | known.any() => known.all()
+L939 _last_cells cmp SURVIVED | times >= times[known].max() - case.slack_s => times > times[known].max() - case.slack_s
+L945 _distances_m const SURVIVED | 0 => 1
+L945 _distances_m const SURVIVED | 0 => 1
+L945 _distances_m swapret SURVIVED | return (np.empty((len(case.places_m), 0)), np.empty((len(cas => return (np.empty((len(case.places_m), 0)), np.empty((len(cas
+L964 _match false SURVIVED | not allowed.any() => False
+L971 _match const SURVIVED | 1.0 => 1.1
+L972 _match func SURVIVED | min(distance_m.shape) => max(distance_m.shape)
+L972 _match const SURVIVED | 1 => 2
+L975 _match bool SURVIVED | True => False
+L983 _compare dropkw SURVIVED | dtype= in np.array([_all_melted_again(case, region) for regi => np.array([_all_melted_again(case, region) for region in soli
+L1038 _verdict func SURVIVED | all((pair.tested for pair in pairs)) => any((pair.tested for pair in pairs))
+L1052 _zones_held dropR SURVIVED | set(np.unique(case.zones.reshape(-1)[np.concatenate(cells)]) => set(np.unique(case.zones.reshape(-1)[np.concatenate(cells)])
+L1052 _zones_held const SURVIVED | 1 => 2
+L1072 _pair cmp SURVIVED | RADIUS_SHARE * spot.inscribed_radius_m <= case.grid_limit_m => RADIUS_SHARE * spot.inscribed_radius_m < case.grid_limit_m
+L1073 _pair cmp SURVIVED | distance_m > tolerance_m - case.grid_limit_m => distance_m >= tolerance_m - case.grid_limit_m
+L1086 _all_melted_again dropR SURVIVED | last.solid_by_s + case.slack_s => last.solid_by_s
+L1092 _zone_of const SURVIVED | 1 => 2
+L1104 _order cmp SURVIVED | one.inscribed_radius_m >= other.inscribed_radius_m => one.inscribed_radius_m > other.inscribed_radius_m
+L1104 _order true SURVIVED | one.inscribed_radius_m >= other.inscribed_radius_m => True
+L1107 _order cmp SURVIVED | large.inscribed_radius_m - small.inscribed_radius_m <= same_ => large.inscribed_radius_m - small.inscribed_radius_m < same_r
+L1109 _order cmp SURVIVED | large.seen_s >= small.solid_by_s => large.seen_s > small.solid_by_s
+L1111 _order cmp SURVIVED | small.seen_s >= large.solid_by_s => small.seen_s > large.solid_by_s
+L1120 _around const SURVIVED | 1 => 2
+L1121 _around const SURVIVED | 2.0 => 2.2
+L1121 _around const SURVIVED | 1 => 2
+L1128 _around cmp SURVIVED | around.sand_gap_m < diameter_m => around.sand_gap_m <= diameter_m
+L1141 _near_miss cmp SURVIVED | beyond_m > 0.0 => beyond_m >= 0.0
+L1141 _near_miss cmp SURVIVED | beyond_m <= case.grid_limit_m => beyond_m < case.grid_limit_m
+L1168 _unmatched_hot_spot cmp SURVIVED | nearest_m <= tolerance_m => nearest_m < tolerance_m
+L1189 _unmatched_region const SURVIVED | 1 => 2
+L1195 _unmatched_region dropcond SURVIVED | circumstance not in circumstances and np.isin(held, ids).any => np.isin(held, ids).any()
+L1195 _unmatched_region func SURVIVED | np.isin(held, ids).any() => np.isin(held, ids).all()
+L1195 _unmatched_region swapargs SURVIVED | np.isin(held, ids) => np.isin(ids, held)
+L1201 _unmatched_region bin SURVIVED | last.solid_by_s + case.slack_s => last.solid_by_s - case.slack_s
+L1201 _unmatched_region dropR SURVIVED | last.solid_by_s + case.slack_s => last.solid_by_s
+L1205 _unmatched_region func SURVIVED | np.any(distance_m <= case.tolerance_m) => np.all(distance_m <= case.tolerance_m)
+L1205 _unmatched_region cmp SURVIVED | distance_m <= case.tolerance_m => distance_m < case.tolerance_m
+L1228 _outcome dropcond SURVIVED | left.zone or 0 => 0
+L1228 _outcome dropcond SURVIVED | left.zone or 0 => left.zone
+L1228 _outcome const SURVIVED | 0 => 1
+L1244 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=UNMATCHE
+L1245 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1258 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=UNMATCHE
+L1259 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1271 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=ORDER_QU
+L1272 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1283 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=UNTESTED
+L1284 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1296 _warnings aug SURVIVED | again += sum((melted in pair.circumstances for pair in check => again -= sum((melted in pair.circumstances for pair in check
+L1299 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=MELTED_A
+L1300 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1312 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=NOT_SOLI
+L1313 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1324 _warnings dropkw SURVIVED | value= in RuleWarning(code=WarningCode.OUT_OF_RANGE, quantit => RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=CONNECTI
+L1325 _warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1344 _cut_warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+
+## workflow.solidification
+L235  const SURVIVED | 121 => 122
+L244  const SURVIVED | 74 => 75
+L257  const SURVIVED | 28 => 29
+L265  const SURVIVED | 40 => 41
+L269  const SURVIVED | 1e-06 => 1.1e-06
+L283  const SURVIVED | 0.2 => 0.22000000000000003
+L357 MoldAssemblyBody.__post_init__ delstmt SURVIVED | object.__setattr__(self, 'role', BodyRole(self.role)) => pass
+L500 MissingInputsError.__init__ delstmt SURVIVED | super().__init__('the solidification run needs inputs that a => pass
+L510 _remedy dropcond SURVIVED | settings.safety_factor is not None and settings.safety_facto => settings.safety_factor is not None
+L510 _remedy true SURVIVED | settings.safety_factor is not None and settings.safety_facto => True
+L510 _remedy cmp SURVIVED | settings.safety_factor < 1.0 => settings.safety_factor <= 1.0
+L510 _remedy const SURVIVED | 1.0 => 1.1
+L520 _early_stop dropcond SURVIVED | not settings.stop_when_solid or estimate.time_steps is None => estimate.time_steps is None
+L628 PreparedSolidification dropkw SURVIVED | default_factory= in field(default_factory=dict) => field()
+L664 PreparedSolidification.run delstmt SURVIVED | stages.stop() => pass
+L678 PreparedSolidification.run dropkw SURVIVED | mode= in warning.model_dump(mode='json') => warning.model_dump()
+L703 run_solidification dropkw SURVIVED | update_step= in prepare_solidification(model, inputs, regist => prepare_solidification(model, inputs, registry=registry, res
+L703 run_solidification dropkw SURVIVED | check_cancelled= in prepare_solidification(model, inputs, re => prepare_solidification(model, inputs, registry=registry, res
+L703 run_solidification dropkw SURVIVED | report_stage= in prepare_solidification(model, inputs, regis => prepare_solidification(model, inputs, registry=registry, res
+L714 run_solidification dropkw SURVIVED | check_cancelled= in prepared.run(check_cancelled=check_cance => prepared.run(report_stage=report_stage, report_progress=repo
+L714 run_solidification dropkw SURVIVED | report_stage= in prepared.run(check_cancelled=check_cancelle => prepared.run(check_cancelled=check_cancelled, report_progres
+L758 prepare_solidification false SURVIVED | now is not None => False
+L759 prepare_solidification swapargs SURVIVED | _Stages(check_cancelled, report_stage, {}) => _Stages(report_stage, check_cancelled, {})
+L767 prepare_solidification true SURVIVED | open_tops => True
+L776 prepare_solidification false SURVIVED | project.project.casting_model is None => False
+L777 prepare_solidification noraise SURVIVED | raise ValueError(f'project {project.project.name!r} has no c => pass
+L779 prepare_solidification dropkw SURVIVED | now= in import_casting_model_from_project(project, registry, => import_casting_model_from_project(project, registry)
+L785 prepare_solidification delstmt SURVIVED | stages.start(STAGE_GRID_GENERATION) => pass
+L786 prepare_solidification dropkw SURVIVED | thinnest_wall_m= in generate_voxel_grid(mesh, inputs.spacing => generate_voxel_grid(mesh, inputs.spacing_m, max_cells=limits
+L792 prepare_solidification delstmt SURVIVED | stages.start(STAGE_MATERIAL_DOMAIN) => pass
+L793 prepare_solidification swapargs SURVIVED | MoldAssemblyBody(CASTING_BODY_NAME, BodyRole.CASTING, mesh) => MoldAssemblyBody(BodyRole.CASTING, CASTING_BODY_NAME, mesh)
+L810 prepare_solidification delstmt SURVIVED | _require_free_open_tops(domain, inputs.outer) => pass
+L813 prepare_solidification delstmt SURVIVED | stages.start(STAGE_RUN_ESTIMATE) => pass
+L815 prepare_solidification delstmt SURVIVED | stages.stop() => pass
+L823 prepare_solidification dropkw SURVIVED | _timings_s= in PreparedSolidification(domain=domain, estimat => PreparedSolidification(domain=domain, estimate=estimate, _in
+L865 _Stages.start delstmt SURVIVED | self.stop() => pass
+L868 _Stages.start false SURVIVED | self._report is not None => False
+L873 _Stages.stop false SURVIVED | self._running is not None => False
+L875 _Stages.stop bin SURVIVED | time.perf_counter() - start => time.perf_counter() + start
+L875 _Stages.stop dropR SURVIVED | time.perf_counter() - start => time.perf_counter()
+L884 _alloy_id dropcond SURVIVED | inputs.alloy_id is not None and stored is not None and (inpu => inputs.alloy_id is not None and stored is not None
+L905 _check_bodies dropcond SURVIVED | body.role.category.is_metal and alloy_id and (body.material  => body.role.category.is_metal and body.material not in (None, 
+L917 _open_tops false SURVIVED | not names and inputs.mold_above_open_top_m is not None => False
+L945 _up dropkw SURVIVED | dtype= in np.asarray(inputs.up, dtype=object) => np.asarray(inputs.up)
+L949 _up const SURVIVED | 3 => 4
+L951 _up false SURVIVED | not (math.isfinite(length) and length > 0.0) => False
+L951 _up dropcond SURVIVED | math.isfinite(length) and length > 0.0 => length > 0.0
+L951 _up dropcond SURVIVED | math.isfinite(length) and length > 0.0 => math.isfinite(length)
+L951 _up cmp SURVIVED | length > 0.0 => length >= 0.0
+L952 _up noraise SURVIVED | raise ValueError(f'up must be a finite vector (x, y, z) othe => pass
+L954 _up const SURVIVED | 0.0 => 1.0
+L954 _up dropkw SURVIVED | rtol= in np.allclose((x, y, z), stored, rtol=0.0, atol=_UP_A => np.allclose((x, y, z), stored, atol=_UP_ATOL)
+L954 _up dropkw SURVIVED | atol= in np.allclose((x, y, z), stored, rtol=0.0, atol=_UP_A => np.allclose((x, y, z), stored, rtol=0.0)
+L1010 _Given.collect dropkw SURVIVED | mold_type= in ProfileQuery(mold_type=inputs.mold_type) => ProfileQuery()
+L1011 _Given.collect dropcond SURVIVED | alloy_id is not None and alloy_id in (known or {}) => alloy_id in (known or {})
+L1013 _Given.collect dropcond SURVIVED | alloy_id is not None and alloy_id in (materials or {}) => alloy_id in (materials or {})
+L1013 _Given.collect dropcond SURVIVED | alloy_id is not None and alloy_id in (materials or {}) => alloy_id is not None
+L1013 _Given.collect dropcond SURVIVED | materials or {} => materials
+L1016 _Given.collect dropcond SURVIVED | materials or {} => materials
+L1056 _Given.collect true SURVIVED | not body.role.category.is_metal => True
+L1058 _Given.collect false SURVIVED | name is not None => False
+L1073 _Given.collect dropcond SURVIVED | materials or {} => materials
+L1088 _Given.collect dropcond SURVIVED | inputs.materials is None and resolver is not None => resolver is not None
+L1088 _Given.collect dropcond SURVIVED | inputs.materials is None and resolver is not None => inputs.materials is None
+L1096 _Given.collect dropcond SURVIVED | material.material.kind is MaterialKind.INTERFACE and materia => material.material.alloy_id == alloy_id and material.material
+L1104 _Given.collect code SURVIVED | WarningCode.LOW_CONFIDENCE => WarningCode.OUT_OF_RANGE
+L1136 _temperature false SURVIVED | keys => False
+L1144 _temperature false SURVIVED | resolved.layer is ResolutionLayer.PROFILE => False
+L1180 _missing_properties dropcond SURVIVED | resolved.entry.prop == 'solid_fraction' and resolved.entry.b => resolved.entry.basis == 'volume'
+L1194 _missing_contact func SURVIVED | any((resolved.entry.prop == prop for resolved in material.en => all((resolved.entry.prop == prop for resolved in material.en
+L1195 _missing_contact dropcond SURVIVED | material.material.kind is MaterialKind.INTERFACE and pair == => pair == (alloy_id, mold_id) and has
+L1195 _missing_contact dropcond SURVIVED | material.material.kind is MaterialKind.INTERFACE and pair == => material.material.kind is MaterialKind.INTERFACE and pair ==
+L1206 _require_contacts true SURVIVED | any((domain.face_area_m2(metal, mold) > 0.0 for metal in tab => True
+L1206 _require_contacts cmp SURVIVED | domain.face_area_m2(metal, mold) > 0.0 => domain.face_area_m2(metal, mold) >= 0.0
+L1206 _require_contacts cmpneg SURVIVED | domain.face_area_m2(metal, mold) > 0.0 => domain.face_area_m2(metal, mold) <= 0.0
+L1206 _require_contacts swapargs SURVIVED | domain.face_area_m2(metal, mold) => domain.face_area_m2(mold, metal)
+L1230 _simulate dropkw SURVIVED | thermocouples= in simulate_solidification(domain, materials, => simulate_solidification(domain, materials, initial=InstantFi
+L1285 _Progress._report_waiting const SURVIVED | 1 => 2
+L1293 _Progress._report_waiting cmp SURVIVED | enthalpy <= self._solid_j_per_m3 => enthalpy < self._solid_j_per_m3
+L1334 _Trial.__init__ const SURVIVED | 0.0 => 1.0
+L1359 _TimedStep.advance true SURVIVED | len(trial.starts) == 1 => True
+L1361 _TimedStep.advance swapargs SURVIVED | self._step.advance(old, new, time_step_s) => self._step.advance(new, old, time_step_s)
+L1377 _estimate dropR SURVIVED | len(inputs.settings.output_times_s) * (1 if model is Thermal => len(inputs.settings.output_times_s)
+L1377 _estimate dropL SURVIVED | len(inputs.settings.output_times_s) * (1 if model is Thermal => 1 if model is ThermalModel.ENTHALPY else 2
+L1377 _estimate cmp SURVIVED | model is ThermalModel.ENTHALPY => model is not ThermalModel.ENTHALPY
+L1377 _estimate true SURVIVED | model is ThermalModel.ENTHALPY => True
+L1377 _estimate false SURVIVED | model is ThermalModel.ENTHALPY => False
+L1377 _estimate const SURVIVED | 1 => 2
+L1377 _estimate const SURVIVED | 2 => 3
+L1379 _estimate bin SURVIVED | cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL => cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL
+L1379 _estimate dropR SURVIVED | cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL => cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL
+L1379 _estimate dropL SURVIVED | cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL => metal_cells * METAL_BYTES_PER_CELL
+L1379 _estimate dropR SURVIVED | cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL => cells
+L1379 _estimate dropL SURVIVED | cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CEL => _bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * field
+L1379 _estimate bin SURVIVED | _bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * field => _bytes_per_cell(update_step) - OUTPUT_BYTES_PER_CELL * field
+L1379 _estimate dropR SURVIVED | _bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * field => _bytes_per_cell(update_step)
+L1379 _estimate dropL SURVIVED | _bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * field => OUTPUT_BYTES_PER_CELL * fields
+L1379 _estimate dropR SURVIVED | OUTPUT_BYTES_PER_CELL * fields => OUTPUT_BYTES_PER_CELL
+L1379 _estimate dropL SURVIVED | OUTPUT_BYTES_PER_CELL * fields => fields
+L1380 _estimate dropR SURVIVED | metal_cells * METAL_BYTES_PER_CELL => metal_cells
+L1380 _estimate dropL SURVIVED | metal_cells * METAL_BYTES_PER_CELL => METAL_BYTES_PER_CELL
+L1395 _estimate dropR SURVIVED | len(inputs.thermocouples) + 1 => len(inputs.thermocouples)
+L1395 _estimate dropL SURVIVED | len(inputs.thermocouples) + 1 => 1
+L1395 _estimate const SURVIVED | 1 => 2
+L1399 _estimate dropR SURVIVED | memory + curves * (steps + 1) * _CURVE_BYTES_PER_STEP => memory
+L1399 _estimate dropL SURVIVED | memory + curves * (steps + 1) * _CURVE_BYTES_PER_STEP => curves * (steps + 1) * _CURVE_BYTES_PER_STEP
+L1399 _estimate dropR SURVIVED | curves * (steps + 1) * _CURVE_BYTES_PER_STEP => curves * (steps + 1)
+L1399 _estimate dropL SURVIVED | curves * (steps + 1) * _CURVE_BYTES_PER_STEP => _CURVE_BYTES_PER_STEP
+L1399 _estimate dropR SURVIVED | curves * (steps + 1) => curves
+L1399 _estimate dropL SURVIVED | curves * (steps + 1) => steps + 1
+L1399 _estimate bin SURVIVED | steps + 1 => steps - 1
+L1399 _estimate dropR SURVIVED | steps + 1 => steps
+L1399 _estimate dropL SURVIVED | steps + 1 => 1
+L1399 _estimate const SURVIVED | 1 => 2
+L1402 _estimate false SURVIVED | limiting is None => False
+L1411 _bytes_per_cell false SURVIVED | isinstance(update_step, partial) => False
+L1413 _bytes_per_cell cmp SURVIVED | update_step is NativeUpdateStep => update_step is not NativeUpdateStep
+L1413 _bytes_per_cell true SURVIVED | update_step is NativeUpdateStep => True
+L1413 _bytes_per_cell false SURVIVED | update_step is NativeUpdateStep => False
+L1418 _step_count bin timeout | end_time_s / time_step_s => end_time_s * time_step_s
+L1418 _step_count dropR timeout | end_time_s / time_step_s => end_time_s
+L1421 _step_count false timeout | not quotient < 2.0 ** 53 => False
+L1422 _step_count noraise timeout | raise ValueError(f'a time step of {time_step_s} s is too sho => pass
+L1423 _step_count func SURVIVED | math.ceil(quotient) => math.floor(quotient)
+L1425 _step_count cmp SURVIVED | steps * time_step_s < end_time_s => steps * time_step_s <= end_time_s
+L1425 _step_count true timeout | steps * time_step_s < end_time_s => True
+L1425 _step_count dropL timeout | steps * time_step_s => time_step_s
+L1426 _step_count delstmt timeout | steps += 1 => pass
+L1426 _step_count aug timeout | steps += 1 => steps -= 1
+L1426 _step_count const SURVIVED | 1 => 2
+L1427 _step_count dropcond SURVIVED | steps > 1 and (steps - 1) * time_step_s >= end_time_s => (steps - 1) * time_step_s >= end_time_s
+L1427 _step_count true timeout | steps > 1 and (steps - 1) * time_step_s >= end_time_s => True
+L1427 _step_count cmp SURVIVED | steps > 1 => steps >= 1
+L1427 _step_count const SURVIVED | 1 => 2
+L1428 _step_count delstmt timeout | steps -= 1 => pass
+L1428 _step_count aug timeout | steps -= 1 => steps += 1
+L1436 _refuse_above dropcond SURVIVED | limits.max_memory_bytes is not None and estimate.memory_byte => limits.max_memory_bytes is not None
+L1436 _refuse_above cmp SURVIVED | estimate.memory_bytes > limits.max_memory_bytes => estimate.memory_bytes >= limits.max_memory_bytes
+L1455 _refuse_above dropcond SURVIVED | longest is not None and duration is not None and (duration > => longest is not None and duration is not None
+L1455 _refuse_above cmp SURVIVED | duration > longest => duration >= longest
+L1480 _region_times bin SURVIVED | times.size * domain.cell_volume_m3 => times.size / domain.cell_volume_m3
+L1480 _region_times dropR SURVIVED | times.size * domain.cell_volume_m3 => times.size
+L1482 _region_times dropL SURVIVED | unfinished * domain.cell_volume_m3 => domain.cell_volume_m3
+L1492 _cut_sides dropkw SURVIVED | dtype= in np.asarray(sand_thickness_m, dtype=object) => np.asarray(sand_thickness_m)
+L1498 _cut_sides bool SURVIVED | True => False
+L1499 _cut_sides bool SURVIVED | True => False
+L1520 _require_free_open_tops dropcond SURVIVED | domain.mold_above_open_top_m is None or outer is None => domain.mold_above_open_top_m is None
+L1520 _require_free_open_tops true SURVIVED | domain.mold_above_open_top_m is None or outer is None => True
+L1520 _require_free_open_tops cmp SURVIVED | outer is None => outer is not None
+L1546 _symmetry_warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1569 _shown_height_m const SURVIVED | 5 => 6
+L1571 _shown_height_m const SURVIVED | 6 => 7
+L1581 _mold_height_warnings func SURVIVED | above[above > 0].min() => above[above > 0].max()
+L1585 _mold_height_warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1614 _uncut_casting_warnings code SURVIVED | WarningCode.OUT_OF_RANGE => WarningCode.MISSING_SOURCE
+L1631 _unique true SURVIVED | warning not in unique => True
+L1643 _surface_sha256 dropkw SURVIVED | dtype= in np.ascontiguousarray(mesh.vertices_m, dtype='<f8') => np.ascontiguousarray(mesh.vertices_m)
+L1644 _surface_sha256 delstmt SURVIVED | digest.update(np.ascontiguousarray(mesh.faces, dtype='<i8'). => pass
+L1644 _surface_sha256 dropkw SURVIVED | dtype= in np.ascontiguousarray(mesh.faces, dtype='<i8') => np.ascontiguousarray(mesh.faces)
+L1663 _provenance dropcond SURVIVED | project is not None and imported is not None => imported is not None
+L1663 _provenance dropcond SURVIVED | project is not None and imported is not None => project is not None
+L1683 _provenance true SURVIVED | imported is None => True
+L1696 _provenance dropkw SURVIVED | dtype= in np.asarray(given.sand_thickness_m, dtype=np.float6 => np.asarray(given.sand_thickness_m)
+L1705 _provenance dropcond SURVIVED | body.material or given.alloy_id => body.material
+
+## workflow.solidification_file
+L78 _as_rule_warning true SURVIVED | file_name => True
+
+## mesh.alignment
+L77  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L79  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L85  const SURVIVED | 32.0 => 35.2
+L113 _real_as_float dropR SURVIVED | bool | np.bool_ => bool
+L118 _real_as_float cmp SURVIVED | value < 0 => value <= 0
+L118 _real_as_float true SURVIVED | value < 0 => True
+L118 _real_as_float false SURVIVED | value < 0 => False
+L118 _real_as_float const SURVIVED | 0 => 1
+L118 _real_as_float unary SURVIVED | -math.inf => math.inf
+L130 _real_triple dropcond SURVIVED | isinstance(item, np.ndarray) and item.ndim == 0 => isinstance(item, np.ndarray)
+L130 _real_triple false SURVIVED | isinstance(item, np.ndarray) and item.ndim == 0 => False
+L130 _real_triple cmp SURVIVED | item.ndim == 0 => item.ndim != 0
+L130 _real_triple const SURVIVED | 0 => 1
+L144 _integer dropR SURVIVED | bool | np.bool_ => bool
+L154 max_abs_coordinate_m dropkw SURVIVED | dtype= in np.asarray(points_m, dtype=np.float64) => np.asarray(points_m)
+L172 coordinate_band_voxels dropkw SURVIVED | dtype= in np.asarray(spacing_m, dtype=np.float64) => np.asarray(spacing_m)
+L173 coordinate_band_voxels abs SURVIVED | abs(float(max_abs_coordinate)) => float(max_abs_coordinate)
+L176 coordinate_band_voxels dropkw SURVIVED | over= in np.errstate(over='ignore') => np.errstate()
+L224 ReferencePlane.__post_init__ delstmt SURVIVED | object.__setattr__(self, 'placement', PlanePlacement(self.pl => pass
+L262 Alignment.__post_init__ delstmt SURVIVED | object.__setattr__(self, 'planes', planes) => pass
+L277 Alignment.reference_planes dropkw SURVIVED | bounding_box= in cls(bounding_box=False, planes=planes) => cls(planes=planes)
+L333 _spacing_vector dropcond SURVIVED | math.isfinite(s) and s > 0.0 => s > 0.0
+L356 _cells_to_cover dropL SURVIVED | cells * COUNT_RTOL => COUNT_RTOL
+L360 _is_whole bin SURVIVED | ALIGN_TOL * max(1.0, abs(value)) => ALIGN_TOL / max(1.0, abs(value))
+L360 _is_whole dropR SURVIVED | ALIGN_TOL * max(1.0, abs(value)) => ALIGN_TOL
+L360 _is_whole func SURVIVED | max(1.0, abs(value)) => min(1.0, abs(value))
+L360 _is_whole const SURVIVED | 1.0 => 1.1
+L360 _is_whole abs SURVIVED | abs(value) => value
+L361 _is_whole cmp SURVIVED | abs(value - round(value)) <= tolerance => abs(value - round(value)) < tolerance
+L366 _plane_offset const SURVIVED | 0.0 => 1.0
+L391 _layout_axis bin SURVIVED | position - offset => position + offset
+L401 _layout_axis bin SURVIVED | plane.coordinate_m - offset * spacing => plane.coordinate_m + offset * spacing
+L403 _layout_axis bin SURVIVED | _in_voxels(lo - phase, spacing, 'reference plane distance')  => _in_voxels(lo - phase, spacing, 'reference plane distance') 
+L410  const SURVIVED | 4096 => 4097
+L417 _fewest_cells bin timeout | extent / spacing_m => extent * spacing_m
+L417 _fewest_cells dropR timeout | extent / spacing_m => extent
+L418 _fewest_cells func timeout | max(math.floor(cells) - 1, 1) => min(math.floor(cells) - 1, 1)
+L418 _fewest_cells bin SURVIVED | math.floor(cells) - 1 => math.floor(cells) + 1
+L418 _fewest_cells dropR SURVIVED | math.floor(cells) - 1 => math.floor(cells)
+L418 _fewest_cells func SURVIVED | math.floor(cells) => math.ceil(cells)
+L418 _fewest_cells const SURVIVED | 1 => 2
+L418 _fewest_cells const SURVIVED | 1 => 2
+L437 _aligned_spacing dropcond SURVIVED | alignment.bounding_box and alignment.planes => alignment.bounding_box
+L441 _aligned_spacing cmp SURVIVED | _fewest_cells(extents, spacing_m) > max_cells => _fewest_cells(extents, spacing_m) >= max_cells
+L444 _aligned_spacing const SURVIVED | 1.0 => 1.1
+L444 _aligned_spacing bool SURVIVED | False => True
+L444 _aligned_spacing const SURVIVED | 0 => 1
+L444 _aligned_spacing dropkw SURVIVED | capped= in coordinate_band_voxels(max_abs_coordinate_m(bound => coordinate_band_voxels(max_abs_coordinate_m(bounds), 1.0)
+L446 _aligned_spacing true timeout | not settled => True
+L447 _aligned_spacing bool timeout | True => False
+L451 _aligned_spacing bin timeout | band_m / spacing_m => band_m * spacing_m
+L451 _aligned_spacing dropR timeout | band_m / spacing_m => band_m
+L452 _aligned_spacing swapargs timeout | _cells_to_cover(extent, spacing_m, band) => _cells_to_cover(spacing_m, extent, band)
+L453 _aligned_spacing bin timeout | _MAX_REFINEMENT_FACTOR * first + 1 => _MAX_REFINEMENT_FACTOR * first - 1
+L453 _aligned_spacing dropR timeout | _MAX_REFINEMENT_FACTOR * first + 1 => _MAX_REFINEMENT_FACTOR * first
+L453 _aligned_spacing dropL timeout | _MAX_REFINEMENT_FACTOR * first + 1 => 1
+L453 _aligned_spacing bin timeout | _MAX_REFINEMENT_FACTOR * first => _MAX_REFINEMENT_FACTOR / first
+L453 _aligned_spacing dropR timeout | _MAX_REFINEMENT_FACTOR * first => _MAX_REFINEMENT_FACTOR
+L453 _aligned_spacing dropL timeout | _MAX_REFINEMENT_FACTOR * first => first
+L454 _aligned_spacing func timeout | _counts_that_fit(plane, distance, extent, np.arange(first, l => _counts_that_fit(plane, distance, extent, np.arange(first, l
+L454 _aligned_spacing false timeout | _counts_that_fit(plane, distance, extent, np.arange(first, l => False
+L454 _aligned_spacing swapargs timeout | np.arange(first, last + 1) => np.arange(last + 1, first)
+L454 _aligned_spacing bin timeout | last + 1 => last - 1
+L454 _aligned_spacing dropR timeout | last + 1 => last
+L454 _aligned_spacing dropL timeout | last + 1 => 1
+L455 _aligned_spacing nojump timeout | continue => pass
+L459 _aligned_spacing cmp SURVIVED | start <= _MAX_REFINEMENT_FACTOR * fewest + 1 => start < _MAX_REFINEMENT_FACTOR * fewest + 1
+L459 _aligned_spacing true timeout | start <= _MAX_REFINEMENT_FACTOR * fewest + 1 => True
+L459 _aligned_spacing bin SURVIVED | _MAX_REFINEMENT_FACTOR * fewest + 1 => _MAX_REFINEMENT_FACTOR * fewest - 1
+L459 _aligned_spacing dropR SURVIVED | _MAX_REFINEMENT_FACTOR * fewest + 1 => _MAX_REFINEMENT_FACTOR * fewest
+L459 _aligned_spacing dropL SURVIVED | _MAX_REFINEMENT_FACTOR * fewest => fewest
+L459 _aligned_spacing const SURVIVED | 1 => 2
+L460 _aligned_spacing dropL SURVIVED | start + _COUNT_BLOCK => _COUNT_BLOCK
+L464 _aligned_spacing delstmt timeout | start += _COUNT_BLOCK => pass
+L464 _aligned_spacing aug timeout | start += _COUNT_BLOCK => start -= _COUNT_BLOCK
+L466 _aligned_spacing func SURVIVED | math.ceil((start - 1) / _MAX_REFINEMENT_FACTOR) => math.floor((start - 1) / _MAX_REFINEMENT_FACTOR)
+L466 _aligned_spacing bin SURVIVED | (start - 1) / _MAX_REFINEMENT_FACTOR => (start - 1) * _MAX_REFINEMENT_FACTOR
+L466 _aligned_spacing dropR SURVIVED | (start - 1) / _MAX_REFINEMENT_FACTOR => start - 1
+L466 _aligned_spacing bin SURVIVED | start - 1 => start + 1
+L466 _aligned_spacing dropR SURVIVED | start - 1 => start
+L466 _aligned_spacing const SURVIVED | 1 => 2
+L467 _aligned_spacing cmp SURVIVED | _fewest_cells(extents, extent / reached) > max_cells => _fewest_cells(extents, extent / reached) >= max_cells
+L467 _aligned_spacing false timeout | _fewest_cells(extents, extent / reached) > max_cells => False
+L467 _aligned_spacing bin timeout | extent / reached => extent * reached
+L467 _aligned_spacing dropR timeout | extent / reached => extent
+L469 _aligned_spacing bin timeout | extent / fewest => extent * fewest
+L469 _aligned_spacing dropR timeout | extent / fewest => extent
+L488 _fewest_cells_that_fit func timeout | np.maximum(np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR), a => np.minimum(np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR), a
+L488 _fewest_cells_that_fit func timeout | np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR) => np.floor((counts - 1) / _MAX_REFINEMENT_FACTOR)
+L488 _fewest_cells_that_fit const timeout | 1 => 2
+L489 _fewest_cells_that_fit bin SURVIVED | distance_m / (extent_m / counts) - _plane_offset(plane) => distance_m / (extent_m / counts) + _plane_offset(plane)
+L489 _fewest_cells_that_fit dropR SURVIVED | distance_m / (extent_m / counts) - _plane_offset(plane) => distance_m / (extent_m / counts)
+L490 _fewest_cells_that_fit func SURVIVED | np.ceil(np.abs(value - np.round(value)) * (extent_m / band_m => np.floor(np.abs(value - np.round(value)) * (extent_m / band_
+L493 _fewest_cells_that_fit func timeout | np.maximum(reached, in_band + 1) => np.minimum(reached, in_band + 1)
+L493 _fewest_cells_that_fit bin SURVIVED | in_band + 1 => in_band - 1
+L493 _fewest_cells_that_fit dropR SURVIVED | in_band + 1 => in_band
+L493 _fewest_cells_that_fit dropL SURVIVED | in_band + 1 => 1
+L493 _fewest_cells_that_fit const SURVIVED | 1 => 2
+L494 _fewest_cells_that_fit func timeout | np.minimum(band_m / (extent_m / cells), MAX_COORDINATE_BAND_ => np.maximum(band_m / (extent_m / cells), MAX_COORDINATE_BAND_
+L495 _fewest_cells_that_fit bin timeout | _counts_that_fit(plane, distance_m, extent_m, counts, bands) => _counts_that_fit(plane, distance_m, extent_m, counts, bands)
+L495 _fewest_cells_that_fit dropR SURVIVED | _counts_that_fit(plane, distance_m, extent_m, counts, bands) => _counts_that_fit(plane, distance_m, extent_m, counts, bands)
+L495 _fewest_cells_that_fit cmp SURVIVED | cells <= counts => cells < counts
+L511 _counts_that_fit bin SURVIVED | distance_m / (extent_m / counts) - _plane_offset(plane) => distance_m / (extent_m / counts) + _plane_offset(plane)
+L512 _counts_that_fit bin SURVIVED | ALIGN_TOL * np.maximum(1.0, np.abs(value)) => ALIGN_TOL / np.maximum(1.0, np.abs(value))
+L512 _counts_that_fit dropR SURVIVED | ALIGN_TOL * np.maximum(1.0, np.abs(value)) => ALIGN_TOL
+L512 _counts_that_fit func SURVIVED | np.maximum(1.0, np.abs(value)) => np.minimum(1.0, np.abs(value))
+L512 _counts_that_fit const SURVIVED | 1.0 => 1.1
+L512 _counts_that_fit abs SURVIVED | np.abs(value) => value
+L513 _counts_that_fit cmp SURVIVED | np.abs(value - np.round(value)) <= tolerance => np.abs(value - np.round(value)) < tolerance
+L543 layout_voxel_grid dropkw SURVIVED | dtype= in np.asarray(bounds_m, dtype=np.float64) => np.asarray(bounds_m)
+L544 layout_voxel_grid dropcond SURVIVED | bounds.shape != (2, 3) or not np.all(np.isfinite(bounds)) => bounds.shape != (2, 3)
+L544 layout_voxel_grid func SURVIVED | np.all(np.isfinite(bounds)) => np.any(np.isfinite(bounds))
+L546 layout_voxel_grid func SURVIVED | np.any(bounds[1] <= bounds[0]) => np.all(bounds[1] <= bounds[0])
+L546 layout_voxel_grid cmp SURVIVED | bounds[1] <= bounds[0] => bounds[1] < bounds[0]
+
+## mesh.voxelization
+L115  const SURVIVED | 2.0 => 2.2
+L115  const SURVIVED | 3.0 => 3.3000000000000003
+L115  const SURVIVED | 5.0 => 5.5
+L115  const SURVIVED | 1.0 => 1.1
+L118  const SURVIVED | 262144 => 262145
+L124  bin SURVIVED | 8.0 * float(np.finfo(np.float64).eps) => 8.0 / float(np.finfo(np.float64).eps)
+L124  dropR SURVIVED | 8.0 * float(np.finfo(np.float64).eps) => 8.0
+L124  dropL SURVIVED | 8.0 * float(np.finfo(np.float64).eps) => float(np.finfo(np.float64).eps)
+L124  const SURVIVED | 8.0 => 8.8
+L216 fill_material const SURVIVED | 0.0 => 1.0
+L255 _fill const SURVIVED | 0.0 => 1.0
+L262 _fill dropkw SURVIVED | dtype= in np.asarray(_checked_spacing(layout.spacing_m), dty => np.asarray(_checked_spacing(layout.spacing_m))
+L263 _fill dropkw SURVIVED | dtype= in np.asarray(_triple(layout.origin_m, 'origin_m'), d => np.asarray(_triple(layout.origin_m, 'origin_m'))
+L265 _fill dropkw SURVIVED | dtype= in np.asarray(triangles_m, dtype=np.float64) => np.asarray(triangles_m)
+L275 _fill dropkw SURVIVED | dtype= in np.asarray(face_weights, dtype=np.float64) => np.asarray(face_weights)
+L280 _fill dropL SURVIVED | np.array(_SAMPLE_SHIFT_FACTORS) * band => band
+L292 _fill swapargs SURVIVED | np.bitwise_and(counts, 1, out=counts) => np.bitwise_and(1, counts, out=counts)
+L296 _fill dropkw SURVIVED | generator= in VoxelGrid.from_layout(layout, mask, generator= => VoxelGrid.from_layout(layout, mask)
+L329 _z_crossing_counts dropkw SURVIVED | invalid= in np.errstate(over='ignore', invalid='ignore') => np.errstate(over='ignore')
+L335 _z_crossing_counts swapargs SURVIVED | np.clip(np.ceil(x_min), 0, nx) => np.clip(0, np.ceil(x_min), nx)
+L335 _z_crossing_counts func SURVIVED | np.ceil(x_min) => np.floor(x_min)
+L336 _z_crossing_counts swapargs SURVIVED | np.clip(np.floor(x_max), -1, nx - 1) => np.clip(-1, np.floor(x_max), nx - 1)
+L336 _z_crossing_counts func SURVIVED | np.floor(x_max) => np.ceil(x_max)
+L336 _z_crossing_counts unary SURVIVED | -1 => 1
+L336 _z_crossing_counts const SURVIVED | 1 => 2
+L336 _z_crossing_counts const SURVIVED | 0 => 1
+L338 _z_crossing_counts swapargs SURVIVED | np.clip(np.ceil(y_min), 0, ny) => np.clip(0, np.ceil(y_min), ny)
+L338 _z_crossing_counts func SURVIVED | np.ceil(y_min) => np.floor(y_min)
+L339 _z_crossing_counts swapargs SURVIVED | np.clip(np.floor(y_max), -1, ny - 1) => np.clip(-1, np.floor(y_max), ny - 1)
+L339 _z_crossing_counts func SURVIVED | np.floor(y_max) => np.ceil(y_max)
+L339 _z_crossing_counts unary SURVIVED | -1 => 1
+L339 _z_crossing_counts const SURVIVED | 1 => 2
+L339 _z_crossing_counts const SURVIVED | 0 => 1
+L345 _z_crossing_counts bin SURVIVED | (area2 == 0.0) & (counts > 0) => (area2 == 0.0) | (counts > 0)
+L345 _z_crossing_counts dropR SURVIVED | (area2 == 0.0) & (counts > 0) => area2 == 0.0
+L345 _z_crossing_counts cmp SURVIVED | area2 == 0.0 => area2 != 0.0
+L345 _z_crossing_counts const SURVIVED | 0.0 => 1.0
+L345 _z_crossing_counts cmp SURVIVED | counts > 0 => counts >= 0
+L345 _z_crossing_counts cmpneg SURVIVED | counts > 0 => counts <= 0
+L345 _z_crossing_counts const SURVIVED | 0 => 1
+L346 _z_crossing_counts bin SURVIVED | (x_min[flat] == x_max[flat]) | (y_min[flat] == y_max[flat]) => (x_min[flat] == x_max[flat]) & (y_min[flat] == y_max[flat])
+L346 _z_crossing_counts dropR SURVIVED | (x_min[flat] == x_max[flat]) | (y_min[flat] == y_max[flat]) => x_min[flat] == x_max[flat]
+L346 _z_crossing_counts cmp SURVIVED | x_min[flat] == x_max[flat] => x_min[flat] != x_max[flat]
+L346 _z_crossing_counts cmp SURVIVED | y_min[flat] == y_max[flat] => y_min[flat] != y_max[flat]
+L348 _z_crossing_counts const SURVIVED | 0 => 1
+L348 _z_crossing_counts const SURVIVED | 1 => 2
+L348 _z_crossing_counts const SURVIVED | 1 => 2
+L348 _z_crossing_counts const SURVIVED | 0 => 1
+L349 _z_crossing_counts delstmt SURVIVED | edge_on |= (xf[:, a] == xf[:, b]) & (yf[:, a] == yf[:, b]) => pass
+L349 _z_crossing_counts aug SURVIVED | edge_on |= (xf[:, a] == xf[:, b]) & (yf[:, a] == yf[:, b]) => edge_on &= (xf[:, a] == xf[:, b]) & (yf[:, a] == yf[:, b])
+L349 _z_crossing_counts bin SURVIVED | (xf[:, a] == xf[:, b]) & (yf[:, a] == yf[:, b]) => (xf[:, a] == xf[:, b]) | (yf[:, a] == yf[:, b])
+L349 _z_crossing_counts dropR SURVIVED | (xf[:, a] == xf[:, b]) & (yf[:, a] == yf[:, b]) => xf[:, a] == xf[:, b]
+L349 _z_crossing_counts cmp SURVIVED | xf[:, a] == xf[:, b] => xf[:, a] != xf[:, b]
+L349 _z_crossing_counts cmp SURVIVED | yf[:, a] == yf[:, b] => yf[:, a] != yf[:, b]
+L350 _z_crossing_counts const SURVIVED | 0 => 1
+L354 _z_crossing_counts dropkw SURVIVED | invalid= in np.errstate(over='ignore', invalid='ignore') => np.errstate(over='ignore')
+L355 _z_crossing_counts dropR SURVIVED | _EDGE_FUNCTION_ERROR * np.subtract(x_max, x_min, out=x_max) => _EDGE_FUNCTION_ERROR
+L355 _z_crossing_counts dropL SURVIVED | _EDGE_FUNCTION_ERROR * np.subtract(x_max, x_min, out=x_max) => np.subtract(x_max, x_min, out=x_max)
+L355 _z_crossing_counts swapargs SURVIVED | np.subtract(x_max, x_min, out=x_max) => np.subtract(x_min, x_max, out=x_max)
+L355 _z_crossing_counts dropkw SURVIVED | out= in np.subtract(x_max, x_min, out=x_max) => np.subtract(x_max, x_min)
+L356 _z_crossing_counts delstmt SURVIVED | error *= np.subtract(y_max, y_min, out=y_max) => pass
+L356 _z_crossing_counts swapargs SURVIVED | np.subtract(y_max, y_min, out=y_max) => np.subtract(y_min, y_max, out=y_max)
+L356 _z_crossing_counts dropkw SURVIVED | out= in np.subtract(y_max, y_min, out=y_max) => np.subtract(y_max, y_min)
+L357 _z_crossing_counts delstmt SURVIVED | error += np.finfo(np.float64).tiny => pass
+L357 _z_crossing_counts aug SURVIVED | error += np.finfo(np.float64).tiny => error -= np.finfo(np.float64).tiny
+L362 _z_crossing_counts const SURVIVED | 1 => 2
+L368 _z_crossing_counts bin SURVIVED | i0[candidates] * ny + j0[candidates] => i0[candidates] * ny - j0[candidates]
+L368 _z_crossing_counts dropR SURVIVED | i0[candidates] * ny + j0[candidates] => i0[candidates] * ny
+L368 _z_crossing_counts dropkw SURVIVED | kind= in np.argsort(i0[candidates] * ny + j0[candidates], ki => np.argsort(i0[candidates] * ny + j0[candidates])
+L378 _z_crossing_counts dropkw SURVIVED | side= in np.searchsorted(first_pair, high, side='left') => np.searchsorted(first_pair, high)
+L406 _voxel_coordinates dropkw SURVIVED | invalid= in np.errstate(over='ignore', invalid='ignore') => np.errstate(over='ignore')
+L410 _voxel_coordinates func SURVIVED | np.isfinite(coordinates).all() => np.isfinite(coordinates).any()
+L452 _check_edge_functions func SURVIVED | np.isfinite(values).all() => np.isfinite(values).any()
+L491 _exact_crossing cmp SURVIVED | side > 0 => side >= 0
+L491 _exact_crossing cmp SURVIVED | side < 0 => side <= 0
+L492 _exact_crossing dropcond SURVIVED | sign == 0 or sign == -orientation => sign == -orientation
+L497 _exact_crossing bool SURVIVED | True => False
+L519 _add_crossings dropkw SURVIVED | dtype= in np.arange(int(reps.sum()), dtype=np.int64) => np.arange(int(reps.sum()))
+L543 _add_crossings cmp SURVIVED | wa < error => wa <= error
+L543 _add_crossings cmp SURVIVED | wb < error => wb <= error
+L543 _add_crossings cmp SURVIVED | wc < error => wc <= error
+L544 _add_crossings delstmt SURVIVED | np.negative(error, out=error) => pass
+L544 _add_crossings dropkw SURVIVED | out= in np.negative(error, out=error) => np.negative(error)
+L545 _add_crossings cmp SURVIVED | wa > error => wa >= error
+L545 _add_crossings cmp SURVIVED | wb > error => wb >= error
+L545 _add_crossings cmp SURVIVED | wc > error => wc >= error
+L547 _add_crossings false SURVIVED | not inside.any() => False
+L556 _add_crossings func SURVIVED | np.minimum(np.minimum(np.abs(wa), np.abs(wb)), np.abs(wc)) => np.maximum(np.minimum(np.abs(wa), np.abs(wb)), np.abs(wc))
+L556 _add_crossings func SURVIVED | np.minimum(np.abs(wa), np.abs(wb)) => np.maximum(np.abs(wa), np.abs(wb))
+L556 _add_crossings abs SURVIVED | np.abs(wa) => wa
+L556 _add_crossings abs SURVIVED | np.abs(wb) => wb
+L556 _add_crossings abs SURVIVED | np.abs(wc) => wc
+L557 _add_crossings delstmt SURVIVED | np.minimum(smallest, np.abs(area2), out=smallest) => pass
+L557 _add_crossings func SURVIVED | np.minimum(smallest, np.abs(area2), out=smallest) => np.maximum(smallest, np.abs(area2), out=smallest)
+L557 _add_crossings abs SURVIVED | np.abs(area2) => area2
+L557 _add_crossings dropkw SURVIVED | out= in np.minimum(smallest, np.abs(area2), out=smallest) => np.minimum(smallest, np.abs(area2))
+L558 _add_crossings cmp SURVIVED | smallest <= corners.error[t] => smallest < corners.error[t]
+L558 _add_crossings cmpneg SURVIVED | smallest <= corners.error[t] => smallest > corners.error[t]
+L566 _add_crossings dropkw SURVIVED | invalid= in np.errstate(over='ignore', invalid='ignore', div => np.errstate(over='ignore', divide='ignore')
+L566 _add_crossings dropkw SURVIVED | divide= in np.errstate(over='ignore', invalid='ignore', divi => np.errstate(over='ignore', invalid='ignore')
+L572 _add_crossings const SURVIVED | 0.0 => 1.0
+L573 _add_crossings unary SURVIVED | ~np.isfinite(z_hit) => np.isfinite(z_hit)
+L574 _add_crossings func SURVIVED | overflowed.any() => overflowed.all()
+L574 _add_crossings true SURVIVED | overflowed.any() => True
+L574 _add_crossings false SURVIVED | overflowed.any() => False
+L577 _add_crossings dropR SURVIVED | wa[o] / area2[o] * z[to, 0] + wb[o] / area2[o] * z[to, 1] +  => wa[o] / area2[o] * z[to, 0] + wb[o] / area2[o] * z[to, 1]
+L577 _add_crossings dropL SURVIVED | wa[o] / area2[o] * z[to, 0] + wb[o] / area2[o] * z[to, 1] +  => wc[o] / area2[o] * z[to, 2]
+L577 _add_crossings dropR SURVIVED | wa[o] / area2[o] * z[to, 0] + wb[o] / area2[o] * z[to, 1] => wa[o] / area2[o] * z[to, 0]
+L577 _add_crossings dropL SURVIVED | wa[o] / area2[o] * z[to, 0] => z[to, 0]
+L578 _add_crossings bin SURVIVED | wb[o] / area2[o] * z[to, 1] => wb[o] / area2[o] / z[to, 1]
+L578 _add_crossings dropR SURVIVED | wb[o] / area2[o] * z[to, 1] => wb[o] / area2[o]
+L578 _add_crossings const SURVIVED | 1 => 2
+L579 _add_crossings bin SURVIVED | wc[o] / area2[o] * z[to, 2] => wc[o] / area2[o] / z[to, 2]
+L579 _add_crossings dropR SURVIVED | wc[o] / area2[o] * z[to, 2] => wc[o] / area2[o]
+L579 _add_crossings dropL SURVIVED | wc[o] / area2[o] * z[to, 2] => z[to, 2]
+L582 _add_crossings cmp SURVIVED | len(unsure) > 0 => len(unsure) >= 0
+L582 _add_crossings true SURVIVED | len(unsure) > 0 => True
+L582 _add_crossings false SURVIVED | len(unsure) > 0 => False
+L582 _add_crossings const SURVIVED | 0 => 1
+L591 _add_crossings swapargs SURVIVED | np.clip(np.floor(z_hit), -1.0, float(nz - 1)) => np.clip(-1.0, np.floor(z_hit), float(nz - 1))
+L591 _add_crossings const SURVIVED | 1.0 => 1.1
+L591 _add_crossings const SURVIVED | 1.0 => 1.1
+L601 _add_crossings aug SURVIVED | target += np.bincount(flat, minlength=high - low) => target -= np.bincount(flat, minlength=high - low)
+L601 _add_crossings dropkw SURVIVED | minlength= in np.bincount(flat, minlength=high - low) => np.bincount(flat)
+L604 _add_crossings bin SURVIVED | -orientation * corners.weights[t] => -orientation / corners.weights[t]
+L604 _add_crossings dropkw SURVIVED | minlength= in np.bincount(flat, weights=-orientation * corne => np.bincount(flat, weights=-orientation * corners.weights[t])
+L605 _add_crossings swapargs SURVIVED | np.add(target, np.rint(binned, out=binned), out=target, cast => np.add(np.rint(binned, out=binned), target, out=target, cast
+L605 _add_crossings func SURVIVED | np.rint(binned, out=binned) => np.floor(binned, out=binned)
+L605 _add_crossings dropkw SURVIVED | out= in np.rint(binned, out=binned) => np.rint(binned)
+
+## mesh.volume_attribution
+L147  bin SURVIVED | 1 << 20 => 1 >> 20
+L147  dropR SURVIVED | 1 << 20 => 1
+L147  const SURVIVED | 1 => 2
+L147  const SURVIVED | 20 => 21
+L150  bin SURVIVED | 1 << 20 => 1 >> 20
+L150  dropR SURVIVED | 1 << 20 => 1
+L150  const SURVIVED | 1 => 2
+L150  const SURVIVED | 20 => 21
+L152  dropR SURVIVED | 1 << 20 => 1
+L152  const SURVIVED | 1 => 2
+L152  const SURVIVED | 20 => 21
+L155  bin SURVIVED | 1 << 18 => 1 >> 18
+L155  dropR SURVIVED | 1 << 18 => 1
+L155  const SURVIVED | 1 => 2
+L155  const SURVIVED | 18 => 19
+L210 VolumeAttribution.region_volume_m3 swapargs SURVIVED | checked_total_volume_m3(self.cells_by_label.get(region, 0.0) => checked_total_volume_m3(self.cell_volume_m3, self.cells_by_l
+L219 VolumeAttribution.attributed_volume_m3 const SURVIVED | 0.0 => 1.0
+L220 VolumeAttribution.attributed_volume_m3 swapargs SURVIVED | checked_total_volume_m3(cells, self.cell_volume_m3, 'voxel_v => checked_total_volume_m3(self.cell_volume_m3, cells, 'voxel_v
+L262 attribute_volumes const SURVIVED | 0 => 1
+L271 attribute_volumes bool SURVIVED | True => False
+L275 attribute_volumes aug SURVIVED | far_count += len(far[-1][0]) => far_count -= len(far[-1][0])
+L275 attribute_volumes const SURVIVED | 0 => 1
+L276 attribute_volumes cmp SURVIVED | far_count >= _FAR_VOXELS => far_count > _FAR_VOXELS
+L276 attribute_volumes true SURVIVED | far_count >= _FAR_VOXELS => True
+L276 attribute_volumes false SURVIVED | far_count >= _FAR_VOXELS => False
+L277 attribute_volumes bool SURVIVED | True => False
+L281 attribute_volumes bool SURVIVED | True => False
+L303 _fraction_tiles true SURVIVED | isinstance(surface, SurfaceMesh) => True
+L305 _fraction_tiles false SURVIVED | joined is None => False
+L331 _reaches_out_of cmp SURVIVED | low < -band => low <= -band
+L331 _reaches_out_of unary SURVIVED | -band => band
+L331 _reaches_out_of cmp SURVIVED | high > np.asarray(grid.shape) + band => high >= np.asarray(grid.shape) + band
+L331 _reaches_out_of bin SURVIVED | np.asarray(grid.shape) + band => np.asarray(grid.shape) - band
+L331 _reaches_out_of dropR SURVIVED | np.asarray(grid.shape) + band => np.asarray(grid.shape)
+L355 _determined false SURVIVED | not len(cells) => False
+L361 _determined dropkw SURVIVED | undetermined_upper= in replace(result, fractions=fractions,  => replace(result, fractions=fractions, undetermined_cells=cell
+L365 _determined const SURVIVED | 0 => 1
+L374 _Cells.__init__ cmp SURVIVED | top <= _MAX_BINS => top < _MAX_BINS
+L374 _Cells.__init__ false SURVIVED | top <= _MAX_BINS => False
+L374 _Cells.__init__ const SURVIVED | 1 => 2
+L380 _Cells.of_labels const SURVIVED | 0 => 1
+L380 _Cells.of_labels dropkw SURVIVED | initial= in labels.max(initial=0) => labels.max()
+L388 _Cells.add dropkw SURVIVED | minlength= in np.bincount(position.ravel(), weights=fraction => np.bincount(position.ravel(), weights=fractions)
+L389 _Cells.add bool SURVIVED | True => False
+L402 _Cells.attribution bool SURVIVED | True => False
+L403 _Cells.attribution cmp SURVIVED | cells > 0.0 => cells >= 0.0
+L403 _Cells.attribution true SURVIVED | cells > 0.0 => True
+L403 _Cells.attribution const SURVIVED | 0.0 => 1.0
+L404 _Cells.attribution swapargs SURVIVED | by_label.pop(0, 0.0) => by_label.pop(0.0, 0)
+L443 _add_tile dropR SURVIVED | ~inside & (fractions > 0.0) => ~inside
+L443 _add_tile cmp SURVIVED | fractions > 0.0 => fractions >= 0.0
+L449 _add_tile false SURVIVED | not len(left) => False
+L450 _add_tile nojump SURVIVED | break => pass
+L452 _add_tile func SURVIVED | np.all((neighbor >= 0) & (neighbor < shape), axis=1) => np.any((neighbor >= 0) & (neighbor < shape), axis=1)
+L452 _add_tile bin SURVIVED | (neighbor >= 0) & (neighbor < shape) => (neighbor >= 0) | (neighbor < shape)
+L452 _add_tile dropR SURVIVED | (neighbor >= 0) & (neighbor < shape) => neighbor >= 0
+L452 _add_tile cmp SURVIVED | neighbor >= 0 => neighbor > 0
+L452 _add_tile const SURVIVED | 0 => 1
+L452 _add_tile cmp SURVIVED | neighbor < shape => neighbor <= shape
+L464 _offsets_by_distance dropkw SURVIVED | dtype= in np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64 => np.array(list(np.ndindex(3, 3, 3)))
+L467 _offsets_by_distance bin SURVIVED | np.asarray(spacing_m) / max(spacing_m) => np.asarray(spacing_m) * max(spacing_m)
+L467 _offsets_by_distance dropR SURVIVED | np.asarray(spacing_m) / max(spacing_m) => np.asarray(spacing_m)
+L467 _offsets_by_distance func SURVIVED | max(spacing_m) => min(spacing_m)
+L470 _offsets_by_distance dropkw SURVIVED | axis= in np.sort((offsets * edges) ** 2, axis=1) => np.sort((offsets * edges) ** 2)
+L488 _nearest_labels bin SURVIVED | np.asarray(grid.spacing_m) / max(grid.spacing_m) => np.asarray(grid.spacing_m) * max(grid.spacing_m)
+L488 _nearest_labels dropR SURVIVED | np.asarray(grid.spacing_m) / max(grid.spacing_m) => np.asarray(grid.spacing_m)
+L488 _nearest_labels func SURVIVED | max(grid.spacing_m) => min(grid.spacing_m)
+L495 _nearest_labels bool SURVIVED | False => True
+L495 _nearest_labels bool SURVIVED | False => True
+L495 _nearest_labels dropkw SURVIVED | compact_nodes= in cKDTree(part * edges, compact_nodes=False, => cKDTree(part * edges, balanced_tree=False)
+L495 _nearest_labels dropkw SURVIVED | balanced_tree= in cKDTree(part * edges, compact_nodes=False, => cKDTree(part * edges, compact_nodes=False)
+L497 _nearest_labels cmp SURVIVED | distances < nearest => distances <= nearest
+L505 _border_voxels dropR SURVIVED | planes.start - 1 => planes.start
+L505 _border_voxels const SURVIVED | 1 => 2
+L506 _border_voxels dropR SURVIVED | planes.stop + 1 => planes.stop
+L506 _border_voxels const SURVIVED | 1 => 2
+L512 _border_voxels delstmt SURVIVED | border[first] |= differs => pass
+L512 _border_voxels aug SURVIVED | border[first] |= differs => border[first] &= differs
+L515 _border_voxels bin SURVIVED | planes.stop - low => planes.stop + low
+L515 _border_voxels dropR SURVIVED | planes.stop - low => planes.stop
+L523 _slabs func SURVIVED | max(_SLAB_CELLS // (shape[1] * shape[2]), 1) => min(_SLAB_CELLS // (shape[1] * shape[2]), 1)
+L523 _slabs bin SURVIVED | _SLAB_CELLS // (shape[1] * shape[2]) => _SLAB_CELLS * (shape[1] * shape[2])
+L523 _slabs dropR SURVIVED | _SLAB_CELLS // (shape[1] * shape[2]) => _SLAB_CELLS
+L523 _slabs dropR SURVIVED | shape[1] * shape[2] => shape[1]
+L523 _slabs dropL SURVIVED | shape[1] * shape[2] => shape[2]
+L523 _slabs const SURVIVED | 1 => 2
+L523 _slabs const SURVIVED | 1 => 2
+L524 _slabs const SURVIVED | 0 => 1
+L525 _slabs func SURVIVED | min(start + step, shape[0]) => max(start + step, shape[0])
+
+## mesh.volume_fractions
+L148  const SURVIVED | 65536 => 65537
+L153  bin SURVIVED | 1 << 20 => 1 >> 20
+L153  dropR SURVIVED | 1 << 20 => 1
+L153  const SURVIVED | 1 => 2
+L153  const SURVIVED | 20 => 21
+L160  const SURVIVED | 2 => 3
+L189 CutCellFractions bool SURVIVED | False => True
+L222 CutCellFractions.upper_volume_m3 bin SURVIVED | float(self.fractions.sum()) + excess => float(self.fractions.sum()) - excess
+L222 CutCellFractions.upper_volume_m3 dropR SURVIVED | float(self.fractions.sum()) + excess => float(self.fractions.sum())
+L222 CutCellFractions.upper_volume_m3 dropL SURVIVED | float(self.fractions.sum()) + excess => excess
+L259 cut_cell_fractions true SURVIVED | shells.oriented => True
+L324 _tiles false SURVIVED | min(shape) == 0 => False
+L324 _tiles func SURVIVED | min(shape) => max(shape)
+L368 _GridSurface.of dropcond SURVIVED | triangles.ndim != 3 or triangles.shape[1:] != (3, 3) => triangles.shape[1:] != (3, 3)
+L368 _GridSurface.of dropcond SURVIVED | triangles.ndim != 3 or triangles.shape[1:] != (3, 3) => triangles.ndim != 3
+L368 _GridSurface.of false SURVIVED | triangles.ndim != 3 or triangles.shape[1:] != (3, 3) => False
+L369 _GridSurface.of noraise uncovered | raise ValueError(f'triangles_m must have shape (m, 3, 3), go => pass
+L372 _GridSurface.of false SURVIVED | weights.shape != (len(triangles),) => False
+L373 _GridSurface.of noraise uncovered | raise ValueError('the shells must have one shell index per t => pass
+L379 _GridSurface.of const SURVIVED | 2 => 3
+L380 _GridSurface.of const SURVIVED | 2 => 3
+L390 _GridSurface.fractions bin SURVIVED | along_y.stop - along_y.start => along_y.stop + along_y.start
+L390 _GridSurface.fractions dropR SURVIVED | along_y.stop - along_y.start => along_y.stop
+L394 _GridSurface.fractions bin SURVIVED | (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon => (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon
+L394 _GridSurface.fractions dropR SURVIVED | (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon => (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon
+L394 _GridSurface.fractions bin SURVIVED | (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon => (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon
+L394 _GridSurface.fractions dropR SURVIVED | (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon => (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon
+L394 _GridSurface.fractions bin SURVIVED | (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon => (self.high[:, 0] >= along_x.start) | (self.low[:, 0] <= alon
+L394 _GridSurface.fractions dropR SURVIVED | (self.high[:, 0] >= along_x.start) & (self.low[:, 0] <= alon => self.high[:, 0] >= along_x.start
+L394 _GridSurface.fractions cmp SURVIVED | self.high[:, 0] >= along_x.start => self.high[:, 0] > along_x.start
+L395 _GridSurface.fractions cmp SURVIVED | self.low[:, 0] <= along_x.stop => self.low[:, 0] < along_x.stop
+L396 _GridSurface.fractions cmp SURVIVED | self.high[:, 1] >= along_y.start => self.high[:, 1] > along_y.start
+L397 _GridSurface.fractions cmp SURVIVED | self.low[:, 1] <= along_y.stop => self.low[:, 1] < along_y.stop
+L414 _GridSurface.fractions delstmt SURVIVED | np.clip(fractions, 0.0, 1.0, out=fractions) => pass
+L414 _GridSurface.fractions swapargs SURVIVED | np.clip(fractions, 0.0, 1.0, out=fractions) => np.clip(0.0, fractions, 1.0, out=fractions)
+L414 _GridSurface.fractions const SURVIVED | 1.0 => 1.1
+L418 _GridSurface.fractions const SURVIVED | 0 => 1
+L426 _count_out_of_range dropcond SURVIVED | counts.min() >= -0.5 and counts.max() <= 1.5 => counts.max() <= 1.5
+L426 _count_out_of_range cmp SURVIVED | counts.min() >= -0.5 => counts.min() > -0.5
+L426 _count_out_of_range func SURVIVED | counts.min() => counts.max()
+L426 _count_out_of_range const SURVIVED | 0.5 => 0.55
+L426 _count_out_of_range cmp SURVIVED | counts.max() <= 1.5 => counts.max() < 1.5
+L426 _count_out_of_range const SURVIVED | 1.5 => 1.6500000000000001
+L453 _band_of const SURVIVED | 3 => 4
+L454 _band_of func SURVIVED | np.all((band >= 0.0) & (band <= MAX_COORDINATE_BAND_VOXELS)) => np.any((band >= 0.0) & (band <= MAX_COORDINATE_BAND_VOXELS))
+L454 _band_of cmp SURVIVED | band <= MAX_COORDINATE_BAND_VOXELS => band < MAX_COORDINATE_BAND_VOXELS
+L458 _band_of const SURVIVED | 0 => 1
+L458 _band_of const SURVIVED | 1 => 2
+L463 _band_voxels false SURVIVED | triangles_m.size == 0 => False
+L463 _band_voxels const SURVIVED | 0 => 1
+L464 _band_voxels const uncovered | 0.0 => 1.0
+L464 _band_voxels const uncovered | 0.0 => 1.0
+L464 _band_voxels const uncovered | 0.0 => 1.0
+L466 _band_voxels const SURVIVED | 0 => 1
+L466 _band_voxels const SURVIVED | 1 => 2
+L499 _combine_shells swapargs SURVIVED | np.clip(np.floor(shell_corners.min(axis=(0, 1))), 0, shape) => np.clip(0, np.floor(shell_corners.min(axis=(0, 1))), shape)
+L500 _combine_shells swapargs SURVIVED | np.clip(np.ceil(shell_corners.max(axis=(0, 1))), 0, shape) => np.clip(0, np.ceil(shell_corners.max(axis=(0, 1))), shape)
+L500 _combine_shells const SURVIVED | 0 => 1
+L501 _combine_shells func SURVIVED | np.any(high <= low) => np.all(high <= low)
+L501 _combine_shells false SURVIVED | np.any(high <= low) => False
+L501 _combine_shells cmp SURVIVED | high <= low => high < low
+L502 _combine_shells nojump SURVIVED | continue => pass
+L503 _combine_shells bool SURVIVED | True => False
+L506 _combine_shells cmp SURVIVED | shell.volume_m3 >= 0.0 => shell.volume_m3 > 0.0
+L510 _combine_shells delstmt SURVIVED | np.clip(fraction, 0.0, 1.0, out=fraction) => pass
+L510 _combine_shells swapargs SURVIVED | np.clip(fraction, 0.0, 1.0, out=fraction) => np.clip(0.0, fraction, 1.0, out=fraction)
+L510 _combine_shells const SURVIVED | 1.0 => 1.1
+L513 _combine_shells const SURVIVED | 1.0 => 1.1
+L514 _combine_shells bin SURVIVED | (fraction > 0.0) & ~full => (fraction > 0.0) | ~full
+L514 _combine_shells dropR SURVIVED | (fraction > 0.0) & ~full => fraction > 0.0
+L514 _combine_shells cmp SURVIVED | fraction > 0.0 => fraction >= 0.0
+L515 _combine_shells dropL SURVIVED | sign * full.astype(np.int16) => full.astype(np.int16)
+L516 _combine_shells true SURVIVED | shell.role is ShellRole.BODY => True
+L518 _combine_shells const SURVIVED | 0.0 => 1.0
+L519 _combine_shells const SURVIVED | 0.0 => 1.0
+L520 _combine_shells true SURVIVED | index in overlapping => True
+L521 _combine_shells cmp SURVIVED | fraction > 0.0 => fraction >= 0.0
+L523 _combine_shells delstmt SURVIVED | partial_voids[box] += partial => pass
+L523 _combine_shells aug SURVIVED | partial_voids[box] += partial => partial_voids[box] -= partial
+L524 _combine_shells delstmt SURVIVED | void_sum[box] += np.where(partial, fraction, 0.0) => pass
+L524 _combine_shells aug SURVIVED | void_sum[box] += np.where(partial, fraction, 0.0) => void_sum[box] -= np.where(partial, fraction, 0.0)
+L524 _combine_shells swapargs SURVIVED | np.where(partial, fraction, 0.0) => np.where(fraction, partial, 0.0)
+L524 _combine_shells const SURVIVED | 0.0 => 1.0
+L525 _combine_shells false SURVIVED | index in overlapping => False
+L526 _combine_shells delstmt uncovered | overlapping_voids[box] += fraction > 0.0 => pass
+L526 _combine_shells aug uncovered | overlapping_voids[box] += fraction > 0.0 => overlapping_voids[box] -= fraction > 0.0
+L526 _combine_shells cmp uncovered | fraction > 0.0 => fraction >= 0.0
+L526 _combine_shells cmpneg uncovered | fraction > 0.0 => fraction <= 0.0
+L526 _combine_shells const uncovered | 0.0 => 1.0
+L532 _combine_shells swapargs SURVIVED | np.clip(stacked, 0.0, 1.0) => np.clip(0.0, stacked, 1.0)
+L532 _combine_shells const SURVIVED | 1.0 => 1.1
+L535 _combine_shells dropR SURVIVED | (overlapping_bodies > 1) | (overlapping_voids > 0) => overlapping_bodies > 1
+L535 _combine_shells const SURVIVED | 0 => 1
+L542 _combine_shells cmp SURVIVED | c0 > 0 => c0 >= 0
+L545 _combine_shells bin SURVIVED | (nb == 1) & (nv == 0) => (nb == 1) | (nv == 0)
+L545 _combine_shells dropR SURVIVED | (nb == 1) & (nv == 0) => nb == 1
+L545 _combine_shells cmp SURVIVED | nb == 1 => nb != 1
+L545 _combine_shells const SURVIVED | 1 => 2
+L545 _combine_shells cmp SURVIVED | nv == 0 => nv != 0
+L545 _combine_shells const SURVIVED | 0 => 1
+L546 _combine_shells cmp SURVIVED | c0 + 1 > 0 => c0 + 1 >= 0
+L546 _combine_shells dropR SURVIVED | c0 + 1 => c0
+L546 _combine_shells dropL SURVIVED | c0 + 1 => 1
+L546 _combine_shells const SURVIVED | 1 => 2
+L546 _combine_shells const SURVIVED | 0 => 1
+L546 _combine_shells const SURVIVED | 0.0 => 1.0
+L546 _combine_shells bin SURVIVED | (1.0 - sb) * inside_at => (1.0 - sb) / inside_at
+L546 _combine_shells dropR SURVIVED | (1.0 - sb) * inside_at => 1.0 - sb
+L548 _combine_shells bin SURVIVED | (nb == 0) & (nv == 1) => (nb == 0) | (nv == 1)
+L548 _combine_shells dropR SURVIVED | (nb == 0) & (nv == 1) => nb == 0
+L548 _combine_shells cmp SURVIVED | nb == 0 => nb != 0
+L548 _combine_shells const SURVIVED | 0 => 1
+L548 _combine_shells cmp SURVIVED | nv == 1 => nv != 1
+L548 _combine_shells const SURVIVED | 1 => 2
+L549 _combine_shells bin SURVIVED | np.where(c0 - 1 > 0, sv, 0.0) + (1.0 - sv) * inside_at => np.where(c0 - 1 > 0, sv, 0.0) - (1.0 - sv) * inside_at
+L549 _combine_shells dropR SURVIVED | np.where(c0 - 1 > 0, sv, 0.0) + (1.0 - sv) * inside_at => np.where(c0 - 1 > 0, sv, 0.0)
+L549 _combine_shells dropL SURVIVED | np.where(c0 - 1 > 0, sv, 0.0) + (1.0 - sv) * inside_at => (1.0 - sv) * inside_at
+L549 _combine_shells swapargs SURVIVED | np.where(c0 - 1 > 0, sv, 0.0) => np.where(sv, c0 - 1 > 0, 0.0)
+L549 _combine_shells cmp SURVIVED | c0 - 1 > 0 => c0 - 1 >= 0
+L549 _combine_shells cmpneg SURVIVED | c0 - 1 > 0 => c0 - 1 <= 0
+L549 _combine_shells bin SURVIVED | c0 - 1 => c0 + 1
+L549 _combine_shells dropR SURVIVED | c0 - 1 => c0
+L549 _combine_shells const SURVIVED | 1 => 2
+L549 _combine_shells const SURVIVED | 0 => 1
+L549 _combine_shells const SURVIVED | 0.0 => 1.0
+L549 _combine_shells bin SURVIVED | (1.0 - sv) * inside_at => (1.0 - sv) / inside_at
+L549 _combine_shells dropR SURVIVED | (1.0 - sv) * inside_at => 1.0 - sv
+L549 _combine_shells dropL SURVIVED | (1.0 - sv) * inside_at => inside_at
+L549 _combine_shells bin SURVIVED | 1.0 - sv => 1.0 + sv
+L549 _combine_shells dropR SURVIVED | 1.0 - sv => 1.0
+L549 _combine_shells const SURVIVED | 1.0 => 1.1
+L551 _combine_shells cmp SURVIVED | nb + nv > 1 => nb + nv >= 1
+L551 _combine_shells bin SURVIVED | nb + nv => nb - nv
+L551 _combine_shells dropR SURVIVED | nb + nv => nb
+L553 _combine_shells bin SURVIVED | several & (c0 - nv >= 1) => several | (c0 - nv >= 1)
+L553 _combine_shells dropR SURVIVED | several & (c0 - nv >= 1) => several
+L553 _combine_shells cmp SURVIVED | c0 - nv >= 1 => c0 - nv > 1
+L553 _combine_shells cmpneg SURVIVED | c0 - nv >= 1 => c0 - nv < 1
+L553 _combine_shells bin SURVIVED | c0 - nv => c0 + nv
+L553 _combine_shells dropR SURVIVED | c0 - nv => c0
+L553 _combine_shells const SURVIVED | 1 => 2
+L553 _combine_shells const SURVIVED | 1.0 => 1.1
+L554 _combine_shells bin SURVIVED | several & (c0 - nv >= 1) => several | (c0 - nv >= 1)
+L554 _combine_shells dropR SURVIVED | several & (c0 - nv >= 1) => several
+L554 _combine_shells cmp SURVIVED | c0 - nv >= 1 => c0 - nv > 1
+L554 _combine_shells cmpneg SURVIVED | c0 - nv >= 1 => c0 - nv < 1
+L554 _combine_shells bin SURVIVED | c0 - nv => c0 + nv
+L554 _combine_shells dropR SURVIVED | c0 - nv => c0
+L554 _combine_shells const SURVIVED | 1 => 2
+L554 _combine_shells const SURVIVED | 1.0 => 1.1
+L555 _combine_shells bin SURVIVED | several & (c0 + nb <= 0) => several | (c0 + nb <= 0)
+L555 _combine_shells dropR SURVIVED | several & (c0 + nb <= 0) => several
+L555 _combine_shells cmp SURVIVED | c0 + nb <= 0 => c0 + nb < 0
+L555 _combine_shells cmpneg SURVIVED | c0 + nb <= 0 => c0 + nb > 0
+L555 _combine_shells bin SURVIVED | c0 + nb => c0 - nb
+L555 _combine_shells dropR SURVIVED | c0 + nb => c0
+L555 _combine_shells dropL SURVIVED | c0 + nb => nb
+L555 _combine_shells const SURVIVED | 0 => 1
+L555 _combine_shells const SURVIVED | 0.0 => 1.0
+L556 _combine_shells bin SURVIVED | several & (c0 + nb <= 0) => several | (c0 + nb <= 0)
+L556 _combine_shells dropR SURVIVED | several & (c0 + nb <= 0) => several
+L556 _combine_shells cmp SURVIVED | c0 + nb <= 0 => c0 + nb < 0
+L556 _combine_shells cmpneg SURVIVED | c0 + nb <= 0 => c0 + nb > 0
+L556 _combine_shells bin SURVIVED | c0 + nb => c0 - nb
+L556 _combine_shells dropR SURVIVED | c0 + nb => c0
+L556 _combine_shells dropL SURVIVED | c0 + nb => nb
+L556 _combine_shells const SURVIVED | 0 => 1
+L556 _combine_shells const SURVIVED | 0.0 => 1.0
+L557 _combine_shells bin SURVIVED | several & (c0 - nv < 1) & (c0 + nb > 0) => several & (c0 - nv < 1) | (c0 + nb > 0)
+L557 _combine_shells dropR SURVIVED | several & (c0 - nv < 1) & (c0 + nb > 0) => several & (c0 - nv < 1)
+L557 _combine_shells bin SURVIVED | several & (c0 - nv < 1) => several | (c0 - nv < 1)
+L557 _combine_shells dropR SURVIVED | several & (c0 - nv < 1) => several
+L557 _combine_shells cmp SURVIVED | c0 - nv < 1 => c0 - nv <= 1
+L557 _combine_shells bin SURVIVED | c0 - nv => c0 + nv
+L557 _combine_shells dropR SURVIVED | c0 - nv => c0
+L557 _combine_shells const SURVIVED | 1 => 2
+L557 _combine_shells cmp SURVIVED | c0 + nb > 0 => c0 + nb >= 0
+L557 _combine_shells dropL SURVIVED | c0 + nb => nb
+L557 _combine_shells const SURVIVED | 0 => 1
+L561 _combine_shells cmp SURVIVED | c0 >= 1 => c0 > 1
+L561 _combine_shells const SURVIVED | 1 => 2
+L562 _combine_shells func SURVIVED | np.maximum(1.0 - sv, 0.0) => np.minimum(1.0 - sv, 0.0)
+L562 _combine_shells bin SURVIVED | 1.0 - sv => 1.0 + sv
+L562 _combine_shells const SURVIVED | 1.0 => 1.1
+L562 _combine_shells const SURVIVED | 0.0 => 1.0
+L563 _combine_shells bin SURVIVED | open_cells & positive => open_cells | positive
+L563 _combine_shells dropR SURVIVED | open_cells & positive => open_cells
+L563 _combine_shells const SURVIVED | 1.0 => 1.1
+L565 _combine_shells bin SURVIVED | open_cells & zero => open_cells | zero
+L565 _combine_shells dropR SURVIVED | open_cells & zero => open_cells
+L565 _combine_shells bin SURVIVED | mb - sv => mb + sv
+L565 _combine_shells dropR SURVIVED | mb - sv => mb
+L565 _combine_shells bin SURVIVED | open_cells & zero => open_cells | zero
+L565 _combine_shells dropR SURVIVED | open_cells & zero => open_cells
+L566 _combine_shells bin SURVIVED | open_cells & ~positive => open_cells | ~positive
+L566 _combine_shells dropR SURVIVED | open_cells & ~positive => open_cells
+L566 _combine_shells const SURVIVED | 1.0 => 1.1
+L566 _combine_shells bin SURVIVED | open_cells & ~positive => open_cells | ~positive
+L566 _combine_shells dropR SURVIVED | open_cells & ~positive => open_cells
+L567 _combine_shells const SURVIVED | 0.0 => 1.0
+L570 _combine_shells bin SURVIVED | open_cells & (upper > lower) => open_cells | (upper > lower)
+L570 _combine_shells dropR SURVIVED | open_cells & (upper > lower) => open_cells
+L570 _combine_shells cmp SURVIVED | upper > lower => upper >= lower
+L574 _combine_shells bin SURVIVED | open_cells & (upper > lower) => open_cells | (upper > lower)
+L574 _combine_shells dropR SURVIVED | open_cells & (upper > lower) => open_cells
+L574 _combine_shells cmp SURVIVED | upper > lower => upper >= lower
+L599 _shell_fractions dropcond SURVIVED | nx == 0 or ny == 0 or nz == 0 or (len(corners) == 0) => ny == 0 or nz == 0 or len(corners) == 0
+L599 _shell_fractions dropcond SURVIVED | nx == 0 or ny == 0 or nz == 0 or (len(corners) == 0) => nx == 0 or nz == 0 or len(corners) == 0
+L599 _shell_fractions dropcond SURVIVED | nx == 0 or ny == 0 or nz == 0 or (len(corners) == 0) => nx == 0 or ny == 0 or len(corners) == 0
+L599 _shell_fractions dropcond SURVIVED | nx == 0 or ny == 0 or nz == 0 or (len(corners) == 0) => nx == 0 or ny == 0 or nz == 0
+L599 _shell_fractions false SURVIVED | nx == 0 or ny == 0 or nz == 0 or (len(corners) == 0) => False
+L599 _shell_fractions const SURVIVED | 0 => 1
+L599 _shell_fractions const SURVIVED | 0 => 1
+L599 _shell_fractions const SURVIVED | 0 => 1
+L629 _column_pairs swapargs SURVIVED | np.clip(np.floor(x.min(axis=1)), 0, nx) => np.clip(0, np.floor(x.min(axis=1)), nx)
+L630 _column_pairs swapargs SURVIVED | np.clip(np.ceil(x.max(axis=1)), 0, nx) => np.clip(0, np.ceil(x.max(axis=1)), nx)
+L630 _column_pairs const SURVIVED | 0 => 1
+L631 _column_pairs swapargs SURVIVED | np.clip(np.floor(y.min(axis=1)), 0, ny) => np.clip(0, np.floor(y.min(axis=1)), ny)
+L632 _column_pairs swapargs SURVIVED | np.clip(np.ceil(y.max(axis=1)), 0, ny) => np.clip(0, np.ceil(y.max(axis=1)), ny)
+L632 _column_pairs const SURVIVED | 0 => 1
+L633 _column_pairs cmp SURVIVED | j1 > j0 => j1 >= j0
+L633 _column_pairs const SURVIVED | 0 => 1
+L633 _column_pairs const SURVIVED | 0 => 1
+L636 _column_pairs bin SURVIVED | i0[candidates] * ny + j0[candidates] => i0[candidates] * ny - j0[candidates]
+L636 _column_pairs dropR SURVIVED | i0[candidates] * ny + j0[candidates] => i0[candidates] * ny
+L636 _column_pairs dropL SURVIVED | i0[candidates] * ny + j0[candidates] => j0[candidates]
+L636 _column_pairs bin SURVIVED | i0[candidates] * ny => i0[candidates] / ny
+L636 _column_pairs dropR SURVIVED | i0[candidates] * ny => i0[candidates]
+L636 _column_pairs dropL SURVIVED | i0[candidates] * ny => ny
+L641 _column_pairs dropR SURVIVED | end - first => end
+L642 _column_pairs true SURVIVED | wide.size => True
+L645 _column_pairs swapargs SURVIVED | np.clip(np.floor(low), row0, row1) => np.clip(row0, np.floor(low), row1)
+L646 _column_pairs swapargs SURVIVED | np.clip(np.ceil(high), row0, row1) => np.clip(row0, np.ceil(high), row1)
+L647 _column_pairs const SURVIVED | 0 => 1
+L662 _strip_y_range const SURVIVED | 1.0 => 1.1
+L663 _strip_y_range cmp SURVIVED | x >= left => x > left
+L663 _strip_y_range cmp SURVIVED | x <= right => x < right
+L671 _strip_y_range const SURVIVED | 1.0 => 1.1
+L673 _strip_y_range cmp SURVIVED | x_lo <= side => x_lo < side
+L673 _strip_y_range cmp SURVIVED | side <= x_hi => side < x_hi
+L674 _strip_y_range swapargs SURVIVED | np.clip(y + (side - x) / run * (y_next - y), y_lo, y_hi) => np.clip(y_lo, y + (side - x) / run * (y_next - y), y_hi)
+L696 _ranges const SURVIVED | 0 => 1
+L736 _add_pieces cmp SURVIVED | n > 0 => n >= 0
+L736 _add_pieces const SURVIVED | 0 => 1
+L737 _add_pieces const SURVIVED | 0 => 1
+L737 _add_pieces const SURVIVED | 0.0 => 1.0
+L737 _add_pieces const SURVIVED | 0 => 1
+L737 _add_pieces const SURVIVED | 1.0 => 1.1
+L737 _add_pieces const SURVIVED | 0.0 => 1.0
+L737 _add_pieces const SURVIVED | 1.0 => 1.1
+L738 _add_pieces delstmt SURVIVED | inner &= ~np.all((pieces[:, :, axis] == bound) | ~valid, axi => pass
+L738 _add_pieces aug SURVIVED | inner &= ~np.all((pieces[:, :, axis] == bound) | ~valid, axi => inner |= ~np.all((pieces[:, :, axis] == bound) | ~valid, axi
+L738 _add_pieces bin SURVIVED | (pieces[:, :, axis] == bound) | ~valid => (pieces[:, :, axis] == bound) & ~valid
+L738 _add_pieces dropR SURVIVED | (pieces[:, :, axis] == bound) | ~valid => pieces[:, :, axis] == bound
+L739 _add_pieces false SURVIVED | not inner.any() => False
+L752 _add_pieces cmp SURVIVED | np.abs(pieces[:, :, axis] - bound) <= band[axis] => np.abs(pieces[:, :, axis] - bound) < band[axis]
+L754 _add_pieces swapargs SURVIVED | np.clip(np.floor(z_min + band[2]), 0, nz) => np.clip(0, np.floor(z_min + band[2]), nz)
+L755 _add_pieces swapargs SURVIVED | np.clip(np.ceil(z_max - band[2]), 0, nz) => np.clip(0, np.ceil(z_max - band[2]), nz)
+L755 _add_pieces const SURVIVED | 0 => 1
+L756 _add_pieces const SURVIVED | 1 => 2
+L757 _add_pieces cmp SURVIVED | end_cut > first_cut => end_cut >= first_cut
+L769 _add_pieces swapargs SURVIVED | np.clip(full_face, 0, nz) => np.clip(0, full_face, nz)
+L771 _add_pieces const SURVIVED | 1 => 2
+L775 _add_pieces const SURVIVED | 1 => 2
+L776 _add_pieces bin SURVIVED | (full_face >= 1) & (full_face <= nz) => (full_face >= 1) | (full_face <= nz)
+L776 _add_pieces dropR SURVIVED | (full_face >= 1) & (full_face <= nz) => full_face >= 1
+L784 _add_pieces swapargs SURVIVED | np.clip(np.floor(z_min) + 1, 0, nz + 1) => np.clip(0, np.floor(z_min) + 1, nz + 1)
+
+## geometry.surface_mesh
+L46  const SURVIVED | 0.001 => 0.0011
+L46  const SURVIVED | 10.0 => 11.0
+L132 SurfaceMesh.__post_init__ delstmt SURVIVED | self.faces.setflags(write=False) => pass
+L132 SurfaceMesh.__post_init__ bool SURVIVED | False => True
+L132 SurfaceMesh.__post_init__ dropkw SURVIVED | write= in self.faces.setflags(write=False) => self.faces.setflags()
+L159 SurfaceMesh.from_arrays dropkw SURVIVED | copy= in np.array(vertices_m, dtype=np.float64, copy=True) => np.array(vertices_m, dtype=np.float64)
+L160 SurfaceMesh.from_arrays dropkw SURVIVED | copy= in np.array(faces, dtype=np.int64, copy=True) => np.array(faces, dtype=np.int64)
+L166 SurfaceMesh.from_arrays bool SURVIVED | False => True
+L166 SurfaceMesh.from_arrays dropkw SURVIVED | process= in trimesh.Trimesh(vertices=vertices, faces=triangl => trimesh.Trimesh(vertices=vertices, faces=triangles)
+L168 SurfaceMesh.from_arrays dropkw SURVIVED | invalid= in np.errstate(invalid='ignore') => np.errstate()
+L170 SurfaceMesh.from_arrays bool SURVIVED | True => False
+L170 SurfaceMesh.from_arrays dropkw SURVIVED | dtype= in np.array(merged.vertices, dtype=np.float64, copy=T => np.array(merged.vertices, copy=True)
+L170 SurfaceMesh.from_arrays dropkw SURVIVED | copy= in np.array(merged.vertices, dtype=np.float64, copy=Tr => np.array(merged.vertices, dtype=np.float64)
+L171 SurfaceMesh.from_arrays bool SURVIVED | True => False
+L171 SurfaceMesh.from_arrays dropkw SURVIVED | dtype= in np.array(merged.faces, dtype=np.int64, copy=True) => np.array(merged.faces, copy=True)
+L171 SurfaceMesh.from_arrays dropkw SURVIVED | copy= in np.array(merged.faces, dtype=np.int64, copy=True) => np.array(merged.faces, dtype=np.int64)
+L293 check_surface_mesh cmp SURVIVED | diagonal_m > limits.max => diagonal_m >= limits.max
+L332 check_surface_mesh true SURVIVED | deflection_m is None => True
+L361 _inverted_warning dropcond SURVIVED | len(inverted) == bodies or (not inverted and mesh.volume_m3  => len(inverted) == bodies
+L361 _inverted_warning cmp SURVIVED | mesh.volume_m3 <= 0.0 => mesh.volume_m3 < 0.0
+L398 _recorded_deflection_m true SURVIVED | mesh.provenance is None => True
+L418 _self_crossing_warning dropkw SURVIVED | deflection_m= in find_self_crossings(mesh, structure, deflec => find_self_crossings(mesh, structure)
+L419 _self_crossing_warning dropcond SURVIVED | crossings and overlapping => overlapping
+L419 _self_crossing_warning dropcond SURVIVED | crossings and overlapping => crossings
+L419 _self_crossing_warning true SURVIVED | crossings and overlapping => True
+L419 _self_crossing_warning false SURVIVED | crossings and overlapping => False
+L424 _self_crossing_warning true SURVIVED | not (crossing.shell in overlapping and paired_wrongly[crossi => True
+L424 _self_crossing_warning dropcond SURVIVED | crossing.shell in overlapping and paired_wrongly[crossing.sh => paired_wrongly[crossing.shell]
+L424 _self_crossing_warning cmp SURVIVED | crossing.shell in overlapping => crossing.shell not in overlapping
+L479 _overlap_warning cmp SURVIVED | s.volume_m3 < 0.0 => s.volume_m3 <= 0.0
+L494 _validate_arrays dropcond SURVIVED | vertices.ndim != 2 or vertices.shape[1] != 3 or vertices.dty => vertices.shape[1] != 3 or vertices.dtype != np.float64
+L494 _validate_arrays dropcond SURVIVED | vertices.ndim != 2 or vertices.shape[1] != 3 or vertices.dty => vertices.ndim != 2 or vertices.dtype != np.float64
+L494 _validate_arrays dropcond SURVIVED | vertices.ndim != 2 or vertices.shape[1] != 3 or vertices.dty => vertices.ndim != 2 or vertices.shape[1] != 3
+L494 _validate_arrays false SURVIVED | vertices.ndim != 2 or vertices.shape[1] != 3 or vertices.dty => False
+L495 _validate_arrays noraise uncovered | raise ValueError(f'vertices_m must be a float64 (n, 3) array => pass
+L496 _validate_arrays dropcond SURVIVED | faces.ndim != 2 or faces.shape[1] != 3 or faces.dtype != np. => faces.shape[1] != 3 or faces.dtype != np.int64
+L496 _validate_arrays dropcond SURVIVED | faces.ndim != 2 or faces.shape[1] != 3 or faces.dtype != np. => faces.ndim != 2 or faces.dtype != np.int64
+L496 _validate_arrays dropcond SURVIVED | faces.ndim != 2 or faces.shape[1] != 3 or faces.dtype != np. => faces.ndim != 2 or faces.shape[1] != 3
+L496 _validate_arrays false SURVIVED | faces.ndim != 2 or faces.shape[1] != 3 or faces.dtype != np. => False
+L497 _validate_arrays noraise uncovered | raise ValueError(f'faces must be an int64 (m, 3) array, got  => pass
+L502 _validate_arrays dropcond SURVIVED | faces.min() < 0 or faces.max() >= len(vertices) => faces.max() >= len(vertices)
+L502 _validate_arrays func SURVIVED | faces.min() => faces.max()
+L518 _require_mergeable dropR SURVIVED | (first == second).all(axis=1) | (second == third).all(axis=1 => (first == second).all(axis=1) | (second == third).all(axis=1
+L518 _require_mergeable dropR SURVIVED | (first == second).all(axis=1) | (second == third).all(axis=1 => (first == second).all(axis=1)
+L518 _require_mergeable cmp SURVIVED | second == third => second != third
+L518 _require_mergeable cmp SURVIVED | third == first => third != first
+L518 _require_mergeable dropkw SURVIVED | axis= in (second == third).all(axis=1) => (second == third).all()
+L518 _require_mergeable dropkw SURVIVED | axis= in (third == first).all(axis=1) => (third == first).all()
+L522 _require_mergeable const SURVIVED | 0.0 => 1.0
+L523 _require_mergeable cmp SURVIVED | farthest_m >= limit_m => farthest_m > limit_m
+L532 _count_open_edges const SURVIVED | 1 => 2
+L532 _count_open_edges dropkw SURVIVED | axis= in np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2) => np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2))
+
+## geometry.shells
+L122  const SURVIVED | 1e-06 => 1.1e-06
+L126  const SURVIVED | 0.001 => 0.0011
+L129  bin SURVIVED | 1e-09 * (math.sqrt(2.0) - 1.0) => 1e-09 / (math.sqrt(2.0) - 1.0)
+L129  dropR SURVIVED | 1e-09 * (math.sqrt(2.0) - 1.0) => 1e-09
+L129  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L129  bin SURVIVED | math.sqrt(2.0) - 1.0 => math.sqrt(2.0) + 1.0
+L129  dropR SURVIVED | math.sqrt(2.0) - 1.0 => math.sqrt(2.0)
+L129  const SURVIVED | 2.0 => 2.2
+L129  const SURVIVED | 1.0 => 1.1
+L129  bin SURVIVED | 1e-09 * (math.sqrt(3.0) - 1.0) => 1e-09 / (math.sqrt(3.0) - 1.0)
+L129  dropR SURVIVED | 1e-09 * (math.sqrt(3.0) - 1.0) => 1e-09
+L129  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L129  bin SURVIVED | math.sqrt(3.0) - 1.0 => math.sqrt(3.0) + 1.0
+L129  dropR SURVIVED | math.sqrt(3.0) - 1.0 => math.sqrt(3.0)
+L129  const SURVIVED | 3.0 => 3.3000000000000003
+L129  const SURVIVED | 1.0 => 1.1
+L134  const SURVIVED | 1e-09 => 1.1000000000000001e-09
+L137  const SURVIVED | 2000000 => 2000001
+L138  const SURVIVED | 4000000 => 4000001
+L142  const SURVIVED | 2.5e-07 => 2.75e-07
+L145  const SURVIVED | 4096 => 4097
+L148  const SURVIVED | 64 => 65
+L223 ShellStructure.face_weights dropkw SURVIVED | dtype= in np.array([shell.role_sign * int(np.sign(shell.volu => np.array([shell.role_sign * int(np.sign(shell.volume_m3)) fo
+L224 ShellStructure.face_weights bin SURVIVED | shell.role_sign * int(np.sign(shell.volume_m3)) => shell.role_sign / int(np.sign(shell.volume_m3))
+L263 find_shells dropkw SURVIVED | minlength= in np.bincount(labels, weights=tetra, minlength=c => np.bincount(labels, weights=tetra)
+L266 find_shells dropkw SURVIVED | kind= in np.argsort(labels, kind='stable') => np.argsort(labels)
+L267 find_shells const SURVIVED | 1 => 2
+L271 find_shells true SURVIVED | oriented => True
+L272 find_shells cmp SURVIVED | volumes > 0.0 => volumes >= 0.0
+L274 find_shells dropcond SURVIVED | positive and volumes.sum() < 0.0 and _is_closed(faces) => volumes.sum() < 0.0 and _is_closed(faces)
+L274 find_shells cmp SURVIVED | volumes.sum() < 0.0 => volumes.sum() <= 0.0
+L305 _void_shells cmp SURVIVED | volumes < 0.0 => volumes <= 0.0
+L305 _void_shells cmp SURVIVED | volumes > 0.0 => volumes >= 0.0
+L306 _void_shells cmp SURVIVED | volumes > 0.0 => volumes >= 0.0
+L306 _void_shells cmp SURVIVED | volumes < 0.0 => volumes <= 0.0
+L308 _void_shells dropcond SURVIVED | not outwards.any() or not inwards.any() => not inwards.any()
+L311 _void_shells swapargs SURVIVED | _ShellGeometry(mesh.vertices_m, mesh.faces[members[k]], tria => _ShellGeometry(mesh.faces[members[k]], mesh.vertices_m, tria
+L321 _void_shells const SURVIVED | 2 => 3
+L350 overlapping_shells false SURVIVED | len(shells) < 2 => False
+L355 overlapping_shells bin SURVIVED | _INSIDE_OFFSET_FRACTION * diagonal => _INSIDE_OFFSET_FRACTION / diagonal
+L355 overlapping_shells dropR SURVIVED | _INSIDE_OFFSET_FRACTION * diagonal => _INSIDE_OFFSET_FRACTION
+L366 overlapping_shells func SURVIVED | np.all((boxes[:, None, 0] <= boxes[None, :, 1] + tolerance)  => np.any((boxes[:, None, 0] <= boxes[None, :, 1] + tolerance) 
+L367 overlapping_shells bin SURVIVED | (boxes[:, None, 0] <= boxes[None, :, 1] + tolerance) & (boxe => (boxes[:, None, 0] <= boxes[None, :, 1] + tolerance) | (boxe
+L367 overlapping_shells dropR SURVIVED | (boxes[:, None, 0] <= boxes[None, :, 1] + tolerance) & (boxe => boxes[:, None, 0] <= boxes[None, :, 1] + tolerance
+L367 overlapping_shells cmp SURVIVED | boxes[:, None, 0] <= boxes[None, :, 1] + tolerance => boxes[:, None, 0] < boxes[None, :, 1] + tolerance
+L367 overlapping_shells dropR SURVIVED | boxes[None, :, 1] + tolerance => boxes[None, :, 1]
+L368 overlapping_shells cmp SURVIVED | boxes[None, :, 0] <= boxes[:, None, 1] + tolerance => boxes[None, :, 0] < boxes[:, None, 1] + tolerance
+L368 overlapping_shells dropR SURVIVED | boxes[:, None, 1] + tolerance => boxes[:, None, 1]
+L374 overlapping_shells dropcond SURVIVED | j != k and meeting[k, j] => j != k
+L375 overlapping_shells false SURVIVED | not others => False
+L376 overlapping_shells nojump SURVIVED | continue => pass
+L380 overlapping_shells dropkw SURVIVED | dtype= in np.zeros(len(points), dtype=np.int64) => np.zeros(len(points))
+L384 overlapping_shells cmp SURVIVED | enclosures > 0 => enclosures >= 0
+L397 overlapping_shells dropcond SURVIVED | shells[j].role is ShellRole.BODY and bool(np.any(mask & wron => bool(np.any(mask & wrong if body else mask))
+L397 overlapping_shells dropcond SURVIVED | shells[j].role is ShellRole.BODY and bool(np.any(mask & wron => shells[j].role is ShellRole.BODY
+L397 overlapping_shells true SURVIVED | shells[j].role is ShellRole.BODY and bool(np.any(mask & wron => True
+L398 overlapping_shells false SURVIVED | body => False
+L398 overlapping_shells bin SURVIVED | mask & wrong => mask | wrong
+L398 overlapping_shells dropR SURVIVED | mask & wrong => mask
+L400 overlapping_shells nojump SURVIVED | break => pass
+L402 overlapping_shells dropcond SURVIVED | i in found and j in found => j in found
+L402 overlapping_shells dropcond SURVIVED | i in found and j in found => i in found
+L402 overlapping_shells false SURVIVED | i in found and j in found => False
+L402 overlapping_shells cmp SURVIVED | i in found => i not in found
+L402 overlapping_shells cmp SURVIVED | j in found => j not in found
+L403 overlapping_shells nojump SURVIVED | continue => pass
+L440 MaterialBoundary._weights cmp SURVIVED | len(self._structure.shells) > 1 => len(self._structure.shells) >= 1
+L440 MaterialBoundary._weights true SURVIVED | len(self._structure.shells) > 1 => True
+L448 MaterialBoundary._shells swapargs SURVIVED | _ShellGeometry(mesh.vertices_m, mesh.faces[shell.face_indice => _ShellGeometry(mesh.faces[shell.face_indices], mesh.vertices
+L475 MaterialBoundary.__call__ dropkw SURVIVED | dtype= in np.asarray(points_m, dtype=np.float64) => np.asarray(points_m)
+L478 MaterialBoundary.__call__ dropcond SURVIVED | weights is None or len(points) == 0 => weights is None
+L478 MaterialBoundary.__call__ const SURVIVED | 0 => 1
+L479 MaterialBoundary.__call__ dropkw SURVIVED | dtype= in np.ones(len(points), dtype=bool) => np.ones(len(points))
+L482 MaterialBoundary.__call__ const SURVIVED | 0 => 1
+L484 MaterialBoundary.__call__ const SURVIVED | 0.0 => 1.0
+L484 MaterialBoundary.__call__ const SURVIVED | 1.0 => 1.1
+L489 MaterialBoundary.__call__ dropkw SURVIVED | dtype= in np.zeros(len(points), dtype=np.int64) => np.zeros(len(points))
+L536 covered_by_own_shell const SURVIVED | 0 => 1
+L538 covered_by_own_shell cmp SURVIVED | lengths == 0.0 => lengths != 0.0
+L538 covered_by_own_shell const SURVIVED | 0.0 => 1.0
+L538 covered_by_own_shell const SURVIVED | 1.0 => 1.1
+L539 covered_by_own_shell bin SURVIVED | math.copysign(1.0, shell.volume_m3) * normals / lengths[:, N => math.copysign(1.0, shell.volume_m3) * normals * lengths[:, N
+L539 covered_by_own_shell dropR SURVIVED | math.copysign(1.0, shell.volume_m3) * normals / lengths[:, N => math.copysign(1.0, shell.volume_m3) * normals
+L539 covered_by_own_shell const SURVIVED | 1.0 => 1.1
+L540 covered_by_own_shell bin SURVIVED | _INSIDE_OFFSET_FRACTION * diagonal => _INSIDE_OFFSET_FRACTION / diagonal
+L540 covered_by_own_shell dropR SURVIVED | _INSIDE_OFFSET_FRACTION * diagonal => _INSIDE_OFFSET_FRACTION
+L542 covered_by_own_shell swapargs SURVIVED | _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces => _ShellGeometry(faces, mesh.vertices_m, mesh.vertices_m[faces
+L563 self_crossing_shells const SURVIVED | 1 => 2
+L564 self_crossing_shells const SURVIVED | 1 => 2
+L569 self_crossing_shells bin SURVIVED | _INSIDE_OFFSET_FRACTION * mesh.diagonal_m => _INSIDE_OFFSET_FRACTION / mesh.diagonal_m
+L569 self_crossing_shells dropR SURVIVED | _INSIDE_OFFSET_FRACTION * mesh.diagonal_m => _INSIDE_OFFSET_FRACTION
+L569 self_crossing_shells dropL SURVIVED | _INSIDE_OFFSET_FRACTION * mesh.diagonal_m => mesh.diagonal_m
+L570 self_crossing_shells func SURVIVED | np.all((boxes[:, None, 0] <= boxes[None, :, 1] + reach) & (b => np.any((boxes[:, None, 0] <= boxes[None, :, 1] + reach) & (b
+L571 self_crossing_shells bin SURVIVED | (boxes[:, None, 0] <= boxes[None, :, 1] + reach) & (boxes[No => (boxes[:, None, 0] <= boxes[None, :, 1] + reach) | (boxes[No
+L571 self_crossing_shells dropR SURVIVED | (boxes[:, None, 0] <= boxes[None, :, 1] + reach) & (boxes[No => boxes[:, None, 0] <= boxes[None, :, 1] + reach
+L571 self_crossing_shells cmp SURVIVED | boxes[:, None, 0] <= boxes[None, :, 1] + reach => boxes[:, None, 0] < boxes[None, :, 1] + reach
+L571 self_crossing_shells bin SURVIVED | boxes[None, :, 1] + reach => boxes[None, :, 1] - reach
+L571 self_crossing_shells dropR SURVIVED | boxes[None, :, 1] + reach => boxes[None, :, 1]
+L572 self_crossing_shells cmp SURVIVED | boxes[None, :, 0] <= boxes[:, None, 1] + reach => boxes[None, :, 0] < boxes[:, None, 1] + reach
+L572 self_crossing_shells bin SURVIVED | boxes[:, None, 1] + reach => boxes[:, None, 1] - reach
+L572 self_crossing_shells dropR SURVIVED | boxes[:, None, 1] + reach => boxes[:, None, 1]
+L575 self_crossing_shells delstmt SURVIVED | np.fill_diagonal(meeting, False) => pass
+L575 self_crossing_shells bool SURVIVED | False => True
+L576 self_crossing_shells dropkw SURVIVED | dtype= in np.zeros(len(boxes), dtype=bool) => np.zeros(len(boxes))
+L577 self_crossing_shells false SURVIVED | not meeting.any() => False
+L581 self_crossing_shells dropkw SURVIVED | dtype= in np.empty(len(vertices), dtype=np.int64) => np.empty(len(vertices))
+L586 self_crossing_shells cmp SURVIVED | shell_of_vertex == k => shell_of_vertex != k
+L588 self_crossing_shells func SURVIVED | np.all((vertices[own] >= boxes[j, 0] - reach) & (vertices[ow => np.any((vertices[own] >= boxes[j, 0] - reach) & (vertices[ow
+L589 self_crossing_shells bin SURVIVED | (vertices[own] >= boxes[j, 0] - reach) & (vertices[own] <= b => (vertices[own] >= boxes[j, 0] - reach) | (vertices[own] <= b
+L589 self_crossing_shells dropR SURVIVED | (vertices[own] >= boxes[j, 0] - reach) & (vertices[own] <= b => vertices[own] >= boxes[j, 0] - reach
+L589 self_crossing_shells cmp SURVIVED | vertices[own] >= boxes[j, 0] - reach => vertices[own] > boxes[j, 0] - reach
+L589 self_crossing_shells dropR SURVIVED | boxes[j, 0] - reach => boxes[j, 0]
+L589 self_crossing_shells cmp SURVIVED | vertices[own] <= boxes[j, 1] + reach => vertices[own] < boxes[j, 1] + reach
+L589 self_crossing_shells dropR SURVIVED | boxes[j, 1] + reach => boxes[j, 1]
+L592 self_crossing_shells bin SURVIVED | shared[faces] & shared[np.roll(faces, -1, axis=1)] => shared[faces] | shared[np.roll(faces, -1, axis=1)]
+L592 self_crossing_shells dropR SURVIVED | shared[faces] & shared[np.roll(faces, -1, axis=1)] => shared[faces]
+L592 self_crossing_shells dropkw SURVIVED | axis= in np.roll(faces, -1, axis=1) => np.roll(faces, -1)
+L593 self_crossing_shells false SURVIVED | not len(side_faces) => False
+L595 self_crossing_shells dropR SURVIVED | side + 1 => side
+L598 self_crossing_shells dropkw SURVIVED | axis= in np.unique(vertices[used], axis=0, return_inverse=Tr => np.unique(vertices[used], return_inverse=True)
+L599 self_crossing_shells const SURVIVED | 1 => 2
+L599 self_crossing_shells dropkw SURVIVED | axis= in np.sort(place.ravel()[compact.reshape(-1, 2)], axis => np.sort(place.ravel()[compact.reshape(-1, 2)])
+L601 self_crossing_shells bin SURVIVED | places[:, 0] * len(used) + places[:, 1] => places[:, 0] * len(used) - places[:, 1]
+L601 self_crossing_shells dropR SURVIVED | places[:, 0] * len(used) + places[:, 1] => places[:, 0] * len(used)
+L601 self_crossing_shells dropL SURVIVED | places[:, 0] * len(used) + places[:, 1] => places[:, 1]
+L601 self_crossing_shells bin SURVIVED | places[:, 0] * len(used) => places[:, 0] / len(used)
+L601 self_crossing_shells dropR SURVIVED | places[:, 0] * len(used) => places[:, 0]
+L601 self_crossing_shells dropL SURVIVED | places[:, 0] * len(used) => len(used)
+L601 self_crossing_shells const SURVIVED | 0 => 1
+L603 self_crossing_shells cmp SURVIVED | uses[edge] > 2 => uses[edge] >= 2
+L603 self_crossing_shells const SURVIVED | 2 => 3
+L604 self_crossing_shells false SURVIVED | not len(crowded) => False
+L607 self_crossing_shells dropkw SURVIVED | axis= in vertices[ends[crowded]].mean(axis=1) => vertices[ends[crowded]].mean()
+L609 self_crossing_shells bin SURVIVED | middle + _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1) => middle - _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1)
+L609 self_crossing_shells dropR SURVIVED | middle + _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1) => middle
+L609 self_crossing_shells dropR SURVIVED | _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1) - middle => _NEXT_TO_EDGE
+L609 self_crossing_shells dropL SURVIVED | _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1) - middle => vertices[faces[face]].mean(axis=1) - middle
+L609 self_crossing_shells bin SURVIVED | vertices[faces[face]].mean(axis=1) - middle => vertices[faces[face]].mean(axis=1) + middle
+L609 self_crossing_shells dropR SURVIVED | vertices[faces[face]].mean(axis=1) - middle => vertices[faces[face]].mean(axis=1)
+L609 self_crossing_shells const SURVIVED | 1 => 2
+L609 self_crossing_shells dropkw SURVIVED | axis= in vertices[faces[face]].mean(axis=1) => vertices[faces[face]].mean()
+L619 _edge_connected_components const SURVIVED | 1 => 2
+L623 _edge_connected_components dropkw SURVIVED | dtype= in np.arange(face_count, dtype=np.int64) => np.arange(face_count)
+L625 _edge_connected_components dropkw SURVIVED | dtype= in np.ones(len(rows), dtype=np.int8) => np.ones(len(rows))
+L627 _edge_connected_components bool SURVIVED | False => True
+L627 _edge_connected_components dropkw SURVIVED | directed= in connected_components(graph, directed=False) => connected_components(graph)
+L639 _edge_keys bin SURVIVED | int(faces.max()) + 1 => int(faces.max()) - 1
+L639 _edge_keys dropR SURVIVED | int(faces.max()) + 1 => int(faces.max())
+L639 _edge_keys const SURVIVED | 1 => 2
+L640 _edge_keys const SURVIVED | 1 => 2
+L640 _edge_keys dropkw SURVIVED | axis= in np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2) => np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2))
+L647 _is_consistently_oriented const SURVIVED | 1 => 2
+L648 _is_consistently_oriented bin SURVIVED | directed[:, 0] * (int(faces.max()) + 1) + directed[:, 1] => directed[:, 0] * (int(faces.max()) + 1) - directed[:, 1]
+L648 _is_consistently_oriented bin SURVIVED | directed[:, 0] * (int(faces.max()) + 1) => directed[:, 0] / (int(faces.max()) + 1)
+L648 _is_consistently_oriented const SURVIVED | 1 => 2
+L667 _test_points const SURVIVED | 0 => 1
+L669 _test_points cmp SURVIVED | lengths > 0.0 => lengths >= 0.0
+L672 _test_points cmp SURVIVED | volume_m3 > 0.0 => volume_m3 >= 0.0
+L672 _test_points const SURVIVED | 1.0 => 1.1
+L672 _test_points const SURVIVED | 1.0 => 1.1
+L696 _ShellGeometry.__init__ cmp SURVIVED | volume_m3 > 0.0 => volume_m3 >= 0.0
+L701 _ShellGeometry.bounds const SURVIVED | 1 => 2
+L733 _ShellGeometry.corner_faces dropkw SURVIVED | kind= in np.argsort(corners, kind='stable') => np.argsort(corners)
+L746 _ShellGeometry.columns const SURVIVED | 0 => 1
+L746 _ShellGeometry.columns dropkw SURVIVED | axis= in boxes[:, 0].min(axis=0) => boxes[:, 0].min()
+L746 _ShellGeometry.columns dropkw SURVIVED | axis= in boxes[:, 1].max(axis=0) => boxes[:, 1].max()
+L747 _ShellGeometry.columns swapargs SURVIVED | _cell_size(boxes[:0], boxes, lo, hi, 0.0) => _cell_size(boxes, boxes[:0], lo, hi, 0.0)
+L747 _ShellGeometry.columns const SURVIVED | 0 => 1
+L748 _ShellGeometry.columns const SURVIVED | 4.0 => 4.4
+L749 _ShellGeometry.columns bin SURVIVED | np.floor((hi - lo) / (size * cell)).astype(np.int64) + 1 => np.floor((hi - lo) / (size * cell)).astype(np.int64) - 1
+L749 _ShellGeometry.columns func SURVIVED | np.floor((hi - lo) / (size * cell)) => np.ceil((hi - lo) / (size * cell))
+L749 _ShellGeometry.columns dropL SURVIVED | size * cell => cell
+L749 _ShellGeometry.columns const SURVIVED | 1 => 2
+L750 _ShellGeometry.columns dropL SURVIVED | size * cell => cell
+L751 _ShellGeometry.columns cmp SURVIVED | int(cells[2].sum()) <= _MAX_CELL_ENTRIES => int(cells[2].sum()) < _MAX_CELL_ENTRIES
+L778 _Columns.pairs cmp SURVIVED | candidates.sum() > len(self.boxes) + _KEPT_CANDIDATES_PER_PO => candidates.sum() >= len(self.boxes) + _KEPT_CANDIDATES_PER_P
+L778 _Columns.pairs dropL SURVIVED | len(self.boxes) + _KEPT_CANDIDATES_PER_POINT * len(point_box => _KEPT_CANDIDATES_PER_POINT * len(point_boxes)
+L781 _Columns.pairs const SURVIVED | 0.0 => 1.0
+L781 _Columns.pairs bool SURVIVED | True => False
+L797 _near_box bin SURVIVED | bounds[1] + tolerance_m => bounds[1] - tolerance_m
+L797 _near_box dropR SURVIVED | bounds[1] + tolerance_m => bounds[1]
+L799 _near_box cmp SURVIVED | boxes[:, 0, 0] <= hi[0] => boxes[:, 0, 0] < hi[0]
+L799 _near_box cmp SURVIVED | lo[0] <= boxes[:, 1, 0] + tolerance_m => lo[0] < boxes[:, 1, 0] + tolerance_m
+L799 _near_box bin SURVIVED | boxes[:, 1, 0] + tolerance_m => boxes[:, 1, 0] - tolerance_m
+L799 _near_box dropR SURVIVED | boxes[:, 1, 0] + tolerance_m => boxes[:, 1, 0]
+L803 _near_box cmp SURVIVED | near[:, 0, axis] <= hi[axis] => near[:, 0, axis] < hi[axis]
+L803 _near_box cmp SURVIVED | lo[axis] <= near[:, 1, axis] + tolerance_m => lo[axis] < near[:, 1, axis] + tolerance_m
+L803 _near_box bin SURVIVED | near[:, 1, axis] + tolerance_m => near[:, 1, axis] - tolerance_m
+L803 _near_box dropR SURVIVED | near[:, 1, axis] + tolerance_m => near[:, 1, axis]
+L829 _enclosures dropcond SURVIVED | len(points) == 0 or len(triangles) == 0 => len(points) == 0
+L829 _enclosures const SURVIVED | 0 => 1
+L833 _enclosures cmp SURVIVED | points[:, 0] >= lo[0] => points[:, 0] > lo[0]
+L833 _enclosures cmp SURVIVED | points[:, 0] <= hi[0] => points[:, 0] < hi[0]
+L836 _enclosures cmp SURVIVED | coordinate >= lo[axis] => coordinate > lo[axis]
+L836 _enclosures cmp SURVIVED | coordinate <= hi[axis] => coordinate < hi[axis]
+L840 _enclosures bin SURVIVED | points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m => points[:, 0] - _RAY_SHIFT_FRACTION[0] * diagonal_m
+L840 _enclosures bin SURVIVED | _RAY_SHIFT_FRACTION[0] * diagonal_m => _RAY_SHIFT_FRACTION[0] / diagonal_m
+L840 _enclosures dropR SURVIVED | _RAY_SHIFT_FRACTION[0] * diagonal_m => _RAY_SHIFT_FRACTION[0]
+L841 _enclosures bin SURVIVED | points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m => points[:, 1] - _RAY_SHIFT_FRACTION[1] * diagonal_m
+L841 _enclosures dropR SURVIVED | points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m => points[:, 1]
+L841 _enclosures bin SURVIVED | _RAY_SHIFT_FRACTION[1] * diagonal_m => _RAY_SHIFT_FRACTION[1] / diagonal_m
+L841 _enclosures dropR SURVIVED | _RAY_SHIFT_FRACTION[1] * diagonal_m => _RAY_SHIFT_FRACTION[1]
+L843 _enclosures const SURVIVED | 2 => 3
+L847 _enclosures delstmt SURVIVED | _require_finite(point_boxes, 'box coordinates') => pass
+L855 _enclosures const SURVIVED | 0.0 => 1.0
+L855 _enclosures const SURVIVED | 0.0 => 1.0
+L870 _enclosures cmp SURVIVED | wa > 0 => wa >= 0
+L870 _enclosures cmp SURVIVED | wb > 0 => wb >= 0
+L870 _enclosures cmp SURVIVED | wc > 0 => wc >= 0
+L870 _enclosures cmp SURVIVED | wa < 0 => wa <= 0
+L870 _enclosures cmp SURVIVED | wb < 0 => wb <= 0
+L870 _enclosures cmp SURVIVED | wc < 0 => wc <= 0
+L873 _enclosures cmp SURVIVED | z_hit > points[hit_points, 2] => z_hit >= points[hit_points, 2]
+L876 _enclosures cmp SURVIVED | wa > 0 => wa >= 0
+L887 _surfaces_cross delstmt SURVIVED | _require_finite(np.array([tolerance_m]), 'the tolerance') => pass
+L927 _box_pairs dropR SURVIVED | np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis => np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis
+L927 _box_pairs dropkw SURVIVED | axis= in boxes_a[:, 0].min(axis=0) => boxes_a[:, 0].min()
+L927 _box_pairs dropkw SURVIVED | axis= in boxes_b[:, 0].min(axis=0) => boxes_b[:, 0].min()
+L928 _box_pairs dropR SURVIVED | np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis => np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis
+L928 _box_pairs dropkw SURVIVED | axis= in boxes_b[:, 1].max(axis=0) => boxes_b[:, 1].max()
+L929 _box_pairs func SURVIVED | np.any(lo > hi) => np.all(lo > hi)
+L929 _box_pairs false SURVIVED | np.any(lo > hi) => False
+L933 _box_pairs dropcond SURVIVED | len(keep_a) == 0 or len(keep_b) == 0 => len(keep_b) == 0
+L933 _box_pairs dropcond SURVIVED | len(keep_a) == 0 or len(keep_b) == 0 => len(keep_a) == 0
+L933 _box_pairs false SURVIVED | len(keep_a) == 0 or len(keep_b) == 0 => False
+L937 _box_pairs dropcond SURVIVED | tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1])) => bool(np.all(a[:, 0] == a[:, 1]))
+L937 _box_pairs dropcond SURVIVED | tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1])) => tolerance_m == 0.0
+L937 _box_pairs cmp SURVIVED | tolerance_m == 0.0 => tolerance_m != 0.0
+L937 _box_pairs const SURVIVED | 0.0 => 1.0
+L937 _box_pairs func SURVIVED | np.all(a[:, 0] == a[:, 1]) => np.any(a[:, 0] == a[:, 1])
+L937 _box_pairs cmp SURVIVED | a[:, 0] == a[:, 1] => a[:, 0] != a[:, 1]
+L937 _box_pairs const SURVIVED | 0 => 1
+L938 _box_pairs swapargs SURVIVED | _cell_size(a, b, lo, hi, tolerance_m) => _cell_size(b, a, lo, hi, tolerance_m)
+L945 _box_pairs const SURVIVED | 2 => 3
+L947 _box_pairs dropR SURVIVED | cells_a[2].sum() + cells_b[2].sum() => cells_a[2].sum()
+L948 _box_pairs cmp SURVIVED | entries > _MAX_CELL_ENTRIES => entries >= _MAX_CELL_ENTRIES
+L948 _box_pairs true SURVIVED | entries > _MAX_CELL_ENTRIES => True
+L949 _box_pairs dropL SURVIVED | 2.0 * cell => cell
+L949 _box_pairs const SURVIVED | 2.0 => 2.2
+L950 _box_pairs const SURVIVED | 1 => 2
+L952 _box_pairs cmp SURVIVED | max(int(cells_a[2].max()), int(cells_b[2].max())) <= half => max(int(cells_a[2].max()), int(cells_b[2].max())) < half
+L952 _box_pairs func SURVIVED | max(int(cells_a[2].max()), int(cells_b[2].max())) => min(int(cells_a[2].max()), int(cells_b[2].max()))
+L952 _box_pairs func SURVIVED | cells_a[2].max() => cells_a[2].min()
+L952 _box_pairs func SURVIVED | cells_b[2].max() => cells_b[2].min()
+L953 _box_pairs dropcond SURVIVED | blocks_fit and 2 * wider_entries > entries => 2 * wider_entries > entries
+L953 _box_pairs dropcond SURVIVED | blocks_fit and 2 * wider_entries > entries => blocks_fit
+L953 _box_pairs cmp SURVIVED | 2 * wider_entries > entries => 2 * wider_entries >= entries
+L953 _box_pairs const SURVIVED | 2 => 3
+L955 _box_pairs const SURVIVED | 2.0 => 2.2
+L958 _box_pairs cmp SURVIVED | entries <= _MAX_CELL_ENTRIES => entries < _MAX_CELL_ENTRIES
+L958 _box_pairs false SURVIVED | entries <= _MAX_CELL_ENTRIES => False
+L967 _box_pairs const SURVIVED | 0 => 1
+L1008 _cell_size const SURVIVED | 0 => 1
+L1010 _cell_size func SURVIVED | (hi - lo).max() => (hi - lo).min()
+L1010 _cell_size const SURVIVED | 1024.0 => 1126.4
+L1012 _cell_size func SURVIVED | min(_FLAT_BOX * max((float(np.abs(boxes).max(initial=0.0)) f => max(_FLAT_BOX * max((float(np.abs(boxes).max(initial=0.0)) f
+L1013 _cell_size bin SURVIVED | _FLAT_BOX * max((float(np.abs(boxes).max(initial=0.0)) for b => _FLAT_BOX / max((float(np.abs(boxes).max(initial=0.0)) for b
+L1013 _cell_size dropR SURVIVED | _FLAT_BOX * max((float(np.abs(boxes).max(initial=0.0)) for b => _FLAT_BOX
+L1013 _cell_size dropL SURVIVED | _FLAT_BOX * max((float(np.abs(boxes).max(initial=0.0)) for b => max((float(np.abs(boxes).max(initial=0.0)) for boxes in (a, 
+L1013 _cell_size func SURVIVED | max((float(np.abs(boxes).max(initial=0.0)) for boxes in (a,  => min((float(np.abs(boxes).max(initial=0.0)) for boxes in (a, 
+L1013 _cell_size abs SURVIVED | np.abs(boxes) => boxes
+L1013 _cell_size const SURVIVED | 0.0 => 1.0
+L1018 _cell_size cmp SURVIVED | along > flat => along >= flat
+L1019 _cell_size true SURVIVED | len(along) => True
+L1019 _cell_size const SURVIVED | 0.0 => 1.0
+L1022 _cell_size cmp SURVIVED | cell <= 0.0 => cell < 0.0
+L1022 _cell_size const SURVIVED | 1.0 => 1.1
+L1041 _grid bin SURVIVED | np.floor((hi - lo) / cell).astype(np.int64) + 1 => np.floor((hi - lo) / cell).astype(np.int64) - 1
+L1041 _grid dropR SURVIVED | hi - lo => hi
+L1062 _blocks false SURVIVED | start > 0 => False
+L1062 _blocks const SURVIVED | 0 => 1
+L1062 _blocks const SURVIVED | 1 => 2
+L1063 _blocks func SURVIVED | max(int(np.searchsorted(cumulative, offset + budget, side='r => min(int(np.searchsorted(cumulative, offset + budget, side='r
+L1063 _blocks bin SURVIVED | offset + budget => offset - budget
+L1063 _blocks dropR SURVIVED | offset + budget => offset
+L1063 _blocks dropL SURVIVED | offset + budget => budget
+L1063 _blocks bin SURVIVED | start + 1 => start - 1
+L1063 _blocks dropR SURVIVED | start + 1 => start
+L1063 _blocks dropL SURVIVED | start + 1 => 1
+L1063 _blocks dropkw SURVIVED | side= in np.searchsorted(cumulative, offset + budget, side=' => np.searchsorted(cumulative, offset + budget)
+L1073 _sorted_entries dropkw SURVIVED | kind= in np.argsort(keys, kind='stable') => np.argsort(keys)
+L1092 _grid_pairs dropkw SURVIVED | side= in np.searchsorted(keys_b, keys_a, side='left') => np.searchsorted(keys_b, keys_a)
+L1094 _grid_pairs func SURVIVED | np.cumsum(counts) => np.cumprod(counts)
+L1096 _grid_pairs cmp SURVIVED | start < len(keys_a) => start <= len(keys_a)
+L1097 _grid_pairs cmp SURVIVED | start > 0 => start >= 0
+L1097 _grid_pairs true SURVIVED | start > 0 => True
+L1097 _grid_pairs false SURVIVED | start > 0 => False
+L1097 _grid_pairs const SURVIVED | 0 => 1
+L1097 _grid_pairs bin SURVIVED | start - 1 => start + 1
+L1097 _grid_pairs dropR SURVIVED | start - 1 => start
+L1097 _grid_pairs const SURVIVED | 1 => 2
+L1097 _grid_pairs const SURVIVED | 0 => 1
+L1098 _grid_pairs func SURVIVED | max(int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, si => min(int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, si
+L1098 _grid_pairs bin SURVIVED | offset + _PAIR_CHUNK => offset - _PAIR_CHUNK
+L1098 _grid_pairs dropR SURVIVED | offset + _PAIR_CHUNK => offset
+L1098 _grid_pairs dropL SURVIVED | offset + _PAIR_CHUNK => _PAIR_CHUNK
+L1098 _grid_pairs bin SURVIVED | start + 1 => start - 1
+L1098 _grid_pairs dropR SURVIVED | start + 1 => start
+L1098 _grid_pairs dropL SURVIVED | start + 1 => 1
+L1098 _grid_pairs const SURVIVED | 1 => 2
+L1098 _grid_pairs dropkw SURVIVED | side= in np.searchsorted(cumulative, offset + _PAIR_CHUNK, s => np.searchsorted(cumulative, offset + _PAIR_CHUNK)
+L1104 _grid_pairs true SURVIVED | not single_cells => True
+L1104 _grid_pairs false SURVIVED | not single_cells => False
+L1110 _grid_pairs true SURVIVED | meet.any() => True
+L1118 _boxes_meeting dropR SURVIVED | hi + tol => hi
+L1118 _boxes_meeting dropR SURVIVED | lo - tol => lo
+L1131 _cell_ranges swapargs SURVIVED | np.clip(np.floor((boxes[:, 0] - tolerance_m - lo) / cell), 0 => np.clip(0, np.floor((boxes[:, 0] - tolerance_m - lo) / cell)
+L1131 _cell_ranges dropR SURVIVED | boxes[:, 0] - tolerance_m => boxes[:, 0]
+L1131 _cell_ranges bin SURVIVED | dims - 1 => dims + 1
+L1131 _cell_ranges dropR SURVIVED | dims - 1 => dims
+L1132 _cell_ranges swapargs SURVIVED | np.clip(np.floor((boxes[:, 1] + tolerance_m - lo) / cell), 0 => np.clip(0, np.floor((boxes[:, 1] + tolerance_m - lo) / cell)
+L1132 _cell_ranges dropR SURVIVED | boxes[:, 1] + tolerance_m => boxes[:, 1]
+L1145 _cell_entries dropkw SURVIVED | dtype= in np.arange(len(counts), dtype=np.int64) => np.arange(len(counts))
+L1146 _cell_entries dropkw SURVIVED | dtype= in np.arange(int(counts.sum()), dtype=np.int64) => np.arange(int(counts.sum()))
+L1154 _cell_entries bin SURVIVED | (ix * dims[1] + iy) * dims[2] + iz => (ix * dims[1] + iy) * dims[2] - iz
+L1154 _cell_entries bin SURVIVED | ix * dims[1] + iy => ix * dims[1] - iy
+L1179 _pierces false SURVIVED | not opposite.any() => False
+L1183 _pierces swapargs SURVIVED | np.cross(b - a, c - a) => np.cross(c - a, b - a)
+L1183 _pierces dropR SURVIVED | b - a => b
+L1183 _pierces bin SURVIVED | c - a => c + a
+L1193 _pierces dropR SURVIVED | v - u => v
+L1195 _pierces cmp SURVIVED | distance > limit => distance >= limit
+L1197 _pierces cmp SURVIVED | distance >= -limit => distance > -limit
+L1198 _pierces false SURVIVED | not border.any() => False
+L1201 _pierces cmp SURVIVED | distance[border] <= offset_m * per_meter[border] => distance[border] < offset_m * per_meter[border]
+L1201 _pierces bin SURVIVED | offset_m * per_meter[border] => offset_m / per_meter[border]
+L1201 _pierces dropR SURVIVED | offset_m * per_meter[border] => offset_m
+L1209 _pierces dropR SURVIVED | (first == 0) & (last == 2) => first == 0
+L1215 _pierces const SURVIVED | 1 => 2
+L1215 _pierces dropkw SURVIVED | axis= in np.sort(ends, axis=1) => np.sort(ends)
+L1237 _passes_through_borders dropkw SURVIVED | side= in np.searchsorted(corners, ends[:, 0], side='left') => np.searchsorted(corners, ends[:, 0])
+L1241 _passes_through_borders bin SURVIVED | stop - start => stop + start
+L1241 _passes_through_borders dropR SURVIVED | stop - start => stop
+L1248 _passes_through_borders bin SURVIVED | stop - start => stop + start
+L1248 _passes_through_borders dropR SURVIVED | stop - start => stop
+L1248 _passes_through_borders dropkw SURVIVED | minlength= in np.bincount(pair, minlength=stop - start) => np.bincount(pair)
+L1250 _passes_through_borders bin SURVIVED | stop - start => stop + start
+L1250 _passes_through_borders dropR SURVIVED | stop - start => stop
+L1265 _sides dropkw SURVIVED | axis= in np.linalg.norm(normal, axis=1) => np.linalg.norm(normal)
+L1269 _sides cmp SURVIVED | length > 0.0 => length >= 0.0
+L1270 _sides cmp SURVIVED | dp < -limit => dp <= -limit
+L1270 _sides cmp SURVIVED | dq > limit => dq >= limit
+L1271 _sides cmp SURVIVED | dp > limit => dp >= limit
+L1271 _sides cmp SURVIVED | dq < -limit => dq <= -limit
+
+## geometry.self_crossing
+L66  const SURVIVED | 16 => 17
+L69  bin SURVIVED | 2 ** 10 => 2 * 10
+L69  dropR SURVIVED | 2 ** 10 => 2
+L69  const SURVIVED | 2 => 3
+L69  const SURVIVED | 10 => 11
+L72  const SURVIVED | 2 => 3
+L72  const SURVIVED | 20 => 21
+L76  const SURVIVED | 2 => 3
+L76  const SURVIVED | 23 => 24
+L87  const SURVIVED | 0.001 => 0.0011
+L92  const SURVIVED | 0.005 => 0.0055000000000000005
+L98  bin SURVIVED | 2 ** 20 => 2 * 20
+L98  dropR SURVIVED | 2 ** 20 => 2
+L98  const SURVIVED | 2 => 3
+L98  const SURVIVED | 20 => 21
+L101  const SURVIVED | 1e-06 => 1.1e-06
+L104  const SURVIVED | 0.5 => 0.55
+L104  const SURVIVED | 0.6 => 0.66
+L122  bin SURVIVED | math.sqrt(2.0) - 1.0 => math.sqrt(2.0) + 1.0
+L122  dropR SURVIVED | math.sqrt(2.0) - 1.0 => math.sqrt(2.0)
+L122  const SURVIVED | 2.0 => 2.2
+L122  const SURVIVED | 1.0 => 1.1
+L122  bin SURVIVED | math.sqrt(3.0) - 1.0 => math.sqrt(3.0) + 1.0
+L122  dropR SURVIVED | math.sqrt(3.0) - 1.0 => math.sqrt(3.0)
+L122  const SURVIVED | 3.0 => 3.3000000000000003
+L122  const SURVIVED | 1.0 => 1.1
+L144 SelfCrossing.wrong_volume_m3 bin SURVIVED | self.repeated_volume_m3 + self.inside_out_volume_m3 => self.repeated_volume_m3 - self.inside_out_volume_m3
+L144 SelfCrossing.wrong_volume_m3 dropR SURVIVED | self.repeated_volume_m3 + self.inside_out_volume_m3 => self.repeated_volume_m3
+L162 find_self_crossings abs SURVIVED | abs(shell.volume_m3) => shell.volume_m3
+L164 find_self_crossings bin SURVIVED | mesh.vertices_m - mesh.bounds_m.mean(axis=0) => mesh.vertices_m + mesh.bounds_m.mean(axis=0)
+L164 find_self_crossings dropR SURVIVED | mesh.vertices_m - mesh.bounds_m.mean(axis=0) => mesh.vertices_m
+L164 find_self_crossings dropkw SURVIVED | axis= in mesh.bounds_m.mean(axis=0) => mesh.bounds_m.mean()
+L169 find_self_crossings bin SURVIVED | _INSIDE_OFFSET_FRACTION * diagonal => _INSIDE_OFFSET_FRACTION / diagonal
+L174 find_self_crossings const SURVIVED | 0 => 1
+L174 find_self_crossings const SURVIVED | 1 => 2
+L178 find_self_crossings func SURVIVED | np.argmax([result.wrong for result in results], axis=0) => np.argmin([result.wrong for result in results], axis=0)
+L180 find_self_crossings cmp SURVIVED | wrong > MIN_VOLUME_SHARE * volume => wrong >= MIN_VOLUME_SHARE * volume
+L180 find_self_crossings cmp SURVIVED | thickness > MIN_THICKNESS_FRACTION * diagonal => thickness >= MIN_THICKNESS_FRACTION * diagonal
+L180 find_self_crossings bin SURVIVED | MIN_THICKNESS_FRACTION * diagonal => MIN_THICKNESS_FRACTION / diagonal
+L180 find_self_crossings dropR SURVIVED | MIN_THICKNESS_FRACTION * diagonal => MIN_THICKNESS_FRACTION
+L181 find_self_crossings cmp SURVIVED | weighted > MIN_DEFLECTIONS * deflection_m => weighted >= MIN_DEFLECTIONS * deflection_m
+L181 find_self_crossings dropL SURVIVED | MIN_DEFLECTIONS * deflection_m => deflection_m
+L195 _smallest func SURVIVED | np.min(np.where(seen > 0.0, seen, np.inf), axis=0) => np.max(np.where(seen > 0.0, seen, np.inf), axis=0)
+L195 _smallest cmp SURVIVED | seen > 0.0 => seen >= 0.0
+L217 _Counted.thickness_m dropkw SURVIVED | out= in np.divide(self.wrong, self.footprint, out=np.zeros(l => np.divide(self.wrong, self.footprint, where=self.footprint >
+L217 _Counted.thickness_m dropkw SURVIVED | where= in np.divide(self.wrong, self.footprint, out=np.zeros => np.divide(self.wrong, self.footprint, out=np.zeros(len(self.
+L218 _Counted.thickness_m cmp SURVIVED | self.footprint > 0.0 => self.footprint >= 0.0
+L224 _Counted.weighted_thickness_m dropkw SURVIVED | out= in np.divide(self.moment, self.wrong, out=np.zeros(len( => np.divide(self.moment, self.wrong, where=self.wrong > 0.0)
+L224 _Counted.weighted_thickness_m dropkw SURVIVED | where= in np.divide(self.moment, self.wrong, out=np.zeros(le => np.divide(self.moment, self.wrong, out=np.zeros(len(self.wro
+L225 _Counted.weighted_thickness_m cmp SURVIVED | self.wrong > 0.0 => self.wrong >= 0.0
+L233 _shell_diagonals dropkw SURVIVED | axis= in np.ptp(corners[mesh.faces[shell.face_indices].ravel => np.ptp(corners[mesh.faces[shell.face_indices].ravel()])
+L261 _span unary SURVIVED | -1.0 => 1.0
+L261 _span const SURVIVED | 1.0 => 1.1
+L261 _span const SURVIVED | 0.0 => 1.0
+L261 _span dropkw SURVIVED | where= in np.divide(row - corners[:, a, 1], rise, out=np.ful => np.divide(row - corners[:, a, 1], rise, out=np.full(len(row)
+L263 _span cmp SURVIVED | at >= 0.0 => at > 0.0
+L263 _span cmp SURVIVED | at <= 1.0 => at < 1.0
+L263 _span const SURVIVED | 1.0 => 1.1
+L266 _span cmp SURVIVED | low <= high => low < high
+L267 _span bin SURVIVED | np.where(met, low, 1.0) - _SPAN_MARGIN => np.where(met, low, 1.0) + _SPAN_MARGIN
+L267 _span dropR SURVIVED | np.where(met, low, 1.0) - _SPAN_MARGIN => np.where(met, low, 1.0)
+L267 _span const SURVIVED | 1.0 => 1.1
+L268 _span bin SURVIVED | np.where(met, high, 0.0) + _SPAN_MARGIN => np.where(met, high, 0.0) - _SPAN_MARGIN
+L268 _span dropR SURVIVED | np.where(met, high, 0.0) + _SPAN_MARGIN => np.where(met, high, 0.0)
+L268 _span const SURVIVED | 0.0 => 1.0
+L269 _span const SURVIVED | 1 => 2
+L269 _span const SURVIVED | 0 => 1
+L288 _count_along func SURVIVED | triangles.min(axis=1) => triangles.max(axis=1)
+L288 _count_along const SURVIVED | 1 => 2
+L288 _count_along dropkw SURVIVED | axis= in triangles.min(axis=1) => triangles.min()
+L289 _count_along const SURVIVED | 1 => 2
+L289 _count_along dropkw SURVIVED | axis= in triangles.max(axis=1) => triangles.max()
+L291 _count_along const SURVIVED | 0 => 1
+L292 _count_along func SURVIVED | footprint.max() => footprint.min()
+L294 _count_along dropR SURVIVED | triangles[:, 1, :2] - triangles[:, 0, :2] => triangles[:, 1, :2]
+L294 _count_along const SURVIVED | 1 => 2
+L294 _count_along const SURVIVED | 0 => 1
+L294 _count_along dropR SURVIVED | triangles[:, 2, :2] - triangles[:, 0, :2] => triangles[:, 2, :2]
+L294 _count_along const SURVIVED | 0 => 1
+L295 _count_along dropL SURVIVED | 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) => np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+L295 _count_along const SURVIVED | 0.5 => 0.55
+L295 _count_along abs SURVIVED | np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) => a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+L295 _count_along bin SURVIVED | a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0] => a[:, 0] * b[:, 1] + a[:, 1] * b[:, 0]
+L295 _count_along dropR SURVIVED | a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0] => a[:, 0] * b[:, 1]
+L295 _count_along const SURVIVED | 0 => 1
+L295 _count_along const SURVIVED | 0 => 1
+L296 _count_along dropkw SURVIVED | minlength= in np.bincount(shell_of_face, seen, minlength=cou => np.bincount(shell_of_face, seen)
+L297 _count_along swapargs SURVIVED | np.divide(walls, footprint, out=np.zeros(count), where=footp => np.divide(footprint, walls, out=np.zeros(count), where=footp
+L297 _count_along cmp SURVIVED | footprint > 0.0 => footprint >= 0.0
+L297 _count_along cmpneg SURVIVED | footprint > 0.0 => footprint <= 0.0
+L297 _count_along const SURVIVED | 0.0 => 1.0
+L297 _count_along dropkw SURVIVED | where= in np.divide(walls, footprint, out=np.zeros(count), w => np.divide(walls, footprint, out=np.zeros(count))
+L298 _count_along delstmt SURVIVED | share *= min(1.0, MAX_RAYS / (RAYS * max(float(share.sum()), => pass
+L298 _count_along aug SURVIVED | share *= min(1.0, MAX_RAYS / (RAYS * max(float(share.sum()), => share /= min(1.0, MAX_RAYS / (RAYS * max(float(share.sum()),
+L299 _count_along const SURVIVED | 1.0 => 1.1
+L300 _count_along bin SURVIVED | MAX_RAYS / (RAYS * max(float(share.sum()), 1.0)) => MAX_RAYS * (RAYS * max(float(share.sum()), 1.0))
+L300 _count_along dropR SURVIVED | MAX_RAYS / (RAYS * max(float(share.sum()), 1.0)) => MAX_RAYS
+L300 _count_along bin SURVIVED | RAYS * max(float(share.sum()), 1.0) => RAYS / max(float(share.sum()), 1.0)
+L300 _count_along dropR SURVIVED | RAYS * max(float(share.sum()), 1.0) => RAYS
+L300 _count_along dropL SURVIVED | RAYS * max(float(share.sum()), 1.0) => max(float(share.sum()), 1.0)
+L300 _count_along func SURVIVED | max(float(share.sum()), 1.0) => min(float(share.sum()), 1.0)
+L300 _count_along const SURVIVED | 1.0 => 1.1
+L301 _count_along bin SURVIVED | MAX_HITS / (RAYS * max(float((share * walls).sum()), 1.0)) => MAX_HITS * (RAYS * max(float((share * walls).sum()), 1.0))
+L301 _count_along dropR SURVIVED | MAX_HITS / (RAYS * max(float((share * walls).sum()), 1.0)) => MAX_HITS
+L301 _count_along bin SURVIVED | RAYS * max(float((share * walls).sum()), 1.0) => RAYS / max(float((share * walls).sum()), 1.0)
+L301 _count_along dropR SURVIVED | RAYS * max(float((share * walls).sum()), 1.0) => RAYS
+L301 _count_along dropL SURVIVED | RAYS * max(float((share * walls).sum()), 1.0) => max(float((share * walls).sum()), 1.0)
+L301 _count_along func SURVIVED | max(float((share * walls).sum()), 1.0) => min(float((share * walls).sum()), 1.0)
+L301 _count_along bin SURVIVED | share * walls => share / walls
+L301 _count_along dropR SURVIVED | share * walls => share
+L301 _count_along dropL SURVIVED | share * walls => walls
+L301 _count_along const SURVIVED | 1.0 => 1.1
+L303 _count_along func SURVIVED | np.ceil(RAYS * share) => np.floor(RAYS * share)
+L303 _count_along bin timeout | RAYS * share => RAYS / share
+L305 _count_along cmp SURVIVED | footprint > 0.0 => footprint >= 0.0
+L305 _count_along const SURVIVED | 1.0 => 1.1
+L306 _count_along swapargs SURVIVED | np.clip(np.ceil(extent / distance[:, None]), 1, rays[:, None => np.clip(1, np.ceil(extent / distance[:, None]), rays[:, None
+L306 _count_along func SURVIVED | np.ceil(extent / distance[:, None]) => np.floor(extent / distance[:, None])
+L306 _count_along const SURVIVED | 1 => 2
+L307 _count_along cmp SURVIVED | footprint[:, None] > 0.0 => footprint[:, None] >= 0.0
+L307 _count_along const SURVIVED | 1.0 => 1.1
+L308 _count_along bin SURVIVED | low[:, :2] + step * np.array(_SHIFT) => low[:, :2] - step * np.array(_SHIFT)
+L308 _count_along dropR SURVIVED | low[:, :2] + step * np.array(_SHIFT) => low[:, :2]
+L308 _count_along bin SURVIVED | step * np.array(_SHIFT) => step / np.array(_SHIFT)
+L313 _count_along bin SURVIVED | triangles[:, :, 2] - low[shell_of_face, 2, None] => triangles[:, :, 2] + low[shell_of_face, 2, None]
+L313 _count_along dropR SURVIVED | triangles[:, :, 2] - low[shell_of_face, 2, None] => triangles[:, :, 2]
+L314 _count_along func SURVIVED | np.maximum(np.ceil(across.min(axis=1)).astype(np.int64), 0) => np.minimum(np.ceil(across.min(axis=1)).astype(np.int64), 0)
+L314 _count_along func SURVIVED | np.ceil(across.min(axis=1)) => np.floor(across.min(axis=1))
+L314 _count_along const SURVIVED | 0 => 1
+L315 _count_along func SURVIVED | np.minimum(np.floor(across.max(axis=1)).astype(np.int64), di => np.maximum(np.floor(across.max(axis=1)).astype(np.int64), di
+L315 _count_along func SURVIVED | np.floor(across.max(axis=1)) => np.ceil(across.max(axis=1))
+L315 _count_along bin SURVIVED | dims[shell_of_face] - 1 => dims[shell_of_face] + 1
+L315 _count_along dropR SURVIVED | dims[shell_of_face] - 1 => dims[shell_of_face]
+L315 _count_along const SURVIVED | 1 => 2
+L315 _count_along dropkw SURVIVED | axis= in across.max(axis=1) => across.max()
+L316 _count_along dropR SURVIVED | stop - start + 1 => stop - start
+L317 _count_along bin SURVIVED | (footprint[shell_of_face] > 0.0) & (width[:, 0] > 0) => (footprint[shell_of_face] > 0.0) | (width[:, 0] > 0)
+L317 _count_along dropR SURVIVED | (footprint[shell_of_face] > 0.0) & (width[:, 0] > 0) => footprint[shell_of_face] > 0.0
+L317 _count_along cmp SURVIVED | footprint[shell_of_face] > 0.0 => footprint[shell_of_face] >= 0.0
+L317 _count_along cmp SURVIVED | width[:, 0] > 0 => width[:, 0] >= 0
+L317 _count_along const SURVIVED | 0 => 1
+L317 _count_along const SURVIVED | 0 => 1
+L317 _count_along const SURVIVED | 0 => 1
+L318 _count_along cmp SURVIVED | shell.volume_m3 > 0.0 => shell.volume_m3 >= 0.0
+L322 _count_along false SURVIVED | not len(active) => False
+L323 _count_along const uncovered | 4 => 5
+L328 _count_along bin SURVIVED | seen[active] / (step[shell, 0] * step[shell, 1]) / rows[acti => seen[active] / (step[shell, 0] * step[shell, 1]) / rows[acti
+L328 _count_along dropR SURVIVED | seen[active] / (step[shell, 0] * step[shell, 1]) / rows[acti => seen[active] / (step[shell, 0] * step[shell, 1]) / rows[acti
+L328 _count_along bin SURVIVED | seen[active] / (step[shell, 0] * step[shell, 1]) / rows[acti => seen[active] / (step[shell, 0] * step[shell, 1]) * rows[acti
+L328 _count_along dropR SURVIVED | seen[active] / (step[shell, 0] * step[shell, 1]) / rows[acti => seen[active] / (step[shell, 0] * step[shell, 1])
+L328 _count_along bin SURVIVED | seen[active] / (step[shell, 0] * step[shell, 1]) => seen[active] * (step[shell, 0] * step[shell, 1])
+L328 _count_along dropR SURVIVED | seen[active] / (step[shell, 0] * step[shell, 1]) => seen[active]
+L328 _count_along bin SURVIVED | step[shell, 0] * step[shell, 1] => step[shell, 0] / step[shell, 1]
+L328 _count_along dropR SURVIVED | step[shell, 0] * step[shell, 1] => step[shell, 0]
+L328 _count_along dropL SURVIVED | step[shell, 0] * step[shell, 1] => step[shell, 1]
+L328 _count_along const SURVIVED | 0 => 1
+L328 _count_along const SURVIVED | 1.0 => 1.1
+L330 _count_along bin SURVIVED | np.bincount(top, hits, minlength=total + 1) - np.bincount(en => np.bincount(top, hits, minlength=total + 1) + np.bincount(en
+L330 _count_along dropR SURVIVED | np.bincount(top, hits, minlength=total + 1) - np.bincount(en => np.bincount(top, hits, minlength=total + 1)
+L330 _count_along bin SURVIVED | total + 1 => total - 1
+L330 _count_along dropR SURVIVED | total + 1 => total
+L330 _count_along dropL SURVIVED | total + 1 => 1
+L331 _count_along bin SURVIVED | np.cumsum(np.cumsum(load[:total])) / _BLOCK_HITS => np.cumsum(np.cumsum(load[:total])) * _BLOCK_HITS
+L331 _count_along dropR SURVIVED | np.cumsum(np.cumsum(load[:total])) / _BLOCK_HITS => np.cumsum(np.cumsum(load[:total]))
+L331 _count_along func SURVIVED | np.cumsum(load[:total]) => np.cumprod(load[:total])
+L332 _count_along cmp SURVIVED | block_of_row[1:] != block_of_row[:-1] => block_of_row[1:] == block_of_row[:-1]
+L332 _count_along unary SURVIVED | -1 => 1
+L335 _count_along cmp SURVIVED | top < block_stop => top <= block_stop
+L335 _count_along cmp SURVIVED | end > block_start => end >= block_start
+L342 _count_along dropR SURVIVED | last_i - first_i => last_i
+L342 _count_along const SURVIVED | 1 => 2
+L342 _count_along const SURVIVED | 0 => 1
+L349 _count_along bin SURVIVED | (wa > 0) & (wb > 0) & (wc > 0) => (wa > 0) & (wb > 0) | (wc > 0)
+L349 _count_along dropR SURVIVED | (wa > 0) & (wb > 0) & (wc > 0) => (wa > 0) & (wb > 0)
+L349 _count_along bin SURVIVED | (wa > 0) & (wb > 0) => (wa > 0) | (wb > 0)
+L349 _count_along dropR SURVIVED | (wa > 0) & (wb > 0) => wa > 0
+L349 _count_along cmp SURVIVED | wa > 0 => wa >= 0
+L349 _count_along const SURVIVED | 0 => 1
+L349 _count_along cmp SURVIVED | wb > 0 => wb >= 0
+L349 _count_along const SURVIVED | 0 => 1
+L349 _count_along cmp SURVIVED | wc > 0 => wc >= 0
+L349 _count_along const SURVIVED | 0 => 1
+L349 _count_along bin SURVIVED | (wa < 0) & (wb < 0) & (wc < 0) => (wa < 0) & (wb < 0) | (wc < 0)
+L349 _count_along dropR SURVIVED | (wa < 0) & (wb < 0) & (wc < 0) => (wa < 0) & (wb < 0)
+L349 _count_along bin SURVIVED | (wa < 0) & (wb < 0) => (wa < 0) | (wb < 0)
+L349 _count_along dropR SURVIVED | (wa < 0) & (wb < 0) => wa < 0
+L349 _count_along cmp SURVIVED | wa < 0 => wa <= 0
+L349 _count_along const SURVIVED | 0 => 1
+L349 _count_along cmp SURVIVED | wb < 0 => wb <= 0
+L349 _count_along const SURVIVED | 0 => 1
+L349 _count_along cmp SURVIVED | wc < 0 => wc <= 0
+L349 _count_along const SURVIVED | 0 => 1
+L351 _count_along false SURVIVED | not len(face) => False
+L352 _count_along nojump uncovered | continue => pass
+L358 _count_along bin SURVIVED | np.where(wa > 0, -1, 1) * orientation[shell] => np.where(wa > 0, -1, 1) / orientation[shell]
+L358 _count_along cmp SURVIVED | wa > 0 => wa >= 0
+L358 _count_along const SURVIVED | 0 => 1
+L379 _measure const SURVIVED | 0 => 1
+L381 _measure bin SURVIVED | running - np.repeat(before, sizes) => running + np.repeat(before, sizes)
+L381 _measure dropR SURVIVED | running - np.repeat(before, sizes) => running
+L385 _measure const SURVIVED | 0.0 => 1.0
+L386 _measure const SURVIVED | 0.0 => 1.0
+L388 _measure cmp SURVIVED | length <= np.repeat(noise_m[shell_of_ray], sizes) => length < np.repeat(noise_m[shell_of_ray], sizes)
+L392 _measure bin SURVIVED | repeated + inside_out => repeated - inside_out
+L392 _measure dropR SURVIVED | repeated + inside_out => repeated
+L398 _measure dropkw SURVIVED | minlength= in np.bincount(shell_of_ray, value * area, minlen => np.bincount(shell_of_ray, value * area)
