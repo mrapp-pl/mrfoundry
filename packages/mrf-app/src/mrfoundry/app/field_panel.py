@@ -134,6 +134,7 @@ from mrfoundry.workflow.gating import (
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spot_check import (
@@ -1121,6 +1122,14 @@ class FieldPanel(QDockWidget):
                 "the casting. Ingates of this size cannot exist: check the unit in which the "
                 "areas were entered. An ingate velocity calculated from a wrong area, and its "
                 "velocity check, have no meaning until the areas are corrected."
+            )
+        if warning.quantity == RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
+            return self.tr(
+                "The areas of all ingates together from the gating ratio are larger than the whole "
+                "surface of the casting. Ingates of this size cannot exist: check the inputs and "
+                "their units, above all the riser volumes, the mass of the gating system, the pour "
+                "time and the size of the casting model. The calculated areas have no meaning "
+                "until the wrong input is corrected."
             )
         if warning.quantity == UNMATCHED_HOT_SPOTS_QUANTITY and warning.value is not None:
             return self.tr(

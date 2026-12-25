@@ -1251,7 +1251,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
   mm2. The numbers do not change, so the velocity can then be far too low and read `within the
   limit`. The areas of ingates that are left out count too. A smaller mistake, with areas that still
-  fit on the casting, gives no such warning, and areas from the gating ratio are not checked this way.
+  fit on the casting, gives no such warning. Areas from the gating ratio are checked in the same way.
+  When they are too large, another input is wrong, for example a riser volume typed in cm3 instead
+  of m3.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
   them, with those of reading the casting model. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for

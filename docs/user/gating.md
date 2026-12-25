@@ -249,6 +249,11 @@ The velocity can then be far too low, and the column "Velocity check" can read "
 the velocity in the real ingates is above it. Correct the areas and calculate again. If the
 areas are right, check the size of the casting model: it may have been read in the wrong unit.
 
+When you enter no areas, the areas from the gating ratio are compared in the same way, and a warning of
+its own says when they do not fit: "The areas of all ingates together from the gating ratio". One of the
+other inputs is then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
+the mass of the gating system, the pour time and the size of the casting model.
+
 - The areas of all ingates count, also of an ingate that is left out because the metal does not reach
   it.
 - The warning finds only areas that are impossible. An area that is ten times too large usually still
@@ -279,9 +284,9 @@ The panels do not show this list. Keep it in mind when you use a result:
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
   are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
   when the ingates that remain are together narrower than the calculated choke.
-- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
-  when they are together larger than it. An area that is wrong but still fits on the casting is not
-  found, and areas from the gating ratio are not compared with the surface.
+- The ingate areas, entered or from the gating ratio, are compared with the surface of the casting only
+  as a whole: a warning says when they are together larger than it. An area that is wrong but still fits
+  on the casting is not found.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 
