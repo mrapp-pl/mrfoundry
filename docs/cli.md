@@ -485,8 +485,8 @@ workflow step 11 report: not_tracked (report_not_stored)
 
 The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file, or a STEP file that
 declares no length unit, without `--unit`, and when the desktop app made the project from such a
-STEP file. A project of an STL file created before the program recorded this shows the unit alone. If the model is not in millimeters, import it again with
-`--unit`.
+STEP file. A project of an STL file created before the program recorded this shows the unit alone.
+If the model is not in millimeters, import it again with `--unit`.
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
@@ -1308,9 +1308,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   have different hashes, and one STL file imported with two `--unit` values has two length units.
   `length_unit_assumed` is `true` when neither the file nor the user gave the unit, so that it is a
   guess: `mrf import` read an STL file, or a STEP file that declares no length unit, without
-  `--unit`, or the desktop app made the project from such a STEP file. Otherwise it is `false`, also for an STL file in a project from an older program that
-  did not record it. For such a STEP file a warning in `import_warnings` says that millimeters were
-  assumed.
+  `--unit`, or the desktop app made the project from such a STEP file. Otherwise it is
+  `false`, also for an STL file in a project from an older program that did not record it. For such
+  a STEP file a warning in `import_warnings` says that millimeters were assumed.
   There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
