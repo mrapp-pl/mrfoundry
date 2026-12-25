@@ -545,9 +545,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
-  solid nearby ..." (gap check) If the triangles are not consistently oriented, repair that first:
-  bodies that touch then count as a closed gap, whatever the spacing. Otherwise a gap narrower than a
-  voxel is closed on the grid, which joins the
+  solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
   helps; giving the thinnest wall does not. The text says that the distance field next to the gap
   can be too large. That holds for a gap between two separate bodies, where the distance is measured
@@ -565,7 +563,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   cut to the round of a cylinder, merge them in CAD.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
-  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
+  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
+  an overlap of bodies.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
@@ -586,7 +585,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   casting nearby ... The triangles of the model are not consistently oriented ..." Where bodies
   overlap, the voxel grid is empty, so both metal and cooling surface can be missing and the modulus
   can be too large or too small. Repair the orientation in CAD, see
-  [Other import warnings](#other-import-warnings). A finer spacing does not help.
+  [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
+  brings back walls thinner than a voxel.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

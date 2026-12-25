@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 import trimesh
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
@@ -116,16 +117,48 @@ def test_an_empty_overlap_does_not_refine_the_automatic_spacing() -> None:
     }
 
 
-def test_a_contact_of_bodies_does_not_refine_the_automatic_spacing() -> None:
-    # With known roles the contact face is inside the metal. Without them it looks like a gap
-    # that closed on the grid, at any spacing.
-    contact = [((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)), ((0.05, 0.01, 0.01), (0.1, 0.03, 0.03))]
+def test_a_contact_of_bodies_is_no_gap() -> None:
+    # The contact face has metal on both sides, so no gap closed there.
+    contact: list[_Box] = _SAME_GRID["contact_and_gap"][:2]
     clean = generate_voxel_grid(_boxes(contact, 0))
     found = generate_voxel_grid(_boxes(contact, 6), max_cells=2_000_000)
     assert found.fill_check is not None
-    assert not found.fill_check.gaps_resolved
+    assert found.fill_check.gaps_resolved
     assert found.grid.spacing_m == clean.grid.spacing_m
     np.testing.assert_array_equal(found.grid.mask, clean.grid.mask)
+    assert found.thinnest_wall_m == clean.thinnest_wall_m
+    assert {w.quantity for w in found.warnings} == {SURFACE_ORIENTATION_QUANTITY}
+
+
+def test_a_face_inside_the_metal_is_no_gap_when_the_orientation_is_known() -> None:
+    # The parity changes across the riser faces inside the block; the metal does not.
+    generated = generate_voxel_grid(_overlapping_blocks(0), max_cells=1_000_000)
+    assert generated.fill_check is not None
+    assert generated.fill_check.unresolved_gap_fraction == 0.0
+    assert generated.warnings == ()
+
+
+def test_an_oblique_overlap_does_not_refine_the_automatic_spacing() -> None:
+    # Rotated and stored as float32, as in an STL file, the common faces lie on each other
+    # only up to rounding.
+    mesh = _overlapping_blocks(6)
+    rotation = Rotation.from_euler("xyz", [17.0, 31.0, 43.0], degrees=True).as_matrix()
+    vertices = (mesh.vertices_m @ rotation.T).astype(np.float32).astype(np.float64)
+    oblique = SurfaceMesh.from_arrays(vertices, mesh.faces)
+    generated = generate_voxel_grid(oblique, max_cells=4_000_000)
+    assert not any(w.quantity == "spacing_m" for w in generated.warnings)
+    assert generated.fill_check is not None
+    assert not generated.fill_check.surface_resolved
+
+
+def test_faces_that_nearly_touch_are_still_searched_for() -> None:
+    # 10 um apart: a gap, for all the program can tell.
+    apart: list[_Box] = [((0.0, 0.0, 0.0), (0.05,) * 3), ((0.05001, 0.0, 0.0), (0.1, 0.05, 0.05))]
+    clean = generate_voxel_grid(_boxes(apart, 0), max_cells=200_000)
+    found = generate_voxel_grid(_boxes(apart, 6), max_cells=200_000)
+    assert found.grid.spacing_m == clean.grid.spacing_m
+    assert "spacing_m" in {w.quantity for w in found.warnings}
+    assert UNRESOLVED_GAP_QUANTITY in {w.quantity for w in found.warnings}
 
 
 _BLOCK: _Box = ((0.0, 0.0, 0.0), (0.2, 0.2, 0.2))
@@ -175,19 +208,11 @@ def test_the_share_of_lost_surface_rises_before_a_pass_brings_the_wall_back() ->
     assert shares[3] == 0.0
 
 
-def test_a_contact_that_counts_as_a_gap_asks_for_a_repair_first() -> None:
-    contact: list[_Box] = _SAME_GRID["contact_and_gap"][:2]
-    warnings = generate_voxel_grid(_boxes(contact, 6), 2e-3).warnings
-    (warning,) = (w for w in warnings if w.quantity == UNRESOLVED_GAP_QUANTITY)
-    assert "repair the orientation of the triangles in CAD first" in warning.message
-    assert "give a finer voxel spacing" not in warning.message
-
-
-def test_a_closed_gap_of_a_known_orientation_still_asks_for_a_finer_spacing() -> None:
-    warnings = generate_voxel_grid(_boxes(_SAME_GRID["gap"], 0), 6.25e-3).warnings
-    (warning,) = (w for w in warnings if w.quantity == UNRESOLVED_GAP_QUANTITY)
-    assert "give a finer voxel spacing" in warning.message
-    assert "orientation" not in warning.message
+def test_a_closed_gap_is_reported_whatever_the_orientation() -> None:
+    for turned in (0, 6):
+        warnings = generate_voxel_grid(_boxes(_SAME_GRID["gap"], turned), 6.25e-3).warnings
+        (warning,) = (w for w in warnings if w.quantity == UNRESOLVED_GAP_QUANTITY)
+        assert "give a finer voxel spacing" in warning.message
 
 
 def test_the_generator_version_tells_these_grids_from_older_ones() -> None:

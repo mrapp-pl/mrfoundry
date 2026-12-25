@@ -76,15 +76,17 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   the grid or a gap that closed on it cannot be seen by the estimate, so only a finer
   grid can bring it back (issue #239: a 5 mm slot between two 30 mm arms closed on the
   11.4 mm grid that used to be accepted, with a distance-field maximum of 32.5 mm instead
-  of 15 mm). Where the triangles are not consistently oriented, places where two faces lie
-  on each other do not count here
-  (:func:`~mrfoundry.mesh.fill_check.finer_grid_can_resolve`): no grid resolves the common
-  face of two overlapping bodies, which is empty on both sides, or the contact of two bodies,
-  so the search ended at the cell limit (issue #2571: two overlapping blocks with a longest
-  edge of 120 mm took 99 million cells). The fill check still reports them, and the thinnest
-  wall is then not determined. The unresolved share itself does not tell whether to go on: a
-  wall can stay lost for several passes, with a rising share, before one brings it back (a
-  5 mm fin on a 200 mm block: 6.2 %, 7.2 % and 7.7 %, then 0);
+  of 15 mm). Where the triangles are not consistently oriented, the common face of two
+  overlapping bodies does not count here
+  (:func:`~mrfoundry.mesh.fill_check.finer_grid_finds_surface`): it is empty on both sides at
+  any spacing, so the search ended at the cell limit (issue #2571: two overlapping blocks
+  with a longest edge of 120 mm took 99 million cells). The fill check still reports it, and
+  the thinnest wall is then not determined. Two faces count as one within the offset of the
+  test points (``_INSIDE_OFFSET_FRACTION`` in :mod:`mrfoundry.geometry.shells`). Faces a
+  little farther apart, by design or by rounding far from the origin, and thin overlaps are
+  still searched for, up to the cell limit. The unresolved share itself does not tell whether
+  to go on: a wall can stay lost for several passes, with a rising share, before one brings
+  it back (a 5 mm fin on a 200 mm block: 6.2 %, 7.2 % and 7.7 %, then 0);
 * at most ``t / N``, and at most ``h /`` :data:`CONFIRMED_REFINEMENT_RATIO`, while more
   than the tolerated share of the surface lies on sections with fewer than ``N`` voxels
   across them (the thin-section measure of :mod:`mrfoundry.mesh.fill_check`, threshold
@@ -233,7 +235,7 @@ from mrfoundry.mesh.fill_check import (
     _rounded_down,
     check_fill,
     fill_check_warnings,
-    finer_grid_can_resolve,
+    finer_grid_finds_surface,
     locate_fill_check,
     sections_thinner_than,
     thin_section_warnings,
@@ -724,8 +726,6 @@ class _FillSource:
     mesh_volume_m3: float | None
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
-    separates: BoundaryTest
-    """Where the surface separates inside and outside by the parity rule."""
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -751,9 +751,11 @@ class _FillSource:
             lengths[lengths == 0.0] = 1.0  # a triangle without area carries no sample
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
-        if len(structure.shells) > 1:
+        if weights is None:
+            on_boundary = ParitySurface(surface_mesh)
+        elif len(structure.shells) > 1:
             on_boundary = MaterialBoundary(surface_mesh, structure)
-        return cls(triangles, weights, volume, inward, on_boundary, ParitySurface(surface_mesh))
+        return cls(triangles, weights, volume, inward, on_boundary)
 
     def fill(self, layout: GridLayout) -> MaterialFill:
         return fill_material(self.triangles_m, layout, self.face_weights)
@@ -792,9 +794,10 @@ class _FillSource:
         """Whether the grid lost part of the solid or a gap that a finer grid can bring back."""
         if fill.resolved:
             return False
-        if self.face_weights is not None:
+        if self.face_weights is not None or not fill.gaps_resolved:
             return True
-        return finer_grid_can_resolve(grid, self.triangles_m, self.separates)
+        assert self.on_boundary is not None  # the parity test, without face weights
+        return finer_grid_finds_surface(grid, self.triangles_m, self.on_boundary)
 
     def locate(self, grid: VoxelGrid, thin_section_m: float | None) -> LocatedFillCheck:
         """The fill check located on the triangles; arguments as in :meth:`check`."""
