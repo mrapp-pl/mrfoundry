@@ -245,8 +245,9 @@ unit and the resulting size, and warns when the size is implausible for a castin
 is shown. It is disabled while the app works.
 
 The analysis is the one behind `mrf analyze`. Before it starts, the dialog "Analysis resolution"
-asks how the voxel grid is chosen, with the same options as `mrf analyze`; Cancel stops the
-analysis. The dialog proposes no value. It has two optional fields, each switched on by its
+asks how the voxel grid is chosen, with the same options as `mrf analyze`; Cancel closes the
+dialog and no analysis starts. The dialog also says "The analysis cannot be canceled once it has
+started." The dialog proposes no value. It has two optional fields, each switched on by its
 check box:
 
 - "Given thinnest wall thickness (mm):" a thickness you supply instead of the estimated one. It
@@ -323,7 +324,8 @@ menu item is disabled while the app works.
 **Analysis > Find hot spots** finds the hot spots (prominent local maxima of the distance field)
 and splits the casting into feeding zones. It needs an analysis to be shown and is disabled while
 the app works. From 5 x 10^6 inside voxels the app first asks "Find hot spots" with Yes and No
-(No is the default), quoting the measured time and memory. The result opens in the **Feeding
+(No is the default), quoting the measured time and memory and saying that the computation cannot
+be canceled once it has started. The result opens in the **Feeding
 zones** panel; see [Feeding zones](#feeding-zones). The results are held in memory only: they
 are not stored in the project and disappear when the analysis changes or the project is closed.
 The method, the warnings and how to read the table are explained in
@@ -605,7 +607,8 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
   that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
-  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
+  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first. It also says
+  that the computation cannot be canceled once it has started.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
@@ -652,16 +655,18 @@ Warnings are shown, never hidden, in the panels with a bullet each. The count ap
 status bar and in the project list.
 
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
-  the length unit); the surface is not watertight; neighboring triangles have opposite
-  orientation; the surface, or one of its separate bodies, is closed but its normals point
-  inwards; separate bodies overlap; the surface runs through itself; the file declares its own
-  unit and the chosen one was ignored; the file declares no unit or inconsistent units, so an assumption was made; the
-  file has bodies that are hidden in CAD, which were read as part of the casting; the file has a
-  part with two shape representations in the same place, which were both read. Separate
-  bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
-  are checked for watertightness one by one and give no warning; the faces where they touch are
-  not cooling surface in the modulus. An inverted body that shares edges with another body, and
-  two overlapping bodies that share an edge, are still reported only as not watertight.
+  the length unit); the surface is not watertight; some triangles faced the other way than their
+  neighbors and were turned; neighboring triangles have opposite orientation and could not be
+  repaired, so the voxel grid is empty where bodies overlap; the surface, or one of its separate
+  bodies, is closed but its normals point inwards; separate bodies overlap; the surface runs
+  through itself; the file declares its own unit and the chosen one was ignored; the file
+  declares no unit or inconsistent units, so an assumption was made; the file has bodies that
+  are hidden in CAD, which were read as part of the casting; the file has a part with two shape
+  representations in the same place, which were both read. Separate bodies that only touch (a
+  riser standing on a face of the casting, a sleeve around a riser) are checked for
+  watertightness one by one and give no warning; the faces where they touch are not cooling
+  surface in the modulus. An inverted body that shares edges with another body, and two
+  overlapping bodies that share an edge, are still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the

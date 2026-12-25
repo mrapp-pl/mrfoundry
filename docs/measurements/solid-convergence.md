@@ -465,7 +465,8 @@ one thread per process. Measured on 2026-12-24 at commit 1a6bf5c. After later ch
 
 - Real materials, and any comparison with a measured casting.
 - Walls thinner than their neighbors, joints and whole castings. All solids here are single bodies.
-- Local solidification times and temperature gradients, which feeding criteria need. For a flat front the local times
-  and the Niyama value are on [another page](freezing-reference.md).
+- Temperature gradients, which feeding criteria need. Local solidification times have
+  [a page of their own](local-solidification-time.md). For a flat front the local times and the Niyama value are on
+  [another page](freezing-reference.md).
 - Open metal surfaces, chills, sleeves and more than one sand.
 - A heat transfer coefficient that depends on the temperature: the solver refuses it.

@@ -227,8 +227,8 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             left-handed frame (a mirror), or with an operator OCCT does not resolve (for
             example one written as a complex entity): OCCT would build the shape with the
             wrong size, orientation or position (#1335, #1866). :class:`StepReadTimeoutError`
-            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when it
-            crashed.
+            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when the
+            reader process could not start or crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
             convert to ``float`` included). Any positive finite limit is honored: a limit
             longer than one wait of the platform allows is waited for in several waits.
@@ -288,7 +288,7 @@ def read_step_with_unit(
             scales or whose axes form a left-handed frame (a mirror), which OCCT would build with
             the wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
             not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
-            process crashed. Each names the file.
+            process could not start or crashed. Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
             length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
             large to convert to ``float`` included). Any positive finite limit is honored: a
@@ -626,6 +626,12 @@ def _mass_properties(
     """Center of mass, inertia matrix (row-major) and bounding-box diagonal.
 
     The first two are those of the volume of ``shape``, or of its faces with ``of_surface``.
+
+    Use them only to compare a shape with its copy: they come from OCCT's fixed Gauss rule,
+    which is inexact for free-form faces (see :func:`mrfoundry.cad.solids.volume_m3`). The
+    error is nearly the same on both sides: for 30 bodies written to STEP and read back, 29 of
+    them NURBS, both stayed within the tolerances of :func:`verify_step_file` (#2658). The
+    adaptive rule took about 10 times as long for them.
     """
     properties = GProp_GProps()
     if of_surface:
