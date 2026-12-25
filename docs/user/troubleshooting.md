@@ -259,7 +259,13 @@ column):
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
   cases correct the orientation before you use the results.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
-  the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
+  the surface counts the overlap more than once. A body that lies completely inside another one may
+  be a void or the space of a core whose normals point the wrong way: the program cannot tell them
+  apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
+  reverse its normals, so that they point into the void, and do not merge it, because merging
+  deletes the void. If the import also reports normals that point inwards, correct those bodies
+  first. Merge the other bodies in CAD if they form one casting, but keep the void: until they are
+  merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
@@ -642,8 +648,10 @@ example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the nu
 [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). The desktop app runs the step
 too (**Analysis > Find hot spots**, see
 [In the desktop app](hot-spots-and-feeding-zones.md#in-the-desktop-app)); this section is about
-the command. Errors are one line on stderr starting with `error:` and exit
-code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli_args.py`:
+the command. Errors are normally one line on stderr starting with `error:` and exit
+code 1; a wrong option gives the usage text and exit code 2, but a `--riser-zone` that is a whole
+number but not a zone label gives one `error:` line without the usage text, also with exit code 2
+(`mrf-app/src/mrfoundry/app/cli_args.py`:
 `EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
 
 ### No distance field (after `--no-field`)
@@ -674,7 +682,9 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 - **You see:** exit code 2 and the usage text, for example `mrf hot-spots: error: argument
   --min-prominence-mm: must be 0 or more and finite, got '-1'`; `argument --analysis: must be 1
   or more, got '0'`; `argument --analysis: not a whole number: 'x'`; `argument
-  --min-prominence-mm: not a number: 'x'`. For a wrong path: `error: project file not found:
+  --min-prominence-mm: not a number: 'x'`. A `--riser-zone` that is a whole number but not a zone
+  label gives exit code 2 and one line without the usage text: `error: riser zone 99 is not a zone
+  label of the analysis (1 to N)`. For a wrong path: `error: project file not found:
   <path>` (exit code 1).
 - **What to do:** correct the option or the path. The project errors of
   [Opening and saving a project](#opening-and-saving-a-project) also apply: the command opens the
@@ -712,8 +722,8 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 
 ## STEP and the command line
 
-Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong command line gives
-code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
+Errors of `mrf` are normally one line starting with `error:` and exit code 1; a wrong command line gives
+code 2, mostly with the usage text; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli_args.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`

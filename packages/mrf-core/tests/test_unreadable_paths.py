@@ -245,10 +245,9 @@ def test_a_materials_folder_that_cannot_be_listed_is_an_error(
     with pytest.raises(MaterialLoadError) as info:
         load_materials(PUBLIC_MATERIALS, materials)
     assert str(info.value) == denied(materials, CANNOT_LIST)
-    report = check_materials(
-        materials, PUBLIC_REFS, public_layer=False, public_dir=PUBLIC_MATERIALS
-    )
-    assert report.errors == [denied(materials, CANNOT_LIST)]
+    for public_dir in (PUBLIC_MATERIALS, None):  # merged with the public layer, and alone
+        report = check_materials(materials, PUBLIC_REFS, public_layer=False, public_dir=public_dir)
+        assert report.errors == [denied(materials, CANNOT_LIST)]
 
 
 def test_a_constants_folder_that_cannot_be_listed_is_an_error(
