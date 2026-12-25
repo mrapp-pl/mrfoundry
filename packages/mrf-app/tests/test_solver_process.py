@@ -316,6 +316,7 @@ if __name__ == "__main__":
 
 
 EXIT_DURING_A_JOB = """
+import contextlib
 import sys
 import threading
 import time
@@ -323,11 +324,19 @@ from pathlib import Path
 
 sys.path.append(sys.argv[1])
 import solver_process_jobs
-from mrfoundry.app.solver_process import SolverProcess
+from mrfoundry.app.solver_process import SolverProcess, SolverProcessError
+
+
+def wait(process):
+    # The child is ended at the exit, so wait() raises. A traceback that a daemon thread prints
+    # while the interpreter shuts down can end the program with a fatal error.
+    with contextlib.suppress(SolverProcessError):
+        process.wait()
+
 
 if __name__ == "__main__":
     process = SolverProcess(solver_process_jobs.make_temporary_files_and_sleep, (sys.argv[2],))
-    threading.Thread(target=process.wait, daemon=True).start()
+    threading.Thread(target=wait, args=(process,), daemon=True).start()
     while not (Path(sys.argv[2]) / "ready").exists():
         time.sleep(0.01)
 """

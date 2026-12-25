@@ -721,22 +721,34 @@ def test_python_runs_during_a_step() -> None:
     shape = (150, 150, 150)
     step = step_of(np.ones(shape))
     old, new = state(np.full(shape, 900.0)), output(shape)
-    started, done = threading.Event(), threading.Event()
 
-    def run() -> None:
-        started.set()
-        step.advance(*old, *new, 0.01)
-        done.set()
+    def longest_wait_share() -> float:
+        """The longest time within the step without a turn of this thread, as a share of it."""
+        started, done = threading.Event(), threading.Event()
+        times: list[float] = []
 
-    thread = threading.Thread(target=run)
-    thread.start()
-    started.wait()
-    turns = 0
-    while not done.is_set():
-        time.sleep(0.001)
-        turns += 1
-    thread.join()
-    assert turns > 10
+        def run() -> None:
+            started.set()
+            times.append(time.perf_counter())
+            step.advance(*old, *new, 0.01)
+            times.append(time.perf_counter())
+            done.set()
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        started.wait()
+        turns = []
+        while not done.is_set():
+            turns.append(time.perf_counter())
+            time.sleep(0.0)
+        thread.join()
+        start, end = times
+        waits = np.diff([start, *(turn for turn in turns if start < turn < end), end])
+        return float(waits.max()) / (end - start)
+
+    # The share is about 1 in every try with the GIL held. A busy computer can stop this thread
+    # as well, so one try with short waits is enough.
+    assert any(longest_wait_share() < 0.5 for _ in range(10))
 
 
 def test_several_python_threads_can_share_one_step() -> None:
