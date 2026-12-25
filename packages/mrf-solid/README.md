@@ -143,6 +143,13 @@ Limits of the solver:
   to 3 % and 9 to 22 %, with fictitious materials and walls of a whole number of voxels. With other
   walls the error can be larger, in both directions
   ([measurements](../../docs/measurements/solid-convergence.md)).
+- **The time between liquidus and solidus of a cell needs a finer grid than the last solidification
+  time.** It is too long where the freezing zone is only a few voxels wide, also when no other
+  warning comes. The run warns (`freezing_zone_voxels`) about the metal in which that zone is
+  thinner than 4 voxels. An alloy that freezes at one temperature has no such zone, so its runs
+  always warn: that time is then the time the front takes to cross a voxel. In metal one or two
+  cells thick the width is not known, and there is no warning
+  ([measurements](../../docs/measurements/local-solidification-time.md)).
 - **Next to a chill coarse grids can make the times too short or too long**, because the metal
   itself needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that
   the heat crosses until the last solidification time is thinner than 2.5 voxels. In test cases with

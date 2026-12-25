@@ -407,6 +407,11 @@ the solver warns when that layer is thinner than 4 voxels at the last solidifica
 (`grid_check.py`). Next to a chill the metal can be the cause as well, so there the layer of metal
 that the heat crosses is checked too.
 
+The time between liquidus and solidus of a cell has a larger error, because it depends on the
+freezing zone. Where that zone is thinner than a voxel, a cell freezes as a block. The solver takes
+the width of the zone during the run and warns where it is below 4 voxels (`local_time_check.py`,
+[measurements](../measurements/local-solidification-time.md)).
+
 One part has no grid error at all. Assume freezing at one temperature, a held outer temperature, and
 a latent heat so large that sensible heat does not count. Let `dT = T_m - T_b` be the difference
 between the melting temperature and the outer temperature. In a flat wall of `n` cells the heat of

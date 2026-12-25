@@ -102,9 +102,9 @@ class LocalTimeCheck:
             )
         else:
             text = (
-                "The time between liquidus and solidus of a cell is too long there: mostly by 4 to "
-                "54 % in 75 test runs with fictitious materials, and it can be more. A run with "
-                "smaller voxels shows how much it changes"
+                "The time between liquidus and solidus of a cell is there mostly too long. In 25 "
+                "test cases with fictitious materials it was 3 to 38 % too long in 8 of 10 such "
+                "cells, and more in others. A run with smaller voxels shows how much it changes"
             )
         return [
             RuleWarning(
