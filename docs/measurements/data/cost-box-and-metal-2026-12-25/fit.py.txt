@@ -3,10 +3,11 @@
 Usage: uv run python fit.py.txt
 
 The pair with the smallest sum of relative excess for which cells * a + voxels * b is not below
-the largest of the 3 runs of any row.
+the largest of the 3 runs of any row, and the same with 10 % added and rounded up (the app).
 """
 
 import json
+import math
 from pathlib import Path
 
 from scipy.optimize import linprog
@@ -21,4 +22,5 @@ for step in ("zones", "convergence"):
     cost = [sum(row[k] for row in rows) for k in (0, 1)]
     fit = linprog(cost, A_ub=[[-a, -b] for a, b in rows], b_ub=[-1.0] * len(rows))
     a, b = fit.x
-    print(f"{step}: {len(rows)} rows, {a:.2f} B per cell, {b:.2f} B per voxel in the metal")
+    print(f"{step}: {len(rows)} rows, {a:.2f} B per cell, {b:.2f} B per voxel in the metal", end="; ")
+    print(f"app: {math.ceil(1.1 * a)} and {math.ceil(1.1 * b)} B")

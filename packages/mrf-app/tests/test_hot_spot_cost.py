@@ -101,14 +101,24 @@ def test_step_memory_estimate_is_not_below_the_largest_run(row: Row) -> None:
     _shape, voxels, cells, _seconds, peak_mib = row
     estimate = hot_spot_step_cost(voxels, cells=cells).memory_estimate_bytes
     # The peak is rounded up to 0.1 MiB, so 0.1 MiB is allowed for that.
-    assert (peak_mib - 0.1) * MIB <= estimate <= 2.35 * peak_mib * MIB
+    assert (peak_mib - 0.1) * MIB <= estimate <= 2.5 * peak_mib * MIB
 
 
 @pytest.mark.parametrize("row", CONVERGENCE_ROWS, ids=lambda row: f"{row[0]}-{row[1]}")
 def test_convergence_memory_estimate_is_not_below_the_largest_run(row: Row) -> None:
     _shape, voxels, cells, _seconds, peak_mib = row
     estimate = convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
-    assert (peak_mib - 0.1) * MIB <= estimate <= 1.35 * peak_mib * MIB
+    assert (peak_mib - 0.1) * MIB <= estimate <= 1.45 * peak_mib * MIB
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "peak_mib"),
+    [(642_600, 690_184, 455.1), (648_000, 695_888, 460.1), (126_440, 3_486_000, 817.9)],
+)
+def test_the_margin_covers_the_repeated_runs(voxels: int, cells: int, peak_mib: float) -> None:
+    # The runs of the check that went above the fit without its 10 % (``repeat_*.json``).
+    estimate = convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
+    assert 1.05 * peak_mib * MIB <= estimate
 
 
 def test_the_thin_housing_is_asked_about_and_gets_the_memory_of_its_box() -> None:
@@ -116,7 +126,7 @@ def test_the_thin_housing_is_asked_about_and_gets_the_memory_of_its_box() -> Non
     # 132 MiB and the window did not ask.
     cost = hot_spot_step_cost(1_574_253, cells=42_427_212)
     assert cost.warn
-    assert cost.memory_estimate_bytes == 42_427_212 * 17 + 1_574_253 * 38  # 745 MiB
+    assert cost.memory_estimate_bytes == 42_427_212 * 18 + 1_574_253 * 42  # 791 MiB
     assert not cost.outside_measured_range
 
 

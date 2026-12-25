@@ -557,20 +557,39 @@ def test_convergence_over_the_cell_limit_without_a_reader_of_stdout_exits_with_1
     assert "Exception ignored" not in result.stderr
 
 
+def test_the_check_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
+    dumbbell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2619: the cost counts the whole box, not only the metal."""
+    counts: list[tuple[int, int]] = []
+
+    def cost(inside_voxels: int, *, cells_at_h: int) -> object:
+        counts.append((inside_voxels, cells_at_h))
+        return convergence_check_cost(inside_voxels, cells_at_h=cells_at_h)
+
+    monkeypatch.setattr("mrfoundry.app.hot_spot_cost.convergence_check_cost", cost)
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence"]) == cli.EXIT_OK
+    capsys.readouterr()
+    loaded = load_project(dumbbell)
+    grid = load_distance_field(loaded, loaded.project.analyses[-1]).grid
+    assert counts == [(int(np.count_nonzero(grid.mask)), grid.mask.size)]
+    assert grid.mask.size > np.count_nonzero(grid.mask)
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
     _print_convergence_cost(convergence_check_cost(624_999, cells_at_h=2_499_999), small)
     assert small.getvalue() == ""
     large = io.StringIO()
-    # 3 000 000 cells x 227 B + 700 000 voxels x 494 B = 0.96 GiB
+    # 3 000 000 cells x 250 B + 700 000 voxels x 543 B = 1.05 GiB
     _print_convergence_cost(convergence_check_cost(700_000, cells_at_h=3_000_000), large)
     assert large.getvalue() == (
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
         "(700 000 at h times 8); the whole check took about 5.0 to 41.4 s on the measurement "
         "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
         "have few triangles; a model with many triangles takes longer; memory "
-        "estimate about 1.0 GiB (the highest measured use per voxel at h, for 1 million voxels "
+        "estimate about 1.1 GiB (the highest measured use per voxel at h, for 1 million voxels "
         "and more); the figures come from one computer only and are a rough guide\n"
     )
 

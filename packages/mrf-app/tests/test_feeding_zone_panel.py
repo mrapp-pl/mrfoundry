@@ -267,7 +267,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert title == "Find hot spots"
     assert "20,000,000 voxels" in text
     assert "about 2.5 to 81.6 s on the measurement computer" in text
-    assert "about 1.0 GiB" in text  # 20.5e6 cells x 17 B + 20e6 voxels x 38 B
+    assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
@@ -584,7 +584,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
         "for 1 million voxels at h and more; fewer voxels took less. "
         "The measured shapes have few triangles; a model with many triangles takes longer."
     ) in text
-    assert "about 1.3 GiB" in text  # 4e6 cells x 227 B + 1e6 voxels x 494 B
+    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text

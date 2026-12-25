@@ -1,7 +1,7 @@
 # Time and memory of the hot spot / feeding zone step
 
 Measurement of `tools/bench_hot_spots.py`: `mrfoundry.workflow.analyze_hot_spots` (`find_hot_spots` + `zone_moduli`)
-on generated models, natively on Windows (the 2026-12-08 cloud tables excepted: Linux). It checks the cost that ADR 0011 (proposed) states for the step and
+on generated models, natively on Windows or in a Linux container; each section names its machine. It checks the cost that ADR 0011 (proposed) states for the step and
 the figures of the review of #179 (S3), and gives the input for a possible GUI warning before the step. This page only
 reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are measured
 in their own section below.
@@ -17,10 +17,11 @@ fictitious shapes. They are not properties of castings, and another computer wil
 
 - The memory follows two counts: the cells of the whole box and the voxels in the metal. Bytes per voxel in the metal
   alone are no guide: from 25 to 472 B for the step on these shapes (largest run).
-- Estimate of the step: **17 B per cell of the box + 38 B per voxel in the metal**. Estimate of the convergence check:
-  **227 B per cell + 494 B per voxel**, both counted at h. No run is above its estimate.
+- Estimate of the step: **18 B per cell of the box + 42 B per voxel in the metal**. Estimate of the convergence check:
+  **250 B per cell + 543 B per voxel**, both counted at h. No run of this page is above its estimate, but another
+  repeat can be: the memory differs from run to run.
 - The housing of #2619 (4.2 x 10^7 cells, 1.57 x 10^6 voxels in the metal) added at most 693 MiB; the estimate is
-  745 MiB (132 MiB by the old formula). The plate with 80 bosses of #2688 added at most 801 MiB; the estimate is 950 MiB
+  791 MiB (132 MiB by the old formula). The plate with 80 bosses of #2688 added at most 801 MiB; the estimate is 1014 MiB
   (422 MiB by the old formula).
 - The step took 2.5 to 30 s on shapes of at most 8 332 triangles from 5 x 10^6 voxels in the metal or 2 x 10^7 cells on.
   The plate cut into 1 290 432 triangles took 82 s, 3.4 times as long as with 8 332 on the same box.
@@ -35,7 +36,7 @@ code of these steps. No other measurement or test run was active; files were rea
 triangles). `housing` is the open housing of #2619, 300 x 200 x 150 mm with 6 mm walls (1 254 triangles), and
 `housing_turned` the same turned by 17, 29 and 41 degrees about x, y and z (1 238). `plate_80_bosses` is the plate of
 #2688 as the app reads it from STEP (700 x 500 x 25 mm, turned by 17 and 11 degrees about x and y, 8 332 triangles), and
-`plate_80_bosses_fine` the same shape with its triangles divided (1 290 432).
+`plate_80_bosses_fine` the same solid cut into triangles more finely and then divided (1 290 432).
 
 **Commands**, with the folder of the models in `BENCH_MODELS`; the other rows differ only in the shape, the size and
 the threads:
@@ -51,72 +52,76 @@ what the app gives for the row.
 
 **How the two figures were chosen.** They are the pair with the smallest sum of relative excess for which the estimate
 is not below the *largest* run of any row, so not only the median (a linear program over the rows below, `fit.py.txt` in the data folder). It gave
-16.19 and 37.43 B for the step and 226.61 and 493.21 B for the check, rounded up to whole bytes.
+16.19 and 37.43 B for the step and 226.61 and 493.21 B for the check. The app adds 10 % and rounds up to whole bytes.
+
+The 10 % are a choice, not a measured limit. Seven rows were repeated (`repeat_*.json`; one of them, the block at 648 000
+voxels, is a new size). Of the 21 runs, 4 went above the figures without the 10 %, by at most 3 %. The independent review of
+the change repeated three rows of the block and saw up to 9 % more; its raw data were not kept.
 
 Hot spot step (`analyze_hot_spots`):
 
 | Shape | Voxels in the metal | Cells of the box | Metal in the box | Time s, median (runs) | Added memory MiB, median (runs) | Estimate MiB | Process peak MiB |
 |---|---:|---:|---:|---|---|---:|---:|
-| block | 1 021 650 | 1 086 264 | 94 % | 0.65 (0.67, 0.65, 0.65) | 45 (45, 53, 39) | 55 | 223 |
-| block | 3 000 000 | 3 131 808 | 96 % | 1.52 (1.52, 1.51, 1.54) | 63 (71, 63, 63) | 159 | 301 |
-| block | 5 041 316 | 5 227 200 | 96 % | 2.51 (2.56, 2.51, 2.50) | 142 (142, 154, 134) | 267 | 412 |
-| block | 10 091 250 | 10 385 704 | 97 % | 5.07 (5.19, 5.07, 5.03) | 350 (350, 350, 350) | 534 | 670 |
-| block | 30 163 104 | 30 772 444 | 98 % | 14.76 (14.76, 14.89, 14.55) | 1101 (1105, 1100, 1101) | 1592 | 1678 |
-| tilted_plate | 1 009 714 | 4 468 156 | 23 % | 1.95 (1.95, 1.94, 1.95) | 51 (41, 51, 56) | 109 | 309 |
-| tilted_plate | 3 023 973 | 13 238 784 | 23 % | 5.25 (5.47, 5.25, 5.19) | 203 (244, 195, 203) | 324 | 573 |
-| tilted_plate | 5 023 517 | 21 917 348 | 23 % | 8.59 (8.74, 8.59, 8.49) | 390 (412, 390, 361) | 537 | 861 |
-| tilted_plate | 10 022 951 | 43 506 960 | 23 % | 17.07 (17.02, 17.07, 17.35) | 815 (848, 815, 799) | 1069 | 1557 |
-| tilted_cylinder | 1 010 137 | 4 553 440 | 22 % | 2.06 (2.08, 2.06, 2.05) | 106 (64, 106, 106) | 110 | 327 |
-| tilted_cylinder | 3 023 308 | 13 476 650 | 22 % | 5.38 (5.29, 5.53, 5.38) | 201 (234, 177, 201) | 328 | 617 |
-| tilted_cylinder | 5 037 498 | 22 365 200 | 23 % | 8.34 (8.14, 8.34, 8.40) | 420 (420, 424, 394) | 545 | 891 |
-| tilted_cylinder | 10 033 651 | 44 351 142 | 23 % | 15.90 (15.90, 15.75, 16.41) | 779 (779, 795, 773) | 1083 | 1544 |
-| housing | 1 588 685 | 9 392 200 | 17 % | 5.86 (5.82, 5.86, 5.88) | 184 (184, 139, 189) | 210 | 479 |
-| housing | 5 062 202 | 29 693 118 | 17 % | 13.34 (13.81, 13.34, 12.86) | 417 (463, 413, 417) | 665 | 1085 |
-| housing_turned | 1 004 897 | 27 157 634 | 4 % | 11.41 (11.42, 11.22, 11.41) | 392 (424, 392, 388) | 477 | 963 |
-| housing_turned | 1 574 253 | 42 427 212 | 4 % | 17.14 (17.14, 18.02, 16.98) | 693 (693, 693, 691) | 745 | 1433 |
-| housing_turned | 3 006 773 | 80 760 966 | 4 % | 30.33 (30.66, 30.33, 30.14) | 1343 (1355, 1338, 1343) | 1418 | 2565 |
-| plate_80_bosses | 1 009 206 | 9 650 330 | 10 % | 7.25 (7.10, 7.25, 7.29) | 139 (128, 139, 147) | 193 | 451 |
-| plate_80_bosses | 5 015 329 | 47 368 776 | 11 % | 24.12 (23.94, 24.12, 24.23) | 799 (801, 799, 789) | 950 | 1607 |
-| plate_80_bosses_fine | 5 029 102 | 47 368 776 | 11 % | 81.59 (83.71, 81.59, 80.85) | 575 (737, 551, 575) | 950 | 2091 |
+| block | 1 021 650 | 1 086 264 | 94 % | 0.65 (0.67, 0.65, 0.65) | 45 (45, 53, 39) | 60 | 223 |
+| block | 3 000 000 | 3 131 808 | 96 % | 1.52 (1.52, 1.51, 1.54) | 63 (71, 63, 63) | 174 | 301 |
+| block | 5 041 316 | 5 227 200 | 96 % | 2.51 (2.56, 2.51, 2.50) | 142 (142, 154, 134) | 292 | 412 |
+| block | 10 091 250 | 10 385 704 | 97 % | 5.07 (5.19, 5.07, 5.03) | 350 (350, 350, 350) | 582 | 670 |
+| block | 30 163 104 | 30 772 444 | 98 % | 14.76 (14.76, 14.89, 14.55) | 1101 (1105, 1100, 1101) | 1736 | 1678 |
+| tilted_plate | 1 009 714 | 4 468 156 | 23 % | 1.95 (1.95, 1.94, 1.95) | 51 (41, 51, 56) | 117 | 309 |
+| tilted_plate | 3 023 973 | 13 238 784 | 23 % | 5.25 (5.47, 5.25, 5.19) | 203 (244, 195, 203) | 348 | 573 |
+| tilted_plate | 5 023 517 | 21 917 348 | 23 % | 8.59 (8.74, 8.59, 8.49) | 390 (412, 390, 361) | 577 | 861 |
+| tilted_plate | 10 022 951 | 43 506 960 | 23 % | 17.07 (17.02, 17.07, 17.35) | 815 (848, 815, 799) | 1148 | 1557 |
+| tilted_cylinder | 1 010 137 | 4 553 440 | 22 % | 2.06 (2.08, 2.06, 2.05) | 106 (64, 106, 106) | 119 | 327 |
+| tilted_cylinder | 3 023 308 | 13 476 650 | 22 % | 5.38 (5.29, 5.53, 5.38) | 201 (234, 177, 201) | 352 | 617 |
+| tilted_cylinder | 5 037 498 | 22 365 200 | 23 % | 8.34 (8.14, 8.34, 8.40) | 420 (420, 424, 394) | 586 | 891 |
+| tilted_cylinder | 10 033 651 | 44 351 142 | 23 % | 15.90 (15.90, 15.75, 16.41) | 779 (779, 795, 773) | 1163 | 1544 |
+| housing | 1 588 685 | 9 392 200 | 17 % | 5.86 (5.82, 5.86, 5.88) | 184 (184, 139, 189) | 225 | 479 |
+| housing | 5 062 202 | 29 693 118 | 17 % | 13.34 (13.81, 13.34, 12.86) | 417 (463, 413, 417) | 712 | 1085 |
+| housing_turned | 1 004 897 | 27 157 634 | 4 % | 11.41 (11.42, 11.22, 11.41) | 392 (424, 392, 388) | 506 | 963 |
+| housing_turned | 1 574 253 | 42 427 212 | 4 % | 17.14 (17.14, 18.02, 16.98) | 693 (693, 693, 691) | 791 | 1433 |
+| housing_turned | 3 006 773 | 80 760 966 | 4 % | 30.33 (30.66, 30.33, 30.14) | 1343 (1355, 1338, 1343) | 1507 | 2565 |
+| plate_80_bosses | 1 009 206 | 9 650 330 | 10 % | 7.25 (7.10, 7.25, 7.29) | 139 (128, 139, 147) | 206 | 451 |
+| plate_80_bosses | 5 015 329 | 47 368 776 | 11 % | 24.12 (23.94, 24.12, 24.23) | 799 (801, 799, 789) | 1014 | 1607 |
+| plate_80_bosses_fine | 5 029 102 | 47 368 776 | 11 % | 81.59 (83.71, 81.59, 80.85) | 575 (737, 551, 575) | 1015 | 2091 |
 
 Convergence check (`hot_spot_convergence`), four threads:
 
 | Shape | Voxels in the metal at h | Cells of the box at h | Metal in the box | Time s, median (runs) | Added memory MiB, median (runs) | Estimate MiB | Process peak MiB |
 |---|---:|---:|---:|---|---|---:|---:|
-| block | 305 970 | 335 160 | 91 % | 1.50 (1.51, 1.48, 1.50) | 192 (214, 192, 190) | 217 | 345 |
-| block | 642 600 | 690 184 | 93 % | 3.16 (3.16, 3.09, 3.27) | 410 (451, 409, 410) | 452 | 592 |
-| block | 1 021 650 | 1 086 264 | 94 % | 4.97 (5.15, 4.97, 4.88) | 637 (689, 626, 637) | 716 | 837 |
-| block | 3 000 000 | 3 131 808 | 96 % | 13.44 (13.23, 13.44, 13.68) | 1540 (1684, 1540, 1460) | 2091 | 1822 |
-| tilted_plate | 304 249 | 1 372 800 | 22 % | 4.49 (4.53, 4.47, 4.49) | 278 (396, 278, 241) | 441 | 540 |
-| tilted_plate | 635 082 | 2 827 440 | 22 % | 9.52 (9.52, 9.53, 9.36) | 657 (724, 624, 657) | 911 | 868 |
-| tilted_plate | 1 009 714 | 4 468 156 | 23 % | 14.92 (14.70, 15.25, 14.92) | 1082 (1112, 1082, 1079) | 1443 | 1252 |
-| tilted_cylinder | 306 621 | 1 407 132 | 22 % | 4.89 (4.89, 4.79, 4.89) | 305 (395, 246, 305) | 449 | 530 |
-| tilted_cylinder | 634 162 | 2 875 904 | 22 % | 9.69 (9.69, 9.85, 9.65) | 698 (734, 698, 651) | 921 | 897 |
-| tilted_cylinder | 1 010 137 | 4 553 440 | 22 % | 16.89 (16.89, 17.08, 16.53) | 1076 (1127, 1076, 1076) | 1462 | 1301 |
-| housing_turned | 126 440 | 3 486 000 | 4 % | 10.69 (10.94, 10.63, 10.69) | 641 (813, 641, 624) | 814 | 961 |
-| housing_turned | 302 727 | 8 262 306 | 4 % | 25.46 (25.52, 25.46, 25.45) | 1772 (1844, 1772, 1749) | 1931 | 1973 |
-| plate_80_bosses | 304 076 | 2 949 408 | 10 % | 10.62 (10.68, 10.59, 10.62) | 608 (699, 608, 588) | 782 | 854 |
-| plate_80_bosses | 1 009 206 | 9 650 330 | 10 % | 35.96 (35.96, 35.63, 36.32) | 2108 (2197, 2083, 2108) | 2565 | 2371 |
-| plate_80_bosses_fine | 638 611 | 6 118 000 | 10 % | 46.52 (48.92, 46.13, 46.52) | 1169 (1439, 1145, 1169) | 1625 | 1854 |
+| block | 305 970 | 335 160 | 91 % | 1.50 (1.51, 1.48, 1.50) | 192 (214, 192, 190) | 238 | 345 |
+| block | 642 600 | 690 184 | 93 % | 3.16 (3.16, 3.09, 3.27) | 410 (451, 409, 410) | 497 | 592 |
+| block | 1 021 650 | 1 086 264 | 94 % | 4.97 (5.15, 4.97, 4.88) | 637 (689, 626, 637) | 788 | 837 |
+| block | 3 000 000 | 3 131 808 | 96 % | 13.44 (13.23, 13.44, 13.68) | 1540 (1684, 1540, 1460) | 2300 | 1822 |
+| tilted_plate | 304 249 | 1 372 800 | 22 % | 4.49 (4.53, 4.47, 4.49) | 278 (396, 278, 241) | 485 | 540 |
+| tilted_plate | 635 082 | 2 827 440 | 22 % | 9.52 (9.52, 9.53, 9.36) | 657 (724, 624, 657) | 1003 | 868 |
+| tilted_plate | 1 009 714 | 4 468 156 | 23 % | 14.92 (14.70, 15.25, 14.92) | 1082 (1112, 1082, 1079) | 1588 | 1252 |
+| tilted_cylinder | 306 621 | 1 407 132 | 22 % | 4.89 (4.89, 4.79, 4.89) | 305 (395, 246, 305) | 494 | 530 |
+| tilted_cylinder | 634 162 | 2 875 904 | 22 % | 9.69 (9.69, 9.85, 9.65) | 698 (734, 698, 651) | 1014 | 897 |
+| tilted_cylinder | 1 010 137 | 4 553 440 | 22 % | 16.89 (16.89, 17.08, 16.53) | 1076 (1127, 1076, 1076) | 1609 | 1301 |
+| housing_turned | 126 440 | 3 486 000 | 4 % | 10.69 (10.94, 10.63, 10.69) | 641 (813, 641, 624) | 897 | 961 |
+| housing_turned | 302 727 | 8 262 306 | 4 % | 25.46 (25.52, 25.46, 25.45) | 1772 (1844, 1772, 1749) | 2127 | 1973 |
+| plate_80_bosses | 304 076 | 2 949 408 | 10 % | 10.62 (10.68, 10.59, 10.62) | 608 (699, 608, 588) | 861 | 854 |
+| plate_80_bosses | 1 009 206 | 9 650 330 | 10 % | 35.96 (35.96, 35.63, 36.32) | 2108 (2197, 2083, 2108) | 2823 | 2371 |
+| plate_80_bosses_fine | 638 611 | 6 118 000 | 10 % | 46.52 (48.92, 46.13, 46.52) | 1169 (1439, 1145, 1169) | 1789 | 1854 |
 
 Convergence check, one thread:
 
 | Shape | Voxels in the metal at h | Cells of the box at h | Metal in the box | Time s, median (runs) | Added memory MiB, median (runs) | Estimate MiB | Process peak MiB |
 |---|---:|---:|---:|---|---|---:|---:|
-| block | 305 970 | 335 160 | 91 % | 1.82 (1.83, 1.79, 1.82) | 192 (213, 192, 189) | 217 | 345 |
-| block | 642 600 | 690 184 | 93 % | 3.75 (3.77, 3.75, 3.69) | 418 (448, 418, 408) | 452 | 593 |
-| block | 1 021 650 | 1 086 264 | 94 % | 5.78 (5.78, 5.78, 5.80) | 641 (693, 638, 641) | 716 | 832 |
-| block | 3 000 000 | 3 131 808 | 96 % | 16.32 (17.01, 16.32, 16.16) | 1532 (1678, 1532, 1462) | 2091 | 1822 |
-| tilted_plate | 304 249 | 1 372 800 | 22 % | 4.93 (5.04, 4.89, 4.93) | 303 (366, 303, 299) | 441 | 515 |
-| tilted_plate | 635 082 | 2 827 440 | 22 % | 10.27 (10.37, 10.27, 10.22) | 656 (726, 588, 656) | 911 | 869 |
-| tilted_plate | 1 009 714 | 4 468 156 | 23 % | 15.66 (15.66, 15.52, 15.96) | 1069 (1113, 1006, 1069) | 1443 | 1279 |
-| tilted_cylinder | 306 621 | 1 407 132 | 22 % | 6.26 (6.34, 6.26, 6.18) | 303 (375, 303, 301) | 449 | 511 |
-| tilted_cylinder | 634 162 | 2 875 904 | 22 % | 12.80 (12.77, 12.91, 12.80) | 709 (737, 709, 706) | 921 | 870 |
-| tilted_cylinder | 1 010 137 | 4 553 440 | 22 % | 21.70 (21.77, 21.70, 21.53) | 995 (1124, 958, 995) | 1462 | 1304 |
-| housing_turned | 126 440 | 3 486 000 | 4 % | 11.19 (11.09, 11.30, 11.19) | 773 (810, 636, 773) | 814 | 957 |
-| housing_turned | 302 727 | 8 262 306 | 4 % | 26.70 (26.70, 26.17, 26.85) | 1717 (1839, 1717, 1656) | 1931 | 1969 |
-| plate_80_bosses | 304 076 | 2 949 408 | 10 % | 12.04 (11.66, 12.04, 12.26) | 545 (703, 545, 536) | 782 | 856 |
-| plate_80_bosses | 1 009 206 | 9 650 330 | 10 % | 41.38 (41.38, 41.36, 42.18) | 2101 (2197, 2101, 2090) | 2565 | 2374 |
+| block | 305 970 | 335 160 | 91 % | 1.82 (1.83, 1.79, 1.82) | 192 (213, 192, 189) | 238 | 345 |
+| block | 642 600 | 690 184 | 93 % | 3.75 (3.77, 3.75, 3.69) | 418 (448, 418, 408) | 497 | 593 |
+| block | 1 021 650 | 1 086 264 | 94 % | 5.78 (5.78, 5.78, 5.80) | 641 (693, 638, 641) | 788 | 832 |
+| block | 3 000 000 | 3 131 808 | 96 % | 16.32 (17.01, 16.32, 16.16) | 1532 (1678, 1532, 1462) | 2300 | 1822 |
+| tilted_plate | 304 249 | 1 372 800 | 22 % | 4.93 (5.04, 4.89, 4.93) | 303 (366, 303, 299) | 485 | 515 |
+| tilted_plate | 635 082 | 2 827 440 | 22 % | 10.27 (10.37, 10.27, 10.22) | 656 (726, 588, 656) | 1003 | 869 |
+| tilted_plate | 1 009 714 | 4 468 156 | 23 % | 15.66 (15.66, 15.52, 15.96) | 1069 (1113, 1006, 1069) | 1588 | 1279 |
+| tilted_cylinder | 306 621 | 1 407 132 | 22 % | 6.26 (6.34, 6.26, 6.18) | 303 (375, 303, 301) | 494 | 511 |
+| tilted_cylinder | 634 162 | 2 875 904 | 22 % | 12.80 (12.77, 12.91, 12.80) | 709 (737, 709, 706) | 1014 | 870 |
+| tilted_cylinder | 1 010 137 | 4 553 440 | 22 % | 21.70 (21.77, 21.70, 21.53) | 995 (1124, 958, 995) | 1609 | 1304 |
+| housing_turned | 126 440 | 3 486 000 | 4 % | 11.19 (11.09, 11.30, 11.19) | 773 (810, 636, 773) | 897 | 957 |
+| housing_turned | 302 727 | 8 262 306 | 4 % | 26.70 (26.70, 26.17, 26.85) | 1717 (1839, 1717, 1656) | 2127 | 1969 |
+| plate_80_bosses | 304 076 | 2 949 408 | 10 % | 12.04 (11.66, 12.04, 12.26) | 545 (703, 545, 536) | 861 | 856 |
+| plate_80_bosses | 1 009 206 | 9 650 330 | 10 % | 41.38 (41.38, 41.36, 42.18) | 2101 (2197, 2101, 2090) | 2823 | 2374 |
 
 - **Limits of the question.** The app asks from 5 x 10^6 voxels in the metal, as before, or from 2 x 10^7 cells of the
   box. The tilted shapes have 2.2 x 10^7 cells at 5 x 10^6 voxels. For the check both are divided by 8 (625 000 and
@@ -125,8 +130,8 @@ Convergence check, one thread:
   or above a limit. Check: 4.97 s (block, four threads) to 41.38 s (plate with 80 bosses, one thread), the medians from
   1.0 x 10^6 voxels at h. The question before the check already says that a model with many triangles takes longer, so
   the finely divided plate is not in that range: 46.52 s at only 638 611 voxels at h.
-- **Not measured:** Windows, real castings, the check below 1.2 x 10^5 voxels at h, and more than 8.1 x 10^7 cells
-  (step) or 9.7 x 10^6 cells at h (check).
+- **Not measured:** Windows, real castings, the check on `housing`, the check on the finely divided plate with one
+  thread, the check below 1.2 x 10^5 voxels at h, and more than 8.1 x 10^7 cells (step) or 9.7 x 10^6 cells at h (check).
 
 ## Re-measured after #377 and #378 (2026-12-08)
 
@@ -134,7 +139,7 @@ The tables below ("Result" and "Result: `--step convergence`") were measured on 
 inverted bodies, internal area in `attribute_surface`) and #378 (bounded memory of the fill, the wall estimate and
 the modulus attribution) changed the code that `zone_moduli` and the analysis run. They were re-measured twice on
 2026-12-08 with the same code: first on the Windows machine of the 2026-12-07 tables (under load; kept below as
-separate tables), then **completely in one cloud session**. The cloud tables are the current figures: every row of
+separate tables), then **completely in one cloud session**. In the cloud tables every row of
 each comes from one machine and one checkout. The number of regional maxima per case equals the 2026-12-07 run and the
 Windows run (1, 1, 1; 157, 51, 2 015; 27, 44, 47), so the models are the same.
 
@@ -443,7 +448,7 @@ The older field (distance to the nearest outside voxel center) on the same machi
 
 ## Result
 
-Measured on 2026-12-07, **before #377 and #378**; see the section "Re-measured after #377 and #378" above for the current figures.
+Measured on 2026-12-07, **before #377 and #378**; see the section "Box and metal (2026-12-25)" above for the current figures.
 
 Time in seconds, median [min-max] of 3 runs, memory in MiB.
 
@@ -525,11 +530,11 @@ measured. These are measured peaks polled every 5 ms, so they are lower bounds o
 
 ## Not measured
 
-- Real castings (not in the repository), inside voxel counts of 1e7 and above for tilted shapes, and 3e7 at all.
+- Real castings (not in the repository), inside voxel counts above 1.0e7 for tilted shapes and above 3.0e7 for the block.
 - The convergence step above 1e6 inside voxels at h for the tilted shapes and above 3e6 for the block, and
   the feeding routes on larger zone counts (the G2 section has what was measured).
 - The peak between two polls (5 ms); a native spike shorter than that would be missed.
-- An unloaded machine (2026-12-07 tables; the 2026-12-08 cloud tables were measured on an otherwise idle machine).
+- An unloaded machine (2026-12-07 tables; the 2026-12-08 cloud tables and "Box and metal" were measured on an otherwise idle machine).
 
 ## Reproduce
 

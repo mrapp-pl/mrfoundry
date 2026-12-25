@@ -6,7 +6,7 @@ All models are fictitious; no casting is copied. ``housing`` is the open housing
 issue #2619 (300 x 200 x 150 mm, walls 6 mm), along the axes and turned by 17, 29 and 41 degrees
 about x, y and z (``housing_turned``). ``plate_80_bosses`` is the plate of issue #2688 (700 x 500
 x 25 mm, 80 bosses, turned by 17 and 11 degrees about x and y) as the app reads it from STEP;
-``plate_80_bosses_fine`` is the same shape with its triangles divided to more than 600 000.
+``plate_80_bosses_fine`` is the same solid cut into triangles more finely and then divided to more than 600 000.
 """
 
 import math

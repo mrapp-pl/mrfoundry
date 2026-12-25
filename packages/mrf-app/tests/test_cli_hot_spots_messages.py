@@ -49,14 +49,14 @@ def test_a_chosen_analysis_without_a_distance_field_is_an_error(
         (
             2_000_000,
             "16 000 000 inside voxels (2 000 000 at h times 8)",
-            "1.3 GiB",
+            "1.5 GiB",
             "sizes like this were measured only on a plain block; shapes with many maxima need "
             "more time and memory",
         ),
         (
             4_000_000,
             "32 000 000 inside voxels (4 000 000 at h times 8)",
-            "2.7 GiB",
+            "3.0 GiB",
             "the size is outside the measured sizes, so these figures are an extrapolation",
         ),
     ],

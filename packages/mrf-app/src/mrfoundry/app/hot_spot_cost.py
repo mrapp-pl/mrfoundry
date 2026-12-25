@@ -20,10 +20,10 @@ a prediction or a limit.
   (:data:`MEMORY_BYTES_PER_CELL`, :data:`MEMORY_BYTES_PER_INSIDE_VOXEL`; for the check
   :data:`CONVERGENCE_MEMORY_BYTES_PER_CELL` and
   :data:`CONVERGENCE_MEMORY_BYTES_PER_INSIDE_VOXEL`, both per count at h). The two figures are
-  the ones with the smallest excess for which no measured run is above the estimate, rounded up
-  to whole bytes. Over the rows of the step the estimate is 1.03 to 1.53 times the largest
-  run, and 1.7 to 2.3 times in three rows of the block and the tilted plate at 1e6 to 5e6
-  voxels in the metal; over the rows of the check it is 1.00 to 1.30 times.
+  the ones with the smallest excess for which no run of the tables is above the estimate, plus
+  10 % and rounded up to whole bytes. The 10 % are a choice: without them 4 of 21 repeated runs
+  went above the estimate, by at most 3 %, and a separate repeat by up to 9 %. Shapes that use
+  less per cell or voxel get up to 2.5 times what they used. Another repeat can still go higher.
 * **Limits of the warning:** :data:`WARNING_VOXELS` = 5e6 voxels in the metal (section "For a
   GUI warning threshold" of the page) or :data:`WARNING_CELLS` = 2e7 cells of the box, whichever
   comes first. The tilted shapes have 2.2e7 cells at 5e6 voxels in the metal, so a thin casting
@@ -86,9 +86,9 @@ REFINEMENT_VOXEL_FACTOR: float = REFINEMENT_FACTOR**3
 
 # All figures below: docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)".
 
-# Hot spot step. The fit gave 16.19 B per cell and 37.43 B per voxel in the metal.
-MEMORY_BYTES_PER_CELL: int = 17
-MEMORY_BYTES_PER_INSIDE_VOXEL: int = 38
+# Hot spot step. The fit gave 16.19 B per cell and 37.43 B per voxel in the metal; plus 10 %.
+MEMORY_BYTES_PER_CELL: int = 18
+MEMORY_BYTES_PER_INSIDE_VOXEL: int = 42
 WARNING_VOXELS: int = 5_000_000
 WARNING_CELLS: int = 20_000_000
 # (min, max) of the medians at or above a limit: block 5 041 316 voxels, plate_80_bosses_fine.
@@ -99,9 +99,10 @@ MEASURED_MAX_CELLS: int = 80_760_966  # housing_turned
 BLOCK_ONLY_MAX_VOXELS: int = 30_163_104
 BLOCK_ONLY_MAX_CELLS: int = 30_772_444
 
-# Convergence check, all counts at h. The fit gave 226.61 B per cell and 493.21 B per voxel.
-CONVERGENCE_MEMORY_BYTES_PER_CELL: int = 227
-CONVERGENCE_MEMORY_BYTES_PER_INSIDE_VOXEL: int = 494
+# Convergence check, all counts at h. The fit gave 226.61 B per cell and 493.21 B per voxel;
+# plus 10 %.
+CONVERGENCE_MEMORY_BYTES_PER_CELL: int = 250
+CONVERGENCE_MEMORY_BYTES_PER_INSIDE_VOXEL: int = 543
 # The limits of the step divided by the cube of the refinement factor 2.
 CONVERGENCE_WARNING_VOXELS: int = 625_000
 CONVERGENCE_WARNING_CELLS: int = 2_500_000
