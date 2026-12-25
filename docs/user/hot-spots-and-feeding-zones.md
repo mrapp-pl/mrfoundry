@@ -51,11 +51,33 @@ Look for such junctions yourself, or check them with a solidification simulation
 nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
-**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
-of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
-a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
-the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
-by hand instead, and do not count the area where the wall joins it as cooling surface.
+**The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
+sized from it can freeze before the thick part. The program warns about many such zones, not about
+all: see [Warnings](#warnings).
+
+## Use the whole casting, not a half model
+
+Do not analyze a model that is cut at a plane of symmetry. This holds for the modulus of the whole
+casting, the hot spots and the feeding zones. The program cannot tell a cut face from a real flat
+face, so it takes the cut face for casting surface, and **no warning says so**:
+
+- The cut face counts as cooling area, although the real casting has metal behind it. The modulus of
+  the whole casting comes out too small, as does that of a zone whose hot spot lies at the cut. A
+  riser sized from such a modulus can freeze too soon.
+- The distance to the surface is measured to the cut face too. A hot spot on the plane of symmetry
+  moves away from it, and its inscribed radius `r` comes out too small. It can also disappear: its
+  metal then counts in a neighboring zone, whose modulus is wrong too, in either direction.
+- The volume is that of the half. The feed volume check of a riser at the cut asks for too little
+  metal, and the [gating calculation](gating.md) takes too small a casting mass.
+
+Example: a plate of 200 x 120 x 30 mm with a block of 60 x 60 x 50 mm on its middle. The whole
+casting has V = 900 cm³, A = 792 cm² and a modulus of 11.4 mm. The half, cut along the length of the
+plate, has 450 cm³ and 486 cm², of which 90 cm² are the cut face, so its modulus is 9.3 mm, 18.5 %
+too small. On a grid of 2 mm the inscribed radius at the hot spot falls from 29 mm to 17 mm.
+
+If you only have a half, mirror it in CAD and join the two halves into one body before the import;
+even a small gap between them makes both cut faces casting surface again. The same holds for a
+quarter or any other sector: build the whole casting from it first.
 
 ## How to read the table
 
@@ -195,6 +217,27 @@ the hot spot threshold; it may be a separate hot spot that the grid does not res
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
 
+**A zone holds a thick part and thinner ones.** The modulus of a zone counts everything that drains
+into its hot spot, thin walls and bars too, and they pull it down. A plate of 120 x 120 x 8 mm with
+a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with a modulus of about 4.4
+mm, although the block alone has about 7.7 mm. When the thick part has a modulus more than 10 %
+higher than the zone, the zone warns: "The modulus of a feeding zone includes its thinner parts
+(walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
+modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
+riser. That is usually on the safe side and can make the riser larger than needed, much larger where
+walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
+thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
+a block around the crossing of three plates it was about 40 to 100 % above it.
+
+**No warning is no proof.** The program does not split off a wall that is more than about half as
+thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
+It does not warn then, although the modulus can be up to about 30 % too low in our examples: a pad
+of 60 x 60 x 18 mm on a plate of 10 mm, or crossing ribs of 12 mm on a plate of 12 mm. For such a
+casting, calculate the modulus of the thick part by hand, and do not count the area where the wall
+joins it as cooling surface. Near these limits the warning also depends on the voxel size and on how
+the part lies in the grid.
+
 **The zones share metal in an arbitrary way.** Metal without a hot spot of its own, such as a wall
 that joins several bosses or a bar between two blocks, can go as a whole to one zone. When it is
 joined to several zones equally well, the choice is arbitrary, and equal bosses can get very
@@ -222,7 +265,9 @@ If one body lies largely inside another and the volume is counted in whole voxel
 give the first warning although the voxel volume is right; a finer spacing clears it. "The
 solidification modulus cannot be checked: it is not known how much the bodies of the model overlap,
 or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no
-reference volume. Repair the model or give a finer voxel spacing."
+reference volume. Repair the model or give a finer voxel spacing." This message also appears for a
+single body whose triangles are not consistently oriented, because the volume it encloses is then
+not known. Repair the model in that case; a finer spacing does not help.
 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The

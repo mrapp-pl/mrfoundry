@@ -39,7 +39,8 @@ What is here today:
   of `simulate_solidification`; `mrfoundry.workflow` uses this one.
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
   HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The results of
-  observers are not part of it. The reader
+  observers are not part of it. A run of `mrfoundry.workflow` is saved with
+  `mrfoundry.workflow.save_solidification_run`, which adds the warnings of the workflow. The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
   limit. Both need `h5py`, the extra `results` of this package; without it everything else works
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
