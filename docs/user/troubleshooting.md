@@ -471,6 +471,12 @@ current v4); run the analysis again": the analysis was computed with an earlier 
 modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
+The note "Computed with an older distance analysis (v4, current v5); run the analysis again", or a
+warning about it with the hot spots: the stored distance field was made by an earlier version of the
+program, and what is found in it (the hot spot radii, the shape factors, the feeding zones, the
+necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
+`mrf analyze`) and find the hot spots in the new analysis.
+
 ## Analysis
 
 "Analysis failed" says "The distance field could not be computed:\n\<reason>". The reason in the

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -1147,6 +1148,28 @@ def test_stored_warnings_come_first_and_the_same_text_once(
     kept = [item for item in stored if "across the thinnest wall" not in item]
     assert items[: len(kept)] == kept
     assert len([item for item in items if "across the thinnest wall" in item]) <= 1
+
+
+@pytest.mark.parametrize(("stored_version", "warns"), [("4", True), (ANALYSIS_VERSION, False)])
+def test_zones_of_an_old_distance_field_come_with_a_notice(
+    window: MainWindow, tmp_path: Path, stored_version: str, warns: bool
+) -> None:
+    """Issue #2579: the zones of a stored field of an older version looked like any other."""
+    _project_of(window, tmp_path, _TWO_CUBES, 4.5)
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record is not None
+    old = replace(shown, record=shown.record.model_copy(update={"version": stored_version}))
+    window._show_analysis(old, stored=True)
+    _find(window)
+    assert shown.warnings  # the notice comes before them
+    items = _warning_items(_panel(window).warnings_label.text())
+    notices = [item for item in items if "older distance analysis" in item]
+    assert len(notices) == warns
+    assert len(items) == len(shown.warnings) + warns
+    if warns:
+        assert items.index(notices[0]) == 0
+        assert "Run the analysis again." in notices[0]
 
 
 def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:

@@ -4,10 +4,12 @@ import argparse
 import dataclasses
 import io
 import itertools
+import json
 import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -182,6 +184,30 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     assert [line, gap] == _stored_warning_lines(project, 1)
     assert "zones: 1" in captured.out  # the two cubes became one
     assert _warning_total(captured.out) == 2
+
+
+def test_the_notice_of_an_old_distance_field_comes_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2579: the field of an older analysis version was used without a word."""
+    project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
+    old = tmp_path / "old.mrcast"
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(old, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "project.json":
+                data = json.loads(content)
+                data["analyses"][0]["version"] = "4"
+                content = json.dumps(data).encode()
+            target.writestr(name, content)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(old)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = _warning_lines(captured.err)
+    assert "stored by an older distance analysis (v4, current v" in lines[0]
+    assert lines[1:] == _stored_warning_lines(old, 1)
+    assert len(lines) > 1  # there are stored ones
+    assert _warning_total(captured.out) == len(lines)
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(

@@ -187,6 +187,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
+    from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
@@ -253,6 +254,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
     messages = _distinct_messages(
+        old_distance_analysis_warnings(record),
         without_repeated_wall(record.warnings, result.warnings),
         imported.warnings,
         result.warnings,
