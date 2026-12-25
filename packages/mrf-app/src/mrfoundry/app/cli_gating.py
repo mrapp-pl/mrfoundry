@@ -13,6 +13,10 @@ field of the calculation. Nothing is stored in the project; the file is only rea
 The gate level is the one input the project can give: when the file has no ``gate_level_m``, the
 offset of the parting plane of the project is used, and the output says which of the two it was.
 
+The levels are heights along the mold top. When the file names the mold top they were entered for
+(``mold_top``) and the project has another one, the command stops with an error: the result would be
+for other heights than the entered ones. A file without the key is calculated as it is.
+
 The calculation moves every ingate point to the nearest point of the casting surface and gives no
 warning about it, so the output has the distance for every ingate: a point given in millimeters
 instead of meters shows there.
@@ -21,19 +25,21 @@ An input that is not among the rows of the result (the densities, ``mu``, ``g``,
 the filter data and others) has a line that starts with ``input``, so a value in the wrong unit
 shows there. These are the values passed to the calculation; none of them is judged here.
 
-The results go to stdout and the warnings, each in full, to stderr. A pour time chart that does not
-cover the mass gives an incomplete result: what exists is printed with the reason, the inputs of the
-steps left out are marked ``(not used)``, and the exit code is still 0.
+The results go to stdout and the warnings, each in full, to stderr. Warnings with the same text are
+printed with their code, so that the lines differ. A pour time chart that does not cover the mass
+gives an incomplete result: what exists is printed with the reason, the inputs of the steps left out
+are marked ``(not used)``, and the exit code is still 0.
 
 ``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
 warnings and the source keys (:func:`gating_json`). The file is written before anything is printed,
 through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
-``--force``, and the project and the input file never.
+``--force``, and the project and the input file never. A name that ends in ``.mrcast``, or a link to
+such a file, is refused also with ``--force``: the file could replace another project.
 
 ``--html`` writes the same result as one self-contained page
 (:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
 print variant of that page, with the exact SI values in the text, through the draft PDF writer of
-the project report (:func:`mrfoundry.app.report_pdf.html_to_pdf_bytes`).
+the project report (:func:`mrfoundry.app.report_export.render_pdf_bytes`).
 
 Two outputs of one call are never the same file. The content of every file is made before the first
 one is written, in the order JSON, HTML, PDF. When one then fails, those written before it stay,
@@ -54,6 +60,7 @@ import json
 import math
 import os
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from functools import partial
 from itertools import combinations
@@ -64,6 +71,7 @@ from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.cli_project_edit import _mold_top_text
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
@@ -80,6 +88,7 @@ if TYPE_CHECKING:
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.app.gating_rows import GatingCell, GatingRow, GatingRows, IngateRow
     from mrfoundry.core.validity import RuleWarning, ValidityRange
+    from mrfoundry.geometry import ImportWarning
     from mrfoundry.workflow import (
         FilterInput,
         GatingInputs,
@@ -253,7 +262,11 @@ def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
 def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Run ``mrf gating``; errors are raised as the exceptions ``cli.main`` reports."""
     from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
-    from mrfoundry.app.gating_input_file import GatingInputFileError, read_gating_input_file
+    from mrfoundry.app.gating_input_file import (
+        GatingInputFileError,
+        read_gating_input_file,
+        same_mold_top,
+    )
     from mrfoundry.app.gating_rows import gating_rows
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.app.report_export import write_report_bytes
@@ -289,6 +302,16 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             "the project has no mold top, which the levels are measured along: set it with "
             f"mrf set-mold {project} --top AXIS"
         )
+    mold_top = reference.mold_orientation
+    if given.mold_top is not None and not same_mold_top(given.mold_top, mold_top):
+        entered, present = _mold_top_text(given.mold_top), _mold_top_text(mold_top)
+        if entered == present:  # they differ only in digits that are not shown
+            entered, present = str(given.mold_top.up), str(mold_top.up)
+        raise ValueError(
+            f"{inputs_path}: mold_top: the levels were entered for the mold top {entered}, but the "
+            f"mold top of the project is {present}, where the same numbers mean other heights in "
+            f"the casting: correct the levels and set mold_top = {list(mold_top.up)}"
+        )
     plane = reference.parting_plane
     if given.gate_level_m is None and plane is None:
         raise ValueError(
@@ -302,7 +325,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     imported = import_casting_model_from_project(loaded, build_reader_registry())
     print_progress("calculating the gating system...", err)
     try:
-        result = calculate_gating(imported.mesh, reference.mold_orientation.up, inputs)
+        result = calculate_gating(imported.mesh, mold_top.up, inputs)
     except ValueError as exc:
         raise ValueError(
             f"gating calculation with {inputs_path}: {_with_file_keys(str(exc))}"
@@ -311,7 +334,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     rows = gating_rows(result.value, missing=MISSING_ASCII)
     snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
     # Every text is made before the first one is printed, so an error leaves no partial output.
-    mold_top_text = _mold_top_text(reference.mold_orientation)
+    mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
     lines = gating_lines(
         rows,
@@ -338,7 +361,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             inputs=inputs,
             snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
-            mold_top=reference.mold_orientation.up,
+            mold_top=mold_top.up,
             source_keys=result.source_keys,
             import_warnings=import_warnings,
             warnings=result.warnings,
@@ -360,28 +383,37 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         lines.append(f"wrote {path}")
     for line in lines:
         print(line, file=out)
-    for message in (w.message for source in (imported, result) for w in source.warnings):
-        print(f"warning: {message}", file=err)
+    for line in _warning_lines([*imported.warnings, *result.warnings]):
+        print(line, file=err)
     return EXIT_OK
+
+
+def _warning_lines(warnings: Sequence[ImportWarning | RuleWarning]) -> list[str]:
+    """One line per warning, with its code before the text when another warning has the same text.
+
+    A rule can give one text with two codes, as for the choke formula in a permanent mold.
+    """
+    count = Counter(warning.message for warning in warnings)
+    return [
+        f"warning: {warning.code.value}: {warning.message}"
+        if count[warning.message] > 1
+        else f"warning: {warning.message}"
+        for warning in warnings
+    ]
 
 
 def _pdf_bytes(page: str) -> bytes:
     """The draft PDF of ``page``. Without the Qt libraries or a font the error is a ``ValueError``,
     which ``cli.main`` reports like any other."""
-    from mrfoundry.app.report_export import PdfFontsMissingError
+    from mrfoundry.app.report_export import (
+        PdfFontsMissingError,
+        PdfQtMissingError,
+        render_pdf_bytes,
+    )
 
     try:
-        from mrfoundry.app.report_pdf import html_to_pdf_bytes
-    except ImportError as exc:
-        if (exc.name or "").startswith("mrfoundry"):
-            raise  # our own module is broken: a program error, not the environment
-        detail = " ".join(str(exc).split())  # one line, whatever the loader printed
-        raise ValueError(
-            f"the PDF file needs the Qt libraries, and one could not be loaded: {detail}"
-        ) from exc
-    try:
-        return html_to_pdf_bytes(page)
-    except PdfFontsMissingError as exc:
+        return render_pdf_bytes(page, subject="the PDF file")
+    except (PdfFontsMissingError, PdfQtMissingError) as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -422,15 +454,20 @@ def _same_file(first: Path, second: Path) -> bool:
 def _require_replaceable(
     kind: str, output: Path, project: Path, inputs_path: Path, *, overwrite: bool
 ) -> None:
-    """Refuse a path that cannot be written, a file the command reads, and an existing file
-    without ``overwrite``."""
+    """Refuse a path that cannot be written, a file the command reads, the name of a project, and
+    an existing file without ``overwrite``."""
     require_output_folder(output)
-    if not path_exists(output):
-        return
+    exists = path_exists(output)
     for name, path in (("project", project), ("input", inputs_path)):
-        if path_exists(path) and output.samefile(path):
+        if exists and path_exists(path) and output.samefile(path):
             raise ValueError(f"the {kind} file must differ from the {name} file: {output}")
-    if not overwrite:
+    # Before the check for an existing file, whose message suggests --force.
+    if writes_to_project_name(output):
+        raise ValueError(
+            f"the {kind} file cannot end in .mrcast, the suffix of a project (nor be a link to "
+            f"such a file): {output}"
+        )
+    if exists and not overwrite:
         raise FileExistsError(f"{kind} file already exists: {output} (use --force)")
 
 
@@ -466,7 +503,11 @@ def gating_lines(
     if rows.governing_filter_criterion is not None:
         criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
         lines.append(f"required filter area from: {criterion}")
-    lines += _input_lines(inputs, sizing_used=rows.missing_sizing is None)
+    lines += _input_lines(
+        inputs,
+        sizing_used=rows.missing_sizing is None,
+        left_out=[ingate.left_out for ingate in rows.ingates],
+    )
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
     lines += [
         f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
@@ -508,14 +549,18 @@ def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
     ]
     if ingate.exceeds_limit is not None:
         parts.append("above the limit" if ingate.exceeds_limit else "within the limit")
+    if ingate.left_out:
+        parts.append("left out: not below the metal level")
     return ", ".join(parts)
 
 
-def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
+def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[bool]) -> list[str]:
     """The inputs that are not among the rows of the result: those have the levels, the gating mass
     and an entered pour time.
 
     Without ``sizing_used`` the steps after the pour time did not run, so their inputs are marked.
+    ``left_out`` says which ingates the calculation leaves out: the area of such an ingate is
+    marked, and with all of them left out also the velocity limit and the flow split.
     """
     mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
     head_method = (
@@ -535,16 +580,20 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
             f"{' : '.join(_number(part) for part in ratio.ratio)} "
             f"(sprue bottom : runner : ingates), {ratio.system_type}",
         ),
+    ]
+    for_velocities = [
         (
             "ingate velocity limit",
             f"{_number(limit.velocity_limit_m_per_s.value, _VELOCITY_UNIT)}, {verified}",
         ),
     ]
+    velocities_used = sizing_used and not all(left_out)
     if inputs.flow_split is not None:
-        for_sizing.append(("flow split", ", ".join(_number(part) for part in inputs.flow_split)))
-    elif sizing_used:
-        for_sizing.append(("flow split", "not given, in proportion to the ingate areas"))
-    for_sizing += _filter_texts(inputs.filters)
+        for_velocities.append(
+            ("flow split", ", ".join(_number(part) for part in inputs.flow_split))
+        )
+    elif velocities_used:
+        for_velocities.append(("flow split", "not given, in proportion to the ingate areas"))
     always = [
         ("solid density", _number(inputs.density_solid_kg_per_m3.value, _DENSITY_UNIT)),
         *(
@@ -553,13 +602,21 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
         ),
         *_pour_time_texts(inputs.pour_time),
         *(
-            (f"ingate {number}", _ingate_input_text(ingate, sizing_used=sizing_used))
-            for number, ingate in enumerate(inputs.ingates, start=1)
+            (f"ingate {number}", _ingate_input_text(ingate, area_used=sizing_used and not out))
+            for number, (ingate, out) in enumerate(
+                zip(inputs.ingates, left_out, strict=True), start=1
+            )
         ),
     ]
-    mark = "" if sizing_used else " (not used)"
-    return [f"input {label}{mark}: {text}" for label, text in for_sizing] + [
-        f"input {label}: {text}" for label, text in always
+    return [
+        f"input {label}{'' if used else ' (not used)'}: {text}"
+        for texts, used in (
+            (for_sizing, sizing_used),
+            (for_velocities, velocities_used),
+            (_filter_texts(inputs.filters), sizing_used),
+            (always, True),
+        )
+        for label, text in texts
     ]
 
 
@@ -599,16 +656,16 @@ def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
     return []
 
 
-def _ingate_input_text(ingate: IngateInput, *, sizing_used: bool) -> str:
+def _ingate_input_text(ingate: IngateInput, *, area_used: bool) -> str:
     point = ", ".join(
         _number(m_to_mm(display_zero(coordinate_m, LENGTH_ZERO_BELOW_M)))
         for coordinate_m in ingate.point_m
     )
     text = f"point ({point}) mm"
     if ingate.area_m2 is not None:
-        mark = "" if sizing_used else " (not used)"
+        mark = "" if area_used else " (not used)"
         return f"{text}, area {_number(m2_to_cm2(ingate.area_m2), 'cm2')}{mark}"
-    return f"{text}, area from the gating ratio" if sizing_used else text
+    return f"{text}, area from the gating ratio" if area_used else text
 
 
 # ---------------------------------------------------------------------------
@@ -645,7 +702,11 @@ def gating_json(
         "choke_element_by_gating_ratio": rows.choke_element,
         "governing_filter_criterion": rows.governing_filter_criterion,
         "missing_sizing": None if rows.missing_sizing is None else rows.missing_sizing.value,
-        "inputs": _json_inputs(inputs, sizing_used=rows.missing_sizing is None),
+        "inputs": _json_inputs(
+            inputs,
+            sizing_used=rows.missing_sizing is None,
+            left_out=[ingate.left_out for ingate in rows.ingates],
+        ),
         "values": [
             {
                 "group": row.group.value,
@@ -666,6 +727,7 @@ def gating_json(
                 "velocity": _json_cell(ingate.velocity),
                 "velocity_limit": _json_cell(ingate.velocity_limit),
                 "exceeds_limit": ingate.exceeds_limit,
+                "left_out": ingate.left_out,
             }
             for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
         ],
@@ -680,15 +742,19 @@ def _json_cell(cell: GatingCell) -> dict[str, object]:
     return {"value": _finite_or_none(cell.value_si), "unit": cell.si_unit}
 
 
-def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object]:
+def _json_inputs(
+    inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[bool]
+) -> dict[str, object]:
     """The inputs of :func:`_input_lines` and an entered pour time, in SI and not rounded, with
     their source keys.
 
-    ``used`` is ``false`` for an input of the steps that did not run. ``null`` is an input that was
-    not given.
+    ``used`` is ``false`` for an input of the steps that did not run, for the area of an ingate
+    that is ``left_out`` and, with all of them left out, for the velocity limit and the flow
+    split. ``null`` is an input that was not given.
     """
     mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
     filters = inputs.filters
+    velocities_used = sizing_used and not all(left_out)
     return {
         "density_liquid": _json_sourced(
             inputs.density_liquid_kg_per_m3, _DENSITY_UNIT, used=sizing_used
@@ -711,12 +777,12 @@ def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object
             "used": sizing_used,
         },
         "velocity_limit": {
-            **_json_sourced(limit.velocity_limit_m_per_s, _VELOCITY_UNIT, used=sizing_used),
+            **_json_sourced(limit.velocity_limit_m_per_s, _VELOCITY_UNIT, used=velocities_used),
             "verified": limit.verified,
         },
         "flow_split": None
         if inputs.flow_split is None
-        else {"value": list(inputs.flow_split), "unit": "1", "used": sizing_used},
+        else {"value": list(inputs.flow_split), "unit": "1", "used": velocities_used},
         "filters": None
         if filters is None
         else {
@@ -738,9 +804,11 @@ def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object
                 "point": {"value": list(ingate.point_m), "unit": "m", "used": True},
                 "area": None
                 if ingate.area_m2 is None
-                else {"value": ingate.area_m2, "unit": "m2", "used": sizing_used},
+                else {"value": ingate.area_m2, "unit": "m2", "used": sizing_used and not out},
             }
-            for number, ingate in enumerate(inputs.ingates, start=1)
+            for number, (ingate, out) in enumerate(
+                zip(inputs.ingates, left_out, strict=True), start=1
+            )
         ],
     }
 

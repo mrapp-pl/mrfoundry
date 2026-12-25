@@ -7,6 +7,7 @@ measurement.
 import collections
 import hashlib
 import math
+import re
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -595,6 +596,30 @@ def test_a_temperature_outside_the_plausible_range_is_rejected() -> None:
     assert curve.point_count == 3
 
 
+@pytest.mark.parametrize(
+    ("temperature", "range_k", "text"),
+    [
+        ("2500", (900.0, 2000.0), "(2500.00 K) is outside the plausible range 900.0 K to 2000.0 K"),
+        ("2000.004", (900.0, 2000.0), "(2000.004 K) is outside the plausible range"),
+        ("899.9996", (900.0, 2000.0), "(899.9996 K) is outside the plausible range"),
+        # A limit with decimals; the float is a bit below 273.15.
+        ("273.151", (100.0, 273.15), "(273.151 K) is outside the plausible range"),
+        ("273.149", (273.15, 2000.0), "(273.149 K) is outside the plausible range 273.15 K to"),
+        ("1000.6", (100, 1000), "(1000.60 K) is outside the plausible range 100 K to 1000 K"),
+        # In float32 these texts read as inside the range with any number of decimals.
+        ("2000.00001", (np.float32(900), np.float32(2000)), "(2000.00001 K) is outside"),
+        ("899.99999", (np.float32(900), np.float32(2000)), "(899.99999 K) is outside"),
+    ],
+)
+def test_a_temperature_outside_the_plausible_range_reads_outside_it(
+    temperature: str, range_k: tuple[float, float], text: str
+) -> None:
+    # Issue #1765: "2000.00 K is outside ... 2000.0 K" contradicts itself.
+    with pytest.raises(CsvFormatError) as error:
+        parse_k(f"time;temp\n0;{temperature}\n1;500\n", plausible_temperature_k=range_k)
+    assert text in str(error.value)
+
+
 def test_the_plausible_range_is_inclusive() -> None:
     curve = parse_k("time;temp\n0;1000\n1;900\n", plausible_temperature_k=(900.0, 1000.0))
     assert curve.point_count == 2
@@ -957,3 +982,116 @@ def test_thermocouple_and_sampling_fields_survive_a_file_read(tmp_path: Path) ->
     assert curve.metadata.thermocouple_radial_positions_m == (0.0, 0.01)
     assert curve.metadata.sampling_interval_s == 0.5
     assert curve.metadata.source_file == "synthetic_curve.csv"
+
+
+def test_a_stray_quote_does_not_drop_rows() -> None:
+    # Issue #2198: the unclosed quote took in the rest of the file, and 4 of 100 rows were left.
+    notes = {3: '"start'}
+    rows = [f"{i};{700 - i};{notes.get(i, '')}" for i in range(100)]
+    with pytest.raises(CsvFormatError, match=r"^line 5: .*multi-line cells are refused"):
+        parse_k("\n".join(["t;T;note", *rows, ""]))
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("closing", ['end"', '"', '"end"', 'a " b'])
+def test_two_stray_quotes_do_not_drop_the_rows_between_them(line_end: str, closing: str) -> None:
+    # Issue #2198: an opening quote and a cell that ends with a quote are valid CSV. The blank
+    # lines count, so the message names the line of the opening quote.
+    notes = {7: '"start', 20: closing}
+    rows = [f"{i};{700 - i};{notes.get(i, '')}" for i in range(40)]
+    text = line_end.join(["", "t;T;note", "", *rows, ""])
+    with pytest.raises(CsvFormatError, match=r"^line 11: .*multi-line cells are refused"):
+        parse_k(text)
+
+
+def test_a_quoted_cell_of_blank_lines_is_refused() -> None:
+    with pytest.raises(CsvFormatError, match=r"^line 3: the row runs on to line 5"):
+        parse_k('t;T\n0;700\n"\n\n"\n1;699\n2;698\n')
+
+
+@pytest.mark.parametrize("note", ['"note', '"note\n[-]"'])
+def test_a_header_row_over_several_lines_is_refused(note: str) -> None:
+    # Issue #2198: a stray quote in the header takes in data rows as well.
+    with pytest.raises(CsvFormatError, match=r"^line 1: .*multi-line cells are refused"):
+        parse_k(f't;T;{note}\n0;700;"\n1;699;\n2;698;\n')
+
+
+@pytest.mark.parametrize("last_rows", ['1;699;"a"b\n2;698;\n', '1;699;"a\n', '1;699;"a'])
+def test_a_bad_quote_that_stays_in_its_line_is_refused(last_rows: str) -> None:
+    with pytest.raises(CsvFormatError, match=r"^line 3: "):
+        parse_k(f"t;T;note\n0;700;\n{last_rows}")
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_quotes_inside_one_line_are_read(line_end: str) -> None:
+    rows = ['"t";"T [K]";"a;b"', '"0";"700";"x;y"', "", '1;699;5" cup', '2;698;"a ""b"" c"']
+    curve = parse_k(line_end.join(rows), temperature_column="T [K]")
+    np.testing.assert_array_equal(curve.time_s, [0.0, 1.0, 2.0])
+    np.testing.assert_array_equal(curve.temperature_k, [700.0, 699.0, 698.0])
+
+
+@pytest.mark.parametrize(
+    ("header", "temperature_unit", "says"),
+    [
+        ("Temp [\u00baC]", "K", "degC"),
+        ("Temp \u00baC", "K", "degC"),
+        ("Temp [\u2103]", "K", "degC"),
+        ("\u2103", "K", "degC"),
+        ("Temp [\u00baF]", "degC", "degF"),
+        ("Temp [\u2109]", "degC", "degF"),
+        ("Temp [\u00baK]", "degC", "K"),
+    ],
+)
+def test_look_alike_degree_signs_are_checked(header: str, temperature_unit: str, says: str) -> None:
+    # Issue #2199: only U+00B0 was known, so these headers passed the unit check. The message
+    # shows the header as it is in the file.
+    message = f"line 1: the temperature header {header!r} says {says}"
+    with pytest.raises(CsvFormatError, match=re.escape(message)):
+        parse_k(f"t;{header}\n0;700\n1;699\n", temperature_unit=temperature_unit)
+
+
+@pytest.mark.parametrize("header", ["1\u00ba canal", "N\u00ba Canal 2", "1\u00ba canal [K]"])
+def test_an_ordinal_mark_before_a_word_is_not_a_degree_sign(header: str) -> None:
+    assert parse_k(f"t;{header}\n0;700\n1;699\n").temperature_k[0] == 700.0
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "T\u00baC",
+        "T_\u00b0C_1",
+        "T\u00b0C1",
+        "T [\u00b0 centigrade]",
+        "T1 \u00b0Cavg",
+        "T\u00b0Cmax",
+        "T1\u00b0Cmax",
+        "T_\u00b0Cavg",
+        "T\u2103max",
+        "T1\u2103mean",
+        "T\u00baCmax",
+        "T1\u00baCmax",
+        "T\u00ba Cmax",
+        "1\u00ba C",
+        "1\u00b0 canal",
+    ],
+)
+def test_a_degree_sign_next_to_other_text_is_still_degc(header: str) -> None:
+    with pytest.raises(CsvFormatError, match="says degC, but temperature_unit is 'K'"):
+        parse_k(f"t;{header}\n0;700\n1;699\n")
+
+
+@pytest.mark.parametrize("header", ["Temp [\u00baC]", "Temp [\u2103]", "\u00baC", "\u2103"])
+def test_a_column_name_matches_the_original_degree_sign(header: str) -> None:
+    text = f"t;{header}\n0;700\n1;699\n"
+    curve = parse_k(text, temperature_unit="degC", temperature_column=header)
+    assert curve.temperature_k[0] == degc_to_k(700.0)
+    normalized = header.replace("\u00ba", "\u00b0").replace("\u2103", "\u00b0C")
+    with pytest.raises(CsvFormatError, match="is not in the header"):
+        parse_k(text, temperature_unit="degC", temperature_column=normalized)
+
+
+@pytest.mark.parametrize(("temperature_unit", "cell"), [("K", "-1"), ("degC", "-274")])
+def test_a_temperature_below_absolute_zero_names_the_line(temperature_unit: str, cell: str) -> None:
+    # Issue #2200. The blank line counts.
+    with pytest.raises(CsvFormatError, match=r"^line 4: temperature .* below absolute zero"):
+        parse_k(f"t;T\n0;700\n\n1;{cell}\n2;-300\n", temperature_unit=temperature_unit)

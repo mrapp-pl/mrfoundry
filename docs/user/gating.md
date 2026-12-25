@@ -7,11 +7,13 @@ ingates in the 3D view, the panel with the result, and the file that holds the i
 Read this first:
 
 - **The model is not validated against measured pours.** It is a quasi-steady hydraulic
-  calculation, not a filling simulation.
+  calculation, not a filling simulation. [Limits of the model](#limits-of-the-model) lists what it
+  leaves out.
 - **The program has no default for any physical value.** Densities, the loss coefficient, the
   gravitational acceleration, the gating ratio, the velocity limit and the filter data are yours to
-  enter, each with the key of its source. The program suggests none of them and does not judge
-  whether a value is plausible.
+  enter, each with the key of its source. The program suggests none of its own; it
+  can offer [those of your foundry profile](#values-of-the-foundry-profile). It does not judge whether
+  a value is plausible.
 - **Neither the inputs nor the result are stored in the project.** Save the inputs to a file of their
   own (see [Save the inputs to a file](#save-the-inputs-to-a-file)). The result is gone when you
   close the window; calculate it again from the file.
@@ -41,6 +43,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | --- | --- |
 | "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
 | "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
+| "Foundry profile" | Which foundry profile is loaded, and the alloy and the masses its values are looked up for. See [Values of the foundry profile](#values-of-the-foundry-profile). |
 | "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
 | "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
@@ -56,6 +59,66 @@ velocity limit marked "verified": it needs the key of its source.
 The loss coefficient belongs to the way the effective head was determined. This calculation takes
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
 determined with" is "from the real shape".
+
+### Values of the foundry profile
+
+With a foundry profile (**File > Foundry profile**) the panel offers the values of the profile that fit
+the alloy of the project and the inputs entered so far: loss coefficients, pour time coefficients and
+charts, gating ratio presets, velocities and filters. They stand under "From the foundry profile" above
+the fields that they fill. Choose one and press "Use this value"; nothing is filled in before that. The
+button replaces what is in these fields, also a value that you typed.
+
+- **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
+  there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
+  so read them again when a mass has changed.
+- **Not offered.** The panel names values that need a mass that is not known yet, that belong to one of
+  the mold types of the profile, or that the calculation cannot take. The casting mass needs the
+  density of the solid metal; the gross poured mass also needs the mass of the gating system and the
+  volume of every riser.
+- **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
+  every parameter in m/s is listed. A value taken from the profile is marked "not verified".
+- **Filters.** The profile gives the filter data. Enter the number of filters yourself.
+- **Changes by hand.** When you change a number that came from the profile, its source key is removed,
+  because the number is no longer that of the profile.
+
+Without a profile the panel says so, and you enter every value yourself.
+
+### The pour time
+
+- **"from the square root of the mass"** multiplies the "Pour time coefficient (s/√kg)" by the square
+  root of a mass in kg. "Mass the coefficient is stated for" says which mass: the "casting mass" alone,
+  or the "gross poured mass", which adds the risers and the gating system.
+- **"from the chart of the foundry"** reads the pour time from points that you enter, each with a mass
+  and a time. A chart needs at least two points, and the mass must rise from each point to the next.
+  "Mass the chart is stated for" is the same choice between the two masses.
+- **"entered by the engineer"** takes the time you type into "Pour time (s)".
+
+Take the mass from the source of the coefficient or of the chart. The other one gives another pour
+time, and so other areas, and no warning says that the choice is wrong.
+
+### The gating ratio and the system type
+
+The three numbers of the ratio must agree with the "System type":
+
+- "pressurized": the ingates in total have the smallest area. It must be smaller than that of the
+  sprue bottom, but may be equal to that of the runner.
+- "unpressurized": the sprue bottom has the smallest area, and the runner and the ingates in total are
+  both larger than it.
+- "naturally pressurized": the sprue bottom has the smallest area, but the others may be equal to it.
+
+This is checked only when you calculate: a ratio that does not agree opens the dialog "Gating
+calculation failed".
+
+### Filters
+
+Tick "The gating system has a filter" to show the fields. Besides the "Number of filters" the
+calculation needs one of two criteria: "Filter capacity (kg/m², one criterion is enough)" or "Ratio of
+the filter area to the choke area (one criterion is enough)". With both, the larger filter area counts.
+
+With a filter the sprue bottom must be the choke, that is, the smallest area of the gating system. A
+"pressurized" system with a filter is therefore calculated with a warning, unless you enter areas for
+the ingates: then the warning depends on whether the entered areas make the ingates the smallest
+element.
 
 ### The gate level
 
@@ -82,8 +145,11 @@ With another mold top the same numbers mean other heights in the casting. If a l
 you change the mold top, "Calculate" therefore waits until you edit a level, or press "The levels are
 right" to confirm both. The program never changes a level by itself.
 
-The input file does not say for which mold top its levels were entered. Compare them with the line
-above the fields after you load a file, and before you use the file with `mrf gating`.
+The input file names the mold top that its levels were entered for, if one was chosen when you saved
+it. "Calculate" waits in the same way after you load a file that was saved for another mold top, and
+`mrf gating` stops with an error that names both. A file that names no mold top is used without a
+question: compare its levels with the line above the fields after you load it, and before you use it
+with `mrf gating`.
 
 ### Ingates in the 3D view
 
@@ -98,14 +164,26 @@ An ingate is the point where the metal enters the casting. Type its coordinates 
    it.
 4. **Delete:** click the marker, so that it is red, and press Delete. The ingates after it move up by
    one number. The panel always keeps one ingate, so deleting the only one empties its fields.
-5. Press Esc, or the button again, to end the placing. The markers stay.
+5. Press Esc, or the button again, to end the placing. The markers stay. After Esc in the 3D view,
+   the keyboard focus is on the button again if you can see the panel.
 
 You can still turn the view while you place ingates: drag anywhere but on a marker.
+
+Placing, moving and deleting in the 3D view need the mouse. With the keyboard, do the same in the
+panel: type or change the coordinates in the fields, and delete an ingate with "Remove".
 
 "Add an ingate" adds one without a point, and "Remove" beside an ingate deletes it. The calculation
 moves every point to the nearest point of the casting surface, however far away that is. The result
 says how far each one was moved: check that distance, because no warning judges it. A point far away
 from the casting, for example after a typing error, has no marker in the 3D view.
+
+### Areas and fractions of the ingates
+
+"Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
+or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
+of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
+add up to 1. An ingate at the metal level or above it gets no flow, and the other ingates share the
+whole flow; see [below](#an-ingate-that-the-metal-does-not-reach).
 
 ## Calculate and read the result
 
@@ -120,7 +198,9 @@ opens with the result:
    "Choke", "Areas by the gating ratio" and, with a filter, "Filters". A row marked "(for comparison
    only)" comes from the literature formula for the effective head; nothing is sized with it.
 4. The table of ingates. The flow and the velocity are means over the pour, and the column "Velocity
-   check" reads "within the limit" or "above the limit".
+   check" reads "within the limit" or "above the limit". An ingate at the metal level or above it
+   reads "left out" there and has no area, flow or velocity; see
+   [below](#an-ingate-that-the-metal-does-not-reach).
 5. The warnings. Read them all: a warning does not stop the calculation, and it can say that a number
    above it has low confidence.
 
@@ -131,6 +211,102 @@ Some inputs are checked only when you calculate, so the panel can say that nothi
 dialog "Gating calculation failed" still opens. It gives the reason, and there is no result. This
 happens, for example, when the gating ratio does not agree with the system type, when the fractions
 of the flow do not add up to 1, or when the metal level does not reach the casting.
+
+### An ingate that the metal does not reach
+
+No metal flows through an ingate that lies at the metal level or above it. The calculation leaves it
+out, and a warning names it:
+
+- The whole flow is divided among the other ingates: by their areas, or by the fractions you
+  entered, scaled so that they add up to 1 again. With the fractions 0.2, 0.5 and 0.3 and the second
+  ingate left out, the first gets 0.4 of the flow and the third 0.6.
+- The element areas from the gating ratio, the choke and the pour time are not adjusted. The ingate
+  that is left out keeps its share of the total ingate area.
+- The ingates that remain can together be narrower than the calculated choke. They are then the smallest
+  element of the gating system, and at the calculated effective head less metal flows than calculated:
+  the calculated flow, for which the velocities are given, does not pass through them. A warning gives
+  both areas. It does not say that the pour takes longer: a casting that fills only in part needs less
+  metal, the effective head leaves the risers out, and an ingate at another level than the reference
+  gate level can have another head.
+- When no ingate lies below the metal level, the result has the choke, the areas and the filters, but
+  no ingate velocities.
+
+Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
+the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
+
+### Entered ingate areas that do not fit on the casting
+
+The metal enters the casting through its surface, so the ingates together cannot be larger than the
+whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
+of all ingates together, 50000 cm², are larger than the whole surface of the casting, 600 cm². Ingates
+of this size cannot exist: check the unit in which the areas were entered".
+
+The usual reason is a wrong unit. The panel takes ingate areas in cm², the input file in m²: 5 cm² is
+`area_m2 = 0.0005` in the file, not `area_m2 = 5.0`. The calculation still uses the areas as entered.
+The velocity can then be far too low, and the column "Velocity check" can read "within the limit" although
+the velocity in the real ingates is above it. Correct the areas and calculate again. If the
+areas are right, check the size of the casting model: it may have been read in the wrong unit.
+
+- The areas of all ingates count, also of an ingate that is left out because the metal does not reach
+  it.
+- The warning finds only areas that are impossible. An area that is ten times too large usually still
+  fits on the casting, so compare the areas in the table of ingates with your drawing.
+- Without entered areas the calculation takes them from the gating ratio and does not compare them
+  with the surface.
+- Without a pour time the areas are not used, so they are not checked either.
+
+### Limits of the model
+
+The panels do not show this list. Keep it in mind when you use a result:
+
+- The loss coefficient μ and the metal level in the pouring basin are constant during the pour.
+- Freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and the time
+  to fill the gating system are left out.
+- The flow and the ingate velocities are means over the pour. The flow is larger when the metal enters
+  the casting, by the "Peak-to-mean flow ratio", and the velocities are not raised by it.
+- The risers fill together with the casting, but only their volume is known, not their shape. Their
+  mass is in the poured mass; the volume profile, and so the effective head, covers the casting alone.
+  Whether the metal level reaches the riser tops is not checked.
+- With a metal level below the top of the casting the effective head is that of the part that fills,
+  but the poured mass is still that of the whole casting. At the calculated effective head the
+  choke, the flow and the velocities are then larger than those that fill that part in the pour time.
+- The effective head and the choke use the reference gate level alone, also when the ingates lie at
+  another level or at several levels. A warning says so.
+- An ingate at the metal level or above it is left out: it gets no flow and no velocity, and the flow
+  is divided among the other ingates, by their areas or by the engineer's fractions scaled to add up
+  to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
+  are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
+  when the ingates that remain are together narrower than the calculated choke.
+- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
+  when they are together larger than it. An area that is wrong but still fits on the casting is not
+  found, and areas from the gating ratio are not compared with the surface.
+- The layout checks that need more than these inputs (velocity reducer, filter in free fall,
+  one-sided runner) and the sprue taper (G5) are not made.
+
+There is also a warning when you enter risers, when the metal level is below the top of the casting,
+and when the mold is a "permanent mold": "The choke formula is stated for gravity pouring into sand
+molds, but the mold is a permanent mold." The warning about risers does not say that their tops are
+not checked, and no warning reminds you of the other limits.
+
+To keep the list with a result, write the calculation to a file; see
+[Export the result](#export-the-result).
+
+### Export the result
+
+The result is not stored in the project. To keep it, choose **Analysis > Export gating
+calculation...** while it is shown, and choose an HTML page or a PDF. The file has the inputs, the
+result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
+when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
+it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
+result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
+replace a project or the file of the inputs.
+
+[`mrf gating`](#the-same-example-with-mrf-gating) writes the same page with `--html` and the same PDF
+with `--pdf`. Two things can differ: the line that says where the gate level comes from, and the
+warnings of reading the casting model. After you create a project, the window has the warnings of the
+import, and the command has those of reading the model stored in the project.
 
 ### What removes a result
 
@@ -157,9 +333,40 @@ shows the name of the file and whether there are unsaved changes.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
   saved.
-- The mold top, the parting plane and the casting model are in the project, not in this file. Check
-  that the levels fit the mold top of the project you use the file with.
-- You can also write the file by hand. Saving from the panel does not keep comments.
+- The parting plane and the casting model are in the project, not in this file. The calculation uses
+  the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
+- You can also write or change the file by hand. The easiest way is to save a file from the panel and
+  change that one: it has the right keys for the methods you chose. Its words are not those of the
+  panel: "from the real shape", for example, is `fill_profile` in the file. All keys and words are
+  listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
+  read it in a web browser at
+  `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- Saving from the panel does not keep comments. See the next section.
+
+### When saving asks before it replaces a file
+
+Saving writes the whole file anew. After you chose the file, the dialog "Replace file" therefore opens
+if the save would lose something, even if you already agreed to replace the file:
+
+- "Another program changed \<name> after it was loaded or saved here. Saving replaces those changes
+  with the inputs in the panel." The panel notices this only for the file whose name it shows, the one
+  loaded or saved last.
+- "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
+  line that the panel itself writes at the top does not count.
+- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+
+If several of these apply, they are in one question. If the program added `.toml` to the name you
+typed, the question also says that the file already exists. Its buttons are:
+
+- "Replace" writes the inputs of the panel to the file. The changes or comments named are lost.
+- "Choose another file..." leaves this file as it is and opens the save dialog again, for example to
+  save under another name.
+- Cancel, the preselected button, writes nothing and keeps the inputs in the panel.
+
+After Cancel, the panel shows "Unsaved changes" if another program changed the file, even if you
+changed nothing in the panel. To take over the changes of the other program, choose Cancel, load the
+file again and answer the question about unsaved changes with Discard. The inputs in the panel are then
+replaced by those of the file.
 
 ## Worked example
 
@@ -245,6 +452,7 @@ a comment line:
 
 ```toml
 metal_level_m = 0.17
+mold_top = [0.0, 0.0, 1.0]
 gating_mass_kg = 1.0
 mold_class = "sand"
 density_liquid_kg_per_m3 = { value = 7000.0, source_keys = ["FakeLiquid2000"] }
@@ -297,3 +505,7 @@ warnings: 0
 The lines `...` stand for lines left out here: the command prints the inputs and all values of the
 result. Its count of warnings also includes those of reading the casting model. It is described in
 [cli.md](../cli.md#mrf-gating).
+
+To write the calculation with the [limits of the model](#limits-of-the-model) as an HTML page and as a
+PDF too, run `mrf gating block.mrcast --inputs gating.toml --html gating.html --pdf gating.pdf`.
+Add `--force` to overwrite files that exist.

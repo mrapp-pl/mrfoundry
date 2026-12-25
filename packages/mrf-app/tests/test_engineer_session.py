@@ -72,6 +72,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PROFILE = _REPO_ROOT / "tests" / "fixtures" / "profiles" / "fictitious_foundry_a"
 _PROFILE_NAME = "Fictitious Foundry A (test fixture)"
 _ALLOY = "fictitious_steel_a"
+_PROFILE_ENTRIES = (
+    *("a_loss_coefficient_steel", "a_pour_time_coefficient_steel", "a_filter_1"),
+    *("steel_unpressurized_filtered", "a_steel_pressurized"),
+    "a_loss_coefficient_steel_green_sand_filtered",
+    "a_chart_stopper_to_riser/a_mass_time_chart_steel",
+)
+"""Ids of the profile's values that the gating input panel names."""
 _TRACEBACK = "Traceback (most recent call last)"
 
 _GATING_FILE = "gating.toml"
@@ -80,7 +87,7 @@ _GATING_SOURCES = ("FakeLiquid2000", "FakeGravity2000", "FakeMu2000", "FakeTime2
 
 _DATA_WORDS = (
     *("mrFOUNDRY Cast Design", "mrFOUNDRY", "English", "Polski", "mm", "cm"),
-    *("kg", "cm²", "cm³/s"),
+    *("kg", "cm²", "cm³/s", "kg/m²", "s/√kg"),
 )
 """Words that are the same in both languages: the product, the language names and units."""
 _QT_TEXTS = {
@@ -116,12 +123,12 @@ _PROJECT_QUESTION = {
     "pl": "Projekt junction.mrcast",
 }
 _KNOWN_UNTRANSLATED = {
-    "en": frozenset({"All files (*)"}),
-    "pl": frozenset({"Closes the dock widget", "All files (*)"}),
+    "en": frozenset(),
+    "pl": frozenset({"Closes the dock widget"}),
 }
 """Texts that are not in the translation file, or stay in the other language, because of an open
 bug. The session fails when one of them is not there any more: remove it here with the fix.
-``Closes the dock widget``: #2053; ``All files (*)``: #2156."""
+``Closes the dock widget``: #2053."""
 
 
 # -- the language of a text --------------------------------------------------------------
@@ -176,7 +183,7 @@ def _foreign_words(text: str, language: str, data: tuple[str, ...]) -> list[str]
     for literal, pattern in _templates(language):
         if literal in rest:
             rest = pattern.sub(lambda match: " | ".join(("", *match.groups(), "")), rest)
-    rest = _without(rest, (*_DATA_WORDS, *_QT_TEXTS[language]))
+    rest = _without(rest, (*_DATA_WORDS, *_PROFILE_ENTRIES, *_QT_TEXTS[language]))
     return re.findall(r"[^\W\d_]{2,}", rest)
 
 
@@ -771,6 +778,7 @@ def _assert_shows(watch: SessionWatch, expected: "GatingCalculation", warnings: 
     values = [row[1:] for row in _table(panel.value_table)]
     assert [text(m2_to_cm2(sizing.choke_area_m2)), "cm²"] in values
     assert [text(sizing.pour_time_s), "s"] in values
+    assert sizing.velocities is not None
     velocities = [text(ingate.velocity_m_per_s) for ingate in sizing.velocities.ingates]
     rows = _table(panel.ingate_table)
     assert [row[4] for row in rows] == velocities

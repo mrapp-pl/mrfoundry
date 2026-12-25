@@ -47,6 +47,7 @@ from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 from mrfoundry.app.hot_spot_markers import hot_spot_markers
+from mrfoundry.app.main_window_analysis import chosen_threads
 from mrfoundry.mesh import CellLimitError
 from mrfoundry.workflow import STAGE_HOT_SPOTS, FeedingZoneAnalysis
 
@@ -112,7 +113,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failed = False
-    window.feeding_zone_panel.set_analysis(result)
+    window.feeding_zone_panel.set_analysis(result, shown.warnings)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()
@@ -164,7 +165,13 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
             return False
     return window._start_job(
         JOB_HOT_SPOT_CONVERGENCE,
-        partial(run_hot_spot_convergence, shown, mesh, analysis.requested_min_prominence_m),
+        partial(
+            run_hot_spot_convergence,
+            shown,
+            mesh,
+            analysis.requested_min_prominence_m,
+            threads=chosen_threads(window),
+        ),
         on_success=partial(_on_convergence_succeeded, window, shown, analysis),
         on_failure=partial(_on_convergence_failed, window),
         first_stage=STAGE_HOT_SPOT_CONVERGENCE,

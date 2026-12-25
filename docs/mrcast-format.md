@@ -39,12 +39,13 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 
 | Array | dtype | Unit | Shape | Content |
 |---|---|---|---|---|
-| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`mrfoundry.analysis.edt_field`: `DistanceField.values_m`). |
+| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from the center of each voxel inside the solid to what `distance_reference` names, always above 0, and 0 outside (`mrfoundry.analysis.edt_field`: `DistanceField.values_m`). |
 | `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`mrfoundry.mesh.voxel_grid`: `VoxelGrid.origin_m`). |
 | `spacing_m` | float64 | m | `(3,)` | Voxel edge lengths along x, y and z. |
+| `distance_reference` | Unicode string | n/a | `(1,)` | `surface`: the distance is measured to the surface of the casting. `outside_voxel_center`: to the center of the nearest voxel outside, for a casting whose separate bodies face each other across a gap narrower than one voxel diagonal or in a sharp notch (`mrfoundry.mesh.shell_gaps`). Not in an analysis of version 1 to 4 (`AnalysisRecord.version`), whose distance is always the latter. |
 
 - The material mask is not stored. `load_distance_field` (`mrfoundry.workflow.distance_analysis`: `load_distance_field`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
-- Which arrays other versions of an analysis may add is not defined; a loader reads only the three names above.
+- Which arrays other versions of an analysis may add is not defined; a loader reads only the names above.
 
 Properties of `save_project` (`archive.py`):
 
@@ -168,11 +169,11 @@ Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0
 | `version` | str, non-empty | n/a | Version of the modulus method. |
 | `region` | `"whole_casting"` | n/a | The region the modulus is computed for. Default `"whole_casting"`. |
 | `modulus_m` | float, > 0, or null | m | `V/A`; null when the region has no voxel or no cooling surface. |
-| `volume_m3` | float, >= 0 | m^3 | Voxel volume of the region. |
+| `volume_m3` | float, >= 0 | m^3 | Volume of the region, from the exact volume fractions of its voxels or, for some models and up to method version 7, the number of its voxels times the voxel volume. From version 8 on, the parameters `modulus_volume_method` (`cut_cell_fractions` or `voxel_count`) and `modulus_volume_fallback` (why it is a voxel count, or null) of the `analysis` provenance step say which. |
 | `cooling_area_m2` | float, >= 0 | m^2 | Area of the casting surface attributed to the region. |
 | `contact_area_m2` | float, >= 0 | m^2 | Contact area with neighboring regions (not cooling). Default 0. |
 | `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area with no region voxel near it. Default 0. |
-| `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. |
+| `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once. |
 
 ### 3.5 `AnalysisInputRef`
 

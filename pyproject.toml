@@ -11,6 +11,7 @@ dependencies = [
     "mrf-geometry",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-solid",
     "mrf-rules",
     "mrf-cad",
     "mrf-workflow",
@@ -28,6 +29,7 @@ dev = [
     "import-linter>=2.1",
     "jsonschema>=4.23",
     "pyopencl>=2026.1",
+    "mrf-solid[results]",
 ]
 # Windows installer build (see installer/README.md); not installed by a plain `uv sync`.
 installer = [
@@ -43,8 +45,6 @@ package = false
 
 [tool.uv.workspace]
 members = ["packages/*"]
-# C++ placeholder without a Python package yet.
-exclude = ["packages/mrf-solid"]
 
 [tool.uv.sources]
 mrf-core = { workspace = true }
@@ -52,6 +52,8 @@ mrf-project = { workspace = true }
 mrf-geometry = { workspace = true }
 mrf-mesh = { workspace = true }
 mrf-analysis = { workspace = true }
+mrf-solid = { workspace = true }
+mrf-native = { workspace = true }
 mrf-rules = { workspace = true }
 mrf-cad = { workspace = true }
 mrf-workflow = { workspace = true }
@@ -97,6 +99,7 @@ mypy_path = [
     "packages/mrf-geometry/src",
     "packages/mrf-mesh/src",
     "packages/mrf-analysis/src",
+    "packages/mrf-solid/src",
     "packages/mrf-rules/src",
     "packages/mrf-cad/src",
     "packages/mrf-workflow/src",
@@ -109,6 +112,7 @@ mypy_path = [
     "packages/mrf-geometry/tests",
     "packages/mrf-mesh/tests",
     "packages/mrf-analysis/tests",
+    "packages/mrf-solid/tests",
     "packages/mrf-rules/tests",
     "packages/mrf-cad/tests",
     "packages/mrf-workflow/tests",
@@ -128,7 +132,7 @@ disallow_incomplete_defs = true
 
 # Third-party packages without type information.
 [[tool.mypy.overrides]]
-module = ["edt", "jsonschema", "scipy", "scipy.*"]
+module = ["edt", "h5py", "jsonschema", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 # --strict level for the core types and the rules engine.
@@ -178,6 +182,7 @@ root_packages = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
     "mrfoundry.rules",
     "mrfoundry.cad",
     "mrfoundry.workflow",
@@ -189,13 +194,13 @@ root_packages = [
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layers: core -> project -> geometry -> mesh -> analysis/rules -> workflow -> cad/report/assistant -> app"
+name = "Layers: core -> project -> geometry -> mesh -> analysis/solid/rules -> workflow -> cad/report/assistant -> app"
 type = "layers"
 layers = [
     "mrfoundry.app",
     "mrfoundry.cad : mrfoundry.report : mrfoundry.assistant",
     "mrfoundry.workflow",
-    "mrfoundry.analysis | mrfoundry.rules",
+    "mrfoundry.analysis | mrfoundry.solid | mrfoundry.rules",
     "mrfoundry.mesh",
     "mrfoundry.geometry",
     "mrfoundry.project",
@@ -211,6 +216,7 @@ forbidden_modules = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
     "mrfoundry.cad",
     "mrfoundry.workflow",
     "mrfoundry.report",
@@ -231,6 +237,7 @@ forbidden_modules = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
     "mrfoundry.rules",
     "mrfoundry.cad",
     "mrfoundry.workflow",
@@ -252,6 +259,7 @@ source_modules = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
     "mrfoundry.rules",
     "mrfoundry.workflow",
     "mrfoundry.report",

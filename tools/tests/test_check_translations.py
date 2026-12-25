@@ -126,6 +126,81 @@ def test_a_whitespace_only_translation_is_reported_as_empty(tmp_path: Path, blan
     assert tool.main([str(i18n)]) == 1
 
 
+_NESTED_CODE = """
+    def save(self):
+        return f"{f'{self.tr("Save")}'} {self.tr("Save")}"
+"""
+
+_OTHER_CALLS_CODE = """
+    def save(self, name, table):
+        text = self.tr("Open")
+        self.log(f"{name.translate(table)} {self.painter.translate(1, 2)}")
+        return f"{text} {self.trim('Save')} {self.texts()[0]('Save')}"
+"""
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "self.tr('Save')",
+        "tr('Save')",
+        "QCoreApplication.translate('Panel', 'Save')",
+        "QT_TR_NOOP('Save')",
+        "QT_TRANSLATE_NOOP('Panel', 'Save')",
+        "', '.join([self.tr('Save')])",
+    ],
+)
+def test_a_tr_call_in_an_f_string_is_reported(tmp_path: Path, call: str) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "panel.py"
+    module.write_text(f'{_CODE}\n    def save(self):\n        return f"{{{call}}} (*)"\n')
+    (problem,) = tool.check_directory(i18n)
+    assert problem.startswith(f"{module}:9:")
+    assert "'Save') is inside an f-string" in problem
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_a_tr_call_in_a_nested_f_string_is_reported_once(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "panel.py"
+    module.write_text(_CODE + _NESTED_CODE)
+    problems = tool.check_directory(i18n)
+    assert [problem.split(": ")[0] for problem in problems] == [
+        f"{module}:9:22",
+        f"{module}:9:42",
+    ]
+
+
+def test_other_calls_in_an_f_string_pass(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    (i18n.parent / "panel.py").write_text(_CODE + _OTHER_CALLS_CODE)
+    assert tool.check_directory(i18n) == []
+
+
+def test_a_module_that_is_not_valid_python_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "broken.py"
+    module.write_text("def (:\n")
+    assert any(
+        problem.startswith(f"{module}: is not valid Python: ")
+        for problem in tool.check_directory(i18n)
+    )
+
+
+def test_a_module_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    module = i18n.parent / "broken.py"
+    module.mkdir()
+    assert any(
+        problem.startswith(f"{module}: cannot be read: ") for problem in tool.check_directory(i18n)
+    )
+
+
 _PLURAL_CODE = """from PySide6.QtWidgets import QWidget
 
 
@@ -176,6 +251,135 @@ def test_a_blank_plural_form_is_reported_as_empty(tmp_path: Path, blank: str) ->
     i18n = _plural_app(tmp_path, _numerus("%n plik", blank, "%n plików"))
     problems = tool.check_directory(i18n)
     assert problems == [f"{i18n / 'app_pl.ts'}: Panel: '%n file(s)' has an empty translation"]
+
+
+def _app_with(tmp_path: Path, calls: str, messages: str, language: str = "pl_PL") -> Path:
+    """Write an app module that returns ``[calls]`` and a ``.ts`` file with ``messages``.
+
+    ``messages`` is the XML of the ``<message>`` elements. Return the ``i18n`` directory.
+    """
+    i18n = tmp_path / "app" / "i18n"
+    i18n.mkdir(parents=True)
+    (i18n.parent / "panel.py").write_text(
+        "from PySide6.QtWidgets import QWidget\n\n\nclass Panel(QWidget):\n"
+        f"    def texts(self, n: int) -> list[str]:\n        return [{calls}]\n",
+        encoding="utf-8",
+    )
+    (i18n / "app_pl.ts").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n'
+        f'<TS version="2.1" language="{language}" sourcelanguage="en">\n'
+        f"<context>\n<name>Panel</name>\n{messages}</context>\n</TS>\n",
+        encoding="utf-8",
+    )
+    return i18n
+
+
+def _open(translation: str, attributes: str = "", comment: str = "", kind: str = "") -> str:
+    """Return the XML of a message with the source text ``Open``."""
+    comment_xml = f"<comment>{comment}</comment>" if comment else ""
+    type_xml = f' type="{kind}"' if kind else ""
+    return (
+        f"<message{attributes}><source>Open</source>{comment_xml}"
+        f"<translation{type_xml}>{translation}</translation></message>\n"
+    )
+
+
+_PLURAL = ' numerus="yes"'
+_PLAIN_CALL = 'self.tr("Open")'
+_VERB_CALL = 'self.tr("Open", "verb")'
+_PLURAL_CALL = 'self.tr("Open", "", n)'
+
+
+@pytest.mark.parametrize(
+    ("calls", "messages", "expected"),
+    [
+        pytest.param(
+            f"{_PLAIN_CALL}, {_VERB_CALL}",
+            _open("Otwarte"),
+            "'Open' (disambiguation 'verb') is in the code but not in the file",
+            id="missing disambiguation",
+        ),
+        pytest.param(
+            _PLAIN_CALL,
+            _open("Otwarte") + _open("Otwórz", comment="verb"),
+            "'Open' (disambiguation 'verb') is no longer in the code",
+            id="disambiguation gone from the code",
+        ),
+        pytest.param(
+            _PLURAL_CALL,
+            _open("Otwarte"),
+            "'Open' is not a plural in the file, but pyside6-lupdate reads a plural in the code",
+            id="plural only in the code",
+        ),
+        pytest.param(
+            _PLAIN_CALL,
+            _open(_numerus("a", "b", "c"), _PLURAL),
+            "'Open' is a plural in the file, "
+            "but pyside6-lupdate does not read a plural in the code",
+            id="plural only in the file",
+        ),
+        pytest.param(
+            _PLURAL_CALL,
+            _open(_numerus("a"), _PLURAL),
+            "'Open' has 1 plural form(s), the language needs 3",
+            id="one form of three",
+        ),
+        pytest.param(
+            _PLURAL_CALL,
+            _open(_numerus("a", "b", "c"), _PLURAL) + _open("Otwarte"),
+            "'Open' is not a plural in the file, but pyside6-lupdate reads a plural in the code",
+            id="second message with the same text",
+        ),
+        pytest.param(
+            f"{_PLAIN_CALL}, {_PLURAL_CALL}",
+            _open(_numerus("a", "b", "c"), _PLURAL),
+            "'Open' is a plural in the file, "
+            "but pyside6-lupdate does not read a plural in the code",
+            id="one text with and without a number",
+        ),
+        pytest.param(
+            _VERB_CALL,
+            _open("a") + _open("b") + _open("c", comment="verb"),
+            "'Open' is no longer in the code",
+            id="two gone messages with the same text",
+        ),
+    ],
+)
+def test_a_message_unlike_the_code_is_reported(
+    tmp_path: Path, calls: str, messages: str, expected: str
+) -> None:
+    tool = _load_tool()
+    i18n = _app_with(tmp_path, calls, messages)
+    assert tool.check_directory(i18n) == [f"{i18n / 'app_pl.ts'}: Panel: {expected}"]
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_the_same_text_with_and_without_a_disambiguation_passes(tmp_path: Path) -> None:
+    tool = _load_tool()
+    messages = _open("Otwarte") + _open("Otwórz", comment="verb")
+    i18n = _app_with(tmp_path, f"{_PLAIN_CALL}, {_VERB_CALL}", messages)
+    assert tool.check_directory(i18n) == []
+
+
+def test_a_plural_with_a_disambiguation_passes(tmp_path: Path) -> None:
+    tool = _load_tool()
+    messages = _open("Otwarte") + _open(_numerus("a", "b", "c"), _PLURAL, comment="verb")
+    i18n = _app_with(tmp_path, f'{_PLAIN_CALL}, self.tr("Open", "verb", n)', messages)
+    assert tool.check_directory(i18n) == []
+
+
+def test_the_number_of_plural_forms_depends_on_the_language(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app_with(tmp_path, _PLURAL_CALL, _open(_numerus("a"), _PLURAL), language="ja")
+    assert tool.check_directory(i18n) == []
+
+
+def test_a_gone_message_is_reported_once_when_its_text_is_a_plural_again(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app_with(tmp_path, _PLURAL_CALL, _open("Otwarte", kind="vanished"))
+    assert tool.check_directory(i18n) == [
+        f"{i18n / 'app_pl.ts'}: Panel: 'Open' is no longer in the code (vanished)"
+    ]
 
 
 def test_a_directory_without_ts_files_is_reported(tmp_path: Path) -> None:

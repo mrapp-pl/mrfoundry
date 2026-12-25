@@ -10,7 +10,9 @@ arithmetic is the display conversion, with the exact SI value next to it: length
 volumes in mm, cm2 and cm3 as in the rest of the report, volume flows in cm3/s, and the share of
 the casting volume that fills and the yield in percent. Inputs without a conversion are shown
 exactly, results are rounded to six significant digits; a share or a yield below 100 % gets more
-digits where six would round it to 100 %.
+digits where six would round it to 100 %. The levels of the casting, the gate and the metal and the
+ingate points are positions in model coordinates: they get more digits where six would be coarser
+than the four digits of the casting height that ``mrf gating`` prints.
 
 In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` with
 ``for_print=True``) the exact SI value is in the text, and the tables of the ingates are split.
@@ -34,6 +36,7 @@ from mrfoundry.core.units import (
 )
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.report.digits import level_digits
 from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
@@ -66,6 +69,8 @@ _NO_RANGE: Final = "none stated"
 _NOT_APPLICABLE: Final = "not applicable"
 _NOT_GIVEN: Final = "not given"
 _DASH: Final = "\N{EM DASH}"
+_LEFT_OUT_CELLS: Final = (_DASH, _DASH, _DASH, "<strong>left out</strong>")
+"""Area used, flow, velocity and limit check of an ingate that no metal flows through."""
 
 # Mirrors mrfoundry.rules.gating.POUR_TIME_CHART_MASS_QUANTITY (this package does not depend on
 # mrf-rules directly); a test compares the two.
@@ -89,21 +94,38 @@ _LIMITS: Final = (
     "Their mass is in the poured mass; the volume profile, and so the effective head, covers the "
     "casting alone. Whether the metal level reaches the riser tops is not checked.",
     "With a metal level below the top of the casting the effective head is that of the part that "
-    "fills, but the poured mass is still that of the whole casting. The choke, the flow and the "
-    "velocities are then larger than those that fill that part in the pour time.",
+    "fills, but the poured mass is still that of the whole casting. At the calculated "
+    "effective head the choke, the flow and the velocities are then larger than those that fill "
+    "that part in the pour time.",
     "The effective head and the choke use the reference gate level alone, also when the ingates "
-    "lie at another level or at several levels. The flow is split over all ingates, also over one "
-    "that lies above the metal level. A warning says so in both cases.",
+    "lie at another level or at several levels. A warning says so.",
+    "An ingate at the metal level or above it is left out: it gets no flow and no velocity, and "
+    "the flow is divided among the other ingates, by their areas or by the engineer's fractions "
+    "scaled to add up to 1 again. A warning says so. The element areas from the gating ratio, the "
+    "choke and the pour time are not adjusted: the left-out ingate keeps its share of the total "
+    "ingate area. Another warning says when the ingates that remain are together narrower than the "
+    "calculated choke.",
+    "Entered ingate areas are compared with the surface of the casting only as a whole: a warning "
+    "says when they are together larger than it. An area that is wrong but still fits on the "
+    "casting is not found, and areas from the gating ratio are not compared with the surface.",
     "The layout checks that need more than these inputs (velocity reducer, filter in free fall, "
     "one-sided runner) and the sprue taper (G5) are not made.",
 )
 """The limits listed in the module docstring of :mod:`mrfoundry.workflow.gating`, in its order."""
 
+_DIGITS: Final = 6
+"""Significant digits of a rounded number, except where one would mislead."""
+
 _InputRow = tuple[str, str, str, str]
 """Label (plain text), value, source and validity range (HTML)."""
 
 
-def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation]) -> str:
+def render_gating_section(
+    inputs: GatingInputs,
+    result: Result[GatingCalculation],
+    *,
+    has_other_warnings: bool = False,
+) -> str:
     """Return the HTML fragment that shows a gating calculation.
 
     The section has the warnings in full, the inputs with their sources and validity ranges, the
@@ -117,6 +139,9 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
         inputs: The inputs the calculation was made with.
         result: What :func:`~mrfoundry.workflow.gating.calculate_gating` returned for ``inputs``,
             with its warnings and source keys.
+        has_other_warnings: The document around the section shows warnings that ``result`` does not
+            have. Without a warning in ``result`` the section then says "No warnings of the
+            calculation.", because "No warnings." would contradict them.
 
     Raises:
         ValueError: The result was not calculated from ``inputs``: it repeats an input with another
@@ -130,20 +155,40 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
     _check_same_calculation(inputs, calculation)
     _check_source_keys(inputs, result)
     sizing = calculation.sizing
+    heights = calculation.heights
+    bottom, top, gate, metal = _positions(
+        (
+            heights.bottom_level_m,
+            heights.top_level_m,
+            heights.reference_level_m,
+            calculation.metal_level_m,
+        ),
+        heights.casting_height_m,
+    )
     parts = [
         "<section>",
         "<h2>Gating calculation</h2>",
         "<p><strong>This model is not validated against measured pours.</strong> It is a "
         "quasi-steady hydraulic calculation, not a filling simulation. Its limits are listed "
         "below.</p>",
-        _warnings_block(_stored_form(warning) for warning in result.warnings),
+        _warnings_block(
+            (_stored_form(warning) for warning in result.warnings),
+            none_text="No warnings of the calculation." if has_other_warnings else "No warnings.",
+        ),
         "<h3>Inputs</h3>",
-        _inputs_table(inputs, used=sizing is not None),
+        _inputs_table(
+            inputs,
+            gate_level=gate,
+            metal_level=metal,
+            left_out=[placement.left_out for placement in calculation.ingates],
+            used=sizing is not None,
+            velocities_used=sizing is not None and sizing.velocities is not None,
+        ),
         "<h3>Method</h3>",
         _method(inputs, calculation),
         "<h3>Heights and effective head</h3>",
         _LEVELS_NOTE,
-        _heads_table(calculation),
+        _heads_table(calculation, bottom_level=bottom, top_level=top),
         "<h3>Masses</h3>",
         _masses_table(calculation),
         "<h3>Ingate positions</h3>",
@@ -155,9 +200,13 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
     else:
         parts.extend(
             [
-                _sizing_table(sizing, areas_entered=_areas_entered(inputs)),
+                _sizing_table(
+                    sizing,
+                    # Without an ingate below the metal level the entered areas have no effect.
+                    areas_entered=_areas_entered(inputs) and sizing.velocities is not None,
+                ),
                 "<h3>Ingate areas and velocities</h3>",
-                _velocities_table(inputs, sizing),
+                _velocities_table(inputs, calculation, sizing),
                 "<h3>Filters</h3>",
                 _filters(sizing),
             ]
@@ -204,20 +253,25 @@ def _check_same_calculation(inputs: GatingInputs, calculation: GatingCalculation
                 sizing.loss_coefficient_head_method,
             )
         )
-        pairs.append(
-            (
-                "velocity_limit",
-                float(inputs.velocity_limit.velocity_limit_m_per_s.value),
-                velocities.velocity_limit_m_per_s,
+        if velocities is not None:
+            pairs.append(
+                (
+                    "velocity_limit",
+                    float(inputs.velocity_limit.velocity_limit_m_per_s.value),
+                    velocities.velocity_limit_m_per_s,
+                )
             )
-        )
-        if _areas_entered(inputs):
+        # Another number of ingates is found by the pair "ingates" above, which is compared first.
+        if velocities is not None and _areas_entered(inputs):
             pairs.append(
                 (
                     "ingate areas",
                     [
                         None if ingate.area_m2 is None else float(ingate.area_m2)
-                        for ingate in inputs.ingates
+                        for ingate, placement in zip(
+                            inputs.ingates, calculation.ingates, strict=False
+                        )
+                        if not placement.left_out
                     ],
                     [ingate.area_m2 for ingate in velocities.ingates],
                 )
@@ -250,8 +304,13 @@ def _check_source_keys(inputs: GatingInputs, result: Result[GatingCalculation]) 
         ("loss_coefficient", inputs.loss_coefficient.source_keys),
         ("gravity_m_per_s2", inputs.gravity_m_per_s2.source_keys),
         ("gating_ratio", inputs.gating_ratio.source_keys),
-        ("velocity_limit", inputs.velocity_limit.velocity_limit_m_per_s.source_keys),
     ]
+    sizing = result.value.sizing
+    limit_keys = inputs.velocity_limit.velocity_limit_m_per_s.source_keys
+    # Without an ingate below the metal level nothing is checked against the velocity limit.
+    (unused if sizing is None or sizing.velocities is None else used).append(
+        ("velocity_limit", limit_keys)
+    )
     if inputs.filters is not None:
         for_sizing.extend(
             ("filters", parameter.source_keys)
@@ -261,7 +320,7 @@ def _check_source_keys(inputs: GatingInputs, result: Result[GatingCalculation]) 
             )
             if parameter is not None
         )
-    (unused if result.value.sizing is None else used).extend(for_sizing)
+    (unused if sizing is None else used).extend(for_sizing)
     for name, keys in used + unused:
         if not isinstance(keys, Sequence):
             raise TypeError(f"the source keys of {name} must be a tuple of keys")
@@ -328,10 +387,25 @@ def _no_sizing(warnings: Iterable[RuleWarning]) -> str:
 # --- inputs -----------------------------------------------------------------------------
 
 
-def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
+def _inputs_table(
+    inputs: GatingInputs,
+    *,
+    gate_level: str,
+    metal_level: str,
+    left_out: Sequence[bool],
+    used: bool,
+    velocities_used: bool,
+) -> str:
+    """The inputs with their sources.
+
+    The two levels are HTML, because their digits depend on the casting. Without ``used`` the
+    steps after the pour time did not run. Without ``velocities_used`` there are no ingate
+    velocities, so what only they need had no effect. ``left_out`` says which ingates are left
+    out: their entered areas had no effect either.
+    """
     always: list[_InputRow] = [
-        _given("Reference gate level", _length(inputs.gate_level_m)),
-        _given("Metal level in the pouring basin", _length(inputs.metal_level_m)),
+        _given("Reference gate level", gate_level),
+        _given("Metal level in the pouring basin", metal_level),
         _sourced("Solid density", inputs.density_solid_kg_per_m3, "kg/m3"),
         _given("Gating system mass", _number(inputs.gating_mass_kg, "kg")),
         _optional(
@@ -371,11 +445,15 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
             _NO_RANGE,
         ),
         ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
+    ]
+    # Without velocities the label of the row has the mark, for all areas.
+    marks = [" (not used)" if velocities_used and out else "" for out in left_out]
+    for_velocities: list[_InputRow] = [
         _optional(
             "Ingate areas",
             _listed(
-                _NOT_GIVEN if ingate.area_m2 is None else _shown(ingate.area_m2, _area)
-                for ingate in inputs.ingates
+                _NOT_GIVEN if ingate.area_m2 is None else f"{_shown(ingate.area_m2, _area)}{mark}"
+                for ingate, mark in zip(inputs.ingates, marks, strict=True)
             )
             if _areas_entered(inputs)
             else "",
@@ -391,27 +469,49 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
             "Velocity limit verified for the alloy family",
             "yes" if limit.verified else "<strong>no</strong>",
         ),
-        *_filter_rows(inputs),
     ]
-    if not used:
-        for_sizing = [
-            (f"{label} (not used)", value, source, valid)
-            for label, value, source, valid in for_sizing
-        ]
+    for_sizing = [
+        *_marked(for_sizing, used=used),
+        *_marked(for_velocities, used=velocities_used),
+        *_marked(_filter_rows(inputs), used=used),
+    ]
     body = "".join(
         f"<tr><td>{_e(label)}</td><td>{value}</td><td>{source}</td><td>{valid}</td></tr>"
         for label, value, source, valid in always + for_sizing
     )
-    note = (
-        ""
-        if used
-        else '<p class="note">The inputs marked "not used" need a pour time. Their values were '
-        "not used or checked, and a missing source of one of them gave no warning.</p>"
-    )
+    if not used:
+        note = (
+            '<p class="note">The inputs marked "not used" need a pour time. Their values were '
+            "not used or checked, and a missing source of one of them gave no warning.</p>"
+        )
+    elif not velocities_used:
+        compared = (
+            " The entered ingate areas were still compared with the surface of the casting."
+            if _areas_entered(inputs)
+            else ""
+        )
+        note = (
+            '<p class="note">The inputs marked "not used" count only for an ingate below the '
+            "metal level, and there is none. A missing source of the velocity limit gave no "
+            f"warning.{compared}</p>"
+        )
+    elif _areas_entered(inputs) and any(left_out):
+        note = (
+            '<p class="note">An ingate area marked "not used" is that of an ingate at the metal '
+            "level or above it, which is left out.</p>"
+        )
+    else:
+        note = ""
     return (
         f"{_table_open()}{_header_row(('Input', 'Value', 'Source', 'Validity range'))}"
         f"{body}</table>{note}"
     )
+
+
+def _marked(rows: Iterable[_InputRow], *, used: bool) -> list[_InputRow]:
+    """The rows, with a mark in the label of an input that was not used."""
+    mark = "" if used else " (not used)"
+    return [(f"{label}{mark}", value, source, valid) for label, value, source, valid in rows]
 
 
 def _given(label: str, value: str) -> _InputRow:
@@ -482,15 +582,10 @@ def _method(inputs: GatingInputs, calculation: GatingCalculation) -> str:
         f"Pour time: {_METHOD_TEXT[calculation.pour_time_method]}.",
     ]
     if calculation.sizing is not None:
-        split = (
-            "in proportion to the ingate areas"
-            if inputs.flow_split is None
-            else "by the given fractions"
-        )
         steps.append(
             "The choke (G3) follows from the gross poured mass, the liquid density, the pour time, "
             "the effective head, mu and g; the element areas (G4) from the choke and the gating "
-            f"ratio. The mean flow is split over the ingates {split} (G6)."
+            f"ratio.{_split_text(inputs, calculation)}"
         )
         if calculation.sizing.filters is not None:
             steps.append(
@@ -505,6 +600,19 @@ def _method(inputs: GatingInputs, calculation: GatingCalculation) -> str:
     )
 
 
+def _split_text(inputs: GatingInputs, calculation: GatingCalculation) -> str:
+    """How the flow is split, after a space; empty when no ingate has a flow."""
+    if all(placement.left_out for placement in calculation.ingates):
+        return ""
+    by_areas = inputs.flow_split is None
+    split = "in proportion to the ingate areas" if by_areas else "by the given fractions"
+    where = "the ingates"
+    if any(placement.left_out for placement in calculation.ingates):
+        where = "the ingates below the metal level"
+        split += "" if by_areas else ", scaled to add up to 1"
+    return f" The mean flow is split over {where} {split} (G6)."
+
+
 _LEVELS_NOTE: Final = (
     '<p class="note">Levels are heights along the mold-top direction in model coordinates, and '
     "points are in model coordinates. The calculation does not record that direction, so it is not "
@@ -512,15 +620,15 @@ _LEVELS_NOTE: Final = (
 )
 
 
-def _heads_table(calculation: GatingCalculation) -> str:
+def _heads_table(calculation: GatingCalculation, *, bottom_level: str, top_level: str) -> str:
     heights = calculation.heights
     fill = calculation.fill_head
     profile = calculation.volume_profile
     return _table(
         [
             ("Casting height", _length(heights.casting_height_m)),
-            ("Lowest level of the casting", _length(heights.bottom_level_m)),
-            ("Highest level of the casting", _length(heights.top_level_m)),
+            ("Lowest level of the casting", bottom_level),
+            ("Highest level of the casting", top_level),
             ("Casting height above the gate", _length(heights.casting_height_above_gate_m)),
             (
                 "Casting top above the gate, not limited to the casting height",
@@ -556,6 +664,12 @@ def _masses_table(calculation: GatingCalculation) -> str:
 
 
 def _positions_table(calculation: GatingCalculation) -> str:
+    snapped = [placement.snapped for placement in calculation.ingates]
+    given, on_casting = _points(
+        [ingate.given_point_m for ingate in snapped],
+        [ingate.snapped_point_m for ingate in snapped],
+        calculation.heights.casting_height_m,
+    )
     return _columns(
         (
             "Ingate",
@@ -567,8 +681,8 @@ def _positions_table(calculation: GatingCalculation) -> str:
         (
             (
                 _exact(number),
-                _point(placement.snapped.given_point_m),
-                _point(placement.snapped.snapped_point_m),
+                given[number - 1],
+                on_casting[number - 1],
                 _length(placement.snapped.snap_distance_m),
                 _length(placement.level_above_gate_m),
             )
@@ -608,8 +722,20 @@ def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
     return table + note
 
 
-def _velocities_table(inputs: GatingInputs, sizing: GatingSizing) -> str:
-    velocities = sizing.velocities
+def _velocities_table(
+    inputs: GatingInputs, calculation: GatingCalculation, sizing: GatingSizing
+) -> str:
+    cells = [
+        _LEFT_OUT_CELLS
+        if ingate is None
+        else (
+            _area(ingate.area_m2),
+            _flow(ingate.flow_m3_per_s),
+            _rounded(ingate.velocity_m_per_s, "m/s"),
+            "<strong>yes</strong>" if ingate.exceeds_limit else "no",
+        )
+        for ingate in calculation.ingate_flows
+    ]
     used = "entered" if _areas_entered(inputs) else "from the gating ratio"
     table = _columns(
         (
@@ -624,19 +750,21 @@ def _velocities_table(inputs: GatingInputs, sizing: GatingSizing) -> str:
             (
                 _exact(number),
                 _area(ratio_area),
-                _area(ingate.area_m2),
-                _flow(ingate.flow_m3_per_s),
-                _rounded(ingate.velocity_m_per_s, "m/s"),
-                "<strong>yes</strong>" if ingate.exceeds_limit else "no",
+                *row,
             )
-            for number, (ratio_area, ingate) in enumerate(
-                zip(sizing.areas.ingate_areas_m2, velocities.ingates, strict=True), start=1
+            for number, (ratio_area, row) in enumerate(
+                zip(sizing.areas.ingate_areas_m2, cells, strict=True), start=1
             )
         ),
         print_split=3,
     )
+    if sizing.velocities is None:
+        return (
+            f"{table}<p>No ingate lies below the metal level, so there is no velocity to check "
+            "against the velocity limit.</p>"
+        )
     verified = "verified" if inputs.velocity_limit.verified else "not verified"
-    limit = _number(velocities.velocity_limit_m_per_s, "m/s")
+    limit = _number(sizing.velocities.velocity_limit_m_per_s, "m/s")
     return f"{table}<p>Velocity limit: {limit}, {verified} for the alloy family.</p>"
 
 
@@ -728,7 +856,7 @@ def _rounded(value: float, unit: str = "") -> str:
 def _percent(fraction: float) -> str:
     """A fraction of a whole in percent, with its exact value; below 1 it never reads 100 %."""
     percent = 100.0 * display_zero(fraction)
-    digits = 6
+    digits = _DIGITS
     number = format_significant(percent, digits)
     # Ends at 17 digits at the latest: they tell the largest float below 1, in percent, from 100.
     while fraction < 1.0 and float(number) >= 100.0:
@@ -742,14 +870,41 @@ def _flow(flow_m3_per_s: float) -> str:
     return _scaled(flow_m3_per_s, m3_to_cm3(flow_m3_per_s), "m3/s", "cm3/s")
 
 
-def _length(length_m: float) -> str:
+def _length(length_m: float, digits: int = _DIGITS) -> str:
     """A length or a level in mm; a rounding residue such as ``1e-17`` m reads 0."""
     exact = float(length_m)
-    return _scaled(exact, m_to_mm(display_zero(exact, LENGTH_ZERO_BELOW_M)), "m", "mm")
+    shown = _shown_mm(exact)
+    number = format_significant(display_zero(shown), digits)
+    return _scaled(exact, shown, "m", "mm", number=number)
 
 
-def _point(point_m: Iterable[float]) -> str:
-    return _listed(_length(coordinate) for coordinate in point_m)
+def _shown_mm(length_m: float) -> float:
+    return m_to_mm(display_zero(float(length_m), LENGTH_ZERO_BELOW_M))
+
+
+def _positions(positions_m: Sequence[float], casting_height_m: float) -> list[str]:
+    """Levels, or coordinates along one axis, at least as fine as the casting height."""
+    digits = level_digits(
+        [_shown_mm(position) for position in positions_m],
+        m_to_mm(casting_height_m),
+        min_digits=_DIGITS,
+    )
+    return [_length(position, count) for position, count in zip(positions_m, digits, strict=True)]
+
+
+def _points(
+    given_m: Sequence[Sequence[float]],
+    snapped_m: Sequence[Sequence[float]],
+    casting_height_m: float,
+) -> tuple[list[str], list[str]]:
+    """The given points and the points on the casting, each as one cell.
+
+    The coordinates along one axis are compared with each other: two that differ by a step of the
+    casting height or more do not read the same.
+    """
+    axes = [_positions(axis, casting_height_m) for axis in zip(*given_m, *snapped_m, strict=True)]
+    points = [_listed(point) for point in zip(*axes, strict=True)]
+    return points[: len(given_m)], points[len(given_m) :]
 
 
 def _listed(values: Iterable[str]) -> str:

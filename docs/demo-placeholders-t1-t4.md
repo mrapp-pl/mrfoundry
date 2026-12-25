@@ -29,8 +29,8 @@ above it, except for the lines that change from run to run (dates, timings).
   numbers shown (volume, modulus, hot spot) describe the placeholder solids only. They are not
   validation cases and not physical constants.
 - This document states **no expected modulus**. Every number shown comes from running the
-  code. The output samples were produced on `main` at commit `2511a7f` (analysis
-  `mrfoundry.analysis.distance_field v4`).
+  code. The output samples were produced on `main` at commit `2511a7f`, those of the analysis
+  and the hot spots with `mrfoundry.analysis.distance_field v5` (issue #1067).
 - The voxel spacing is 5 mm, chosen so that the thinnest wall of the placeholder T4 (its 20 mm
   ribs) is resolved with 4 voxels across, which the analysis asks for; at 10 mm it warns.
   The spacing also keeps the run short (a few seconds per part).
@@ -80,17 +80,17 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```
 
 ```text
-analysis: mrfoundry.analysis.distance_field v4
+analysis: mrfoundry.analysis.distance_field v5
 grid: 62 x 62 x 22 voxels
 spacing: 4.996 x 4.998 x 5 mm
-max distance: 47.14 mm
-modulus: 16.7 mm (V = 3300 cm3, A = 1976 cm2)
-modulus voxel volume deviation: +0.3 % from the model volume (the modulus carries this error; tolerance 8 %)
+max distance: 46.33 mm
+modulus: 16.65 mm (V = 3291 cm3, A = 1976 cm2)
+modulus volume: exact, from the part of every voxel that is metal
 warnings: 0
 results file: results/distance_field_001.npz
 ```
 
-The modulus line is V/A computed from the voxel grid. The hot spots of the stored analysis
+The modulus line is V/A computed on the voxel grid. The hot spots of the stored analysis
 (geometric method; the numbers are for the placeholder solid):
 
 ```console
@@ -99,8 +99,9 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (-2.392, -2.499, 47.5) mm, r = 47.14 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.822, warnings: 0
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 0
 necks: 0
+volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
 ```
 
@@ -141,7 +142,7 @@ watertight: yes
 volume: 0.009024 m3
 grid: 122 x 82 x 16 voxels
 spacing: 5 mm
-max distance: 20 mm
+max distance: 17.22 mm
 modulus: 12.52 mm (V = 9024 cm3, A = 7208 cm2)
 warnings: 0
 ```
@@ -154,7 +155,7 @@ $ uv run mrf export-step demo-placeholders/t4.mrcast -o demo-placeholders/t4-out
 
 ```text
 zones: 1
-zone 1: position (-2.5, -62.5, 17.5) mm, r = 20 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.598, warnings: 0
+zone 1: position (-2.5, -67.5, 17.5) mm, r = 17.22 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.375, warnings: 0
 wrote demo-placeholders/t4.html
 wrote demo-placeholders/t4-out.step
 solid: cad/t4_placeholder.step

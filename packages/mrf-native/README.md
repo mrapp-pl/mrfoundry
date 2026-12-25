@@ -11,6 +11,8 @@ module exposes:
 - `TriangleBvh(vertices_m, faces)`, a bounding box tree over the triangles of a mesh. Its
   method `nearest(points_m, threads=1)` returns the exact unsigned distance from every point to
   the mesh and the nearest triangle (see below);
+- `ConductionStep(...)`, one explicit step of heat conduction on a grid of cells, for the
+  solidification simulation of `mrf-solid` (see below);
 - `add(a, b)` and `cpp_standard`, which prove that the build and the binding work.
 
 ## The exact distance query
@@ -32,7 +34,29 @@ distance_m, triangle = bvh.nearest(points_m, threads=4)  # float64 (n,) and int3
 - The arguments and results are NumPy arrays, so NumPy is a runtime dependency. The C++ code is
   not compiled against it.
 
-No other package uses the query yet. `tools/bench_bvh_distance.py` measures its time and memory.
+`mrfoundry.mesh.surface_distance` uses the query for the distance field of a voxel grid.
+`tools/bench_bvh_distance.py` measures its time and memory.
+
+## The conduction step
+
+`ConductionStep` holds the cells, the material curves, the contact resistances and the outer faces
+of a run. `advance(old_enthalpy, old_temperature, new_enthalpy, new_temperature, time_step_s,
+threads=1)` writes the state one step later into the two new arrays and returns the heat that
+entered through the outer faces. Use it through `mrfoundry.solid.NativeUpdateStep`, which is also
+where its accuracy is derived.
+
+- **The same bits as the NumPy step** of `mrf-solid`, because every value is computed by the same
+  operations in the same order. Only the outer heat differs, by the rounding of its sum.
+- **The same bits for every number of threads**, the outer heat included.
+- **The heat through a face** leaves one cell and enters the other with the same bits. Why this
+  also holds between two threads is in `src/conduction_step.cpp`.
+- **Cells outside the domain** (material ID 0) may hold anything, also NaN. A bad argument, or a
+  value inside the domain that is not finite, is an error before anything is written.
+- **Memory:** 1 byte per cell for the material IDs, and three planes of cells per thread during a
+  step.
+- The grid is divided among the threads along x, so a grid of one cell along x uses one thread.
+
+`tools/bench_solidification_step.py` measures its time and memory next to those of the NumPy step.
 
 ## Layout
 
@@ -41,6 +65,8 @@ No other package uses the query yet. `tools/bench_bvh_distance.py` measures its 
 | `CMakeLists.txt` | Builds the nanobind module `_native` as C++20. |
 | `src/native.cpp` | The bindings: argument checks and arrays. |
 | `src/triangle_bvh.hpp`, `src/triangle_bvh.cpp` | The exact distance query, plain C++ without Python. |
+| `src/conduction_step.hpp`, `src/conduction_step.cpp` | The conduction step, plain C++ without Python. |
+| `src/parallel_blocks.hpp` | The threads of both: runs a list of blocks. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
 | `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
 | `tests/` | pytest tests run against the compiled module. |
@@ -63,8 +89,7 @@ No other package uses the query yet. `tools/bench_bvh_distance.py` measures its 
   (Visual Studio 2019 16.11) or newer. GCC 10 reports `201709L` in C++20 mode, so it stops
   at that assert. We have only tested the versions that the Linux and Windows entries
   above name.
-- The module is installed only by `uv sync --all-packages`, which the repo's README and CI
-  use. A plain `uv sync` leaves it out, because no other package depends on it yet.
+- `mrf-solid` depends on this package, so a plain `uv sync` compiles it as well.
 
 ## Rebuilding after a C++ change
 

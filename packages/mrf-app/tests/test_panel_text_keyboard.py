@@ -1,7 +1,8 @@
 """The text lines of the side panels: selectable by mouse and keyboard, reached by Tab (#1180).
 
 The Casting model panel got this in #779; the Distance field and Project panels follow here,
-and the Feeding zones panel in #1246. An empty label is no Tab stop (#1257).
+and the Feeding zones panel in #1246. An empty label is no Tab stop (#1257). The Gating inputs
+panel follows in #2364; ``test_gating_input_panel.py`` checks where its texts stand in the chain.
 """
 
 from collections.abc import Iterator
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QLineEdit, QMai
 
 from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.field_panel import FieldPanel
+from mrfoundry.app.gating_input_panel import GatingInputPanel
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.project_panel import ProjectPanel
 
@@ -25,9 +27,18 @@ _PANEL_LABELS = [
     (FieldPanel, "warnings_label"),
     (ProjectPanel, "info_label"),
 ]
+# Two of these are hidden until they have something to say, so they are not in the list above.
+_GATING_INPUT_LABELS = [
+    (GatingInputPanel, "status_label"),
+    (GatingInputPanel, "calculate_label"),
+    (GatingInputPanel, "levels_note"),
+    (GatingInputPanel, "levels_check_label"),
+]
 
 
-@pytest.fixture(params=_PANEL_LABELS, ids=lambda p: f"{p[0].__name__}.{p[1]}")
+@pytest.fixture(
+    params=[*_PANEL_LABELS, *_GATING_INPUT_LABELS], ids=lambda p: f"{p[0].__name__}.{p[1]}"
+)
 def panel_label(request: pytest.FixtureRequest, qapp: QApplication) -> Iterator[QLabel]:
     panel_class, name = request.param
     panel: QDockWidget = panel_class()
@@ -81,18 +92,19 @@ def _tab_chain(host: QMainWindow, qapp: QApplication) -> list[QWidget | None]:
     field = host.centralWidget()
     assert field is not None
     host.show()
-    host.activateWindow()
     field.setFocus()
     qapp.processEvents()
-    assert qapp.focusWidget() is field
+    # Not qapp.focusWidget(), which also needs the window to be active: not guaranteed on
+    # Windows CI. Tab moves the focus inside the window either way.
+    assert host.focusWidget() is field
     reached: list[QWidget | None] = []
     # One press per widget of the window goes once around the whole chain.
     for _press in range(len(host.findChildren(QWidget))):
-        widget = qapp.focusWidget()
+        widget = host.focusWidget()
         assert widget is not None
         QTest.keyClick(widget, Qt.Key.Key_Tab)
         qapp.processEvents()
-        reached.append(qapp.focusWidget())
+        reached.append(host.focusWidget())
     # Tab left the line edit and came back to it: the chain went all the way around.
     assert reached[0] is not field
     assert field in reached

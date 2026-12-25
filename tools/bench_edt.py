@@ -1,22 +1,32 @@
-"""Sprint 0 benchmark: grid generation and EDT time and memory at several voxel sizes.
+"""Benchmark: grid generation and distance field, time and memory at several voxel sizes.
 
 Usage::
 
-    uv run python tools/bench_edt.py <mesh files...> [--voxel-mm 2 1] [--t0] [--out results.json]
+    uv run python tools/bench_edt.py <mesh files...> [--voxel-mm 2 1] [--t0]
+        [--distance surface] [--out results.json]
 
 For every input the tool benchmarks two grid paths, each reported in its own row:
 
 * ``fixed``: ``layout_voxel_grid`` with ``Alignment.none()`` and ``voxelize`` at each
-  requested voxel size (``--voxel-mm``), then the EDT. This is the cost of one
-  voxelization and one distance transform at a known spacing.
+  requested voxel size (``--voxel-mm``), then the distance field. This is the cost of one
+  voxelization and one distance field at a known spacing.
 * ``auto``: ``generate_voxel_grid`` with its defaults (automatic spacing from the thinnest
-  wall, default alignment and cell limit), then the EDT of the grid it returns. This is the
-  grid path the analysis takes when no spacing is given; its grid time includes every
-  refinement pass (each pass voxelizes a grid and runs the distance transforms of the
+  wall, default alignment and cell limit), then the distance field of the grid it returns.
+  This is the grid path the analysis takes when no spacing is given; its grid time includes
+  every refinement pass (each pass voxelizes a grid and runs the distance transforms of the
   thinnest-wall estimate). It does not depend on ``--voxel-mm`` and runs once per input.
 
-``--paths`` selects the paths (default: both). For every case the tool reports the grid
-shape, the number of voxels, the grid time, the EDT time and the peak memory, and checks
+``--paths`` selects the paths (default: both). ``--distance`` selects the distance field:
+
+* ``surface`` (default): what the analysis of a casting computes: the exact distance to the
+  surface mesh (ADR 0015), or, where separate bodies nearly touch, the field of a bare grid
+  (``mrfoundry.analysis.edt_field``). The JSON file names it in ``distance_reference``, and
+  ``surface_s`` is the part of the time spent on the surface of the union of the bodies;
+* ``edt``: the distance to the nearest outside voxel center by the ``edt`` package, the field
+  of a bare grid, for comparison.
+
+For every case the tool reports the grid shape, the number of voxels, the grid time, the time
+of the distance field (column "distance [s]") and the peak memory, and checks
 them against the decision thresholds for bringing in native code. Results are printed as a
 Markdown table and can be written to a JSON file with ``--out``. An ``--out`` whose folder is
 missing or not a folder, or that is a directory, ends with exit code 2 before any case runs.
@@ -30,13 +40,14 @@ Inputs:
   0008). STL files carry no length unit, so state it with ``--mesh-unit`` (default ``mm``);
   STEP files declare their own.
 * ``--t0``: generated T0 reference solids scaled to a realistic casting size
-  (``--t0-size-mm``, default 300 mm), so the benchmark runs without any customer file.
+  (``--t0-size-mm``, default 300 mm), so the benchmark runs without any customer file. The
+  solid ``pins`` has 101 separate bodies, for the cost of the union of bodies.
 
 Thresholds: ``--max-seconds`` (default 30) and ``--max-memory-gb`` (default 8) are the
 decision thresholds of ADR 0001 ("Language and architecture"): native code is brought in
 when voxelization or EDT of the target casting takes longer than 15-30 s or needs more
 than 8 GB. They are decision criteria for the project, not physical constants. A case
-passes when the grid time plus the EDT time is at most ``--max-seconds`` (the
+passes when the grid time plus the distance field time is at most ``--max-seconds`` (the
 conservative reading of the ADR) and the native peak memory is at most
 ``--max-memory-gb`` (1 GB = 1e9 bytes).
 
@@ -61,8 +72,8 @@ Measurement:
   starts is reported as the baseline. The memory check uses the full native peak
   (conservative); the bytes per voxel column uses the memory attributable to the case, the
   larger of the native peak growth over the baseline and the ``tracemalloc`` peak.
-* ``tracemalloc`` traces the Python and NumPy allocations during grid generation and EDT.
-  It does not see buffers allocated inside native extensions (for example the ``edt``
+* ``tracemalloc`` traces the Python and NumPy allocations during grid generation and the distance
+  field. It does not see buffers allocated inside native extensions (for example the ``edt``
   package's working memory), which is why the native peak is measured too. The memory
   check uses the larger of the two.
 * Times are wall-clock times measured with ``tracemalloc`` running.
@@ -114,7 +125,17 @@ PADDING_VOXELS = 1
 # A shape parameter of the benchmark, not a physical constant.
 _T0_WALL_FRACTION = 0.1
 
-T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "t_junction")
+T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "t_junction", "pins")
+"""Generated solids. ``pins`` is not a T0 solid but a mesh of 101 separate bodies: 100 round pins
+standing on a plate. The exact distance then first finds the surface of their union."""
+
+# Pins per side of the plate and facets per pin. Shape parameters, not physical constants.
+_PINS_PER_SIDE = 10
+_PIN_FACETS = 64
+
+DISTANCES = ("surface", "edt")
+"""Distance fields: exact distance to the surface mesh, and distance to the nearest outside
+voxel center (see the module docstring)."""
 
 PATHS = ("fixed", "auto")
 """Grid paths: fixed spacing (``layout_voxel_grid`` + ``voxelize``) and the automatic
@@ -127,7 +148,7 @@ PATHS = ("fixed", "auto")
 
 
 def estimated_bytes_per_voxel() -> int:
-    """Approximate peak bytes per voxel of the current voxelization + EDT pipeline.
+    """Approximate peak bytes per voxel of the current pipeline.
 
     Derived from the array data types of ``mrfoundry.mesh.voxelization.voxelize``,
     ``mrfoundry.analysis.edt_field.distance_field_m`` and the thinnest-wall estimate of
@@ -136,7 +157,8 @@ def estimated_bytes_per_voxel() -> int:
     * voxelization, chunk phase: the int64 crossing-count array and the 8-byte bins of one
       chunk of crossings;
     * voxelization, parity phase (in place): the int64 crossing counts and the boolean mask;
-    * EDT: the boolean mask, the float32 field returned by ``edt`` and its float64 copy;
+    * exact distance: the boolean mask, the float32 distance, the int32 triangle and the
+      float64 copy of the distance;
     * thinnest-wall estimate: the float64 field, its float64 maximum filter, the boolean
       mask and the boolean candidate mask.
 
@@ -150,12 +172,13 @@ def estimated_bytes_per_voxel() -> int:
     int64 = np.dtype(np.int64).itemsize
     bool_ = np.dtype(np.bool_).itemsize
     float32 = np.dtype(np.float32).itemsize
+    int32 = np.dtype(np.int32).itemsize
     float64 = np.dtype(np.float64).itemsize
     voxelization_chunks = 2 * int64
     voxelization_parity = int64 + bool_
-    edt = bool_ + float32 + float64
+    distance = bool_ + float32 + int32 + float64
     wall_estimate = 2 * float64 + 2 * bool_
-    return max(voxelization_chunks, voxelization_parity, edt, wall_estimate)
+    return max(voxelization_chunks, voxelization_parity, distance, wall_estimate)
 
 
 def upper_bytes_per_voxel() -> int:
@@ -299,6 +322,7 @@ class CaseSpec:
 
     ``path`` is ``"fixed"`` (``layout_voxel_grid`` + ``voxelize`` at ``voxel_m``) or
     ``"auto"`` (``generate_voxel_grid`` with automatic spacing; ``voxel_m`` is ``None``).
+    ``distance`` is one of :data:`DISTANCES`.
     """
 
     label: str
@@ -309,6 +333,7 @@ class CaseSpec:
     mesh_path: str | None = None
     mesh_unit: str = "mm"
     threads: int = 1
+    distance: str = "surface"
 
 
 def _t0_mesh(name: str, size_m: float) -> Any:
@@ -325,18 +350,45 @@ def _t0_mesh(name: str, size_m: float) -> Any:
         return t0.plate(wall_m, size_m, size_m).mesh
     if name == "t_junction":
         return t0.t_junction(wall_m, size_m, size_m - wall_m, size_m).mesh
+    if name == "pins":
+        return _pins_on_a_plate(wall_m, size_m)
     raise ValueError(f"unknown T0 solid {name!r}; choose from {T0_SOLIDS}")
+
+
+def _pins_on_a_plate(wall_m: float, size_m: float) -> Any:
+    """A plate of ``wall_m`` with a square grid of pins on it, each a separate body whose
+    diameter is half the pitch."""
+    import trimesh
+
+    from mrfoundry.geometry import SurfaceMesh, t0
+
+    pitch_m = size_m / _PINS_PER_SIDE
+    bodies = [t0.boxes_union_mesh([((0.0, 0.0, 0.0), (size_m, size_m, wall_m))])]
+    for i in range(_PINS_PER_SIDE):
+        for j in range(_PINS_PER_SIDE):
+            pin = trimesh.creation.cylinder(pitch_m / 4.0, wall_m, sections=_PIN_FACETS)
+            pin.apply_translation([(i + 0.5) * pitch_m, (j + 0.5) * pitch_m, 1.5 * wall_m])
+            bodies.append(pin)
+    offsets = np.cumsum([0, *(len(body.vertices) for body in bodies[:-1])])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([body.vertices for body in bodies]),
+        np.concatenate([body.faces + o for body, o in zip(bodies, offsets, strict=True)]),
+        merge_vertices=False,
+    )
 
 
 def run_case(spec: CaseSpec) -> dict[str, Any]:
     """Build the grid of one case on its path, transform it and return the measurements."""
-    from mrfoundry.analysis.edt_field import distance_field_m
+    from mrfoundry.analysis.edt_field import distance_field_m, exact_field_surface
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.mesh import Alignment, generate_voxel_grid, layout_voxel_grid, voxelize
+    from mrfoundry.mesh.surface_distance import surface_distance
     from mrfoundry.workflow import import_casting_model
 
     if spec.path not in PATHS:
         raise ValueError(f"unknown grid path {spec.path!r}; choose from {PATHS}")
+    if spec.distance not in DISTANCES:
+        raise ValueError(f"unknown distance field {spec.distance!r}; choose from {DISTANCES}")
     if spec.path == "fixed" and spec.voxel_m is None:
         raise ValueError("the fixed path needs a voxel size")
     if spec.t0_solid is not None:
@@ -371,7 +423,15 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
                 "warnings": [w.code.value for w in generated.warnings],
             }
         t_grid = time.perf_counter()
-        field = distance_field_m(grid, parallel=spec.threads).values_m
+        surface = None
+        if spec.distance == "surface":
+            surface = exact_field_surface(grid, mesh, parallel=spec.threads)
+        t_surface = time.perf_counter()
+        if surface is not None:
+            exact = surface_distance(grid, mesh, parallel=spec.threads, surface=surface)
+            field = exact.distance_m.astype(np.float64)  # as the analysis keeps it
+        else:
+            field = distance_field_m(grid, parallel=spec.threads).values_m
         t_done = time.perf_counter()
         _, traced_peak = tracemalloc.get_traced_memory()
     finally:
@@ -386,7 +446,9 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
         "inside_voxels": int(np.count_nonzero(grid.mask)),
         "max_distance_m": float(field.max()),
         "grid_s": t_grid - t_start,
-        "edt_s": t_done - t_grid,
+        "distance_reference": "outside_voxel_center" if surface is None else "surface",
+        "surface_s": t_surface - t_grid,  # part of edt_s: the surface of the union of the bodies
+        "edt_s": t_done - t_grid,  # either distance field; the name of earlier results files
         "tracemalloc_peak_bytes": int(traced_peak),
         "baseline_native_peak_bytes": baseline_peak,
         "native_peak_bytes": native_peak,
@@ -468,7 +530,7 @@ def _path_text(row: dict[str, Any]) -> str:
 def results_table(rows: Sequence[dict[str, Any]]) -> str:
     """Format the evaluated results as a Markdown table."""
     header = (
-        "| case | path | voxel [mm] | grid | voxels | grid [s] | EDT [s] | total [s] "
+        "| case | path | voxel [mm] | grid | voxels | grid [s] | distance [s] | total [s] "
         "| tracemalloc peak [GB] | native peak [GB] | B/voxel | result |"
     )
     lines = [header, "|" + "---|" * 12]
@@ -544,7 +606,8 @@ def _positive(text: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bench_edt",
-        description="Benchmark grid generation and EDT time and memory (ADR 0001 thresholds).",
+        description="Benchmark grid generation and distance field time and memory "
+        "(ADR 0001 thresholds).",
     )
     parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--voxel-mm", nargs="+", type=_positive, default=list(DEFAULT_VOXEL_MM))
@@ -564,12 +627,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="grid paths to benchmark: fixed spacing per --voxel-mm, and/or the automatic "
         "generate_voxel_grid once per input",
     )
-    parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=1,
+        help="threads for the exact distance to the surface; the edt package always runs on one",
+    )
+    parser.add_argument(
+        "--distance",
+        choices=DISTANCES,
+        default=DISTANCES[0],
+        help="distance field: exact distance to the surface mesh (as the analysis), or to the "
+        "nearest outside voxel center (edt package)",
+    )
     parser.add_argument(
         "--max-seconds",
         type=_positive,
         default=DEFAULT_MAX_SECONDS,
-        help="ADR 0001 decision threshold for grid + EDT time",
+        help="ADR 0001 decision threshold for grid + distance field time",
     )
     parser.add_argument(
         "--max-memory-gb",
@@ -622,15 +697,14 @@ def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
     """Fixed-spacing cases for every voxel size, then one automatic case per input."""
     specs: list[CaseSpec] = []
     inputs = _inputs(args)
+    common: dict[str, Any] = {"threads": args.threads, "distance": args.distance}
     if "fixed" in args.paths:
         for v_mm in args.voxel_mm:
             for item in inputs:
-                specs.append(
-                    CaseSpec(voxel_m=mm_to_m(v_mm), path="fixed", threads=args.threads, **item)
-                )
+                specs.append(CaseSpec(voxel_m=mm_to_m(v_mm), path="fixed", **common, **item))
     if "auto" in args.paths:
         for item in inputs:
-            specs.append(CaseSpec(voxel_m=None, path="auto", threads=args.threads, **item))
+            specs.append(CaseSpec(voxel_m=None, path="auto", **common, **item))
     return specs
 
 
@@ -652,7 +726,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         rows.append({**asdict(spec), **result})
 
     print(
-        f"Thresholds (ADR 0001): grid + EDT <= {args.max_seconds:g} s, "
+        f"Thresholds (ADR 0001): grid + distance field <= {args.max_seconds:g} s, "
         f"peak memory <= {args.max_memory_gb:g} GB."
     )
     print()

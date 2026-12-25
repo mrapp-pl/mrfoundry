@@ -43,10 +43,12 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Six panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
-  model** and **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has
-  something to show; the Parting plane and Workflow steps panels appear with a project open, and
-  the Feeding zones panel after Analysis > Find hot spots.
+- Eight panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model**, **Distance field**, **Gating inputs** and **Gating calculation** (right), and **Feeding
+  zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
+  steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
+  and the two gating panels with the commands described in
+  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -196,8 +198,9 @@ of the label shows the whole text and the chosen directory. The profile is read 
 starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
 moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
 network share delays the window for that time.
-Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
-[Alloy](#alloy)). The analyses and the report do not use the profile yet.
+**Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
+inputs" offers its values (see
+[Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -296,23 +299,24 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   covers this case.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
-  result. Reopen the project, then analyze again.
+  result. If the file was replaced during the calculation, the result is lost and the file is left
+  as it is. Reopen the project, then analyze again.
 
 ### Computation settings
 
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
-processor cores, the memory and the OpenCL devices of the computer, and asks how many threads the
-analysis uses: "All available threads" (the default) or "Number of threads:" with a whole number
-from 1 to the number available. Fewer threads leave more of the processor to other programs; the
-result is the same. OK keeps the choice for the next analyses and the next start of the app;
-Cancel changes nothing.
+processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
+threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
+to the number available. The distance field of the analysis runs on that many threads; fewer leave
+more of the processor to other programs, and the result is the same
+([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
+the app; Cancel changes nothing.
 
-The number applies to **Analysis > Analyze** only: Find hot spots, Check convergence (h/2),
-Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), the analysis uses the
-available threads and writes a warning to the log; the dialog says so too and shows the reduced
-number, which OK then stores. The menu item is disabled while the app works, because a running
-analysis keeps the number it started with.
+**Analysis > Analyze** and **Check convergence (h/2)** read the number when they start. Find hot
+spots, Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), both write a
+warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
+menu item is disabled while the app works.
 
 ### Find hot spots
 
@@ -432,15 +436,16 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
-"Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
-shown. Choosing a panel shows it, or closes it if it is shown.
+"Casting model", "Distance field", "Feeding zones", "Gating inputs" and "Gating calculation", each
+with a check mark while the panel is shown. Choosing a panel shows it, or closes it if it is shown.
 
-The panels still appear and hide by themselves as described below. An entry is disabled while
-its panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps
-entries without an open project, Casting model before a model is opened, Distance field
-without a shown analysis, and Feeding zones until Analysis > Find hot spots has run for the
-shown analysis. A shown panel can always be closed from the menu. The same entries are in the
-menu that opens with a right click on a panel title bar or on the tool bar.
+The panels still appear and hide by themselves as described below. An entry is disabled while its
+panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
+without an open project, Casting model and Gating inputs before a model is opened, Distance field
+without a shown analysis, Feeding zones until Analysis > Find hot spots has run for the shown
+analysis, and Gating calculation without a result. A shown panel can always be closed from the
+menu. The same entries are in the menu that opens with a right click on a panel title bar or on
+the tool bar.
 
 Below the panel entries and a separator are three entries that change how the model is drawn. Each
 has a check mark while it is on, and stays on or off when another model is opened:
@@ -517,19 +522,27 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
-- **Maximum distance**: the largest distance from a point inside the casting to its surface.
+- **Maximum distance**: the largest distance from a voxel center inside the casting to its
+  surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
-  \<A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
-  the surface area of the casting in cm²: the surface of the model without the faces where its
-  separate bodies touch or overlap. It is "undefined" when the region touches no casting
+  \<A> cm²)": V is the volume of the casting in cm³
+  (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
+  is the cooling area, the surface area of the casting in cm²: the surface of the model without the
+  faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v2, current v3); run the analysis again."
-- **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
-  percent with its sign, with the tolerance. The modulus carries this error.
+  modulus method (v3, current v4); run the analysis again."
+- **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
+  metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
+  near it, which is missing from A. If so, the next line gives the two values between which the
+  modulus lies and the share of the surface that is missing. For the other models, mostly those
+  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
+  to do.
+- **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
+  volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
@@ -567,12 +580,14 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
-the project yet", a summary line ("Feeding zones: N. Minimum prominence of a hot spot: T mm.
-Computed in S s."), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
+whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones and the warnings of the step.
+warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
+the Distance field panel, then those of the step, the same text once.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
 
@@ -593,6 +608,38 @@ Two buttons work on the zones shown; both are disabled without zones and while t
 Their results are not stored either; a new analysis or new zones drop them. Details:
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
 
+### Gating inputs and Gating calculation
+
+These two panels calculate a gating system from values you enter; the app has no default for any
+physical value. They open as tabs beside the Casting model panel. When that leaves too little room
+for the 3D view, the Workflow steps panel is closed; the View menu shows it again.
+
+- **Analysis > Gating inputs** opens the panel "Gating inputs" for the inputs, among them the
+  ingates, which can also be placed in the 3D view. It needs an opened model.
+- **Analysis > Calculate gating system**, or "Calculate" in that panel, runs the calculation in the
+  background and shows its result in the panel "Gating calculation": the values (among them the pour
+  time, the choke area and the yield), the ingates with their velocities, and the warnings. It needs
+  a project with a mold top and complete inputs. Until then it is disabled, and the "Gating inputs"
+  panel says what to do.
+- **Analysis > Export gating calculation...** writes the shown result with its inputs to an HTML page
+  or a draft PDF, the ones of [`mrf gating --html` and `--pdf`](cli.md#mrf-gating) and in English
+  like them. Nothing is calculated again. The file types and names work as in [Report](#report); the
+  suggested name is the project file name with `-gating.html`. The status bar says "Gating
+  calculation written: \<file>". Without a result it is disabled. It never replaces a project or the
+  file of the gating inputs.
+
+Two limits apply:
+
+- **The calculation is not validated against measured pours.** It is a quasi-steady hydraulic
+  calculation, not a filling simulation.
+- **Nothing is stored in the project,** neither the inputs nor the result. The inputs can be saved
+  to a file of their own, which [`mrf gating`](cli.md#mrf-gating) reads too. The app asks about
+  unsaved inputs before another model or project replaces them, and before the window closes. The
+  result is removed when something it depends on changes.
+
+The inputs, the levels, the ingates in the 3D view and a worked example are described in
+[user/gating.md](user/gating.md).
+
 ## Warnings
 
 Warnings are shown, never hidden, in the panels with a bullet each. The count appears in the
@@ -602,22 +649,29 @@ status bar and in the project list.
   the length unit); the surface is not watertight; neighboring triangles have opposite
   orientation; the surface, or one of its separate bodies, is closed but its normals point
   inwards; separate bodies overlap; the file declares its own unit and the chosen one was
-  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  ignored; the file declares no unit or inconsistent units, so an assumption was made; the
+  file has bodies that are hidden in CAD, which were read as part of the casting; the file has a
+  part with two shape representations in the same place, which were both read. Separate
   bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
   are checked for watertightness one by one and give no warning; the faces where they touch are
   not cooling surface in the modulus. An inverted body that shares edges with another body, and
   two overlapping bodies that share an edge, are still reported only as not watertight.
-- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
-  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
-  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
-  thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
-  voxel spacing helps); too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
-  model lies far from the origin compared with the voxel spacing, so the same model stored with
-  other precision may give a different voxel mask (move the model nearer the origin); the
-  modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
+- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
+  limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
+  (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
+  model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
+  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+  grid (the volume or surface check); a gap narrower than a voxel is closed (the gap check; use a
+  finer voxel spacing, or merge the bodies in CAD if they form one casting); separate bodies lie
+  less than one voxel diagonal apart, or touch or overlap and meet in a sharp notch, so the distance
+  field is not measured to the surface; too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  lies far from the origin compared with the voxel spacing, so the same model stored with other
+  precision may give a different voxel mask (move the model nearer the origin); the modulus is
+  unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
+  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
+  apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too.
@@ -738,8 +792,10 @@ with `.step`, for example `part-export.step`; `.step` is added when the name has
 and writes the stored solid to it in the background; the status bar says "STEP file written:
 \<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
-Standard version of AP242 that the OCCT library offers. The solid is checked for validity
-first. The file is written to a temporary file and checked by reading it back (valid solid, the
+Standard version of AP242 that the OCCT library offers. The STEP model
+in the project is read first: when it is refused, because an older version may have stored an
+incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
 exported STEP file failed the read-back check, so it was discarded and an existing file was
@@ -753,22 +809,31 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report and STEP export) ask before they replace an
-existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
-`.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
-file": "\<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
-was not changed gets no second question. Declining writes nothing.
+The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
+ask before they replace an existing file. The system dialog asks about the name you typed. When the
+app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
+file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
+replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
+second question, except for the gating inputs in the cases below.
+
+Saving the gating inputs also asks when the save would lose comments in the file, or changes that
+another program made to the file shown in the panel after it was loaded or saved there, and when
+the file cannot be read to find out. This dialog has the title "Replace file" too, and it opens
+even if you already agreed to replace the file in the system dialog. If the app added the suffix,
+both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
+the save dialog again, and Cancel (preselected) writes nothing. The texts are in
+[user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
 
 ## Closing while the app works
 
-Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots,
-Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
-runs, the progress bar is shown and the actions that would conflict (New project, Open project,
-Open recent, Open model, Analyze, Find hot spots, Computation settings, Save, Save as,
-Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
-Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence (h/2)"
-and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on the
-window are refused. A job cannot be interrupted.
+Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
+convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
+While one runs, the progress bar is shown and the actions that would conflict (New project, Open
+project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export gating
+calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top
+choices of the Orientation menu, Material > Alloy, the Parting plane panel, the analyses list and
+the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
+disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
@@ -777,4 +842,5 @@ every job, a save included: close the window again after it has finished.
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
 fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
-window open.
+window open. Unsaved inputs of the Gating inputs panel, which are saved to a file of their own, are
+asked about in the same way, after the project if both have unsaved changes.

@@ -26,9 +26,9 @@ waiting for geometry.
   of `tools/m0_acceptance_report.py`. They are not validation cases and not physical
   constants.
 - This document states **no expected modulus**. Every number shown comes from running the
-  analysis code. The output samples below were produced on `main` at commit `60a6160`
-  (analysis `mrfoundry.analysis.distance_field v4`), the cylinder samples and the
-  `shape-factor comparison` line of the cube at commit `261b290`; the date and timing lines
+  analysis code. The output samples below were produced on `main` at commit `60a6160`,
+  the cylinder samples at commit `261b290`, and the analysis of the cube with
+  `mrfoundry.analysis.distance_field v5` (issue #1067); the date and timing lines
   vary and are not compared.
 - The analytic values of the T0 solids (volume, area, V/A, inscribed radius) and the M0
   acceptance checks are in `tools/m0_acceptance_report.py`; run it for the comparison
@@ -79,21 +79,23 @@ $ uv run mrf info demo-t0/cube.mrcast
 ```text
 pipeline: analysis
 ran demo-t0/cube.mrcast
-analysis: mrfoundry.analysis.distance_field v4
+analysis: mrfoundry.analysis.distance_field v5
 grid: 8 x 8 x 8 voxels
 spacing: 16.67 mm
 thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 50 mm
+max distance: 41.67 mm
 modulus: 16.67 mm (V = 1000 cm3, A = 600 cm2)
-modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 50 mm (plate), r/2 = 25 mm (cylinder), r/3 = 16.67 mm (sphere)
+modulus volume: exact, from the part of every voxel that is metal
+shape-factor comparison, r = max distance (not the modulus): r/1 = 41.67 mm (plate), r/2 = 20.83 mm (cylinder), r/3 = 13.89 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 ```
 
-Talking point: the modulus line is V/A computed from the voxel grid; the
+Talking point: the modulus line is V/A computed on the voxel grid; the
 `shape-factor comparison` line is only the maximum distance divided by a shape factor, not
-the modulus. See [cli.md](cli.md).
+the modulus. That distance is taken at a voxel center. With an even number of voxels across the
+cube no center lies in its middle, so the value is half a voxel below the 50 mm from the middle to
+the faces. See [cli.md](cli.md).
 
 A finer grid on the same project (the project then holds two analyses; compare their
 `max distance` and `modulus` lines):

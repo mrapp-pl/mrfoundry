@@ -8,8 +8,8 @@ name: Geometry
 # built per CPython version), the root pyproject.toml and conftest.py (pytest settings and
 # shared fixtures), and the workspace packages that mrf-cad imports, directly or through
 # mrf-workflow: mrf-core, mrf-geometry and mrf-project in its source, mrf-workflow in its
-# tests, and mrf-mesh and mrf-analysis, which mrf-workflow loads on import. A change to any
-# of them can break the mrf-cad tests, so it runs them on the PR instead of only in the
+# tests, and mrf-mesh, mrf-analysis and mrf-solid, which mrf-workflow loads on import. A change
+# to any of them can break the mrf-cad tests, so it runs them on the PR instead of only in the
 # nightly run.
 
 on:
@@ -23,6 +23,7 @@ on:
       - "packages/mrf-workflow/**"
       - "packages/mrf-mesh/**"
       - "packages/mrf-analysis/**"
+      - "packages/mrf-solid/**"
       - "uv.lock"
       - ".python-version"
       - "pyproject.toml"
@@ -38,6 +39,7 @@ on:
       - "packages/mrf-workflow/**"
       - "packages/mrf-mesh/**"
       - "packages/mrf-analysis/**"
+      - "packages/mrf-solid/**"
       - "uv.lock"
       - ".python-version"
       - "pyproject.toml"

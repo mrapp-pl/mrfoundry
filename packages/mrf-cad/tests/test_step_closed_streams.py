@@ -37,7 +37,7 @@ filled = []
 while (descriptor := os.open(os.devnull, os.O_RDWR)) < 3:
     filled.append(descriptor)
 os.close(descriptor)
-from mrfoundry.cad import read_step, shape_signature, step_io
+from mrfoundry.cad import read_step, shape_signature, step_read_process
 for descriptor in filled:
     os.close(descriptor)
 def faces_read():
@@ -65,14 +65,14 @@ held = []
 while (descriptor := os.open(sys.argv[1], os.O_RDONLY)) < 3:
     held.append(descriptor)
 os.close(descriptor)
-context = step_io._STEP_READ_CONTEXT
+context = step_read_process._STEP_READ_CONTEXT
 def pipe():
     for descriptor in held:
         os.close(descriptor)
     return context.Pipe()
-step_io._STEP_READ_CONTEXT = SimpleNamespace(Pipe=pipe, Process=context.Process)
+step_read_process._STEP_READ_CONTEXT = SimpleNamespace(Pipe=pipe, Process=context.Process)
 faces = faces_read()
-on_standard = [r._connection.fileno() < 3 for r in step_io._idle_step_readers]
+on_standard = [r._connection.fileno() < 3 for r in step_read_process._idle_step_readers]
 write_result((held, faces, on_standard))
 """
 

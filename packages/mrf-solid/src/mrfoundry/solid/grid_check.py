@@ -1,0 +1,257 @@
+"""Whether the grid was fine enough for the solidification times of a run.
+
+Sand takes up heat in a layer next to the metal that is thin at first and grows with the square
+root of time. As long as it is thinner than a voxel, the first mold cells take up heat too slowly,
+and the solidification times come out too long. The number of voxels across the wall does not show
+this: with 4 of them the last solidification time was 2 % too long for one plate and 66 % for a
+cube (issue #2409). What the error follows is the thickness of the heated layer in voxels, at the
+time ``t`` when the last metal is solid::
+
+    layer = sqrt(a * t) / voxel size,    a = k / (dH/dT)
+
+with ``a`` the thermal diffusivity of the mold material at the pouring temperature. All of it is
+known after a run, so nothing about the material has to be assumed. For cells that are not cubes the
+longest edge counts, also where it lies along the wall and does no harm.
+
+**The limit** :data:`MIN_HEATED_LAYER_VOXELS` is a numerical parameter, not a property of any
+material. It was measured on 236 cases with fictitious materials, against one-dimensional solutions
+or much finer grids: plates, cubes, cylinders, spheres and wedges, along the grid and turned, with
+heat transfer coefficients from 300 W/(m2 K) to perfect contact, and in sands (issue #2409). With 4
+voxels or more the last solidification time was at most 8.3 % too long.
+:data:`LARGEST_MEASURED_ERRORS` gives the largest error for thinner layers; half of the cases had
+less than half of it. Cases with the error of oblique and curved surfaces (below) were left out or
+corrected for it.
+
+**Next to a chill** the metal itself limits the heat flow, and the grid can be too coarse for the
+temperature drop in it although the layer in the chill is thick. The time can then be too short or
+too long. The same measure shows it, with the least conductivity of the metal between the lowest
+temperature of the run and the pouring temperature, over its mean heat capacity there, without
+latent heat (:data:`MIN_HEATED_METAL_LAYER_VOXELS`, issue #2473). The limit was set on random
+fictitious materials: plates between two chills, plates between a chill and sand, and square bars.
+It was then tried on 54 new cases of the same kinds, all with at least 4 voxels in the chill: the 37
+without this warning were between 4 % too short and 7 % too long, and the 17 with it between 13 %
+too short and 13 % too long. Many of the warnings are needless: 11 of these 17 errors were below
+5 %. These numbers are no bounds. Plates of 2 voxels between chills, with little latent heat and a
+narrow freezing range, came out up to 42 % too short with this warning alone, so it names no size
+of the error. Plates of 4 voxels with a freezing range of 5 K were up to 7 % too short without a
+warning. Only castings that touch a chill are checked: in the measured cases in sand the layer in
+the metal was never the thinner one.
+
+**What it does not show.** No warning is no proof of a small error:
+
+* It speaks for the *last* solidification time. A region that is solid earlier had a thinner layer
+  at that time, so its times are less exact.
+* The larger area of the voxel faces on a curved or oblique surface makes the times too short where
+  the contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help
+  there (issue #2408).
+* With a layer below 4 voxels in a chill the times were wrong by up to
+  :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`, too short or too long, for plates between fictitious
+  chills. The number of voxels across the wall gives no safe limit here either: with 8 of them the
+  time was still 14 % too long in one case.
+* Cylinders in a chill were less exact than plates and bars: without a warning their times were
+  between 7 % too short and 14 % too long, with the larger area of the voxel faces taken out.
+* A wall that is not a whole number of voxels comes out too thick or too thin on the grid, by up to
+  one voxel. The layer does not show this: a plate of 5.5 voxels that got 6 had a layer of 4.0
+  voxels and a time 18 % too long, and one of 8.5 voxels that got 8 a time 8 % too short
+  (docs/measurements/solid-convergence.md).
+* A mold material that conducts several times better near the pouring temperature than below it was
+  not among the measured cases. The layer then comes out too thick here, and the largest errors
+  above do not hold. With a conductivity that rose from 0.6 to 4 W/(m K) between 1000 K and 1800 K
+  the time was 15 % too long without a warning, and 30 % too long with one that said 12 %. In
+  random plates and bars in such molds it was up to 34 % too long without a warning, and for a cube
+  of 2 voxels in a mold that conducts 10 times better when hot 26.6 % (issue #2492).
+* A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Final
+
+import numpy as np
+
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry
+from mrfoundry.solid.conduction import ConductionProblem
+
+__all__ = [
+    "HEATED_LAYER_QUANTITY",
+    "HEATED_METAL_LAYER_QUANTITY",
+    "LARGEST_ERROR_NEXT_TO_A_CHILL",
+    "LARGEST_MEASURED_ERRORS",
+    "MIN_HEATED_LAYER_VOXELS",
+    "MIN_HEATED_METAL_LAYER_VOXELS",
+    "heated_layer_warnings",
+]
+
+MIN_HEATED_LAYER_VOXELS: Final = 4.0
+"""Thickness of the heated layer of the mold in voxels, when the last metal is solid, from which on
+the run gives no warning. A numerical parameter (module docstring)."""
+
+LARGEST_MEASURED_ERRORS: Final = ((3.0, 0.12), (2.0, 0.22), (1.5, 0.32), (1.0, 0.66), (0.0, 1.9))
+"""Largest error of the last solidification time that was measured with a layer of at least so many
+voxels, and less than the row before: pairs of voxels and share of the time. Numerical results
+for fictitious materials (module docstring). The thinnest layer measured had 0.59 voxels."""
+
+LARGEST_ERROR_NEXT_TO_A_CHILL: Final = 0.6
+"""Largest error of the last solidification time, too short or too long, as a share of it, for a
+plate between chills with a heated layer below the limit. A numerical result for fictitious
+materials (module docstring)."""
+
+MIN_HEATED_METAL_LAYER_VOXELS: Final = 2.5
+"""The same for the metal next to a chill, with the diffusivity of the metal. A numerical parameter
+as well (module docstring)."""
+
+HEATED_LAYER_QUANTITY: Final = "heated_mold_layer_voxels"
+"""Quantity of the warning that the grid is too coarse for the heated layer of the mold."""
+
+HEATED_METAL_LAYER_QUANTITY: Final = "heated_metal_layer_voxels"
+"""Quantity of the warning that the grid is too coarse for the metal next to a chill."""
+
+
+def heated_layer_warnings(
+    domain: MaterialDomain, problem: ConductionProblem, pour_k: float, last_solid_s: float
+) -> list[RuleWarning]:
+    """The warnings about the grid, at most one for the mold and one for the metal.
+
+    The first is for the mold material next to the metal with the thinnest heated layer. The second
+    is for the metal, where it touches a chill.
+
+    Args:
+        domain: the casting and its mold.
+        problem: the conduction problem of the run.
+        pour_k: the pouring temperature.
+        last_solid_s: the time at which the last metal cell became solid.
+    """
+    metal = [
+        entry
+        for entry in domain.table.entries
+        if entry.category.is_metal and entry.material_id in problem.enthalpy_tables  # has cells
+    ]
+    diffusivity: dict[MaterialEntry, float] = {}
+    for entry in domain.table.entries:
+        number = entry.material_id
+        if entry.category.is_metal or not any(
+            domain.face_area_m2(m.material_id, number) > 0.0 for m in metal
+        ):
+            continue
+        capacity = problem.enthalpy_tables[number].minimum_heat_capacity_j_per_m3_k(pour_k, pour_k)
+        conductivity = problem.conductivity_tables[number].maximum_w_per_m_k(pour_k, pour_k)
+        diffusivity[entry] = conductivity / capacity
+    if not diffusivity:
+        return []
+    thinnest = min(diffusivity, key=lambda entry: diffusivity[entry])
+    warnings = _mold_warnings(domain, thinnest, diffusivity[thinnest], last_solid_s)
+    if any(entry.category is MaterialCategory.CHILL for entry in diffusivity):
+        warnings += _metal_warnings(domain, problem, metal[0], pour_k, last_solid_s)
+    return warnings
+
+
+def _mold_warnings(
+    domain: MaterialDomain,
+    thinnest: MaterialEntry,
+    diffusivity_m2_per_s: float,
+    last_solid_s: float,
+) -> list[RuleWarning]:
+    layer_m = math.sqrt(diffusivity_m2_per_s * last_solid_s)
+    voxel_m = max(domain.spacing_m)
+    voxels = layer_m / voxel_m
+    if voxels >= MIN_HEATED_LAYER_VOXELS:
+        return []
+    shown = math.floor(10.0 * voxels) / 10.0  # rounded down: never the 4 it should have
+    if thinnest.category is MaterialCategory.CHILL:
+        error = (
+            f"wrong by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %, too short or too long"
+        )
+    else:
+        share = next(share for least, share in LARGEST_MEASURED_ERRORS if voxels >= least)
+        error = (
+            f"too long by up to {100.0 * share:.0f} %. On curved or oblique walls, next to a "
+            "chill and where a wall is not a whole number of voxels it can also be too short. In "
+            "the last case, and in a mold that conducts several times better when hot, the error "
+            "can be larger"
+        )
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=HEATED_LAYER_QUANTITY,
+            value=voxels,
+            valid_range=ValidityRange(min=MIN_HEATED_LAYER_VOXELS, max=math.inf, unit="1"),
+            message=(
+                f"the grid is coarse for the heat that {thinnest.material} takes up: its heated "
+                f"layer was about {shown:g} voxels thick when the last metal became solid, "
+                f"and at least {MIN_HEATED_LAYER_VOXELS:g} are needed. In test cases with "
+                f"fictitious materials the last solidification time was then {error}. Regions "
+                "that are solid earlier are less exact. Try voxels of about "
+                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or smaller. A run without "
+                "this warning can still be inexact: compare the times of two voxel sizes"
+            ),
+        )
+    ]
+
+
+def _metal_warnings(
+    domain: MaterialDomain,
+    problem: ConductionProblem,
+    metal: MaterialEntry,
+    pour_k: float,
+    last_solid_s: float,
+) -> list[RuleWarning]:
+    diffusivity = _metal_diffusivity_m2_per_s(problem, metal.material_id, pour_k)
+    layer_m = math.sqrt(diffusivity * last_solid_s)
+    voxels = layer_m / max(domain.spacing_m)
+    if voxels >= MIN_HEATED_METAL_LAYER_VOXELS:
+        return []
+    shown = math.floor(10.0 * voxels) / 10.0
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=HEATED_METAL_LAYER_QUANTITY,
+            value=voxels,
+            valid_range=ValidityRange(min=MIN_HEATED_METAL_LAYER_VOXELS, max=math.inf, unit="1"),
+            message=(
+                f"the grid is coarse for {metal.material} next to a chill: the layer of metal that "
+                f"heat crosses in the time to the last solidification was about {shown:g} voxels "
+                f"thick, and at least {MIN_HEATED_METAL_LAYER_VOXELS:g} are needed. The last "
+                "solidification time can be clearly too short or too long. "
+                "Try voxels of about "
+                f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g} m or smaller. A run without "
+                "this warning can still be inexact: compare the times of two voxel sizes"
+            ),
+        )
+    ]
+
+
+def _metal_diffusivity_m2_per_s(problem: ConductionProblem, metal: int, pour_k: float) -> float:
+    """The least conductivity of the metal over its mean heat capacity without latent heat, from
+    the lowest temperature of the run to the pouring temperature.
+
+    The mean keeps a narrow peak of the heat capacity from counting like a wide one. The slope of
+    an enthalpy table holds the latent heat, so the freezing range is left out of its mean. A table
+    that is steep beyond the solidus or the liquidus makes the layer too thin here, so the warning
+    can be needless then.
+    """
+    enthalpy = problem.enthalpy_tables[metal]
+    conductivity = problem.conductivity_tables[metal]
+    low_k = min(problem.temperature_range_k[0], pour_k)
+    inside = (conductivity.temperature_k > low_k) & (conductivity.temperature_k < pour_k)
+    ends = conductivity.at(np.array([low_k, pour_k]))
+    least = float(min(*ends, *conductivity.conductivity_w_per_m_k[inside]))
+    nodes = enthalpy.node_temperature_k
+    heat, width_k = 0.0, 0.0
+    ranges_k = [(low_k, pour_k)]
+    solid = enthalpy.fully_solid_enthalpy_j_per_m3
+    liquid = enthalpy.fully_liquid_enthalpy_j_per_m3
+    if enthalpy.node_solid_fraction is None and solid is not None and liquid is not None:
+        solidus_k, liquidus_k = enthalpy.temperature_k([solid, liquid]).tolist()
+        ranges_k = [(low_k, min(solidus_k, pour_k)), (max(liquidus_k, low_k), pour_k)]
+    for start_k, end_k, (left, right) in zip(
+        nodes[:-1], nodes[1:], enthalpy.segment_heat_capacity_j_per_m3_k, strict=True
+    ):
+        for from_k, to_k in ranges_k:
+            a, b = max(start_k, from_k), min(end_k, to_k)
+            if a < b:  # linear in between, so the value in the middle is the mean
+                middle = (0.5 * (a + b) - start_k) / (end_k - start_k)
+                heat += (b - a) * (left + middle * (right - left))
+                width_k += b - a
+    return least * width_k / heat

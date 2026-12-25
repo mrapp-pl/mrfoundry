@@ -55,6 +55,7 @@ __all__ = [
     "format_with_uncertainty_mm",
     "voxel_count_below",
     "voxel_count_flagged",
+    "voxels_across_significant_text",
     "voxels_across_wall_text",
     "wall_not_determined",
 ]
@@ -67,8 +68,8 @@ UNRESOLVED_SOLID_QUANTITIES: Final = frozenset(
 )
 """Warning quantities saying that part of the solid is not resolved by the voxel grid.
 
-The gap quantity belongs here although it is not a missing wall: a closed gap makes the
-distance field next to it too large, so the thinnest wall is not determined either."""
+The gap quantity belongs here although it is not a missing wall: a closed gap joins the metal on
+both sides on the voxel grid, so the thinnest wall is not determined either."""
 
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of a length shown without an uncertainty."""
@@ -79,8 +80,8 @@ _PLAIN_MM_RANGE: Final = (1e-9, 1e12)
 _VOXEL_COUNT_DECIMALS: Final = 2
 """Decimals of a voxel count, unless they would show it as the minimum or as zero."""
 
-_SMALL_VOXEL_COUNT_DIGITS: Final = 3
-"""Significant digits of a voxel count too small for its decimals, as in the ``mrf`` command."""
+_VOXEL_COUNT_DIGITS: Final = 3
+"""Significant digits of a voxel count in the ``mrf`` command, and of one too small for decimals."""
 
 # The rounding convention of the module docstring: the first three significant digits of
 # the uncertainty decide whether it keeps two significant digits or one.
@@ -199,7 +200,7 @@ def voxel_count_below(value: float, minimum: float | None) -> str:
     """
     decimals = _VOXEL_COUNT_DECIMALS
     if 0.0 < value < 10.0**-decimals:
-        text = format_significant(value, _SMALL_VOXEL_COUNT_DIGITS)
+        text = format_significant(value, _VOXEL_COUNT_DIGITS)
     else:
         text = f"{value:.{decimals}f}"
     if minimum is None or not value < minimum:
@@ -228,3 +229,25 @@ def voxels_across_wall_text(
     if minimum is not None and value < minimum and voxel_count_flagged(warnings):
         return voxel_count_below(value, minimum)
     return f"{value:.1f}"
+
+
+def voxels_across_significant_text(
+    value: float, minimum: float, warnings: Iterable[AnalysisWarning]
+) -> str:
+    """Return the voxel count of the ``mrf`` command: 3 significant digits, more when too few.
+
+    The info line of the app has one decimal instead (:func:`voxels_across_wall_text`): 10
+    voxels read "10" here and "10.0" there.
+
+    A count flagged as below the minimum (:func:`voxel_count_flagged`) would round to the
+    minimum itself when just below it (3.996 against 4 is "4"), so the line would read
+    "4 voxels across; at least 4 needed"; such a count gets the decimals of the app
+    (:func:`voxel_count_below`). A flagged count whose three significant digits already read
+    below the minimum keeps them (3.5, 0.0034). A count that passed the check keeps three
+    significant digits, also when the layout rounding left it a hair below the minimum
+    (3.9999999 reads "4").
+    """
+    text = format_significant(value, _VOXEL_COUNT_DIGITS)
+    if value < minimum and not float(text) < minimum and voxel_count_flagged(warnings):
+        return voxel_count_below(value, minimum)
+    return text

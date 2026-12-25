@@ -26,7 +26,7 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
-from mrfoundry.cad.step_io import StepError, read_step_with_unit
+from mrfoundry.cad.step_io import StepError, _read_step_with_findings
 from mrfoundry.cad.tessellation import TessellationError, tessellate
 from mrfoundry.core.units import length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
@@ -79,6 +79,11 @@ class StepReader:
     the declared unit is reported as ``source_unit`` for provenance. A file that declares no
     length unit is read in the unit the caller requests, or in millimeters when none is
     requested, with a ``unit_unknown`` warning.
+
+    Bodies that are hidden in CAD are read as part of the casting, with a ``hidden_bodies``
+    warning that gives their number. A part that is stored in two representations is read once
+    when the file says that they are the same shape; when it does not and they are in the same
+    place, both are read, with a ``several_representations`` warning.
 
     The tessellation tolerance is relative to the model size. For a model so small that it
     would fall below the smallest tolerance OCCT accepts (a bounding-box diagonal below about
@@ -142,7 +147,7 @@ class StepReader:
                 is its ``__cause__``.
         """
         try:
-            shape, unit = read_step_with_unit(path, assumed_unit=source_unit)
+            shape, unit, findings = _read_step_with_findings(path, source_unit)
         except (StepError, OSError, ValueError) as exc:
             # ``OSError`` covers a missing file, a directory, a file the user may not read
             # (``PermissionError``, #1556) and any other operating system error of the read,
@@ -164,12 +169,18 @@ class StepReader:
             )
         else:
             if unit.partly_declared:
+                assumed = (
+                    "the parts without one were not converted (their numbers were read as "
+                    "meters, so they may be 1000 times too large)"
+                    if unit.partly_in_meters
+                    else "any numbers of the model without one, such as the positions of parts, "
+                    "were read in the unit of other parts"
+                )
                 found.append(
                     ImportWarning(
                         ImportWarningCode.UNIT_UNKNOWN,
-                        f"{path.name} declares a length unit for some parts only; the parts "
-                        "without one were not converted (their numbers were read as meters, "
-                        f"so they may be 1000 times too large), '{unit.name}' is reported",
+                        f"{path.name} declares a length unit for some parts only; {assumed}, "
+                        f"'{unit.name}' is reported",
                     )
                 )
             if not unit.consistent:
@@ -190,6 +201,28 @@ class StepReader:
                     ImportWarningCode.UNIT_IGNORED,
                     f"{path.name} declares its length unit as '{unit.name}'; "
                     f"the requested unit '{source_unit}' was ignored",
+                )
+            )
+
+        if pairs := findings.overlapping_representations:
+            found.append(
+                ImportWarning(
+                    ImportWarningCode.SEVERAL_REPRESENTATIONS,
+                    f"{path.name} has a part with two shape representations in the same place "
+                    f"({len(pairs)} found, first: {pairs[0]}); both were read, so if they show the "
+                    "same part, the model has it twice: export the part again with only one of "
+                    "them before you repair anything in the model",
+                )
+            )
+
+        if findings.hidden_bodies:
+            found.append(
+                ImportWarning(
+                    ImportWarningCode.HIDDEN_BODIES,
+                    f"{path.name} has bodies that are hidden in CAD ({findings.hidden_bodies} "
+                    "found); they were read as part of the casting, so its volume and modulus "
+                    "include them; if they do not belong to it, delete them in CAD and export the "
+                    "model again",
                 )
             )
 

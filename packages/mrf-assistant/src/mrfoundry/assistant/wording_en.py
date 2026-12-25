@@ -1,0 +1,264 @@
+"""The English words for answers of the assistant; see :mod:`mrfoundry.assistant.wording`."""
+
+from typing import Final
+
+from mrfoundry.assistant.wording import PartName, Wording
+
+ENGLISH: Final = Wording(
+    decimal_mark=".",
+    has_space_before_percent=False,
+    quantities={
+        "bounds_max": "largest coordinate",
+        "bounds_min": "smallest coordinate",
+        "casting_height_above_gate": "height of the casting above the gate",
+        "choke_area": "area of the choke",
+        "choke_to_literature_choke_ratio": "ratio of the choke area to that of the literature",
+        "gating_mass": "mass of the gating system",
+        "gross_poured_mass": "poured mass (casting, gating system and risers)",
+        "ingate_areas": "area by the gating ratio of ingate",
+        "riser_masses": "mass of riser",
+        "riser_volumes": "volume of riser",
+        "flow_split": "share of the flow of ingate",
+        "flow": "mean flow",
+        "velocity": "mean velocity",
+        "ingate_total": "total area of the ingates by the gating ratio",
+        "required_m2": "area that is needed",
+        "from_capacity_m2": "area from the capacity",
+        "from_choke_m2": "area from the choke",
+        "is_watertight": "watertight",
+        "density_liquid": "density of the liquid metal",
+        "density_solid": "density of the casting",
+        "contact_area": "contact section",
+        "cooling_area": "cooling surface",
+        "exceeds_velocity_limit": "mean velocity above the limit",
+        "casting_volume": "volume of the casting for the gating calculation",
+        "head": "metal head",
+        "hidden_section_thickness": "thickness of the hidden section",
+        "hot_spot_voxels_across": "voxels across the hot spot",
+        "ingate_velocity": "mean velocity in the ingates",
+        "loss_coefficient": "loss coefficient",
+        "reference_level": "reference gate level in use",
+        "velocity_limit_verified": "velocity limit marked as verified by the engineer",
+        "gate_level": "reference gate level",
+        "left_out": "lack of metal flow",
+        "loss_coefficient_max": "largest valid loss coefficient",
+        "loss_coefficient_min": "smallest valid loss coefficient",
+        "level_above_gate": "level relative to the gate",
+        "level_reached_above_gate": "level reached above the gate",
+        "literature_choke_area": "area of the choke by the literature",
+        "literature_effective_head": "effective head by the literature",
+        "max_radius_shortfall": "inscribed radius of a hot spot too small by at most",
+        "bottleneck_radius": "radius of the narrowest neck",
+        "bottleneck_radius_uncertainty": "largest excess of the radius of the narrowest neck",
+        "bottleneck_radius_uncertainty_above": (
+            "largest shortfall of the radius of the narrowest neck"
+        ),
+        "deficit": "deficit of radius",
+        "deficit_error": "largest shortfall of the deficit",
+        "far_peak_radius": "largest inscribed radius before the neck",
+        "far_peak_zone": "zone with the largest hot spot before the neck",
+        "far_zone": "zone on the side away from the riser",
+        "is_connection_shown": "connection shown by the voxel grid",
+        "is_connected_to_riser": "connection to a zone with a riser",
+        "inversion": "excess of the larger hot spot farther from the riser",
+        "inversion_tolerance": "largest difference of two radii that the grid cannot tell",
+        "undecided_inversion": (
+            "difference to the hot spot nearer to the riser, too small for the grid to tell"
+        ),
+        "undecided_inversion_far_zone": "zone farther from the riser, perhaps the thicker one",
+        "undecided_inversion_near_zone": "zone nearer to the riser, perhaps the thinner one",
+        "inversion_far_zone": "zone farther from the riser with the larger hot spot",
+        "inversion_near_zone": "zone nearer to the riser with the smaller hot spot",
+        "max_deficit": "largest deficit of radius",
+        "max_deficit_error": "largest shortfall of the largest deficit",
+        "min_prominence": "hot spot threshold",
+        "near_zone": "zone on the side of the riser",
+        "riser_zones": "zone with a riser, entry",
+        "route_zones": "zone, entry",
+        "min_voxels_across_wall": "voxels needed across a wall",
+        "neck_radius": "radius",
+        "neck_radius_uncertainty": "largest excess of the radius",
+        "neck_radius_uncertainty_above": "largest shortfall of the radius",
+        "peak_to_mean_flow_ratio": "peak-to-mean flow ratio",
+        "runner_m2": "area of the runner",
+        "spacing": "voxel spacing",
+        "sprue_bottom_m2": "area of the sprue at the bottom",
+        "sprue_top_area": "area of the sprue at the top",
+        "thinnest_wall": "thickness of the thinnest wall",
+        "thinnest_wall_uncertainty": "uncertainty of the thinnest wall",
+        "unclamped_height_above_gate": "height above the gate without a clamp",
+        "voxels_across_thinnest_wall": "voxels across the thinnest wall",
+        "yield_fraction": "yield",
+        "yield_ratio": "yield",
+    },
+    parts={
+        "analysis": PartName("analysis", "of analysis"),
+        "casting": PartName("casting", "of the casting"),
+        "entered": PartName("", ""),
+        "filter_areas": PartName("filter", "of each filter"),
+        "hot_spots": PartName("hot spot", "of hot spot"),
+        "ingates": PartName("ingate", "of ingate"),
+        "neck": PartName("neck", "of the neck"),
+        "necks": PartName("neck", "of neck"),
+        "riser": PartName("riser", "of the riser"),
+        "risers": PartName("riser", "of riser"),
+        "routes": PartName("zone", "on the route of zone"),
+        "sizing": PartName("", ""),
+        "zones": PartName("zone", "of zone"),
+    },
+    of_unknown_part="of {}",
+    count="number of {}",
+    counted={
+        "flow_split": "shares of the flow",
+        "gating_ratio": "parts of the gating ratio",
+        "mass_kg": "mass values",
+        "pour_time_s": "pour time values",
+        "hot_spots": "hot spots",
+        "ingates": "ingates",
+        "riser_masses_kg": "risers",
+        "riser_volumes_m3": "risers",
+        "riser_zones": "zones with a riser",
+        "route_zones": "zones",
+        "routes": "zones without a riser",
+        "zone_warnings": "messages",
+        "necks": "necks",
+        "risers": "risers",
+        "zones": "feeding zones",
+    },
+    tools={},
+    of_tool={"model_summary": "of the model"},
+    yes="yes",
+    no="no",
+    entered="entered",
+    lower_limit="lower validity limit",
+    upper_limit="upper validity limit",
+    see_warning="see the warning",
+    outside_range="outside its validity range",
+    warning="Warning",
+    is_outside="{name}: {value}, validity range: {range}",
+    at_least="at least {}",
+    at_most="at most {}",
+    between="{} to {}",
+    message="\u201c{}\u201d",
+    no_message="it has no text",
+    program_warning="Warning from the program{times}: {message}",
+    stored_warning="Warning stored in the project{times}: {message}",
+    times=", {} times",
+    not_listed="Warnings stored in the project that are not listed here: {}",
+    no_result="{} gave no result",
+    unknown_tool="a tool that does not exist",
+    moved_point="Entered point moved to the casting: {}",
+    radius_bound=(
+        "Inscribed radius of analysis {analysis}: measured from a voxel center, so the true one "
+        "can be larger, but apart from rounding not smaller; {value}"
+    ),
+    radius_to_voxels=(
+        "Inscribed radius of analysis {analysis}: measured from a voxel center to the voxels "
+        "outside the casting. It can be too large or too small, and no bound for that is known."
+    ),
+    radius_without_bound=(
+        "Inscribed radius of analysis {analysis}: measured from a voxel center. It can be too "
+        "large or too small, and no bound for that is known."
+    ),
+    joined_zones="(zones {} and {})",
+    neck_bound=(
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
+        "most this: {shortfall}; {excess}"
+    ),
+    neck_without_bound=(
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
+        "bound for that is known: {value}"
+    ),
+    neck_not_shown=(
+        "The voxel grid does not show that metal connects the two zones at all: {value}"
+    ),
+    deficit_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too large, with no bound given, or too small, by at most this: {value}. The bound holds "
+        "for this route; a finer grid can give another one, with a larger deficit."
+    ),
+    deficit_without_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too small or too large, and no bound for that is known. A finer grid can also give "
+        "another route."
+    ),
+    riser_selection="Feeding routes for the selected zones with a riser: {risers}",
+    quote="you wrote: \u201c{}\u201d",
+    run="{tool}, calculation {number}",
+    other_text="other {}",
+    smallest_of="smallest of {} compared values",
+    largest_of="largest of {} compared values",
+    ascending_of="{} compared values, the smallest first",
+    uncertain_order="order not certain",
+    not_compared="not compared: {} more",
+    without_value="without a value: {} more",
+    like_it="equal to it within rounding and stated uncertainty",
+    like_smaller="equal to a smaller one within rounding and stated uncertainty",
+    note=(
+        "Values and warnings come from the program's calculations. The text around them was "
+        "written by a language model and is not checked."
+    ),
+    letters="A-Za-z",
+    suffixes="s|t|re|ve|ll|d|m",
+    # Without words that look like one of a neighboring language, such as "a", "to" and "was".
+    known_words=(
+        r"the|an|is|are|were|been|of|and|or|for|with|without|from|as|it|its|this|that|these|"
+        r"those|there|here|you|your|yours|our|have|has|had|does|did|can|cannot|could|would|"
+        r"should|must|not|which|what|who|how|where|when|why|if|but|because|then|please|be|into|"
+        r"about|yet|only|also|shall|may|might|they|their|them|now|some|each|every|very|"
+        r"around|nearly|almost|roughly|exactly|just|after|before|"
+        r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|pour(?:ed)?|"
+        r"results?|risers?|sized?|speeds?|velocity|zones?"
+    ),
+    number_words=(
+        r"zero\w*|nil|nought|naught|ones?|two\w*|three\w*|four\w*|fif\w+|five\w*|six\w*|seven\w*|"
+        r"eight\w*|nine\w*|nint\w+|ten|tens|tenth\w*|tenfold|eleven\w*|twel\w+|twent\w+|"
+        r"thir(?:d|t)\w*|fort(?:y|ies|ieth)\w*|\w+teen\w*|hundred\w*|thousand\w*|"
+        r"\w*(?:m|b|tr)illion\w*|"
+        r"dozens?|scores?|couple|pairs?|half|halves|halv\w+|quarter\w*|doubl\w+|twice|thrice|"
+        r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|"
+        r"brace of|gross of|eigth|elevn|hunderd|sole|lone|solitary|dual|twin\w*|"
+        r"trio|triad|trinity|duo|deuce|quartet|quintet|sextet|septet|octet|grand|unity|handful\w*|"
+        r"nothing|none|neither|zilch|null|void|tenths?|(?!\w*mocouple)\w+uple[ds]?|"
+        # A count of zero.
+        r"(?:no|any|without|free of) (?:\w+ )?(?:zones?|spots?|necks?|ingates?|risers?|feeders?|"
+        r"chills?|filters?)"
+    ),
+    unit_words=(
+        r"(?:milli|centi|deci|deca|hecto|kilo|mega|giga|micro|nano)?"
+        r"(?:met(?:er|re)s?|grams?|lit(?:er|re)s?|sec(?:ond)?s?|pascals?|newtons?|watts?|joules?|"
+        r"bars?|kelvins?|hertz|volts?|amps?|tons?|tonnes?)|microns?|thous?|mils?|centigrade|"
+        r"hundredweights?|cwt|quarts?|pints?|hectares?|acres?|atmospheres?|atm|psi|ksi|mbar|hpa|"
+        r"msecs?|rpm|[mk]ph|[km]?hz|pp[mb]|per ?mille?|decades?|centur(?:y|ies)|"
+        r"inch(?:es)?|foot|feet|ft|yards?|miles?|pounds?|lbs?|ounces?|oz|"
+        r"gallons?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|"
+        r"fortnights?|degrees?|deg|celsius|fahrenheit|per ?cent\w*|pct|"
+        r"[kcdmnu]?m|[km]?g|kgs|[mcd]?l|ms|s|h|hr|min|cc|cu|sq|k|c|f|[mk]?pa|[mk]?[nwj]"
+    ),
+    warning_words=(
+        r"warn\w*|caution\w*|not(?:e|es|ice|ices)|alerts?|remarks?|messages?|ignor\w+|"
+        r"disregard\w*|(?:in)?valid\w*|(?:un)?safe\w*|(?:un)?reliab\w+|mistakes?|mistaken|wrong\w*|"
+        r"(?:in)?correct\w*|errors?|ranges?"
+    ),
+    judging_words=(
+        # Comparing words. "First" and "last" say an order in time and stay allowed.
+        r"more|less|lesser|few(?:er|est)|great(?:er|est)|larg(?:er|est)|big(?:ger|gest)|"
+        r"small(?:er|est)|high(?:er|est)|low(?:er|est|ers|ered|ering)|thick(?:er|est)|"
+        r"thin(?:ner|nest)|long(?:er|est)|short(?:er|est)|heav(?:ier|iest)|light(?:er|est)|"
+        r"hot(?:ter|test)|cold(?:er|est)|warm(?:er|est)|cool(?:er|est)|fast(?:er|est)|"
+        r"slow(?:er|est)|wid(?:er|est)|narrow(?:er|est)|deep(?:er|est)|tall(?:er|est)|"
+        r"strong(?:er|est)|weak(?:er|est)|clos(?:er|est)|near(?:er|est)|better|best|worse|worst|"
+        r"earlier|earliest|sooner|later|most|least|than|above|"
+        r"(?<!shown )(?<!listed )(?<!table )below|over|under|beyond|within|"
+        r"outside|exceed\w*|surpass\w*|equals?|equal\w+|same|identical\w*|similar\w*|enough|"
+        r"sufficien\w+|insufficien\w+|suffice\w*|adequate\w*|inadequate\w*|too|"
+        r"max|min|maxim\w+|minim\w+|limit\w*|threshold\w*|compar\w+|match\w*|meets?|met|"
+        r"satisf\w+|as \w+ as|superior|inferior|excessive\w*|outrank\w*|outperform\w*|"
+        r"pass(?:es|ed)|fail\w*|false\w*|untrue|opposite\w*|contrary|revers\w+|huge|tiny|fulfil\w*|"
+        # Calculating words.
+        r"plus|minus|times|multipl\w+|divid\w+|subtract\w*|sums?|summ?ed|differ\w*|"
+        r"average\w*|mean|median|totals?|totall\w+|per|squared?|cubed|negative|"
+        r"inside|enlarg\w+|shorten\w*|beats?|(?:un)?acceptabl\w+|(?:und|ov)er\w+|drops?|"
+        r"increas\w+|decreas\w+|reduc\w+|rais\w+|grow\w*|shrink|shrinks|shrunk"
+    ),
+)

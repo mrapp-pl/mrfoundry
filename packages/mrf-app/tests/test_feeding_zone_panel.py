@@ -12,13 +12,20 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
+from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import VolumeFallback, VolumeMethod
+from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -26,9 +33,12 @@ if TYPE_CHECKING:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
+    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
+    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -529,10 +539,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.5 to 16.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less."
+        "The whole check took about 4.6 to 40.5 s on the measurement computer "
+        "for 1 million voxels at h and more; fewer voxels took less. "
+        "The measured shapes have few triangles; a model with many triangles takes longer."
     ) in text
-    assert "about 0.9 GiB" in text  # 1e6 voxels x 934 B (measured at about 1e6: 475 to 899 MiB)
+    assert "about 1.3 GiB" in text  # 1e6 voxels x 1411 B (measured at about 1e6: up to 1359 MiB)
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -575,7 +586,7 @@ def _failed_convergence_dialogs(
     """Title, text and detailed text of the dialogs shown when the convergence job fails."""
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise error
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
@@ -589,6 +600,31 @@ def _failed_convergence_dialogs(
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert _panel(analyzed).convergence is None
     return shown
+
+
+def test_the_convergence_check_uses_the_chosen_number_of_threads(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import main_window_zones
+
+    seen: list[object] = []
+
+    def check(
+        shown: ShownAnalysis,
+        mesh: SurfaceMesh,
+        prominence_m: float | None,
+        stage: StageReporter,
+        **options: object,
+    ) -> HotSpotConvergence:
+        seen.append(options["threads"])
+        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+
+    monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
+    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    _find(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert seen == [3]
+    assert _panel(analyzed).convergence is not None
 
 
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
@@ -862,6 +898,10 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
     for route, en, pl in zip(result.routes, english, polish, strict=True):
         assert en.startswith(f"Zone {route.zone}, worst neck between zones ")
         assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
+        assert route.max_deficit_error_m is not None
+        error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
+        assert en.endswith(f" the deficit on this route can be larger, by at most {error} mm.")
+        assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
 
 
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
@@ -879,7 +919,7 @@ def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> 
 
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
     # Issue #1957, example 2.
-    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=9.0))
+    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=8.0))
     analysis = panel.analysis
     assert analysis is not None
     _wait_for_job(window, window.check_hot_spot_convergence())
@@ -888,10 +928,10 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
     assert [spot.zone for spot in result.comparison.unmatched_fine] == [3, 4]
 
     spots = (
-        ("1", "h", "92.5; -4.375; -4.375"),
-        ("2", "h", "173.5; -4.375; -4.375"),
-        ("3", "h/2", "0.25; -2.188; -2.188"),
-        ("4", "h/2", "234.3; -2.188; -2.188"),
+        ("1", "h", "87.21; 0; 0"),
+        ("2", "h", "174.6; 0; 0"),
+        ("3", "h/2", "1.838; -1.944; -1.944"),
+        ("4", "h/2", "236.1; -1.944; -1.944"),
     )
     expected = {
         "en": [f"Hot spot {z} at {grid}, position {xyz} mm" for z, grid, xyz in spots],
@@ -927,8 +967,10 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
 @pytest.mark.parametrize(
     "quantity",
     [
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
-        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
+        SURFACE_BODIES_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     ],
 )
@@ -944,6 +986,190 @@ def test_a_warning_about_the_whole_casting_names_no_zone(
     panel.set_analysis(replace(result, zones=zones, warnings=(warning,)))
     (item,) = _warning_items(panel.warnings_label.text())
     assert not item.startswith("Zone")
+
+
+def test_missing_cooling_surface_names_its_zone(analyzed: MainWindow) -> None:
+    # The share is that of the zone, unless the casting is one zone and the analysis said it.
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    warning = _shared_warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    zones = (replace(result.zones[0], warnings=(warning,)), *result.zones[1:])
+    changed = replace(result, zones=zones, warnings=(warning,))
+    panel.set_analysis(changed)
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert item.startswith("Zone 1: ")
+    assert "up to 20.0 % of its cooling surface" in item
+    panel.set_analysis(changed, stored_warnings=(warning,))
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert not item.startswith("Zone")
+
+
+def test_the_summary_says_how_the_volumes_were_taken(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    assert "The volumes of the zones are exact." in panel.summary_text()
+    counted = replace(
+        result.volumes,
+        method=VolumeMethod.VOXEL_COUNT,
+        fallback=VolumeFallback.UNDETERMINED_CELLS,
+    )
+    panel.set_analysis(replace(result, volumes=counted))
+    assert "are counted in whole voxels" in panel.summary_text()
+
+
+# Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
+_TWO_CUBES = (
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.041, 0.0, 0.0), (0.081, 0.04, 0.04)),
+)
+# Two 60 mm legs with 13 mm walls: at 9 mm the voxel volume is far from the model volume.
+_ANGLE = (
+    ((0.0, 0.0, 0.0), (0.06, 0.013, 0.06)),
+    ((0.0, 0.013, 0.0), (0.013, 0.06, 0.06)),
+)
+# Two 40 mm cubes joined by a 10 mm bar: at 4 mm both steps find the bar too thin.
+_THIN_BAR = (
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+)
+# A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
+_TINY_CUBE = (((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004)),)
+
+_Boxes = tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...]
+
+
+def _zones_of(window: MainWindow, boxes: _Boxes, spacing_mm: float) -> FeedingZonePanel:
+    mesh = t0.boxes_union_mesh(boxes)
+    window.show_surface(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False))
+    assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
+    _wait_idle(window)
+    _find(window)
+    return _panel(window)
+
+
+def _project_of(window: MainWindow, folder: Path, boxes: _Boxes, spacing_mm: float) -> None:
+    """Import ``boxes`` into a new project of ``window`` and analyze them."""
+    model = folder / "model.stl"
+    t0.boxes_union_mesh(boxes).export(model, file_type="stl")
+    assert window.create_project(model, "m", folder / "model.mrcast")
+    _wait_idle(window)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
+    _wait_idle(window)
+
+
+def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:
+    """Issue #2262: the panel said "No warnings." although the grid had closed the gap."""
+    panel = _zones_of(window, _TWO_CUBES, 4.5)
+    assert panel.analysis is not None
+    assert len(panel.analysis.zones) == 1  # the two cubes became one
+    assert panel.analysis.warnings == ()  # the hot spot step cannot see it
+    for language, start, gap_start in (
+        (
+            "en",
+            "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
+            "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
+        ),
+        (
+            "pl",
+            "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
+            "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
+        ),
+    ):
+        window.set_language(language)
+        item, gap = _warning_items(panel.warnings_label.text())
+        assert item.startswith(start)
+        assert gap.startswith(gap_start)
+        assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
+
+
+def test_the_stored_warnings_are_those_of_the_selected_analysis(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    _project_of(window, tmp_path, _TWO_CUBES, 4.5)
+    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
+    _wait_idle(window)
+    panel = _panel(window)
+    for index, zones, warnings in ((0, 1, 2), (1, 2, 0), (0, 1, 2)):
+        window.show_stored_analysis(index)
+        _wait_idle(window)
+        assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
+        _find(window)
+        assert panel.analysis is not None
+        assert len(panel.analysis.zones) == zones
+        assert len(_warning_items(panel.warnings_label.text())) == warnings
+        assert (panel.warnings_label.text() == "No warnings.") is (warnings == 0)
+
+
+@pytest.mark.parametrize(
+    ("language", "start"),
+    [
+        ("en", "The distance fields at h and h/2 are not measured the same way:"),
+        ("pl", "Pola odległości przy h i h/2 nie są mierzone w ten sam sposób:"),
+    ],
+)
+def test_a_check_with_two_kinds_of_field_has_its_own_text(
+    window: MainWindow, language: str, start: str
+) -> None:
+    from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence", quantity=DISTANCE_REFERENCE_QUANTITY, message="English only"
+    )
+    assert window.field_panel.warning_message(warning).startswith(start)
+
+
+def test_stored_warnings_come_first_and_the_same_text_once(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The volume counted in voxels, as for a model without usable volume fractions.
+    for step in ("distance_analysis", "hot_spots"):
+        monkeypatch.setattr(
+            f"mrfoundry.workflow.{step}.attribute_volume",
+            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
+        )
+    panel = _zones_of(window, _ANGLE, 9.0)
+    shown, analysis = window.shown_analysis, panel.analysis
+    assert shown is not None
+    assert analysis is not None
+    # Both steps check the voxel volume; the messages differ, the translated sentence does not.
+    for warnings in (shown.warnings, analysis.warnings):
+        assert MODULUS_VOLUME_DEVIATION_QUANTITY in [w.quantity for w in warnings]
+    items = _warning_items(panel.warnings_label.text())
+    assert len(items) == len(set(items))
+    stored = _warning_items(window.field_panel.warnings_label.text())
+    kept = [item for item in stored if "across the thinnest wall" not in item]
+    assert items[: len(kept)] == kept
+    assert len([item for item in items if "across the thinnest wall" in item]) <= 1
+
+
+def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:
+    panel = _zones_of(window, _THIN_BAR, 4.0)
+    shown, analysis = window.shown_analysis, panel.analysis
+    assert shown is not None
+    assert analysis is not None
+    assert len(shown.warnings) == len(analysis.warnings) == 1
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert item.startswith("Only 2.00 voxels across the thinnest wall")
+
+
+def test_a_stored_import_warning_is_shown_with_the_zones(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    _project_of(window, tmp_path, _TINY_CUBE, 0.05)
+    _find(window)
+    panel = _panel(window)
+    for language in ("en", "pl"):
+        window.set_language(language)
+        (item,) = _warning_items(panel.warnings_label.text())
+        assert [item] == _warning_items(window.field_panel.warnings_label.text())
 
 
 def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
@@ -1248,6 +1474,34 @@ def test_new_zones_are_shown_from_the_top_after_a_result_scrolled_the_panel(
     assert bar.value() == 0
 
 
+def test_several_long_stored_warnings_leave_the_height_and_can_be_scrolled_to(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 200)
+    panel = _panel(window)
+    bar = panel.scroll_area.verticalScrollBar()
+    before = bar.maximum()
+    warning = _shared_warning("other")
+    warnings = [
+        warning.model_copy(update={"message": f"Warning {number}. " + 40 * "long text "})
+        for number in range(8)
+    ]
+    panel.set_analysis(panel.analysis, warnings)
+    # The label gets its new height in the first pass and the scroll area its range in the next.
+    for _pass in range(3):
+        QApplication.processEvents()
+    assert len(_warning_items(panel.warnings_label.text())) == len(warnings)
+    assert panel.height() == 200
+    assert bar.value() == 0
+    label = panel.warnings_label
+    assert label.height() >= label.heightForWidth(label.width())  # nothing is cut off
+    assert bar.maximum() > before
+    bar.setValue(bar.maximum())
+    assert label.visibleRegion().boundingRect().bottom() == label.height() - 1
+
+
 # -- a parting height typed without Enter ----------------------------------------------
 
 
@@ -1297,6 +1551,10 @@ def _type_height(window: MainWindow, text: str) -> None:
     """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
     from PySide6.QtTest import QTest
 
+    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
+    # probably because of another window. The focus and the shortcuts need the active window.
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
     spin = window.parting_plane_panel.offset_spin
     spin.setFocus()
     assert spin.hasFocus()
@@ -1369,3 +1627,84 @@ def test_a_typed_parting_height_is_kept_when_alt_and_a_letter_press_a_button(
     key = getattr(Qt.Key, f"Key_{letter.upper()}")
     _press_in_height_field(window, key, Qt.KeyboardModifier.AltModifier, job)
     _assert_height_taken_over(window)
+
+
+def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.hot_spot_convergence import (
+        NECK_RADIUS_CHANGE_QUANTITY,
+        NECK_RADIUS_UNCHECKED_QUANTITY,
+        NECK_UNMATCHED_QUANTITY,
+    )
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    assert "Result: every hot spot has a counterpart" in panel.convergence_label.text()
+    (neck,) = result.comparison.necks
+    warnings = tuple(
+        RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (NECK_RADIUS_CHANGE_QUANTITY, 0.0025),
+            (NECK_UNMATCHED_QUANTITY, 0.0035),
+            (NECK_RADIUS_UNCHECKED_QUANTITY, 3.0),
+        )
+    )
+    lost = replace(neck, fine_way_m=0.0, fine_radius_m=None, warning=warnings[1])
+    panel.set_convergence(
+        replace(result, comparison=replace(result.comparison, necks=(lost,), warnings=warnings))
+    )
+    text = panel.convergence_label.text()
+    assert "Result: the necks depend on the grid." in text
+    changed, unmatched, unchecked = _warning_items(text)
+    assert changed.startswith(
+        "When the voxel spacing is halved, the radius of a neck changes by 2.5 mm, "
+    )
+    assert unmatched.startswith(
+        "A neck with a radius of 3.5 mm found at one voxel spacing does not exist at the other"
+    )
+    assert "was not checked (necks: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    text = panel.convergence_label.text()
+    assert "Wynik: przewężenia zależą od siatki." in text
+    changed, unmatched, unchecked = _warning_items(text)
+    assert "promień przewężenia zmienia się o 2,5 mm" in changed
+    assert "Przewężenie o promieniu 3,5 mm" in unmatched
+    assert "(przewężenia: 3)" in unchecked
+
+
+def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_QUANTITY,
+        FEEDING_FED_ON_ONE_GRID_QUANTITY,
+        FEEDING_ROUTES_UNCHECKED_QUANTITY,
+    )
+    from mrfoundry.project import AnalysisWarning
+
+    warnings = [
+        AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
+            (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
+        )
+    ]
+    message = analyzed.field_panel.warning_message
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "feeding route of a zone changes by 12.5 mm, more than" in changed
+    assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
+    assert "was not checked (zones: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
+    assert "(strefy: 3)" in unchecked

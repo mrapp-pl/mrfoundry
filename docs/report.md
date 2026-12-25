@@ -22,8 +22,9 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
-The report describes the project **as saved in its file**. In the desktop app, an analysis that
-was run but not saved yet is not in it.
+The report describes the project **as saved in its file**. In the desktop app, a change of the mold
+top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
+asks "Save them before exporting?" and leaves the change out only after "Export saved version".
 
 ## Sections
 
@@ -132,22 +133,23 @@ and when the project has no casting model. The "Project" table counts these anal
 
 | Row | Meaning |
 | --- | --- |
-| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v4`. |
+| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v5`. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
-| Grid | The voxel grid size, for example `21 x 15 x 9 voxels`. |
+| Grid | The voxel grid size, for example `20 x 14 x 8 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
 | Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
-| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v2, current v3); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
-| Modulus volume V | The volume used for the modulus, in cm3. |
+| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v3, current v4); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Modulus volume V | The volume used for the modulus, in cm3: the metal in the voxels of the casting, or for some models a count of whole voxels (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)). |
+| Modulus volume method | How V was taken: "exact, from the part of every voxel that is metal", or "counted in whole voxels", as in every analysis stored with a modulus method version before 8. From version 8 on a warning of the analysis gives the reason for the count. An exact V says nothing about A: see the unattributed area. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
-| Modulus unattributed area | Casting surface with no region voxel near it, in cm2. |
-| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Compare it with V: the voxel volume approximates the mesh volume, and the difference is an error the modulus carries. |
+| Modulus unattributed area | Casting surface with no region voxel near it, in cm2. It is missing from A, so the stored modulus is too large when it is not 0. With an exact V, the modulus of the casting lies between V / (A + this area) and V / A; above 1 % a warning of the analysis gives both values. |
+| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the two are equal up to rounding unless V is counted in whole voxels (some models with overlapping bodies, and analyses stored before modulus method version 8), and the difference is an error the modulus carries. |
 | Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
 | Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
 | Results file | The path of the stored distance field (`results/distance_field_001.npz`) and its SHA-256, or `none` (for example when the analysis was run with `--no-field`). |
@@ -163,7 +165,9 @@ stored description of the grid as a table with one row per stored value, named b
 path (for example `generation.estimate_passes[0].fill_check.mesh_volume_m3`), in SI units: the
 generator name and version, the shape, spacing and origin, the number of inside cells, the
 SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
-grid pass with its fill check), the voxels required across the wall, and the grid warnings.
+grid pass with its fill check), the voxels required across the wall, the voxel spacing that the
+thin-section warning proposes and whether it was confirmed (`null` without a proposal), and the
+grid warnings.
 Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
@@ -294,8 +298,16 @@ HTML report; the look is plainer. Known limitations:
   honors, so labels do not touch their values.
 - The text and the tables start 15 mm from every edge of the page. The page number is in the
   bottom margin, at the right.
-- `max-width`, `word-break` and the report font are ignored; the default system font is used.
+- `max-width` and `word-break` are ignored. The font is the one that the system gives for the
+  font families of the report (`system-ui`, `sans-serif`), or else the default system font.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
+- The contextual alternates of the font (OpenType feature `calt`) are off. With them, a font such
+  as Inter puts private-use characters into the text of the PDF, so that "SHA-256" or "(0.04 m)"
+  cannot be searched or copied.
+- The standard ligatures of the font (OpenType feature `liga`) are off too. With them, a font such
+  as Lato or Carlito joins "ti" and "tt" into one glyph, which is a control character in the text
+  of the PDF, so that "casting" or "gating" cannot be searched or copied. This also stops
+  "fi" and "fl" from being joined on the page.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
   the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
@@ -306,9 +318,10 @@ HTML report; the look is plainer. Known limitations:
   of the HTML is not drawn: Qt paints a background of a table or cell that is cut by a page
   break down to the foot of the page, over the margin and the page number, so the PDF has the
   frame only (a test renders the block across a page break and checks this).
-- Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
-  `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
-  writing a PDF that shows boxes.
+- Needs a Qt platform with fonts: on Windows and macOS the normal one, on Linux the `offscreen`
+  platform with fontconfig fonts. On Linux `mrf report` and `mrf gating --pdf` use no display,
+  whatever `DISPLAY` and `WAYLAND_DISPLAY` say; a `QT_QPA_PLATFORM` that you set is used instead.
+  With no fonts, `mrf report` fails instead of writing a PDF that shows boxes.
 
 ## Not yet
 

@@ -27,6 +27,10 @@ the warnings of the hot spots, pairs and unmatched hot spots of the convergence 
 :attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
 about the whole casting stands without a name, or with its grid in the convergence check.
 
+The warnings stored with the analysis the zones come from (its import and its grid) are listed
+before those of the hot spot step: a gap closed by the grid, for example, joins two zones, and
+the hot spot step cannot see it. A line that would repeat an earlier one is left out.
+
 Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 """
 
@@ -52,10 +56,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
+from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.modulus import (
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.feeding_zone_rows import (
@@ -66,6 +71,7 @@ from mrfoundry.app.feeding_zone_rows import (
     length_mm_text,
     neck_rows,
     position_mm_texts,
+    without_repeated_wall,
     zone_rows,
 )
 from mrfoundry.app.field_panel import format_spacing_mm
@@ -77,8 +83,13 @@ from mrfoundry.app.side_panel import (
     BodyScrollArea,
     SelectableLabel,
     fit_width_to_body,
+    name_after_panel,
 )
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
@@ -103,8 +114,11 @@ _GRID_H = "h"
 _GRID_H_HALF = "h/2"
 _CASTING_QUANTITIES = frozenset(
     {
-        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
         MODULUS_VOLUME_DEVIATION_QUANTITY,
+        SURFACE_BODIES_QUANTITY,
+        SURFACE_BORDER_WIDTH_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     }
 )
@@ -214,6 +228,7 @@ class FeedingZonePanel(QDockWidget):
             | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._analysis: FeedingZoneAnalysis | None = None
+        self._stored_warnings: tuple[AnalysisWarning, ...] = ()
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._busy = False
@@ -274,6 +289,7 @@ class FeedingZonePanel(QDockWidget):
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setWidget(body)
         self.setWidget(self.scroll_area)
+        name_after_panel(self.scroll_area, self)
         fit_width_to_body(self.scroll_area)
 
         # Several rows may be chosen: they are the riser zones of the feeding routes.
@@ -342,12 +358,19 @@ class FeedingZonePanel(QDockWidget):
         """The feeding routes shown, or ``None``."""
         return self._routes
 
-    def set_analysis(self, analysis: FeedingZoneAnalysis | None) -> None:
+    def set_analysis(
+        self,
+        analysis: FeedingZoneAnalysis | None,
+        stored_warnings: Iterable[AnalysisWarning] = (),
+    ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
+        ``stored_warnings`` are those of the distance-field analysis ``analysis`` was
+        computed from; they are listed before its own.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
+        self._stored_warnings = tuple(stored_warnings)
         self._convergence = None
         self._routes = None
         self.zone_table.clearSelection()
@@ -512,16 +535,23 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def summary_text(self) -> str:
-        """Return the number of zones, the prominence threshold and the time."""
+        """Return the number of zones, the prominence threshold, how the volumes were taken and
+        the time."""
         analysis = self._analysis
         if analysis is None:
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
+        if analysis.volumes.fallback is None:
+            volumes = self.tr("The volumes of the zones are exact.")
+        else:
+            volumes = self.tr(
+                "The volumes of the zones are counted in whole voxels (see the warnings)."
+            )
         return self.tr(
             "Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. "
-            "Computed in {seconds} s."
-        ).format(count=len(analysis.zones), threshold=threshold, seconds=seconds)
+            "{volumes} Computed in {seconds} s."
+        ).format(count=len(analysis.zones), threshold=threshold, volumes=volumes, seconds=seconds)
 
     def necks_text(self) -> str:
         """Return the heading of the neck table, or a note that there are no necks."""
@@ -536,28 +566,46 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def warnings_text(self) -> str:
-        """Return the warnings of the analysis, or a note that there are none."""
+        """Return the stored warnings and those of the zones, or a note that there are none."""
         analysis = self._analysis
         if analysis is None:
             return ""
+        stored = without_repeated_wall(self._stored_warnings, analysis.warnings)
         return self._warning_lines(
-            (warning, self._zone_subject(analysis, warning)) for warning in analysis.warnings
+            [
+                *((warning, None) for warning in stored),
+                *((w, self._zone_subject(analysis, w)) for w in analysis.warnings),
+            ]
         )
 
     def _warning_lines(self, warnings: Iterable[tuple[AnalysisWarning, str | None]]) -> str:
-        """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``)."""
-        lines = []
-        for warning, subject in warnings:
-            text = self.warning_text(warning) if self.warning_text is not None else None
-            sentence = text or warning.message
-            lines.append(f"• {subject}: {sentence}" if subject else f"• {sentence}")
+        """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``).
+
+        The same line is listed once.
+        """
+        return self._warning_list([self._warning_line(*warning) for warning in warnings])
+
+    def _warning_line(self, warning: AnalysisWarning, subject: str | None, note: str = "") -> str:
+        """One warning with what it is about; ``note`` follows the sentence of the app."""
+        text = self.warning_text(warning) if self.warning_text is not None else None
+        # The message of the analysis itself already says what ``note`` says.
+        sentence = " ".join(filter(None, (text, note))) if text else warning.message
+        return f"• {subject}: {sentence}" if subject else f"• {sentence}"
+
+    def _warning_list(self, lines: list[str]) -> str:
         if not lines:
             return self.tr("No warnings.")
-        return "\n".join([self.tr("Warnings:"), *lines])
+        return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
+        """The zone ``warning`` of the zones is about; ``None`` for the whole casting.
+
+        A warning stored with the analysis is about the whole casting: a casting of one zone has
+        the same warning for both, and it is listed once.
+        """
         if warning.quantity in _CASTING_QUANTITIES:
+            return None
+        if any(warning.message == stored.message for stored in self._stored_warnings):
             return None
         for zone in analysis.zones:
             if warning in zone.warnings:
@@ -678,6 +726,8 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
+        elif comparison.hot_spots_agree:
+            lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
         lines.append(self.stored_text())
@@ -717,11 +767,27 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        return self._warning_lines(
-            (analysis_warning(warning), self._route_subject(result, route))
-            for route in result.routes
-            for warning in route.warnings
+        return self._warning_list(
+            [
+                self._warning_line(
+                    analysis_warning(warning),
+                    self._route_subject(result, route),
+                    self._deficit_error_text(route),
+                )
+                for route in result.routes
+                for warning in route.warnings
+            ]
         )
+
+    def _deficit_error_text(self, route: FeedingRoute) -> str:
+        """How much larger the deficit of ``route`` can be; empty when that is not known."""
+        if route.max_deficit_error_m is None:
+            return ""
+        error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
+        return self.tr(
+            "Because of the voxel grid the deficit on this route can be larger, by at most "
+            "{error} mm."
+        ).format(error=self.number(error))
 
     def cost_warning_title(self) -> str:
         """Return the title of the question asked before a large step."""
@@ -777,6 +843,12 @@ class FeedingZonePanel(QDockWidget):
                     "The whole check took about {low} to {high} s on the measurement "
                     "computer for 1 million voxels at h and more; fewer voxels took less."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
+            )
+            parts.append(
+                self.tr(
+                    "The measured shapes have few triangles; a model with many triangles "
+                    "takes longer."
+                )
             )
         memory = self.tr(
             "The memory estimate for the whole check is about {memory} GiB (the highest "
@@ -883,7 +955,7 @@ class FeedingZonePanel(QDockWidget):
                 self.tr("Inversion (mm)"),
                 self.tr(
                     "How much thicker a zone farther from the riser is than a zone nearer to "
-                    "it; empty when the hot spots grow toward the riser"
+                    "it; empty when there is none, or when it is too small for the grid to tell"
                 ),
             ),
         ]

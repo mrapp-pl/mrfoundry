@@ -1,0 +1,148 @@
+"""What the program needs to know about a language to write and to check an answer.
+
+A :class:`Wording` is the only place with words of a language. The rest of the package gets it
+as an argument. :func:`wording_for` gives the wording of a language that has one; an answer in
+any other language would be checked with the wrong words, so there is none.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class PartName:
+    """A part of a casting, e.g. a feeding zone."""
+
+    name: str
+    """Before its number: ``zone``."""
+    of: str
+    """The part after a quantity: ``of zone`` in "modulus of zone 1". Empty for a part that is
+    not worth a name."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Wording:
+    """The words of one language. Two of them are equal only when they are the same object."""
+
+    # Phrases that the program writes. A missing quantity, part, count or tool is shown by its key.
+    decimal_mark: str
+    has_space_before_percent: bool
+    quantities: Mapping[str, str]
+    """The names of the keys of a tool output, without the unit suffix."""
+    parts: Mapping[str, PartName]
+    """The parts by the key of their list or mapping."""
+    of_unknown_part: str
+    """Any other part after a quantity, with ``{}`` for the words of its key."""
+    count: str
+    """The name of the length of a list: ``number of {}``."""
+    counted: Mapping[str, str]
+    """The lists by their keys, as they follow :attr:`count`."""
+    tools: Mapping[str, str]
+    """The names of the tools, by their names in the log."""
+    of_tool: Mapping[str, str]
+    """What the values of a tool belong to when they stand in no part."""
+    yes: str
+    no: str
+    entered: str
+    """The mark of a value that a person entered in the application."""
+    lower_limit: str
+    upper_limit: str
+    see_warning: str
+    outside_range: str
+    warning: str
+    is_outside: str
+    """On a value outside its range, with ``{name}``, ``{value}`` and ``{range}``."""
+    at_least: str
+    at_most: str
+    between: str
+    message: str
+    """The message of a warning, with ``{}`` for it: in quotes, as it can hold any sentence."""
+    no_message: str
+    """Stands in the place of :attr:`message` when a warning has no text."""
+    program_warning: str
+    """A warning of the program, with ``{times}`` and a ``{message}``: :attr:`message`,
+    :attr:`no_message` or :attr:`no_result`."""
+    stored_warning: str
+    """A warning from the project, with ``{times}`` and a ``{message}``: :attr:`message` or
+    :attr:`no_message`."""
+    times: str
+    """How often a warning came, with ``{}`` for the number. It follows the word before
+    ``{times}`` directly, so it starts with its own space or comma. Empty for once."""
+    not_listed: str
+    """The line about warnings from the project that are left out, with ``{}`` for how many."""
+    no_result: str
+    """The message about a tool that only failed, with ``{}`` for its name in the log or
+    :attr:`unknown_tool`."""
+    unknown_tool: str
+    """Stands in :attr:`no_result` in the place of the name of a tool that does not exist."""
+    moved_point: str
+    """How far the entered point of an ingate was moved, with ``{}`` for the value and its name,
+    e.g. ``snap distance of ingate 2: 500 mm``."""
+    radius_bound: str
+    """An inscribed radius was measured from a voxel center, so the true one can be larger, but
+    apart from rounding not smaller. ``{analysis}`` stands for the number of the analysis and
+    ``{value}`` for the bound and its name, e.g. ``inscribed radius of a hot spot too small by at
+    most: 4.00 mm``."""
+    radius_to_voxels: str
+    """An inscribed radius was measured from a voxel center to the voxels outside the casting. It
+    can be too large or too small, and no bound for that is known. ``{analysis}`` stands for the
+    number of the analysis."""
+    radius_without_bound: str
+    """As :attr:`radius_to_voxels`, when the log does not say what was measured to."""
+    joined_zones: str
+    """The two zones that a neck joins, after its number, e.g. ``(zones 1 and 3)``."""
+    neck_bound: str
+    """The radius of a neck was taken from the voxel grid. It can be too small by at most the
+    ``{shortfall}`` and too large by at most the ``{excess}``; both have their names."""
+    neck_without_bound: str
+    """The radius of a neck was taken from the voxel grid. It can be too small or too large, and
+    no bound for that is known. ``{value}`` is the radius with its name."""
+    neck_not_shown: str
+    """The voxel grid does not show that metal connects the two zones of a neck at all.
+    ``{value}`` names the neck, e.g. ``radius of neck 1 (zones 1 and 3): 2.00 mm``."""
+    deficit_bound: str
+    """A deficit of radius on a feeding route was taken from the voxel grid. It can be too large,
+    with no bound given, or too small by at most the ``{value}``, which has its name. A finer grid
+    can give another route, for which the bound does not hold. ``{risers}`` stands for the numbers
+    of the zones selected as having a riser."""
+    deficit_without_bound: str
+    """As :attr:`deficit_bound`, when no bound is known in either direction."""
+    riser_selection: str
+    """The zones that were selected as having a riser, ``{risers}``, for feeding routes."""
+    quote: str
+    """The user's own words, with ``{}`` for them."""
+    run: str
+    """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
+    other_text: str
+    """An input text that is not that of the first calculation, with ``{}`` for its name."""
+    smallest_of: str
+    """The result of a comparison, with ``{}`` for the number of values compared."""
+    largest_of: str
+    ascending_of: str
+    uncertain_order: str
+    """The mark of a comparison of values whose error is not known."""
+    not_compared: str
+    """The mark of a comparison that left out ``{}`` values of the list."""
+    without_value: str
+    """The mark of a comparison of a list where ``{}`` items have no value."""
+    like_it: str
+    """Before a value that is not distinguishable from the smallest or largest one."""
+    like_smaller: str
+    """Before a value that is not distinguishable from one before it in the order."""
+    note: str
+    """The last line of every answer: what was checked and what was not."""
+
+    # The check of the text of the model. Each ``_words`` field is a regular expression of
+    # alternatives, for whole words in lower case.
+    letters: str
+    """The letters of the language, as a range for a regular expression."""
+    suffixes: str
+    """What an apostrophe can add to a word and is no word of its own, e.g. ``s``."""
+    known_words: str
+    """Frequent words that hardly any other language has. Text without them is foreign."""
+    number_words: str
+    unit_words: str
+    judging_words: str
+    """Words that compare, limit or calculate: only a tool may do that."""
+    warning_words: str
+    """Words on warnings, which the program writes itself."""

@@ -317,7 +317,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
-        *_modulus_rows(record.modulus),
+        *_modulus_rows(record.modulus, record.warnings),
         (
             "Voxels required across the wall",
             _exact(
@@ -346,10 +346,11 @@ _WARNINGS_FRAME = "border:3px solid #b00020"
 _WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
 
 
-def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
+def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No warnings.") -> str:
+    """The warnings in full, or ``none_text`` when there are none."""
     items = list(warnings)
     if not items:
-        return '<p class="ok">No warnings.</p>'
+        return f'<p class="ok">{_e(none_text)}</p>'
     # A one-cell table, not a div: Qt rich text (the PDF renderer) draws borders on tables and
     # cells but not on divs. The inline style repeats the class rule for that renderer.
     lines = [
@@ -499,13 +500,24 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "orientation in CAD."
         ),
         "overlapping_shells": (
-            "Separate bodies of the model overlap; the analysis uses their union, but the "
-            "volume of the surface counts the overlap more than once. Merge the bodies in "
-            "CAD if they form one casting."
+            "Separate bodies of the model overlap; the analysis uses their union, but the volume "
+            "of the surface is not that of the union. If a body inside another one is meant as a "
+            "void, its normals must point into the void, or it is filled with metal; do not merge "
+            "it. Merge the other bodies in CAD if they form one casting."
         ),
         "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
         "unit_unknown": (
             "The file declares no length unit or inconsistent units; an assumption was made."
+        ),
+        "hidden_bodies": (
+            "The file has bodies that are hidden in CAD; they were read as part of the "
+            "casting. If they do not belong to it, delete them in CAD and export the model "
+            "again."
+        ),
+        "several_representations": (
+            "The file has a part with two shape representations in the same place; both were "
+            "read. If they show the same part, the model has it twice: export the part again "
+            "with only one of them."
         ),
     }
 )
@@ -515,6 +527,11 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
 _UNRESOLVED_SOLID_QUANTITIES = frozenset(
     {"voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"}
 )
+# Mirror mrfoundry.app.modulus_text.FIRST_EXACT_VOLUME_VERSION and the values of
+# mrfoundry.analysis.modulus.MODULUS_VOLUME_COUNTED_QUANTITIES (the report does not depend on
+# mrf-analysis); a test in mrf-app keeps them equal.
+_FIRST_EXACT_VOLUME_VERSION = "8"
+_VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
 _Row = tuple[str, str, str, str]
 
 
@@ -1113,27 +1130,40 @@ def _wall_not_determined(record: AnalysisRecord) -> bool:
 # Mirrors mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY (the report does not depend on
 # mrf-mesh); a test compares them.
 _VOXELS_ACROSS_WALL_QUANTITY: Final = "voxels_across_thinnest_wall"
+# Significant digits of a voxel count, and the decimals a flagged count starts with where these
+# digits would show it as the minimum. Both mirror mrfoundry.app.wall_text (this package must not
+# import the app); a test in mrf-app compares the texts.
 _VOXEL_COUNT_DIGITS: Final = 3
+_VOXEL_COUNT_DECIMALS: Final = 2
 
 
 def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
-    """The voxels across the thinnest wall, with three significant digits or more.
+    """The voxels across the thinnest wall: three significant digits, more when too few.
 
-    As in the app and the CLI (mrfoundry.app.wall_text.voxels_across_wall_text): a count that
-    the analysis flags as too few never reads as the required minimum, so it gets more digits
-    until the shown number is below it (``3.996`` against 4, not ``4``). A count without that
-    warning passed the check and is only rounded, also a hair below the minimum (``3.9999999``
-    reads ``4``).
+    The same digits as in the ``mrf`` command and the mesh figures of the app
+    (mrfoundry.app.wall_text.voxels_across_significant_text): a count that the analysis flags
+    as too few never reads as the required minimum. Where three significant digits would show
+    it so, it has two decimals, or more until the shown number is below the minimum (``3.996``
+    against 4, not ``4``; ``999.92`` against 1000). A count without that warning passed the
+    check and is only rounded, also a hair below the minimum (``3.9999999`` reads ``4``).
+
+    The info line of the app differs on purpose: it has one decimal
+    (mrfoundry.app.wall_text.voxels_across_wall_text), so 10 voxels read ``10`` here and
+    ``10.0`` there, and a flagged count below the minimum always has at least two decimals
+    (3.5 reads ``3.50`` there).
     """
+    text = format_significant(voxels, _VOXEL_COUNT_DIGITS)
     minimum = record.min_voxels_across_wall
     flagged = any(w.quantity == _VOXELS_ACROSS_WALL_QUANTITY for w in record.warnings)
-    if flagged and voxels < minimum:
-        for digits in range(_VOXEL_COUNT_DIGITS, _ROUND_TRIP_DIGITS):
-            text = format_significant(voxels, digits)
-            if float(text) < minimum:
-                return text
-        return format_significant(voxels, _ROUND_TRIP_DIGITS)
-    return format_significant(voxels, _VOXEL_COUNT_DIGITS)
+    if not (flagged and voxels < minimum):
+        return text
+    # This ends: with enough decimals the text is the exact value of the float. A count above
+    # zero does not read as zero either, which a minimum far below 0.01 would allow.
+    decimals = _VOXEL_COUNT_DECIMALS
+    while not float(text) < minimum or (voxels > 0.0 and float(text) == 0.0):
+        text = f"{voxels:.{decimals}f}"
+        decimals += 1
+    return text
 
 
 def _wall(record: AnalysisRecord) -> str:
@@ -1165,7 +1195,19 @@ def _area(area_m2: float) -> str:
     return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
 
 
-def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
+def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
+    """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
+    if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
+        return "counted in whole voxels"
+    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
+    if any((w.quantity or "").startswith(prefix) for w in warnings):
+        return "counted in whole voxels (the warnings give the reason)"
+    return "exact, from the part of every voxel that is metal"
+
+
+def _modulus_rows(
+    modulus: ModulusRecord | None, warnings: Iterable[AnalysisWarning]
+) -> list[tuple[str, str]]:
     """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
@@ -1188,6 +1230,7 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
         *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),
+        ("Modulus volume method", _modulus_volume_method(modulus, warnings)),
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
         ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),

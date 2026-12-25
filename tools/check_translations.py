@@ -3,11 +3,24 @@
 Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from them (see
 ``mrfoundry.app.translation_build``). This check, run in CI, fails when a ``.ts`` file:
 
-* misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it),
+* misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it); the same text
+  with another disambiguation (``<comment>``) is another message,
+* has a plural message (``numerus="yes"``) for a text that ``pyside6-lupdate`` does not write as
+  a plural, or the other way round,
+* has a plural message with fewer forms than ``pyside6-lupdate`` writes for the language of the
+  file,
 * still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
 * has a message that is not translated (``unfinished``, or a translation that is empty or
   holds only whitespace),
 * is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
+
+The code is compared as ``pyside6-lupdate`` reads it. When the code uses one text both with and
+without a number, it writes one message, a plural only if the first call it reads has a number;
+give one of the calls a disambiguation. It does not update a file without a known ``language``,
+so such a file is not compared with the code.
+
+It also fails when the code has a ``tr()`` call inside an f-string: ``pyside6-lupdate`` misses
+most of these calls, so the text could stay untranslated without any other problem reported.
 
 A directory without ``.ts`` files, or without ``*.py`` modules to read the ``tr()`` texts
 from, is a problem too: the check could not compare anything.
@@ -23,17 +36,20 @@ Without arguments it checks ``packages/mrf-app/src/mrfoundry/app/i18n``. Exit co
 every ``.ts`` file is complete, 1 otherwise.
 """
 
+import ast
 import shutil
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import NamedTuple, TypeIs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_I18N_DIRS = (REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n",)
 _DEFAULT_SOURCE_LANGUAGE = "en"
 _GONE = ("vanished", "obsolete")
+_TR_FUNCTIONS = ("tr", "QT_TR_NOOP", "QT_TRANSLATE_NOOP")
 
 
 def _qt_tool(name: str) -> str:
@@ -70,8 +86,38 @@ def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
         raise _CheckError(f"{reported_as or ts_path}: cannot be read: {error}") from error
 
 
-def _messages(root: ET.Element) -> list[tuple[str, str, ET.Element]]:
-    """Return ``(context, source, translation element)`` for every message of a ``.ts`` root."""
+class _Message(NamedTuple):
+    """One message of a ``.ts`` file."""
+
+    context: str
+    source: str
+    comment: str
+    """The disambiguation, empty when the message has none."""
+    is_plural: bool
+    translation: ET.Element
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """What identifies the message, for ``pyside6-lupdate`` and for ``QTranslator``."""
+        return self.context, self.source, self.comment
+
+    @property
+    def is_gone(self) -> bool:
+        """Whether the message is marked as no longer in the code."""
+        return self.translation.get("type") in _GONE
+
+    @property
+    def form_count(self) -> int:
+        """The number of plural forms of the translation."""
+        return len(self.translation.findall("numerusform"))
+
+    def __str__(self) -> str:
+        comment = f" (disambiguation {self.comment!r})" if self.comment else ""
+        return f"{self.context}: {self.source!r}{comment}"
+
+
+def _messages(root: ET.Element) -> list[_Message]:
+    """Return every message of a ``.ts`` root."""
     result = []
     for context in root.iter("context"):
         name = context.findtext("name", default="")
@@ -79,12 +125,68 @@ def _messages(root: ET.Element) -> list[tuple[str, str, ET.Element]]:
             translation = message.find("translation")
             if translation is None:
                 translation = ET.Element("translation", {"type": "unfinished"})
-            result.append((name, message.findtext("source", default=""), translation))
+            result.append(
+                _Message(
+                    context=name,
+                    source=message.findtext("source", default=""),
+                    comment=message.findtext("comment", default=""),
+                    is_plural=message.get("numerus") == "yes",
+                    translation=translation,
+                )
+            )
     return result
 
 
 def _code_sources(i18n_dir: Path) -> list[Path]:
     return sorted(i18n_dir.parent.glob("*.py"))
+
+
+def _is_tr_call(node: ast.AST) -> TypeIs[ast.Call]:
+    """Return whether ``node`` is a call that marks a text for translation.
+
+    ``translate`` counts only with a context and a text, one of them a string literal, as in
+    ``QCoreApplication.translate``: ``str.translate`` takes one argument and
+    ``QPainter.translate`` takes numbers.
+    """
+    if not isinstance(node, ast.Call):
+        return False
+    function = node.func
+    if isinstance(function, ast.Attribute):
+        name = function.attr
+    elif isinstance(function, ast.Name):
+        name = function.id
+    else:
+        return False
+    if name == "translate":
+        arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+        return len(arguments) > 1 and any(
+            isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+            for argument in arguments
+        )
+    return name in _TR_FUNCTIONS
+
+
+def _tr_in_f_strings(path: Path) -> list[str]:
+    """Return one message per ``tr()`` call inside an f-string of the module ``path``."""
+    try:
+        tree = ast.parse(path.read_bytes())
+    except OSError as error:
+        return [f"{path}: cannot be read: {error}"]
+    except (SyntaxError, ValueError) as error:
+        return [f"{path}: is not valid Python: {error}"]
+    # By position: an f-string inside another one is walked twice.
+    calls = {
+        (node.lineno, node.col_offset): ast.unparse(node)
+        for f_string in ast.walk(tree)
+        if isinstance(f_string, ast.JoinedStr)
+        for node in ast.walk(f_string)
+        if _is_tr_call(node)
+    }
+    return [
+        f"{path}:{line}:{column + 1}: {call} is inside an f-string, where "
+        "pyside6-lupdate can miss it; move the call out of the f-string"
+        for (line, column), call in sorted(calls.items())
+    ]
 
 
 def _run_qt_tool(source: Path, name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -158,18 +260,17 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     problems: list[str] = []
     root = _parse(source)
     messages = _messages(root)
-    for context, text, translation in messages:
-        kind = translation.get("type")
-        if kind in _GONE:
-            problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
+    for message in messages:
+        kind = message.translation.get("type")
+        if message.is_gone:
+            problems.append(f"{source}: {message} is no longer in the code ({kind})")
         elif kind is not None:
-            problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
-        elif _is_blank(translation):
-            problems.append(f"{source}: {context}: {text!r} has an empty translation")
-    known = {(context, text): tr.get("type") for context, text, tr in messages}
+            problems.append(f"{source}: {message} is not finished ({kind})")
+        elif _is_blank(message.translation):
+            problems.append(f"{source}: {message} has an empty translation")
     if code:
         try:
-            problems += _compare_with_code(source, root, code, tmp_dir, known)
+            problems += _compare_with_code(source, root, code, tmp_dir, messages)
         except _CheckEnded as error:
             return [*problems, str(error)]
         except _CheckError as error:
@@ -190,20 +291,46 @@ def _compare_with_code(
     root: ET.Element,
     code: list[Path],
     tmp_dir: Path,
-    known: dict[tuple[str, str], str | None],
+    messages: list[_Message],
 ) -> list[str]:
     """Return the ``tr()`` texts that differ between the code and ``source``.
 
+    ``messages`` are the messages of ``source``. The copy updated by ``pyside6-lupdate`` says
+    what the code needs: which messages, which of them are plurals and with how many forms.
     Raise ``_CheckError`` when ``pyside6-lupdate`` fails or writes a file that is not XML.
     """
     problems: list[str] = []
     updated = _updated_copy(source, root, code, tmp_dir)
     updated_root = _parse(updated, reported_as=f"{source}: the file written by pyside6-lupdate")
-    for context, text, translation in _messages(updated_root):
-        if (context, text) not in known:
-            problems.append(f"{source}: {context}: {text!r} is in the code but not in the file")
-        elif translation.get("type") in _GONE and known[(context, text)] not in _GONE:
-            problems.append(f"{source}: {context}: {text!r} is no longer in the code")
+    known: dict[tuple[str, str, str], list[_Message]] = {}
+    for message in messages:
+        known.setdefault(message.key, []).append(message)
+    for needed in _messages(updated_root):
+        if needed.key not in known:
+            problems.append(f"{source}: {needed} is in the code but not in the file")
+            continue
+        # The caller reports the messages that are marked as gone in the file.
+        present = [message for message in known[needed.key] if not message.is_gone]
+        if needed.is_gone:
+            if present:
+                problems.append(f"{source}: {needed} is no longer in the code")
+            continue
+        for message in present:
+            if needed.is_plural and not message.is_plural:
+                problems.append(
+                    f"{source}: {message} is not a plural in the file, "
+                    "but pyside6-lupdate reads a plural in the code"
+                )
+            elif message.is_plural and not needed.is_plural:
+                problems.append(
+                    f"{source}: {message} is a plural in the file, "
+                    "but pyside6-lupdate does not read a plural in the code"
+                )
+            elif message.form_count < needed.form_count:
+                problems.append(
+                    f"{source}: {message} has {message.form_count} plural form(s), "
+                    f"the language needs {needed.form_count}"
+                )
     return problems
 
 
@@ -218,6 +345,8 @@ def check_directory(i18n_dir: Path) -> list[str]:
         problems.append(
             f"{i18n_dir.parent}: no *.py files, so the tr() texts of the code were not compared"
         )
+    for path in code:
+        problems += _tr_in_f_strings(path)
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             problems += check_file(source, code, Path(tmp))
@@ -232,7 +361,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         print(
-            "Update the .ts files with pyside6-lupdate and translate every entry "
+            "Fix the code where a line above names a .py file. Then update the .ts files with "
+            "pyside6-lupdate and translate every entry "
             "(see mrfoundry.app.languages).",
             file=sys.stderr,
         )

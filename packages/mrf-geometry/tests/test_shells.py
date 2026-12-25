@@ -1,15 +1,21 @@
 """Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
 
+import itertools
+
 import numpy as np
 import pytest
 import trimesh
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
+    MaterialBoundary,
+    Shell,
     ShellRole,
+    ShellStructure,
+    covered_by_own_shell,
     find_shells,
     on_material_boundary,
     overlapping_shells,
@@ -319,6 +325,135 @@ def test_crossing_bars_are_reported() -> None:
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
 
 
+def _split_box(lo_m: ArrayLike, hi_m: ArrayLike, diagonals: tuple[int, ...]) -> Part:
+    """An axis-aligned box; each entry of ``diagonals`` picks one of the two ways to split a
+    face into triangles, in the order -x, +x, -y, +y, -z, +z."""
+    lo, hi = np.asarray(lo_m), np.asarray(hi_m)
+    corners = np.array(list(itertools.product([0.0, 1.0], repeat=3)))
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    faces: list[tuple[int, int, int]] = []
+    for (a, b, c, d), other in zip(quads, diagonals, strict=True):
+        faces += [(a, b, d), (b, c, d)] if other else [(a, b, c), (a, c, d)]
+    return lo + corners * (hi - lo), np.array(faces)
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_symmetric_crossing_bars_are_reported_for_every_split_of_the_side_faces(
+    rotated: bool,
+) -> None:
+    # Issue #2254: 120 x 20 x 20 mm and 20 x 120 x 20 mm, crossing at the center. In 2 of the
+    # 16 splits of the crossing side faces every crossing lies on an edge of a triangle, and no
+    # test point of one bar lies in the other.
+    rotation = Rotation.random(random_state=np.random.default_rng(2254)).as_matrix()
+    missed = []
+    for split in itertools.product([0, 1], repeat=4):
+        bars = _mesh(
+            _split_box([-0.06, -0.01, -0.01], [0.06, 0.01, 0.01], (0, 0, *split[:2], 0, 0)),
+            _split_box([-0.01, -0.06, -0.01], [0.01, 0.06, 0.01], (*split[2:], 0, 0, 0, 0)),
+        )
+        vertices = bars.vertices_m @ rotation.T if rotated else bars.vertices_m
+        mesh = SurfaceMesh.from_arrays(vertices, bars.faces)
+        assert mesh.is_watertight
+        if overlapping_shells(mesh, find_shells(mesh)) != (0, 1):
+            missed.append(split)
+    assert missed == []
+
+
+def _box_with_face_centers() -> Part:
+    """A 100 mm box with a vertex in the center of every face, on which four triangles meet."""
+    corners, faces = _box_100mm()
+    normals = np.cross(
+        corners[faces[:, 1]] - corners[faces[:, 0]], corners[faces[:, 2]] - corners[faces[:, 0]]
+    )
+    vertices, triangles = [corners], []
+    for axis, sign in itertools.product(range(3), (1.0, -1.0)):
+        side = faces[sign * normals[:, axis] > 0.0]
+        directed = {(int(f[i]), int(f[(i + 1) % 3])) for f in side for i in range(3)}
+        center = 8 + len(vertices) - 1
+        vertices.append(corners[np.unique(side)].mean(axis=0)[None])
+        triangles += [(i, j, center) for i, j in directed if (j, i) not in directed]
+    return np.vstack(vertices), np.array(triangles)
+
+
+@pytest.mark.parametrize(
+    ("start_m", "end_m", "passes"),
+    [
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.15), True),
+        ((0.02, 0.02, 0.05), (0.02, 0.02, 0.15), True),
+        ((0.05, 0.04, 0.05), (0.15, 0.04, 0.15), True),
+        ((0.05, 0.05, 0.05), (0.15, 0.15, 0.15), True),
+        ((0.05, 0.04, 0.15), (0.15, 0.04, 0.05), False),
+        ((0.05, 0.05, 0.15), (0.15, 0.15, 0.05), False),
+        ((0.05, 0.04, 0.1), (0.15, 0.04, 0.1), False),
+        ((0.02, 0.02, 0.1), (0.02, 0.02, 0.15), False),
+        # Past the face by more than the tolerance of 1e-10 m, but not by the offset of 1e-7 m.
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.1 + 1e-8), False),
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.1 + 1e-6), True),
+    ],
+    ids=[
+        "corner-in-a-flat-face",
+        "edge-in-a-flat-face",
+        "out-through-a-box-edge",
+        "out-through-a-box-corner",
+        "grazes-a-box-edge",
+        "grazes-a-box-corner",
+        "runs-in-a-face",
+        "ends-on-a-face",
+        "ends-within-the-offset-of-a-face",
+        "ends-just-past-the-offset-of-a-face",
+    ],
+)
+def test_an_edge_passes_through_a_border_only_from_one_side_to_the_other(
+    start_m: ArrayLike, end_m: ArrayLike, passes: bool
+) -> None:
+    # Issue #2254: every line here meets the surface on an edge or a corner of its triangles.
+    vertices, faces = _box_with_face_centers()
+    box = shells_module._ShellGeometry(vertices, faces, vertices[faces], 1.0)
+    for ends in ((start_m, end_m), (end_m, start_m)):
+        segments = np.repeat(np.array([ends], dtype=np.float64), len(faces), axis=0)
+        every_face = np.arange(len(faces))
+        assert shells_module._pierces(segments, box, every_face, 1e-10, 1e-7) is passes
+
+
+def test_a_crossing_at_a_corner_of_many_triangles_is_tested_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An edge that grazes the tip of a cone is paired with every triangle at the tip. Testing
+    # each pair against all those triangles would cost the square of their number.
+    count = 100
+    angle = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False)
+    rim = np.column_stack([0.05 * np.cos(angle), 0.05 * np.sin(angle), np.zeros(count)])
+    vertices = np.vstack([[[0.0, 0.0, 0.1]], rim])
+    index = np.arange(count)
+    faces = np.column_stack([np.zeros_like(index), 1 + index, 1 + (index + 1) % count])
+    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces], 1.0)
+    segments = np.repeat(np.array([[[-0.1, 0.0, 0.15], [0.1, 0.0, 0.05]]]), count, axis=0)
+    tested = []
+    original = shells_module._sides
+
+    def counting(
+        segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    ) -> NDArray[np.int64]:
+        tested.append(len(segments))
+        return original(segments, triangles, tolerance_m)
+
+    monkeypatch.setattr(shells_module, "_sides", counting)
+    assert not shells_module._pierces(segments, cone, index, 1e-10, 1e-7)
+    assert tested == [count, count]
+
+
+def test_bodies_that_touch_along_crossing_edges_are_not_reported() -> None:
+    # Two square bars, each standing on an edge, one across the other: edge on edge.
+    turned = Rotation.from_euler("x", 45, degrees=True).as_matrix()
+    vertices, faces = _box([-0.06, -0.01, -0.01], [0.06, 0.01, 0.01])
+    lower = vertices @ turned.T
+    upper = lower[:, [1, 0, 2]] + [0.0, 0.0, 2.0 * lower[:, 2].max()]
+    mesh = _mesh((lower, faces), (upper, faces[:, ::-1]))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert overlapping_shells(mesh, structure) == ()
+
+
 def test_body_inside_another_body_is_reported() -> None:
     # A riser modeled wholly inside the casting, normals outwards: a second body.
     mesh = _mesh(_box_100mm(), _box([0.03, 0.03, 0.03], [0.07, 0.07, 0.07]))
@@ -389,11 +524,274 @@ def test_several_inverted_bodies_are_counted() -> None:
     assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
 
 
+@pytest.mark.parametrize("edge_m", [0.03, 0.05, 0.051])
+def test_only_the_inverted_one_of_two_bodies_is_named_whatever_the_sizes(edge_m: float) -> None:
+    # Issue #2252: next to a correct cube smaller than the inverted one of 0.05 m, the warning
+    # said that the whole surface points inwards. Flipping it would invert the correct cube.
+    mesh = _mesh(
+        _box([0.0] * 3, [edge_m] * 3), _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True)
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+    assert f"the bodies enclose {edge_m**3 + 0.05**3:.6g} m3" in warning.message
+
+
+def test_all_bodies_inverted_is_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(
+        _box([0.0] * 3, [0.03] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
+def test_equal_bodies_of_opposite_orientation_are_not_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(_box([0.0] * 3, [1.0] * 3), _box([2.0] * 3, [3.0] * 3, inward=True))
+    assert mesh.volume_m3 == 0.0
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+
+
+def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A double-sided triangle. Its volume is zero, but the volume of the surface is summed from
+    # another origin than that of the shell and can be rounded to a value above zero. The value is
+    # set here, because the rounding differs between platforms.
+    corners_m = np.array([[0.1, 0.2, 0.3], [0.15, 0.21, 0.3], [0.1, 0.27, 0.3]])
+    mesh = SurfaceMesh.from_arrays(corners_m, np.array([[0, 1, 2], [0, 2, 1]]))
+    monkeypatch.setattr("mrfoundry.geometry.surface_mesh._signed_volume_m3", lambda surface: 1e-22)
+    assert find_shells(mesh).shells[0].volume_m3 == 0.0
+    (warning,) = [
+        found
+        for found in check_surface_mesh(mesh, source_unit="m")
+        if found.code is ImportWarningCode.INVERTED
+    ]
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
 def test_void_is_not_an_inverted_body() -> None:
     # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
     mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
     assert [shell.role for shell in find_shells(mesh).shells] == [ShellRole.BODY, ShellRole.VOID]
     assert _codes(mesh) == set()
+
+
+def _flipped(mesh: SurfaceMesh) -> SurfaceMesh:
+    """The same surface with every normal reversed (a common export error)."""
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1], merge_vertices=False)
+
+
+def test_inverted_hollow_body_keeps_its_void() -> None:
+    # Issue #1612: with every normal reversed the void shell has the positive volume. It was
+    # taken for a body and the void was filled.
+    correct = _mesh(_box_100mm(), _box([0.02] * 3, [0.08] * 3, inward=True))
+    mesh = _flipped(correct)
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    # The volumes keep the sign of the orientation in the file.
+    assert [shell.volume_m3 for shell in structure.shells] == pytest.approx([-0.001, 0.06**3])
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3, rel=1e-12)
+    assert np.all(structure.face_weights == -1)
+    assert overlapping_shells(mesh, structure) == ()
+    # Only the orientation is wrong: there are no bodies to merge in CAD.
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+    points = mesh.triangles_m.mean(axis=1)
+    assert on_material_boundary(mesh, structure, points, np.arange(len(points))).all()
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        # A body in a void, which has a void of its own.
+        (
+            _box_100mm(),
+            _box([0.01] * 3, [0.09] * 3, inward=True),
+            _box([0.02] * 3, [0.08] * 3),
+            _box([0.03] * 3, [0.07] * 3, inward=True),
+        ),
+        # The void shell first in the file.
+        (_box([0.02] * 3, [0.08] * 3, inward=True), _box_100mm()),
+        # A hollow body next to a solid one.
+        (_box_100mm(), _box([0.02] * 3, [0.08] * 3, inward=True), _box_100mm(dx_m=0.2)),
+        # Two overlapping bodies, one of them hollow.
+        (_box_100mm(), _box([0.02] * 3, [0.04] * 3, inward=True), _box_100mm(dx_m=0.05)),
+        # Bodies without a void.
+        (_box_100mm(), _box_100mm(dx_m=0.2)),
+        (_box_100mm(), _box([0.03] * 3, [0.07] * 3)),
+    ],
+    ids=[
+        "nested",
+        "void-first",
+        "hollow-and-solid",
+        "overlapping",
+        "two-solids",
+        "body-in-body",
+    ],
+)
+def test_a_wholly_inverted_model_has_the_roles_of_the_correct_one(parts: tuple[Part, ...]) -> None:
+    correct = _mesh(*parts)
+    inverted = _flipped(correct)
+    expected, structure = find_shells(correct), find_shells(inverted)
+    assert [s.role for s in structure.shells] == [s.role for s in expected.shells]
+    assert structure.material_volume_m3 == pytest.approx(expected.material_volume_m3, rel=1e-12)
+    assert overlapping_shells(inverted, structure) == overlapping_shells(correct, expected)
+    assert _codes(inverted) == _codes(correct) | {ImportWarningCode.INVERTED}
+
+
+def test_correct_hollow_body_next_to_a_larger_inverted_one_keeps_its_void() -> None:
+    # The signed volume of the surface is negative, but the model is not inverted as a
+    # whole: the hollow body is correct, and flipping it would fill its void.
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.08] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2], inward=True),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    roles = [shell.role for shell in structure.shells]
+    assert roles == [ShellRole.BODY, ShellRole.VOID, ShellRole.BODY]
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3 + 0.008, rel=1e-12)
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
+
+
+def test_correct_riser_sunk_into_an_inverted_casting_stays_a_body() -> None:
+    # The signed volume is negative and most of the riser lies inside the casting, but it
+    # reaches out of it, so it is no void: flipping would cut it out of the casting.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02, 0.02, 0.04], [0.08, 0.08, 0.12]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_inverted_hollow_body_next_to_a_correct_one_is_not_flipped() -> None:
+    # The void lies inside the inverted body, but the small correct body does not, so the model
+    # is not inverted as a whole and keeps the roles of the file: the void counts as a body.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02] * 3, [0.08] * 3),
+        _box([0.2, 0.0, 0.0], [0.22, 0.02, 0.02]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] * 3
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_open_inverted_surface_is_not_flipped() -> None:
+    # A shell with a hole encloses no volume, so its sign says nothing about the model.
+    outer_vertices, outer_faces = _box_100mm()
+    inner_vertices, inner_faces = _box([0.02] * 3, [0.08] * 3, inward=True)
+    correct = _mesh((outer_vertices, outer_faces[1:]), (inner_vertices, inner_faces))
+    structure = find_shells(_flipped(correct))
+    assert structure.oriented
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+
+
+def _overlap_text(*parts: Part) -> str:
+    warnings = check_surface_mesh(_mesh(*parts), source_unit="mm")
+    (text,) = (w.message for w in warnings if w.code is ImportWarningCode.OVERLAPPING_SHELLS)
+    return text
+
+
+BLOCK = _box([0.0, 0.0, 0.0], [0.12, 0.08, 0.04])
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        pytest.param([BLOCK], id="in one body"),
+        pytest.param(
+            [
+                _box([0.0, 0.0, 0.0], [0.07, 0.08, 0.04]),
+                _box([0.05, 0.0, 0.0], [0.12, 0.08, 0.04]),
+            ],
+            id="in the union of two bodies",
+        ),
+    ],
+)
+def test_a_void_with_wrong_normals_is_named_before_the_advice_to_merge(bodies: list[Part]) -> None:
+    # Issue #2522: the void is filled as a second body, and merging the bodies deletes it.
+    text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]))
+    advice = (
+        "a void whose normals point the wrong way is filled with metal",
+        "its normals must point into the void: reverse them if they do not",
+        "do not merge it, which would delete it",
+        "merge the other bodies in CAD if they form one casting",
+    )
+    places = [text.index(part) for part in advice]
+    assert places == sorted(places)
+    assert text.startswith(f"{len(bodies) + 1} of the {len(bodies) + 1} closed shells")
+    assert "is not that of the union" in text
+    assert "first correct" not in text
+
+
+def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None:
+    # The normals of the void are right, and turning them would leave it filled.
+    vertices, faces = BLOCK
+    void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True)
+    text = _overlap_text((vertices, faces[:, ::-1]), void, _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2]))
+    first = text.index("first correct the bodies whose normals point inwards")
+    assert first < text.index("its normals must point")
+
+
+def test_one_inverted_body_of_two_that_overlap_is_to_be_corrected_first() -> None:
+    # Sunk by less than half: deeper, it would be taken for a void.
+    vertices, faces = _box([0.1, 0.02, 0.01], [0.2, 0.06, 0.03])
+    text = _overlap_text(BLOCK, (vertices, faces[:, ::-1]))
+    assert text.startswith("2 of the 2 closed shells")
+    assert "first correct the bodies whose normals point inwards" in text
+    assert text.endswith("and import the model again")
+
+
+def test_an_inverted_body_that_overlaps_nothing_does_not_change_the_text() -> None:
+    vertices, faces = _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05])
+    text = _overlap_text(
+        BLOCK, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]), (vertices, faces[:, ::-1])
+    )
+    assert text.startswith("2 of the 3 closed shells")
+    assert "first correct" not in text
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        pytest.param(
+            [
+                _box([0.0, 0.0, 0.0], [0.07, 0.08, 0.04]),
+                _box([0.05, 0.0, 0.0], [0.12, 0.08, 0.04]),
+            ],
+            id="void in the union of two bodies",
+        ),
+        pytest.param([BLOCK, _box([0.05, 0.01, 0.005], [0.06, 0.07, 0.035])], id="rib"),
+    ],
+)
+def test_a_sound_void_that_overlaps_is_not_to_be_turned(bodies: list[Part]) -> None:
+    # Its volume is negative as it has to be: turning it would fill it again.
+    text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True))
+    assert "first correct" not in text
+    assert "reverse them if they do not" in text
+
+
+@pytest.mark.parametrize("low_m", [0.04, 0.02], ids=["loose", "on the wall of the void"])
+def test_a_body_in_a_sound_void_gives_no_warning(low_m: float) -> None:
+    void = _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True)
+    core = _box([low_m, 0.04, 0.04], [0.06, 0.06, 0.06])
+    hole = _box([0.045, 0.045, 0.045], [0.055, 0.055, 0.055], inward=True)
+    for inner in ((), (core,), (core, hole)):
+        assert _codes(_mesh(_box_100mm(), void, *inner)) == set()
 
 
 def test_double_sided_triangle_next_to_a_body_is_reported() -> None:
@@ -440,6 +838,145 @@ def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
     )
     assert internal.sum() == 4
     np.testing.assert_array_equal(boundary, ~internal)
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["outwards", "inwards"])
+def test_a_shell_that_crosses_itself_encloses_the_overlap_twice(reverse: bool) -> None:
+    # Issue #2461: two overlapping boxes taken as one shell. Odd and even crossings would
+    # take the overlap for the outside.
+    vertices, faces = _box_100mm()
+    both = np.vstack([vertices, vertices + np.array([0.05, 0.0, 0.0])])
+    joined = np.vstack([faces, faces + len(vertices)])
+    if reverse:
+        joined = joined[:, ::-1]
+    volume_m3 = (-2.0 if reverse else 2.0) * 1e-3
+    shell = shells_module._ShellGeometry(both, joined, both[joined], volume_m3)
+    points = np.array([[x, 0.05, 0.05] for x in (-0.01, 0.02, 0.07, 0.13, 0.16)])
+    np.testing.assert_array_equal(shells_module._enclosures(points, shell, 1.0), [0, 1, 2, 1, 0])
+
+    mesh = SurfaceMesh.from_arrays(both, joined, merge_vertices=False)
+    one = Shell(face_indices=np.arange(24), volume_m3=volume_m3, role=ShellRole.BODY)
+    structure = ShellStructure((one,), np.zeros(24, dtype=np.int64), oriented=True)
+    centroids = mesh.triangles_m.mean(axis=1)
+    covered = covered_by_own_shell(mesh, structure, centroids, np.arange(24))
+    inner = np.isclose(centroids[:, 0], 0.1) | np.isclose(centroids[:, 0], 0.05)
+    inner &= np.ptp(mesh.triangles_m[:, :, 0], axis=1) == 0.0
+    np.testing.assert_array_equal(covered, inner)
+    assert inner.sum() == 4
+
+
+def test_a_void_in_one_of_two_bodies_in_one_shell_is_filled_by_the_other() -> None:
+    # Issue #2461: both boxes hold the void, but it is a void of only one of them. The material
+    # count in it is 2 - 1, as for boxes with shells of their own and as in the voxel grid.
+    boxes = [_box_100mm(), _box_100mm(dx_m=0.05)]
+    mesh = _mesh(*boxes, _box([0.06, 0.03, 0.03], [0.09, 0.07, 0.07], inward=True))
+    apart = find_shells(mesh)
+    assert [shell.role for shell in apart.shells] == [ShellRole.BODY] * 2 + [ShellRole.VOID]
+    one = Shell(np.arange(24), 2e-3, ShellRole.BODY)
+    void = apart.shells[2]
+    joined = ShellStructure((one, void), np.repeat([0, 1], [24, 12]), oriented=True)
+    index = np.arange(36)
+    centroids = mesh.triangles_m.mean(axis=1)
+    on_void = on_material_boundary(mesh, joined, centroids, index)[24:]
+    np.testing.assert_array_equal(on_void, on_material_boundary(mesh, apart, centroids, index)[24:])
+    assert not on_void.any()
+
+
+def test_a_kept_material_boundary_prepares_the_shells_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #2329: the generator asks about a few points many times.
+    ball = t0.sphere(0.05).mesh
+    vertices, faces = np.asarray(ball.vertices_m), np.asarray(ball.faces)
+    shift = np.array([0.04, 0.003, 0.002])
+    mesh = _mesh((vertices, faces), (vertices + shift, faces), _box([0.2] * 3, [0.3] * 3))
+    structure = find_shells(mesh)
+    points = mesh.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    expected = on_material_boundary(mesh, structure, points, index)
+    assert 0 < np.count_nonzero(expected) < len(expected)
+
+    built = 0
+    geometry = shells_module._ShellGeometry
+
+    def counted(*args: object) -> object:
+        nonlocal built
+        built += 1
+        return geometry(*args)  # type: ignore[arg-type]
+
+    sorted_grids = 0
+    sort = shells_module._sorted_entries
+
+    def counted_sort(*args: object) -> object:
+        nonlocal sorted_grids
+        sorted_grids += 1
+        return sort(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shells_module, "_ShellGeometry", counted)
+    monkeypatch.setattr(shells_module, "_sorted_entries", counted_sort)
+    boundary = MaterialBoundary(mesh, structure)
+    parts = [boundary(points[i::7], index[i::7]) for i in range(7)]
+    assert built == len(structure.shells) == 3
+    assert sorted_grids == 2  # no point lies in the box of the separate body
+    for i, part in enumerate(parts):
+        np.testing.assert_array_equal(part, expected[i::7])
+
+    # One call does not prepare the shells for more.
+    monkeypatch.setattr(geometry, "columns", property(lambda shell: pytest.fail("kept")))
+    np.testing.assert_array_equal(on_material_boundary(mesh, structure, points, index), expected)
+
+
+def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ball = t0.sphere(0.05).mesh
+
+    def columns() -> shells_module._Columns | None:
+        return shells_module._ShellGeometry(
+            ball.vertices_m, ball.faces, ball.triangles_m, 1.0
+        ).columns
+
+    first = columns()
+    assert first is not None
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", len(first.sorted_entries[0]) - 1)
+    second = columns()
+    assert second is not None
+    np.testing.assert_array_equal(second.cell, 2.0 * first.cell)
+
+
+def test_a_fine_patch_of_a_coarse_shell_gets_a_broad_phase_of_its_own() -> None:
+    # Most triangles are long strips, so the cells are far larger than those of the ball.
+    ball = t0.sphere(0.005).mesh
+    strips = np.array([[[0.0, y, 1.0], [1.0, y, 1.0], [1.0, y + 0.1, 1.0]] for y in range(-50, 50)])
+    strips = np.tile(strips * [1.0, 0.01, 1.0], (2 * len(ball.faces) // 100 + 1, 1, 1))
+    corners = np.concatenate([ball.triangles_m, strips])
+    faces = np.arange(3 * len(corners)).reshape(-1, 3)
+    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners, 1.0)
+    points = np.random.default_rng(2329).uniform(-0.005, 0.005, (500, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    boxes = np.repeat((points * [1.0, 1.0, 0.0])[:, None, :], 2, axis=1)
+    assert shell.columns is not None
+    assert shell.columns.pairs(boxes) is None
+    kept = shells_module._enclosures(points, shell, 1.0, keep_columns=True)
+    np.testing.assert_array_equal(kept, shells_module._enclosures(points, shell, 1.0))
+    assert 0 < np.count_nonzero(kept) < len(points)
+
+
+@pytest.mark.parametrize("max_entries", [None, 50], ids=["grid", "no-grid"])
+def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
+    monkeypatch: pytest.MonkeyPatch, max_entries: int | None
+) -> None:
+    ball = t0.sphere(0.05).mesh
+    if max_entries is not None:
+        monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", max_entries)
+    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m, 1.0)
+    points = np.random.default_rng(2329).uniform(-0.06, 0.06, (2000, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    plain = shells_module._enclosures(points, shell, ball.diagonal_m)
+    kept = shells_module._enclosures(points, shell, ball.diagonal_m, keep_columns=True)
+    assert 0 < np.count_nonzero(plain) < len(points)
+    np.testing.assert_array_equal(kept, plain)
+    assert (shell.columns is None) == (max_entries is not None)
 
 
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
@@ -804,11 +1341,11 @@ def test_open_shell_with_a_second_body_says_that_overlaps_were_not_checked(
 
 def test_body_next_to_an_open_sphere_is_not_reported_as_overlapping() -> None:
     # The small box lies outside the sphere, in a lower corner of its bounding box. The rays
-    # of the point test leave the sphere through the hole above the box, so the test takes
+    # of the point test enter the sphere through the hole above the box, so the test takes
     # the box for overlapping when it is run on this open shell. The import must not run it.
     vertices, faces = _fine_sphere(0.05)
     centroids = vertices[faces].mean(axis=1)
-    hole = (centroids[:, 2] > 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
+    hole = (centroids[:, 2] < 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
     mesh = _mesh((vertices, faces[~hole]), _box([0.029, 0.029, -0.049], [0.031, 0.031, -0.045]))
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
     (warning,) = check_surface_mesh(mesh, source_unit="m")

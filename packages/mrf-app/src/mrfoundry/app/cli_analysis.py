@@ -19,20 +19,20 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.time_text import format_seconds, total_time_s
 from mrfoundry.core.units import format_significant, mm_to_m
-from mrfoundry.project import AnalysisRecord, AnalysisWarning
+from mrfoundry.project import AnalysisRecord
 
 if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.mesh.errors import CellLimitError
+    from mrfoundry.mesh.volume_attribution import VolumeFallback
 
 __all__ = [
     "add_analysis_parsers",
@@ -40,7 +40,18 @@ __all__ = [
     "analysis_threads",
     "positive_length",
     "print_progress",
+    "volume_method_text",
 ]
+
+# By the value of the VolumeFallback, whose module this one does not import at the top.
+_COUNT_REASONS: Final = {
+    "undetermined_cells": "surfaces of two bodies pass through the same voxel",
+    "count_out_of_range": "a body encloses part of the space twice or inside out",
+    "open_surface": "the surface is not closed, or bodies cannot be told apart",
+    "unknown_orientation": "the triangles are not consistently oriented",
+    "other_solid": "the surface mesh is not the one of the voxel grid",
+}
+"""Why a volume was counted, in the ``modulus volume:`` line; the warning says what to do."""
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -276,32 +287,17 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         )
 
 
-def _voxels_across_text(voxels: float, minimum: float, warnings: Iterable[AnalysisWarning]) -> str:
-    """Return the voxels across the thinnest wall: 3 significant digits, more when too few.
-
-    A count flagged as below the minimum (:func:`~mrfoundry.app.wall_text.voxel_count_flagged`)
-    would round to the minimum itself when just below it (3.996 against 4 is "4"), so the line
-    would read "4 voxels across; at least 4 needed"; such a count gets the decimals of the app
-    (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A flagged count whose three
-    significant digits already read below the minimum keeps them (3.5, 0.0034). A count that
-    passed the check keeps three significant digits, also when the layout rounding left it a
-    hair below the minimum (3.9999999 reads "4").
-    """
-    from mrfoundry.app.wall_text import voxel_count_below, voxel_count_flagged
-
-    text = format_significant(voxels, 3)
-    if voxels < minimum and not float(text) < minimum and voxel_count_flagged(warnings):
-        return voxel_count_below(voxels, minimum)
-    return text
-
-
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
         outdated_modulus_version,
     )
-    from mrfoundry.app.wall_text import format_length_mm, wall_not_determined
+    from mrfoundry.app.wall_text import (
+        format_length_mm,
+        voxels_across_significant_text,
+        wall_not_determined,
+    )
 
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -322,14 +318,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = (
-            ""
-            if voxels is None
-            else (
-                f", {_voxels_across_text(voxels, record.min_voxels_across_wall, record.warnings)}"
-                " voxels across"
+        across = ""
+        if voxels is not None:
+            count = voxels_across_significant_text(
+                voxels, record.min_voxels_across_wall, record.warnings
             )
-        )
+            across = f", {count} voxels across"
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
@@ -345,9 +339,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
             file=out,
         )
-    deviation = _deviation_text(record)
-    if deviation is not None:
-        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
+    _print_modulus_volume(record, out, indent)
     comparison = ", ".join(
         f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
     )
@@ -372,8 +364,42 @@ def _modulus_text(record: AnalysisRecord) -> str:
     return f"{texts.modulus_mm} mm {parts}"
 
 
+def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
+    """How the volume of a modulus was taken, as the ``modulus volume:`` line says it."""
+    if not counted:
+        return "exact, from the part of every voxel that is metal"
+    if reason is None:
+        return "counted in whole voxels"
+    return f"counted in whole voxels ({_COUNT_REASONS[reason.value]})"
+
+
+def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    """How the volume was taken and what error the modulus can have from it."""
+    from mrfoundry.app.modulus_text import modulus_texts, volume_count_reason, volume_is_counted
+
+    if record.modulus is None:
+        return
+    counted = volume_is_counted(record.modulus, record.warnings)
+    text = volume_method_text(counted, volume_count_reason(record.warnings))
+    print(f"{indent}modulus volume: {text}", file=out)
+    interval = modulus_texts(record.modulus, counted=counted).interval
+    if interval is not None:
+        print(
+            f"{indent}modulus interval: {interval.low_mm} mm to {interval.high_mm} mm "
+            f"({interval.missing_percent} % of the casting surface has no voxel near it and is "
+            f"missing from A)",
+            file=out,
+        )
+    deviation = _deviation_text(record) if counted else None
+    if deviation is not None:
+        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
+
+
 def _deviation_text(record: AnalysisRecord) -> str | None:
-    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``."""
+    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``.
+
+    For a volume counted in whole voxels.
+    """
     from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, modulus_texts
 
     if record.modulus is None:

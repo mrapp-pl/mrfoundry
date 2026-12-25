@@ -21,7 +21,9 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.mesh import VolumeFallback
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import (
     CURRENT_SCHEMA_VERSION,
     AnalysisRecord,
@@ -34,6 +36,7 @@ from mrfoundry.project import (
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
+    DISTANCE_REFERENCE_ARRAY,
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
@@ -141,12 +144,31 @@ def test_the_modulus_of_the_whole_casting_is_stored(tmp_path: Path) -> None:
     assert modulus.unattributed_area_m2 == 0.0
 
 
-def test_an_unreliable_modulus_is_stored_with_a_warning(tmp_path: Path) -> None:
-    # A 20 mm sphere on 8 mm voxels (reduced to 6.7 mm by the alignment): the voxel volume
-    # is 35 % above the sphere's, beyond the modulus tolerance, so the modulus is stored
-    # with a warning (rule 11), not silently.
+def test_an_unreliable_modulus_is_stored_with_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A 20 mm sphere on 8 mm voxels (reduced to 6.7 mm by the alignment), with the volume
+    # counted in voxels: the voxel volume is 35 % above the sphere's, beyond the modulus
+    # tolerance, so the modulus is stored with a warning (rule 11), not silently.
     project_path = _plate_project(tmp_path, t0.sphere(0.01), "sphere")
+    exact = run_distance_analysis(project_path, 0.008, store_field=False, registry=STL_ONLY)
+    assert exact.record.modulus is not None
+    assert exact.record.modulus.volume_m3 == pytest.approx(
+        exact.import_result.mesh.volume_m3, rel=1e-6
+    )
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY not in {w.quantity for w in exact.record.warnings}
+    parameters = load_project(project_path).provenance.steps[-1].parameters
+    assert parameters["modulus_volume_method"] == "cut_cell_fractions"
+    assert parameters["modulus_volume_fallback"] is None
+
+    monkeypatch.setattr(
+        "mrfoundry.workflow.distance_analysis.attribute_volume",
+        lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
+    )
     run = run_distance_analysis(project_path, 0.008, store_field=False, registry=STL_ONLY)
+    parameters = load_project(project_path).provenance.steps[-1].parameters
+    assert parameters["modulus_volume_method"] == "voxel_count"
+    assert parameters["modulus_volume_fallback"] == "undetermined_cells"
 
     modulus_warnings = [
         w for w in run.record.warnings if w.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
@@ -167,7 +189,8 @@ def test_results_file_holds_the_distance_field_in_meters(tmp_path: Path) -> None
     loaded = load_project(project_path)
     arrays = read_distance_field(loaded, loaded.project.analyses[0])
 
-    assert tuple(sorted(arrays)) == tuple(sorted(DISTANCE_FIELD_ARRAYS))
+    assert sorted(arrays) == sorted([*DISTANCE_FIELD_ARRAYS, DISTANCE_REFERENCE_ARRAY])
+    assert arrays[DISTANCE_REFERENCE_ARRAY].item() == "surface"
     assert arrays["distance_m"].shape == run.analysis.grid.shape
     np.testing.assert_array_equal(arrays["distance_m"], run.analysis.field.values_m)
     np.testing.assert_array_equal(arrays["spacing_m"], run.analysis.grid.spacing_m)

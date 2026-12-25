@@ -296,14 +296,25 @@ class ModelPanel(QDockWidget):
             ),
             ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
                 "Separate bodies of the model overlap; the analysis uses their union, but the "
-                "volume of the surface counts the overlap more than once. Merge the bodies in "
-                "CAD if they form one casting."
+                "volume of the surface is not that of the union. If a body inside another one is "
+                "meant as a void, its normals must point into the void, or it is filled with "
+                "metal; do not merge it. Merge the other bodies in CAD if they form one casting."
             ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."
             ),
             ImportWarningCode.UNIT_UNKNOWN: self.tr(
                 "The file declares no length unit or inconsistent units; an assumption was made."
+            ),
+            ImportWarningCode.HIDDEN_BODIES: self.tr(
+                "The file has bodies that are hidden in CAD; they were read as part of the "
+                "casting. If they do not belong to it, delete them in CAD and export the model "
+                "again."
+            ),
+            ImportWarningCode.SEVERAL_REPRESENTATIONS: self.tr(
+                "The file has a part with two shape representations in the same place; both were "
+                "read. If they show the same part, the model has it twice: export the part again "
+                "with only one of them."
             ),
         }
         return messages.get(known)

@@ -49,8 +49,10 @@ _REASONS = {
         "A generated mesh is not saved in the project file, so its state is unknown."
     ),
     WorkflowStep.RISERS: "The program does not size risers yet.",
-    WorkflowStep.GATING: "The program does not design the gating system yet.",
-    WorkflowStep.YIELD: "The yield needs the risers and the gating system.",
+    WorkflowStep.GATING: (
+        "A gating calculation is not saved in the project file, so its state is unknown."
+    ),
+    WorkflowStep.YIELD: "The yield for the entered gating mass and riser volumes is not saved.",
     WorkflowStep.REPORT: "A report is not saved in the project file, so its state is unknown.",
 }
 _NAMES = [
@@ -170,11 +172,18 @@ def test_stored_model_orientation_and_analysis_are_done(
         "Not set",
         _REASONS[WorkflowStep.ALLOY_AND_MOLD],
     ]
-    for step in (WorkflowStep.RISERS, WorkflowStep.GATING, WorkflowStep.YIELD):
-        assert panel.row_texts(step)[1:] == ["Not available yet", _REASONS[step]]
+    assert panel.row_texts(WorkflowStep.RISERS)[1:] == [
+        "Not available yet",
+        _REASONS[WorkflowStep.RISERS],
+    ]
     # An STL project holds no STEP solid, and never will.
     assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", _MODEL_NOT_STEP]
-    for step in (WorkflowStep.MESH, WorkflowStep.REPORT):
+    for step in (
+        WorkflowStep.MESH,
+        WorkflowStep.GATING,
+        WorkflowStep.YIELD,
+        WorkflowStep.REPORT,
+    ):
         assert panel.row_texts(step)[1:] == ["Not tracked", _REASONS[step]]
     item = panel.steps_list.topLevelItem(int(WorkflowStep.RISERS) - 1)
     assert item is not None
@@ -285,8 +294,13 @@ def test_polish_texts_after_switching(window: "MainWindow", tmp_path: Path) -> N
     ]
     assert panel.row_texts(WorkflowStep.GATING) == [
         "8. Układ wlewowy",
-        "Jeszcze niedostępne",
-        "Program nie projektuje jeszcze układu wlewowego.",
+        "Nieśledzone",
+        "Obliczenie układu wlewowego nie jest zapisywane w projekcie, więc stan jest nieznany.",
+    ]
+    assert panel.row_texts(WorkflowStep.YIELD) == [
+        "9. Uzysk",
+        "Nieśledzone",
+        "Uzysk dla podanej masy układu wlewowego i objętości nadlewów nie jest zapisywany.",
     ]
 
     window.set_language("en")
@@ -333,16 +347,18 @@ def test_the_tab_key_reaches_the_steps_list(qapp: "QApplication") -> None:
         panel = WorkflowStepsPanel(host)
         host.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, panel)
         host.show()
-        host.activateWindow()
         field.setFocus()
         qapp.processEvents()
+        # Not qapp.focusWidget(), which also needs the window to be active: not guaranteed on
+        # Windows CI. Tab moves the focus inside the window either way.
+        assert host.focusWidget() is field
         reached = []
         for _press in range(_TAB_PRESSES):
-            widget = qapp.focusWidget()
+            widget = host.focusWidget()
             assert widget is not None
             QTest.keyClick(widget, Qt.Key.Key_Tab)
             qapp.processEvents()
-            reached.append(qapp.focusWidget())
+            reached.append(host.focusWidget())
         assert panel.steps_list in reached
     finally:
         host.close()

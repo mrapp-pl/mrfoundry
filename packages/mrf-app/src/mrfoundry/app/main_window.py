@@ -32,8 +32,9 @@ Material > Alloy sets the alloy of the project (workflow step 4) from the alloys
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
-Analysis > Computation settings chooses how many threads the analysis uses
-(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``.
+Analysis > Computation settings chooses a number of threads
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. The
+distance field of the analysis and of the convergence check runs on that many threads.
 
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
@@ -95,6 +96,7 @@ from mrfoundry.app import (
     main_window_display,
     main_window_drop,
     main_window_gating,
+    main_window_gating_page,
     main_window_help,
     main_window_jobs,
     main_window_menus,
@@ -296,6 +298,7 @@ class MainWindow(QMainWindow):
     gating_result_panel: GatingResultPanel
     gating_inputs_action: QAction
     calculate_gating_action: QAction
+    export_gating_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -354,6 +357,7 @@ class MainWindow(QMainWindow):
         self._settings = settings
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
+        self._project_panels_appeared = False
         # Built by the first job that reads a model, in its thread (it loads OCP).
         self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
@@ -611,9 +615,11 @@ class MainWindow(QMainWindow):
         main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
-            self.tr("Choose how many processor threads the analysis uses")
+            self.tr("Choose how many processor threads the distance field of the analysis uses")
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        if self.plotter is not None:
+            self.plotter.setAccessibleName(self.tr("3D view"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))
         self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))
@@ -1102,8 +1108,8 @@ class MainWindow(QMainWindow):
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
-        This is the one save dialog of the window (new project, Save as, report and STEP
-        export).
+        This is the one save dialog of the window (new project, Save as, and the exports of the
+        report, the STEP solid and the gating calculation).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled, the final path is an existing folder, or the user declines to replace
@@ -1195,7 +1201,8 @@ class MainWindow(QMainWindow):
         self._loaded_project = loaded
         self._saved_project = loaded
         self._modified = False
-        panels_appear = loaded is not None and self._left_panel_heights.any_hidden()
+        # _show_import sets their heights, once the model of the project is known.
+        self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.forget_controls_range()
@@ -1204,10 +1211,15 @@ class MainWindow(QMainWindow):
         self.workflow_steps_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
         self._update_actions()
-        if panels_appear:  # after the note of the Parting plane panel is up to date
-            self._left_panel_heights.panels_shown()
 
     def _show_import(self, result: ImportResult) -> None:
+        if self._project_panels_appeared:
+            # The note of the Parting plane panel must be about this model, not the one before.
+            # All three panels must be shown: model_replaced may close the Workflow steps.
+            self._project_panels_appeared = False
+            self._surface_mesh = result.mesh
+            self._update_parting_plane_panel()
+            self._left_panel_heights.panels_shown()
         main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
@@ -1395,6 +1407,14 @@ class MainWindow(QMainWindow):
         """Calculate the gating system with the inputs of the panel, in the background."""
         return main_window_gating.calculate(self)
 
+    def export_gating_page_dialog(self) -> bool:
+        """Ask for an HTML or PDF file and write the shown gating calculation to it."""
+        return main_window_gating_page.export_gating_page_dialog(self)
+
+    def export_gating_page(self, output: Path) -> bool:
+        """Write the shown gating calculation to ``output``, as HTML or PDF."""
+        return main_window_gating_page.export_gating_page(self, output)
+
     def _update_gating(self) -> None:
         main_window_gating.update_gating(self)
 
@@ -1551,14 +1571,17 @@ class MainWindow(QMainWindow):
                 else self.tr("Open a project to choose the mold top.")
             )
         self._update_view_actions()
+        self._update_parting_plane_panel()
+        self._update_gating()
+
+    def _update_parting_plane_panel(self) -> None:
         plane = self.parting_plane
         self.parting_plane_panel.set_state(
             self.parting_plane_range_m(),
             plane.offset_m if plane is not None else None,
-            has_orientation=orientation is not None,
-            editable=idle,
+            has_orientation=self.mold_orientation is not None,
+            editable=not self.is_busy,
         )
-        self._update_gating()
 
     def _panel_has_content(self, panel: QDockWidget) -> bool:
         """Return whether ``panel`` has something to show (see :meth:`_update_view_actions`)."""

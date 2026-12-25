@@ -37,8 +37,10 @@ from mrfoundry.cad import (
 )
 from mrfoundry.cad import solids as solids_module
 from mrfoundry.cad import step_io as step_io_module
+from mrfoundry.cad import step_read as step_read_module
 from mrfoundry.cad import step_reader as step_reader_module
 from mrfoundry.cad import tessellation as tessellation_module
+from mrfoundry.cad.step_read import StepFindings
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import CastingModelRef, Project, load_project, save_project
@@ -185,14 +187,14 @@ def test_reader_that_returns_a_null_shape_is_reported(
 
     path = tmp_path / "null.step"
     path.write_text("ISO-10303-21;\n", encoding="ascii")
-    monkeypatch.setattr(step_io_module, "STEPControl_Reader", NullShapeReader)
+    monkeypatch.setattr(step_read_module, "STEPControl_Reader", NullShapeReader)
     # The fake reader has no work session for the check of damaged files (#705).
-    monkeypatch.setattr(step_io_module, "_reject_damaged_files", lambda _reader, _path: None)
-    monkeypatch.setattr(step_io_module, "_declared_length_unit", lambda _reader: MM_UNIT)
+    monkeypatch.setattr(step_read_module, "_reject_damaged_files", lambda _reader, _path: None)
+    monkeypatch.setattr(step_read_module, "_declared_length_unit", lambda _reader: MM_UNIT)
     # The body of read_step_with_unit, in this process: the fakes do not reach the separate
     # reader process (#830).
     with pytest.raises(StepError, match="empty shape"):
-        step_io_module._read_step_in_process(path, None)
+        step_read_module._read_step_in_process(path, None)
 
 
 # --- StepReader --------------------------------------------------------------------------
@@ -264,8 +266,8 @@ def test_step_reader_rejects_a_shape_with_an_empty_bounding_box(
     path = _write_step_in_unit(_box(), tmp_path / "box.step", "MM")
     monkeypatch.setattr(
         step_reader_module,
-        "read_step_with_unit",
-        lambda _path, **_options: (TopoDS_Shape(), MM_UNIT),
+        "_read_step_with_findings",
+        lambda _path, _unit: (TopoDS_Shape(), MM_UNIT, StepFindings()),
     )
     with pytest.raises(ModelImportError, match="empty bounding box"):
         StepReader().read(path, None)

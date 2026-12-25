@@ -11,7 +11,8 @@ from OCP.Message import Message
 from OCP.STEPControl import STEPControl_Reader
 
 from mrfoundry.cad import StepError, read_step, write_step
-from mrfoundry.cad.step_io import _occt_messages_silenced, _part21_ascii
+from mrfoundry.cad.step_io import _part21_ascii
+from mrfoundry.cad.step_occt import _occt_messages_silenced
 
 BS = "\\"
 

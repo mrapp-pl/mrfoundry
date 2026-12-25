@@ -29,6 +29,7 @@ import math
 import re
 from collections.abc import Mapping
 from decimal import Decimal
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final, Literal, get_args
 
@@ -65,8 +66,11 @@ __all__ = [
     "mm2_to_m2",
     "mm3_to_m3",
     "mm_to_m",
+    "niyama_per_m_to_per_mm",
+    "niyama_per_mm_to_per_m",
     "s_to_h",
     "s_to_min",
+    "si_unit_exponents",
     "si_unit_id_suffix",
     "temperature_difference_degc_to_k",
     "temperature_difference_k_to_degc",
@@ -256,6 +260,24 @@ def s_to_h(time_s: float) -> float:
 
 
 # ---------------------------------------------------------------------------
+# Niyama value (thermal gradient over the square root of the cooling rate)
+# ---------------------------------------------------------------------------
+
+
+def niyama_per_m_to_per_mm(niyama_sqrt_k_sqrt_s_per_m: float) -> float:
+    """Convert a Niyama value from K^0.5*s^0.5/m to (degC*s)^0.5/mm, used in the literature.
+
+    A temperature difference has the same size in degC and in K, so only the length changes.
+    """
+    return niyama_sqrt_k_sqrt_s_per_m / _MM_PER_M
+
+
+def niyama_per_mm_to_per_m(niyama_sqrt_degc_sqrt_s_per_mm: float) -> float:
+    """Convert a Niyama value from (degC*s)^0.5/mm to K^0.5*s^0.5/m."""
+    return niyama_sqrt_degc_sqrt_s_per_mm * _MM_PER_M
+
+
+# ---------------------------------------------------------------------------
 # Length units of imported files
 # ---------------------------------------------------------------------------
 
@@ -369,6 +391,32 @@ def is_si_unit(unit: str) -> bool:
         inner = denominator[1:-1]
         return bool(_PRODUCT_SEPARATORS_RE.search(inner)) and _is_si_product(inner)
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
+
+
+def si_unit_exponents(unit: str) -> dict[str, Fraction]:
+    """Return the exponent of each symbol in ``unit``, whatever way the unit is written.
+
+    Two spellings of one unit give equal mappings: ``"s/kg^0.5"``, ``"s*kg^-0.5"`` and
+    ``"s2/(s*kg^0.5)"`` all give ``{"s": 1, "kg": -1/2}``. A symbol that cancels out is left
+    out, so ``"1"`` and ``"m/m"`` give an empty mapping. Symbols are compared as written: a
+    named derived unit is not taken apart into base units (``"Pa"`` differs from ``"N/m2"``).
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`).
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} is not an SI unit")
+    exponents: dict[str, Fraction] = {}
+    numerator, _, denominator = unit.partition("/")
+    for product, sign in ((numerator, 1), (denominator.strip("()"), -1)):
+        for term in _PRODUCT_SEPARATORS_RE.split(product):
+            match = _TERM_RE.fullmatch(term)
+            if match is None:  # the "1" of "1" and "1/K", or no denominator
+                continue
+            symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+            power = sign * Fraction(exponent or half or 1)
+            exponents[symbol] = exponents.get(symbol, Fraction(0)) + power
+    return {symbol: power for symbol, power in exponents.items() if power}
 
 
 _AMBIGUOUS_ID_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
