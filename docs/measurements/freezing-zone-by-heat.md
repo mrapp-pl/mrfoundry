@@ -15,11 +15,12 @@ enough on the new cases:
 
 - **No other limit passes on both sets.** 1 % and 2 % are silent in 1 and 3 of the 10 new runs. From 3 % on it is 6, but
   then at least 4 bad runs of the old cases are missed.
-- **It does what #2708 asked for where the share of the narrow step is small.** It is silent for 7 of the 8 good runs with
-  1 to 50 % of the heat in the last 0.1 K. With a step of 30 or 40 % in a range of 60 K it still warns.
+- **It does what #2708 asked for where the share of the narrow step is small.** It is silent for 7 of the 8 good runs
+  with 1 to 50 % of the heat in the last 0.1 K. With a step of 30 or 40 % in a range of 60 K it still warns.
 - **It ranks the cells better.** The rank correlation with the error, over 15 094 cells, is 0.88 against 0.69 today.
-- **One flagged cell is enough for a warning.** That is the main reason for the failure: in 4 of the 8 new good runs that
-  still warn, some cells are 6 to 12 % too long although 9 of 10 are within 5 %.
+- **The rule asks for silence where some cells are still wrong.** In 6 of the 8 new good runs that still warn, some
+  cells are 6 to 12 % too long although 9 of 10 are within 5 %. In the other 2, a plate with the peritectic-like step,
+  no cell is more than 3.2 % too long: there the measure is simply too strict.
 
 The errors are against 32 voxels across the wall, so for narrow parts of the curve they are too small.
 
@@ -37,7 +38,7 @@ All 126 runs. The present warning came in 110, in 47 of them without another gri
 | above 50 % | 81 | 51 | +484 |
 
 Hiding the warning up to 1 % would remove 2 of 110 warnings, so it does not solve the problem. Two runs are also too few
-to call such a warning useless: their named cells were about 8 and 10 % too long. This table was made after the runs and
+to call such a warning useless: their named cells were up to 8 and 10 % too long. This table was made after the runs and
 tests no rule.
 
 ## Rule, fixed in advance
