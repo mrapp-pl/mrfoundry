@@ -13,8 +13,8 @@ through queued connections, so a job must not touch widgets; the window updates 
 the result or the error arrives.
 
 The jobs that read a casting model get a :data:`RegistrySource` instead of the reader registry
-and call it in the background thread: building the registry loads OCP, which takes about a
-second (see :mod:`mrfoundry.app.model_readers`).
+and call it in the background thread, where they also read the model: the first read of a STEP
+file loads OCP, which takes about a second (see :mod:`mrfoundry.app.model_readers`).
 
 Cancelling a running job is not supported. The window does not wait for a running job when
 it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).

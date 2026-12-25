@@ -209,7 +209,8 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
             raise RuntimeError("application icon missing")
         log(f"application icon: {', '.join(str(size) for size in icon_sizes)} px")
 
-        # Builds the STL and STEP readers: checks that mrfoundry.cad and OCP are bundled.
+        # Builds the STL and STEP readers. This does not load mrfoundry.cad or OCP:
+        # _check_step checks that they are bundled.
         suffixes = window.reader_registry.suffixes
         if not {".stl", ".step", ".stp"} <= suffixes:
             raise RuntimeError(f"model readers missing; found only {sorted(suffixes)}")
