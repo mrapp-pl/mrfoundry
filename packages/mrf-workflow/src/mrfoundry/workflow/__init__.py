@@ -1,7 +1,7 @@
 """Workflow layer that connects geometry, analysis, rules and CAD.
 
 The names of the solidification modules are imported on first use: they need the solver
-(``mrfoundry.solid``, with ``h5py``), which most users of the package do not (#2690).
+(``mrfoundry.solid``, which loads ``h5py`` when it is installed), and most commands do not (#2690).
 """
 
 import importlib
@@ -277,5 +277,5 @@ if not TYPE_CHECKING:  # a type checker would accept every misspelled name
         if name not in _LAZY_MODULE_OF_NAME:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
         module = importlib.import_module(f"{__name__}.{_LAZY_MODULE_OF_NAME[name]}")
-        value = globals()[name] = getattr(module, name)
-        return value
+        # Not stored here: a test that patches the module would leave its fake in the package.
+        return getattr(module, name)

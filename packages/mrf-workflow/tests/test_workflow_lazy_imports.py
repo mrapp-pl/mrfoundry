@@ -89,3 +89,14 @@ def test_an_unknown_name_is_an_attribute_error() -> None:
         getattr(workflow, "no_such")  # noqa: B009  (mypy refuses workflow.no_such)
     with pytest.raises(ImportError, match="no_such"):
         exec("from mrfoundry.workflow import no_such")
+
+
+def test_a_patch_of_a_lazy_module_does_not_stay_in_the_package() -> None:
+    code = (
+        "from unittest import mock\n"
+        "import mrfoundry.workflow as w\n"
+        "with mock.patch('mrfoundry.workflow.solidification.run_solidification', 'fake'):\n"
+        "    w.run_solidification\n"
+        "print(w.run_solidification is w.solidification.run_solidification)"
+    )
+    assert _run(code) == "True"
