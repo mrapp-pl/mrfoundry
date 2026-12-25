@@ -70,9 +70,15 @@ rule they enclose the same material, so the area stays right (issue #2461). It d
 a shell encloses more volume inwards than outwards and so counts as an inverted body (one such model
 was 23 % off), nor where all the triangles end up in one shell.
 
-A surface with one shell has no internal surface. Of the others, only the sample points near
-another shell are tested, and all points of a shell that crosses itself at an edge it shares
-with another shell (:func:`~mrfoundry.geometry.shells.self_crossing_shells`). Example: a 100 mm
+A shell that runs through itself, such as a swept bar whose last arm passes through its first,
+has faces inside its own metal, which are internal surface too (issue #2519). It is found by
+:func:`~mrfoundry.geometry.self_crossing.crossed_shells`, which leaves out crossings that are small
+or as thin as the error of the tessellation, and at an edge it shares with another shell by
+:func:`~mrfoundry.geometry.shells.self_crossing_shells`. All points of such a shell are tested. A
+part that is turned inside out holds no metal in the grid, and its faces are not internal surface.
+
+A single shell that does not run through itself has no internal surface. Of the others, only the
+sample points near another shell are tested. Example: a 100 mm
 cube with a riser of the same footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for
 the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
@@ -118,6 +124,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
+from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
     ShellRole,
     ShellStructure,
@@ -125,7 +132,7 @@ from mrfoundry.geometry.shells import (
     on_material_boundary,
     self_crossing_shells,
 )
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -689,13 +696,13 @@ class _MaterialBoundary:
 
     @classmethod
     def of(
-        cls, surface: SurfaceMesh | NDArray[np.float64]
+        cls, surface: SurfaceMesh | NDArray[np.float64], deflection_m: float | None = None
     ) -> tuple[_MaterialBoundary | None, bool]:
         """The test for a surface mesh, or for triangles, and whether the bodies are known.
 
         There is no test (``None``) when every point lies on the boundary (no triangle with
-        area, one shell) and when the bodies are not known (module docstring, "Internal
-        surface").
+        area, one shell that does not run through itself) and when the bodies are not known
+        (module docstring, "Internal surface").
         """
         joined = joined_surface(surface)
         if joined is None:
@@ -705,7 +712,11 @@ class _MaterialBoundary:
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
-        if len(shells) < 2:
+        if deflection_m is None and isinstance(surface, SurfaceMesh):
+            # The joined mesh has no record of its import.
+            deflection_m = recorded_deflection_m(surface)
+        crossed = crossed_shells(mesh, structure, deflection_m=deflection_m)
+        if len(shells) < 2 and not crossed.any():
             return None, weights is not None or not _has_shared_edge(mesh.faces)
         corners = mesh.triangles_m
         reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
@@ -735,7 +746,7 @@ class _MaterialBoundary:
         normals[with_area] /= lengths[with_area, None]
         normals[~with_area] = 0.0
         coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
-        self_crossing = self_crossing_shells(mesh, structure)
+        self_crossing = crossed | self_crossing_shells(mesh, structure)
         partner_start, partner_faces = _coplanar_partners(
             corners,
             normals,
@@ -819,7 +830,11 @@ class _MaterialBoundary:
         if len(new):
             chosen = tested[first[new]]
             boundary = on_material_boundary(
-                self.mesh, self.structure, points[chosen], mapped[chosen]
+                self.mesh,
+                self.structure,
+                points[chosen],
+                mapped[chosen],
+                self_crossing=self.self_crossing,
             )
             on = np.flatnonzero(boundary)
             boundary[on[self._second_copy(points[chosen[on]], mapped[chosen[on]])]] = False
@@ -1046,6 +1061,8 @@ def attribute_surface(
     grid: VoxelGrid,
     labels: ArrayLike,
     surface: SurfaceMesh | ArrayLike,
+    *,
+    deflection_m: float | None = None,
 ) -> SurfaceAttribution:
     """Split the casting surface among the labeled regions (module docstring).
 
@@ -1056,22 +1073,26 @@ def attribute_surface(
         surface: The closed surface of the casting: the surface mesh, or its triangles, shape
             ``(n, 3, 3)``, in meters. Bodies that overlap and share edges are told apart only
             in a mesh that gives each of them vertices of its own.
+        deflection_m: As in :func:`~mrfoundry.geometry.self_crossing.crossed_shells`; by default
+            what the import of the surface mesh recorded.
     """
-    return attribute_labels(grid, checked_labels(grid, labels), surface)
+    return attribute_labels(grid, checked_labels(grid, labels), surface, deflection_m=deflection_m)
 
 
 def attribute_labels(
     grid: VoxelGrid,
     label_array: NDArray[np.integer[Any]],
     surface: SurfaceMesh | ArrayLike,
+    *,
+    deflection_m: float | None = None,
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels already validated."""
     if isinstance(surface, SurfaceMesh):
         triangles = checked_triangles(surface.triangles_m)
-        boundary, bodies_known = _MaterialBoundary.of(surface)
+        boundary, bodies_known = _MaterialBoundary.of(surface, deflection_m)
     else:
         triangles = checked_triangles(surface)
-        boundary, bodies_known = _MaterialBoundary.of(triangles)
+        boundary, bodies_known = _MaterialBoundary.of(triangles, deflection_m)
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)

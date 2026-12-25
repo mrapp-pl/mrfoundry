@@ -330,7 +330,7 @@ def check_surface_mesh(
             found.append(inverted)
         overlapping = overlapping_shells(mesh, structure)
         if deflection_m is None:
-            deflection_m = _recorded_deflection_m(mesh)
+            deflection_m = recorded_deflection_m(mesh)
         crossing = _self_crossing_warning(mesh, structure, overlapping, deflection_m)
         if crossing is not None:
             found.append(crossing)
@@ -393,7 +393,7 @@ def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
     )
 
 
-def _recorded_deflection_m(mesh: SurfaceMesh) -> float:
+def recorded_deflection_m(mesh: SurfaceMesh) -> float:
     """The deflection a STEP file was tessellated with, from the import step; 0 without one."""
     if mesh.provenance is None:
         return 0.0
@@ -454,12 +454,14 @@ def _self_crossing_warning(
         ),
     )
     counted = [text.format(f"{volume_m3:.3g}") for text, volume_m3 in parts if volume_m3 > 0.0]
+    # What is enclosed twice is metal once in the analysis, and the faces in it do not cool.
+    inside_out = any(crossing.inside_out_volume_m3 > 0.0 for crossing in crossings)
+    wrong_modulus = ", so the modulus is wrong there" if inside_out else ""
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
         f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "
-        f"{' and '.join(counted)}, and faces inside the metal can count as cooling surface, so "
-        "the modulus can be wrong there; join the parts that run through each other into one "
-        "solid in CAD, or repair the part that is turned inside out",
+        f"{' and '.join(counted)}{wrong_modulus}; join the parts that run through each other into "
+        "one solid in CAD, or repair the part that is turned inside out",
     )
 
 

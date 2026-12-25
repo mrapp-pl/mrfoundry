@@ -49,7 +49,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.geometry.shells import _INSIDE_OFFSET_FRACTION, ShellStructure
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 
 __all__ = [
     "MAX_HITS",
@@ -60,6 +60,7 @@ __all__ = [
     "MIN_VOLUME_SHARE",
     "RAYS",
     "SelfCrossing",
+    "crossed_shells",
     "find_self_crossings",
 ]
 
@@ -93,9 +94,13 @@ MIN_THICKNESS_FRACTION: Final = 5e-3
 """Mean thickness of a crossing, as a fraction of the bounding-box diagonal of its shell, from
 which it is reported whatever its volume. A software limit."""
 
-# About the most hits, and pairs of a row of rays and a triangle, held at once; a single row is
-# never split. A software limit on memory.
+# About the most hits, and pairs of a row of rays and a triangle, held at once: as many as the mesh
+# has triangles, within these limits, so that a small mesh takes little memory and a fine one is not
+# searched for each of many blocks. A single row is never split. Software limits on memory.
+_MIN_BLOCK_HITS: Final = 2**12
 _BLOCK_HITS: Final = 2**20
+# Triangles whose corners are held at once. A software limit on memory.
+_CHUNK_FACES: Final = 2**16
 # Margin of the span of a triangle on a row, in distances between rays: far above the rounding
 # error; the rays in it are tested exactly afterwards.
 _SPAN_MARGIN: Final = 1e-6
@@ -162,16 +167,17 @@ def find_self_crossings(
     volume = np.array([abs(shell.volume_m3) for shell in structure.shells])
     # Around the center of the model: turning large coordinates would lose digits.
     corners = (mesh.vertices_m - mesh.bounds_m.mean(axis=0)) @ _DIRECTIONS.T
-    triangles = corners[mesh.faces]
-    del corners
     diagonal = _shell_diagonals(mesh, structure)
     # Shorter lengths are the rounding noise between faces that only touch.
     noise_m = _INSIDE_OFFSET_FRACTION * diagonal
-    first = _count_along(triangles, structure, 2, noise_m)
+    first = _count_along(corners, mesh.faces, structure, 2, noise_m)
     # Nearly every mesh ends here, after one of the three directions.
     if not np.any(first.wrong > 0.0):
         return ()
-    results = [first, *(_count_along(triangles, structure, axis, noise_m) for axis in (0, 1))]
+    results = [
+        first,
+        *(_count_along(corners, mesh.faces, structure, axis, noise_m) for axis in (0, 1)),
+    ]
     thickness = _smallest([result.thickness_m for result in results])
     weighted = _smallest([result.weighted_thickness_m for result in results])
     # The direction that saw the most: a flat crossing hides from the rays along it.
@@ -187,6 +193,31 @@ def find_self_crossings(
         )
         for k in np.flatnonzero(reported).tolist()
     )
+
+
+def crossed_shells(
+    mesh: SurfaceMesh, structure: ShellStructure, *, deflection_m: float | None = None
+) -> NDArray[np.bool_]:
+    """Which shells run through themselves (:func:`find_self_crossings`), one flag per shell.
+
+    Such a shell has faces inside its own metal, which are not on the boundary of the material:
+    :class:`~mrfoundry.geometry.shells.MaterialBoundary` finds them when it is given these flags.
+
+    Args:
+        mesh: The surface mesh the shells were found in.
+        structure: Its shells. Without a consistent orientation no shell is flagged, because
+            there is no count then.
+        deflection_m: As in :func:`find_self_crossings`; by default what the import of ``mesh``
+            recorded. A mesh rebuilt from another one has no record, so the caller must pass it on:
+            without it, the facets of a thin sound wall can count as a crossing.
+    """
+    flags = np.zeros(len(structure.shells), dtype=bool)
+    if structure.oriented:
+        if deflection_m is None:
+            deflection_m = recorded_deflection_m(mesh)
+        found = find_self_crossings(mesh, structure, deflection_m=deflection_m)
+        flags[[crossing.shell for crossing in found]] = True
+    return flags
 
 
 def _smallest(values: list[NDArray[np.float64]]) -> NDArray[np.float64]:
@@ -270,7 +301,8 @@ def _span(
 
 
 def _count_along(
-    triangles_m: NDArray[np.float64],
+    vertices_m: NDArray[np.float64],
+    faces: NDArray[np.int64],
     structure: ShellStructure,
     axis: int,
     noise_m: NDArray[np.float64],
@@ -282,17 +314,22 @@ def _count_along(
     count = len(structure.shells)
     shell_of_face = structure.face_shell
     # Coordinates as (across, across, along). A cyclic order keeps the orientation.
-    triangles = triangles_m[:, :, [(axis + 1) % 3, (axis + 2) % 3, axis]]
+    order = [(axis + 1) % 3, (axis + 2) % 3, axis]
+    chunks = [slice(k, k + _CHUNK_FACES) for k in range(0, len(faces), _CHUNK_FACES)]
     low = np.full((count, 3), np.inf)
     high = np.full((count, 3), -np.inf)
-    np.minimum.at(low, shell_of_face, triangles.min(axis=1))
-    np.maximum.at(high, shell_of_face, triangles.max(axis=1))
+    seen = np.empty(len(faces))
+    for part in chunks:
+        triangles = vertices_m[faces[part]][:, :, order]
+        np.minimum.at(low, shell_of_face[part], triangles.min(axis=1))
+        np.maximum.at(high, shell_of_face[part], triangles.max(axis=1))
+        a = triangles[:, 1, :2] - triangles[:, 0, :2]
+        b = triangles[:, 2, :2] - triangles[:, 0, :2]
+        seen[part] = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
     extent = high[:, :2] - low[:, :2]
     footprint = extent[:, 0] * extent[:, 1]
     share = footprint / max(float(footprint.max()), np.finfo(np.float64).tiny)
     # Walls behind each other: the area of the triangles seen along the rays over the footprint.
-    a, b = triangles[:, 1, :2] - triangles[:, 0, :2], triangles[:, 2, :2] - triangles[:, 0, :2]
-    seen = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
     walls = np.bincount(shell_of_face, seen, minlength=count)
     walls = np.divide(walls, footprint, out=np.zeros(count), where=footprint > 0.0)
     share *= min(
@@ -309,12 +346,20 @@ def _count_along(
     first_ray = np.concatenate([[0], np.cumsum(dims[:, 0] * dims[:, 1])])
 
     # The rays of a shell are the points with whole coordinates.
-    across = (triangles[:, :, :2] - origin[shell_of_face, None]) / step[shell_of_face, None]
-    heights = triangles[:, :, 2] - low[shell_of_face, 2, None]
-    start = np.maximum(np.ceil(across.min(axis=1)).astype(np.int64), 0)
-    stop = np.minimum(np.floor(across.max(axis=1)).astype(np.int64), dims[shell_of_face] - 1)
-    width = np.maximum(stop - start + 1, 0)
-    rows = np.where((footprint[shell_of_face] > 0.0) & (width[:, 0] > 0), width[:, 1], 0)
+    start = np.empty((len(faces), 2), dtype=np.int32)
+    stop = np.empty((len(faces), 2), dtype=np.int32)
+    for part in chunks:
+        shell = shell_of_face[part]
+        across = (vertices_m[faces[part]][:, :, order[:2]] - origin[shell, None]) / step[
+            shell, None
+        ]
+        start[part] = np.maximum(np.ceil(across.min(axis=1)), 0.0)
+        stop[part] = np.minimum(np.floor(across.max(axis=1)), dims[shell] - 1)
+    rows = np.where(
+        (footprint[shell_of_face] > 0.0) & (stop[:, 0] >= start[:, 0]),
+        np.maximum(stop[:, 1] - start[:, 1] + 1, 0),
+        0,
+    )
     orientation = np.array([1 if shell.volume_m3 > 0.0 else -1 for shell in structure.shells])
 
     # The rays are taken in blocks of whole rows, numbered through all the shells.
@@ -328,17 +373,23 @@ def _count_along(
     hits = seen[active] / (step[shell, 0] * step[shell, 1]) / rows[active] + 1.0
     total = int(first_row[-1])
     load = np.bincount(top, hits, minlength=total + 1) - np.bincount(end, hits, total + 1)
-    block_of_row = (np.cumsum(np.cumsum(load[:total])) / _BLOCK_HITS).astype(np.int64)
+    block_hits = min(max(len(faces), _MIN_BLOCK_HITS), _BLOCK_HITS)
+    block_of_row = (np.cumsum(np.cumsum(load[:total])) / block_hits).astype(np.int64)
     cuts = np.flatnonzero(np.r_[True, block_of_row[1:] != block_of_row[:-1], True])
     found = np.zeros((4, count))
     for block_start, block_stop in itertools.pairwise(cuts.tolist()):
         inside = (top < block_stop) & (end > block_start)
-        faces = active[inside]
+        block = active[inside]
+        block_shell = shell_of_face[block]
+        triangles = vertices_m[faces[block]][:, :, order]
+        across = (triangles[:, :, :2] - origin[block_shell, None]) / step[block_shell, None]
+        heights = triangles[:, :, 2] - low[block_shell, 2, None]
         lowest = np.maximum(top[inside], block_start)
         times = np.minimum(end[inside], block_stop) - lowest
-        face, local = _repeated(faces, times)
-        row = np.repeat(lowest - first_row[shell_of_face[faces]], times) + local
-        first_i, last_i = _span(across[face], row, start[face, 0], stop[face, 0])
+        # From here on, a face is its place in the block.
+        face, local = _repeated(np.arange(len(block)), times)
+        row = np.repeat(lowest - first_row[block_shell], times) + local
+        first_i, last_i = _span(across[face], row, start[block[face], 0], stop[block[face], 0])
         which, local = _repeated(np.arange(len(face)), np.maximum(last_i - first_i + 1, 0))
         i, j, face = first_i[which] + local, row[which], face[which]
         x, y = across[face, :, 0], across[face, :, 1]
@@ -350,7 +401,7 @@ def _count_along(
         face, i, j, wa, wb, wc = face[hit], i[hit], j[hit], wa[hit], wb[hit], wc[hit]
         if not len(face):
             continue
-        shell = shell_of_face[face]
+        shell = block_shell[face]
         z = heights[face]
         ray = first_ray[shell] + j * dims[shell, 0] + i
         height = (wa * z[:, 0] + wb * z[:, 1] + wc * z[:, 2]) / (wa + wb + wc)

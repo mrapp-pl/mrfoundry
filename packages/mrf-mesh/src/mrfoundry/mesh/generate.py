@@ -201,6 +201,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import MaterialBoundary, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
@@ -740,8 +741,9 @@ class _FillSource:
             lengths[lengths == 0.0] = 1.0  # a triangle without area carries no sample
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
-        if len(structure.shells) > 1:
-            on_boundary = MaterialBoundary(surface_mesh, structure)
+        crossed = crossed_shells(surface_mesh, structure)
+        if len(structure.shells) > 1 or crossed.any():
+            on_boundary = MaterialBoundary(surface_mesh, structure, self_crossing=crossed)
         return cls(triangles, weights, volume, inward, on_boundary)
 
     def fill(self, layout: GridLayout) -> MaterialFill:
