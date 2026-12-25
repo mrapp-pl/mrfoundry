@@ -11,7 +11,7 @@ import trimesh
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.shells import find_shells
-from mrfoundry.mesh.shell_gaps import shells_face_across_gap
+from mrfoundry.mesh.shell_gaps import _sample, shells_face_across_gap
 
 type Point = tuple[float, float, float]
 
@@ -97,6 +97,73 @@ def test_bodies_without_a_narrow_gap(other: trimesh.Trimesh, seed: int | None) -
 def test_a_gap_counts_below_the_width(gap_m: float, narrow: bool, seed: int | None) -> None:
     lid = _box((0.02, 0.02, 0.1 + gap_m), (0.08, 0.08, 0.15))
     assert _gap(_bodies(CUBE, lid, seed=seed)) is narrow
+
+
+def _with_reversed_faces(mesh: SurfaceMesh, reverse: slice) -> SurfaceMesh:
+    faces = np.array(mesh.faces)
+    faces[reverse] = faces[reverse, ::-1]
+    return SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
+
+
+@pytest.mark.parametrize("reverse", [slice(None), slice(len(CUBE.faces))], ids=["both", "cube"])
+@pytest.mark.parametrize(("gap_m", "narrow"), [(0.0065, True), (0.0075, False)])
+def test_a_gap_is_found_whichever_way_a_body_is_oriented(
+    gap_m: float, narrow: bool, reverse: slice
+) -> None:
+    lid = _box((0.02, 0.02, 0.1 + gap_m), (0.08, 0.08, 0.15))
+    mesh = _with_reversed_faces(_bodies(CUBE, lid), reverse)
+    assert find_shells(mesh).face_weights is not None
+    assert _gap(mesh) is narrow
+
+
+def _on_its_corner(tip: Point) -> trimesh.Trimesh:
+    """A 50 mm cube that stands on one corner, its space diagonal along z."""
+    cube = _box((0.0, 0.0, 0.0), (0.05, 0.05, 0.05))
+    turn = trimesh.geometry.align_vectors([1.0, 1.0, 1.0], [0.0, 0.0, 1.0])  # type: ignore[no-untyped-call]
+    cube.apply_transform(turn)
+    cube.apply_translation(tip)
+    return cube
+
+
+@pytest.mark.parametrize("oriented", [True, False])
+@pytest.mark.parametrize(
+    ("other", "narrow"),
+    [
+        (_box((0.02, 0.02, 0.1065), (0.08, 0.08, 0.15)), True),
+        (_box((0.02, 0.02, 0.1075), (0.08, 0.08, 0.15)), False),
+        (_box((0.106, 0.0, 0.0), (0.2, 0.1, 0.1)), True),  # side by side, 6 mm apart
+        (_box((0.1035, 0.1035, 0.1035), (0.2, 0.2, 0.2)), False),  # corner to corner
+        (_box((0.1, 0.1, 0.0), (0.2, 0.2, 0.1)), False),  # shares an edge
+        # The faces at the tip are 54.7 degrees from horizontal (cosine 1 / sqrt(3)).
+        (_on_its_corner((0.05, 0.05, 0.103)), False),
+    ],
+)
+def test_the_faces_must_be_opposite_and_in_front_of_each_other(
+    other: trimesh.Trimesh, narrow: bool, oriented: bool
+) -> None:
+    mesh = _bodies(CUBE, other)
+    if not oriented:  # every normal but one points into the metal
+        mesh = _with_reversed_faces(mesh, slice(1, None))
+    assert (find_shells(mesh).face_weights is not None) is oriented
+    assert _gap(mesh) is narrow
+
+
+def test_bars_that_cross_at_a_small_distance_have_a_gap() -> None:
+    """Each bar, and each of its long triangles, reaches far beyond the other one."""
+    bar = _box((-0.1, -0.01, 0.0), (0.1, 0.01, 0.02))
+    across = _box((-0.01, -0.1, 0.023), (0.01, 0.1, 0.043))
+    assert _gap(_bodies(bar, across))
+
+
+def test_the_samples_follow_the_area_and_hold_every_centroid() -> None:
+    # Two right triangles of 30 x 40 mm away from the origin: 2 * 6e-4 m^2 at two points per
+    # (11 mm)^2 are 19.8, so 20 points besides the two centroids.
+    triangle = np.array([[0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.0, 0.04, 0.0]])
+    triangles = triangle + np.array([[[1.0, 2.0, 3.0]], [[2.0, 2.0, 3.0]]])
+    points, row = _sample(triangles, 0.011)
+    np.testing.assert_allclose(points[:2], triangles.mean(axis=1))
+    assert row[:2].tolist() == [0, 1]
+    assert np.bincount(row[2:]).tolist() == [10, 10]
 
 
 @pytest.mark.parametrize(("angle_deg", "narrow"), [(30.0, True), (60.0, False), (90.0, False)])

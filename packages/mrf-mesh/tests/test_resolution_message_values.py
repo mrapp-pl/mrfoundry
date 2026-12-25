@@ -1,5 +1,6 @@
 """A value outside its limit never reads as the limit in a warning (issues #965 and #1765)."""
 
+import math
 import re
 from decimal import Decimal
 
@@ -7,8 +8,13 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, voxels_across_wall
 from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
     hidden_section_warnings,
     model_extent_warnings,
@@ -185,3 +191,46 @@ def test_a_section_thinner_than_the_estimate_reads_thinner(
     assert hidden_section_warnings(estimate) == [warning]
     assert f"a section of about {texts[0]} m next to a thicker one" in warning.message
     assert f"thinnest-wall estimate ({texts[1]} m) may be" in warning.message
+
+
+def _content(warning: RuleWarning) -> tuple[str, float | None, float, float, str]:
+    limits = warning.valid_range
+    assert limits is not None
+    return warning.quantity, warning.value, limits.min, limits.max, limits.unit
+
+
+def test_each_warning_carries_the_value_and_the_limits_of_its_own_check() -> None:
+    # 6 mm on edges of up to 2 mm: 3 voxels, where 5 are asked for.
+    edges_m = (0.001, 0.002, 0.001)
+    (given,) = voxels_across_wall(0.006, edges_m, min_voxels=5.0).warnings
+    assert _content(given) == (VOXELS_ACROSS_WALL_QUANTITY, 3.0, 5.0, math.inf, "1")
+    assert "across a 0.006 m wall (voxel 0.002 m)" in given.message
+    (estimated,) = wall_resolution_check(0.006, edges_m, "estimated", min_voxels=5.0).warnings
+    assert _content(estimated) == (VOXELS_ACROSS_WALL_QUANTITY, 3.0, 5.0, math.inf, "1")
+    assert "(estimated 0.006 m, voxel 0.002 m)" in estimated.message
+    (extent,) = model_extent_warnings(0.006, edges_m, min_voxels=5.0)
+    assert _content(extent) == (VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY, 3.0, 5.0, math.inf, "1")
+    assert "extent is 0.006 m (voxel 0.002 m)" in extent.message
+    (above,) = model_extent_warnings(0.02, edges_m, given_wall_m=0.03)
+    assert _content(above) == (GIVEN_WALL_ABOVE_EXTENT_QUANTITY, 0.03, 0.0, 0.02, "m")
+    hidden = thinner_section_warning(0.008, WallEstimate(0.01, 0.002, 0.02))
+    assert _content(hidden) == (HIDDEN_SECTION_QUANTITY, 0.008, 0.02, math.inf, "m")
+
+
+def test_the_derived_values_of_an_estimate() -> None:
+    estimate = WallEstimate(
+        max_distance_m=0.011,
+        spacing_m=0.002,
+        thickness_m=0.02,
+        hidden_max_distance_m=0.003,
+        hidden_thickness_m=0.005,
+    )
+    assert estimate.voxels_across == pytest.approx(10.0)
+    assert estimate.hidden_voxels_deep == pytest.approx(1.5)
+    assert estimate.lower_bound_m == pytest.approx(0.018)
+    assert estimate.upper_bound_m == pytest.approx(0.022)
+    assert estimate.uncertainty_m == pytest.approx(0.004)  # two voxels
+    # Four voxels across are the fewest with a stated uncertainty.
+    assert WallEstimate(0.004, 0.002, 0.008).uncertainty_m == pytest.approx(0.004)
+    assert WallEstimate(0.004, 0.002, 0.0079).uncertainty_m is None
+    assert WallEstimate(0.004, 0.002, 0.008).hidden_voxels_deep is None

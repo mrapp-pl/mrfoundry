@@ -1,7 +1,9 @@
 """Tests of the VoxelGrid type: immutability, provenance and reproducibility."""
 
+import dataclasses
 import json
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -16,6 +18,7 @@ from mrfoundry.mesh import (
     VoxelGrid,
     checked_total_volume_m3,
     generate_voxel_grid,
+    layout_voxel_grid,
 )
 
 
@@ -47,6 +50,22 @@ def test_grid_properties() -> None:
     assert grid.volume_m3 == pytest.approx(0.024)
     assert grid.max_spacing_m == pytest.approx(0.3)
     np.testing.assert_allclose(grid.centers_m(1), [0.1, 0.3, 0.5])
+    assert grid.padding_voxels == 0
+
+
+def test_the_centers_follow_the_origin_and_the_spacing_of_their_axis() -> None:
+    grid = dataclasses.replace(_small_grid(), origin_m=(1.0, 2.0, 3.0))
+    np.testing.assert_allclose(grid.centers_m(0), [1.05, 1.15, 1.25, 1.35])
+    np.testing.assert_allclose(grid.centers_m(1), [2.1, 2.3, 2.5])
+    np.testing.assert_allclose(grid.centers_m(2), [3.15, 3.45])
+
+
+def test_an_integer_mask_is_stored_as_booleans() -> None:
+    # The outside voxels are ~mask, which is -1 or -2, never 0, on an integer mask.
+    numbers = _small_grid().mask.astype(np.int64)
+    grid = dataclasses.replace(_small_grid(), mask=numbers)  # type: ignore[arg-type]
+    assert grid.mask.dtype == np.bool_
+    assert np.count_nonzero(~grid.mask) == 20
 
 
 def test_grid_rejects_invalid_input() -> None:
@@ -62,6 +81,15 @@ def test_grid_rejects_invalid_input() -> None:
             origin_m=(0, float("inf"), 0),
             spacing_m=(1, 1, 1),
         )
+    with pytest.raises(ValueError, match="padding_voxels must not be negative"):
+        dataclasses.replace(_small_grid(), padding_voxels=-1)
+
+
+def test_a_mask_of_another_shape_than_the_layout_is_refused() -> None:
+    layout = layout_voxel_grid(((0.0,) * 3, (0.4, 0.3, 0.2)), 0.1, Alignment.none())
+    VoxelGrid.from_layout(layout, np.ones(layout.shape, dtype=bool))
+    with pytest.raises(ValueError, match="does not match layout"):
+        VoxelGrid.from_layout(layout, np.ones(layout.shape[::-1], dtype=bool))
 
 
 @pytest.mark.parametrize("spacing", [1e-120, 2e-108, 1e-106, 1e120])
@@ -143,7 +171,7 @@ def test_checked_total_volume_matches_the_grid_volume() -> None:
 
 
 @pytest.mark.parametrize(
-    ("cells", "cell_volume_m3"), [(0, 1e306), (179, 1e306), (24, 6e-3), (3.0, 1e-300)]
+    ("cells", "cell_volume_m3"), [(0, 1e306), (179, 1e306), (24, 6e-3), (3.0, 1e-300), (3, 0.0)]
 )
 def test_checked_total_volume_of_a_finite_total_is_unchanged(
     cells: float, cell_volume_m3: float
@@ -205,6 +233,27 @@ def test_equality_and_hash() -> None:
     assert a != shifted
     assert not a.same_layout(shifted)
     assert a != "not a grid"
+
+
+@pytest.mark.parametrize(
+    ("change", "same_layout"),
+    [
+        ({"origin_m": (0.1, 0.0, 0.0)}, False),
+        ({"spacing_m": (0.1, 0.2, 0.4)}, False),
+        ({"mask": np.ones((4, 3, 3), dtype=bool)}, False),
+        ({"alignment": Alignment.with_bounding_box()}, False),
+        ({"padding_voxels": 1}, False),
+        ({"mask": np.ones((4, 3, 2), dtype=bool)}, True),
+        ({"generator": "another"}, True),
+        ({"generator_version": "0"}, True),
+    ],
+    ids=lambda v: next(iter(v)) if isinstance(v, dict) else "",
+)
+def test_every_field_counts_in_the_comparison(change: dict[str, Any], same_layout: bool) -> None:
+    grid = _small_grid()
+    other = dataclasses.replace(grid, **change)
+    assert grid.same_layout(other) is same_layout
+    assert grid != other
 
 
 PARTING = ReferencePlane("parting_plane", "z", 0.0013, PlanePlacement.VOXEL_FACES)

@@ -161,6 +161,7 @@ def test_a_center_on_the_surface_is_positive() -> None:
     )
     result = surface_distance(grid, mesh)
     np.testing.assert_array_equal(result.distance_m > 0.0, inside)
+    np.testing.assert_array_equal(result.triangle == -1, ~inside)
     assert result.distance_m[1, 4, 4] <= NOISE_M
     assert result.distance_m[inside].min() >= MIN_INSIDE_DISTANCE_M
 
@@ -241,6 +242,36 @@ def test_a_mesh_of_another_model_is_refused() -> None:
     generated, _ = _distance(t0.cube(0.02).mesh, 0.003)
     with pytest.raises(ValueError, match="does not fit in the voxel grid"):
         surface_distance(generated.grid, t0.cube(0.05).mesh)
+
+
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("side", [-1.0, 1.0])
+def test_a_mesh_beyond_one_side_of_the_grid_is_refused(axis: int, side: float) -> None:
+    # Lengths that are powers of two, so that the mesh ends exactly on the faces of the grid.
+    edge_m, spacing_m = 2.0**-5, 2.0**-7
+    box = np.array([[0.0, 0.0, 0.0], [edge_m] * 3])
+    full = np.ones((4, 4, 4), dtype=bool)
+    grid = VoxelGrid(mask=full, origin_m=(0.0,) * 3, spacing_m=(spacing_m,) * 3)
+
+    def result(bounds_m: NDArray[np.float64]) -> SurfaceDistance:
+        solid = trimesh.creation.box(bounds=bounds_m)
+        return surface_distance(grid, SurfaceMesh.from_arrays(solid.vertices, solid.faces))
+
+    distance_m = result(box).distance_m
+    assert distance_m[0, 0, 0] == distance_m[3, 3, 3] == 0.5 * spacing_m
+    assert distance_m[1, 2, 1] == 1.5 * spacing_m
+    beyond = box.copy()
+    beyond[:, axis] += side * 0.5 * spacing_m
+    with pytest.raises(ValueError, match="does not fit in the voxel grid"):
+        result(beyond)
+
+
+def test_a_grid_outside_the_float32_range_is_refused() -> None:
+    # The square of the voxel edge, 1e-40 m^2, is below the smallest normal float32, 1.2e-38.
+    full = np.ones((2, 2, 2), dtype=bool)
+    grid = VoxelGrid(mask=full, origin_m=(0.0,) * 3, spacing_m=(1e-20,) * 3)
+    with pytest.raises(ValueError, match="float32"):
+        surface_distance(grid, t0.cube(0.02).mesh)
 
 
 def test_thread_count_below_one_is_refused() -> None:

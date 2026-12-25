@@ -419,6 +419,47 @@ def test_faces_inside_another_body_are_neither_gaps_nor_sections() -> None:
     assert UNRESOLVED_SURFACE_TOLERANCE < unaware.unresolved_gap_fraction <= 2.0 / 12.0
 
 
+def test_a_plate_partly_inside_a_block_is_thin_only_outside_it() -> None:
+    # A 100 x 100 x 5 mm plate with a block of 100 x 100 x 38 mm sunk 3 mm into half of it.
+    # There the top of the plate lies in the block, so the metal above the bottom of the plate
+    # is 40 mm thick, not 5 mm. The voxels are 1.5 mm, so the threshold is 6 mm.
+    plate = ((0.0, 0.0, 0.0), (0.1, 0.1, 0.005))
+    bodies = _bodies(plate, ((0.05, 0.0, 0.002), (0.15, 0.1, 0.04)))
+    generated = generate_voxel_grid(bodies, 0.0015, locate_quality=True)
+    fill, located = generated.fill_check, generated.located_fill_check
+    assert fill is not None
+    assert located is not None
+    assert fill.thin_section_m == pytest.approx(0.006)
+    # Both faces of the free half, and on the bottom also a strip under the block: the ball of
+    # 6 mm through a point x beside the end of the free top has x**2 + 5**2 = 5 * 6 mm^2.
+    strip_m = math.sqrt(0.005 * 0.006 - 0.005**2)
+    thin_m2 = 0.1 * (0.05 + 0.05 + strip_m)
+    total_m2 = 2 * (0.01 + 2 * 0.0005) + 2 * (0.01 + 2 * 0.0038)
+    assert fill.thin_section_fraction == pytest.approx(thin_m2 / total_m2, abs=0.01)
+    assert fill.thin_section_target_m == pytest.approx(0.005, rel=1e-6)
+    assert fill.unresolved_gap_fraction == 0.0
+
+    # The hits lie on the two large faces of the plate, in proportion to their thin parts.
+    assert located.thin_section_hits is not None
+    assert located.thin_section_samples is not None
+    hits, asked = located.thin_section_hits, located.thin_section_samples
+    z_m = bodies.triangles_m[:, :, 2]
+    for level_m, share in ((0.005, 0.5), (0.0, 0.5 + strip_m / 0.1)):
+        face = np.all(z_m == level_m, axis=1)
+        assert hits[face].sum() / asked[face].sum() == pytest.approx(share, abs=0.03)
+    assert not hits[~np.all((z_m == 0.0) | (z_m == 0.005), axis=1)].any()
+    assert located.unresolved_gap_samples.sum() == 0
+
+    alone = sections_thinner_than(
+        bodies.triangles_m,
+        _inward_normals(bodies),
+        0.006,
+        generated.grid.spacing_m,
+        on_boundary=_CountingBoundary(bodies),
+    )
+    assert alone.fraction == pytest.approx(thin_m2 / total_m2, abs=0.01)
+
+
 def _prism(included_angle_rad: float, depth_m: float, length_m: float) -> SurfaceMesh:
     """A straight prism whose cross-section is an isosceles triangle: a knife edge."""
     half = depth_m * math.tan(included_angle_rad / 2.0)

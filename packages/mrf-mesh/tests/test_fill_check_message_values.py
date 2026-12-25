@@ -5,8 +5,13 @@ import re
 
 import pytest
 
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh.fill_check import (
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
     UNRESOLVED_SURFACE_TOLERANCE,
+    VOLUME_DEVIATION_QUANTITY,
     VOLUME_DEVIATION_RTOL,
     FillCheck,
     fill_check_warnings,
@@ -68,3 +73,51 @@ def test_values_on_the_limit_give_no_warning() -> None:
     check = FillCheck(1.0, 1.0, share, share, 0.01, share)
     assert not fill_check_warnings(check)
     assert not thin_section_warnings(check)
+
+
+def _content(warning: RuleWarning) -> tuple[str, float | None, float, float, str]:
+    limits = warning.valid_range
+    assert limits is not None
+    return warning.quantity, warning.value, limits.min, limits.max, limits.unit
+
+
+UNRESOLVED = FillCheck(
+    voxel_volume_m3=3.0,
+    mesh_volume_m3=2.0,
+    unresolved_surface_fraction=0.2,
+    unresolved_gap_fraction=0.25,
+    thin_section_m=0.01,
+    thin_section_fraction=0.125,
+    thin_section_target_m=0.007,
+)
+"""A check that exceeds every tolerance, with a different value for every measure."""
+
+
+def test_each_warning_carries_the_value_and_the_limits_of_its_own_measure() -> None:
+    assert [_content(warning) for warning in fill_check_warnings(UNRESOLVED)] == [
+        (VOLUME_DEVIATION_QUANTITY, 0.5, -0.3, 0.3, "1"),  # (3 - 2) / 2
+        (UNRESOLVED_SURFACE_QUANTITY, 0.2, 0.0, 0.01, "1"),
+        (UNRESOLVED_GAP_QUANTITY, 0.25, 0.0, 0.01, "1"),
+    ]
+    (warning,) = thin_section_warnings(UNRESOLVED)
+    assert _content(warning) == (THIN_SECTION_QUANTITY, 0.125, 0.0, 0.01, "1")
+    assert "sections thinner than 0.01 m" in warning.message
+
+
+def test_the_record_of_a_check_holds_every_measure_under_its_own_name() -> None:
+    assert UNRESOLVED.to_provenance() == {
+        "voxel_volume_m3": 3.0,
+        "mesh_volume_m3": 2.0,
+        "volume_deviation": 0.5,
+        "unresolved_surface_fraction": 0.2,
+        "unresolved_gap_fraction": 0.25,
+        "thin_section_m": 0.01,
+        "thin_section_fraction": 0.125,
+        "thin_section_target_m": 0.007,
+        "resolved": False,
+        "sections_resolved": False,
+    }
+    # The grid keeps every section, one of them with too few voxels.
+    kept = FillCheck(1.0, 1.0, 0.0, 0.0, 0.01, 0.125).to_provenance()
+    assert kept["resolved"] is True
+    assert kept["sections_resolved"] is False
