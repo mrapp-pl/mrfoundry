@@ -494,7 +494,7 @@ def test_one_triangle_out_of_range_is_not_hidden_by_the_others() -> None:
         voxelize_triangles(wide, _SMALL_LAYOUT)
     far = np.concatenate([_FLAT_TRIANGLE_M, _FLAT_TRIANGLE_M])
     far[1, 2, 2] = 1e306  # 5e308 voxels of 2 mm
-    with pytest.raises(ValueError, match="voxel coordinates .* on the z axis"):
+    with pytest.raises(ValueError, match=r"voxel coordinates .* on the z axis"):
         voxelize_triangles(far, _SMALL_LAYOUT)
 
 
