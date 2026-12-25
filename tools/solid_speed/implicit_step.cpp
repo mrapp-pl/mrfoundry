@@ -103,10 +103,12 @@ public:
     double low_k, high_k;
     std::vector<float> kx, ky, kz;  // W/K / V * weight, to the next cell along the axis
     std::vector<Level> coarse;
-    // By color and row of cells along z: the largest change (times stiffness, in K) in the last
-    // half sweep, and the sum of those of the neighbors since the row was solved.
+    // By color and row of cells along z: the largest change in K in the last half sweep, and a
+    // bound of the residual that the changes next door have left since the row was solved.
     std::vector<double> moved[2], pending[2];
-    std::vector<double> stiffest;  // largest stiffness (sum of K over the capacity) in a row
+    // Largest stiffness (sum of K over the capacity) in a row. A cell whose neighbors have moved by
+    // at most d has a residual of at most d times ITS stiffness, not theirs.
+    std::vector<double> stiffest[2];
     std::vector<float> zero_k;
     std::vector<double> zero_t;
     int threads = 1;
@@ -252,25 +254,66 @@ public:
         }
     }
 
-    // One nonlinear Gauss-Seidel sweep over the cells of one color. Returns the largest change of
-    // a temperature times the stiffness of its cell: the size of the residual it leaves next door.
-    // A row whose neighbors have hardly moved since its last visit is left out.
-    double sweep(int color, const double* b, double* t, double tolerance_k, std::int64_t& visited) {
-        std::vector<std::int64_t> count(static_cast<size_t>(threads), 0);
+    // The largest change of the cells of one color in the last half sweep, in the row and in the
+    // four rows beside it: all the neighbors of the cells of the other color in this row.
+    double near(int color, size_t x, size_t y) const {
+        const std::vector<double>& other = moved[color];
+        const size_t r = x * ny + y;
+        double most = other[r];
+        if (x) most = std::max(most, other[r - ny]);
+        if (x + 1 < nx) most = std::max(most, other[r + ny]);
+        if (y) most = std::max(most, other[r - 1]);
+        if (y + 1 < ny) most = std::max(most, other[r + 1]);
+        return most;
+    }
+
+    // The largest residual, over the sensible capacity, that the last half sweep, of the black
+    // cells, has left in red ones; where a bound for the row is below the tolerance, that bound. A
+    // row of sand and copper needs the residual itself: sand moves far and copper is stiff.
+    double left_in_red(const double* b, const double* t, double tolerance_k) {
         std::vector<double> largest(static_cast<size_t>(threads), 0.0);
         planes(nx, [&](size_t begin, size_t end, size_t thread) {
             double worst = 0.0;
-            const std::vector<double>& other = moved[1 - color];
+            for (size_t x = begin; x < end; ++x)
+                for (size_t y = 0; y < ny; ++y) {
+                    const size_t r = x * ny + y;
+                    const double bound = near(1, x, y) * stiffest[0][r];
+                    if (bound <= tolerance_k) {
+                        worst = std::max(worst, bound);
+                        continue;
+                    }
+                    const size_t first = r * nz;
+                    const Row row = row_at(t, x, y);
+                    size_t face = row_first_outer[r];
+                    const size_t face_end = row_first_outer[r + 1];
+                    for (size_t z = (x + y) & 1U; z < nz; z += 2) {
+                        const size_t c = first + z;
+                        if (!ids[c]) continue;
+                        double sum, in, low, high, slope;
+                        row.gather(z, nz, sum, in);
+                        if (face < face_end) add_outer(c, face, sum, in);
+                        const Curve& curve = curves[ids[c]];
+                        enthalpy_at(curve, t[c], low, high, slope);
+                        const double wanted = b[c] + in - sum * t[c];
+                        const double off = std::abs(wanted - std::clamp(wanted, low, high));
+                        worst = std::max(worst, off / curve.capacity);
+                    }
+                }
+            largest[thread] = worst;
+        });
+        return *std::max_element(largest.begin(), largest.end());
+    }
+
+    // One nonlinear Gauss-Seidel sweep over the cells of one color.
+    // A row whose neighbors have hardly moved since its last visit is left out.
+    void sweep(int color, const double* b, double* t, double tolerance_k, std::int64_t& visited) {
+        std::vector<std::int64_t> count(static_cast<size_t>(threads), 0);
+        planes(nx, [&](size_t begin, size_t end, size_t thread) {
             for (size_t x = begin; x < end; ++x) {
                 for (size_t y = 0; y < ny; ++y) {
                     const size_t r = x * ny + y;
-                    double near = other[r];
-                    if (x) near = std::max(near, other[r - ny]);
-                    if (x + 1 < nx) near = std::max(near, other[r + ny]);
-                    if (y) near = std::max(near, other[r - 1]);
-                    if (y + 1 < ny) near = std::max(near, other[r + 1]);
                     double& waits = pending[color][r];
-                    waits += near;
+                    waits += near(1 - color, x, y) * stiffest[color][r];
                     double& most = moved[color][r];
                     most = 0.0;
                     if (waits <= 0.25 * tolerance_k) continue;
@@ -289,19 +332,15 @@ public:
                         if (face < face_end) add_outer(c, face, sum, in);
                         const Curve& curve = curves[ids[c]];
                         const double now = solve_cell(curve, sum, b[c] + in);
-                        const double stiffness = sum / curve.capacity;
-                        most = std::max(most, std::abs(now - t[c]) * stiffness);
-                        if (color) stiff = std::max(stiff, stiffness);
+                        most = std::max(most, std::abs(now - t[c]));
+                        stiff = std::max(stiff, sum / curve.capacity);
                         t[c] = now;
                     }
-                    if (color) stiffest[r] = stiff;
-                    worst = std::max(worst, most);
+                    stiffest[color][r] = stiff;
                 }
             }
-            largest[thread] = worst;
         });
         for (const std::int64_t cells_seen : count) visited += cells_seen;
-        return *std::max_element(largest.begin(), largest.end());
     }
 
     // Residual and capacity of the cells, summed over the cells of the first coarse grid.
@@ -495,10 +534,9 @@ public:
                         most = std::max(most, std::abs(row[z] - before));
                     }
                     // Added to what the black cells moved in the sweep, and they are to be solved
-                    // again themselves.
-                    const double k = most * stiffest[x * ny + y];
-                    moved[1][x * ny + y] += k;
-                    pending[1][x * ny + y] += k;
+                    // again themselves: they are off by the correction, also where nothing is stiff.
+                    moved[1][x * ny + y] += most;
+                    pending[1][x * ny + y] += most * (1.0 + stiffest[1][x * ny + y]);
                 }
         });
     }
@@ -615,14 +653,15 @@ public:
             for (int color = 0; color < 2; ++color) {
                 moved[color].assign(nx * ny, 0.0);
                 pending[color].assign(nx * ny, kInfinity);
+                stiffest[color].assign(nx * ny, 0.0);
             }
         };
         all_rows();
-        stiffest.assign(nx * ny, 0.0);
         double before = kInfinity;
         for (;;) {
             sweep(0, h_new, t_new, set.tolerance_k, report.swept_cells);
-            const double left = sweep(1, h_new, t_new, set.tolerance_k, report.swept_cells);
+            sweep(1, h_new, t_new, set.tolerance_k, report.swept_cells);
+            const double left = left_in_red(h_new, t_new, set.tolerance_k);
             ++report.cycles;
             lap(kSweep);
             if (left <= set.tolerance_k || report.cycles >= set.max_cycles) break;

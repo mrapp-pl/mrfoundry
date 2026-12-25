@@ -187,6 +187,8 @@ class Method:
         scheme: ``"euler"``, ``"bdf2"``, ``"trapezoid"`` or ``"lines"``.
         share: length of a step over the time since pouring.
         first_step_s: the shortest step.
+        first_of_limit: when positive, the shortest step is not longer than this share of the step
+            limit of the explicit scheme, so that it follows the grid.
         ending: longest step over the time that the latent heat left would last at the present
             rate. It shortens the steps when the last liquid vanishes.
         shortest_share: ``ending`` does not go below this share of the time since pouring.
@@ -202,6 +204,7 @@ class Method:
     scheme: str = "bdf2"
     share: float = 0.02
     first_step_s: float = 0.05
+    first_of_limit: float = 0.0
     ending: float = 0.05
     shortest_share: float = 0.003
     conductivity: str = "extrapolated"
@@ -446,11 +449,18 @@ def growing_steps(method: Method) -> Iterator[None]:
     time of a run of this study. It is not a way to build the real thing.
     """
     names = {"_time_step": solver._time_step, "_spans": solver._Run._spans}
+    shortest_s = method.first_step_s
+
+    def first_step_s(settings: RunSettings, limit: Any) -> float:
+        nonlocal shortest_s
+        if method.first_of_limit > 0.0:
+            shortest_s = min(method.first_step_s, method.first_of_limit * limit.time_step_s)
+        return shortest_s
 
     def spans(run: Any) -> Iterator[Any]:
         end_s, at_s = run._settings.end_time_s, 0.0
         solid = run._setup.metal_table.fully_solid_enthalpy_j_per_m3
-        left, step_s = _heat_to_give(run, solid), method.first_step_s
+        left, step_s = _heat_to_give(run, solid), shortest_s
         while at_s < end_s:
             if at_s > 0.0:
                 before, left, step_s_before = left, _heat_to_give(run, solid), step_s
@@ -458,7 +468,7 @@ def growing_steps(method: Method) -> Iterator[None]:
                 if left > 0.0:
                     lasts_s = step_s_before * left / max(before - left, 1e-9 * before)
                     step_s = max(method.ending * lasts_s, method.shortest_share * at_s)
-                step_s = max(min(step_s, method.share * at_s), method.first_step_s)
+                step_s = max(min(step_s, method.share * at_s), shortest_s)
             step_s = min(step_s, end_s - at_s)
             for i in range(method.samples):
                 start_s = at_s + step_s * i / method.samples
@@ -468,7 +478,7 @@ def growing_steps(method: Method) -> Iterator[None]:
 
     patched: Any = solver
     try:
-        patched._time_step = lambda settings, limit: method.first_step_s
+        patched._time_step = first_step_s
         patched._Run._spans = spans
         yield
     finally:
