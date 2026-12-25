@@ -1415,6 +1415,17 @@ def test_a_small_mold_box_reaches_the_result() -> None:
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
 
 
+def test_thermocouples_at_the_surface_of_the_casting_reach_the_result() -> None:
+    def found(x_m: float) -> set[str | None]:
+        return _warned(thermocouples=[Thermocouple("a", (x_m, 0.001, 0.001))])
+
+    # The cube reaches from -0.02 to 0.02 m; the voxels are 0.01 m wide.
+    names = {"thermocouple_on_contact", "thermocouple_near_contact"}
+    assert names & found(0.02) == {"thermocouple_on_contact"}
+    assert names & found(0.021) == {"thermocouple_near_contact"}
+    assert names & found(0.026) == set()
+
+
 def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
     held = dict.fromkeys(
         (Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX),
