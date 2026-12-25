@@ -182,6 +182,7 @@ def add_gating_panels(window: MainWindow) -> None:
     As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
     window.gating_input_panel = GatingInputPanel(window)
+    window.gating_input_panel.project_path = lambda: window._project_path
     window.gating_result_panel = GatingResultPanel(window)
     for panel in (window.gating_input_panel, window.gating_result_panel):
         panel.scroll_area.prefers_minimum_width = True
