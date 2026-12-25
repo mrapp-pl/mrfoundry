@@ -16,6 +16,7 @@ import importlib.metadata
 import json
 import math
 import pickle
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from itertools import pairwise, product
@@ -1325,6 +1326,63 @@ def test_one_cold_side_warns_although_the_other_sides_stay_as_they_were() -> Non
     [warning] = _box_warnings_with_sides(6, z_max=250.0)
     assert -50.0 < warning.value < -3.0 * warning.valid_range.max
     assert "too small" not in warning.message
+
+
+def other_changes_k(warning: Any) -> list[tuple[str, float]]:
+    """What the message says about the cells without a side at another temperature."""
+    _, found, text = warning.message.partition("off the mold temperature ")
+    assert "part of the input" in warning.message
+    assert found or "because of the metal" not in warning.message
+    return [
+        (verb, float(k)) for verb, k in re.findall(r"(warmed|cooled) by up to ([\d.e+-]+) K", text)
+    ]
+
+
+def test_the_text_says_how_much_the_other_sides_changed() -> None:
+    # Two cells of sand: the metal warms the sides that no temperature is given for.
+    [warning] = _box_warnings_with_sides(2, z_max=900.0)
+    [alone] = _box_warnings_with_sides(2)
+    [(verb, other_k)] = other_changes_k(warning)
+    assert verb == "warmed"
+    # At least what the metal does without the warm side, and far less than beside that side.
+    assert alone.value <= other_k * (1.0 + 1e-5)
+    assert other_k < 0.6 * warning.value
+
+
+def test_the_text_gives_the_warming_and_the_cooling_of_the_other_sides() -> None:
+    # Warm above and cold below: the metal still warms the sides between them.
+    [*_, warning] = _box_warnings_with_sides(3, mold_k=500.0, z_max=700.0, z_min=210.0)
+    assert warning.value < 0.0
+    changes = other_changes_k(warning)
+    assert [verb for verb, _ in changes] == ["warmed", "cooled"]
+    assert all(other_k < -0.9 * warning.value for _, other_k in changes)
+
+
+def test_the_text_is_silent_when_no_other_side_changed() -> None:
+    # Far from the metal, for half a second: the warm side has reached only the cells beside it.
+    result = simulate_solidification(
+        box((1, 1, 1), 6),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=0.5),
+        outer=held(z_max=400.0),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert other_changes_k(warning) == []
+
+
+def test_no_other_side_is_left_when_all_have_another_temperature() -> None:
+    [warning] = _box_warnings_with_sides(6, **dict.fromkeys(SIX_SIDES, 400.0))
+    assert other_changes_k(warning) == []
+
+
+@pytest.mark.parametrize("near_k", [MOLD_K, MOLD_K + 1.0, MOLD_K - 5.0])
+def test_a_side_near_the_temperature_of_the_mold_is_one_of_the_others(near_k: float) -> None:
+    # The accepted change is 7 K, so such a side cannot explain a larger one.
+    sides = {**dict.fromkeys(SIX_SIDES, near_k), "z_max": 900.0}
+    [warning] = _box_warnings_with_sides(2, **sides)
+    [(verb, _)] = other_changes_k(warning)
+    assert verb == "warmed"
 
 
 def test_a_side_held_warm_on_purpose_does_not_call_the_box_too_small() -> None:
