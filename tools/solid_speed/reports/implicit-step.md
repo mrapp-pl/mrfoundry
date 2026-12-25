@@ -43,8 +43,9 @@ The bracket at 1 mm freezes in 220 s.
 
 What the 1 mm grid itself still has is not measured by an explicit run. The implicit run at 0.4 mm ends
 0.6 s earlier than that at 1 mm, so it is at least about that much. **The grid error is the larger one,
-by about three times or more in the last time.** For a wait of two minutes a user gets 1 mm with the
-implicit step, but not even 2 mm at a quarter of its steps with the explicit one.
+by about three times or more in the last time.** In
+the 100 s that the implicit step needs for 1 mm, the native step manages about 1.7 mm (estimated: its
+time grows with the fifth power of the fineness).
 
 ## Memory
 
@@ -69,8 +70,8 @@ implicit step, but not even 2 mm at a quarter of its steps with the explicit one
 | Idea | Result against the native step | Verdict |
 |---|---|---|
 | Faster native step (#2662) | 1.5 to 2.6 times against the one before, same bits | in a pull request |
-| Coarser sand far away (`8,4`) | 1.05 times at 4 mm, 2.2 at 2 mm; about half the memory per uniform cell | second candidate; largest change of the code |
-| Local time steps | about 1.5 to 2 times, 10 with a copper-like chill | not built: the state contract would have to change |
+| Coarser sand far away (`8,4`) | 1.05 times at 4 mm, 2.2 at 2 mm; 36 bytes per cell of the uniform grid instead of 74 on a large box | second candidate; largest change of the code |
+| Local time steps | about 1.4 to 2 times, 10 with a copper-like chill | not built: the state contract would have to change |
 | Stabilized explicit steps | 1.04 at 4 mm, 1.43 at 2 mm | dropped by its stop rule |
 
 ## Recommendation
