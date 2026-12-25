@@ -2,8 +2,11 @@
 
 The searches for lost solids pair the k-th entity in the text with entity k of OCCT's model. When
 the counts differ they find nothing. Here each file has a solid that OCCT leaves out, so it must
-be refused whatever else is in it. The parts are fictitious boxes written by :func:`write_step`,
-with entities added to the text in ``tmp_path``. No CAD files are committed.
+be refused whatever else is in it. A file written twice has equal counts, but each entity gets its
+references twice.
+
+The parts are fictitious boxes written by :func:`write_step`, with entities added to the text in
+``tmp_path``. No CAD files are committed.
 """
 
 import re
@@ -80,6 +83,8 @@ _ADDITIONS: dict[str, Callable[[str], str]] = {
     "nothing": lambda text: text,
     "zero-first": lambda text: text.replace("\nDATA;\n", f"\nDATA;\n#0 = {_POINT}\n", 1),
     "zero-last": lambda text: _with(text, f"#0 = {_POINT}"),
+    # OCCT keeps 32 bits of the number, so this is ``#0`` too.
+    "zero-as-2-to-the-32": lambda text: _with(text, f"#4294967296 = {_POINT}"),
     "entity-after-the-end": lambda text: f"{text}#9900 = {_POINT}\n",
     "file-written-twice": lambda text: text + text,
     # OCCT's parser reports each of these.
@@ -100,19 +105,22 @@ _PARTS = {
 _READ_WITHOUT_THE_SOLID = {
     ("relationships", "zero-first"),
     ("relationships", "zero-last"),
+    ("relationships", "zero-as-2-to-the-32"),
     ("relationships", "entity-after-the-end"),
     ("relationships", "file-written-twice"),
     ("no-class", "zero-first"),
     ("no-class", "zero-last"),
+    ("no-class", "zero-as-2-to-the-32"),
     ("no-class", "entity-after-the-end"),
     # OCCT also damages the entity before ``#0``, here the block.
     ("block", "zero-last"),
+    ("block", "zero-as-2-to-the-32"),
 }
 
 
 def _cases() -> list[object]:
     known = pytest.mark.xfail(
-        strict=True, raises=pytest.fail.Exception, reason="read without a solid (#2657)"
+        strict=True, raises=pytest.fail.Exception, reason="read without a solid (#2731)"
     )
     return [
         pytest.param(
@@ -136,5 +144,6 @@ def test_a_file_with_a_lost_solid_is_refused_whatever_else_it_holds(
     path = tmp_path / "part.step"
     path.write_text(changed, encoding="latin-1", newline="")
 
-    with pytest.raises(StepError):
+    # Not a reader process that failed, which is a StepError too.
+    with pytest.raises(StepError, match=r"^STEP file has "):
         read_step(path)

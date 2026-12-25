@@ -615,4 +615,5 @@ def test_an_edge_shorter_than_its_tolerance_allows_has_no_known_side(
 
 
 def test_another_repair_without_a_shape_is_not_complete() -> None:
+    # Without the check for it, looking for the bodies of the null shape crashes the interpreter.
     assert not step_face_sides._is_complete(STEPControl_Reader())

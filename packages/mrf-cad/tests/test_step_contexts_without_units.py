@@ -286,22 +286,27 @@ def test_a_body_mapped_through_shapes_without_units_is_read_in_the_unit_of_the_o
 def test_a_body_mapped_on_two_ways_without_units_is_read_in_the_unit_of_the_outer_shape(
     tmp_path: Path, form: str
 ) -> None:
+    """The two ways, #9102 and #9201, meet at #9205, which has no unit either."""
     path = _nested(
         _mapped_body(tmp_path, form),
         1,
         extra="#9200 = MAPPED_ITEM('',#9101,#9003);\n"
         "#9201 = SHAPE_REPRESENTATION('',(#11,#9200),#9006);\n"
         "#9202 = REPRESENTATION_MAP(#11,#9201);\n"
-        "#9203 = MAPPED_ITEM('',#9202,#9003);\n",
+        "#9203 = MAPPED_ITEM('',#9202,#11);\n"
+        "#9204 = MAPPED_ITEM('',#9206,#11);\n"
+        "#9205 = SHAPE_REPRESENTATION('',(#11,#9203,#9204),#9006);\n"
+        "#9206 = REPRESENTATION_MAP(#11,#9102);\n",
     )
     text = path.read_text(encoding="latin-1")
-    outer = "SHAPE_REPRESENTATION('',(#11,#9001),"
-    assert text.count(outer) == 1
-    path = _saved(tmp_path, text.replace(outer, "SHAPE_REPRESENTATION('',(#11,#9001,#9203),"))
+    source_of_outer = "#9002 = REPRESENTATION_MAP(#11,#9102);"
+    assert text.count(source_of_outer) == 1
+    text = text.replace(source_of_outer, "#9002 = REPRESENTATION_MAP(#11,#9205);")
+    path = _saved(tmp_path, text)
 
     shape, unit = read_step_with_unit(path)
 
-    _assert_solids(shape, (LARGE[0], 0.13), (LARGE[0], 0.23))
+    _assert_solids(shape, (LARGE[0], 0.23), (LARGE[0], 0.13))
     assert not unit.partly_in_meters
 
 

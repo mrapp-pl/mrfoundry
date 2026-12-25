@@ -228,6 +228,9 @@ def test_occt_exception_in_the_overlap_check_is_a_runtime_error_naming_both_rise
     assert isinstance(info.value.__cause__, _OcctError)
 
 
+# No risers are known for which OCCT fails in these places, so the tests replace its results.
+
+
 def test_occt_failure_in_the_overlap_check_names_both_risers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
