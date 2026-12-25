@@ -25,6 +25,13 @@ A solid cell can melt again when hotter metal lies next to it. Its time is then 
 set again when it freezes again, so the times describe the last freezing. The result counts
 these cells.
 
+Stopping a run
+--------------
+
+``stop_requested`` is asked after every step but the one that ends the run anyway. When it returns
+``True``, the run ends there, as it does at its end time: the last state is stored, the observers
+finish, and the result carries the warning :data:`STOPPED_QUANTITY`.
+
 Size of the voxels
 ------------------
 
@@ -57,7 +64,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -86,6 +93,7 @@ from mrfoundry.solid.grid_check import (
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
 from mrfoundry.solid.result import (
+    STOPPED_QUANTITY,
     OutputState,
     SolidificationResult,
     ThermocoupleRecord,
@@ -105,6 +113,7 @@ __all__ = [
     "BOX_HEATING_TOLERANCE",
     "DOMAIN_CHECKS_QUANTITY",
     "SOLVER_VERSION",
+    "STOPPED_QUANTITY",
     "UNFINISHED_QUANTITY",
     "simulate_solidification",
 ]
@@ -183,6 +192,7 @@ def simulate_solidification(
     thermocouples: Sequence[Thermocouple] = (),
     observers: Sequence[StepObserver] = (),
     update_step: UpdateStepFactory = NumpyUpdateStep,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> SolidificationResult:
     """Simulate how the casting in ``domain`` freezes.
 
@@ -203,8 +213,11 @@ def simulate_solidification(
             (:mod:`mrfoundry.solid.observers`). They do not change the run.
         update_step: makes the implementation of the time step
             (:mod:`mrfoundry.solid.update_step`).
+        stop_requested: asked after a step whether to end the run there (module docstring,
+            "Stopping a run"). An error it raises reaches the caller.
 
     Raises:
+        TypeError: ``stop_requested`` cannot be called or does not return a bool.
         ValueError: for an input the run cannot use (:mod:`mrfoundry.solid.run_setup`), a time step
             above the step limit, a thermocouple outside the domain, or a name used by two
             thermocouples or by two observers.
@@ -212,6 +225,8 @@ def simulate_solidification(
     outer = OuterConditions() if outer is None else outer
     grid = domain.domain if isinstance(domain, GeneratedMaterialDomain) else domain
     probes = _locate(thermocouples, grid)
+    if stop_requested is not None and not callable(stop_requested):
+        raise TypeError(f"stop_requested must be a function, not {stop_requested!r}")
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
@@ -230,13 +245,14 @@ def simulate_solidification(
     )
     for observer in observers:
         observer.start(observed)
-    run.execute()
+    run.execute(stop_requested)
     # The names from before the run, which are known to differ: no report replaces another.
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
     warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
     warnings += _box_warnings(run, initial)
+    warnings += _stopped_warnings(run)
     if run.is_solid:
         last_solid_s = float(np.nanmax(run.solidus.time_s))
         pour_k = initial.pour_temperature_k
@@ -296,6 +312,7 @@ def simulate_solidification(
             },
             "temperature_range_k": list(setup.problem.temperature_range_k),
             "end_time_s": run.time_s,
+            "stopped_by_caller": run.stopped,
             "observers": {name: dict(report.provenance) for name, report in reports.items()},
             "assumptions": list(ASSUMPTIONS),
             "warnings": [_as_json(warning) for warning in unique],
@@ -435,6 +452,7 @@ class _Run:
         self.liquidus = _Crossing(liquid, self.metal_cells.size)
         self.solidus = _Crossing(solid, self.metal_cells.size)
         self.time_s = 0.0
+        self.stopped = False
         self.step_count = 0
         self.outputs: list[OutputState] = []
         self.outer_warming_k = 0.0
@@ -480,14 +498,21 @@ class _Run:
         """Volume of the metal cells that are not fully solid now."""
         return float(np.count_nonzero(~self.solidus.reached)) * self._problem.cell_volume_m3
 
-    def execute(self) -> None:
-        """Take all steps."""
+    def execute(self, stop_requested: Callable[[], bool] | None) -> None:
+        """Take the steps up to the end time, or until all metal is solid or the caller stops."""
         if self._pending and self._pending[0] == 0.0:
             self._pending.pop(0)
             self._store(0.0, self._old, 0.0)
         for span in self._spans():
             self._advance(span)
             if self._settings.stop_when_solid and self.is_solid:
+                break
+            if (
+                stop_requested is not None
+                and self.time_s < self._settings.end_time_s
+                and _asked_to_stop(stop_requested)
+            ):
+                self.stopped = True
                 break
         if not self.outputs or self.outputs[-1].time_s != self.time_s:
             self._store(self.time_s, self._old, self._outer_heat_j)
@@ -713,6 +738,30 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
     ]
 
 
+def _asked_to_stop(stop_requested: Callable[[], bool]) -> bool:
+    """The answer; anything but a bool, such as an event instead of its state, is an error."""
+    answer = stop_requested()
+    if not isinstance(answer, bool | np.bool_):
+        raise TypeError(f"stop_requested must return a bool, not {answer!r}")
+    return bool(answer)
+
+
+def _stopped_warnings(run: _Run) -> list[RuleWarning]:
+    if not run.stopped:
+        return []
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=STOPPED_QUANTITY,
+            value=run.time_s,
+            message=(
+                f"the caller stopped the run at {run.time_s:.6g} s, before its end time; nothing "
+                "is known about the time after that"
+            ),
+        )
+    ]
+
+
 def _unfinished_warnings(run: _Run) -> list[RuleWarning]:
     if run.is_solid:
         return []
@@ -724,7 +773,9 @@ def _unfinished_warnings(run: _Run) -> list[RuleWarning]:
             value=volume_m3,
             message=(
                 f"{volume_m3:.6g} m3 of the metal was not fully solid when the run ended at "
-                f"{run.time_s:.6g} s; the solidification time is not known there"
+                f"{run.time_s:.6g} s; the solidification time is not known there. Metal that was "
+                "solid by then can melt again beside metal that was not, so its time may not be "
+                "the last one"
             ),
         )
     ]
