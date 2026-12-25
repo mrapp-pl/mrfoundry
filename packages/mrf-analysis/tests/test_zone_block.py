@@ -11,7 +11,12 @@ from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
-from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_moduli
+from mrfoundry.analysis.hot_spots import (
+    HotSpotAnalysis,
+    ZoneConnection,
+    find_hot_spots,
+    zone_moduli,
+)
 from mrfoundry.analysis.zone_block import (
     MAX_BLOCK_MODULUS_RATIO,
     ZONE_BLOCK_MODULUS_QUANTITY,
@@ -303,6 +308,22 @@ def test_a_slope_below_a_quarter_is_the_middle_of_a_wall(slope: float, last: int
     values = (8.0 - slope * np.arange(32.0)).reshape(32, 1, 1) * h
     blocks = zone_blocks(find_hot_spots(DistanceField(grid, values)))
     assert np.flatnonzero(blocks).tolist() == list(range(last + 1))
+
+
+@pytest.mark.parametrize("wide_first", [False, True])
+def test_the_core_lies_above_the_widest_neck_of_the_zone(wide_first: bool) -> None:
+    """The bar of the test above with necks of 2 and 4 edges. The core ends half way from the
+    wider one to the peak, at 6 edges in voxel 8, and its spheres reach 6.4 edges from there."""
+    h = 2.0**-10
+    grid = VoxelGrid(
+        mask=np.ones((32, 1, 1), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(h, h, h)
+    )
+    values = (8.0 - 0.249 * np.arange(32.0)).reshape(32, 1, 1) * h
+    analysis = find_hot_spots(DistanceField(grid, values))
+    necks_m = (4 * h, 2 * h) if wide_first else (2 * h, 4 * h)
+    necks = tuple(ZoneConnection(1, 2 + i, neck_m) for i, neck_m in enumerate(necks_m))
+    blocks = zone_blocks(dataclasses.replace(analysis, connections=necks))
+    assert np.flatnonzero(blocks).tolist() == list(range(15))
 
 
 def test_the_warning_starts_above_the_limit() -> None:

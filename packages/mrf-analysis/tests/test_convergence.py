@@ -143,6 +143,22 @@ def test_coarse_grid_warnings_and_timings_are_reported() -> None:
     assert [q["name"] for q in record["quantities"]] == ["max_distance_m", "volume_m3"]
 
 
+def test_warnings_of_both_grids_are_reported() -> None:
+    # The same wall at h = 16 mm: 1.25 voxels at h and 2.5 at h/2.
+    study = convergence_study(t0.plate(WALL_M, SIZE_M, SIZE_M).mesh, 0.016)
+    assert study.coarse.warnings
+    assert study.fine.warnings
+    assert study.warnings == study.coarse.warnings + study.fine.warnings
+
+
+def test_the_spacing_of_a_quantity_is_that_of_its_grid() -> None:
+    # 30 mm does not divide the 100 mm of the cube, so the grid has other voxels than requested.
+    study = convergence_study(t0.cube(SIZE_M).mesh, 0.03)
+    for quantity in study.quantities:
+        assert quantity.coarse_spacing_m == max(study.coarse.grid.spacing_m) != 0.03
+        assert quantity.fine_spacing_m == max(study.fine.grid.spacing_m)
+
+
 def test_each_axis_keeps_its_own_spacing() -> None:
     # A box of 40 x 60 x 80 mm on edges of 4, 5 and 8 mm: 10 x 12 x 10 voxels, then twice as many.
     box = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.04, 0.06, 0.08))])
@@ -197,6 +213,9 @@ def test_observed_order() -> None:
     assert quantity.fine_error == pytest.approx(0.01)
     assert quantity.observed_order == pytest.approx(2.0)
     assert quantity.error_decreased is True
+    # An error that grows from 1 % to 4 % has the order -2.
+    grows = ConvergenceQuantity("volume_m3", "m^3", 1.01, 1.04, 1.0, "given", 0.01, 0.005)
+    assert grows.observed_order == pytest.approx(-2.0)
     exact = ConvergenceQuantity("volume_m3", "m^3", 1.0, 1.0, 1.0, "given", 0.01, 0.005)
     assert exact.error_decreased is True
     assert exact.observed_order is None

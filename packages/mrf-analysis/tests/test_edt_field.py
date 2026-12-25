@@ -625,6 +625,28 @@ def test_rounding_bound_of_the_exact_field() -> None:
     assert field.rounding_rtol(0.0) == half_ulp
 
 
+@pytest.mark.parametrize(
+    ("origin_m", "largest_m"), [((-3.0, 0.0, 0.0), 3.0), ((2.0, 0.0, 0.0), 3.0)]
+)
+def test_the_noise_of_the_exact_field_grows_with_the_largest_coordinate(
+    origin_m: tuple[float, float, float], largest_m: float
+) -> None:
+    """A box of 1 m x 1 m x 0.375 m, whose largest coordinate is that of its lower corner or that
+    of its upper one. At a distance of 1e-12 m the noise is most of the bound."""
+    grid = VoxelGrid(
+        mask=np.ones((4, 2, 3), dtype=bool), origin_m=origin_m, spacing_m=(0.25, 0.5, 0.125)
+    )
+    field = DistanceField(
+        grid=grid,
+        values_m=np.full(grid.shape, 1e-12),
+        computed_dtype=np.dtype(np.float32),
+        reference=DistanceReference.SURFACE,
+    )
+    # The epsilons of float32 and float64 are 2**-23 and 2**-52.
+    noise_m = SURFACE_ROUNDING_EPS64 * 2.0**-52 * largest_m
+    assert field.rounding_rtol(1e-12) == pytest.approx(2.0**-24 + noise_m / 1e-12, rel=1e-9)
+
+
 @pytest.mark.parametrize("shift_m", [0.0, 1.0, 1e3, 1e6, 1e8])
 def test_rounding_bound_covers_the_error_of_the_exact_field(shift_m: float) -> None:
     """A box far from the origin, where the float64 noise of the coordinates decides.

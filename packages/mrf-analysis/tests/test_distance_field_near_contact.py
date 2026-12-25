@@ -19,6 +19,7 @@ from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import generate_voxel_grid
 
@@ -141,6 +142,7 @@ def test_the_analysis_warns_when_the_field_is_not_measured_to_the_surface() -> N
     assert analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
     (warning,) = [w for w in analysis.warnings if w.quantity == BODY_GAP_QUANTITY]
     diagonal_m = math.hypot(*grid.grid.spacing_m)
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value is None
     assert warning.valid_range is not None
     assert warning.valid_range.min == diagonal_m > 0.003
@@ -161,14 +163,18 @@ def test_no_gap_warning_without_an_inside_voxel() -> None:
     """There is no distance the warning could be about; another warning says so."""
     analysis = analyze_distance_field(generate_voxel_grid(_two_blocks(0.09), 1.0))
     assert not analysis.field.grid.mask.any()
-    assert BODY_GAP_QUANTITY not in [w.quantity for w in analysis.warnings]
+    quantities = [w.quantity for w in analysis.warnings]
+    assert BODY_GAP_QUANTITY not in quantities
+    assert quantities.count("inside_cells") == 1
 
 
 def test_no_gap_warning_for_a_bare_grid() -> None:
     """The caller gave no surface, so the kind of field is no surprise."""
-    analysis = analyze_distance_field(generate_voxel_grid(_two_blocks(0.003), 0.0025).grid)
-    assert analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
-    assert BODY_GAP_QUANTITY not in [w.quantity for w in analysis.warnings]
+    generated = generate_voxel_grid(_two_blocks(0.003), 0.0025)
+    for grid in (generated.grid, dataclasses.replace(generated, surface_mesh=None)):
+        analysis = analyze_distance_field(grid)
+        assert analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
+        assert BODY_GAP_QUANTITY not in [w.quantity for w in analysis.warnings]
 
 
 @pytest.mark.parametrize(
@@ -193,3 +199,4 @@ def test_the_convergence_check_warns_when_the_two_fields_differ_in_kind(
     # The record has it too, apart from the warnings of the two grids.
     recorded = [w["quantity"] for w in study.to_provenance()["warnings"]]
     assert recorded == [DISTANCE_REFERENCE_QUANTITY] * warns
+    assert all(w.code is WarningCode.LOW_CONFIDENCE for w in study.comparison_warnings)
