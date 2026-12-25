@@ -45,6 +45,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
@@ -56,7 +57,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
     outdated_analysis_version,
@@ -96,6 +97,7 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.mesh.fill_check import (
+    SURFACE_ORIENTATION_QUANTITY,
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -745,6 +747,13 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if warning.quantity == SURFACE_ORIENTATION_QUANTITY:
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Repair the "
+                "orientation in CAD."
+            )
         if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
@@ -754,8 +763,10 @@ class FieldPanel(QDockWidget):
         if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
-                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
-                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+                "has no voxel inside the solid nearby. If another warning says that the triangles "
+                "are not consistently oriented, repair that first: a finer voxel spacing does not "
+                "fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: "
+                "give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
             return self.tr(
@@ -909,6 +920,23 @@ class FieldPanel(QDockWidget):
                 "the grid cannot tell to which one it is joined best. Equal parts of the casting "
                 "can get different zones, so do not rely on the volume and the modulus of these "
                 "zones. A finer voxel spacing may not change that."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
+        if warning.quantity == ZONE_BLOCK_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The moduli of many feeding zones include their thinner parts (walls, bars or a "
+                "taper): the thick part alone has a modulus up to {percent} % higher. A riser "
+                "sized from the modulus of the zone can freeze before the thick part, so use the "
+                "modulus of the thick part for the riser. That is usually on the safe side and can "
+                "make the riser larger than needed, much larger where walls join the thick part "
+                "on several sides. The volume to feed stays that of the whole zone. The last "
+                "column of the zone table shows the text for each zone when you point at it."
+            ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
+        if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Up to {share} % of the volume of many feeding zones could as well belong to other "
+                "zones: the grid cannot tell to which one it is joined best. Equal parts of the "
+                "casting can get different zones, so do not rely on the volume and the modulus of "
+                "these zones. A finer voxel spacing may not change that."
             ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(

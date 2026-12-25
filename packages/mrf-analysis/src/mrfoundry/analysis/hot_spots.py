@@ -375,7 +375,9 @@ own.) When other zones are reached over passes at most :data:`UNDECIDED_PASS_DIA
 diagonals narrower, the grid cannot tell which one is the right one, and equal parts of a casting
 can get very different zones. A zone with more than :data:`UNDECIDED_VOLUME_FRACTION` of such
 undecided volume carries a warning (:data:`HOT_SPOT_UNDECIDED_VOLUME_QUANTITY`, the share) that
-names the other zones. The modulus of the zone, and those of the others, then depend on the split.
+names the other zones. With more than :data:`MAX_SEPARATE_ZONE_WARNINGS` such zones, the list for
+the casting has one warning for all (:data:`HOT_SPOT_UNDECIDED_ZONES_QUANTITY`), and every zone
+keeps its own. The modulus of the zone, and those of the others, then depend on the split.
 No warning is no proof that the split is right: metal that the steepest ascent leads to a hot spot
 directly is not checked. Four equal bosses on the walls of an open housing got zones of 106 to 193
 cm3 that way without this warning. On the field of a bare grid a pass can be off by a whole voxel
@@ -431,7 +433,7 @@ import dataclasses
 import heapq
 import itertools
 import math
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
@@ -469,8 +471,11 @@ __all__ = [
     "HOT_SPOT_METHOD",
     "HOT_SPOT_METHOD_VERSION",
     "HOT_SPOT_UNDECIDED_VOLUME_QUANTITY",
+    "HOT_SPOT_UNDECIDED_ZONES_QUANTITY",
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
+    "MAX_NAMED_ZONES",
+    "MAX_SEPARATE_ZONE_WARNINGS",
     "UNDECIDED_PASS_DIAGONALS",
     "UNDECIDED_VOLUME_FRACTION",
     "UNRESOLVED_PROMINENCE_FRACTION",
@@ -535,8 +540,18 @@ HOT_SPOT_UNDECIDED_VOLUME_QUANTITY: Final = "hot_spot_undecided_volume"
 """Quantity name of the warning about metal that several zones reach equally well; its value is
 the share of it in the volume of the zone that got it."""
 
-_NAMED_ZONES: Final = 8
-"""Most zones that the warning about undecided metal names; it counts the rest."""
+HOT_SPOT_UNDECIDED_ZONES_QUANTITY: Final = "hot_spot_undecided_zones"
+"""Quantity of the one warning about undecided metal in more than
+:data:`MAX_SEPARATE_ZONE_WARNINGS` zones; its value is the largest share."""
+
+MAX_SEPARATE_ZONE_WARNINGS: Final = 4
+"""Most zones that each list their own warning of one kind with the whole casting. With more, the
+casting lists one warning for all of them, so that many equal bosses do not hide the other
+warnings. Every zone keeps its own. A choice for reading, not a limit of the method."""
+
+MAX_NAMED_ZONES: Final = 8
+"""Most zones that a warning about several zones names; it counts the rest. A choice for reading,
+not a limit of the method."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
 _OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
@@ -607,6 +622,8 @@ class HotSpot:
             within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
             unresolved maximum.
         warnings: Warnings (rule 11).
+        undecided_with: Labels of the zones that the undecided metal of this zone could as well
+            belong to, when it warns about it (module docstring, "Warnings"); else empty.
     """
 
     zone: int
@@ -621,6 +638,7 @@ class HotSpot:
     zone_volume_m3: float
     unresolved_saddle_m: float | None = None
     warnings: tuple[RuleWarning, ...] = ()
+    undecided_with: tuple[int, ...] = ()
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the hot spot."""
@@ -704,8 +722,10 @@ class HotSpotAnalysis:
         connections: Necks between touching zones, sorted by ``(zone_a, zone_b)``.
         min_prominence_m: Prominence threshold the hot spots were selected with.
         regional_maxima: Number of regional maxima of the field before the selection.
-        warnings: All warnings of the hot spots, then the warning that the thinnest wall
-            of the casting has too few voxels across, if it does (rule 11; module
+        warnings: All warnings of the hot spots, those about undecided metal as one
+            (:data:`HOT_SPOT_UNDECIDED_ZONES_QUANTITY`) when more than
+            :data:`MAX_SEPARATE_ZONE_WARNINGS` zones have one, then the warning that the
+            thinnest wall of the casting has too few voxels across, if it does (rule 11; module
             docstring, "Warnings").
         ascent: Read-only uint8 array with one value per voxel inside the solid, in the order of
             the grid: the steepest ascent of step 1, an index of the 26 neighbors. One byte per
@@ -1275,11 +1295,52 @@ def _too_few_voxels_texts(count: float) -> tuple[str, str]:
     return outside_limit_texts(count, MIN_VOXELS_ACROSS_WALL, side="below", value_spec=".2f")
 
 
+def zone_list_text(zones: Sequence[int]) -> str:
+    """The first :data:`MAX_NAMED_ZONES` labels of ``zones`` and how many more there are."""
+    names = ", ".join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
+    more = len(zones) - MAX_NAMED_ZONES
+    return f"{names} and {more} more" if more > 0 else names
+
+
+def with_one_for_all(
+    warnings: Iterable[RuleWarning], quantity: str, one_for_all: Callable[[], RuleWarning]
+) -> tuple[RuleWarning, ...]:
+    """``warnings`` with ``one_for_all()`` in place of those of ``quantity`` when these are more
+    than :data:`MAX_SEPARATE_ZONE_WARNINGS`, at the place of the first; else unchanged."""
+    listed = tuple(warnings)
+    places = [place for place, warning in enumerate(listed) if warning.quantity == quantity]
+    if len(places) <= MAX_SEPARATE_ZONE_WARNINGS:
+        return listed
+    first = places[0]
+    rest = (warning for warning in listed[first:] if warning.quantity != quantity)
+    return (*listed[:first], one_for_all(), *rest)
+
+
+def _undecided_zones_warning(shares: dict[int, float]) -> RuleWarning:
+    """The one warning for all zones of ``shares`` (zone label to undecided share)."""
+    worst = max(shares, key=lambda zone: shares[zone])
+    share_text, limit_text = outside_limit_texts(
+        shares[worst] * 100.0, UNDECIDED_VOLUME_FRACTION * 100.0, side="above", value_spec=".0f"
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+        value=shares[worst],
+        valid_range=ValidityRange(min=0.0, max=UNDECIDED_VOLUME_FRACTION, unit="1"),
+        message=(
+            f"in {len(shares)} zones ({zone_list_text(list(shares))}) more than {limit_text} % of "
+            f"the volume could as well belong to other zones, up to {share_text} % in zone "
+            f"{worst}: this metal has no hot spot of its own, and the grid cannot tell which zone "
+            "it is joined to best; equal parts of the casting can get different zones, so the "
+            "volume and the modulus of these zones are unreliable, and a finer grid may not change "
+            "that"
+        ),
+    )
+
+
 def _undecided_warning(zone: int, share: float, others: list[int]) -> RuleWarning:
     """The warning that ``share`` of ``zone`` could as well belong to ``others`` (0-based)."""
-    names = ", ".join(str(other + 1) for other in others[:_NAMED_ZONES])
-    if len(others) > _NAMED_ZONES:
-        names += f" and {len(others) - _NAMED_ZONES} more"
+    names = zone_list_text([other + 1 for other in others])
     word = "zone" if len(others) == 1 else "zones"
     share_text, limit_text = outside_limit_texts(
         share * 100.0, UNDECIDED_VOLUME_FRACTION * 100.0, side="above", value_spec=".0f"
@@ -1603,6 +1664,7 @@ def find_hot_spots(
         UNDECIDED_PASS_DIAGONALS * float(np.linalg.norm(grid.spacing_m)),
     )
     basin_voxels = np.bincount(basin, minlength=basin_count)
+    undecided_shares: dict[int, float] = {}
     undecided_voxels = [0] * zone_count
     undecided_with = [0] * zone_count  # zones as bits
     for b, others in undecided.items():
@@ -1751,8 +1813,11 @@ def find_hot_spots(
                 )
             )
         share = undecided_voxels[z] / int(zone_count_voxels[z])
+        share_with: list[int] = []
         if share > UNDECIDED_VOLUME_FRACTION:
-            warnings.append(_undecided_warning(z + 1, share, _zone_numbers(undecided_with[z])))
+            share_with = _zone_numbers(undecided_with[z])
+            warnings.append(_undecided_warning(z + 1, share, share_with))
+            undecided_shares[z + 1] = share
         all_warnings.extend(warnings)
         hot_spots.append(
             HotSpot(
@@ -1774,6 +1839,7 @@ def find_hot_spots(
                 ),
                 unresolved_saddle_m=float(cut[z]) if math.isfinite(cut[z]) else None,
                 warnings=tuple(warnings),
+                undecided_with=tuple(other + 1 for other in share_with),
             )
         )
 
@@ -1801,7 +1867,14 @@ def find_hot_spots(
         connections=tuple(connections),
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
-        warnings=(*all_warnings, *wall_warnings),
+        warnings=(
+            *with_one_for_all(
+                all_warnings,
+                HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+                lambda: _undecided_zones_warning(undecided_shares),
+            ),
+            *wall_warnings,
+        ),
         ascent=code,
     )
 

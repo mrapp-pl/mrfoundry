@@ -72,7 +72,8 @@ def _open_box(tmp_path: Path) -> ImportResult:
 
 def _flipped_box(tmp_path: Path) -> ImportResult:
     block = trimesh.creation.box(extents=_BOX_MM)
-    block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
+    # Half of the area with the opposite winding: the import repairs only a clear minority.
+    block.faces[:6] = block.faces[:6, ::-1]
     return _import(tmp_path / "flipped.stl", block)
 
 

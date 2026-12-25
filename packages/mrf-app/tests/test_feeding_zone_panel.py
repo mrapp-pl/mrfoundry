@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -1890,6 +1890,93 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     assert "(przewężenia: 3)" in unchecked
 
 
+def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    from PySide6 import QtCore
+
+    lefts = [0.01 + 0.05 * n for n in range(5)]
+    bosses = tuple(((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts)
+    boxes: _Boxes = (((0.0, 0.0, 0.0), (0.25, 0.05, 0.006)), *bosses)
+    panel = _zones_of(window, boxes, 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "thick part" in i]
+    (line,) = lines
+    assert line.startswith("Several zones (1, 2, 3, 4, 5): The moduli of many feeding zones")
+    last = panel.zone_table.columnCount() - 1
+    for row in range(5):
+        item = panel.zone_table.item(row, last)
+        assert item is not None
+        tip = item.toolTip()
+        assert tip.startswith("<qt>• ")  # rich text: Qt wraps it
+        assert "the thick part alone has a modulus of about" in tip
+        spoken = item.data(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
+        assert "the thick part alone has a modulus of about" in spoken
+        assert "<" not in spoken
+
+
+def _own_warning(quantity: str, value: float) -> Any:
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    return RuleWarning(code=WarningCode.OUT_OF_RANGE, message="raw", quantity=quantity, value=value)
+
+
+def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: MainWindow) -> None:
+    """Hundreds of zones do not fit into one line; h and h/2 number them differently."""
+    from types import SimpleNamespace
+
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    )
+
+    panel = _panel(window)
+    own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
+    one = _own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3)
+    for warned, english, polish in (
+        ([2, 3, 5, 7, 9], "2, 3, 5, 7, 9", "2, 3, 5, 7, 9"),
+        (
+            [*range(1, 13)],
+            "1, 2, 3, 4, 5, 6, 7, 8 and 4 more",
+            "1, 2, 3, 4, 5, 6, 7, 8 i jeszcze 4",
+        ),
+    ):
+        zones = tuple(
+            SimpleNamespace(zone=n, warnings=(own,) if n in warned else ()) for n in range(1, 15)
+        )
+        analysis: Any = SimpleNamespace(zones=zones, hot_spots=zones)
+        for language, names, zone_word, spot_word, at in (
+            ("en", english, "Several zones", "Hot spots", "at"),
+            ("pl", polish, "Kilka stref", "Gorące węzły", "przy"),
+        ):
+            window.set_language(language)
+            assert panel._zone_subject(analysis, one) == f"{zone_word} ({names})"
+            assert panel._grid_subject(one, analysis, "h/2") == f"{spot_word} {names} {at} h/2"
+        window.set_language("en")
+
+
+def test_two_warnings_of_a_zone_are_two_lines_of_the_tooltip(window: MainWindow) -> None:
+    from PySide6 import QtCore
+
+    from mrfoundry.project import AnalysisWarning
+
+    panel = _zones_of(window, _DUMBBELL_BOXES, 5.0)
+    analysis = panel.analysis
+    assert analysis is not None
+    assert len(analysis.zones) == 2
+    pair = tuple(AnalysisWarning(code="out_of_range", message=m) for m in ("a < b", "second"))
+    first = replace(analysis.zones[0], warnings=pair[1:])
+    panel._analysis = replace(analysis, zones=(first, replace(analysis.zones[1], warnings=pair)))
+    panel._fill_tables()
+    last = panel.zone_table.columnCount() - 1
+    other = panel.zone_table.item(0, last)
+    assert other is not None
+    assert other.toolTip() == "<qt>• second</qt>"
+    item = panel.zone_table.item(1, last)
+    assert item is not None
+    assert item.toolTip() == "<qt>• a &lt; b<br>• second</qt>"
+    assert item.data(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole) == "• a < b\n• second"
+
+
 def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
     analyzed: MainWindow,
 ) -> None:
@@ -1920,6 +2007,67 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
     assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
     assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
     assert "(strefy: 3)" in unchecked
+
+
+def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindow) -> None:
+    from types import SimpleNamespace
+
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    )
+
+    def grid(*warned: int) -> Any:
+        own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
+        spots = tuple(
+            SimpleNamespace(
+                zone=n, position_m=(0.0, 0.0, 0.0), warnings=(own,) if n in warned else ()
+            )
+            for n in range(1, 10)
+        )
+        return SimpleNamespace(
+            hot_spots=spots,
+            warnings=(_own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3),),
+            field=SimpleNamespace(grid=SimpleNamespace(spacing_m=(0.002, 0.002, 0.002))),
+        )
+
+    coarse, fine = grid(1, 2, 3, 4, 5), grid(2, 4, 6, 7, 9)
+    step = SimpleNamespace(warnings=())
+    result: Any = SimpleNamespace(
+        coarse=coarse,
+        fine=fine,
+        study=SimpleNamespace(coarse=step, fine=step),
+        comparison=SimpleNamespace(unmatched_coarse=(), unmatched_fine=(), matches=(), necks=()),
+    )
+    subjects = _panel(window)._convergence_subjects(result)
+    assert subjects[id(coarse.warnings[0])] == "Hot spots 1, 2, 3, 4, 5 at h"
+    assert subjects[id(fine.warnings[0])] == "Hot spots 2, 4, 6, 7, 9 at h/2"
+
+
+@pytest.mark.parametrize(
+    ("language", "thick", "undecided"),
+    [
+        ("en", "a modulus up to 57 % higher", "Up to 24.3 % of the volume of many feeding zones"),
+        ("pl", "moduł większy nawet o 57 %", "24,3 % objętości wielu stref"),
+    ],
+)
+def test_the_texts_for_many_zones_have_the_largest_value(
+    window: MainWindow, language: str, thick: str, undecided: str
+) -> None:
+    from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+    from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    for quantity, value, expected in (
+        (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
+        (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+    ):
+        warning = AnalysisWarning(
+            code="out_of_range", quantity=quantity, value=value, message="raw"
+        )
+        text = window.field_panel.warning_message(warning)
+        assert expected in text
 
 
 def test_two_necks_with_the_same_radius_are_listed_with_their_zones(window: MainWindow) -> None:
