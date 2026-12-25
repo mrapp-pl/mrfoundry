@@ -23,6 +23,7 @@ from OCP.Precision import Precision
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
 
+from mrfoundry.cad.step_failed_triangulation import explain_failed_triangulation
 from mrfoundry.cad.step_io import StepError, _read_step_with_findings
 from mrfoundry.cad.tessellation import TessellationError, tessellate
 from mrfoundry.core.units import length_unit_scale_to_m
@@ -251,7 +252,9 @@ class StepReader:
             source_unit=unit.name,
             scale_to_m=unit.scale_to_m,
             reader=self.name,
-            warnings=tuple(found),
+            warnings=explain_failed_triangulation(
+                found, shape, mesh, linear_deflection_m, self.angular_deflection_rad
+            ),
             parameters={
                 "linear_deflection_m": linear_deflection_m,
                 "angular_deflection_rad": self.angular_deflection_rad,

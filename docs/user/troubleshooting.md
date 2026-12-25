@@ -240,6 +240,23 @@ one among them gives the "closed but its normals point inwards" warning below. T
 still reported only as not watertight: an inverted body that shares edges with another body, and
 two overlapping bodies that share an edge. See [Warnings](../desktop-app.md#warnings).
 
+### The solid is sound, but making triangles from it failed
+
+- **You see:** on the command line, and in the tooltip of the warnings in the Casting model panel:
+  `the solid in the file is sound, but making triangles from it failed: the surface is not
+  watertight (N edges are not shared by exactly two triangles), ...`. For a file with several solids
+  it says from how many of them making triangles failed. The panel itself and the refusal of the
+  analysis (in the app and by `mrf analyze`) still show the general texts of
+  [The surface is not watertight](#the-surface-is-not-watertight), which ask you to repair the model
+  in CAD. When you see the text above, that advice does not apply.
+- **Cause:** the analysis works on triangles, and the program that makes them from a STEP file
+  (OCCT) fails for a few curved faces. It was seen for some pipe elbows with flanges. The solid
+  itself was checked and is closed and valid.
+- **What to do:** do not repair the model. Export it as STL from the CAD program and import that
+  file; an STL file has no length unit, so give the unit it was exported in.
+- **Code:** `mrf-cad/src/mrfoundry/cad/step_failed_triangulation.py`
+  (`explain_failed_triangulation`).
+
 ### Other import warnings
 
 The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
