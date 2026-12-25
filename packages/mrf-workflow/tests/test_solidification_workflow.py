@@ -1455,6 +1455,12 @@ def test_a_run_above_the_memory_limit_is_refused_before_a_step() -> None:
     assert caught.value.estimate.time_steps is None
 
 
+def test_a_run_within_its_limits_is_not_refused() -> None:
+    needed = prepare_solidification(CUBE.mesh, inputs()).estimate.memory_bytes
+    limits = RunLimits(max_memory_bytes=needed, max_duration_s=1e6)
+    assert prepare_solidification(CUBE.mesh, inputs(), limits=limits).estimate.time_steps == 12
+
+
 def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:
     settings = RunSettings(end_time_s=0.25, time_step_s=0.1)
     estimate = prepare_solidification(CUBE.mesh, inputs(settings=settings)).estimate

@@ -522,7 +522,8 @@ def test_larger_hot_spots_should_freeze_later(
     assert only.order_conflicts == conflicts
     assert (only.order_agreements, only.order_undecided) == (agreements, undecided)
     assert (only.verdict is Verdict.DISAGREES) == bool(conflicts)
-    assert quantities(found).count("hot_spot_order_conflicts") == len(conflicts)
+    named = [(w.value, w.code) for w in found.warnings if w.quantity == "hot_spot_order_conflicts"]
+    assert named == [(1.0, WarningCode.OUT_OF_RANGE)] * len(conflicts)
 
 
 # --- circumstances --------------------------------------------------------------------------
@@ -723,6 +724,26 @@ def test_the_width_of_a_round_hole_along_an_axis(width: int) -> None:
     assert around.sand_gap_m == pytest.approx(width * CELL_M, abs=CELL_M * math.sqrt(2.0))
 
 
+def test_the_sand_between_two_edges_is_as_wide_as_at_the_edges() -> None:
+    # Two wedges whose edges of one cell point at each other, 3 cells apart: the sand gets wider
+    # to both sides, so the middle between the edges is its narrowest place.
+    x, y, _ = np.indices((19, 11, 5))
+    metal = np.abs(x - 9) >= 2 + np.abs(y - 5)
+    ids = np.where(metal, CASTING, SAND).astype(np.uint8)
+    (around,) = module._surroundings(domain_of(ids), metal.astype(np.int32), 1)
+    assert around.sand_gap_m == pytest.approx(3 * CELL_M)
+
+
+def test_only_the_face_between_casting_and_riser_is_the_area_of_the_riser() -> None:
+    # The grid of the hot spots held the riser too, so its cells are in the zone.
+    ids = sand(10, 7, 7)
+    ids[2:5, 2:5, 2:5] = CASTING
+    ids[5:8, 2:5, 2:5] = RISER
+    zones = ((ids == CASTING) | (ids == RISER)).astype(np.int32)
+    (around,) = module._surroundings(domain_of(ids), zones, 1)
+    assert around.riser_area_m2 == pytest.approx(9e-4)
+
+
 def test_a_chill_in_the_middle_of_the_sand_separates_the_two_sides() -> None:
     ids = sand(35, 15, 15)
     ids[block((3, 3, 3), 9)] = CASTING
@@ -759,6 +780,19 @@ def test_a_region_in_a_riser_that_the_hot_spots_do_not_know() -> None:
 def test_a_second_region_at_one_hot_spot() -> None:
     found = circumstances(cube(), ([(7, 7, 7)], 50.0, 51.0), ([(9, 7, 7)], 40.0, 41.0))
     assert found == (set(), {"partner_taken"})
+    # The other hot spot is far from it, and that changes nothing.
+    middles: list[Last] = [([cell], 50.0, 51.0) for cell in ((7, 7, 7), (34, 7, 7))]
+    (only,) = check(two_cubes(9), *middles, ([(9, 7, 7)], 40.0, 41.0)).checks
+    assert only.unmatched_regions[0].circumstances == (Circumstance.PARTNER_TAKEN,)
+    assert only.verdict is Verdict.UNDECIDED
+
+
+def test_a_region_partly_in_the_riser_and_partly_in_the_gating_names_both() -> None:
+    ids = np.concatenate([cube(), sand(8, 15, 15)])
+    ids[12:16, 5:10, 5:10] = RISER
+    ids[16:20, 5:10, 5:10] = GATING
+    (only,) = check(ids, ([(7, 7, 7)], 50.0, 51.0), ([(15, 7, 7), (16, 7, 7)], 80.0, 81.0)).checks
+    assert only.unmatched_regions[0].circumstances == (Circumstance.RISER, Circumstance.GATING)
 
 
 def test_a_hot_spot_whose_metal_froze_with_that_of_its_neighbor() -> None:
@@ -832,6 +866,7 @@ def test_one_pair_that_shows_nothing_leaves_the_comparison_undecided() -> None:
     found = check(two_cubes(9), ([(8, 7, 7)], 50.0, 51.0), ([(34, 7, 7)], 50.0, 51.0))
     (warning,) = found.warnings
     assert (warning.quantity, warning.value) == ("hot_spot_check_untested_pairs", 1.0)
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert [pair.tested for pair in found.checks[0].pairs] == [False, True]
     assert found.checks[0].verdict is Verdict.UNDECIDED
 
@@ -905,6 +940,16 @@ def test_metal_that_melted_again_after_its_region_was_solid(late_s: float) -> No
         assert only.verdict is Verdict.UNDECIDED
 
 
+def test_a_cell_that_was_solid_within_a_time_step_did_not_melt_again() -> None:
+    # Solid at 50.5 s, and its region at 50.45 s: the times are good to one time step, 0.1 s.
+    domain = domain_of(cube())
+    run = run_of(domain, liquid(domain, ([(7, 7, 7)], 50.0, 51.0), FAR))
+    near = liquid(domain, ([(7, 7, 7)], 50.0, 50.45), ([(11, 11, 7)], 50.0, 50.45))
+    (only,) = check_hot_spots(hot_spots(cube()), run, [near]).checks
+    assert only.pairs[0].tested
+    assert only.unmatched_regions[0].circumstances == ()
+
+
 def test_a_left_over_region_that_melted_again_says_so() -> None:
     domain = domain_of(cube())
     given = liquid(domain, FAR)
@@ -967,7 +1012,8 @@ def test_the_region_that_froze_for_good_is_the_partner_and_gives_the_order() -> 
     assert not alone.pairs[0].tested
     assert (alone.order_conflicts, alone.order_undecided) == ((), 1)
     assert alone.verdict is Verdict.UNDECIDED
-    assert "hot_spot_check_regions_melted_again" in quantities(found)
+    values = {warning.quantity: warning.value for warning in found.warnings}
+    assert values["hot_spot_check_regions_melted_again"] == 1.0
 
 
 # --- connectivity ---------------------------------------------------------------------------
@@ -985,7 +1031,8 @@ def test_both_connectivities(differ: bool) -> None:
     found = check_hot_spots(hot_spots(cube()), run_of(domain, faces, corners), [faces, corners])
     assert [one.connectivity for one in found.checks] == [6, 26]
     assert found.connectivity_matters is differ
-    assert ("hot_spot_check_connectivity" in quantities(found)) is differ
+    codes = [w.code for w in found.warnings if w.quantity == "hot_spot_check_connectivity"]
+    assert codes == [WarningCode.OUT_OF_RANGE] * differ
     assert found.provenance["connectivity"] == [6, 26]
     record = found.to_provenance()
     assert json.loads(json.dumps(record, allow_nan=False)) == record
@@ -1078,6 +1125,7 @@ def test_half_a_cube_warns_about_its_cut_face(side: Side) -> None:
     assert found.warnings[:-1] == without.warnings
     warning = found.warnings[-1]
     assert (warning.quantity, warning.value) == (CUT, 1.0)
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert f"plane of symmetry ({side.value})" in warning.message
     assert "hot spot 1 touches it" in warning.message
     assert CUT not in quantities(without)
