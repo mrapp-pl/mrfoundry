@@ -192,3 +192,39 @@ def test_inconsistent_winding_says_that_overlaps_were_not_checked(tmp_path: Path
 def test_an_unknown_import_warning_code_is_escaped(tmp_path: Path) -> None:
     report = _report(tmp_path, [], import_parameters={"warnings": "<b>x</b>"})
     assert "<li><strong>&lt;b&gt;x&lt;/b&gt;</strong></li>" in report
+
+
+def test_outdated_advice_of_a_stored_import_warning_is_replaced(tmp_path: Path) -> None:
+    """Issue #2642: the analysis kept advice of an older version that the import contradicts."""
+    old = AnalysisWarning(
+        code="overlapping_shells",
+        message="fictitious old text; merge the bodies in CAD if they form one casting",
+        quantity="import",
+    )
+    size = AnalysisWarning(code="implausible_size", message="fictitious <kept>", quantity="import")
+    other = AnalysisWarning(code="overlapping_shells", message="fictitious other", quantity="x")
+    report = _report(
+        tmp_path,
+        [_record(warnings=(old, size, other))],
+        import_parameters={"warnings": "overlapping_shells"},
+    )
+    assert "Warnings (3)" in report
+    assert "fictitious old text" not in report
+    sentence = (
+        "<li><strong>overlapping_shells</strong>: Separate bodies of the model overlap; the "
+        "analysis uses their union"
+    )
+    assert report.count(sentence) == 2  # under the import and under the analysis
+    assert report.count("do not merge it. Merge the other bodies in CAD") == 2
+    # A code whose advice was not corrected and a warning of another step keep their stored text.
+    assert "<li><strong>implausible_size</strong>: fictitious &lt;kept&gt;" in report
+    assert "<li><strong>overlapping_shells</strong>: fictitious other" in report
+
+
+def test_a_stored_import_warning_with_the_corrected_advice_keeps_its_figures(
+    tmp_path: Path,
+) -> None:
+    message = "fictitious 2 of 2 shells, 0.000224 m3; do not merge it, which would delete it"
+    stored = AnalysisWarning(code="overlapping_shells", message=message, quantity="import")
+    report = _report(tmp_path, [_record(warnings=(stored,))])
+    assert f"<li><strong>overlapping_shells</strong>: {message}" in report
