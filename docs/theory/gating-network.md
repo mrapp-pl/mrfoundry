@@ -449,6 +449,23 @@ method beside the choke formula, with its own calibration. *Warnings:* as in ste
 pour time of today. *Window:* a plot of the velocities over the level or the time. This step needs measured
 pours first.
 
+### Step 1: what the app and the report still need
+
+The branch `feat/gating-runner-type` has step 1 in the calculation, the input file and `mrf gating`. It
+is not part of the program until these places know the field `runner_type` too:
+
+- **Input panel** (`gating_input_panel.py`). Now it loses the key: loading a file that has it and saving
+  the file drops it without a word, and the panel calculates without it. It needs the field in `_content`,
+  `_cannot_show` and `_show_content`, with its translations. The smallest safe step is to refuse to load such
+  a file. The test `test_the_example_leaves_no_field_of_the_inputs_at_its_default` fails until then.
+- **Report** (`gating_section.py`). Rows for the runner type and the area ratio. The list of limits says
+  that the one-sided runner is not checked, which is false when the type is given; `docs/user/gating.md`
+  has the same sentence. `_check_same_calculation` does not notice another runner type.
+- **Result panel** (`gating_result_panel.py`). A translated sentence for the `series_runner_split`
+  warning, a row for the area ratio, and the set `not_called` in its test.
+- **Assistant** (`read_tools.py`). The entered inputs leave out the runner type, so the warning would
+  arrive without the input that caused it. The area ratio is missing too.
+
 ## Questions for partner A
 
 1. Is the deviation worth a new input at all? Where the runner has at least twice the total ingate area
@@ -465,3 +482,6 @@ pours first.
 6. In step 3, does the network replace `mu`, or does `mu` stay as a calibrated factor on its result?
 7. Which velocity is compared with the limit: the mean over the pour as today, or the largest during it?
 8. What is measured to validate it: the volume through each ingate, or the time at which the metal reaches a point?
+9. On a central runner, is the runner part of the gating ratio the area of one arm or of both arms together?
+   No rule says it. Step 1 reads it as both together; if it is one arm, the area ratio it shows is twice the
+   right one.
