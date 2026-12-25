@@ -52,8 +52,12 @@ where its accuracy is derived.
   also holds between two threads is in `src/conduction_step.cpp`.
 - **Cells outside the domain** (material ID 0) may hold anything, also NaN. A bad argument, or a
   value inside the domain that is not finite, is an error before anything is written.
-- **Memory:** 1 byte per cell for the material IDs, and three planes of cells per thread during a
-  step.
+- **Memory:** 16 bytes for each run of cells with one material along z, and 8 bytes for each row
+  along z. That is well below 1 byte per cell in the grid of a casting, but 16 in a grid whose
+  neighbors all differ. During a step, three planes of cells per thread, or up to seven where the
+  cell widths differ between the axes.
+- **Speed:** the loops over a run of cells are vectorized, with the instructions that every x86-64
+  processor has. The longer the runs, the faster the step. `src/conduction_step.cpp` says more.
 - The grid is divided among the threads along x, so a grid of one cell along x uses one thread.
 
 `tools/bench_solidification_step.py` measures its time and memory next to those of the NumPy step.
