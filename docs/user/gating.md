@@ -301,13 +301,16 @@ result, the warnings and the [limits of the model](#limits-of-the-model). It is 
 when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
 it; the PDF, which is a draft, prints it in parentheses after the number.
 
-The file also says what the result belongs to: the project name, the model file with its SHA-256, and
-the build commit and the app version of the program. The SHA-256 is a number made from the content of
-the model file. Two versions of a model have different ones, also when both files have the same name.
+The file also says what the result belongs to: the project name, the model file with its SHA-256 and
+its length unit, and the build commit and the app version of the program. The SHA-256 is a number made
+from the content of the model file. Two versions of a model have different ones, also when both files
+have the same name.
 Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
 page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
 chosen at the import: the same file imported once in millimeters and once in centimeters has the same
-one, so compare the casting height or the mass too. The page shows no date.
+one, but the casting is ten times as large. So compare the row *Input length unit* too: it gives the
+unit and its scale to meters, here `mm` with 0.001 m and `cm` with 0.01 m. The project report has
+the same unit in the row *Original length unit*. The page shows no date.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot

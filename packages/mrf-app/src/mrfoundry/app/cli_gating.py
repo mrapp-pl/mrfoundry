@@ -32,11 +32,12 @@ are marked ``(not used)``, and the exit code is still 0.
 
 ``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
 warnings and the source keys (:func:`gating_json`). It also names the project, the model file with
-its SHA-256, the build commit and the app version, as the page of ``--html`` does: the file is the
-only record of which model it belongs to. The file is written before anything is printed,
-through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
-``--force``, and the project and the input file never. A name that ends in ``.mrcast``, or a link to
-such a file, is refused also with ``--force``: the file could replace another project.
+its SHA-256 and the length unit it was read in, the build commit and the app version, as the page of
+``--html`` does: the file is the only record of which model it belongs to. The file is written
+before anything is printed, through a temporary file as the other outputs of ``mrf``; an existing
+one is replaced only with ``--force``, and the project and the input file never. A name that ends in
+``.mrcast``, or a link to such a file, is refused also with ``--force``: the file could replace
+another project.
 
 ``--html`` writes the same result as one self-contained page
 (:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
@@ -345,6 +346,8 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project_name=loaded.project.name,
         model_path=reference.path,
         model_sha256=imported.sha256,
+        model_length_unit=imported.source_unit,
+        model_scale_to_m=imported.scale_to_m,
         mold_top=mold_top_text,
         gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
         build_commit=versions[BUILD_COMMIT_KEY],
@@ -358,6 +361,8 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             project_name=loaded.project.name,
             model_path=reference.path,
             model_sha256=imported.sha256,
+            model_length_unit=imported.source_unit,
+            model_scale_to_m=imported.scale_to_m,
             build_commit=versions[BUILD_COMMIT_KEY],
             app_version=versions[APP_VERSION_KEY],
             inputs=inputs,
@@ -681,6 +686,8 @@ def gating_json(
     project_name: str,
     model_path: str,
     model_sha256: str,
+    model_length_unit: str,
+    model_scale_to_m: float,
     build_commit: str,
     app_version: str,
     inputs: GatingInputs,
@@ -698,12 +705,17 @@ def gating_json(
     ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
     point of an ingate was moved to the casting surface. ``inputs`` has the inputs that are
     not in ``values`` (:func:`_json_inputs`). ``casting_model`` is the file the calculation was made
-    with: its path in the project and the SHA-256 of its content. ``program`` is the program that
-    calculated.
+    with: its path in the project, the SHA-256 of its content, the length unit it was read in and
+    the length of one such unit. ``program`` is the program that calculated.
     """
     document = {
         "project_name": project_name,
-        "casting_model": {"path": model_path, "sha256": model_sha256},
+        "casting_model": {
+            "path": model_path,
+            "sha256": model_sha256,
+            "length_unit": model_length_unit,
+            "scale_to_meters": {"value": model_scale_to_m, "unit": "m"},
+        },
         "program": {"build_commit": build_commit, "app_version": app_version},
         "model": NOT_VALIDATED,
         "validated_against_measured_pours": False,
