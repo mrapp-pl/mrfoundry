@@ -3,11 +3,13 @@
 pyvistaqt up to 0.14.1 repaints the view five times a second, which hides a change without a
 ``render()``; later versions do not. Two kinds of tests look for such a change:
 
-* the window tests change the view in every way the app offers and compare the scene with the
-  scene at the last ``render()``. They replace ``render()`` and stop the timer, so they need no
+* the window tests change the view through each ``render()`` of the app and compare the scene
+  with the scene at the last ``render()``. They replace ``render()`` and stop the timer, so they need no
   OpenGL and give the same answer with every version of pyvistaqt;
-* the source test finds each function that changes the view and does not call ``render()``
-  itself. Each one must be in ``_RENDERED_BY_CALLER``, with the code that renders after it.
+* the source test finds each function that changes the view with one of ``_CHANGING_CALLS`` and
+  does not call ``render()`` after it. Each one must be in ``_RENDERED_BY_CALLER``, with the code
+  that renders then. It does not see other calls, a ``return`` before the ``render()``, or a new
+  caller of a listed function: whoever adds such a caller must render.
 """
 
 import ast
@@ -62,6 +64,7 @@ def window(
     _finish_job(shown)
     yield shown
     shown.set_language("en")
+    shown._modified = False  # closing must not ask whether to save the changes of a test
     dispose_window(qapp, shown)
 
 
@@ -294,22 +297,27 @@ def test_the_time_series(view: "View3D", changes: Changes) -> None:
 
 _CHANGING_CALLS = frozenset(
     {
-        *("add_actor", "add_axes", "add_mesh", "add_point_labels", "add_text", "add_volume"),
+        *("add_actor", "add_axes", "add_mesh", "add_point_labels"),
+        *("AddActor", "RemoveActor", "add_points", "add_text", "add_volume", "show_grid"),
         *("clear_actors", "remove_actor", "remove_scalar_bar"),
-        *("SetVisibility", "SetPosition", "SetOrientation", "SetScale"),
+        *("SetVisibility", "VisibilityOn", "VisibilityOff", "SetOpacity", "SetColor"),
+        *("SetTitle", "SetLabelFormat", "Modified", "set_background"),
+        *("SetPosition", "SetOrientation", "SetScale"),
         *("SetRepresentationToSurface", "SetRepresentationToWireframe", "SetStereoRender"),
         *("SetFocalPoint", "SetViewUp", "SetViewAngle", "Azimuth", "Elevation", "Roll", "Zoom"),
-        *("ResetCamera", "ResetCameraClippingRange", "reset_camera", "view_vector"),
+        *("ResetCamera", "ResetCameraClippingRange", "SetClippingRange"),
+        *("reset_camera", "view_isometric", "view_vector"),
     }
 )
-"""Methods of pyvista and VTK that change the scene. The app uses most of them; the others are
+"""Methods of pyvista and VTK that change the scene. The app uses many of them; the others are
 the usual next ones."""
 _CHANGED_OWNERS = ("actor", "camera", "prop")
 """Setting an attribute of a variable or attribute with such a name changes the scene too."""
 _RENDERED_BY_CALLER = {
     "feeding_zone_view.ZoneMarkerView._add_chosen_label": "highlight",
     "feeding_zone_view.ZoneMarkerView._remove_chosen_label": "highlight; the callers of clear",
-    "feeding_zone_view.ZoneMarkerView.clear": "show; show_slice after clear_feeding_zones in "
+    "feeding_zone_view.ZoneMarkerView.clear": "show, also of the new markers in "
+    "_on_hot_spots_succeeded; show_slice after clear_feeding_zones in "
     "show_analysis; show_standard_view after clear_field in MainWindow.show_surface",
     "ingate_picking.IngatePicker.set_points": "_select at its end",
     "ingate_picking.IngatePicker.delete_point": "_select, before the signals",
@@ -360,22 +368,25 @@ def _functions(tree: ast.AST, prefix: str) -> Iterator[tuple[str, ast.AST]]:
 
 
 def _changes_without_render(source: str, module: str) -> set[str]:
-    """Return the functions of ``source`` that change the 3D view and do not call ``render()``."""
+    """Return the functions of ``source`` that change the 3D view and do not render after it."""
     found = set()
     for name, function in _functions(ast.parse(source), module):
         nodes = list(_nodes_of(function))
-        calls = {
-            node.func.attr
+        calls = [
+            (node.func.attr, node.lineno)
             for node in nodes
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        }
-        sets_attribute = any(
-            isinstance(node, ast.Attribute)
+        ]
+        changed = [line for call, line in calls if call in _CHANGING_CALLS]
+        changed += [
+            node.lineno
+            for node in nodes
+            if isinstance(node, ast.Attribute)
             and isinstance(node.ctx, ast.Store)
             and _last_name(node.value).endswith(_CHANGED_OWNERS)
-            for node in nodes
-        )
-        if (calls & _CHANGING_CALLS or sets_attribute) and "render" not in calls:
+        ]
+        rendered = [line for call, line in calls if call == "render"]
+        if changed and max(changed) > max(rendered, default=0):
             found.add(name)
     return found
 
@@ -398,8 +409,16 @@ class View:
     def paint(self):
         self._actor.prop.color = "red"
 
+    def render_too_early(self):
+        self._plotter.render()
+        self._actor.SetVisibility(True)
+
     def show(self):
         self._actor.SetVisibility(True)
         self._plotter.render()
 """
-    assert _changes_without_render(source, "m") == {"m.View.hide", "m.View.paint"}
+    assert _changes_without_render(source, "m") == {
+        "m.View.hide",
+        "m.View.paint",
+        "m.View.render_too_early",
+    }
