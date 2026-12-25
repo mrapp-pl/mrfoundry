@@ -103,6 +103,12 @@ See [Troubleshooting: Analysis](troubleshooting.md#analysis) for these and the o
 fails. The app shows "Not enough memory. Try a coarser resolution or close other programs."; `mrf`
 ends with an `error:` line and exit code 1.
 
+The operating system can also end the process that computes. The app then shows "The computation
+process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or
+closing other programs can help." The program cannot tell why the process ended: another program can
+end it too, or it can crash. What to do is in the row with this text in
+[Troubleshooting: Analysis](troubleshooting.md#analysis).
+
 **Later steps.** Before a large **Find hot spots** or **Check convergence (h/2)**, the app shows an
 estimate of the time and memory and asks whether to continue. The estimate comes from measurements
 on other computers, not from the memory of yours
