@@ -80,6 +80,7 @@ from mrfoundry.geometry.surface_mesh import (
 from mrfoundry.mesh import MAX_CELLS, CellLimitError, VoxelGrid
 from mrfoundry.mesh import fill_check as mesh_fill_check
 from mrfoundry.mesh import generate as mesh_generate
+from mrfoundry.mesh import joined_bodies as mesh_joined_bodies
 from mrfoundry.mesh import resolution as mesh_resolution
 from mrfoundry.mesh import surface_attribution as mesh_surface_attribution
 from mrfoundry.project import (
@@ -174,6 +175,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_zone_block,
         mesh_fill_check,
         mesh_generate,
+        mesh_joined_bodies,
         mesh_resolution,
         mesh_surface_attribution,
         rules_gating,
