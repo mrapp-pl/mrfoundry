@@ -1,0 +1,16 @@
+diff --git a/packages/mrf-mesh/src/mrfoundry/mesh/generate.py b/packages/mrf-mesh/src/mrfoundry/mesh/generate.py
+index 3e17f7e5..a36d43ce 100644
+--- a/packages/mrf-mesh/src/mrfoundry/mesh/generate.py
++++ b/packages/mrf-mesh/src/mrfoundry/mesh/generate.py
+@@ -695,7 +695,10 @@ def _next_spacing(
+     if confirmed:
+         return min(target, h / CONFIRMED_REFINEMENT_RATIO)
+     if _hidden_ridge_open(estimate):
+-        target = min(target, h / HIDDEN_RIDGE_REFINEMENT_RATIO)
++        depth_m = estimate.hidden_max_distance_m
++        assert depth_m is not None
++        needed = depth_m / HIDDEN_RIDGE_RESOLVED_VOXELS / CONFIRMED_REFINEMENT_RATIO
++        target = min(target, max(needed, h / HIDDEN_RIDGE_REFINEMENT_RATIO))
+     if refining:
+         target = min(target, h / MIN_REFINEMENT_RATIO)
+     coarser_limit = h * MIN_REFINEMENT_RATIO * (1.0 - DISTANCE_FIELD_RTOL)
