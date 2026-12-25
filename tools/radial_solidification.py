@@ -150,7 +150,7 @@ def graded_edges_m(start_m: float, end_m: float, cells: int, ratio: float) -> Fl
     """Edges of shells whose widths grow geometrically, the last ``ratio`` times the first."""
     widths = np.geomspace(1.0, ratio, cells)
     edges = np.concatenate([[0.0], np.cumsum(widths)]) / np.sum(widths)
-    result = start_m + (end_m - start_m) * edges
+    result: FloatArray = start_m + (end_m - start_m) * edges
     result[-1] = end_m  # exact, not up to rounding: the middle of the metal is an end
     return result
 

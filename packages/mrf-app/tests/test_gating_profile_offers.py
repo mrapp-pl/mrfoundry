@@ -405,13 +405,17 @@ def test_a_mass_is_not_known_while_a_part_of_it_is_missing() -> None:
         "riser_volumes_m3": (0.001,),
         "gating_mass_kg": 0.0,
     }
-    assert known_masses_kg(**values) == (14.0, 21.0)
+
+    def masses(**changes: Any) -> tuple[float | None, float | None]:
+        return known_masses_kg(**(values | changes))
+
+    assert masses() == (14.0, 21.0)
     for name in ("casting_volume_m3", "density_solid_kg_per_m3"):
-        assert known_masses_kg(**(values | {name: None})) == (None, None)
-    assert known_masses_kg(**(values | {"gating_mass_kg": None})) == (14.0, None)
-    assert known_masses_kg(**(values | {"riser_volumes_m3": (0.001, None)})) == (14.0, None)
-    assert known_masses_kg(**(values | {"density_solid_kg_per_m3": 1e-320})) == (None, None)
-    assert known_masses_kg(**(values | {"riser_volumes_m3": (1e308,)})) == (14.0, None)
+        assert masses(**{name: None}) == (None, None)
+    assert masses(gating_mass_kg=None) == (14.0, None)
+    assert masses(riser_volumes_m3=(0.001, None)) == (14.0, None)
+    assert masses(density_solid_kg_per_m3=1e-320) == (None, None)
+    assert masses(riser_volumes_m3=(1e308,)) == (14.0, None)
     assert known_masses_kg(
         casting_volume_m3=1.0,
         density_solid_kg_per_m3=1.0,
