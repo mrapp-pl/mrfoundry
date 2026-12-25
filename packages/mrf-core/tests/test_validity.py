@@ -37,6 +37,12 @@ def test_range_rejects_reversed_bounds() -> None:
         ValidityRange(min=2.0, max=1.0, unit="m")
 
 
+def test_range_may_hold_a_single_value() -> None:
+    single = ValidityRange(min=2.0, max=2.0, unit="m")
+    assert single.check(2.0, quantity="q") is None
+    assert single.check(math.nextafter(2.0, 3.0), quantity="q") is not None
+
+
 def test_range_rejects_nan_bound() -> None:
     with pytest.raises(ValidationError, match="NaN"):
         ValidityRange(min=math.nan, max=1.0, unit="m")
@@ -155,6 +161,10 @@ def test_result_is_immutable_and_derives_copies() -> None:
     assert with_warning.warnings == (warning,)
     assert with_keys.source_keys == ("A", "B")
     assert with_keys.warnings == (warning,)
+    # A further warning is added to the ones already there, and value and unit stay.
+    other = RuleWarning(code=WarningCode.LOW_CONFIDENCE, message="n", quantity="y")
+    assert with_keys.with_warnings(other).warnings == (warning, other)
+    assert (with_keys.value, with_keys.unit) == (1.0, "m")
     with pytest.raises(ValidationError):
         result.value = 2.0
 
@@ -421,10 +431,12 @@ def test_a_generator_value_is_read_once() -> None:
     assert result.value == (1.0, 2.0)
 
 
-def test_a_string_is_not_split_into_tuple_items() -> None:
-    # A str is not taken as an iterable of items; pydantic rejects it as a tuple.
+@pytest.mark.parametrize("value", ["12", b"12", bytearray(b"12"), {1.0: 5.0, 2.0: 6.0}])
+def test_a_string_is_not_split_into_tuple_items(value: object) -> None:
+    # A str, a byte buffer (its items are its bytes) or a mapping (its items are its keys) is
+    # not taken as an iterable of items; pydantic rejects it as a tuple.
     with pytest.raises(ValidationError, match="valid tuple"):
-        Result[tuple[float, ...]](value="12", unit="m")  # type: ignore[arg-type]
+        Result[tuple[float, ...]](value=value, unit="m")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

@@ -307,6 +307,22 @@ def test_file_name_must_be_the_material_id(tmp_path: Path) -> None:
     ]
 
 
+def test_a_misnamed_file_of_a_user_layer_checked_alone_is_an_error(tmp_path: Path) -> None:
+    # Without a public layer the layers are not merged, so the loader does not see the file.
+    materials, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    report = check_materials(materials, bib, public_layer=False)
+    assert len(report.errors) == 1, report.errors
+    assert "must be named 'example_fictitious_alloy.toml'" in report.errors[0]
+
+
+def test_the_checks_are_strict_unless_asked_otherwise(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(TODO, NO_SOURCE))
+    report = check_materials_with_keys(materials, bib, frozenset({"Fixture2000"}))
+    assert report.warnings == []
+    assert any("source is TODO(source)" in error for error in report.errors)
+    assert any("public layer needs a source" in error for error in report.errors)
+
+
 def test_interface_pair_must_exist_in_the_public_layer(tmp_path: Path) -> None:
     materials, bib = make_repo(tmp_path, named(GOOD, INTERFACE))
     report = check_materials(materials, bib)
@@ -432,6 +448,7 @@ def test_main_prints_a_badly_encoded_file_without_a_traceback(
     err = capsys.readouterr().err
     assert f"error: {materials / 'example_fictitious_alloy.toml'}: not valid UTF-8" in err
     assert "Unknown1999" in err
+    assert "check_materials: FAILED: " in err
     assert "2 error(s)" in err
 
 
@@ -494,6 +511,25 @@ def test_user_layer_composition_sum_is_checked_merged(tmp_path: Path) -> None:
     assert report.ok, report.errors
     assert len(report.warnings) == 1, report.warnings
     assert "1.27" in report.warnings[0]
+
+    # With 0.03 carbon the merged sum is 0.97 + 0.03 = 1, which is not above 1.
+    (user / "example_fictitious_alloy.toml").write_text(
+        header + COMPOSITION.format(element="C", value=0.03), encoding="utf-8"
+    )
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert (report.errors, report.warnings) == ([], [])
+
+
+def test_a_public_composition_is_not_reported_for_the_user_layer(tmp_path: Path) -> None:
+    # The public fractions sum to 1.8 and the user overrides only the liquidus: the sum comes
+    # from the public file alone and is reported where that file is checked.
+    fractions = "".join(COMPOSITION.format(element=name, value=0.9) for name in ("Fe", "C"))
+    materials, bib = make_repo(tmp_path, named(GOOD + fractions))
+    user = tmp_path / "user"
+    user.mkdir()
+    (user / "example_fictitious_alloy.toml").write_text(GOOD, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert (report.errors, report.warnings) == ([], [])
 
 
 # A fictitious alloy that freezes at one temperature (ADR 0014 section 1, issue #2177).
@@ -586,6 +622,14 @@ def test_where_an_alloy_freezes_is_checked_after_merging_the_layers(tmp_path: Pa
     report = check_materials(user, bib, public_layer=False, public_dir=materials)
     assert report.ok, report.errors
     assert len(report.warnings) == 1, report.warnings
+
+    # Also when only some entries of the merged alloy come from the user layer.
+    solidus = CP_LATENT_WITHOUT_RELEASE.replace("liquidus_temperature_k", "solidus_temperature_k")
+    path.write_text(solidus, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+    assert "neither melting_temperature_k nor a solid_fraction table" in report.warnings[0]
 
     # A public alloy the user layer does not touch is not the user's to complete.
     path.unlink()
