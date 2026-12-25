@@ -41,6 +41,7 @@ from mrfoundry.mesh import (
 from mrfoundry.solid import (
     DEFAULT_SAFETY_FACTOR,
     MIN_HEATED_LAYER_VOXELS,
+    MIN_HEATED_METAL_LAYER_VOXELS,
     Adiabatic,
     ConductionProblem,
     Convection,
@@ -60,7 +61,10 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.solid.conduction import ConductivityTable, step_limit
-from mrfoundry.solid.grid_check import LARGEST_MEASURED_ERRORS, heated_layer_warnings
+from mrfoundry.solid.grid_check import (
+    LARGEST_MEASURED_ERRORS,
+    heated_layer_warnings,
+)
 from mrfoundry.solid.run_setup import set_up_run
 
 type Points = dict[float, float]
@@ -1519,6 +1523,28 @@ def test_a_thermocouple_never_mixes_metal_and_sand() -> None:
     assert records["inside"].temperature_k[-1] == pytest.approx(expected, rel=1e-12)
 
 
+def test_a_thermocouple_on_a_contact_shows_the_metal_and_warns() -> None:
+    # Where exactly such a point lies must not depend on rounding: tests/test_probes.py (#2493).
+    def run(*x_m: float) -> SolidificationResult:
+        return simulate_solidification(
+            bar([METAL, METAL, SAND, SAND]),
+            by_id(alloy(), mold(), interface(100.0)),
+            initial=FILL,
+            settings=RunSettings(end_time_s=2.0),
+            outer=held(),
+            thermocouples=[Thermocouple(f"at {x}", (x, 0.005, 0.005)) for x in x_m],
+        )
+
+    result = run(0.01, 0.02)
+    [warning] = [w for w in result.warnings if w.quantity == "thermocouple_on_contact"]
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert "'at 0.02' shows fictitious_alloy, not fictitious_sand" in warning.message
+    assert "'at 0.01'" not in warning.message
+    centers = result.outputs[-1].temperature_k[:, 0, 0]
+    assert result.thermocouples[1].temperature_k[-1] == centers[1]
+    assert "thermocouple_on_contact" not in quantities(run(0.019, 0.021))
+
+
 def test_a_thermocouple_must_lie_in_the_domain_and_have_its_own_name() -> None:
     ids = [METAL, 0]
 
@@ -1564,10 +1590,14 @@ def quantities(result: SolidificationResult) -> set[str]:
 
 
 def layer_warnings(
-    ids: Sequence[int], last_solid_s: float, *materials: ResolvedMaterial, dx: float = 0.01
+    ids: Sequence[int],
+    last_solid_s: float,
+    *materials: ResolvedMaterial,
+    dx: float = 0.01,
+    metal: ResolvedMaterial | None = None,
 ) -> list[RuleWarning]:
     """The warnings for a bar whose last metal was solid at a given time."""
-    given = by_id(alloy(), interface(1000.0), *(materials or (mold(),)))
+    given = by_id(metal or alloy(), interface(1000.0), *(materials or (mold(),)))
     setup = set_up_run(bar(ids, dx), given, FILL, held())
     return heated_layer_warnings(bar(ids, dx), setup.problem, POUR_K, last_solid_s)
 
@@ -1606,17 +1636,94 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     chill = mold("fictitious_chill", k=1000.0)
     contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
     # Only the chill touches the metal: 10 * sqrt(t) voxels.
-    assert layer_warnings([METAL, CHILL, SAND], 1.0, mold(), chill, contact) == []
+    assert layer_warnings([METAL, CHILL, SAND], 6.76, mold(), chill, contact) == []
     # Now the sand touches it as well.
-    [warning] = layer_warnings([SAND, METAL, CHILL], 1.0, mold(), chill, contact)
-    assert warning.value == pytest.approx(1.0)
+    [warning] = layer_warnings([SAND, METAL, CHILL], 6.76, mold(), chill, contact)
+    assert warning.value == pytest.approx(2.6)
     assert "fictitious_sand" in warning.message
     # A thin layer in the chill itself: there the times can be too short as well as too long.
-    [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    [warning, _] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
     assert warning.value == pytest.approx(3.0)
     assert "wrong by up to 60 %, too short or too long" in warning.message
     # Metal without a mold has no such layer.
     assert layer_warnings([METAL, METAL], 1.0) == []
+
+
+def test_the_layer_of_the_metal_counts_next_to_a_chill() -> None:
+    chill = mold("fictitious_chill", k=1000.0)  # its own layer has 10 * sqrt(t) voxels
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    # The metal has a = 1e-4 m2/s: sqrt(t) voxels, so 2.5 of them after 6.25 s.
+    [warning] = layer_warnings([METAL, CHILL], 2.25, chill, contact)
+    assert warning.quantity == "heated_metal_layer_voxels"
+    assert warning.value == pytest.approx(1.5)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == MIN_HEATED_METAL_LAYER_VOXELS == 2.5
+    assert "about 1.5 voxels thick" in warning.message
+    assert "can be clearly too short or too long" in warning.message
+    assert "about 0.006 m or smaller" in warning.message  # the layer of 0.015 m over 2.5
+    assert "can still be inexact" in warning.message
+    [warning] = layer_warnings([METAL, CHILL], 6.24, chill, contact)
+    assert "about 2.4 voxels" in warning.message
+    assert layer_warnings([METAL, CHILL], 6.26, chill, contact) == []
+    # Sand on the other side has a thin layer of its own: two warnings with two reasons.
+    both = layer_warnings([SAND, METAL, CHILL], 2.25, mold(), chill, contact)
+    assert [w.quantity for w in both] == ["heated_mold_layer_voxels", "heated_metal_layer_voxels"]
+    # The chill does not count where it does not touch the metal.
+    [warning] = layer_warnings([METAL, SAND, CHILL], 2.25, mold(), chill, contact)
+    assert warning.quantity == "heated_mold_layer_voxels"
+    # A thin layer in the chill does not hide the metal, which may need the smaller voxels.
+    both = layer_warnings([METAL, CHILL], 0.09, chill, contact)
+    assert [w.quantity for w in both] == ["heated_mold_layer_voxels", "heated_metal_layer_voxels"]
+    # The largest edge of a cell counts, and so does metal that is not the casting.
+    [warning] = layer_warnings([METAL, CHILL], 2.25, chill, contact, dx=0.005)
+    assert warning.value == pytest.approx(1.5)
+    [warning] = layer_warnings([RISER, CHILL], 2.25, chill, contact)
+    assert warning.value == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("thermal_model", ["cp_latent", "enthalpy"])
+def test_the_layer_of_the_metal_leaves_out_the_latent_heat(thermal_model: str) -> None:
+    chill = mold("fictitious_chill", k=1000.0)
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    # Only the values from the mold at 300 K to the pouring temperature of 1000 K count: the
+    # smallest k is 10, at 600 K.
+    k = {200.0: 1.0, 300.0: 40.0, 600.0: 10.0, 1000.0: 40.0, 1300.0: 1.0}
+    if thermal_model == "cp_latent":
+        # The mean c_p is 150, so a = 10 / 1.5e5 m2/s, and the layer has 1 voxel after 1.5 s.
+        c_p = {200.0: 900.0, 300.0: 100.0, 600.0: 200.0, 1000.0: 100.0, 1300.0: 900.0}
+        metal = alloy(k=k, c_p=c_p, freezing={700.0: 1.0, 800.0: 0.0}, latent=1e6)
+        last_solid_s = 1.5
+    else:
+        # Slopes of 100 J/(kg*K), but 300 from 500 to 600 K; 700 to 800 K is the freezing range.
+        # The mean without it is 80000 / 600, so the layer has 1 voxel after 4/3 s.
+        enthalpy = {200.0: 0.0, 300.0: 9e4, 500.0: 1.1e5, 600.0: 1.4e5, 700.0: 1.5e5}
+        enthalpy |= {800.0: 1.16e6, 1000.0: 1.18e6, 1300.0: 1.45e6}
+        metal = material(
+            "fictitious_alloy",
+            [
+                density(),
+                entry("solidus_temperature_k", 700.0),
+                entry("liquidus_temperature_k", 800.0),
+                entry("enthalpy_j_per_kg", enthalpy),
+                entry("thermal_conductivity_w_per_m_k", k),
+            ],
+            kind="alloy",
+            family="cast_steel",
+            thermal_model="enthalpy",
+            reference_temperature_k=200.0,
+        )
+        last_solid_s = 4.0 / 3.0
+    [warning] = layer_warnings([METAL, CHILL], last_solid_s, chill, contact, metal=metal)
+    assert warning.value == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("k", [{300.0: 10.0, 1300.0: 60.0}, {300.0: 24.0, 1300.0: 4.0}])
+def test_the_layer_of_the_metal_takes_the_conductivity_at_both_ends_too(k: Points) -> None:
+    chill = mold("fictitious_chill", k=1000.0)
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    metal = alloy(k=k)  # the smallest is 10, at 300 K or at 1000 K: a = 1e-4 m2/s
+    [warning] = layer_warnings([METAL, CHILL], 1.0, chill, contact, metal=metal)
+    assert warning.value == pytest.approx(1.0)
 
 
 def test_every_thin_layer_has_a_measured_error() -> None:
@@ -1646,11 +1753,27 @@ def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() 
     last_s = float(np.nanmax(result.solidification_time_s))
     assert last_s < 64.0
     assert warning.value == pytest.approx(math.sqrt(last_s) / 2.0)
-    assert result.provenance["settings"]["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
+    settings = result.provenance["settings"]
+    assert settings["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
+    assert settings["min_heated_metal_layer_voxels"] == MIN_HEATED_METAL_LAYER_VOXELS
     # One cell is still liquid, so the last solidification time is not known.
     result, warnings = run(0.9 * last_s)
     assert np.count_nonzero(~np.isnan(result.solidification_time_s)) == 1
     assert warnings == []
+
+
+def test_the_run_warns_about_the_layer_of_the_metal_next_to_a_chill() -> None:
+    result = small_run(
+        alloy(),
+        mold("fictitious_chill", k=1000.0),
+        interface(1000.0, "fictitious_chill", "fictitious_chill_contact"),
+        ids=[METAL, *[CHILL] * 40],
+        settings=RunSettings(end_time_s=1e3, stop_when_solid=True),
+    )
+    last_s = float(np.nanmax(result.solidification_time_s))
+    [warning] = [w for w in result.warnings if w.quantity == "heated_metal_layer_voxels"]
+    # The metal has a = 1e-4 m2/s, so the layer has sqrt(t) voxels.
+    assert warning.value == pytest.approx(math.sqrt(last_s))
 
 
 def test_a_missing_interface_is_refused_only_where_metal_and_mold_touch() -> None:

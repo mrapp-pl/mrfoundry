@@ -15,6 +15,8 @@ What is here today:
   leaves the range of the initial and outer temperatures.
 - `mrfoundry.solid.update_step`: one explicit time step, in NumPy. Another implementation can
   replace it (`update_step=`); the rest of the run stays the same.
+- `simulate_solidification(..., stop_requested=...)`: ends a run after a step at the request of the
+  caller and returns the result up to that time, with a warning.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
 - `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
@@ -139,15 +141,21 @@ Limits of the solver:
   to 3 % and 9 to 22 %, with fictitious materials and walls of a whole number of voxels. With other
   walls the error can be larger, in both directions
   ([measurements](../../docs/measurements/solid-convergence.md)).
+- **Next to a chill coarse grids can make the times too short or too long**, because the metal
+  itself needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that
+  the heat crosses until the last solidification time is thinner than 2.5 voxels. In test cases with
+  fictitious materials the times without a warning were up to 7 % too short or too long for plates
+  and square bars, and between 7 % too short and 14 % too long for cylinders. With this warning
+  alone they were up to 42 % too short, and with one for the mold as well between 59 % too short and
+  42 % too long (issue #2473).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. A wall that is not a whole number of voxels becomes
   too thick or too thin on the grid, which the check does not see: a plate of 5.5 voxels came out 18
   % too long without a warning. On curved or oblique walls the times can be too short (issue #2408).
   When the mold conducts several times better near the pouring temperature than below it, the check
   can miss the error or name too small a one: in tests with fictitious materials the times were up
-  to 34 % too long without a warning (issue #2492). Next to a chill they can be too short or too
-  long, because the metal itself needs more voxels (issue #2473). A run that ends before all metal
-  is solid is not checked.
+  to 34 % too long without a warning (issue #2492). A run that ends before all metal is solid is not
+  checked.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
