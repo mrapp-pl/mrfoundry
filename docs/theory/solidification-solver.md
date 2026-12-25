@@ -209,9 +209,10 @@ back. The run warns when the outer mold cells warm too much (`BOX_HEATING_TOLERA
 
 When the change stays within the temperatures given for the sides, those sides can be the cause, and
 the warning says so. It then also gives the largest warming and cooling, if above the limit, of the
-outer cells whose own sides are within the limit of the mold temperature. These are measured values
-and not a proof that the metal did it: a warm side also heats the mold next to it, in a box of any
-size. Whether the box is large enough shows in the solidification times of a larger one.
+outer cells without a side whose given temperature is more than the limit from that of the mold.
+These are values from the run and not a proof that the metal did it: a warm side also heats the mold
+next to it, in a box of any size. Whether the box is large enough shows in the solidification times
+of a larger one.
 An estimate of how far a side can reach is not used: in a mold of layers with different materials
 the real effect can be larger than in a uniform mold.
 

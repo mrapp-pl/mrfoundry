@@ -51,9 +51,9 @@ pouring and mold temperature before all metal is solid:
   Only the metal can do that. It does no harm where the side is a real surface of the mold.
 * **The given temperatures act on the mold** when the change stays between the mold temperature and
   those given. It can come from them, but an effect of the metal can hide in it. The warning then
-  also gives the largest warming and cooling, if above the limit, of the outer cells whose own sides
-  are within the limit of the mold temperature. Another side can act on them through the mold, so
-  this does not prove that the metal did it.
+  also gives the largest warming and cooling, if above the limit, of the outer cells without a side
+  whose given temperature is more than the limit from that of the mold. Another side can act on them
+  through the mold, so this does not prove that the metal did it.
 
 Where a side is held at a temperature or cooled by convection, the cell next to it hardly changes,
 however near the metal is. There the heat through the side counts instead

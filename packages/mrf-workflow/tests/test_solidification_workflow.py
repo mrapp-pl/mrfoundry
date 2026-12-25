@@ -1986,7 +1986,9 @@ def test_warm_air_above_the_mold_does_not_hide_how_hot_the_sides_get() -> None:
     [warning] = [w for w in run.warnings if w.quantity == "outer_mold_temperature_rise_k"]
     # The metal alone warms them by about 120 K, seen with air at the temperature of the mold.
     [text] = re.findall(r"off the mold temperature warmed by up to (\S+) K", warning.message)
-    assert float(text) > 100.0
+    # The cells at the upper edge are under the warm air, also those of the other sides.
+    assert warning.value is not None
+    assert 100.0 < float(text) < 0.97 * warning.value
 
 
 def test_a_held_side_and_the_end_of_the_mold_are_judged_apart() -> None:
