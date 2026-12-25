@@ -303,7 +303,9 @@ The file also says what the result belongs to: the project name, the model file 
 the build commit and the app version of the program. The SHA-256 is a number made from the content of
 the model file. Two versions of a model have different ones, also when both files have the same name.
 Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
-page belongs to the model that is in the project now. The file has no date.
+page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
+chosen at the import: the same file imported once in millimeters and once in centimeters has the same
+one, so compare the casting height or the mass too. The page shows no date.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
