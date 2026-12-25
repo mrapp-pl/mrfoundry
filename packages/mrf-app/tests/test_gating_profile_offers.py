@@ -24,7 +24,7 @@ from mrfoundry.app.gating_profile_offers import (
     mold_types,
 )
 from mrfoundry.app.gating_profile_values import LeftOutReason
-from mrfoundry.core.profile import Profile, load_profile
+from mrfoundry.core.profile import MassRange, Profile, load_profile
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 
@@ -268,6 +268,44 @@ def test_the_loss_coefficient_is_looked_up_for_the_gross_poured_mass(
         ("light", LeftOutReason.MISSING_MASS),
         ("heavy", LeftOutReason.MISSING_MASS),
     ]
+    assert [item.mass_basis for item in offer.left_out] == ["gross_poured"] * 2
+    assert [item.mass_range_kg for item in offer.left_out] == [
+        MassRange(min=0.0, max=50.0),
+        MassRange(min=50.0, max=100.0),
+    ]
+
+
+def test_a_range_that_does_not_name_its_mass_is_left_out_once_or_offered(
+    written: Callable[[str], Profile],
+) -> None:
+    extra = "applies_to = { mass_range_kg = { min = 0.0, max = 50.0 } }"
+    profile = written(_parameter("made_up_speed", 1.0, "m/s", extra))
+    (item,) = gating_offers(profile, KnownInputs()).velocity_limit.left_out
+    assert (item.entry_id, item.mass_basis) == ("made_up_speed", None)
+    # It holds for the casting mass, so it is offered and not also said to be left out.
+    offer = gating_offers(profile, KnownInputs(casting_mass_kg=20.0)).velocity_limit
+    assert _entries(offer) == ["made_up_speed"]
+    assert offer.left_out == ()
+    # The casting mass is outside, but the gross poured mass may be the one that is meant.
+    (item,) = gating_offers(profile, KnownInputs(casting_mass_kg=60.0)).velocity_limit.left_out
+    assert item.reason is LeftOutReason.MISSING_MASS
+
+
+def test_a_chart_that_does_not_name_its_mass_has_that_of_its_method(
+    written: Callable[[str], Profile],
+) -> None:
+    profile = written(
+        '[[records]]\nkind = "pour_time_method"\nid = "m"\nmethod = "chart"\n'
+        'start_event = "FICTITIOUS start"\nstop_event = "FICTITIOUS stop"\n'
+        f'table = "chart"\nmass_basis = "casting"\n{ORIGIN}'
+        '[[tables]]\nid = "chart"\nx_quantity = "mass_kg"\nx = [1.0, 90.0]\ny = [2.0, 3.0]\n'
+        f'y_unit = "s"\napplies_to = {{ mass_range_kg = {{ min = 0.0, max = 50.0 }} }}\n{ORIGIN}'
+    )
+    (item,) = gating_offers(profile, KnownInputs()).pour_time.left_out
+    assert (item.entry_id, item.mass_basis) == ("chart", "casting")
+    offer = gating_offers(profile, KnownInputs(casting_mass_kg=20.0)).pour_time
+    assert _entries(offer) == ["m/chart"]
+    assert offer.left_out == ()
 
 
 def test_the_loss_coefficient_is_checked_against_the_head_of_the_calculation(

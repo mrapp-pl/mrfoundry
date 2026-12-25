@@ -208,6 +208,162 @@ def test_the_mouse_wheel_does_not_change_the_choice(panel: GatingInputPanel, nam
     assert box.currentIndex() == 0
 
 
+# -- what is not offered ---------------------------------------------------------------
+
+
+def _written(directory: Path, text: str) -> Profile:
+    (directory / "process").mkdir()
+    (directory / "profile.toml").write_text(
+        'id = "fictitious_c"\nname = "FICTITIOUS C"\nschema_version = 1\nrevision = 1\n'
+        'status = "draft"\ndate = "2026-12-01"\nauthors = ["FA"]\n',
+        encoding="utf-8",
+    )
+    (directory / "process" / "all.toml").write_text(text, encoding="utf-8")
+    return _load(directory)
+
+
+def _parameter(parameter_id: str, unit: str, extra: str, value: float = 0.5) -> str:
+    return (
+        f'[[parameters]]\nid = "{parameter_id}"\nvalue = {value}\nunit = "{unit}"\n'
+        f'valid_range = {{ min = 0.0, max = 9.0, unit = "{unit}" }}\n{extra}\n'
+        'description = "FICTITIOUS."\nconfidence = "medium"\norigin = "foundry_practice"\n'
+        'author = "FA"\ndate = "2026-12-01"\nreason = "FICTITIOUS test fixture value."\n'
+    )
+
+
+def _ranged(low: float, high: str, basis: str = "") -> str:
+    stated = f'mass_basis = "{basis}"\n' if basis else ""
+    return f"{stated}applies_to = {{ mass_range_kg = {{ min = {low}, max = {high} }} }}"
+
+
+_GROSS_MISSING = {
+    "en": (
+        "Not offered:\n"
+        "• light: holds for a gross poured mass from 0 kg to less than 50.5 kg, and the gross "
+        "poured mass is not known yet.\n"
+        "• heavy: holds for a gross poured mass of 50.5 kg or more, and the gross poured mass is "
+        "not known yet.\n\n"
+        "The gross poured mass needs the density of the solid metal, the mass of the gating system "
+        "and the volume of every riser."
+    ),
+    "pl": (
+        "Nie zaproponowano:\n"
+        "• light: obowiązuje dla masy zalewanej brutto od 0 kg do mniej niż 50,5 kg, a masa "
+        "zalewana brutto nie jest jeszcze znana.\n"
+        "• heavy: obowiązuje dla masy zalewanej brutto od 50,5 kg wzwyż, a masa zalewana brutto "
+        "nie jest jeszcze znana.\n\n"
+        "Do masy zalewanej brutto potrzebne są gęstość metalu w stanie stałym, masa układu "
+        "wlewowego i objętość każdego nadlewu."
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_missing_gross_mass_is_said_with_the_range(
+    shown: _Shown, tmp_path: Path, language: str
+) -> None:
+    text = "".join(
+        _parameter("loss_coefficient", "1", f'entry_id = "{name}"\n{_ranged(*ends, basis)}')
+        # A loss coefficient that does not state its mass is for the gross poured mass.
+        for name, ends, basis in (
+            ("light", (0.0, "50.5"), "gross_poured"),
+            ("heavy", (50.5, "inf"), ""),
+        )
+    )
+    panel = shown.panel
+    shown.set_language(language)
+    panel.set_profile(_written(tmp_path, text), None, _VOLUME_M3)
+    assert panel.loss_offer.text().endswith(_GROSS_MISSING[language])
+    panel.density_solid.number.edit.setText("7000")  # gives only the casting mass
+    assert panel.loss_offer.text().endswith(_GROSS_MISSING[language])
+    panel.gating_mass.edit.setText("5")
+    assert [c.id.rpartition("#")[2] for c in panel.loss_offer.offer.candidates] == ["light"]
+    assert panel.loss_offer.offer.left_out == ()
+
+
+_SPEEDS_MISSING = {
+    "en": (
+        "Not offered:\n"
+        "• for_casting: holds for a casting mass from 0 kg to less than 50 kg, and the casting "
+        "mass is not known yet.\n"
+        "• for_any: holds for a mass from 0 kg to less than 50 kg. The profile does not say "
+        "whether this is the casting mass or the gross poured mass, and not both are known yet.\n\n"
+        "The casting mass needs the density of the solid metal.\n\n"
+        "The gross poured mass needs the density of the solid metal, the mass of the gating system "
+        "and the volume of every riser."
+    ),
+    "pl": (
+        "Nie zaproponowano:\n"
+        "• for_casting: obowiązuje dla masy odlewu od 0 kg do mniej niż 50 kg, a masa odlewu nie "
+        "jest jeszcze znana.\n"
+        "• for_any: obowiązuje dla masy od 0 kg do mniej niż 50 kg. Profil nie mówi, czy to masa "
+        "odlewu, czy masa zalewana brutto, a nie obie są już znane.\n\n"
+        "Do masy odlewu potrzebna jest gęstość metalu w stanie stałym.\n\n"
+        "Do masy zalewanej brutto potrzebne są gęstość metalu w stanie stałym, masa układu "
+        "wlewowego i objętość każdego nadlewu."
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_text_says_which_mass_is_missing(shown: _Shown, tmp_path: Path, language: str) -> None:
+    text = _parameter("for_casting", "m/s", _ranged(0.0, "50.0", "casting"))
+    text += _parameter("for_any", "m/s", _ranged(0.0, "50.0"))
+    shown.set_language(language)
+    shown.panel.set_profile(_written(tmp_path, text), None, _VOLUME_M3)
+    assert shown.panel.velocity_offer.text().endswith(_SPEEDS_MISSING[language])
+
+
+@pytest.mark.parametrize(
+    ("language", "not_an_input", "not_resolved"),
+    [
+        (
+            "en",
+            "• zero: the calculation cannot take it. Technical details, in English: ",
+            "• loss_coefficient: the profile gives no definite value for the present inputs. "
+            "Technical details, in English: ",
+        ),
+        (
+            "pl",
+            "• zero: obliczenie nie może tego przyjąć. Szczegóły techniczne, po angielsku: ",
+            "• loss_coefficient: profil nie daje jednoznacznej wartości dla obecnych danych. "
+            "Szczegóły techniczne, po angielsku: ",
+        ),
+    ],
+)
+def test_the_other_reasons_are_translated_with_details_in_english(
+    shown: _Shown, tmp_path: Path, language: str, not_an_input: str, not_resolved: str
+) -> None:
+    text = _parameter("zero", "m/s", "", 0.0) + "".join(
+        _parameter("loss_coefficient", "1", f'entry_id = "{name}"\napplies_to = {{ {key} }}')
+        for name, key in (("first", 'mold = "sand"'), ("second", 'filter = "none"'))
+    )
+    panel = shown.panel
+    shown.set_language(language)
+    panel.set_profile(_written(tmp_path, text), None, _VOLUME_M3)
+    panel.mold_class.set_choice("sand")
+    assert not_an_input + "velocity limit 0.0 m/s is not positive" in panel.velocity_offer.text()
+    assert not_resolved + "entries first, second of" in panel.loss_offer.text()
+
+
+@pytest.mark.parametrize(
+    ("language", "start"),
+    [
+        ("en", "It offers no value, because it cannot be asked with the alloy of the project"),
+        ("pl", "Nie proponuje żadnej wartości, bo nie można w nim szukać dla stopu z projektu"),
+    ],
+)
+@pytest.mark.parametrize("alloy_id", ["another_alloy", "Not an id!"])
+def test_a_profile_that_cannot_be_asked_is_said_in_the_ui_language(
+    shown: _Shown, foundry_a: Profile, language: str, start: str, alloy_id: str
+) -> None:
+    shown.set_language(language)
+    shown.panel.set_profile(foundry_a, alloy_id, None)
+    reason = shown.panel.profile_label.full_text().split("\n")[1]
+    assert reason.startswith(start)
+    assert f"alloy '{alloy_id}' is not a" in reason
+
+
 # -- picking ---------------------------------------------------------------------------
 
 
