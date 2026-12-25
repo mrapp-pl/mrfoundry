@@ -381,7 +381,14 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone, because two touching zones are always two hot spots whose neck is thinner than
   the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. The app adds: "Because of the voxel grid the deficit on this route can be larger, by at
+  need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
+  radius inversion), the app adds: "Zone N, farther from the riser, is thicker than zone M by X mm,
+  so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
+  cannot tell which of the two is thicker, it adds instead: "Zone N, farther from the riser,
+  measures X mm thicker than zone M, too little for this voxel grid to tell which is thicker (limit
+  Y mm). If it is thicker, padding the necks alone is not enough." A difference that rounds to
+  0.00 mm is left out. `mrf hot-spots` says the same.
+  The app also adds: "Because of the voxel grid the deficit on this route can be larger, by at
   most N mm." The deficit is that number. The radii are read at voxel centers, so the hot spot can
   be a little thicker, and a very short neck a little thinner, than reported. N lies between half
   a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
@@ -531,8 +538,8 @@ has to feed, the padding it would need; the inversion is how much thicker a zone
 the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
 is too small for the grid to tell: at most half a voxel diagonal, or at most the hot spot
 threshold (never more than a whole diagonal) when the distances were not measured to the
-surface. The grid cannot tell then which zone is thicker. The warnings of `mrf hot-spots` name
-that difference. An unfed zone shows an em dash in the last five columns.
+surface. The grid cannot tell then which zone is thicker. The warnings below the table and those
+of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were

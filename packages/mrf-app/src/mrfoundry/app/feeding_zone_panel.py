@@ -85,6 +85,8 @@ from mrfoundry.app.side_panel import (
     fit_width_to_body,
     name_after_panel,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
@@ -803,11 +805,50 @@ class FeedingZonePanel(QDockWidget):
                 self._warning_line(
                     analysis_warning(warning),
                     self._route_subject(result, route),
-                    self._deficit_error_text(route),
+                    " ".join(
+                        filter(
+                            None,
+                            (
+                                self._inversion_text(result, route),
+                                self._deficit_error_text(route),
+                            ),
+                        )
+                    ),
                 )
                 for route in result.routes
                 for warning in route.warnings
             ]
+        )
+
+    def _inversion_text(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
+        """That padding the necks alone is not enough when ``route`` has an inversion, or may not
+        be when the grid cannot tell; empty without an inversion.
+
+        The same cases and numbers as in the message of :mod:`mrfoundry.analysis.feeding`.
+        """
+        if route.inversion is not None:
+            farther, nearer = route.inversion
+            # More than two decimals where these would write the difference as 0.
+            excess, _ = outside_limit_texts(
+                m_to_mm(route.inversion_m), 0.0, side="above", value_spec=".2f"
+            )
+            return self.tr(
+                "Zone {farther}, farther from the riser, is thicker than zone {nearer} by "
+                "{excess} mm, so padding the necks alone is not enough."
+            ).format(farther=farther, nearer=nearer, excess=self.number(excess))
+        excess = f"{m_to_mm(route.undecided_inversion_m):.2f}"
+        if route.undecided_inversion is None or excess == "0.00":
+            return ""
+        farther, nearer = route.undecided_inversion
+        return self.tr(
+            "Zone {farther}, farther from the riser, measures {excess} mm thicker than zone "
+            "{nearer}, too little for this voxel grid to tell which is thicker (limit {limit} "
+            "mm). If it is thicker, padding the necks alone is not enough."
+        ).format(
+            farther=farther,
+            nearer=nearer,
+            excess=self.number(excess),
+            limit=self.number(f"{m_to_mm(result.inversion_tolerance_m):.2f}"),
         )
 
     def _deficit_error_text(self, route: FeedingRoute) -> str:
