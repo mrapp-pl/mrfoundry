@@ -789,7 +789,8 @@ class FieldPanel(QDockWidget):
                 "that the voxel grid joins. If the gaps are real, the solidification modulus of "
                 "{modulus} mm holds. If the bodies touch there, it is up to about {joined} mm: "
                 "join them into one in the CAD program, or draw one of them so that it reaches "
-                "into the other, without a hole for it. A finer voxel spacing does not correct this."
+                "into the other, without a hole for it. A finer voxel spacing does not "
+                "correct this."
             ).format(
                 share=self.number(f"{100.0 * share:.1f}"),
                 modulus=self.mm(warning.valid_max),
