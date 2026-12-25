@@ -14,6 +14,7 @@ import trimesh
 from mrfoundry.analysis.modulus import (
     RegionModulus,
     casting_modulus,
+    region_modulus,
 )
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
@@ -150,3 +151,19 @@ def test_a_surface_that_cannot_be_cut_warns(damage: str) -> None:
     mesh = _joined(ball, trimesh.Trimesh(other.vertices, faces, process=False))
     result = casting_modulus(grid, mesh)
     assert SURFACE_BODIES_QUANTITY in {warning.quantity for warning in result.warnings}
+
+
+@pytest.mark.parametrize("bare_triangles", [False, True])
+def test_the_regions_share_the_area_of_the_union(bare_triangles: bool) -> None:
+    ball = _ball()
+    mesh = _joined(ball, _turned(ball, 90.0, (1, 0, 0)))
+    grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=RADIUS_M).grid
+    upper = np.where(grid.centers_m(2) > 0.0, 1, 2)
+    labels = np.where(grid.mask, upper[None, None, :], 0)
+    surface = mesh.triangles_m if bare_triangles else mesh
+    halves = [region_modulus(grid, labels, region, surface) for region in (1, 2)]
+    half_m2 = 2.0 * math.pi * RADIUS_M**2
+    assert [half.cooling_area_m2 for half in halves] == pytest.approx([half_m2] * 2, rel=0.03)
+    assert sum(half.cooling_area_m2 for half in halves) == pytest.approx(
+        2.0 * half_m2, rel=AREA_RTOL
+    )

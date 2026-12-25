@@ -107,8 +107,8 @@ def test_peak_memory_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_peak_memory_of_touching_bodies_is_bounded_per_cell(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The thin plate split into two bodies: the internal-surface test runs block by block
-    # too, and the faces where the halves touch are internal.
+    # The thin plate split into two bodies: the surface is cut where they meet, and the
+    # faces where the halves touch are internal.
     half = 75 * SPACING_M
     thickness = 4 * SPACING_M
     mesh = _bodies(

@@ -100,8 +100,9 @@ Memory
 ------
 
 The attribution keeps nothing per surface sample. The sample points, their areas, their
-voxels, the labels around them and the internal-surface test are computed for at most
-``_CHUNK`` samples at a time, and the 27 voxels around a point are visited one after the
+voxels, the labels around them and the test for second copies are computed for at most
+``_CHUNK`` samples at a time. Only the surface that is cut where bodies meet is held as a whole; it
+grows with the triangles. The 27 voxels around a point are visited one after the
 other; only a running sum of the area is kept per region. The strips of the long, thin
 triangles are built for about ``_SPLIT_PIECES`` pieces at a time, or for one triangle.
 The label array is used as given, without a copy (a boolean mask as a ``uint8`` view);
@@ -267,9 +268,9 @@ class SurfaceAttribution:
             surface.
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
-            regions and around the internal surface are resolved to this width. 1 also when
-            one region is the whole casting and no two bodies are near each other, because
-            then there is no such border.
+            regions, and around faces drawn twice in one plane, are resolved to this width.
+            1 also when one region is the whole casting and no two bodies are near each other,
+            because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
@@ -577,8 +578,7 @@ def _strips(
 
     The foot of the height can lie next to a corner. The sliver between them is then so close
     to the edge of the triangle that its sample may count as a point of a neighbor. Such
-    slivers come last, so that they do not speak for a voxel that also has other pieces
-    (:meth:`_Bodies.test`).
+    slivers come last; the order only fixes the last digits of the sums.
     """
     rows = np.arange(len(corners))
     sides = corners[:, [1, 2, 0]] - corners
