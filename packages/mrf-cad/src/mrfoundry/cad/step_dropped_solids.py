@@ -38,8 +38,8 @@ from OCP.StepShape import (
 )
 
 from mrfoundry.cad.step_entities import (
+    _checked_references,
     _entity_name,
-    _instance_references,
     _mapped_items,
     _step_name,
     _type_names,
@@ -321,11 +321,10 @@ def _unresolved_solids(
 
     OCCT returns ``None`` for such an item, so its position is read from the text of the file:
     the k-th entity instance in the file is entity k of the model. ``representations`` holds
-    positions too.
+    positions too. A file whose text has other entities than the model is refused
+    (:func:`~mrfoundry.cad.step_entities._checked_references`).
     """
-    references = _instance_references(file_path.read_bytes())
-    if len(references) != len(entities):
-        return {}
+    references = _checked_references(file_path, len(entities))
     names = list(references)
     position = {name: index for index, name in enumerate(names, start=1)}
     solids: dict[int, str] = {}

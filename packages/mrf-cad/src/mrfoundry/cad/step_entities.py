@@ -2,16 +2,19 @@
 
 Small helpers that the checks of a STEP file share. They work on one entity of a model that OCCT
 parsed, or on the text of the file (:func:`_instance_references`), and decide nothing themselves.
+Only :func:`_checked_references` refuses a file: one whose text does not match the model of OCCT.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from pathlib import Path
 
 from OCP.StepData import StepData_UndefinedEntity
 from OCP.StepRepr import StepRepr_MappedItem, StepRepr_Representation
 
+from mrfoundry.cad.step_errors import StepError
 from mrfoundry.cad.step_sections import _without_optional_sections
 
 
@@ -49,10 +52,25 @@ def _mapped_items(
             yield item, source.MappedRepresentation() if source is not None else None
 
 
-# Part 21 tokens that matter for references (ISO 10303-21): a string (an apostrophe inside it
-# is doubled), a comment, an instance name followed by ``=`` (the start of an entity
-# instance), any other instance name (a reference), and the ``;`` that ends an instance.
-_PART21_TOKEN = re.compile(rb"'(?:[^']|'')*'|/\*.*?\*/|#([0-9]+)\s*=|#([0-9]+)|;", re.DOTALL)
+# Part 21 tokens that matter for references (ISO 10303-21): a string, a comment, the end of the
+# file, an instance name followed by ``=`` (the start of an entity instance), any other instance
+# name (a reference), and the ``;`` that ends an instance. A string and the end of the file are
+# matched as OCCT's parser takes them, not as the standard says. A string ends at an apostrophe
+# before a ``,`` or a ``)``, so one in the middle that is not doubled (``'it's'``) does no harm.
+# The end of the file is ``END-ISO`` with any digits and hyphens; what follows it is not read.
+_PART21_TOKEN = re.compile(
+    rb"(?P<string>'(?:[^']++|'(?![ \r\n]*+[),]))*+'?)|/\*(?>.*?\*/|.*)|(?P<end>END-ISO[0-9-]*+;)"
+    rb"|#(?P<name>[0-9]+)\s*=|#(?P<reference>[0-9]+)|;",
+    re.DOTALL | re.IGNORECASE,
+)
+
+# A whole string as the standard says: every apostrophe inside it is doubled.
+_PART21_STRING = re.compile(rb"'(?:[^']++|'')*+'")
+# The start of an instance after the end of another one.
+_NEXT_INSTANCE = re.compile(rb";\s*+#([0-9]+)\s*+=")
+
+# OCCT keeps an instance name in a signed 32-bit integer: a larger number wraps to another name.
+_LARGEST_NAME = 2**31 - 1
 
 
 def _instance_references(data: bytes) -> dict[int, list[int]]:
@@ -60,17 +78,61 @@ def _instance_references(data: bytes) -> dict[int, list[int]]:
 
     Strings and comments are skipped, so a ``#`` inside them is not a reference. Header
     entities have no instance name and are not listed. The entries of a ``REFERENCE`` section are
-    not listed either: they are no entities of the model OCCT parses (#2293).
+    not listed either: they are no entities of the model OCCT parses (#2293). The list ends where
+    OCCT stops, at the ``END-ISO-10303-21;`` of the file (#2731).
+
+    When a comment or a tab follows a string, OCCT misses the end of the string and takes the
+    text up to a later one as its content, without a message. The instances in that text are
+    listed last, without references, so the list is longer than the model of OCCT.
     """
     references: dict[int, list[int]] = {}
     current: list[int] | None = None
+    swallowed: list[int] = []
     for match in _PART21_TOKEN.finditer(_without_optional_sections(data)):
-        name, reference = match.group(1), match.group(2)
+        name, reference, string = match["name"], match["reference"], match["string"]
         if name is not None:
             current = references.setdefault(int(name), [])
         elif reference is not None:
             if current is not None:
                 current.append(int(reference))
-        elif match.group(0) == b";":
+        elif string is not None:
+            if _PART21_STRING.fullmatch(string) is None:
+                swallowed.extend(int(start[1]) for start in _NEXT_INSTANCE.finditer(string))
+        elif match["end"] is not None:
+            break
+        elif match[0] == b";":
             current = None
+    for name in swallowed:  # at the end, so that the others keep their positions
+        references.setdefault(name, [])
+    return references
+
+
+def _checked_references(file_path: Path, entity_count: int) -> dict[int, list[int]]:
+    """:func:`_instance_references` of a file OCCT read as ``entity_count`` entities.
+
+    The k-th instance in the result is entity k of the model.
+
+    Raises:
+        StepError: the text and the model do not have the same entities, so a solid OCCT left out
+            could not be found (#2731). OCCT does not count an entity ``#0`` and damages the one
+            before it, both without a message, and takes ``#4294967301`` for ``#5``.
+    """
+    references = _instance_references(file_path.read_bytes())
+    unusable = [
+        name
+        for instance, names in references.items()
+        for name in (instance, *names)
+        if not 1 <= name <= _LARGEST_NAME
+    ]
+    if unusable:
+        raise StepError(
+            f"STEP file has entity names OCCT cannot use ({len(unusable)} found, first: "
+            f"#{unusable[0]}); names go from #1 to #{_LARGEST_NAME}, and the geometry could be "
+            f"incomplete, so export the model again from CAD: {file_path}"
+        )
+    if len(references) != entity_count:
+        raise StepError(
+            f"STEP file has {len(references)} entities, but OCCT read {entity_count}; the "
+            f"geometry could be incomplete, so export the model again from CAD: {file_path}"
+        )
     return references
