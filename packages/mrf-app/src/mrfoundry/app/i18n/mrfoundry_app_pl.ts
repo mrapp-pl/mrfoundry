@@ -1966,15 +1966,15 @@
     </message>
     <message>
         <source>above the limit</source>
-        <translation>powyżej limitu</translation>
+        <translation>ponad limit</translation>
     </message>
     <message>
         <source>within the limit</source>
-        <translation>w granicach limitu</translation>
+        <translation>w limicie</translation>
     </message>
     <message>
-        <source>Ingates (the distance is how far the entered point was moved to the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
-        <translation>Wlewy doprowadzające (odstęp mówi, o ile podany punkt przesunięto do powierzchni odlewu, poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
+        <source>Ingates ("Moved" is the distance of the entered point from the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <translation>Wlewy doprowadzające (odstęp to odległość podanego punktu od powierzchni odlewu, poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
     </message>
     <message>
         <source>Quantity</source>
@@ -1993,7 +1993,7 @@
         <translation>Wlew</translation>
     </message>
     <message>
-        <source>Distance
+        <source>Moved
 (mm)</source>
         <translation>Odstęp
 (mm)</translation>
@@ -2030,7 +2030,8 @@
     </message>
     <message>
         <source>Velocity check</source>
-        <translation>Ocena prędkości</translation>
+        <translation>Ocena
+prędkości</translation>
     </message>
     <message>
         <source>No warnings.</source>

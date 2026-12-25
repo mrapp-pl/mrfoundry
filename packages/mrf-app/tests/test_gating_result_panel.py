@@ -383,13 +383,13 @@ def test_the_ingate_table_says_how_far_each_point_was_moved(shown: _Window) -> N
     result = _result(ingates=ingates)
     assert result.warnings == _result().warnings
     panel.set_result(result)
-    column = _headers(panel.ingate_table).index("Distance\n(mm)")
+    column = _headers(panel.ingate_table).index("Moved\n(mm)")
     assert [row[column] for row in _cells(panel.ingate_table)] == ["250", "0.5"]
-    assert "how far the entered point was moved to the casting surface" in panel.ingates_text()
+    assert "distance of the entered point from the casting surface" in panel.ingates_text()
     shown.set_language("pl")
     assert _headers(panel.ingate_table)[column] == "Odstęp\n(mm)"
     assert [row[column] for row in _cells(panel.ingate_table)] == ["250", "0,5"]
-    assert "o ile podany punkt przesunięto do powierzchni odlewu" in panel.ingates_text()
+    assert "odległość podanego punktu od powierzchni odlewu" in panel.ingates_text()
 
 
 def test_the_ingate_headers_have_the_units_of_the_rows(panel: GatingResultPanel) -> None:
