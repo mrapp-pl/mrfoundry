@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app import gating_input_panel
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
     read_gating_input_file,
@@ -1323,16 +1324,23 @@ def test_another_file_is_not_the_one_of_the_panel_after_that_was_deleted(
 
 
 def test_a_target_that_cannot_be_checked_gives_the_error_without_a_question(
-    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _enter_full(panel)
     # Without the suffix, so the panel itself checks whether the file with it exists.
-    name = "x" * 300
-    dialogs.chosen = str(tmp_path / name)
+    dialogs.chosen = str(tmp_path / "missing" / "out")
+    checked: list[Path] = []
+
+    def refuse(path: Path) -> bool:
+        checked.append(path)
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    monkeypatch.setattr(gating_input_panel, "path_exists", refuse)
     assert not panel.save_dialog()
+    assert checked == [tmp_path / "missing" / "out.toml"]
     assert (dialogs.losses, dialogs.questions) == ([], [])
     (error,) = dialogs.errors
-    assert f"{name}.toml" in error
+    assert "out.toml" in error
     assert panel.path is None
 
 

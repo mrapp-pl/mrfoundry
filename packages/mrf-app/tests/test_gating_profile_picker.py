@@ -622,6 +622,17 @@ def test_the_numbers_of_a_value_without_its_key_are_not_that_value(
     assert panel.loss_offer.text().startswith("In the fields: 0.111")
 
 
+def test_a_value_with_only_some_of_its_keys_is_not_that_value(panel: GatingInputPanel) -> None:
+    _pick(panel.filter_offer, "a_filter_1")
+    assert panel.filter_offer.text().startswith("In the fields: ")
+    source = panel.filter_capacity.source
+    profile_key, *others = source.keys
+    assert profile_key.startswith(A_KEY)
+    assert others
+    _retype(panel, source.edit, ", ".join(others))
+    assert panel.filter_offer.text().startswith("Only one number of it is in the fields: ")
+
+
 def _fill_and_save(panel: GatingInputPanel, path: Path) -> None:
     _pick(panel.loss_offer, "steel")
     panel.mold_class.set_choice("sand")
