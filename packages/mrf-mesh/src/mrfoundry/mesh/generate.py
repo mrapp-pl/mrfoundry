@@ -615,6 +615,8 @@ class _Refinement:
     selected: _Pass
     passes: tuple[EstimatePass, ...]
     stable: bool
+    stopped_at_gaps: bool
+    """Whether the search ended at gaps that no finer grid opens, without a settled estimate."""
 
 
 # Rounding in the comparisons of the automatic spacing. On faces that lie on voxel faces the
@@ -976,7 +978,7 @@ def _auto_spacing(
     # A settled pass finer than needed, kept while one coarser pass is tried.
     finer: _Pass | None = None
     selected: _Pass | None = None
-    stable = False
+    stable = stopped_at_gaps = False
     for index in range(MAX_ESTIMATE_PASSES):
         layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
         limited = used > spacing * (1.0 + COUNT_RTOL)
@@ -1048,6 +1050,11 @@ def _auto_spacing(
         selected = current
         if limited:
             break
+        enough = estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL)
+        sections_known = fill.thin_section_fraction is not None
+        if not fill.gaps_resolved and resolved and sections_known and enough:
+            stopped_at_gaps = True
+            break
         confirmed = _stable(estimate, change) and not _hidden_ridge_open(estimate) and resolved
         spacing = next_spacing(grid, estimate, confirmed=confirmed)
         if lost or not fill.gaps_resolved:
@@ -1062,7 +1069,7 @@ def _auto_spacing(
             spacing = min(
                 spacing, section_m / min_voxels, grid.max_spacing_m / CONFIRMED_REFINEMENT_RATIO
             )
-        if resolved and estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
+        if resolved and enough:
             reference, reference_grid = estimate, laid_out
         h = grid.max_spacing_m
         if spacing > h and h / MIN_REFINEMENT_RATIO < largest_edge(spacing) < (
@@ -1082,7 +1089,9 @@ def _auto_spacing(
         dataclasses.replace(record, selected=i == selected.index)
         for i, record in enumerate(records)
     )
-    return _Refinement(selected=selected, passes=passes, stable=stable)
+    return _Refinement(
+        selected=selected, passes=passes, stable=stable, stopped_at_gaps=stopped_at_gaps
+    )
 
 
 def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
@@ -1302,7 +1311,8 @@ def generate_voxel_grid(
         requested = _isotropic(selected.requested_m)
         if selected.limited:
             warnings.append(_cell_limit_warning(selected.used_m, selected.requested_m, max_cells))
-        if not refinement.stable:
+        # At closed gaps the thinnest wall is not determined, and their warning says why.
+        if not refinement.stable and not refinement.stopped_at_gaps:
             warnings.append(_unsettled_warning(refinement, max_cells))
 
     if fill is None:

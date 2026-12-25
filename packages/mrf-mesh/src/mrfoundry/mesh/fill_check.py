@@ -815,10 +815,7 @@ def finer_grid_opens_gaps(
     narrow = _gaps_narrower_than(triangles_m, points, face, sides, finest_edge_m)
     if np.count_nonzero(~narrow) > allowed:
         return True
-    return any(
-        _points_in_closed_gaps(triangles_m, points, sides, layout, allowed) <= allowed
-        for layout in finer
-    )
+    return any(_opens_gaps(triangles_m, points, sides, layout, allowed) for layout in finer)
 
 
 def _gaps_narrower_than(
@@ -844,27 +841,36 @@ def _gaps_narrower_than(
     return narrow
 
 
-def _points_in_closed_gaps(
+def _opens_gaps(
     triangles_m: NDArray[np.float64],
     points: NDArray[np.float64],
     sides: SurfaceSides,
     layout: GridLayout,
-    enough: float,
-) -> int:
-    """How many points have no outside voxel nearby on the grid of ``layout`` (the gap measure
-    of the module docstring), counted only until at most ``enough`` are left."""
-    spacing, shape = np.asarray(layout.spacing_m), np.asarray(layout.shape)
-    first = np.asarray(layout.origin_m) + 0.5 * spacing + _sample_shift_m(triangles_m, spacing)
-    voxel = np.floor((points - np.asarray(layout.origin_m)) / spacing).astype(np.int64)
-    left = np.clip(voxel, 0, shape - 1)
-    for offset in np.ndindex(3, 3, 3):
-        cells, inverse = np.unique(
-            np.clip(left + np.asarray(offset) - 1, 0, shape - 1), axis=0, return_inverse=True
-        )
-        left = left[sides.inside(first + cells * spacing)[inverse.reshape(-1)]]
-        if len(left) <= enough:
-            break
-    return len(left)
+    allowed: float,
+) -> bool:
+    """Whether at most ``allowed`` of the points have no outside voxel nearby on the grid of
+    ``layout`` (the gap measure of the module docstring)."""
+    origin, spacing = np.asarray(layout.origin_m), np.asarray(layout.spacing_m)
+    last = np.asarray(layout.shape) - 1
+    first = origin + 0.5 * spacing + _sample_shift_m(triangles_m, spacing)
+    voxel = np.clip(np.floor((points - origin) / spacing).astype(np.int64), 0, last)
+    # Batches of points from all over the surface: a grid that fails mostly does so after the
+    # first ones. This saves time, the result does not depend on it.
+    batches = max(1, math.floor(len(points) / max(2.0 * allowed, 1.0)))
+    closed = 0
+    for batch in range(batches):
+        left = voxel[batch::batches]
+        for offset in np.ndindex(3, 3, 3):
+            cells, inverse = np.unique(
+                np.clip(left + np.asarray(offset) - 1, 0, last), axis=0, return_inverse=True
+            )
+            left = left[sides.inside(first + cells * spacing)[inverse.reshape(-1)]]
+            if len(left) == 0:
+                break
+        closed += len(left)
+        if closed > allowed:
+            return False
+    return True
 
 
 @dataclass(frozen=True, eq=False)
