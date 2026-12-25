@@ -295,8 +295,15 @@ def test_the_thin_section_threshold_follows_the_section() -> None:
     unaware = check_fill(grid, plate.triangles_m, plate.volume_m3, thin_section_m=0.03)
     assert unaware.thin_section_fraction is None
     assert unaware.thin_section_m is None
-    with pytest.raises(ValueError, match="thin_section_m"):
-        share(0.0)
+    for invalid_m in (0.0, -0.01, math.inf, math.nan):
+        with pytest.raises(ValueError, match="thin_section_m must be positive and finite"):
+            share(invalid_m)
+        with pytest.raises(ValueError, match="thin_section_m must be positive and finite"):
+            locate_fill_check(
+                grid, plate.triangles_m, inward_normals=inward, thin_section_m=invalid_m
+            )
+        with pytest.raises(ValueError, match="thickness_m must be positive and finite"):
+            sections_thinner_than(plate.triangles_m, inward, invalid_m, grid.spacing_m)
 
 
 # --- Review of pull request #306 -------------------------------------------------------
@@ -708,11 +715,12 @@ def test_normals_that_may_be_a_right_angle_off_face_nothing() -> None:
     # with the cosine of 0 still counted them in some orientations.
     pair = np.arange(2)
     lost = np.full(2, math.pi / 2.0)
+    either = np.array([0.0, math.pi / 2.0])
     for direction in np.random.default_rng(1991).normal(size=(200, 3)):
         normal = direction / np.linalg.norm(direction)
         points = np.array([np.zeros(3), 0.001 * normal])
         normals = np.array([normal, -normal])
-        for error_rad, faces in ((np.zeros(2), True), (lost, False)):
+        for error_rad, faces in ((np.zeros(2), True), (lost, False), (either, False)):
             thin, _ = fill_check._section_thicknesses(points, normals, error_rad, pair, pair, 0.006)
             assert thin.tolist() == [faces, faces]
 

@@ -22,6 +22,7 @@ from mrfoundry.mesh.alignment import COUNT_RTOL
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
     VOXELS_ACROSS_WALL_QUANTITY,
+    model_extent_warnings,
     wall_resolution_check,
 )
 
@@ -77,6 +78,35 @@ def test_a_non_finite_thickness_is_rejected_in_both_branches(
 ) -> None:
     with pytest.raises(ValueError, match="thickness_m"):
         wall_resolution_check(thickness_m, 1e-3, source)
+
+
+@pytest.mark.parametrize("edge_m", [0.0, -1e-3, math.inf, math.nan])
+def test_one_invalid_voxel_edge_is_refused_by_every_check(edge_m: float) -> None:
+    # The other two edges are valid, and the count uses the largest one only.
+    spacing_m = (1e-3, edge_m, 1e-3)
+    for source in SOURCES:
+        with pytest.raises(ValueError, match="voxel spacing must be positive and finite"):
+            wall_resolution_check(0.01, spacing_m, source)
+    with pytest.raises(ValueError, match="voxel spacing must be positive and finite"):
+        model_extent_warnings(0.01, spacing_m)
+
+
+@pytest.mark.parametrize("min_voxels", [0.0, -1.0, math.inf, math.nan])
+def test_an_invalid_minimum_is_refused_by_every_check(min_voxels: float) -> None:
+    for source in SOURCES:
+        with pytest.raises(ValueError, match="min_voxels must be positive and finite"):
+            wall_resolution_check(0.01, 1e-3, source, min_voxels=min_voxels)
+    with pytest.raises(ValueError, match="min_voxels must be positive and finite"):
+        model_extent_warnings(0.01, 1e-3, min_voxels=min_voxels)
+
+
+@pytest.mark.parametrize("band_voxels", [-1e-9, math.inf, math.nan])
+def test_an_invalid_rounding_allowance_is_refused(band_voxels: float) -> None:
+    # An infinite allowance would accept any wall without a warning.
+    with pytest.raises(ValueError, match="band_voxels must be non-negative and finite"):
+        voxels_across_wall(0.01, 1e-3, band_voxels=band_voxels)
+    with pytest.raises(ValueError, match="band_voxels must be non-negative and finite"):
+        model_extent_warnings(0.01, 1e-3, band_voxels=band_voxels)
 
 
 def test_a_zero_or_negative_estimate_still_counts_as_zero_voxels() -> None:

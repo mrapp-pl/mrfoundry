@@ -131,6 +131,20 @@ def _centroids(mesh: SurfaceMesh) -> np.ndarray:
     return centroids
 
 
+def test_one_sample_is_enough_for_a_flag() -> None:
+    counts = np.array([0, 1, 2])
+    located = LocatedFillCheck(counts, counts, counts, 0.01, counts, counts)
+    for flags in (
+        located.sampled,
+        located.unresolved_surface,
+        located.unresolved_gap,
+        located.thin_section_sampled,
+        located.thin_section,
+    ):
+        assert flags is not None
+        assert flags.tolist() == [False, True, True]
+
+
 def _assert_agrees(located: LocatedFillCheck, generated: GeneratedVoxelGrid) -> None:
     """The located measures sum to the shares of the fill check of the generator."""
     fill = generated.fill_check

@@ -8,7 +8,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, voxels_across_wall
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -195,6 +195,7 @@ def test_a_section_thinner_than_the_estimate_reads_thinner(
 
 def _content(warning: RuleWarning) -> tuple[str, float | None, float, float, str]:
     limits = warning.valid_range
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert limits is not None
     return warning.quantity, warning.value, limits.min, limits.max, limits.unit
 
@@ -215,6 +216,19 @@ def test_each_warning_carries_the_value_and_the_limits_of_its_own_check() -> Non
     assert _content(above) == (GIVEN_WALL_ABOVE_EXTENT_QUANTITY, 0.03, 0.0, 0.02, "m")
     hidden = thinner_section_warning(0.008, WallEstimate(0.01, 0.002, 0.02))
     assert _content(hidden) == (HIDDEN_SECTION_QUANTITY, 0.008, 0.02, math.inf, "m")
+
+
+def test_a_too_thick_given_wall_is_the_first_thing_to_correct() -> None:
+    (enough,) = model_extent_warnings(0.02, 0.002, given_wall_m=0.03)
+    assert enough.message.endswith("; give the thinnest wall of the model itself")
+    assert "are needed" not in enough.message
+    assert "only" not in enough.message
+    (both,) = model_extent_warnings(0.004, 0.002, given_wall_m=0.03)
+    assert both.message.endswith(
+        "; give the thinnest wall of the model itself, or a finer voxel spacing"
+    )
+    (too_few,) = model_extent_warnings(0.004, 0.002, given_wall_m=0.003)
+    assert too_few.message.endswith("; give a finer voxel spacing")
 
 
 def test_the_derived_values_of_an_estimate() -> None:

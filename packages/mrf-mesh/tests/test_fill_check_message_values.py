@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
@@ -14,6 +14,7 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
     VOLUME_DEVIATION_RTOL,
     FillCheck,
+    SectionShare,
     fill_check_warnings,
     thin_section_warnings,
 )
@@ -78,6 +79,12 @@ def test_values_on_the_limit_give_no_warning() -> None:
         assert not thin_section_warnings(check)
 
 
+def test_a_section_share_on_the_limit_is_within_it() -> None:
+    assert SectionShare(0.01, UNRESOLVED_SURFACE_TOLERANCE, None).within_tolerance
+    above = math.nextafter(UNRESOLVED_SURFACE_TOLERANCE, 1.0)
+    assert not SectionShare(0.01, above, 0.009).within_tolerance
+
+
 @pytest.mark.parametrize(
     "check",
     [FillCheck(2.0, 1.0, 0.0, 0.0), FillCheck(1.0, 1.0, 0.5, 0.0), FillCheck(1.0, 1.0, 0.0, 0.5)],
@@ -90,6 +97,7 @@ def test_one_measure_above_its_limit_is_enough(check: FillCheck) -> None:
 
 def _content(warning: RuleWarning) -> tuple[str, float | None, float, float, str]:
     limits = warning.valid_range
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert limits is not None
     return warning.quantity, warning.value, limits.min, limits.max, limits.unit
 

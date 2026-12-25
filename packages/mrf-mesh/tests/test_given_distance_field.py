@@ -45,6 +45,14 @@ def _with(field: NDArray[np.float64], voxel: tuple[int, int, int], value: float)
     return changed
 
 
+def test_a_field_of_another_shape_is_refused() -> None:
+    # The axes swapped, and one layer too many: both still cover every voxel of the grid.
+    field = _distance_field(_box())
+    for bad in (field.transpose(2, 0, 1), np.pad(field, ((0, 0), (0, 0), (0, 1)), mode="edge")):
+        with pytest.raises(ValueError, match="does not match grid shape"):
+            estimate_thinnest_wall(_box(), distance_m=bad)
+
+
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=repr)
 def test_a_field_that_is_not_finite_is_refused(value: float) -> None:
