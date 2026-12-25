@@ -24,8 +24,8 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
    * Only surface on the **boundary of the material** enters ``A``. Where separate bodies
      of the model touch (a riser standing on a face of the casting, a plate split into two
      bodies) or overlap, the faces that lie against or inside another body are surface of
-     the mesh but not of the casting: the metal does not cool through them. See "Internal
-     surface" below.
+     the mesh but not of the casting: the metal does not cool through them. The same holds for
+     a body that runs through itself. See "Internal surface" below.
    * The **contact sections** with neighboring regions are not part of the casting
      surface, so they never enter ``A``: a zone does not cool through the section it shares
      with a neighboring zone. Their area is reported (``contact_area_m2``) for information,
@@ -86,7 +86,8 @@ Internal surface
 
 The faces where separate bodies of the model touch or overlap are surface of the mesh but
 not of the casting; their area is *internal* (``internal_area_m2``) and enters neither ``A``
-nor the unattributed area. Example: a 100 mm cube with a riser of the same footprint, 50 mm
+nor the unattributed area. So is the area of the inner faces of a body or a void that runs through
+itself. Example: a 100 mm cube with a riser of the same footprint, 50 mm
 high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm block, not the
 1000 cm2 of both surfaces. How such surface is recognized, coinciding faces of overlapping
 bodies included, is described in :mod:`mrfoundry.mesh.surface_attribution`, "Internal
@@ -276,7 +277,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "10"
+MODULUS_METHOD_VERSION: Final = "11"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -287,7 +288,8 @@ gives the right area for more bodies that were joined and separated the wrong wa
 version 8 takes the volume from the exact volume fractions of the voxels instead of their number
 (module docstring, "Volume"); version 9 keeps the metal and the surface of separate bodies with
 their own voxels (:mod:`mrfoundry.mesh.body_parts`); version 10 cuts the surface
-of bodies that overlap or touch exactly where they meet, instead of testing it at sample points."""
+of bodies that overlap or touch exactly where they meet, instead of testing it at sample points;
+version 11 leaves out the inner faces of a body or a void that runs through itself."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
