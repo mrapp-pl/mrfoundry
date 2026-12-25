@@ -45,7 +45,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | --- | --- |
 | "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
 | "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
-| "Foundry profile" | Which foundry profile is loaded, and the alloy and the masses its values are looked up for. See [Values of the foundry profile](#values-of-the-foundry-profile). |
+| "Foundry profile" | Which foundry profile is loaded, the alloy and the masses its values are looked up for, and the choice of one of its mold types. See [Values of the foundry profile](#values-of-the-foundry-profile). |
 | "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
 | "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
@@ -73,10 +73,18 @@ button replaces what is in these fields, also a value that you typed.
 - **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
   there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
   so read them again when a mass has changed.
-- **Not offered.** The panel names values that need a mass that is not known yet, that belong to one of
-  the mold types of the profile, or that the calculation cannot take. The casting mass needs the
-  density of the solid metal; the gross poured mass also needs the mass of the gating system and the
-  volume of every riser.
+- **Mold type.** A profile can state a value for one of its mold types. "Mold type of the profile" lists
+  the mold types that fit the "Mold" you entered, or all of them while you have entered none. Choose
+  one to be offered its values too. Where the profile has a value for the mold type and a more general
+  one of the same parameter, only the one for the mold type is offered. The choice only selects which
+  values are offered: it does not fill in "Mold", is not an input of the calculation and is not saved
+  in the file, so choose it again after you start the program. It is cleared when you change "Mold" to
+  a kind that does not fit, or load a profile or a file with which it does not hold, and the panel
+  says so. The list is hidden when the profile has no mold type that fits.
+- **Not offered.** The panel names values that need a mass that is not known yet, that belong to a mold
+  type of the profile that is not chosen, or that the calculation cannot take. The casting mass
+  needs the density of the solid metal; the gross poured mass also needs the mass of the gating system
+  and the volume of every riser.
 - **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
   every parameter in m/s is listed. A value taken from the profile is marked "not verified".
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.

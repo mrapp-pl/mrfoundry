@@ -21,6 +21,7 @@ from mrfoundry.app.gating_profile_offers import (
     Offer,
     gating_offers,
     known_masses_kg,
+    mold_types,
 )
 from mrfoundry.app.gating_profile_values import LeftOutReason
 from mrfoundry.core.profile import Profile, load_profile
@@ -127,6 +128,63 @@ def test_a_value_for_a_mold_type_is_named_and_not_offered(foundry_a: Profile) ->
     for changes in ({"mold": "permanent"}, {"system": "pressurized"}, {"filter": "none"}):
         known = dataclasses.replace(_KNOWN, **changes)  # type: ignore[arg-type]
         assert gating_offers(foundry_a, known).loss_coefficient.for_mold_type == ()
+
+
+def test_a_value_for_the_chosen_mold_type_is_offered_with_its_warnings(foundry_a: Profile) -> None:
+    known = dataclasses.replace(_KNOWN, mold_type="a_green_sand", gross_poured_mass_kg=90.0)
+    offer = gating_offers(foundry_a, known).loss_coefficient
+    (calibrated,) = offer.candidates
+    assert calibrated.id.endswith("#a_loss_coefficient_steel_green_sand_filtered")
+    assert calibrated.value.value == 0.122
+    # 90 kg is outside the masses that the value was calibrated for, 50 to 80 kg.
+    assert any("mass_kg" in w.message and "90" in w.message for w in calibrated.warnings)
+    assert offer.for_mold_type == ()
+
+
+_MOLD_TYPES = "".join(
+    f'[[records]]\nkind = "mold"\nid = "{name}"\nmold_class = "{mold}"\n'
+    f'material_id = "made_up"\n{ORIGIN}'
+    for name, mold in (("sand_1", "sand"), ("sand_2", "sand"), ("die", "permanent"))
+)
+
+
+def _for_mold_type(entry_id: str, mold_type: str) -> str:
+    return f'entry_id = "{entry_id}"\napplies_to = {{ mold_type = "{mold_type}" }}'
+
+
+def test_a_value_for_another_mold_type_stays_out_and_is_named(
+    written: Callable[[str], Profile],
+) -> None:
+    profile = written(
+        _MOLD_TYPES
+        + "".join(
+            _parameter("made_up_speed", value, "m/s", _for_mold_type(f"for_{name}", name))
+            for name, value in (("sand_1", 0.1), ("sand_2", 0.2), ("die", 0.3))
+        )
+    )
+
+    def velocity(**changes: Any) -> tuple[list[str], tuple[str, ...]]:
+        offer = gating_offers(
+            profile, dataclasses.replace(_FOR_ANY_ALLOY, **changes)
+        ).velocity_limit
+        return _entries(offer), offer.for_mold_type
+
+    assert velocity() == ([], ("for_sand_1", "for_sand_2"))
+    assert velocity(mold_type="sand_1") == (["for_sand_1"], ("for_sand_2",))
+    assert velocity(mold_type="sand_2") == (["for_sand_2"], ("for_sand_1",))
+    # A mold type can be chosen before the kind of mold; then every other one could be too.
+    assert velocity(mold=None, mold_type="sand_1") == (["for_sand_1"], ("for_sand_2", "for_die"))
+
+
+def test_the_mold_types_are_those_of_the_kind_of_mold(
+    written: Callable[[str], Profile], foundry_a: Profile
+) -> None:
+    assert [record.id for record in mold_types(foundry_a, "sand")] == ["a_green_sand"]
+    assert mold_types(foundry_a, "permanent") == ()
+    profile = written(_MOLD_TYPES)
+    assert [record.id for record in mold_types(profile, "sand")] == ["sand_1", "sand_2"]
+    assert [record.id for record in mold_types(profile, "permanent")] == ["die"]
+    assert [record.id for record in mold_types(profile, None)] == ["sand_1", "sand_2", "die"]
 
 
 def test_foundry_b_offers_its_own_values_with_the_draft_warning(foundry_b: Profile) -> None:

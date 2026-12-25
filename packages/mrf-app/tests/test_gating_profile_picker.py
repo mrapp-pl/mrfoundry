@@ -4,6 +4,7 @@ The profiles in ``tests/fixtures/profiles`` and every value here are FICTITIOUS:
 exists and every number is made up.
 """
 
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -471,6 +472,208 @@ def test_a_key_of_a_profile_that_does_not_offer_the_value_is_pointed_out(
     panel.set_profile(foundry_b, "fictitious_steel_b", _VOLUME_M3)
     assert "names a foundry profile, but the loaded profile does not" in panel.loss_offer.text()
     assert panel.loss.number.value == 0.111
+
+
+# -- the mold type ---------------------------------------------------------------------
+
+_CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
+
+
+@pytest.fixture
+def calibrated_fits(panel: GatingInputPanel) -> GatingInputPanel:
+    """The panel with everything the calibrated value of foundry A holds for but its mold type."""
+    panel.mold_class.set_choice("sand")
+    panel.system_type.set_choice("unpressurized")
+    panel.filters_check.setChecked(True)
+    return panel
+
+
+def _listed(panel: GatingInputPanel) -> list[str]:
+    box = panel.mold_type_box.list
+    return [box.itemText(index) for index in range(box.count())]
+
+
+def _offered(box: OfferBox) -> list[str]:
+    return [candidate.id.rpartition("#")[2] for candidate in box.offer.candidates]
+
+
+def test_no_mold_type_is_chosen_in_advance(calibrated_fits: GatingInputPanel) -> None:
+    panel = calibrated_fits
+    assert not panel.mold_type_box.isHidden()
+    assert _listed(panel) == ["(not chosen)", "a_green_sand"]
+    assert panel.mold_type_box.chosen is None
+    assert _offered(panel.loss_offer) == ["a_loss_coefficient_steel"]
+    named = f"one of its mold types that is not chosen: {_CALIBRATED}"
+    assert named in panel.loss_offer.text()
+
+
+def test_the_values_for_the_chosen_mold_type_are_offered_and_picked(
+    calibrated_fits: GatingInputPanel,
+) -> None:
+    panel = calibrated_fits
+    panel.mold_type_box.choose("a_green_sand")
+    assert "FICTITIOUS green sand mold type." in panel.mold_type_box.text()
+    assert _offered(panel.loss_offer) == [_CALIBRATED]
+    assert "not chosen: " not in panel.loss_offer.text()
+    _pick(panel.loss_offer, _CALIBRATED)
+    assert panel.loss.number.value == 0.122
+    assert panel.loss.source.keys == (A_KEY + _CALIBRATED,)
+    (candidate,) = panel.loss_offer.offer.candidates
+    assert candidate.warnings
+    for warning in candidate.warnings:
+        assert warning.message in panel.loss_offer.text()
+    # Without the mold type the value stays, and the panel says that it is not offered.
+    panel.mold_type_box.choose(None)
+    assert panel.loss.number.value == 0.122
+    assert "names a foundry profile, but the loaded profile" in panel.loss_offer.text()
+    assert "was cleared" not in panel.mold_type_box.text()
+
+
+def test_the_mold_type_is_no_input(panel: GatingInputPanel) -> None:
+    told: list[bool] = []
+    panel.inputs_changed.connect(lambda: told.append(True))
+    panel.mold_type_box.choose("a_green_sand")
+    assert panel.mold_type_box.chosen == "a_green_sand"
+    assert panel.mold_class.choice is None
+    assert not panel.is_modified
+    assert told == []
+
+
+def test_the_mold_type_is_not_in_the_file(panel: GatingInputPanel, tmp_path: Path) -> None:
+    _fill_and_save(panel, tmp_path / "without.toml")
+    panel.mold_type_box.choose("a_green_sand")
+    assert not panel.is_modified
+    assert panel.save_file(tmp_path / "with.toml")
+    saved = [(tmp_path / f"{name}.toml").read_bytes() for name in ("without", "with")]
+    assert saved[0] == saved[1]
+
+
+def test_another_kind_of_mold_clears_the_mold_type_and_says_so(
+    calibrated_fits: GatingInputPanel,
+) -> None:
+    panel, box = calibrated_fits, calibrated_fits.mold_type_box
+    box.choose("a_green_sand")
+    panel.mold_class.set_choice(None)  # does not contradict it
+    assert box.chosen == "a_green_sand"
+    panel.mold_class.set_choice("permanent")
+    assert box.chosen is None
+    assert box.list.isHidden()
+    assert not box.isHidden()
+    assert box.text_label.full_text().startswith("The choice of the mold type a_green_sand was")
+    # It does not come back by itself, and the text stays until another choice is made.
+    panel.mold_class.set_choice("sand")
+    assert box.chosen is None
+    assert not box.list.isHidden()
+    assert "was cleared" in box.text_label.full_text()
+    box.choose("a_green_sand")
+    assert "was cleared" not in box.text_label.full_text()
+
+
+def test_the_list_is_hidden_without_a_mold_type_that_fits(
+    shown: _Shown, foundry_a: Profile
+) -> None:
+    panel = shown.panel
+    assert panel.mold_type_box.isHidden()
+    panel.mold_class.set_choice("permanent")
+    panel.set_profile(foundry_a, "fictitious_steel_a", _VOLUME_M3)
+    assert panel.mold_type_box.isHidden()
+    assert panel.profile_label.full_text().startswith("Foundry profile: ")
+
+
+def test_another_profile_clears_the_mold_type(
+    panel: GatingInputPanel, foundry_a: Profile, foundry_b: Profile, tmp_path: Path
+) -> None:
+    box = panel.mold_type_box
+    box.choose("a_green_sand")
+    # Another alloy or casting, or the same profile read again, changes nothing about it.
+    panel.set_profile(foundry_a, None, None)
+    panel.set_profile(_load(FIXTURES / "fictitious_foundry_a"), "fictitious_steel_a", _VOLUME_M3)
+    assert box.chosen == "a_green_sand"
+    panel.set_profile(foundry_b, "fictitious_steel_b", _VOLUME_M3)
+    assert box.chosen is None
+    assert _listed(panel) == ["(not chosen)", "b_no_bake"]
+    assert "a_green_sand was cleared" in box.text()
+
+    # The same id in the profile of another foundry is another mold type.
+    other = tmp_path / "other"
+    shutil.copytree(FIXTURES / "fictitious_foundry_b", other)
+    for file in other.rglob("*.toml"):
+        text = file.read_text(encoding="utf-8")
+        file.write_text(text.replace("fictitious_foundry_b", "fictitious_d"), encoding="utf-8")
+    box.choose("b_no_bake")
+    panel.set_profile(_load(other), "fictitious_steel_b", _VOLUME_M3)
+    assert _listed(panel) == ["(not chosen)", "b_no_bake"]
+    assert box.chosen is None
+    assert "b_no_bake was cleared" in box.text()
+
+    box.choose("b_no_bake")
+    panel.set_profile(None, None, None)
+    assert box.chosen is None
+    assert box.isHidden()
+
+
+def test_a_loaded_file_clears_only_a_mold_type_that_does_not_fit(
+    panel: GatingInputPanel, tmp_path: Path
+) -> None:
+    sand, permanent = tmp_path / "sand.toml", tmp_path / "permanent.toml"
+    _fill_and_save(panel, sand)
+    panel.mold_class.set_choice("permanent")
+    assert panel.save_file(permanent)
+    assert panel.load_file(sand)
+    panel.mold_type_box.choose("a_green_sand")
+    assert panel.load_file(sand)
+    assert panel.mold_type_box.chosen == "a_green_sand"
+    assert panel.load_file(permanent)
+    assert panel.mold_type_box.chosen is None
+    assert "was cleared" in panel.mold_type_box.text()
+    assert not panel.is_modified
+
+
+def test_emptying_the_panel_forgets_the_mold_type(panel: GatingInputPanel) -> None:
+    panel.mold_type_box.choose("a_green_sand")
+    panel.clear()
+    assert panel.mold_type_box.chosen is None
+    assert "was cleared" not in panel.mold_type_box.text()
+
+
+@pytest.mark.parametrize(
+    ("language", "name", "none", "part"),
+    [
+        ("en", "Mold type of the profile", "(not chosen)", "is not saved in the file"),
+        ("pl", "Typ formy z profilu", "(nie wybrano)", "nie jest zapisywany w pliku"),
+    ],
+)
+def test_the_mold_types_in_both_languages(
+    shown: _Shown, panel: GatingInputPanel, language: str, name: str, none: str, part: str
+) -> None:
+    box = panel.mold_type_box
+    box.choose("a_green_sand")
+    shown.set_language(language)
+    assert box.chosen == "a_green_sand"
+    assert box.label.text() == box.list.accessibleName() == name
+    assert _listed(panel)[0] == none
+    assert part in box.text_label.full_text()
+    assert box.list.accessibleDescription() == box.text_label.full_text()
+    assert box.minimumSizeHint().width() < _PANEL_MIN_WIDTH_PX
+    panel.mold_class.set_choice("permanent")
+    assert "a_green_sand" in box.text_label.full_text()
+
+
+def test_tab_reaches_the_mold_types_before_the_values(
+    shown: _Shown, panel: GatingInputPanel
+) -> None:
+    shown.window.activateWindow()
+    shown.settle()
+    panel.profile_label.setFocus()
+    reached = []
+    for _ in range(3):
+        focused = shown.window.focusWidget()
+        assert focused is not None
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        shown.settle()
+        reached.append(shown.window.focusWidget())
+    box = panel.mold_type_box
+    assert reached == [box.list, box.text_label, panel.loss_offer.list]
 
 
 # -- language and layout ---------------------------------------------------------------

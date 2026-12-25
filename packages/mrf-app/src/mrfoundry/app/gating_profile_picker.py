@@ -15,6 +15,14 @@ there, because the calculation does not repeat them. They follow the inputs: wit
 same value may get another warning. When the fields name a foundry profile as the source and no
 candidate stands in them, the panel says so.
 
+The mold type
+-------------
+
+A profile can state a value for one of its mold types. :class:`MoldTypeBox` lets the engineer choose
+one, which only selects the values that are offered: it is no input, so it is not in a file and does
+not count as a change. It lists the mold types that fit the kind of mold. A choice that is no longer
+in the list, or that was made in another profile, is cleared, and the box says so.
+
 A changed number
 ----------------
 
@@ -42,12 +50,13 @@ from mrfoundry.app.gating_profile_offers import (
     OfferedValue,
     gating_offers,
     known_masses_kg,
+    mold_types,
 )
 from mrfoundry.app.gating_profile_values import FilterCriteria, ProfileCandidate
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.side_panel import WrapAnywhereLabel
 from mrfoundry.core.constants import Confidence
-from mrfoundry.core.profile import MoldClass, Profile, SystemType
+from mrfoundry.core.profile import MoldClass, MoldRecord, Profile, SystemType
 from mrfoundry.core.units import format_significant
 from mrfoundry.workflow import (
     ChartPourTime,
@@ -61,7 +70,7 @@ from mrfoundry.workflow import (
 if TYPE_CHECKING:
     from mrfoundry.app.gating_input_panel import GatingInputPanel, _SourceEntry
 
-__all__ = ["OfferBox", "ProfilePicker"]
+__all__ = ["MoldTypeBox", "OfferBox", "ProfilePicker"]
 
 _PROFILE_KEY_PREFIX: Final = "profile:"
 """How :func:`mrfoundry.core.profile.profile_source_key` starts the key of a profile entry."""
@@ -82,6 +91,105 @@ class _List(QComboBox):
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         event.ignore()
+
+
+class MoldTypeBox(QWidget):
+    """The mold types of the profile, of which the engineer can choose one."""
+
+    chosen_by_user = Signal()
+    """The choice in the list changed, other than by :meth:`set_mold_types` or :meth:`forget`."""
+
+    def __init__(self, parent: QWidget, wrap_width_px: int) -> None:
+        super().__init__(parent)
+        self._records: tuple[MoldRecord, ...] = ()
+        self._cleared = ""
+        """The mold type whose choice was cleared, until the user makes another choice."""
+        self.label = QLabel(self)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setWordWrap(True)
+        self.list = _List(self)
+        self.list.addItem("")  # stands for no choice
+        self.label.setBuddy(self.list)
+        self.text_label = WrapAnywhereLabel(self)
+        self.text_label.wrap_width_px = wrap_width_px
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for widget in (self.label, self.list, self.text_label):
+            layout.addWidget(widget)
+        self.list.currentIndexChanged.connect(self._on_chosen)
+
+    @property
+    def _record(self) -> MoldRecord | None:
+        index = self.list.currentIndex()
+        return self._records[index - 1] if index > 0 else None
+
+    @property
+    def chosen(self) -> str | None:
+        """The id of the chosen mold type."""
+        return None if self._record is None else self._record.id
+
+    def choose(self, mold_type: str | None) -> None:
+        """Choose ``mold_type`` in the list, as the user does; none if it is not in the list."""
+        self.list.setCurrentIndex(self._index(mold_type))
+
+    def _index(self, mold_type: str | None) -> int:
+        ids = [record.id for record in self._records]
+        return 1 + ids.index(mold_type) if mold_type in ids else 0
+
+    def forget(self) -> None:
+        """Choose none, and do not say that a choice was cleared."""
+        blocked = self.list.blockSignals(True)
+        self.list.setCurrentIndex(0)
+        self.list.blockSignals(blocked)
+        self._cleared = ""
+
+    def set_mold_types(self, records: tuple[MoldRecord, ...], *, keep_choice: bool) -> None:
+        """List ``records``, keeping the choice if it is one of them and ``keep_choice``."""
+        chosen = self.chosen
+        kept = chosen if keep_choice else None
+        self._records = records
+        items = [self.tr("(not chosen)"), *(record.id for record in records)]
+        blocked = self.list.blockSignals(True)
+        if items != [self.list.itemText(index) for index in range(self.list.count())]:
+            self.list.clear()
+            self.list.addItems(items)
+        self.list.setCurrentIndex(self._index(kept))
+        self.list.blockSignals(blocked)
+        if chosen is not None and self.chosen is None:
+            self._cleared = chosen
+        self.label.setText(self.tr("Mold type of the profile"))
+        self.list.setAccessibleName(self.label.text())
+        for widget in (self.label, self.list):
+            widget.setVisible(bool(records))
+        text = self.text()
+        self.text_label.set_full_text(text)
+        self.list.setAccessibleDescription(text)
+        self.setVisible(bool(text))
+
+    def _on_chosen(self) -> None:
+        self._cleared = ""
+        self.chosen_by_user.emit()
+
+    def text(self) -> str:
+        """Return what to know about the choice, one paragraph for each thing."""
+        paragraphs = []
+        if self._cleared:
+            paragraphs.append(
+                self.tr(
+                    "The choice of the mold type {mold_type} was cleared, because it did not "
+                    "belong to the loaded profile or did not fit the kind of mold."
+                ).format(mold_type=self._cleared)
+            )
+        if self._record is not None:
+            paragraphs.append(self._record.description)
+        if self._records:
+            paragraphs.append(
+                self.tr(
+                    "The mold type only selects which values are offered. It is not an input of "
+                    "the calculation and is not saved in the file."
+                )
+            )
+        return "\n\n".join(paragraphs)
 
 
 class OfferBox(QWidget):
@@ -230,8 +338,8 @@ class OfferBox(QWidget):
         if self.offer.for_mold_type:
             paragraphs.append(
                 self.tr(
-                    "Not offered, because the profile states it for one of its mold types, which "
-                    "cannot be chosen here: {entries}"
+                    "Not offered, because the profile states it for one of its mold types that is "
+                    "not chosen: {entries}"
                 ).format(entries=", ".join(self.offer.for_mold_type))
             )
         return "\n\n".join(paragraphs)
@@ -293,9 +401,10 @@ class _KeptKeys:
 class ProfilePicker:
     """Connects the offers of a profile with the fields of a :class:`GatingInputPanel`.
 
-    The panel creates the boxes with :meth:`add_box` while it builds itself. It calls
-    :meth:`drop_changed_keys` after a change by the user, :meth:`keep_loaded_keys` after it loaded
-    a file, :meth:`forget` when it empties the fields, and :meth:`refresh` whenever it refreshes.
+    The panel creates the boxes with :meth:`add_mold_type_box` and :meth:`add_box` while it builds
+    itself. It calls :meth:`drop_changed_keys` after a change by the user, :meth:`keep_loaded_keys`
+    after it loaded a file, :meth:`forget` when it empties the fields, and :meth:`refresh` whenever
+    it refreshes.
     """
 
     def __init__(self, panel: GatingInputPanel, wrap_width_px: int) -> None:
@@ -308,6 +417,14 @@ class ProfilePicker:
         self._offers = GatingOffers()
         self._kept: dict[_SourceEntry, _KeptKeys] = {}
         self._boxes: list[OfferBox] = []
+        self._mold_types_of: str | None = None
+        """The id of the profile that the listed mold types are from."""
+
+    def add_mold_type_box(self, body: QWidget) -> MoldTypeBox:
+        """Create the list of the mold types."""
+        self._mold_type_box = MoldTypeBox(body, self._wrap_width_px)
+        self._mold_type_box.hide()
+        return self._mold_type_box
 
     def add_box(self, body: QWidget) -> OfferBox:
         """Create the box of the next input."""
@@ -336,6 +453,7 @@ class ProfilePicker:
     def refresh(self) -> None:
         """Look the values up again if something they depend on changed, and show them."""
         panel, profile = self._panel, self._profile
+        self._refresh_mold_types()  # before the values are looked up for the one that is chosen
         for box in self._boxes:
             box.setVisible(profile is not None and not self._offers_problem())
         if profile is None:
@@ -385,6 +503,21 @@ class ProfilePicker:
                 decimal_point=panel.decimal_point(),
             )
 
+    def _refresh_mold_types(self) -> None:
+        """List the mold types of the profile for the kind of mold; clear a choice of another."""
+        box, profile = self._mold_type_box, self._profile
+        if profile is None:
+            box.forget()  # the panel says that there is no profile
+            box.set_mold_types((), keep_choice=False)
+            return
+        # Another profile can have a mold type of its own with the same id.
+        same_profile = profile.id == self._mold_types_of
+        self._mold_types_of = profile.id
+        box.set_mold_types(mold_types(profile, self._mold()), keep_choice=same_profile)
+
+    def _mold(self) -> MoldClass | None:
+        return cast(MoldClass | None, self._panel.mold_class.choice)
+
     def _offers_problem(self) -> str:
         """Bring the offers up to date; return why the profile cannot be asked, or no text."""
         if self._profile is None:
@@ -415,7 +548,8 @@ class ProfilePicker:
         )
         return KnownInputs(
             alloy_id=self._alloy_id,
-            mold=cast(MoldClass | None, panel.mold_class.choice),
+            mold=self._mold(),
+            mold_type=self._mold_type_box.chosen,
             system=cast(SystemType | None, panel.system_type.choice),
             filter="required" if panel.filters_check.isChecked() else "none",
             casting_mass_kg=casting_mass,
@@ -527,14 +661,19 @@ class ProfilePicker:
 
     def keep_loaded_keys(self) -> None:
         """Remember the numbers of a loaded file that have a key of a profile."""
-        self.forget()
+        self._forget_values()
         for source, numbers in self._numbers().items():
             keys = _profile_keys(source)
             if keys:
                 self._kept[source] = _KeptKeys(keys, numbers())
 
     def forget(self) -> None:
-        """Forget what the keys in the fields came with, and the choices in the lists."""
+        """Forget what the keys in the fields came with, and the choices in all lists."""
+        self._forget_values()
+        self._mold_type_box.forget()
+
+    def _forget_values(self) -> None:
+        """As :meth:`forget`, but the mold type stays chosen."""
         self._kept.clear()
         for box in self._boxes:
             box.keys_removed = False
