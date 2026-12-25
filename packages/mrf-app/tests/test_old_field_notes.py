@@ -185,11 +185,16 @@ def zone_panel(
         loaded = load_project(project)
         record = loaded.project.analyses[-1]
         shown = ShownAnalysis.from_record(record, load_distance_field(loaded, record))
-        mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+        imported = import_casting_model_from_project(loaded, build_reader_registry())
+        mesh = imported.mesh
         zones = analyze_hot_spots(shown.field, mesh)
         panel = FeedingZonePanel()
         window = SimpleNamespace(
-            _shown=shown, feeding_zone_panel=panel, _zone_markers=None, plotter=None
+            _shown=shown,
+            _import_result=imported,
+            feeding_zone_panel=panel,
+            _zone_markers=None,
+            plotter=None,
         )
         main_window_zones._on_hot_spots_succeeded(window, shown, zones)  # type: ignore[arg-type]
         panel.set_convergence(run_hot_spot_convergence(shown, mesh, None, lambda _: None))
