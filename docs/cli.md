@@ -100,7 +100,8 @@ ends in `.mrcast`, in any letter case, is used as given. The `created` line prin
 file actually written, and `--force` and the check for an existing file apply to that name.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
-and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored
+and a `note:` on stderr says so. The project records that this unit was assumed: `mrf info` and
+the [report](report.md#assumptions) then say `mm, assumed`. A STEP file declares its own unit, and `--unit` is then ignored
 with a `warning:` if it differs. A STEP file that declares no length unit is read in the `--unit`
 given, and a `warning:` on stderr reads `<file> declares no length unit; the requested unit
 '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
@@ -478,6 +479,10 @@ workflow step 11 report: not_tracked (report_not_stored)
 ```
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+
+The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file without `--unit`. A
+project created before the program recorded this shows the unit alone. If the model is not in
+millimeters, import it again with `--unit`.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example

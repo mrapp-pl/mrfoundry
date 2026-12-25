@@ -170,9 +170,11 @@ def test_import_step_reads_the_unit_from_the_file(tmp_path: Path) -> None:
     assert "source unit: mm" in created.stdout
     assert "watertight: yes" in created.stdout
     assert load_project(project).project.name == "Casting 1"
+    assert "unit_assumed" not in load_project(project).provenance.steps[0].parameters
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr
     assert "reader: step" in info.stdout
+    assert "source unit: mm\n" in info.stdout
     assert _size_line(info.stdout) == pytest.approx(_size_line(created.stdout), rel=1e-12)
 
 

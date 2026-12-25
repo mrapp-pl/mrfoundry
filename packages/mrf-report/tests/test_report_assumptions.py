@@ -186,6 +186,23 @@ def test_millimeter_default_is_named_only_for_the_millimeter_unit(tmp_path: Path
     assert "millimeter default" not in cm
 
 
+def test_an_assumed_unit_is_named_only_when_the_import_step_says_so(tmp_path: Path) -> None:
+    step = {"reader": "stl", "requested_unit": "mm", "warnings": ""}
+    assumed = _section(_page(tmp_path, analyses=[], step={**step, "unit_assumed": True}))
+    assert "<td>mm, assumed: an STL file has no unit, and mrf import ran without --unit" in assumed
+    assert "<code>import step: reader, requested_unit, unit_assumed</code>" in assumed
+    assert "given with --unit" not in assumed
+
+    # Without the parameter (an older project) and with any other value: the text of before.
+    for other in ({}, {"unit_assumed": False}, {"unit_assumed": "yes"}):
+        text = _section(_page(tmp_path, analyses=[], step={**step, **other}))
+        assert (
+            "<td>an STL file has no unit; the import was run with mm (given with --unit or in "
+            "the app, or the millimeter default of mrf import)</td>"
+            "<td><code>import step: reader, requested_unit, warnings</code></td>"
+        ) in text
+
+
 def _unresolved(quantity: str = "unresolved_surface_fraction") -> AnalysisWarning:
     return AnalysisWarning(code="out_of_range", message="x", quantity=quantity, value=0.5)
 
