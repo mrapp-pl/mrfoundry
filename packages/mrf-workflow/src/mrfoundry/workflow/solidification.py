@@ -38,7 +38,8 @@ Estimate
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
 earlier because all metal is solid. The *memory* is that of the solver with the native step
 (:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
-any of it is taken, and of the body numbers of the metal cells, which the domain holds already. The *duration* is measured: the
+any of it is taken, and of the body numbers of the metal cells, which the domain holds already.
+The *duration* is measured: the
 first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
 
