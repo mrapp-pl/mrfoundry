@@ -251,7 +251,7 @@ out, and a warning names it:
 Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
 the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
-### Entered ingate areas that do not fit on the casting
+### Ingate areas that do not fit on the casting
 
 The metal enters the casting through its surface, so the ingates together cannot be larger than the
 whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
@@ -264,12 +264,17 @@ The velocity can then be far too low, and the column "Velocity check" can read "
 the velocity in the real ingates is above it. Correct the areas and calculate again. If the
 areas are right, check the size of the casting model: it may have been read in the wrong unit.
 
+When you enter no areas, the areas from the gating ratio are compared in the same way. When they do not
+fit, a warning says: "The areas of all ingates together from the gating ratio, 2292 cm², are larger than
+the whole surface of the casting, 1000 cm². Ingates of this size cannot exist". One of the other inputs is
+then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
+the mass of the gating system, the density of the liquid metal, the pour time, the size of the casting
+model and the other inputs of the choke.
+
 - The areas of all ingates count, also of an ingate that is left out because the metal does not reach
   it.
 - The warning finds only areas that are impossible. An area that is ten times too large usually still
   fits on the casting, so compare the areas in the table of ingates with your drawing.
-- Without entered areas the calculation takes them from the gating ratio and does not compare them
-  with the surface.
 - Without a pour time the areas are not used, so they are not checked either.
 
 ### Limits of the model
@@ -294,9 +299,9 @@ The panels do not show this list. Keep it in mind when you use a result:
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
   are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
   when the ingates that remain are together narrower than the calculated choke.
-- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
-  when they are together larger than it. An area that is wrong but still fits on the casting is not
-  found, and areas from the gating ratio are not compared with the surface.
+- The ingate areas, entered or from the gating ratio, are compared with the surface of the casting only
+  as a whole: a warning says when they are together larger than it. An area that is wrong but still fits
+  on the casting is not found.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 
@@ -316,13 +321,16 @@ result, the warnings and the [limits of the model](#limits-of-the-model). It is 
 when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
 it; the PDF, which is a draft, prints it in parentheses after the number.
 
-The file also says what the result belongs to: the project name, the model file with its SHA-256, and
-the build commit and the app version of the program. The SHA-256 is a number made from the content of
-the model file. Two versions of a model have different ones, also when both files have the same name.
+The file also says what the result belongs to: the project name, the model file with its SHA-256 and
+its length unit, and the build commit and the app version of the program. The SHA-256 is a number made
+from the content of the model file. Two versions of a model have different ones, also when both files
+have the same name.
 Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
 page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
 chosen at the import: the same file imported once in millimeters and once in centimeters has the same
-one, so compare the casting height or the mass too. The page shows no date.
+one, but the casting is ten times as large. So compare the row *Input length unit* too: it gives the
+unit and its scale to meters, here `mm` with 0.001 m and `cm` with 0.01 m. The project report has
+the same unit in the row *Original length unit*. The page shows no date.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot

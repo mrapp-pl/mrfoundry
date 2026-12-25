@@ -264,7 +264,7 @@ def _print_analysis_notes(
     the grid comes from that value alone, so a thinnest wall helps only instead of it.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, UNRESOLVED_GAP_QUANTITY
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 
@@ -282,7 +282,13 @@ def _print_analysis_notes(
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if UNRESOLVED_GAP_QUANTITY in quantities:
+    if SURFACE_ORIENTATION_QUANTITY in quantities:
+        print(
+            "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
+            "the overlap of bodies without it",
+            file=err,
+        )
+    elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
             "spacing with --spacing-mm (the thinnest wall does not change this)",
@@ -317,6 +323,8 @@ def _print_analysis_notes(
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+    from mrfoundry.app.analysis_version_text import outdated_analysis_version
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
@@ -329,6 +337,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     )
 
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    stored_analysis = outdated_analysis_version(record)
+    if stored_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
+            f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
     # One number when the three edges print the same, otherwise the three joined by " x ".

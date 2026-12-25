@@ -58,10 +58,11 @@ INPUTS = GatingInputs(
 IDENTITY = {
     "model_path": "input/fictitious.stl",
     "model_sha256": "0123456789abcdef" * 4,
+    "model_length_unit": "mm",
     "build_commit": "89abcdef01" * 4,
     "app_version": "1.2.3",
 }
-"""A fictitious model file and program."""
+"""A fictitious model file and program, without the scale, which is a number."""
 
 
 @pytest.fixture(scope="module")
@@ -75,6 +76,8 @@ def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs:
     identity = {name: str(kwargs.get(name, value)) for name, value in IDENTITY.items()}
     warnings = kwargs.get("import_warnings", ())
     assert isinstance(warnings, tuple)
+    scale_to_m = kwargs.get("model_scale_to_m", 0.001)
+    assert isinstance(scale_to_m, float)
     for_print = kwargs.get("for_print", False)
     assert isinstance(for_print, bool)
     return render_gating_page(
@@ -84,6 +87,7 @@ def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs:
         mold_top=text,
         gate_level_source=text,
         **identity,
+        model_scale_to_m=scale_to_m,
         import_warnings=warnings,
         for_print=for_print,
     )
@@ -136,6 +140,29 @@ def test_two_models_with_the_same_file_name_give_different_pages(
     assert _page(result) != _page(result, model_sha256="f" * 64)
 
 
+@pytest.mark.parametrize(
+    ("unit", "scale_to_m", "shown", "exact"),
+    [
+        ("mm", 0.001, "0.001 m", "0.001 m"),
+        ("cm", 0.01, "0.01 m", "0.01 m"),
+        ("in", 0.0254, "0.0254 m", "0.0254 m"),
+        ("0.3 m", 0.1 * 3, "0.3 m", "0.30000000000000004 m"),  # a STEP file can declare any unit
+    ],
+)
+def test_the_page_gives_the_length_unit_in_the_words_of_the_report(
+    result: Result[GatingCalculation], unit: str, scale_to_m: float, shown: str, exact: str
+) -> None:
+    """The words of the row "Input length unit" of an analysis in the project report."""
+    span = f'<span data-si="{exact}" title="{exact}">{shown}</span>'
+    text = shown if shown == exact else f"{shown} ({exact})"
+    for for_print, scale in ((False, span), (True, text)):
+        page = _page(
+            result, model_length_unit=unit, model_scale_to_m=scale_to_m, for_print=for_print
+        )
+        (cell,) = re.findall(r"<th[^>]*>Input length unit</th><td>(.*?)</td>", page)
+        assert cell == f"{unit} (scale to meters {scale} per original unit)"
+
+
 def test_the_page_loads_nothing(result: Result[GatingCalculation]) -> None:
     page = _page(result)
     assert not re.search(r"<(script|link|img|iframe|object|embed|base)\b", page)
@@ -170,8 +197,8 @@ def test_hostile_text_is_escaped(result: Result[GatingCalculation]) -> None:
     identity = dict.fromkeys(IDENTITY, HOSTILE)
     page = _page(result, HOSTILE, import_warnings=(HOSTILE,), **identity)
     assert not re.search(r"<(script|img)", page)
-    # Title, heading, five rows of the project table, the warning and two rows of the versions.
-    assert page.count(html.escape(HOSTILE) + PDF) == 10
+    # Title, heading, six rows of the project table, the warning and two rows of the versions.
+    assert page.count(html.escape(HOSTILE) + PDF) == 11
     assert page.count(RLO) == page.count(PDF)
     assert page.count("</title>") == page.count("</h1>") == 1
 
@@ -225,6 +252,7 @@ def test_the_print_flag_is_reset_after_an_error(result: Result[GatingCalculation
             mold_top="",
             gate_level_source="",
             **IDENTITY,
+            model_scale_to_m=0.001,
             for_print=True,
         )
     assert not _FOR_PRINT.get()
@@ -272,6 +300,7 @@ def test_several_values_of_a_cell_are_on_separate_lines_only_for_print() -> None
             mold_top="",
             gate_level_source="",
             **IDENTITY,
+            model_scale_to_m=0.001,
             for_print=for_print,
         )
         for for_print in (False, True)

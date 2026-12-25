@@ -112,6 +112,11 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
 )
 
+# The version of the distance analysis of that program, or ``None`` (then no note), as above.
+_CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_current_analysis_version", default=None
+)
+
 # SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
 # by member name. Several analyses usually refer to the same (often large) model file, and the
 # summary, each analysis section and the hash table all show its hash; the cache hashes every
@@ -126,10 +131,11 @@ def render_project_file(
     *,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
+    ``for_print`` and the two current versions are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -152,6 +158,7 @@ def render_project_file(
         project_sha256=hashlib.sha256(content).hexdigest(),
         for_print=for_print,
         current_modulus_version=current_modulus_version,
+        current_analysis_version=current_analysis_version,
     )
 
 
@@ -161,6 +168,7 @@ def render_html(
     project_sha256: str,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -175,15 +183,18 @@ def render_html(
     ``current_modulus_version`` is the modulus method version of the calling program. A stored
     modulus with an older version gets a note to run the analysis again; the report package
     does not depend on the analysis package, so the caller passes the version. ``None`` (the
-    default) adds no note.
+    default) adds no note. ``current_analysis_version`` is the same for the version of the distance
+    analysis.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
+    analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
+        _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
@@ -276,7 +287,7 @@ def _import_section(loaded: LoadedProject) -> str:
     rows.extend((_cad_label(name), _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
     if import_codes := _import_warning_codes(loaded):
-        items = [_import_warning_item(code) for code in import_codes]
+        items = [_import_warning_item(code, loaded) for code in import_codes]
         out.append(_notice_block("Import warnings", items))
     steps = loaded.provenance.steps
     if steps:
@@ -297,9 +308,23 @@ def _import_section(loaded: LoadedProject) -> str:
     return "\n".join(out)
 
 
+def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    current = _CURRENT_ANALYSIS_VERSION.get()
+    if current is None or not record.is_older_than(current):
+        return []
+    return [
+        (
+            "Analysis note",
+            f"computed with an older distance analysis (v{_e(record.version)}, current "
+            f"v{_e(current)}); run the analysis again",
+        )
+    ]
+
+
 def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject) -> str:
     rows = [
         ("Analysis", f"{_e(record.name)} v{_e(record.version)}"),
+        *_analysis_note(record),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
         ("Input model", f"<code>{_e(record.input_model.path)}</code>"),
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),
@@ -437,17 +462,25 @@ def _notice_block(title: str, items: list[str]) -> str:
     )
 
 
+def _import_parameter(loaded: LoadedProject, name: str) -> str | int | float | bool | None:
+    """A parameter of the stored import step, ``None`` without it."""
+    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    return None if step is None else step.parameters.get(name)
+
+
 def _import_warning_codes(loaded: LoadedProject) -> list[str]:
     """Warning codes the stored import step recorded (empty: none, or no import step)."""
-    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
-    raw = None if step is None else step.parameters.get("warnings")
+    raw = _import_parameter(loaded, "warnings")
     return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
 
 
-def _import_warning_item(code: str) -> str:
+def _import_warning_item(code: str, loaded: LoadedProject) -> str:
     """One stored import warning code, with its sentence when the code is known."""
     sentence = _IMPORT_WARNING_SENTENCES.get(code)
     tail = "" if sentence is None else f": {_e(sentence)}"
+    turned = _import_parameter(loaded, "reader_triangles_turned")
+    if code == "triangles_turned" and turned is not None:
+        tail += f" Triangles turned: {_e(str(turned))}."
     return f"<li><strong>{_e(code)}</strong>{tail}</li>"
 
 
@@ -491,8 +524,15 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "overlaps between them were not checked."
         ),
         "inconsistent_winding": (
-            "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+            "Neighboring triangles have opposite orientation; the volume is unreliable. Where "
+            "bodies overlap, the voxel grid is empty; repair the orientation in CAD. If "
             "the model has several separate bodies, overlaps between them were not checked."
+        ),
+        "triangles_turned": (
+            "Some triangles of the surface faced the other way than their neighbors and were "
+            "turned at import. Each closed part of the surface now faces the way most of its "
+            "area does in the file. If a repaired part contains, lies in or crosses another "
+            "one, check that a cavity was not taken for metal, or metal for a cavity."
         ),
         "inverted": (
             "The surface, or one of the separate bodies of the model, is closed but its "

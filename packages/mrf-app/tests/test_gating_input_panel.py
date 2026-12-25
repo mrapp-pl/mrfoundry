@@ -1887,6 +1887,7 @@ def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
         assert label in stops
         label.setFocus()
         QTest.keyClick(label, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
         assert label.selectedText() == label.text() != ""
 
 
