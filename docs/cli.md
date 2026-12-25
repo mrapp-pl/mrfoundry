@@ -1284,7 +1284,7 @@ warning: the volume profile covers the casting alone: the risers fill together w
   sources and validity ranges, the limits of the model, and the build commit and the app version of
   the program that wrote the page. The page says that the model is not validated against measured
   pours and that the calculation is not stored in the project. A result without a pour time gives a page too.
-  The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
+  A warning about an ingate velocity has rounded numbers there. The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
   file.
 - `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
   report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,

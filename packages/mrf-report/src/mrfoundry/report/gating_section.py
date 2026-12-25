@@ -386,7 +386,8 @@ def _with_rounded_velocities(
     if velocities is None:
         return list(result.warnings)
     limit = velocities.velocity_limit_m_per_s
-    sources = ", ".join(inputs.velocity_limit.velocity_limit_m_per_s.source_keys) or "no source"
+    keys = dict.fromkeys(inputs.velocity_limit.velocity_limit_m_per_s.source_keys)
+    sources = ", ".join(keys) or "no source"
     above = [
         (number, flow.velocity_m_per_s)
         for number, flow in enumerate(result.value.ingate_flows, start=1)
