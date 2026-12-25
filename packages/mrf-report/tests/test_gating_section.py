@@ -846,6 +846,7 @@ _UNITS_OF_QUANTITIES = {
     "ingate_level_above_metal_m": "m",
     "loss_coefficient_effective_head_method": None,
     "open_ingate_area_m2": "m2",
+    "ratio_ingate_area_on_casting_m2": "m2",
     "riser_volumes_m3": "m3",
 }
 """The unit of every quantity that a warning of the calculation can name; ``None`` without a
