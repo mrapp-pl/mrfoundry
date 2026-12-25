@@ -14,6 +14,7 @@ Add new terms here in the same PR that first uses them.
 | odlewnia | foundry | `foundry` | |
 | model odlewu | casting model | `casting_model` | Input geometry (STL/STEP). |
 | siatka powierzchniowa | surface mesh | `surface_mesh` | Triangulated surface of a casting model (STL, tessellated STEP), owned by `mrf-geometry`. Not a computational mesh. |
+| TODO(term) | self-crossing surface | `self_crossing` | Closed surface of one body that runs through itself, so that it encloses places more than once or inside out. |
 | szczelna (siatka) | watertight | `watertight` | Every edge is shared by exactly two triangles, so the surface encloses a volume. |
 | bryła | solid | `solid` | CAD solid, e.g. exported STEP body. |
 | technolog (odlewnik) | casting engineer | — | The user of Cast Design. |

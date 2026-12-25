@@ -1142,6 +1142,30 @@ def test_another_project_empties_both_panels(session: _Session) -> None:
     assert panel.metal_level.is_blank
 
 
+def test_the_inputs_never_replace_the_open_project_whatever_its_name(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    """A project that was renamed, so that its name does not tell that it is one."""
+    window = session.start()
+    session.new_project()
+    renamed = (session.folder / "box.mrcast").rename(session.folder / "box.zip")
+    link = session.folder / "link.toml"
+    try:
+        link.symlink_to(renamed)
+    except OSError:
+        pytest.skip("this system does not let the test create a symbolic link")
+    assert window.open_project(renamed)
+    session.finish_job()
+    assert window.project_path == renamed
+    session.load()
+    before = renamed.read_bytes()
+    for output in (link, renamed):
+        assert not window.gating_input_panel.save_file(output)
+        assert "The output file must differ from the project file." in dialogs.errors.pop()
+        assert renamed.read_bytes() == before
+    assert (dialogs.errors, dialogs.questions) == ([], [])
+
+
 def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> None:
     window = session.start()
     session.new_project()

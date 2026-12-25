@@ -237,6 +237,30 @@ def test_overlapping_bodies_count_more_than_once_and_warn() -> None:
     assert "2 of the 2 closed shells" in warning.message
 
 
+def test_a_body_that_runs_through_itself_counts_twice_and_warns() -> None:
+    # A square bar whose last arm passes through the first: 580 mm along the middle line, of
+    # which a cube of 20 mm counts twice.
+    path = np.array([(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.1, 0.1), (0.1, -0.08)])
+    sides = np.array([(0, 1), (-1, 1), (-1, -1), (1, -1), (1, 0)]) * 0.01
+    corners = np.array(
+        [
+            (*(point + u * side), z)
+            for point, side in zip(path, sides, strict=True)
+            for u, z in ((-1, -0.01), (1, -0.01), (1, 0.01), (-1, 0.01))
+        ]
+    )
+    faces = [(0, 2, 1), (0, 3, 2), (16, 17, 18), (16, 18, 19)]
+    for k in range(16):
+        after = k + 1 if k % 4 < 3 else k - 3
+        faces += [(k, after, after + 4), (k, after + 4, k + 4)]
+    mesh = SurfaceMesh.from_arrays(corners, np.array(faces))
+    result = fill_volume_profile(mesh, UP_Z, gate_level_m=-0.01)
+    assert result.value.cumulative_volumes_m3[-1] == pytest.approx(0.58 * 0.02**2)
+    (warning,) = result.warnings
+    assert warning.quantity == FILL_VOLUME_QUANTITY
+    assert "the surface runs through itself" in warning.message
+
+
 def test_a_body_inside_a_body_is_an_overlap_not_a_void() -> None:
     nested = _merge(_box((0.0, 0.0, 0.0), (0.3, 0.3, 0.4)), _box((0.1, 0.1, 0.1), (0.2, 0.2, 0.3)))
     result = fill_volume_profile(nested, UP_Z, gate_level_m=0.0)
