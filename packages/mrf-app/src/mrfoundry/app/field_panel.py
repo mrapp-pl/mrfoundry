@@ -151,6 +151,7 @@ from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
 )
@@ -808,6 +809,12 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The model of one riser holds {count} separate bodies. They have one common "
+                "solidification time, that of the last one, so a riser that is solid earlier does "
+                "not show. Give each riser a file of its own."
+            ).format(count=int(warning.value))
         if warning.quantity == UNCUT_CASTING_QUANTITY:
             return self.tr(
                 "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "

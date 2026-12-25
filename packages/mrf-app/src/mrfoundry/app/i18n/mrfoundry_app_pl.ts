@@ -931,6 +931,10 @@
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
+        <source>The model of one riser holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
+        <translation>Model jednego nadlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>
