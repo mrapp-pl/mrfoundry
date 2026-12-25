@@ -158,7 +158,8 @@ def test_a_surface_that_cannot_be_cut_warns(damage: str) -> None:
 
 
 def _bent_body() -> trimesh.Trimesh:
-    """A C-shaped body: a ray can pass it twice, so a missing triangle confuses the inside."""
+    """A C-shaped body, open to the side: a vertical ray, as the material test casts, passes it
+    twice, so a missing triangle confuses inside and outside."""
     outline = [(0, 0), (60, 0), (60, 15), (15, 15), (15, 45), (60, 45), (60, 60), (0, 60)]
     count = len(outline)
     cap = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 7), (4, 5, 6), (4, 6, 7)]
@@ -166,7 +167,7 @@ def _bent_body() -> trimesh.Trimesh:
     for a in range(count):
         b = (a + 1) % count
         faces += [(a, b, b + count), (a, b + count, a + count)]
-    vertices = [(x * 1e-3, y * 1e-3, z * 1e-3) for z in (0, 30) for x, y in outline]
+    vertices = [(x * 1e-3, -y * 1e-3, z * 1e-3) for y in (0, 30) for x, z in outline]
     return trimesh.Trimesh(vertices, faces, process=False)
 
 
