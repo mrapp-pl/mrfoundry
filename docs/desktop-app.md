@@ -246,8 +246,7 @@ is shown. It is disabled while the app works.
 
 The analysis is the one behind `mrf analyze`. Before it starts, the dialog "Analysis resolution"
 asks how the voxel grid is chosen, with the same options as `mrf analyze`; Cancel closes the
-dialog and no analysis starts. The dialog also says "The analysis cannot be canceled once it has
-started." The dialog proposes no value. It has two optional fields, each switched on by its
+dialog and no analysis starts. The dialog proposes no value. It has two optional fields, each switched on by its
 check box:
 
 - "Given thinnest wall thickness (mm):" a thickness you supply instead of the estimated one. It
@@ -273,7 +272,8 @@ starts after the save. The status bar follows the stages:
 - "Analyzing: computing the solidification modulus...",
 - "Analyzing: saving the results in the project..." (with a project only).
 
-The analysis runs in the background, so the window stays responsive.
+The analysis runs in the background, so the window stays responsive, and it
+[can be canceled](#canceling-a-job).
 
 - **With a project open** the result is stored in the project file as soon as it is computed
   (the panel says "Stored in the project."), and the project panel lists it.
@@ -296,6 +296,11 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   for example because the file could not be written.
 - **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
   the app could not read the project back. Open the project again to see the result; the
+  [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+  covers this case.
+- **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
+  failed or ran out of memory while it stored the result. Open the project again to see whether the
+  result is there; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
@@ -324,8 +329,8 @@ menu item is disabled while the app works.
 **Analysis > Find hot spots** finds the hot spots (prominent local maxima of the distance field)
 and splits the casting into feeding zones. It needs an analysis to be shown and is disabled while
 the app works. From 5 x 10^6 inside voxels the app first asks "Find hot spots" with Yes and No
-(No is the default), quoting the measured time and memory and saying that the computation cannot
-be canceled once it has started. The result opens in the **Feeding
+(No is the default), quoting the measured time and memory. The step
+[can be canceled](#canceling-a-job) while it runs. The result opens in the **Feeding
 zones** panel; see [Feeding zones](#feeding-zones). The results are held in memory only: they
 are not stored in the project and disappear when the analysis changes or the project is closed.
 The method, the warnings and how to read the table are explained in
@@ -489,6 +494,10 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
+  It reads "Surface area: not available (the surface runs through itself)" when the import
+  warnings say that one closed body runs through itself, for the same reason. When separate bodies
+  overlap as well, the text about the separate bodies is shown. Separate bodies that only touch are
+  not looked for in such a model, so the text about the surface that runs through itself stays.
   It reads "Surface area: not available (could not check whether separate bodies touch)" when
   the search for touching faces would take too much work for this model and stops before it has
   checked everything. No contact was found then, and the bodies may well be apart, but the area
@@ -538,7 +547,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
   "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
   analysis was stored by an older version, the panel also says "Computed with an older distance
-  analysis (v4, current v5); run the analysis again." Use the model of the whole casting:
+  analysis (v4, current v5); run the analysis again." An analysis from before mrFOUNDRY turned
+  triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
+  before the program turned triangles that face the wrong way at import; the modulus, the hot spots
+  and the necks can be wrong. Run the analysis again." Use the model of the whole casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
@@ -607,8 +619,8 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
   that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
-  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first. It also says
-  that the computation cannot be canceled once it has started.
+  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first. The
+  check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
@@ -844,7 +856,26 @@ project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calc
 system, Export gating calculation, Computation settings, Save, Save as, Export report, Export
 STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
-Feeding zones panel) are disabled, and files dropped on the window are refused. A job cannot be interrupted.
+Feeding zones panel) are disabled, and files dropped on the window are refused.
+
+### Canceling a job
+
+The analysis (with and without a project), Find hot spots and Check convergence (h/2) can be
+canceled while they run; the other jobs cannot. The button **Cancel** next to the progress bar and
+the menu entry **Analysis > Cancel the running operation** do this. Both are there only while such a
+job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
+the Tab key and press the space bar.
+
+The status bar then says "Canceling..." and, a moment later, which job was canceled, for example
+"The analysis was canceled." The results shown before stay as they are, and a canceled analysis has not
+changed the project file. (Unsaved changes of the project are saved before an analysis starts; that
+save is not undone.)
+
+Once the app stores the result of an analysis in the project, a cancel comes too late. The analysis
+then ends as usual, and the status bar says "Too late to cancel: the result is being saved or is
+ready."
+
+### Closing the window during a job
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
