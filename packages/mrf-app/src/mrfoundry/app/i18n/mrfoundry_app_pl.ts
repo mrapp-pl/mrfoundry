@@ -424,6 +424,14 @@
         <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
     </message>
     <message>
+        <source>Zone {farther}, farther from the riser, is thicker than zone {nearer} by {excess} mm, so padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest grubsza niż strefa {nearer} o {excess} mm, więc samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
+        <source>Zone {farther}, farther from the riser, measures {excess} mm thicker than zone {nearer}, too little for this voxel grid to tell which is thicker (limit {limit} mm). If it is thicker, padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest w pomiarze grubsza o {excess} mm niż strefa {nearer}, a to za mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica {limit} mm). Jeśli jest grubsza, samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>

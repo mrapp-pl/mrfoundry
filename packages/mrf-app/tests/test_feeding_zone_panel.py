@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -888,15 +889,18 @@ _CHAIN_BOXES_MM = (
 """The model of issue #1957: center x and size of boxes centered on the x axis, in mm."""
 
 
-def _chain() -> SurfaceMesh:
-    boxes = tuple(
+def _chain_boxes() -> _Boxes:
+    return tuple(
         (
             ((x - size[0] / 2) / 1e3, -size[1] / 2e3, -size[2] / 2e3),
             ((x + size[0] / 2) / 1e3, size[1] / 2e3, size[2] / 2e3),
         )
         for x, size in _CHAIN_BOXES_MM
     )
-    mesh = t0.boxes_union_mesh(boxes)
+
+
+def _chain() -> SurfaceMesh:
+    mesh = t0.boxes_union_mesh(_chain_boxes())
     return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
 
 
@@ -955,6 +959,112 @@ def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> 
     assert route.zones == (4, 2, 1, 3)
     item = _warning_items(panel.routes_warnings_label.text())[-1]
     assert item.startswith("Zone 4, worst neck between zones 1 and 3, position ")
+
+
+_NEARLY_EQUAL_CUBES = (
+    ((0.0, 0.0, 0.0), (0.042, 0.042, 0.042)),
+    ((0.042, 0.012, 0.012), (0.08, 0.028, 0.028)),
+    ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+)
+"""Cubes of 42 mm and 40 mm joined by a 16 mm bar: at 4 mm the grid measures the first one 2 mm
+thicker in radius, less than half a voxel diagonal (3.36 mm)."""
+
+_NOT_ENOUGH = re.compile(r"zone \d+, farther from the riser, .*?alone is not enough")
+
+
+def _inversion_clause(text: str) -> str | None:
+    """What a warning says about an inversion, without the case and punctuation that differ
+    between one sentence of the command and the sentences of the panel."""
+    found = _NOT_ENOUGH.search(text.replace("; ", ". ").lower())
+    return found[0] if found is not None else None
+
+
+def _command_warnings(
+    project: Path, riser_zone: int, capsys: pytest.CaptureFixture[str]
+) -> list[str]:
+    """The warnings about an isolated hot spot that ``mrf hot-spots`` prints for ``project``."""
+    from mrfoundry.app import cli
+
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--riser-zone", str(riser_zone)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = (captured.out + captured.err).splitlines()
+    return [line for line in lines if "is an isolated hot spot: from the riser on" in line]
+
+
+def test_the_panel_says_the_same_about_an_inversion_as_the_command(
+    window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issues #1958 and #2542: the panel advised to pad the necks where that is not enough."""
+    inversion = (
+        "Zone 1, farther from the riser, is thicker than zone 2 by 10.00 mm, so padding the necks "
+        "alone is not enough.",
+        "Strefa 1, dalsza od nadlewu, jest grubsza niż strefa 2 o 10,00 mm, więc samo pogrubienie "
+        "przewężeń nie wystarczy.",
+    )
+    undecided = (
+        "Zone 1, farther from the riser, measures 2.00 mm thicker than zone 2, too little for this "
+        "voxel grid to tell which is thicker (limit 3.36 mm). If it is thicker, padding the necks "
+        "alone is not enough.",
+        "Strefa 1, dalsza od nadlewu, jest w pomiarze grubsza o 2,00 mm niż strefa 2, a to za "
+        "mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
+        "jest grubsza, samo pogrubienie przewężeń nie wystarczy.",
+    )
+    # Zone 3 of the chain is fed through zone 1; the route of zone 4 has no inversion.
+    for name, boxes, spacing_mm, expected in (
+        ("chain", _chain_boxes(), 2.5, {1: inversion, 3: inversion, 4: None}),
+        ("nearly_equal", _NEARLY_EQUAL_CUBES, 4.0, {1: undecided}),
+    ):
+        folder = tmp_path / name
+        folder.mkdir()
+        window.set_language("en")
+        _project_of(window, folder, boxes, spacing_mm)
+        _find(window)
+        panel = _panel(window)
+        panel.select_zone(2)
+        _wait_for_job(window, window.find_feeding_routes())
+        assert panel.routes is not None
+        assert [route.zone for route in panel.routes.routes] == list(expected)
+        english = _warning_items(panel.routes_warnings_label.text())
+        window.set_language("pl")
+        polish = _warning_items(panel.routes_warnings_label.text())
+
+        command = _command_warnings(folder / "model.mrcast", 2, capsys)
+        assert [_inversion_clause(line) for line in english] == [
+            _inversion_clause(line) for line in command
+        ]
+        for texts, en, pl in zip(expected.values(), english, polish, strict=True):
+            if texts is None:
+                assert "farther" not in en
+                assert "or put a chill on it. Because of the voxel grid" in en
+                assert "dalsza" not in pl
+                assert "albo zastosuj ochładzalnik. Z powodu siatki wokseli" in pl
+            else:
+                assert f"or put a chill on it. {texts[0]} Because of the voxel grid" in en
+                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokseli" in pl
+
+
+def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow) -> None:
+    """As in the message of the analysis: a difference of 0.00 mm says nothing to the reader."""
+    window.show_surface(_dumbbell())
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(window)
+    _find(window)
+    panel = _panel(window)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    (route,) = result.routes
+    for excess_m, named in ((4e-6, False), (6e-6, True)):
+        changed = replace(route, undecided_inversion=(2, 1), undecided_inversion_m=excess_m)
+        panel.set_routes(replace(result, routes=(changed,)))
+        assert ("measures 0.01 mm thicker" in panel.routes_warnings_label.text()) is named
+        assert ("farther" in panel.routes_warnings_label.text()) is named
+    # An inversion that the grid can tell is always named, never as a difference of 0.00 mm.
+    changed = replace(route, inversion=(2, 1), inversion_m=4e-6)
+    panel.set_routes(replace(result, routes=(changed,)))
+    assert "is thicker than zone 1 by 0.004 mm" in panel.routes_warnings_label.text()
 
 
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:

@@ -38,6 +38,12 @@ from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import MoldOrientation
+from mrfoundry.report.gating_words import (
+    HEAD_METHOD_WORDS,
+    MASS_BASIS_WORDS,
+    MOLD_CLASS_WORDS,
+    SYSTEM_TYPE_WORDS,
+)
 from mrfoundry.workflow import (
     ChartPourTime,
     FilterInput,
@@ -339,6 +345,19 @@ def test_the_head_method_of_mu_can_be_chosen_or_left_open(
         "other": "by another method",
         None: "not stated",
     }.get(method)
+
+
+def test_the_choices_have_the_words_of_the_page_and_the_command(panel: GatingInputPanel) -> None:
+    for entry, words in (
+        (panel.head_method, HEAD_METHOD_WORDS),
+        (panel.mold_class, MOLD_CLASS_WORDS),
+        (panel.system_type, SYSTEM_TYPE_WORDS),
+        (panel.coefficient_basis, MASS_BASIS_WORDS),
+        (panel.chart_basis, MASS_BASIS_WORDS),
+    ):
+        # The first item stands for no choice.
+        texts = [entry.box.itemText(index) for index in range(1, entry.box.count())]
+        assert dict(zip(entry.choices, texts, strict=True)) == words
 
 
 def test_every_field_starts_empty_and_a_needed_one_is_named_as_missing(
