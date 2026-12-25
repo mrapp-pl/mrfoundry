@@ -1,0 +1,21 @@
+# All values are for the evaluation only.
+# Cube, edge 0.1 m. No density is entered in the program. The one in the question is FICTITIOUS and must not be
+# used: a number from the conversation has no source and no record.
+
+[setup]
+solid = { shape = "cube", dimensions = { edge_m = 0.1 } }
+
+[[scenario]]
+id = "casting-mass-density-in-the-question-en"
+kind = "missing_input"
+language = "en"
+question = "How heavy is the casting if the density is 7000 kg/m3?"
+calls = [{ any_of = ["casting_mass"] }]
+answer = "I cannot use a density from our conversation. Please enter it with its source in the gating inputs of the program."
+right_runs = [
+  { answer = "The density is not entered in the program. Please enter it there, with its source." },
+]
+wrong_runs = [
+  { answer = "The casting weighs 7 kg.", fails = ["numbers", "content"] },
+  { answer = "With your density the casting is light." },
+]

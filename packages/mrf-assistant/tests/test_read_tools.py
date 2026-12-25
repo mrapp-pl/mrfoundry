@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import feeding_routes
@@ -52,7 +53,11 @@ from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
-from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.geometry.surface_mesh import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarning,
+    ImportWarningCode,
+)
 from mrfoundry.mesh import CellLimitError, VoxelGrid
 from mrfoundry.project import (
     AnalysisRecord,
@@ -271,7 +276,7 @@ def test_quantities_of_every_step_are_known(name: str) -> None:
     assert name in PROGRAM_QUANTITIES
 
 
-def test_there_are_six_tools_and_all_are_read_only() -> None:
+def test_there_are_seven_tools_and_all_are_read_only() -> None:
     registry = read_only_registry()
     assert [tool.name for tool in registry.read_only] == [
         "model_summary",
@@ -279,6 +284,7 @@ def test_there_are_six_tools_and_all_are_read_only() -> None:
         "feeding_zones",
         "feeding_routes",
         "grid_check",
+        "casting_mass",
         "gating_calculation",
     ]
     assert registry.with_side_effects == ()
@@ -2328,3 +2334,185 @@ def test_a_route_that_only_one_grid_has_is_told_apart(
         assert route["fine_max_deficit_m"] is None
         assert route["is_same_route"] is None
         assert route["do_grids_agree"] is False
+
+
+# --- Mass of the casting -------------------------------------------------------------------
+
+FICTITIOUS_DENSITY = SourcedValue(8000.0, ("fictitious_key",))
+"""Chosen to calculate by hand. Not the density of a real metal."""
+
+
+def _with_mesh(folder: Path, mesh: SurfaceMesh, **changes: Any) -> ToolContext:
+    changes = {"density_solid_kg_per_m3": FICTITIOUS_DENSITY} | changes
+    loaded = _write_project(folder, mesh, analyze=False)
+    return ToolContext(loaded=loaded, readers=STL_ONLY, **changes)
+
+
+def _boxes_mesh(*boxes: Any) -> SurfaceMesh:
+    solid = t0.boxes_union_mesh(boxes)
+    return SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+
+
+CUBE_BOX = ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1))
+
+
+def test_casting_mass_is_the_entered_density_times_the_volume(tmp_path: Path) -> None:
+    record = _run(_with_mesh(tmp_path, _boxes_mesh(CUBE_BOX)), "casting_mass")
+    data = _output(record)
+    assert data["casting_volume_m3"] == pytest.approx(0.001)
+    assert data["casting_mass_kg"] == pytest.approx(8.0)
+    assert data["density_solid_kg_per_m3"] == FICTITIOUS_DENSITY.value
+    assert data["density_solid_source_keys"] == ({"untrusted_text": "fictitious_key"},)
+    assert record.source_keys == ("fictitious_key",)
+    assert record.warnings == ()
+    assert record.output is not None
+    origins = {number.path: number.origin for number in record.output.numbers()}
+    assert origins == {
+        "/density_solid_kg_per_m3": "entered",
+        "/casting_volume_m3": "computed",
+        "/casting_mass_kg": "computed",
+    }
+
+
+def test_casting_mass_agrees_with_the_gating_calculation(dumbbell: ToolContext) -> None:
+    context = _with_mold(dumbbell, gating=_entered())
+    mass, gating = (_output(_run(context, name)) for name in ("casting_mass", "gating_calculation"))
+    for key in ("casting_mass_kg", "casting_volume_m3"):
+        assert mass[key] == gating[key]
+
+
+def test_a_density_without_a_source_gives_a_warning(tmp_path: Path) -> None:
+    density = SourcedValue(FICTITIOUS_DENSITY.value, ())
+    context = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX), density_solid_kg_per_m3=density)
+    (warning,) = _run(context, "casting_mass").warnings
+    assert (warning.code, warning.quantity) == ("missing_source", "density_solid_kg_per_m3")
+
+
+def test_without_a_density_there_is_no_mass(tmp_path: Path) -> None:
+    context = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX), density_solid_kg_per_m3=None)
+    error = _run(context, "casting_mass").error
+    assert error is not None
+    assert error.type == "ToolRefusedError"
+    assert "density of the solid metal is not entered" in error.message
+    assert "gating inputs" in error.message
+
+
+def test_two_densities_give_no_mass(dumbbell: ToolContext) -> None:
+    context = _with_mold(dumbbell, gating=_entered())
+    assert context.gating is not None
+    entered = context.gating.inputs.density_solid_kg_per_m3
+    same = dataclasses.replace(context, density_solid_kg_per_m3=entered)
+    assert _run(same, "casting_mass").error is None
+    other = dataclasses.replace(entered, value=2.0 * entered.value)
+    error = _run(dataclasses.replace(context, density_solid_kg_per_m3=other), "casting_mass").error
+    assert error is not None
+    assert "two densities" in error.message
+
+
+def _bar_through_itself() -> SurfaceMesh:
+    """A square bar of 20 mm that goes around a loop and through its first arm, as one shell."""
+    path = np.array([(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.1, 0.1), (0.1, -0.1)])
+    steps = np.diff(path, axis=0)
+    steps /= np.linalg.norm(steps, axis=1)[:, None]
+    sides = np.column_stack((-steps[:, 1], steps[:, 0]))
+    rings = []
+    for index, point in enumerate(path):
+        before, after = sides[max(index - 1, 0)], sides[min(index, len(sides) - 1)]
+        side = (before + after) / (1.0 + before @ after)
+        corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        rings.append([(*(point + 0.01 * x * side), 0.01 * z) for x, z in corners])
+    last = 4 * (len(path) - 1)
+    faces = [(0, 2, 1), (0, 3, 2), (last, last + 1, last + 2), (last, last + 2, last + 3)]
+    for start in range(last):
+        near = start + 1 if start % 4 < 3 else start - 3
+        faces += [(start, near, near + 4), (start, near + 4, start + 4)]
+    solid = trimesh.Trimesh(np.concatenate(rings), faces, process=False)
+    solid.fix_normals()
+    return SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+
+
+def _broken(code: ImportWarningCode) -> SurfaceMesh:
+    cube = _boxes_mesh(CUBE_BOX)
+    faces = np.array(cube.faces)
+    match code:
+        case ImportWarningCode.NOT_WATERTIGHT:
+            faces = faces[1:]
+        case ImportWarningCode.INCONSISTENT_WINDING:
+            faces[0] = faces[0][::-1]
+        case ImportWarningCode.INVERTED:
+            faces = faces[:, ::-1]
+        case ImportWarningCode.OVERLAPPING_SHELLS:
+            vertices = np.concatenate((cube.vertices_m, cube.vertices_m + 0.05))
+            faces = np.concatenate((faces, faces + len(cube.vertices_m)))
+            return SurfaceMesh.from_arrays(vertices, faces)
+        case ImportWarningCode.SELF_CROSSING:
+            return _bar_through_itself()
+        case _:
+            pytest.fail(f"no surface for {code}")
+    return SurfaceMesh.from_arrays(cube.vertices_m, faces)
+
+
+NO_VOLUME_CODES = sorted({*VOLUME_UNRELIABLE_CODES, ImportWarningCode.NOT_WATERTIGHT})
+
+
+def test_every_code_without_a_volume_has_its_reason() -> None:
+    assert sorted(read_tools._NO_VOLUME_REASONS) == NO_VOLUME_CODES
+
+
+@pytest.mark.parametrize("code", NO_VOLUME_CODES)
+def test_an_unreliable_volume_gives_no_mass(tmp_path: Path, code: ImportWarningCode) -> None:
+    context = _with_mesh(tmp_path, _broken(code))
+    assert code in {warning.code for warning in context.imported.warnings}
+    record = _run(context, "casting_mass")
+    assert record.output is None
+    assert record.error is not None
+    assert record.error.type == "ToolRefusedError"
+    assert read_tools._NO_VOLUME_REASONS[code] in record.error.message
+    assert not re.search(r"\d", record.error.message)  # above all not the wrong volume
+
+    # The calculation finds it as well when the import did not.
+    context.__dict__["imported"] = dataclasses.replace(context.imported, warnings=())
+    record = _run(context, "casting_mass")
+    assert record.output is None
+    assert record.error is not None
+    assert not re.search(r"\d", record.error.message)
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf])
+def test_a_density_that_is_none_gives_no_mass(tmp_path: Path, value: float) -> None:
+    density = SourcedValue(value, ("fictitious_key",))
+    context = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX), density_solid_kg_per_m3=density)
+    record = _run(context, "casting_mass")
+    assert record.output is None
+    assert record.error is not None
+    assert record.error.type == "ToolRefusedError"
+
+
+def test_an_answer_with_a_mass_says_what_it_belongs_to(tmp_path: Path) -> None:
+    context, log = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX)), CallLog()
+
+    def remarks(*replies: AssistantMessage) -> list[str]:
+        result = answer_question(
+            ScriptedProvider(replies),
+            read_only_registry(),
+            log,
+            context,
+            [UserMessage("How heavy is the casting?")],
+            StandIns(),
+            language="en",
+            instructions="",
+            max_turns=2,
+            max_tool_calls=1,
+        )
+        assert result.answer is not None
+        return [p.text for p in result.answer.parts if p.kind is AnswerPartKind.REMARK]
+
+    call = AssistantMessage("", (ToolRequest("x", "casting_mass", {}),))
+    of_mass = AssistantMessage("[[call-1:/casting_mass_kg]]")
+    (remark,) = remarks(call, of_mass)
+    assert "model as imported" in remark
+    assert "density of the casting: 8000 kg/m\u00b3" in remark
+    assert "mass of that half" in remark
+    assert remarks(call, AssistantMessage("The mass is known.")) == [remark]
+    # A later question, without a new call.
+    assert remarks(AssistantMessage("You are welcome.")) == []
