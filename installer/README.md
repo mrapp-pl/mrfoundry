@@ -315,6 +315,14 @@ The smoke test also renders the HTML and PDF report. A Qt platform without nativ
 log says `report: HTML N bytes, PDF skipped (no fonts on the <platform> platform)` while the
 HTML report is still checked. On a native platform missing fonts fail the run.
 
+The smoke test also analyzes a small STEP project in a child process, as the window does; in the
+bundle the child is the same executable, started again. The result must be stored in the project
+file. It then starts a second analysis and cancels it: the project file must stay unchanged, and
+neither analysis may leave a temporary file. The run fails when the child does not start or when
+both analyses together take longer than 60 s. The log line is
+`child process: analysis stored in N s, second analysis canceled in N s, project file unchanged, no temporary file left`;
+the CI job requires it in the log of every bundled run.
+
 CI runs the smoke test four ways: on the bundle without `QT_OPENGL` (two starts), on the bundle
 with `QT_OPENGL=software`, on the bundle with a current Mesa llvmpipe (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that step
