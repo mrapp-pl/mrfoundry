@@ -284,6 +284,24 @@ def test_the_field_panel_shows_the_modulus_and_the_comparison(qapp: "QApplicatio
 
 
 @pytest.mark.gui
+def test_the_field_panel_names_no_volume_method_without_a_voxel(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    empty = CUBE_MODULUS.model_copy(
+        update={"modulus_m": None, "volume_m3": 0.0, "cooling_area_m2": 0.0}
+    )
+    panel = FieldPanel()
+    panel.set_result(_shown(_record(modulus=empty)))
+    info = panel.info_text()
+    assert "undefined (V = 0 cm³, A = 0 cm²)\nFor comparison only" in info
+    assert "Volume V:" not in info
+    # The same for a volume counted in whole voxels, as in every version before 8.
+    panel.set_result(_shown(_record(modulus=empty.model_copy(update={"version": "7"}))))
+    assert "Volume V:" not in panel.info_text()
+    assert "Voxel volume vs model volume" not in panel.info_text()
+
+
+@pytest.mark.gui
 def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None) -> None:
     from mrfoundry.app.field_panel import FieldPanel
 

@@ -1416,7 +1416,9 @@ def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
 def _step_count(end_time_s: float, time_step_s: float) -> int:
     """Steps of equal length up to the end time, the last one shorter, as the solver takes them."""
     quotient = end_time_s / time_step_s
-    if not math.isfinite(quotient):
+    # From 2^53 on, a float does not hold every whole number: the count would not be exact, and with
+    # far more steps the search below would not end.
+    if not quotient < 2.0**53:
         raise ValueError(f"a time step of {time_step_s} s is too short to reach {end_time_s} s")
     steps = math.ceil(quotient)
     # The quotient is rounded; the solver compares the products.
