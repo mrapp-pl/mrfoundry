@@ -96,6 +96,7 @@ from mrfoundry.workflow import (
     BodyTimes,
     MissingInputsError,
     MoldAssemblyBody,
+    ObserverFailedError,
     RunLimits,
     RunProgress,
     RunRefusedError,
@@ -116,6 +117,7 @@ from mrfoundry.workflow.distance_analysis import _rule_warning
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
+    OBSERVER_FAILED_QUANTITY,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
@@ -2569,6 +2571,25 @@ def test_a_name_that_is_taken_is_an_error_before_the_preparation(
     assert (stages, calls) == ([], [])
 
 
+def test_a_class_instead_of_an_observer_is_an_error_before_the_grid() -> None:
+    stages: list[str] = []
+    observers = cast(Any, [LiquidRegions])
+    with pytest.raises(TypeError, match=r"use LiquidRegions\(...\) instead of LiquidRegions"):
+        run_solidification(CUBE.mesh, inputs(), observers=observers, report_stage=stages.append)
+    assert stages == []
+
+
+def test_the_last_progress_comes_when_the_observers_have_finished() -> None:
+    calls: list[str] = []
+    run_solidification(
+        CUBE.mesh,
+        inputs(),
+        observers=[Recorder("a", calls)],
+        report_progress=lambda _: calls.append("progress"),
+    )
+    assert calls[-2:] == ["a finish", "progress"]
+
+
 def test_a_refused_run_does_not_touch_the_observers() -> None:
     calls: list[str] = []
     with pytest.raises(RunRefusedError):
@@ -2597,6 +2618,70 @@ def test_a_cancelled_run_does_not_finish_its_observers() -> None:
     # Not the regions of the run before.
     with pytest.raises(RuntimeError, match="no complete run"):
         _ = regions.result
+
+
+class Failing(Recorder):
+    """Raises in one of its calls."""
+
+    def __init__(self, name: str, log: list[str], *, at_step: int | None = None) -> None:
+        super().__init__(name, log)
+        self._at_step = at_step
+
+    def observe(self, step: ObservedStep) -> None:
+        super().observe(step)
+        if self._log.count(f"{self.name} step") == self._at_step:
+            raise ArithmeticError("fictitious")
+
+    def finish(self) -> ObserverReport:
+        super().finish()
+        raise ArithmeticError("fictitious")
+
+
+def test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run(tmp_path: Path) -> None:
+    calls: list[str] = []
+    regions = LiquidRegions()
+    plain = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID))
+    observers: list[StepObserver] = [Failing("a", calls), Failing("b", calls), regions]
+    with pytest.raises(ObserverFailedError, match=r"run is complete, but .*: 'a', 'b'") as caught:
+        run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID), observers=observers)
+    assert caught.value.observers == ("a", "b")
+    assert isinstance(caught.value.__cause__, ArithmeticError)
+    run = caught.value.run
+    np.testing.assert_array_equal(
+        run.result.solidification_time_s, plain.result.solidification_time_s
+    )
+    assert run.bodies == plain.bodies
+    # The run says what is missing, also after saving, and the other observer has its result.
+    messages = [w.message for w in run.warnings if w.quantity == OBSERVER_FAILED_QUANTITY]
+    assert [name in m for name, m in zip(("'a'", "'b'"), messages, strict=True)] == [True, True]
+    assert regions.result.regions
+    loaded = saved(run, tmp_path)
+    assert_all_warnings(run, loaded)
+    assert loaded.provenance["observers"]["a"] == {"failed": "ArithmeticError"}
+
+
+def test_an_observer_without_a_report_does_not_lose_the_run() -> None:
+    class Silent(Recorder):
+        def finish(self) -> ObserverReport:
+            return cast(ObserverReport, None)
+
+    with pytest.raises(ObserverFailedError) as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=[Silent("a", [])])
+    assert isinstance(caught.value.__cause__, TypeError)
+    assert caught.value.run.result.end_time_s == 1.0
+
+
+def test_an_observer_that_fails_during_the_steps_is_named_with_the_time() -> None:
+    calls: list[str] = []
+    settings = RunSettings(end_time_s=1.0, time_step_s=0.01)
+    with pytest.raises(ArithmeticError, match="fictitious") as caught:
+        run_solidification(
+            CUBE.mesh, inputs(settings=settings), observers=[Failing("a", calls, at_step=3)]
+        )
+    [note] = caught.value.__notes__
+    assert "observer 'a' at 0.03 s" in note
+    assert "without a result" in note
+    assert calls == ["a start", "a step", "a step", "a step"]
 
 
 def test_a_stopped_run_with_observers_still_says_so_when_loaded(tmp_path: Path) -> None:

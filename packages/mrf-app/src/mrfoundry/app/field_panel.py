@@ -147,6 +147,7 @@ from mrfoundry.workflow.hot_spot_check import (
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
+    OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
@@ -805,6 +806,12 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == OBSERVER_FAILED_QUANTITY:
+            return self.tr(
+                "An additional calculation of the solidification simulation failed after its last "
+                "step, so its results and warnings are missing. The times and temperatures of the "
+                "simulation itself are complete."
+            )
         if warning.quantity == UNCUT_CASTING_QUANTITY:
             return self.tr(
                 "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "

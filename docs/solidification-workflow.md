@@ -120,9 +120,10 @@ run.warnings  # of the workflow, the solver and both observers
 check.warnings  # of the comparison, only here
 ```
 
-- Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning; one that is cancelled or fails has none. A run that is refused, or ends during the preparation, leaves the observer as it was.
+- Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning. If the run raises an error, do not use the observers: they may be empty, hold an earlier run, or hold this one. The only exception is `ObserverFailedError`, see below.
 - The estimate and the limits do not count the observers, so leave room for them. In a run of a 100 mm cube in 40 mm of sand until all metal was solid (373,248 cells, 6607 steps, fictitious materials) `Niyama` added about 6 % to the time and `LiquidRegions` about 4 %. `Niyama` raised the peak memory of the arrays from 29 to 45 MB, `LiquidRegions` did not raise it. The metal of that cube stays one region; a casting that falls apart into many was not measured.
 - An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
+- An observer that raises an error during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
 - `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
 
 ## Warnings
@@ -145,6 +146,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
+| An observer failed after the last step, so its results are missing | `mrfoundry.workflow.solidification` | `solidification_observer_failed` | `test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run` |
 | Only other metal reaches a side without sand, not the casting | `mrfoundry.workflow.solidification` | `casting_not_at_symmetry_plane` | `test_an_uncut_runner_through_the_plane_gives_a_warning` |
 | A body, a chill, a sleeve or a separate part ends one or two layers of sand voxels before a cut side | `mrfoundry.mesh.material_domain` | `cut_face_gap` | `test_a_riser_that_just_misses_the_plane_gives_a_warning` |
 | A body is too thin for a voxel at a cut side | `mrfoundry.mesh.material_domain` | `thin_end_at_cut_side` | `test_an_end_that_is_too_thin_for_the_grid_gives_a_warning` in `packages/mrf-mesh/tests/test_material_domain.py` |
