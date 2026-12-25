@@ -124,7 +124,12 @@ from mrfoundry.app.background_jobs import (
 )
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    log_error,
+    plain_box_text,
+    show_error_dialog,
+)
 from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
@@ -515,8 +520,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 self.tr("Language"),
-                self.tr("The language {language} could not be loaded: {error}").format(
-                    language=LANGUAGE_NAMES.get(language, language), error=error
+                plain_box_text(
+                    self.tr("The language {language} could not be loaded: {error}").format(
+                        language=LANGUAGE_NAMES.get(language, language), error=error
+                    )
                 ),
             )
             return
@@ -891,10 +898,14 @@ class MainWindow(QMainWindow):
     def ask_stl_unit(self, name: str) -> str | None:
         """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
         names = self.stl_unit_names()
+        # The label belongs to the input field, so Qt reads a single "&" as a shortcut mark.
+        shown_name = name.replace("&", "&&")
         choice, accepted = QInputDialog.getItem(
             self,
             self.tr("STL unit"),
-            self.tr("Length unit of the coordinates in {name}:").format(name=name),
+            plain_box_text(
+                self.tr("Length unit of the coordinates in {name}:").format(name=shown_name)
+            ),
             names,
             0,
             False,
@@ -1050,7 +1061,9 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
-            self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name),
+            plain_box_text(
+                self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name)
+            ),
             buttons,
             QMessageBox.StandardButton.Save,
         )
@@ -1145,8 +1158,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 self.tr("Folder exists"),
-                self.tr("A folder named {name} already exists. Choose another name.").format(
-                    name=final.name
+                plain_box_text(
+                    self.tr("A folder named {name} already exists. Choose another name.").format(
+                        name=final.name
+                    )
                 ),
             )
             return False
@@ -1155,7 +1170,9 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             self.tr("Replace file"),
-            self.tr("{name} already exists. Do you want to replace it?").format(name=final.name),
+            plain_box_text(
+                self.tr("{name} already exists. Do you want to replace it?").format(name=final.name)
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
