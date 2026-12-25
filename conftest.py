@@ -187,15 +187,9 @@ def _fail_on_held_modifier() -> None:
     )
 
 
-@pytest.fixture
-def fail_on_held_modifier() -> Callable[[], None]:
-    """The check that runs after every test, for the test of the check itself."""
-    return _fail_on_held_modifier
-
-
 @pytest.fixture(autouse=True)
 def _no_held_modifier() -> Iterator[None]:
-    """Fail the test that leaves a keyboard modifier held, not the tests after it."""
+    """Fail the test that leaves a keyboard modifier held (an error at its teardown)."""
     yield
     _fail_on_held_modifier()
 

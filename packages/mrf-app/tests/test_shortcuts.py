@@ -1,5 +1,6 @@
 """The window's keyboard shortcuts come from one table (``mrfoundry.app.shortcuts``)."""
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping
@@ -282,25 +283,53 @@ def _click_ctrl_shift(widget: "QWidget", key: "Qt.Key") -> None:
     QTest.keyRelease(widget, Qt.Key.Key_Shift)  # Qt keeps Shift as held after the click
 
 
+_HELD_MODIFIER_TESTS = """
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QWidget
+
+
+def test_leaves_shift_held(qapp):
+    modifiers = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    QTest.keyClick(QWidget(), Qt.Key.Key_O, modifiers)
+    assert qapp.keyboardModifiers() == Qt.KeyboardModifier.ShiftModifier
+
+
+def test_starts_clean(qapp):
+    assert qapp.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
+"""
+
+
 @pytest.mark.gui
-def test_a_modifier_left_held_fails_the_test_and_is_released(
-    qapp: "QApplication", fail_on_held_modifier: Callable[[], None]
-) -> None:
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-
-    widget = QWidget()
-    fail_on_held_modifier()  # nothing is held yet
-    ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
-    QTest.keyClick(widget, Qt.Key.Key_O, ctrl_shift)
-    with pytest.raises(pytest.fail.Exception, match="held: ShiftModifier"):
-        fail_on_held_modifier()
-    assert qapp.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
-    fail_on_held_modifier()
-
-    _click_ctrl_shift(widget, Qt.Key.Key_O)
-    assert qapp.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
+def test_a_modifier_left_held_fails_only_the_test_that_left_it(tmp_path: Path) -> None:
+    """The check of the root ``conftest.py``, in a pytest run of its own."""
+    root = Path(__file__).parents[3]
+    test_file = tmp_path / "test_held_modifier.py"
+    test_file.write_text(_HELD_MODIFIER_TESTS, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = gui\n", encoding="utf-8")
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "conftest",
+            "-p",
+            "no:cacheprovider",
+            str(test_file),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        timeout=120,
+    )
+    assert run.returncode == pytest.ExitCode.TESTS_FAILED, run.stdout + run.stderr
+    assert "2 passed, 1 error" in run.stdout
+    assert "ERROR at teardown of test_leaves_shift_held" in run.stdout
+    assert "left a keyboard modifier held: ShiftModifier" in run.stdout
 
 
 @pytest.mark.gui
