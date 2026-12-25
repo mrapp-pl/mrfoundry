@@ -1,0 +1,29 @@
+import sys; sys.path.insert(0,'tools')
+from pathlib import Path
+import numpy as np, importlib
+m=importlib.import_module('freezing_zone_by_heat_study'); R=Path(sys.argv[1])
+parts={p:m.load(R,p) for p in('old','new')}; allr=parts['old']+parts['new']
+sh=lambda r:100*np.mean(r.voxels<4); nh=lambda r:100*np.mean(r.expected>1.5)
+print('warned today',sum(sh(r)>0 for r in allr),'of',len(allr),'no grid warning',sum(sh(r)>0 and not r.grid_warning for r in allr))
+for lo,hi in((0,1),(1,5),(5,10),(10,25),(25,50),(50,75),(75,100)):
+    rs=[r for r in allr if lo<sh(r)<=hi]
+    if rs: print(f'share {lo}-{hi}: runs {len(rs)} no grid {sum(not r.grid_warning for r in rs)} good {sum(r.high<=5 for r in rs)} bad {sum(r.high>15 for r in rs)} p90 {min(r.high for r in rs):.3g}..{max(r.high for r in rs):.3g} flagged cells max {max(r.error[r.voxels<4].max() for r in rs):.3g} max all {max(r.error.max() for r in rs):.3g}')
+print([ (r.name,round(sh(r),2),round(r.high,2),round(float(r.error[r.voxels<4].max()),1),round(float(np.median(r.error[r.voxels<4])),1),r.grid_warning) for r in allr if 0<sh(r)<=10])
+for nm,f in(('today',sh),('heat 1.5',nh)):
+  for t in(0,1,2,5,10,20,25,50):
+    out=[]
+    for p,rs in parts.items():
+        good=[r for r in rs if r.high<=5 and sh(r)>0]; bad=[r for r in rs if r.high>15]
+        miss=[r for r in bad if f(r)<=t]
+        out.append(f'{p}: silent good {sum(f(r)<=t for r in good)}/{len(good)} missed bad {len(miss)} (no grid warning {sum(not r.grid_warning for r in miss)})')
+    print(nm,'share >',t,*out,sep=' | ')
+# how well each ranks runs / cells
+from math import isfinite
+def rank(a): return np.argsort(np.argsort(a))
+v=np.concatenate([1/r.voxels for r in allr]);e=np.concatenate([r.expected for r in allr]);x=np.concatenate([r.error for r in allr]);ok=np.isfinite(v)&np.isfinite(e)
+print('rank corr cells: today',np.corrcoef(rank(v[ok]),rank(x[ok]))[0,1],'heat',np.corrcoef(rank(e[ok]),rank(x[ok]))[0,1], 'pearson-free n',ok.sum())
+print()
+for r in allr:
+    if r.high<=5 and sh(r)>0:
+        t=r.error[r.voxels<4]; h=r.error[r.expected>1.5]
+        print(r.name,'| max',round(r.error.max(),1),'| today share',round(sh(r),1),'med',round(float(np.median(t)),1),'| heat share',round(nh(r),1),'med',round(float(np.median(h)),1) if h.size else '-')

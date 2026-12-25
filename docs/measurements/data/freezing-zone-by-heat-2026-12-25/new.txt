@@ -1,0 +1,45 @@
+| case | voxels | median error (%) | 9 of 10 below (%) | today (%) | above 1 (%) | above 1.5 (%) | above 2 (%) | above 3 (%) | above 4 (%) | grid warning |
+|---|---|---|---|---|---|---|---|---|---|---|
+| plate, h 800, peritectic step | 4 | +9.43 | +10 | 100 | 100 | 100 | 100 | 0 | 0 | yes |
+| plate, h 800, peritectic step | 8 | +2.4 | +2.95 | 100 | 75 | 50 | 50 | 0 | 0 | no |
+| plate, h 800, peritectic step | 16 | +0.597 | +0.714 | 100 | 37.5 | 25 | 0 | 0 | 0 | no |
+| cube, peritectic step | 4 | +37.9 | +46.2 | 100 | 87.5 | 87.5 | 87.5 | 87.5 | 50 | yes |
+| cube, peritectic step | 8 | +11.1 | +17.3 | 100 | 98.4 | 93.8 | 89.1 | 75 | 56.2 | yes |
+| cube, peritectic step | 16 | +2.55 | +3.94 | 100 | 94.5 | 84 | 45.3 | 6.25 | 0.781 | no |
+| plate at a chill, peritectic step | 4 | +44.7 | +119 | 100 | 100 | 100 | 100 | 100 | 100 | yes |
+| plate at a chill, peritectic step | 8 | +15.4 | +53.8 | 87.5 | 87.5 | 87.5 | 87.5 | 87.5 | 87.5 | yes |
+| plate at a chill, peritectic step | 16 | +5.39 | +13.6 | 93.8 | 87.5 | 87.5 | 87.5 | 81.2 | 75 | yes |
+| plate, h 800, eutectic 5 % | 4 | +12.3 | +14.2 | 100 | 50 | 50 | 50 | 0 | 0 | yes |
+| plate, h 800, eutectic 5 % | 8 | +3.51 | +5.36 | 75 | 25 | 25 | 25 | 0 | 0 | no |
+| plate, h 800, eutectic 5 % | 16 | +0.976 | +1.59 | 50 | 0 | 0 | 0 | 0 | 0 | no |
+| joint, eutectic 5 % | 4 | +11.6 | +25 | 96.7 | 55 | 40 | 25 | 15 | 5 | yes |
+| joint, eutectic 5 % | 8 | +3.45 | +7.6 | 76.2 | 20 | 12.5 | 7.5 | 1.25 | 0 | no |
+| joint, eutectic 5 % | 16 | +0.891 | +1.95 | 44.5 | 2.5 | 0.938 | 0.312 | 0 | 0 | no |
+| cube, eutectic 15 % | 4 | +42.8 | +54.2 | 100 | 100 | 100 | 100 | 87.5 | 87.5 | yes |
+| cube, eutectic 15 % | 8 | +13.7 | +22.8 | 100 | 93.8 | 93.8 | 89.1 | 68.8 | 45.3 | yes |
+| cube, eutectic 15 % | 16 | +3.55 | +6.12 | 99.8 | 74.6 | 47.7 | 25.8 | 6.25 | 0.781 | no |
+| plate at a chill, eutectic 15 % | 4 | +44.9 | +106 | 100 | 100 | 100 | 100 | 100 | 100 | yes |
+| plate at a chill, eutectic 15 % | 8 | +19.1 | +51.2 | 100 | 87.5 | 87.5 | 87.5 | 87.5 | 75 | yes |
+| plate at a chill, eutectic 15 % | 16 | +5.87 | +17.9 | 93.8 | 81.2 | 81.2 | 75 | 75 | 68.8 | yes |
+| plate, h 800, eutectic 40 % | 4 | +25.6 | +30 | 100 | 100 | 100 | 100 | 50 | 50 | yes |
+| plate, h 800, eutectic 40 % | 8 | +8.36 | +13.5 | 100 | 75 | 75 | 50 | 50 | 25 | no |
+| plate, h 800, eutectic 40 % | 16 | +2.46 | +4.61 | 87.5 | 50 | 37.5 | 25 | 0 | 0 | no |
+| joint, eutectic 40 % | 4 | +16.3 | +34.7 | 100 | 96.7 | 93.3 | 88.3 | 73.3 | 55 | yes |
+| joint, eutectic 40 % | 8 | +4.93 | +11.2 | 100 | 78.3 | 64.2 | 52.9 | 34.2 | 17.5 | no |
+| joint, eutectic 40 % | 16 | +1.39 | +3.75 | 98.9 | 42 | 25 | 13.4 | 5 | 1.88 | no |
+| cube, long tail | 4 | +28.2 | +30.6 | 100 | 100 | 50 | 50 | 12.5 | 12.5 | yes |
+| cube, long tail | 8 | +8.77 | +10.2 | 95.3 | 85.9 | 56.2 | 26.6 | 0 | 0 | yes |
+| cube, long tail | 16 | +2.19 | +2.46 | 7.03 | 0.781 | 0 | 0 | 0 | 0 | no |
+| plate at a chill, long tail | 4 | +15.9 | +48.1 | 100 | 100 | 100 | 100 | 100 | 100 | yes |
+| plate at a chill, long tail | 8 | +6.72 | +13.5 | 87.5 | 87.5 | 87.5 | 87.5 | 87.5 | 75 | yes |
+| plate at a chill, long tail | 16 | +2.52 | +4.96 | 81.2 | 81.2 | 75 | 75 | 62.5 | 56.2 | yes |
+| plate, h 1500, 30 K | 4 | +29.9 | +40.2 | 50 | 100 | 100 | 50 | 50 | 50 | yes |
+| plate, h 1500, 30 K | 8 | +6.73 | +17.2 | 50 | 75 | 75 | 50 | 50 | 50 | yes |
+| plate, h 1500, 30 K | 16 | +1.55 | +4.54 | 25 | 50 | 37.5 | 25 | 25 | 12.5 | no |
+
+Runs: 36. Today's warning in good runs: 10. Bad: 16.
+Limit 1 %: silent in 1 good runs, in bad ones: [].
+Limit 1.5 %: silent in 2 good runs, in bad ones: [].
+Limit 2 %: silent in 3 good runs, in bad ones: [].
+Limit 3 %: silent in 6 good runs, in bad ones: [].
+Limit 4 %: silent in 6 good runs, in bad ones: [].
