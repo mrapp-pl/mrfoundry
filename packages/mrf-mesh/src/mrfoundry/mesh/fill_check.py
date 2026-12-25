@@ -110,7 +110,7 @@ import itertools
 import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -135,7 +135,6 @@ __all__ = [
     "FillCheck",
     "LocatedFillCheck",
     "SectionShare",
-    "SurfaceSides",
     "check_fill",
     "fill_check_warnings",
     "finer_grid_finds_surface",
@@ -321,6 +320,11 @@ class FillCheck:
 BoundaryTest = Callable[[NDArray[np.float64], NDArray[np.int64]], NDArray[np.bool_]]
 """Which surface points (given with the index of their triangle) lie on the boundary of
 the material, as :func:`~mrfoundry.geometry.shells.on_material_boundary` tells."""
+
+
+InsideTest = Callable[[NDArray[np.float64]], NDArray[np.bool_]]
+"""Which points in space lie in the material, as
+:meth:`~mrfoundry.geometry.shells.MaterialBoundary.inside` tells."""
 
 
 def _surface_samples(
@@ -759,24 +763,11 @@ def finer_grid_finds_surface(
     return bool(share > UNRESOLVED_SURFACE_TOLERANCE)
 
 
-class SurfaceSides(Protocol):
-    """Where the material is, as :class:`~mrfoundry.geometry.shells.MaterialBoundary` and, for
-    triangles that are not consistently oriented,
-    :class:`~mrfoundry.geometry.shells.ParitySurface` tell."""
-
-    def inside(self, points_m: NDArray[np.float64]) -> NDArray[np.bool_]:
-        """Whether each point in space lies in the material."""
-
-    def outward(
-        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
-    ) -> NDArray[np.float64]:
-        """The unit normal away from the material at each point on the surface."""
-
-
 def finer_grid_opens_gaps(
     grid: VoxelGrid,
     triangles_m: NDArray[np.float64],
-    sides: SurfaceSides,
+    inward_normals: NDArray[np.float64],
+    inside: InsideTest,
     on_boundary: BoundaryTest | None,
     *,
     finest_edge_m: float,
@@ -803,7 +794,8 @@ def finer_grid_opens_gaps(
     Args:
         grid: The filled voxel grid.
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
-        sides: Where the material is.
+        inward_normals: As in :func:`check_fill`; the material side must be known.
+        inside: Which points in space lie in the material.
         on_boundary: As in :func:`check_fill`.
         finest_edge_m: Shortest voxel edge of the finest grid within the cell limit.
         finer: The layouts of the grids a search for the gaps would take.
@@ -815,17 +807,16 @@ def finer_grid_opens_gaps(
     if len(closed) <= allowed:
         return False
     points, face = samples.points[closed], samples.index[closed]
-    narrow = _gaps_narrower_than(triangles_m, points, face, sides, finest_edge_m)
+    narrow = _gaps_narrower_than(triangles_m, points, -inward_normals[face], finest_edge_m)
     if np.count_nonzero(~narrow) > allowed:
         return True
-    return any(_opens_gaps(triangles_m, points, sides, layout, allowed) for layout in finer)
+    return any(_opens_gaps(triangles_m, points, inside, layout, allowed) for layout in finer)
 
 
 def _gaps_narrower_than(
     triangles_m: NDArray[np.float64],
     points: NDArray[np.float64],
-    face: NDArray[np.int64],
-    sides: SurfaceSides,
+    outward: NDArray[np.float64],
     width_m: float,
 ) -> NDArray[np.bool_]:
     """Which points on the surface have an opposite face closer than ``width_m`` outside the
@@ -834,7 +825,6 @@ def _gaps_narrower_than(
     Only the nearest face is looked at. Within a radius of the rim of a gap it can be a side
     face of the other body, and the point then counts as wide: a search too many, not one too
     few."""
-    outward = sides.outward(points, face)
     radius_m = 0.5 * width_m
     corners = triangles_m.reshape(-1, 3)
     bvh = TriangleBvh(corners, np.arange(len(corners), dtype=np.int64).reshape(-1, 3))
@@ -851,7 +841,7 @@ def _gaps_narrower_than(
 def _opens_gaps(
     triangles_m: NDArray[np.float64],
     points: NDArray[np.float64],
-    sides: SurfaceSides,
+    inside: InsideTest,
     layout: GridLayout,
     allowed: float,
 ) -> bool:
@@ -871,7 +861,7 @@ def _opens_gaps(
             cells, inverse = np.unique(
                 np.clip(left + np.asarray(offset) - 1, 0, last), axis=0, return_inverse=True
             )
-            left = left[sides.inside(first + cells * spacing)[inverse.reshape(-1)]]
+            left = left[inside(first + cells * spacing)[inverse.reshape(-1)]]
             if len(left) == 0:
                 break
         closed += len(left)

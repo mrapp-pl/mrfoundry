@@ -151,19 +151,14 @@ def test_an_oblique_overlap_does_not_refine_the_automatic_spacing() -> None:
     assert not generated.fill_check.surface_resolved
 
 
-def test_faces_that_nearly_touch_are_a_gap_that_no_grid_opens() -> None:
-    # 10 um apart: a gap, for all the program can tell, but no grid shows it (issue #2673).
-    apart: list[_Box] = [
-        ((0.0, 0.0, 0.0), (0.04, 0.05, 0.05)),
-        ((0.04001, 0.0, 0.0), (0.1, 0.05, 0.05)),
-    ]
+def test_faces_that_nearly_touch_are_still_searched_for() -> None:
+    # 10 um apart: a gap, for all the program can tell.
+    apart: list[_Box] = [((0.0, 0.0, 0.0), (0.05,) * 3), ((0.05001, 0.0, 0.0), (0.1, 0.05, 0.05))]
     clean = generate_voxel_grid(_boxes(apart, 0), max_cells=200_000)
     found = generate_voxel_grid(_boxes(apart, 6), max_cells=200_000)
-    for generated in (clean, found):
-        quantities = {w.quantity for w in generated.warnings}
-        assert UNRESOLVED_GAP_QUANTITY in quantities
-        assert "spacing_m" not in quantities
-        assert generated.grid.mask.size < 10_000
+    assert found.grid.spacing_m == clean.grid.spacing_m
+    assert "spacing_m" in {w.quantity for w in found.warnings}
+    assert UNRESOLVED_GAP_QUANTITY in {w.quantity for w in found.warnings}
 
 
 _BLOCK: _Box = ((0.0, 0.0, 0.0), (0.2, 0.2, 0.2))
@@ -247,7 +242,6 @@ def test_the_warning_says_that_thin_sections_were_not_checked() -> None:
 
 
 def test_the_generator_version_tells_these_grids_from_older_ones() -> None:
-    # Version 16 took the signed volume as the reference, version 17 refined the grid to look
-    # for the empty overlap, and version 18 to look for gaps that no grid opens (issue #2673),
-    # so the automatic spacing differs from all three.
-    assert int(GENERATOR_VERSION) >= 19
+    # Version 16 took the signed volume as the reference, and version 17 refined the grid to
+    # look for the empty overlap, so the automatic spacing differs from both.
+    assert int(GENERATOR_VERSION) >= 18

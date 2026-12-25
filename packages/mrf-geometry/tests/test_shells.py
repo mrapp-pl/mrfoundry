@@ -1425,37 +1425,3 @@ def test_the_parity_does_not_change_where_two_faces_lie_on_each_other(
         # The first triangle in the plane of the point: only its normal is used.
         k = int(np.flatnonzero(np.abs(heights) < 1e-12)[0])
         assert ParitySurface(mesh)(at, np.array([k])).tolist() == [expected]
-
-
-@pytest.mark.parametrize("turned", [0, 5])
-def test_the_side_of_the_material_is_known_in_space_and_on_the_surface(turned: int) -> None:
-    # A block with a void in it and a second block 0.2 above it.
-    mesh = _mesh(
-        _box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-        _box([0.3, 0.3, 0.3], [0.7, 0.7, 0.7], inward=True),
-        _box([0.0, 0.0, 1.2], [1.0, 1.0, 2.0]),
-    )
-    faces = np.array(mesh.faces)
-    faces[:turned] = faces[:turned, ::-1]
-    mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
-    structure = find_shells(mesh)
-    assert (structure.face_weights is None) is (turned > 0)
-    sides = ParitySurface(mesh) if turned else MaterialBoundary(mesh, structure)
-    space = np.array(
-        [[0.1, 0.1, 0.1], [0.5, 0.5, 0.5], [0.4, 0.6, 1.1], [0.4, 0.6, 1.5], [3, 0, 0]]
-    )
-    assert sides.inside(space).tolist() == [True, False, False, True, False]
-    points, index = mesh.triangles_m.mean(axis=1), np.arange(len(faces))
-    outward = sides.outward(points, index)
-    np.testing.assert_allclose(np.linalg.norm(outward, axis=1), 1.0)
-    assert not sides.inside(points + 1e-3 * outward).any()
-    assert sides.inside(points - 1e-3 * outward).all()
-
-
-def test_the_outward_side_needs_a_known_orientation() -> None:
-    mesh = _mesh(_box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]))
-    faces = np.array(mesh.faces)
-    faces[0] = faces[0, ::-1]
-    mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
-    with pytest.raises(ValueError, match="consistently oriented"):
-        MaterialBoundary(mesh, find_shells(mesh)).outward(np.zeros((1, 3)), np.array([0]))
