@@ -46,8 +46,8 @@ them as deep as the chords of the facets, far above the contact tolerance. Both 
 slit are returned, in the middle of the metal: the triangles alone do not tell it from a real gap.
 :mod:`mrfoundry.mesh.shell_gaps` finds these cases for a voxel grid.
 
-The result is kept with the mesh (some 80 bytes per triangle) and given again when the same mesh
-object is asked for once more.
+Where faces are cut or left out, the result is kept with the mesh (80 bytes per triangle of the
+result) and given again when the same mesh object is asked for once more.
 
 The shells of a mesh that is not consistently oriented have no known roles, so
 such a mesh is returned as it is (its voxel fill uses the parity rule, for which every
@@ -90,7 +90,8 @@ _NOISE_ULPS: Final = 16.0
 # The result per mesh, for as long as the mesh lives; ``None`` for a mesh without internal faces.
 # Cutting many bodies that lie in one place takes far longer than the rest of an analysis, and
 # its steps (distance field, cooling surface of the casting and of the zones) each need the
-# surface of the same mesh. A mesh does not change, and its shells follow from it.
+# surface of the same mesh. The arrays of a mesh from ``from_arrays`` are read-only, and its shells
+# follow from it. Do not write into those of an unpickled or copied one, which are not.
 _KNOWN: WeakKeyDictionary[SurfaceMesh, MaterialSurface | None] = WeakKeyDictionary()
 
 # With more segments than this in a piece, it is first cut in the middle of them: the time then
