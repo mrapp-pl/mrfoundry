@@ -489,15 +489,15 @@
     </message>
     <message>
         <source>The grid is large: it has {inside} voxels in the metal and {cells} cells in the box around the solid.</source>
-        <translation>Siatka jest duża: ma {inside} wokseli w metalu i {cells} komórek w prostopadłościanie wokół bryły.</translation>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}, a liczba komórek prostopadłościanu wokół bryły {cells}.</translation>
     </message>
     <message>
         <source>The grid is large: the box around the solid has {cells} cells, {inside} of them in the metal.</source>
-        <translation>Siatka jest duża: prostopadłościan wokół bryły ma {cells} komórek, z czego {inside} w metalu.</translation>
+        <translation>Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi {cells}, z czego {inside} w metalu.</translation>
     </message>
     <message>
         <source>The grid is large: it has {inside} voxels in the metal.</source>
-        <translation>Siatka jest duża: ma {inside} wokseli w metalu.</translation>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}.</translation>
     </message>
     <message>
         <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids large enough for this question.</source>
@@ -532,8 +532,8 @@
         <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla kształtów z małą liczbą trójkątów i co najmniej 1 milionem wokseli w metalu przy h.</translation>
     </message>
     <message>
-        <source>A model with many triangles takes longer, even with fewer voxels.</source>
-        <translation>Model z wieloma trójkątami wymaga więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
+        <source>A model with many triangles can take longer, even with fewer voxels.</source>
+        <translation>Model z wieloma trójkątami może wymagać więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
     </message>
     <message>
         <source>The memory estimate for the whole check is about {memory} GiB, from the cells of the box and the voxels in the metal at h.</source>

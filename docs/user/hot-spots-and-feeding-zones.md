@@ -476,8 +476,8 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
 - the time: "Finding hot spots took about L to H s on the measurement computer for grids large
   enough for this question." and "The longest time comes from a shape with very many triangles: a
   model with many triangles takes longer." The range is 2.5 to 81.6 s. The upper end is a plate cut
-  into 1 290 432 triangles; the same plate with 8 332 triangles took 24 s, and no shape with at most
-  8 332 triangles took longer than 30 s;
+  into 1 290 432 triangles; the same plate with 8 332 triangles took 24 s, and the longest time with at most
+  8 332 triangles was 30 s;
 - the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
   metal." It is 18 bytes per cell of the box plus 42 bytes per voxel in the metal. No measured run
   needed more, and some shapes needed less than half of it, but another run or computer can need more;
@@ -593,15 +593,17 @@ and has the buttons Yes and No (No is the default). Its text gives:
   and the box around it about C cells: 8 times as many as at h, the cube of the refinement factor of
   the check.";
 - the time: "The whole check took about L to H s on the measurement computer for shapes with few
-  triangles and 1 million voxels or more in the metal at h." and "A model with many triangles takes
+  triangles and 1 million voxels or more in the metal at h." and "A model with many triangles can take
   longer, even with fewer voxels." The range is 5.0 to 41.4 s, on four threads and on one, with at
-  most 8 332 triangles. A plate with 1 290 432 triangles took 46.5 s at only 638 611 voxels at h;
+  most 8 332 triangles. A plate with 1 290 432 triangles took 46.5 s at only 638 611 voxels at h.
+  A thin turned housing with only 126 440 to 302 727 voxels in the metal at h, but 3.5 x 10^6 to
+  8.3 x 10^6 cells in its box, took 11 to 27 s;
 - the memory: "The memory estimate for the whole check is about G GiB, from the cells of the box and
   the voxels in the metal at h." It is 250 bytes per cell of the box plus 543 bytes per voxel in the
   metal, both counted at h;
-- the sentences about sizes that were not measured on every shape, as for the step. At h, only a
-  plain block was measured above 1 009 714 and up to 3 000 000 voxels in the metal (box of at most
-  3 131 808 cells). Any other grid with more than 1 009 714 voxels in the metal, with fewer than
+- the sentences about sizes that were not measured on every shape, as for the step. The one about
+  the plain block comes above 1 009 714 and up to 3 000 000 voxels in the metal at h, when the box
+  has at most 3 131 808 cells. Any other grid with more than 1 009 714 voxels in the metal, with fewer than
   126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
 - at the end, "The figures come from one computer only and are a rough guide. Continue?".
 
@@ -639,8 +641,8 @@ lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-20
 - Windows and real castings were not measured this time.
 
 The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell
-(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement of 2026-12-08
-([comparison](../measurements/hot-spots.md#comparison-with-adr-0011-and-with-the-review-of-179))
+(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The first measurement
+(2026-12-07, before #377 and #378; [comparison](../measurements/hot-spots.md#comparison-with-adr-0011-and-with-the-review-of-179))
 agreed roughly with the memory for a plain block and did not agree for tilted shapes or for the time.
 
 ## Not yet

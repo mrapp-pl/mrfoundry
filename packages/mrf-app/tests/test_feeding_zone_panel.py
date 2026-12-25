@@ -324,23 +324,23 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
             5_000_000,
             19_999_999,
             "The grid is large: it has 5,000,000 voxels in the metal. ",
-            "Siatka jest duża: ma 5 000 000 wokseli w metalu. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000. ",
         ),
         (  # the thin turned housing of issue #2619
             1_574_253,
             42_427_212,
             "The grid is large: the box around the solid has 42,427,212 cells, 1,574,253 of them "
             "in the metal. ",
-            "Siatka jest duża: prostopadłościan wokół bryły ma 42 427 212 komórek, z czego "
-            "1 574 253 w metalu. ",
+            "Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi 42 427 212, "
+            "z czego 1 574 253 w metalu. ",
         ),
         (
             5_000_000,
             20_000_000,
             "The grid is large: it has 5,000,000 voxels in the metal and 20,000,000 cells in the "
             "box around the solid. ",
-            "Siatka jest duża: ma 5 000 000 wokseli w metalu i 20 000 000 komórek w "
-            "prostopadłościanie wokół bryły. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół bryły 20 000 000. ",
         ),
     ],
     ids=["metal", "box", "both"],
@@ -679,7 +679,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert (
         "The whole check took about 5.0 to 41.4 s on the measurement computer "
         "for shapes with few triangles and 1 million voxels or more in the metal at h. "
-        "A model with many triangles takes longer, even with fewer voxels. "
+        "A model with many triangles can take longer, even with fewer voxels. "
     ) in text
     # 4e6 cells x 250 B + 1e6 voxels x 543 B
     assert "about 1.4 GiB, from the cells of the box and the voxels in the metal at h." in text

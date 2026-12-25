@@ -763,7 +763,7 @@ voxels or 2.5 million cells in the box around the solid, both at h, where the wi
 check, a `note:` on stderr gives the size that caused it, estimated at h/2 (eight times as many), the
 indicative time and memory, and says the figures come from one computer only. The time part has the
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
-shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles takes
+shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
 voxels. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`

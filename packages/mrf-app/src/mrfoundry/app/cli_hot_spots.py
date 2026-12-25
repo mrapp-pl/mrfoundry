@@ -381,7 +381,7 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
             f"computer for shapes with few triangles and 1 million inside voxels or more at h"
         )
-        parts.append("a model with many triangles takes longer, even with fewer voxels")
+        parts.append("a model with many triangles can take longer, even with fewer voxels")
     parts.append(
         f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB, from the "
         f"cells of the box and the inside voxels at h"

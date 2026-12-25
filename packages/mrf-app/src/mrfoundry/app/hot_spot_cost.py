@@ -8,7 +8,7 @@ turned casting that fills 4 % of its box needs far more memory than its metal al
 units are SI here, bytes and seconds; conversion to GiB is for the text only). The two factors
 the texts share are defined here once: :data:`BYTES_PER_GIB` for that conversion and
 :data:`REFINEMENT_VOXEL_FACTOR` (the cube of
-:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the voxel count at h/2.
+:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the counts at h/2.
 
 Every figure comes from ``docs/measurements/hot-spots.md``, section "Box and metal
 (2026-12-25)": software measurements of one Linux computer on fictitious shapes, 3 runs each,
@@ -81,7 +81,8 @@ __all__ = [
 # GiB of the CLI note and of the window's question (a unit conversion for the text only).
 BYTES_PER_GIB: int = 1024**3
 # Cells of the grid at h/2 per cell at h: the cube of the refinement factor of the
-# convergence check. Turns the inside voxel count at h into the indicative count at h/2.
+# convergence check. Turns a count at h (voxels in the metal, cells of the box) into
+# the indicative count at h/2.
 REFINEMENT_VOXEL_FACTOR: float = REFINEMENT_FACTOR**3
 
 # All figures below: docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)".

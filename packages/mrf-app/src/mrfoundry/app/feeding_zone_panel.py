@@ -1029,7 +1029,7 @@ class FeedingZonePanel(QDockWidget):
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
             parts.append(
-                self.tr("A model with many triangles takes longer, even with fewer voxels.")
+                self.tr("A model with many triangles can take longer, even with fewer voxels.")
             )
         memory = self.tr(
             "The memory estimate for the whole check is about {memory} GiB, from the cells of "

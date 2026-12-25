@@ -19,7 +19,7 @@ file and section. If a size is not listed, nobody has measured it.
   behave differently ([project-io.md](../measurements/project-io.md#machine-and-caveats)).
 - **"Voxel"** is one cell of the grid the analysis lays over the model; a smaller voxel spacing
   means more voxels. "Cells" are all cells of the grid including the padding around the model;
-  "inside voxels" are those inside the solid. See [getting-started.md](getting-started.md) for
+  "inside voxels", or "voxels in the metal", are those inside the solid. See [getting-started.md](getting-started.md) for
   choosing the spacing.
 
 Contents: [Largest sizes reached](#largest-sizes-reached),

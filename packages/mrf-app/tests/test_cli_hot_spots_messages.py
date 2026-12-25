@@ -71,9 +71,9 @@ def test_the_cost_note_says_when_the_size_was_not_measured_on_every_shape(
     assert err.getvalue() == (
         f"note: the convergence check at h/2 runs on about {size}; the whole check took about "
         "5.0 to 41.4 s on the measurement computer for shapes with few triangles and 1 million "
-        "inside voxels or more at h; a model with many triangles takes longer, even with fewer "
-        f"voxels; memory estimate about {memory}, from the cells of the box and the inside voxels "
-        f"at h; {note}; the figures come from one computer only and are a rough guide\n"
+        "inside voxels or more at h; a model with many triangles can take longer, even with "
+        f"fewer voxels; memory estimate about {memory}, from the cells of the box and the "
+        f"inside voxels at h; {note}; the figures come from one computer only and are a rough guide\n"
     )
 
 
