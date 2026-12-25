@@ -52,6 +52,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
@@ -722,6 +723,19 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if (
+            warning.quantity == SURFACE_ORIENTATION_QUANTITY
+            and self._result is not None
+            and self._result.thinnest_wall_source != "given"
+        ):
+            # A given thinnest wall leaves the thin-section check out on any model.
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin "
+                "sections were not checked either, so thin parts can be missing from the grid and "
+                "an estimated thinnest wall can be too large. Repair the orientation in CAD."
+            )
         if warning.quantity == SURFACE_ORIENTATION_QUANTITY:
             return self.tr(
                 "The voxel volume was not checked against the model: the triangles of the surface "
@@ -811,6 +825,17 @@ class FieldPanel(QDockWidget):
                 "The solidification modulus may be too large: up to {share} % of its cooling "
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
+            warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "The solidification modulus is unreliable: up to {share} % of its cooling surface "
+                "has no voxel of the casting nearby and is not counted. The triangles of the "
+                "model are not consistently oriented, so the voxel grid is empty where bodies "
+                "overlap, whatever its spacing, and the modulus can be too large or too small. "
+                "Repair the orientation in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         counted = volume_count_reason((warning,))
         if counted is not None:

@@ -574,7 +574,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   stored by an earlier version names no spacing; run **Analysis > Analyze** again to get one.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
-  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
+  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
+  an overlap of bodies. Unless you gave the thinnest wall, the warning adds that thin sections were
+  not checked either: thin parts can be missing from the grid, and an estimated thinnest wall can be
+  too large.
 - "Only N voxels across the smallest dimension of the model (at least M are needed); the
   distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel
   spacing." Enter a thinnest wall that is not thicker than the model, or a finer spacing, in
@@ -587,6 +590,12 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
+- "The solidification modulus is unreliable: up to N % of its cooling surface has no voxel of the
+  casting nearby ... The triangles of the model are not consistently oriented ..." Where bodies
+  overlap, the voxel grid is empty, so both metal and cooling surface can be missing and the modulus
+  can be too large or too small. Repair the orientation in CAD, see
+  [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
+  brings back walls thinner than a voxel.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
