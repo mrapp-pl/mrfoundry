@@ -132,6 +132,7 @@ from mrfoundry.app.cli_project_edit import (
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
+from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
@@ -659,7 +660,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
         _print_warnings(result, err)
-        _print_model(result, out, unit_assumed=_unit_was_assumed(loaded))
+        _print_model(result, out, unit_assumed=unit_was_assumed(loaded))
     for name, content in loaded.cad_files.items():
         digest = hashlib.sha256(content).hexdigest()
         print(f"cad file: {name} ({len(content)} bytes, SHA-256 {digest})", file=out)
@@ -671,17 +672,6 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_analysis(record, out, "  ")
     _print_workflow_steps(loaded, out)
     return EXIT_OK
-
-
-def _unit_was_assumed(loaded: LoadedProject) -> bool:
-    """Whether the stored import step says that the model's length unit was assumed.
-
-    ``False`` also for a project saved before the step recorded it: that is not known.
-    """
-    from mrfoundry.workflow import IMPORT_STEP_NAME
-
-    steps = [step for step in loaded.provenance.steps if step.name == IMPORT_STEP_NAME]
-    return bool(steps) and steps[-1].parameters.get("unit_assumed") is True
 
 
 def _print_workflow_steps(loaded: LoadedProject, out: TextIO) -> None:
