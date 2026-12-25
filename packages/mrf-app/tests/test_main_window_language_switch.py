@@ -6,6 +6,7 @@ The window must not wait for it, and must not set the texts again when it comes 
 
 from __future__ import annotations
 
+import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -103,6 +104,31 @@ def test_a_switch_sets_the_texts_of_every_panel_once_and_at_once(
         assert dialog.row_texts(0)[0] == window.new_project_action.text().replace("&", "")
         qapp.processEvents()
         assert dict(calls) == once, "the event that Qt posted set the texts again"
+
+
+@pytest.mark.parametrize("name", ["window", "project_panel", "model_panel", "gating_result_panel"])
+def test_an_error_in_the_texts_of_one_widget_is_reported_and_the_others_are_set(
+    qapp: QApplication, window: MainWindow, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Without the report the process ends, or the log says nothing."""
+    reported: list[BaseException] = []
+    monkeypatch.setattr(sys, "excepthook", lambda _kind, error, _trace: reported.append(error))
+    error = RuntimeError("invented")
+
+    def fail(_widget: object) -> None:
+        raise error
+
+    target = window if name == "window" else getattr(window, name)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(target), "retranslate_ui", fail)
+        window.set_language("pl")
+        qapp.processEvents()
+    assert error in reported
+    expected = {panel: titles[1] for panel, titles in _PANEL_TITLES.items()}
+    if name != "window":
+        expected[name] = _PANEL_TITLES[name][0]
+    assert _titles(window) == expected
+    assert "retranslate_ui" not in vars(target)
 
 
 def test_a_widget_outside_the_window_still_gets_the_event(

@@ -58,10 +58,13 @@ Starting a job and handling its progress, its result and its end is in
 """
 
 import logging
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pyvista as pv
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, Signal
@@ -271,6 +274,31 @@ class View3D(QtInteractor):
     def keyReleaseEvent(self, event: QKeyEvent) -> None:
         """Ignore the key release, as :meth:`keyPressEvent` ignores the press."""
         event.ignore()
+
+
+@contextmanager
+def _reported_text_errors(widgets: list[QWidget]) -> Iterator[None]:
+    """Report an error in ``retranslate_ui`` of ``widgets`` to ``sys.excepthook`` at once.
+
+    An exception that leaves a ``changeEvent`` while Python code sends the event stays pending
+    while Qt goes on to the next widget, which ends the process or loses the error.
+    """
+
+    def report_errors(set_texts: Callable[[], None]) -> None:
+        try:
+            set_texts()
+        except Exception as error:  # any error: the other widgets still get their texts
+            sys.excepthook(type(error), error, error.__traceback__)
+
+    translated: list[Any] = [widget for widget in widgets if hasattr(widget, "retranslate_ui")]
+    for widget in translated:
+        # An attribute of the object, which its changeEvent finds before the method.
+        widget.retranslate_ui = partial(report_errors, widget.retranslate_ui)
+    try:
+        yield
+    finally:
+        for widget in translated:
+            del widget.retranslate_ui
 
 
 class MainWindow(QMainWindow):
@@ -546,7 +574,8 @@ class MainWindow(QMainWindow):
             for receiver in (widget, widget.windowHandle()):
                 if receiver is not None:
                     QCoreApplication.removePostedEvents(receiver, QEvent.Type.LanguageChange.value)
-        QCoreApplication.sendEvent(self, QEvent(QEvent.Type.LanguageChange))
+        with _reported_text_errors([self, *self.findChildren(QWidget)]):
+            QCoreApplication.sendEvent(self, QEvent(QEvent.Type.LanguageChange))
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -1587,6 +1616,7 @@ class MainWindow(QMainWindow):
         return loaded is not None and loaded.project.casting_model is not None
 
     def _set_mold_top_tool_tips(self) -> None:
+        """Set the tool tips of the mold-top actions in the current language."""
         has_model = self._has_project_model()
         for axis, action in self.mold_top_actions.items():
             # the menu text without its number mnemonic: a tool tip shows "&" as it is
