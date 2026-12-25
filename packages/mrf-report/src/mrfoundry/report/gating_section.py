@@ -36,13 +36,14 @@ from mrfoundry.core.units import (
     m_to_mm,
     si_unit_id_suffix,
 )
-from mrfoundry.core.validity import Result, RuleWarning
+from mrfoundry.core.validity import Result, RuleWarning, WarningCode
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.report.digits import level_digits, pair_digits
 from mrfoundry.report.gating_words import (
     CHOKE_ELEMENT_WORDS,
     FILTER_CRITERION_WORDS,
     MASS_BASIS_WORDS,
+    NO_RANGE_WORDS,
     WARNING_CODE_WORDS,
 )
 from mrfoundry.report.html import (
@@ -194,7 +195,7 @@ def render_gating_section(
         "quasi-steady hydraulic calculation, not a filling simulation. Its limits are listed "
         "below.</p>",
         _warnings_block(
-            (_stored_form(warning) for warning in result.warnings),
+            (_stored_form(warning) for warning in _with_rounded_velocities(inputs, result)),
             none_text="No warnings of the calculation." if has_other_warnings else "No warnings.",
         ),
         "<h3>Inputs</h3>",
@@ -371,19 +372,59 @@ def _areas_entered(inputs: GatingInputs) -> bool:
 # --- warnings ---------------------------------------------------------------------------
 
 
+def _with_rounded_velocities(
+    inputs: GatingInputs, result: Result[GatingCalculation]
+) -> list[RuleWarning]:
+    """The warnings; one about the velocity of an ingate has a sentence with rounded numbers.
+
+    The message of the rule has the velocity with all its digits. The sentence here is made from the
+    result, not from that text. The value of the warning is the velocity of the ingate; ingates with
+    equal velocities are taken in their order, that of the warnings. A warning that belongs to no
+    ingate keeps its message.
+    """
+    velocities = None if result.value.sizing is None else result.value.sizing.velocities
+    if velocities is None:
+        return list(result.warnings)
+    limit = velocities.velocity_limit_m_per_s
+    sources = ", ".join(inputs.velocity_limit.velocity_limit_m_per_s.source_keys) or "no source"
+    above = [
+        (number, flow.velocity_m_per_s)
+        for number, flow in enumerate(result.value.ingate_flows, start=1)
+        if flow is not None and flow.exceeds_limit
+    ]
+    warnings = []
+    for warning in result.warnings:
+        shown = warning
+        if warning.code is WarningCode.INGATE_VELOCITY_EXCEEDED:
+            match = next((item for item in above if item[1] == warning.value), None)
+            if match is not None:
+                above.remove(match)
+                number, velocity = match
+                digits = pair_digits(velocity, limit, min_digits=_DIGITS)
+                message = (
+                    f"ingate {number} of {len(result.value.ingates)}: the metal velocity "
+                    f"{format_significant(velocity, digits)} m/s is above the limit "
+                    f"{format_significant(limit, digits)} m/s ({sources})"
+                )
+                shown = warning.model_copy(update={"message": message})
+        warnings.append(shown)
+    return warnings
+
+
 def _stored_form(warning: RuleWarning) -> AnalysisWarning:
     """The warning as the project stores one, which the warning box of the report shows.
 
     Its code is in words here (:data:`~mrfoundry.report.gating_words.WARNING_CODE_WORDS`), because
-    the box prints it; nothing stores this warning.
+    the box prints it; nothing stores this warning. ``OUT_OF_RANGE`` without a range has its own.
 
     An open end of the range is ``None`` there. The unit is that of the range; without a range it
     comes from the name of the quantity (:func:`_unit_of_name`). A value that is not finite is
     left out of the small print; the message of such a warning states it.
     """
     valid = warning.valid_range
+    no_range = warning.code is WarningCode.OUT_OF_RANGE and valid is None
     return AnalysisWarning(
-        code=WARNING_CODE_WORDS[warning.code],
+        code=NO_RANGE_WORDS if no_range else WARNING_CODE_WORDS[warning.code],
         message=warning.message,
         quantity=warning.quantity,
         value=_finite_or_none(warning.value),

@@ -804,10 +804,10 @@ def test_all_warnings_are_shown_in_full() -> None:
     out = render_gating_section(inputs, result)
     assert f"<h3>Warnings ({len(result.warnings)})</h3>" in out
     for warning in result.warnings:
-        assert (
-            f"<strong>{WARNING_CODE_WORDS[warning.code]}</strong>: {html.escape(warning.message)}"
-            in out
-        )
+        words = WARNING_CODE_WORDS[warning.code]
+        if warning.code is WarningCode.OUT_OF_RANGE and warning.valid_range is None:
+            words = "validity not confirmed"
+        assert f"<strong>{words}</strong>: {html.escape(warning.message)}" in out
         assert f"quantity {warning.quantity}" in out
     assert "value 0.7; valid range [0.4, 0.6]" in out
 
@@ -974,6 +974,62 @@ def test_the_section_shows_words_instead_of_identifiers() -> None:
         assert code.value not in out
     # The small print keeps the names of the quantities.
     assert "quantity ingate_velocity_m_per_s; value " in out
+
+
+def test_a_velocity_warning_has_rounded_numbers_and_the_number_of_its_ingate() -> None:
+    limit = VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(0.1 + 0.2, ("Fake<Limit>2000",)), verified=True
+    )
+    # The first ingate lies above the metal level and is left out; the two others are equal.
+    inputs = _inputs(
+        metal_level_m=0.09,
+        ingates=(
+            IngateInput((0.0, 0.05, 0.1), 0.0007),
+            IngateInput((0.2, 0.05, 0.0), 0.0003),
+            IngateInput((0.0, 0.05, 0.0), 0.0003),
+        ),
+        velocity_limit=limit,
+    )
+    result = _calculate(inputs)
+    warned = [w for w in result.warnings if w.code is WarningCode.INGATE_VELOCITY_EXCEEDED]
+    assert len(warned) == 2
+    assert all(re.search(r"\d\.\d{12,}", warning.message) for warning in warned)
+    out = render_gating_section(inputs, result)
+    for number, warning in zip((2, 3), warned, strict=True):
+        assert warning.value is not None
+        assert (
+            f"ingate {number} of 3: the metal velocity {warning.value:.6g} m/s is above the limit "
+            "0.3 m/s (Fake&lt;Limit&gt;2000)"
+        ) in out
+        assert html.escape(warning.message) not in out
+
+
+def test_a_velocity_just_above_its_limit_does_not_read_as_the_limit() -> None:
+    inputs = _inputs()
+    velocities = _calculate(inputs).value.sizing
+    assert velocities is not None
+    assert velocities.velocities is not None
+    velocity = velocities.velocities.ingates[0].velocity_m_per_s
+    limit = VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(velocity * (1.0 - 3e-7), ("FakeLimit2000",)),
+        verified=True,
+    )
+    out = _render(_inputs(velocity_limit=limit))
+    found = re.findall(r"the metal velocity ([0-9.]+) m/s is above the limit ([0-9.]+) m/s", out)
+    assert len(found) == 2
+    assert all(float(shown) > float(shown_limit) for shown, shown_limit in found)
+
+
+def test_a_velocity_warning_of_no_ingate_keeps_its_message() -> None:
+    inputs = _inputs(riser_volumes_m3=())
+    warning = RuleWarning(
+        code=WarningCode.INGATE_VELOCITY_EXCEEDED,
+        quantity=gating_rules.INGATE_VELOCITY_QUANTITY,
+        value=7.0,
+        message="fictitious message",
+    )
+    out = render_gating_section(inputs, _calculate(inputs).with_warnings(warning))
+    assert "ingate velocity above the limit</strong>: fictitious message" in out
 
 
 def test_no_warnings() -> None:

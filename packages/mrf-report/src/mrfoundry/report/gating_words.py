@@ -1,10 +1,13 @@
 """Words for the identifiers of a gating calculation (ADR 0016).
 
-Shared by the gating section of this package and the ``mrf gating`` command of ``mrf-app``, so that
-the page, the PDF and the terminal call a thing by the same name. The keys are the values of enums
-of ``mrf-rules`` and ``mrf-core``. This module loads neither ``mrf-rules``, on which this package
-does not depend directly, nor ``mrf-workflow``, whose SciPy the help of the command does not need;
-tests compare the keys with the enums.
+The words of the choke element, the filter criterion and the mass basis are shared by the gating
+section of this package and the ``mrf gating`` command of ``mrf-app``, so that the page, the PDF and
+the terminal call a thing by the same name. The words of the warning codes are those of the page and
+the PDF only: the command prints a code as it is, and only to tell two equal texts apart.
+
+The keys are the values of enums of ``mrf-rules`` and ``mrf-core``. This module loads neither
+``mrf-rules``, on which this package does not depend directly, nor ``mrf-workflow``, whose SciPy the
+help of the command does not need; tests compare the keys with the enums.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ __all__ = [
     "CHOKE_ELEMENT_WORDS",
     "FILTER_CRITERION_WORDS",
     "MASS_BASIS_WORDS",
+    "NO_RANGE_WORDS",
     "WARNING_CODE_WORDS",
 ]
 
@@ -53,3 +57,8 @@ WARNING_CODE_WORDS: Final[Mapping[WarningCode, str]] = {
     WarningCode.SERIES_RUNNER_SPLIT: "several ingates on a one-sided runner",
 }
 """What kind of warning a code of a gating calculation stands for."""
+
+NO_RANGE_WORDS: Final = "validity not confirmed"
+"""Instead of the words of ``OUT_OF_RANGE`` for such a warning without a range: the choke formula in
+a permanent mold, or a loss coefficient that was not calibrated with the effective head that sizes
+the choke, or does not say so."""
