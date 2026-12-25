@@ -56,7 +56,7 @@ A table, row by row:
 | Analyses with a different model hash | The number of analyses whose input model has the same path as the stored model but a different SHA-256. Shown only when there is at least one; each such analysis has a "Model hash differs" block. |
 
 A project without import warnings and without a different model hash has neither of the last
-two rows.
+two rows, except when a newer analysis no longer finds the warnings of the import step.
 
 ### Model import
 
@@ -95,7 +95,8 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   An analysis reads the stored model again and stores the import warnings of that read, while the
   import step keeps those of the version that imported the model. When the newest analysis of the
   stored model (same SHA-256) is newer than the import step and its import warnings have other
-  codes, the box shows the warnings of that analysis. Under them it names the analysis, its time
+  codes, the box shows the warnings of that analysis. An analysis whose "Analysis note" says that it
+  was stored before the program turned triangles that face the wrong way does not count. Under them it names the analysis, its time
   and the codes the import step recorded. When that analysis has no import warning, the text
   "Import warnings: none" with the same information replaces the box. `unit_ignored` always comes
   from the import step: it is about the unit chosen at the import, which an analysis does not know.
@@ -206,7 +207,9 @@ older project does not have reads `not recorded`.
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
   were assumed, or the unit requested at import was used) or inconsistent units, and the line
   says so. If the user requested another unit
-  and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or
+  and `unit_ignored` was recorded, the line says it was ignored. When the box "Import
+  warnings" shows the warnings of a newer analysis, the line uses the same warnings and its field
+  names that analysis. Without a stored import step, or
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was

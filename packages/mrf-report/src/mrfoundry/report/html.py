@@ -560,16 +560,19 @@ def _newer_import_warnings(loaded: LoadedProject) -> _NewerImportWarnings | None
 
     An analysis reads the stored model again and stores the warnings of that read; the import
     step keeps those of the version that imported the model. ``None`` when the codes are the same,
-    and when no analysis of the stored model (same SHA-256) is newer than the import step.
+    and when no analysis of the stored model (same SHA-256) is newer than the import step. An
+    analysis that asks to be run again because it does not know turned triangles does not count:
+    an older program may have run it after the import.
     """
     step = _import_step(loaded)
     reference = loaded.project.casting_model
     if step is None or reference is None:
         return None
+    predates = _PREDATES_TRIANGLE_REPAIR.get()
     newer = [
         (record.created_at, number, record)
         for number, record in enumerate(loaded.project.analyses, start=1)
-        if record.created_at > step.timestamp
+        if record.created_at > step.timestamp and not (predates and predates(record))
     ]
     # The model is hashed only when there is an analysis to compare it with.
     digest = _member_sha256(loaded, reference.path) if newer else None
@@ -600,22 +603,27 @@ def _import_warnings_block(loaded: LoadedProject) -> str:
     recorded = f"The import step recorded: {_e(', '.join(codes) or 'no warning')}."
     items = [_import_warning_item(code, loaded) for code in newer.kept_codes]
     items.extend(
-        f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}</li>" for w in newer.warnings
+        # The stored text about the unit names the unit of the repeated read as the requested one.
+        _import_warning_item(w.code, loaded)
+        if w.code == _UNIT_UNKNOWN_CODE
+        else f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}</li>"
+        for w in newer.warnings
     )
     if not items:
         return (
             f"<p><strong>Import warnings</strong>: none. {source} It found no import warning. "
             f"{recorded}</p>"
         )
+    found = "warning above is" if len(newer.warnings) == 1 else "warnings above are"
     if not newer.warnings:
         source += " It found no import warning; the warning above is about the import itself."
     elif newer.kept_codes:
         source += (
-            f" The warnings above are from that analysis; {_e(', '.join(newer.kept_codes))} is "
+            f" The other {found} from that analysis; {_e(', '.join(newer.kept_codes))} is "
             "about the import itself."
         )
     else:
-        source += " The warnings above are from that analysis."
+        source += f" The {found} from that analysis."
     return _notice_block("Import warnings", items, note=f'<p class="note">{source} {recorded}</p>')
 
 
@@ -658,6 +666,7 @@ _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
+_UNIT_UNKNOWN_CODE = "unit_unknown"  # mrfoundry.geometry.surface_mesh.ImportWarningCode
 # Import warning codes about the request at the import, not about the model. An analysis reads the
 # model in the unit the project stores, so it never gives them, and they stay true.
 _IMPORT_STEP_ONLY_CODES: Final = frozenset({"unit_ignored"})
@@ -794,9 +803,12 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
         return ("Model", what, _NOT_RECORDED, f"provenance step '{_IMPORT_STEP}' (absent)")
     reader = step.parameters.get("reader")
     requested = step.parameters.get("requested_unit")
-    raw = step.parameters.get("warnings")
-    codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
+    codes = set(_import_warning_codes(loaded))
     fields = "import step: reader, requested_unit, warnings"
+    # The same warnings as the box "Import warnings", so the two never disagree.
+    if newer := _newer_import_warnings(loaded):
+        codes = {*newer.kept_codes, *(w.code for w in newer.warnings)}
+        fields += f"; analysis {newer.number}: warnings"
     if reader == "stl" and requested is not None and step.parameters.get("unit_assumed") is True:
         text = (
             f"{_e(requested)}, assumed: an STL file has no unit, and mrf import ran without --unit"

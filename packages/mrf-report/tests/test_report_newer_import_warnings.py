@@ -59,16 +59,21 @@ def _report(
     *analyses: AnalysisRecord,
     old: AnalysisRecord | None = None,
     for_print: bool = False,
+    parameters: dict[str, str | None] | None = None,
+    first_codes: str | None = None,
 ) -> str:
     """The report of a project whose import step recorded ``codes`` (``None``: no step).
 
-    ``old`` is the analysis that was stored before the import turned triangles.
+    ``old`` is the analysis that was stored before the import turned triangles, ``parameters``
+    more parameters of the import step, ``first_codes`` the warnings of an import before it.
     """
-    steps = (
-        []
-        if codes is None
-        else [ProvenanceStep(name="import", timestamp=IMPORTED, parameters={"warnings": codes})]
-    )
+    steps = [
+        ProvenanceStep(
+            name="import", timestamp=IMPORTED, parameters={"warnings": given, **(parameters or {})}
+        )
+        for given in (first_codes, codes)
+        if given is not None
+    ]
     project = Project(
         name="Bracket",
         casting_model=CastingModelRef(path=MODEL_PATH, original_units="mm", scale_to_m=0.001),
@@ -116,7 +121,7 @@ def test_a_repaired_model_shows_the_warning_of_the_new_analysis(
     assert "coarse" not in part  # not a warning of the import
     assert (
         "Analysis 2 (2026-01-02T05:04:05+00:00) is newer than the import and read the stored model "
-        "again. The warnings above are from that analysis. The import step recorded: "
+        "again. The warning above is from that analysis. The import step recorded: "
         "inconsistent_winding."
     ) in part
     assert (_count_row(report) or "").endswith("(read again by analysis 2)")
@@ -215,7 +220,10 @@ def test_the_ignored_unit_is_kept_because_an_analysis_cannot_find_it(tmp_path: P
     part = _import_part(both)
     assert "Import warnings (2)" in part
     assert TURNED in part
-    assert "from that analysis; unit_ignored is about the import itself." in part
+    assert (
+        "The other warning above is from that analysis; unit_ignored is about the import itself."
+        in part
+    )
     assert _count_row(both) == "2 (read again by analysis 1)"
 
 
@@ -232,3 +240,53 @@ def test_a_hostile_code_is_escaped(tmp_path: Path) -> None:
     assert "<i>y</i>" not in report
     assert "<u>z</u>" not in report
     assert "The import step recorded: &lt;b&gt;x&lt;/b&gt;." in report
+
+
+def test_an_analysis_by_an_older_program_does_not_replace_the_box(tmp_path: Path) -> None:
+    outdated = _analysis(_warning("inconsistent_winding"), hours=2)
+    report = _report(tmp_path, "triangles_turned", outdated, old=outdated)
+    assert "<li><strong>triangles_turned</strong>" in _import_part(report)
+    assert "inconsistent_winding" not in _import_part(report)
+    assert _count_row(report) == "1"
+
+
+def test_the_unit_reads_the_same_in_the_box_and_in_the_assumptions(tmp_path: Path) -> None:
+    step: dict[str, str | None] = {"reader": "step", "requested_unit": None}
+    unknown = _analysis(_warning("unit_unknown", "fictitious: the requested unit 'mm' was used"))
+    report = _report(tmp_path, "", unknown, parameters=step)
+    part = _import_part(report)
+    # The repeated read asks for the stored unit; the user did not ask for one.
+    assert "the requested unit" not in part
+    assert "<li><strong>unit_unknown</strong>: The file declares no length unit" in part
+    assumptions = report.split("<h2>Assumptions</h2>")[1]
+    assert "declared in the STEP file" not in assumptions
+    assert "millimeters were assumed" in assumptions
+    assert "import step: reader, requested_unit, warnings; analysis 1: warnings" in assumptions
+
+    gone = _report(tmp_path, "unit_unknown", _analysis(), parameters=step)
+    assert "Import warnings: none." in _text(_import_part(gone))
+    assert "declared in the STEP file" in gone.split("<h2>Assumptions</h2>")[1]
+
+
+def test_the_last_import_step_counts(tmp_path: Path) -> None:
+    analysis = _analysis(_warning("self_crossing"))
+    report = _report(tmp_path, "self_crossing", analysis, first_codes="not_watertight")
+    assert _count_row(report) == "1"
+
+
+def test_a_repeated_code_counts_each_time(tmp_path: Path) -> None:
+    analysis = _analysis(_warning("unit_unknown"), _warning("unit_unknown"))
+    assert _count_row(_report(tmp_path, "unit_unknown,unit_unknown", analysis)) == "2"
+    assert _count_row(_report(tmp_path, "unit_unknown", analysis)) == "2 (read again by analysis 1)"
+
+
+def test_of_two_analyses_at_the_same_time_the_last_one_counts(tmp_path: Path) -> None:
+    analyses = _analysis(_warning("self_crossing")), _analysis(_warning("triangles_turned"))
+    assert _count_row(_report(tmp_path, "", *analyses)) == "1 (read again by analysis 2)"
+
+
+def test_the_hash_decides_and_not_the_path(tmp_path: Path) -> None:
+    analysis = _analysis(_warning("self_crossing"))
+    renamed = analysis.input_model.model_copy(update={"path": "input/other.stl"})
+    analysis = analysis.model_copy(update={"input_model": renamed})
+    assert _count_row(_report(tmp_path, "", analysis)) == "1 (read again by analysis 1)"
