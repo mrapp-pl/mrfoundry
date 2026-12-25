@@ -609,6 +609,19 @@ def test_a_key_that_the_user_types_before_its_number_stays(panel: GatingInputPan
     assert panel.loss.source.is_blank
 
 
+def test_the_numbers_of_a_value_without_its_key_are_not_that_value(
+    panel: GatingInputPanel,
+) -> None:
+    for entry, text in ((panel.loss.number, "0.111"), (panel.loss_min, "0.1")):
+        _retype(panel, entry.edit, text)
+    _retype(panel, panel.loss.source.edit, "FakeMu2000")
+    _retype(panel, panel.loss_max.edit, "0.2")
+    assert "In the fields" not in panel.loss_offer.text()
+    # With the key they are.
+    _retype(panel, panel.loss.source.edit, f"FakeMu2000, {A_KEY}a_loss_coefficient_steel")
+    assert panel.loss_offer.text().startswith("In the fields: 0.111")
+
+
 def _fill_and_save(panel: GatingInputPanel, path: Path) -> None:
     _pick(panel.loss_offer, "steel")
     panel.mold_class.set_choice("sand")
