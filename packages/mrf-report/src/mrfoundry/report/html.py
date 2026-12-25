@@ -1247,6 +1247,10 @@ def _modulus_rows(
                 f"v{_e(current)}); run the analysis again",
             )
         )
+    # Without a voxel in the casting there is no volume, so no method that gave it.
+    volume_method: list[tuple[str, str]] = []
+    if modulus.volume_m3 > 0.0:
+        volume_method.append(("Modulus volume method", _modulus_volume_method(modulus, warnings)))
     return [
         (
             "Solidification modulus",
@@ -1255,7 +1259,7 @@ def _modulus_rows(
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
         *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),
-        ("Modulus volume method", _modulus_volume_method(modulus, warnings)),
+        *volume_method,
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
         ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),
