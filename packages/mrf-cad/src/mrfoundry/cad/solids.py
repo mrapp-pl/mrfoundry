@@ -121,15 +121,15 @@ free-form faces: a tenth of ``STEP_VERIFY_RTOL``, so that two values of the same
 within that. A numerical tolerance, not a physical constant."""
 
 _AREA_MAX_POINTS: Final = 3_000_000
-"""After about how many points of a shape :func:`area_m2` stops splitting and takes what it has,
-so that the integration always ends. Each face has an equal share, but at least
-:data:`_AREA_MIN_POINTS`. The first pass, split at the knots only, is always complete."""
+"""After about how many points of a shape :func:`area_m2` and :func:`center_and_inertia` stop
+splitting and take what they have, so that they always end. Each face has an equal share, but at
+least :data:`_AREA_MIN_POINTS`. The first pass, split at the knots only, is always complete."""
 
 _AREA_MIN_POINTS: Final = 300_000
 """The share of a face in a shape with many faces."""
 
 _AREA_POINTS_AT_ONCE: Final = 100_000
-"""About how many points of a face :func:`area_m2` evaluates in one step, to bound the memory."""
+"""About how many points of a face are evaluated in one step, to bound the memory."""
 
 _SPLINE_ROUNDING: Final = 1e-10
 """Relative difference below which two poles or weights of a spline count as equal."""
@@ -140,6 +140,10 @@ point counts as on the knot."""
 
 _CROSSING_SAMPLES: Final = 9
 """At how many points of a smooth piece of an edge the crossings with the knots are looked for."""
+
+_SAMPLE_SHIFT: Final = 1.0 / math.pi
+"""How far the points along an edge are moved from even spacing, as a share of the spacing. Any
+number that is not a simple fraction does."""
 
 _OUTLINE_GAP: Final = 1e-2
 """How open a wire may be, as a share of the size of its face in the parameters."""
@@ -1191,20 +1195,21 @@ def _face_integral(
     if density.is_constant_in_p:
         outlines = [[outline for wire in outlines for outline in wire]]  # nothing to save below
     wires = [_smooth_parts(wire, density) for wire in outlines]
+    all_parts = max(1, sum(len(parts) for parts in wires))
     face_allowed = allowed
-    allowed /= max(1, sum(len(parts) for parts in wires))
+    allowed /= all_parts
     ends = density.p_knots
     if not density.is_constant_in_p:
         # So that the first pass along the edges takes a quarter of the points at most.
         edge_points = sum(len(parts) for parts in wires) * len(_GAUSS_NODES)
         strips = max_points // (4 * max(1, edge_points) * len(_GAUSS_NODES))
         ends = _strip_ends(density, face_allowed, strips)
-    max_points //= max(1, len(wires))
     closed = _has_wires(face)
     total = np.zeros(())
     for parts in wires:
         if parts:
-            total = total + _enclosed_integral(density, ends, parts, closed, allowed, max_points)
+            share = max_points * len(parts) // all_parts
+            total = total + _enclosed_integral(density, ends, parts, closed, allowed, share)
     return total if density.p_is_u else -total
 
 
@@ -1221,10 +1226,31 @@ def _smooth_parts(wire: list[_Outline], density: _AreaDensity) -> list[_Part]:
             # With both ends: a knot next to an end is not seen by the nodes of the rule.
             cuts: list[float] = []
             if len(density.p_knots) > 2 or len(density.q_knots) > 2:
-                t = np.linspace(low, high, _CROSSING_SAMPLES)
-                cuts = sorted(outline.crossings(t, outline.at(t), density))
+                t = _samples(low, high, _CROSSING_SAMPLES)
+                points = outline.at(t)
+                # One crossing is found between two neighbors, so none may be knots apart.
+                most = _most_knots_between(points, density)
+                if most > 1:
+                    t = _samples(low, high, 2 * most * (_CROSSING_SAMPLES - 1) + 1)
+                    points = outline.at(t)
+                cuts = sorted(outline.crossings(t, points, density))
             parts += [(outline, a, b) for a, b in itertools.pairwise((low, *cuts, high))]
     return parts
+
+
+def _samples(low: float, high: float, count: int) -> _Floats:
+    """``low``, ``high`` and points between them that do not fall on evenly spaced knots, where
+    :meth:`_Outline.crossings` finds none."""
+    inside = (np.arange(1, count - 1) + _SAMPLE_SHIFT) / (count - 1)
+    return np.concatenate(([low], low + (high - low) * inside, [high]))
+
+
+def _most_knots_between(points: _Floats, density: _AreaDensity) -> int:
+    """The largest number of knots of the face, in one direction, between two neighbors."""
+    return max(
+        int(np.abs(np.diff(np.searchsorted(ends[1:-1], points[:, axis]))).max())
+        for axis, ends in enumerate((density.p_knots, density.q_knots))
+    )
 
 
 def _enclosed_integral(

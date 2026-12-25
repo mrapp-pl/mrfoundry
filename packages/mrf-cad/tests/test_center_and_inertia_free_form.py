@@ -24,6 +24,7 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_Transform,
 )
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepLib import BRepLib
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeCone,
     BRepPrimAPI_MakeCylinder,
@@ -32,15 +33,16 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeSphere,
     BRepPrimAPI_MakeTorus,
 )
-from OCP.collections import Array1_gp_Pnt
-from OCP.Geom import Geom_OffsetSurface
+from OCP.collections import Array1_double, Array1_gp_Pnt, Array1_int, Array2_gp_Pnt
+from OCP.Geom import Geom_BSplineSurface, Geom_OffsetSurface
+from OCP.Geom2d import Geom2d_Circle
 from OCP.GeomAPI import GeomAPI_PointsToBSpline
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax2d, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.Standard import Standard_DomainError
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from mrfoundry.cad import solids
 from mrfoundry.cad.solids import area_m2, center_and_inertia, volume_m3
@@ -301,6 +303,57 @@ def test_the_points_of_a_surface_come_from_few_calls_of_occt(
 
         for some, exact in zip(few, every, strict=True):
             np.testing.assert_allclose(some, exact, rtol=0.0, atol=1e-12)
+
+
+def _rough_sheet(spans: int) -> Geom_BSplineSurface:
+    """A sheet 0.2 m wide with evenly spaced knots and a roughness of 0.1 mm."""
+    r = random.Random(1)
+    poles = Array2_gp_Pnt(1, spans + 3, 1, spans + 3)
+    for i in range(spans + 3):
+        for j in range(spans + 3):
+            x_m, y_m = 0.2 * i / (spans + 2), 0.2 * j / (spans + 2)
+            poles.SetValue(i + 1, j + 1, gp_Pnt(x_m, y_m, r.uniform(-1e-4, 1e-4)))
+    knots, counts = Array1_double(1, spans + 1), Array1_int(1, spans + 1)
+    for i in range(spans + 1):
+        knots.SetValue(i + 1, i / spans)
+        counts.SetValue(i + 1, 4 if i in (0, spans) else 1)
+    return Geom_BSplineSurface(poles, knots, knots, counts, counts, 3, 3)
+
+
+@pytest.mark.parametrize("spans", [30, 64])
+def test_a_dense_sheet_is_the_sum_of_its_parts(spans: int) -> None:
+    """The outer edges cross many knots, also where evenly spaced samples would fall on them.
+
+    With nine holes the points ran out before the edges were split there: 3e-5 of the area.
+    """
+    surface = _rough_sheet(spans)
+    whole = BRepBuilderAPI_MakeFace(surface, 1e-7).Face()
+    pierced = BRepBuilderAPI_MakeFace(surface, 1e-7)
+    parts = []
+    for i in range(3):
+        for j in range(3):
+            middle = gp_Pnt2d((i + 0.7) / 3.5, (j + 0.6) / 3.5)
+            circle = Geom2d_Circle(gp_Ax2d(middle, gp_Dir2d(1, 0)), 0.02)
+            edge = BRepBuilderAPI_MakeEdge(circle, surface).Edge()
+            BRepLib.BuildCurves3d_s(edge)
+            wire = BRepBuilderAPI_MakeWire(edge).Wire()
+            parts.append(BRepBuilderAPI_MakeFace(surface, wire).Face())
+            pierced.Add(TopoDS.Wire(wire.Reversed()))
+    parts.append(pierced.Face())
+
+    # Gauss points in every knot cell, on a density that other tests check.
+    density = solids._AreaDensity(BRepAdaptor_Surface(whole, True))
+    nodes, weights = np.polynomial.legendre.leggauss(8)
+    at = ((np.arange(spans)[:, None] + (nodes + 1.0) / 2.0) / spans).ravel()
+    weight = np.tile(weights / (2.0 * spans), spans)
+    whole_m2 = float(weight @ density.at(at, at) @ weight)
+    areas_m2 = np.array([area_m2(part) for part in parts])
+    centers = np.array([_measured(part, True)[0] for part in parts])
+
+    assert areas_m2.sum() == pytest.approx(whole_m2, rel=1e-7)
+    assert area_m2(whole) == pytest.approx(whole_m2, rel=1e-7)
+    center = areas_m2 @ centers / areas_m2.sum()
+    assert np.abs(center - _measured(whole, True)[0]).max() < 1e-8
 
 
 def _body_with_three_holes(seed: int) -> TopoDS_Shape:
