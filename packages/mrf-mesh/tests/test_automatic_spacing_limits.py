@@ -18,6 +18,7 @@ from mrfoundry.mesh import (
     ReferencePlane,
     generate_voxel_grid,
 )
+from mrfoundry.mesh import alignment as alignment_module
 from mrfoundry.mesh.alignment import AXES, _aligned_spacing, layout_voxel_grid
 from mrfoundry.mesh.generate import MIN_REFINEMENT_RATIO, WALL_ESTIMATE_QUANTITY, _fit_cell_limit
 
@@ -175,6 +176,35 @@ def test_aligned_spacing_takes_the_fewest_cells_along_the_axis_of_the_plane(
         for cells in range(5, round(0.1 / aligned)):
             with pytest.raises(ValueError, match="cannot lie on voxel"):
                 layout_voxel_grid(bounds, 0.1 / cells, alignment)
+
+
+@pytest.mark.parametrize("block", [alignment_module._COUNT_BLOCK, 3])
+def test_aligned_spacing_takes_the_first_cell_count_that_the_layout_takes(
+    block: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Planes at a fraction of the box, rounded to a micrometer: some miss the grid of the
+    # coarsest spacing and meet it within the coordinate band of a finer one.
+    monkeypatch.setattr(alignment_module, "_COUNT_BLOCK", block)
+    rng = np.random.default_rng(5)
+    bounds = np.array([[0.0, 0.0, 0.0], [0.1, 0.07, 0.05]])
+
+    def takes(cells: int, alignment: Alignment) -> bool:
+        try:
+            layout_voxel_grid(bounds, 0.1 / cells, alignment)
+        except ValueError:
+            return False
+        return True
+
+    for case in range(60):
+        parts = int(rng.integers(12, 60))
+        coordinate_m = round(0.1 * int(rng.integers(1, parts)) / parts, 6)
+        plane = ReferencePlane("p", "x", coordinate_m, list(PlanePlacement)[case % 2])
+        alignment = Alignment.with_bounding_box(plane)
+        cells = next((n for n in range(5, 200) if takes(n, alignment)), None)
+        if cells is None:
+            continue
+        expected_m = 0.02 if cells == 5 else 0.1 / cells
+        assert _aligned_spacing(bounds, 0.02, alignment, 10**9) == pytest.approx(expected_m)
 
 
 def test_aligned_spacing_keeps_a_spacing_that_already_works() -> None:

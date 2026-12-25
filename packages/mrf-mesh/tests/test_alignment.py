@@ -97,6 +97,27 @@ def test_reference_plane_on_voxel_faces_in_a_generated_grid() -> None:
     assert centers[k] - plane.coordinate_m == pytest.approx(0.5 * grid.spacing_m[2], rel=1e-9)
 
 
+def test_a_placement_given_as_text_is_the_placement() -> None:
+    # As read back from a provenance record. 20 mm voxels with a center at 0 have faces at
+    # -10, -30 and -50 mm, and the box starts at -50 mm. With a face at 0 it would be -60 mm.
+    plane = ReferencePlane("symmetry_x", "x", 0.0, "voxel_centers")  # type: ignore[arg-type]
+    assert plane.placement is PlanePlacement.VOXEL_CENTERS
+    layout = layout_voxel_grid(BOUNDS, 0.02, Alignment.reference_planes(plane))
+    assert layout.origin_m[0] == pytest.approx(-0.05 - 0.02)
+
+
+@pytest.mark.parametrize("plane_m", [-0.03, 0.0, 0.01, 0.05])
+def test_a_box_that_starts_on_a_grid_face_gets_no_extra_layer(plane_m: float) -> None:
+    # 10 mm voxels with faces at whole centimeters: 4 cells from 0 to 40 mm and the padding,
+    # also where rounding puts the start of the box just below the face.
+    alignment = Alignment.reference_planes(ReferencePlane("p", "x", plane_m))
+    for noise_m in (-1e-10, 0.0, 1e-10):
+        bounds = np.array([[noise_m, 0.0, 0.0], [0.04, 0.04, 0.04]])
+        layout = layout_voxel_grid(bounds, 0.01, alignment)
+        assert layout.shape == (6, 6, 6)
+        assert layout.origin_m[0] == pytest.approx(-0.01)
+
+
 def test_plane_outside_the_bounding_box_still_sets_the_phase() -> None:
     plane = ReferencePlane("datum", "y", 1.2345)
     layout = layout_voxel_grid(BOUNDS, 0.01, Alignment.reference_planes(plane))
@@ -131,6 +152,14 @@ def test_float32_bounds_give_the_float64_layout(alignment: Alignment) -> None:
     assert np.all(np.abs(np.subtract(layout.spacing_m, exact.spacing_m)) <= band_m)
 
 
+def test_the_coordinate_band_does_not_depend_on_the_side_of_zero() -> None:
+    # 32 float32 ulps (2**-23) of 0.5 m, in voxels of 1, 2 and 4 mm.
+    expected = 32.0 * 2.0**-23 * 0.5 / np.array([0.001, 0.002, 0.004])
+    for coordinate_m in (0.5, -0.5):
+        band = coordinate_band_voxels(coordinate_m, (0.001, 0.002, 0.004))
+        np.testing.assert_allclose(band, expected, rtol=1e-12)
+
+
 def test_an_overshoot_beyond_the_band_still_adds_a_cell() -> None:
     bounds = np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
     band_m = float(coordinate_band_voxels(0.1, 0.01)[0]) * 0.01
@@ -162,15 +191,24 @@ def test_invalid_alignment_and_layout_input() -> None:
         ReferencePlane("c", "x", float("nan"))
     with pytest.raises(ValueError, match="name"):
         ReferencePlane("", "x", 0.0)
-    for bad in (0.0, -0.01, float("nan"), (0.01, 0.0, 0.01)):
+    for bad in (0.0, -0.01, float("nan"), (0.01, 0.0, 0.01), (0.01, 0.01, float("inf"))):
         with pytest.raises(ValueError, match="spacing"):
             layout_voxel_grid(BOUNDS, bad, Alignment.none())
     with pytest.raises(ValueError, match="padding"):
         layout_voxel_grid(BOUNDS, 0.01, Alignment.none(), padding_voxels=0)
     with pytest.raises(ValueError, match="positive extent"):
         layout_voxel_grid(BOUNDS[::-1], 0.01, Alignment.none())
+    flat = BOUNDS.copy()
+    flat[1, 2] = flat[0, 2]  # no extent on one axis only
+    with pytest.raises(ValueError, match="positive extent"):
+        layout_voxel_grid(flat, 0.01, Alignment.none())
     with pytest.raises(ValueError, match="2 x 3"):
         layout_voxel_grid(BOUNDS[0], 0.01, Alignment.none())
+    for value in (float("nan"), float("inf")):
+        unbounded = BOUNDS.copy()
+        unbounded[1, 0] = value
+        with pytest.raises(ValueError, match="finite 2 x 3"):
+            layout_voxel_grid(unbounded, 0.01, Alignment.none())
 
 
 def test_alignment_provenance() -> None:

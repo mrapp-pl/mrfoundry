@@ -488,6 +488,17 @@ def test_a_triangle_whose_edge_functions_overflow_raises(
 
 
 @pytest.mark.filterwarnings("error")
+def test_one_triangle_out_of_range_is_not_hidden_by_the_others() -> None:
+    wide = np.concatenate([_FLAT_TRIANGLE_M, _wide_triangle(1e300)])
+    with pytest.raises(ValueError, match="edge functions of a triangle"):
+        voxelize_triangles(wide, _SMALL_LAYOUT)
+    far = np.concatenate([_FLAT_TRIANGLE_M, _FLAT_TRIANGLE_M])
+    far[1, 2, 2] = 1e306  # 5e308 voxels of 2 mm
+    with pytest.raises(ValueError, match="voxel coordinates .* on the z axis"):
+        voxelize_triangles(far, _SMALL_LAYOUT)
+
+
+@pytest.mark.filterwarnings("error")
 def test_a_wide_triangle_whose_edge_functions_stay_finite_still_fills() -> None:
     """The check of issue #1656 is no size limit: finite edge functions fill as before.
 
@@ -659,6 +670,19 @@ def test_stl_file_gives_the_float64_mask(unit: str, tmp_path: Path) -> None:
     exact = generate_voxel_grid(mesh, 2 * MM).grid
     read_back = generate_voxel_grid(_via_stl_file(mesh, tmp_path, unit), 2 * MM).grid
     assert read_back.mask_sha256 == exact.mask_sha256
+
+
+def test_the_band_is_that_of_the_model_unless_a_larger_coordinate_is_given() -> None:
+    # Centers 1 um below 1, 3, 5, 7 and 9 mm around a box from 1 to 9 mm: the first one is
+    # outside. The band of 9 mm is 0.03 um, the one of 1 m is 3.8 um.
+    triangles_m = _box_mesh().triangles_m
+    layout = GridLayout((-1e-6,) * 3, (0.002,) * 3, (5, 5, 5), NONE, 1)
+    expected = np.zeros((5, 5, 5), dtype=bool)
+    expected[1:, 1:, 1:] = True
+    np.testing.assert_array_equal(voxelize_triangles(triangles_m, layout).mask, expected)
+    np.testing.assert_array_equal(fill_material(triangles_m, layout).grid.mask, expected)
+    wider = fill_material(triangles_m, layout, largest_coordinate_m=1.0)
+    np.testing.assert_array_equal(wider.grid.mask, expected[::-1, ::-1, ::-1])
 
 
 def test_a_face_moved_by_more_than_the_band_still_moves_the_layer() -> None:
