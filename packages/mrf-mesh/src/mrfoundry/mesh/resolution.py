@@ -729,8 +729,8 @@ def _sorted_candidates(
     is_candidate = np.empty(field.shape, dtype=bool)
     # Compared in float64 whatever the field holds, one layer of the grid at a time.
     for index, layer in enumerate(highest):
-        # Equally deep neighbors differ by rounding.
-        rounded = layer.astype(np.float64) * (1.0 - DISTANCE_FIELD_RTOL)
+        rounded = layer.astype(np.float64)
+        rounded *= 1.0 - DISTANCE_FIELD_RTOL  # equally deep neighbors differ by rounding
         np.less_equal(rounded, field[index], out=is_candidate[index])
     del highest
     is_candidate &= mask

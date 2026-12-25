@@ -168,8 +168,8 @@ Memory. The working memory of a pass that grows with the grid is bounded by
 * ridge test of the thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`): the
   field and the grid mask (at most 9: a field given by a caller is float64, the one computed
   here is float32, which takes 4 less) plus either the maximum filter, of the type of the
-  field, and a mask (at most 9) or four 8-byte arrays of the candidates while they are sorted
-  (``32 c``): at most 41.
+  field, a mask and one float64 layer of the grid (at most 9 and 8 / nx) or four
+  8-byte arrays of the candidates while they are sorted (``32 c``): at most 41.
 
 So 1e8 cells need at most 4.1 GB. Measured with ``tracemalloc`` (the larger of the fill and
 the thinnest-wall estimate, their fixed parts included): 17 bytes per cell for a 128-voxel

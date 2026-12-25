@@ -398,7 +398,8 @@ per grid cell more for a field that is not 0 outside the solid, less than the lo
 adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
 0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
 measured to the surface it also runs the distance transform of the grid: about 9 bytes per grid
-cell together with the estimate, and the time of one ``edt`` call more.
+cell together with the estimate, plus the same 16 bytes per local maximum, and the time of one
+``edt`` call more.
 
 The surface mesh is read only when voxels without a face link touch and the mesh has several
 shells. Most of the time goes into finding the triangles of different shells whose bounding boxes
