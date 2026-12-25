@@ -110,6 +110,10 @@ Warnings (rule 11)
   end is more than :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` below the
   upper one, that is when ``U/(A + U)`` exceeds it. For the whole casting that is the share of
   the casting surface; for a small zone it is much larger than that share.
+  When the triangles of the model are not consistently oriented, the voxel grid is empty where
+  bodies overlap, whatever its spacing. ``V`` then misses metal as well, so the modulus can be
+  too large or too small; the warning says so and asks to repair the orientation, not for a
+  finer spacing (:data:`MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY`, issue #2571).
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -245,6 +249,7 @@ __all__ = [
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
+    "MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
@@ -317,6 +322,13 @@ MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: Final = "modulus_unattributed_surface_fra
 from the cooling area of the region. Its value is the largest share of that area that can be
 missing, ``U/(A + U)`` (module docstring, "Warnings"); where the modulus is undefined, the share
 of the casting surface."""
+
+MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY: Final = (
+    "modulus_unattributed_surface_unknown_orientation"
+)
+"""Quantity of the same warning, with the same value, for a model whose triangles are not
+consistently oriented. It has its own name because the advice differs, so that a stored warning
+tells which one holds without its text."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -730,6 +742,25 @@ def _unattributed_surface_warning(
         return None
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     allowed = f"(at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed)"
+    valid_range = ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1")
+    if volumes.fallback is VolumeFallback.UNKNOWN_ORIENTATION:
+        surface = (
+            f"{share_text} of the casting surface"
+            if modulus_m is None
+            else f"up to {share_text} of the cooling surface of region {region}"
+        )
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+            value=share,
+            valid_range=valid_range,
+            message=(
+                f"the modulus is unreliable: {surface} has no voxel of a region within one voxel "
+                f"{allowed} and is not counted; the triangles of the model are not consistently "
+                "oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, "
+                "and the modulus can be too large or too small; repair the orientation in CAD"
+            ),
+        )
     if modulus_m is None:
         text = (
             f"the modulus may be too large: {share_text} of the casting surface has no voxel of "
@@ -750,7 +781,7 @@ def _unattributed_surface_warning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         value=share,
-        valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+        valid_range=valid_range,
         message=f"{text}; give a finer voxel spacing",
     )
 
