@@ -5,6 +5,7 @@ and source keys that name no real source. The numbers come from ``calculate_gati
 check that the section shows them, not the physics of the model.
 """
 
+import ast
 import dataclasses
 import html
 import inspect
@@ -17,6 +18,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis import fill_profile, gating_inputs
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
@@ -24,6 +26,8 @@ from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.report import gating_section
 from mrfoundry.report import html as report_html
 from mrfoundry.report.gating_section import render_gating_section
+from mrfoundry.rules import fill_profile as fill_profile_rules
+from mrfoundry.rules import gating as gating_rules
 from mrfoundry.rules.gating import POUR_TIME_CHART_MASS_QUANTITY
 from mrfoundry.workflow import gating
 from mrfoundry.workflow.gating import (
@@ -409,6 +413,41 @@ def test_an_ingate_above_the_limit_is_marked() -> None:
     assert [row[-1] for row in fast[header + 1 : header + 3]] == ["no", "yes"]
 
 
+@pytest.mark.parametrize("for_print", [False, True], ids=["screen", "print"])
+@pytest.mark.parametrize(
+    ("factor", "verdict"), [(1.0 - 4e-7, "yes"), (1.0 + 4e-7, "no"), (1.0, "no")]
+)
+def test_a_velocity_reads_as_its_limit_only_when_it_is_equal(
+    factor: float, verdict: str, for_print: bool
+) -> None:
+    inputs = _inputs()
+    sizing = _calculate(inputs).value.sizing
+    assert sizing is not None
+    assert sizing.velocities is not None
+    velocity = sizing.velocities.ingates[0].velocity_m_per_s
+    limit = velocity * factor
+    inputs = _inputs(
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(limit, ("FakeLimit2000",)), verified=True
+        )
+    )
+    token = report_html._FOR_PRINT.set(for_print)
+    try:
+        out = _render(inputs)
+    finally:
+        report_html._FOR_PRINT.reset(token)
+    row = next(row for row in _parsed(out).rows if row[0] == "1" and row[-1] in ("yes", "no"))
+    shown = float(row[-2].split()[0])
+    assert row[-1] == verdict
+    assert f"{limit!r} m/s" in out
+    if factor == 1.0:
+        assert shown == float(f"{limit:.6g}")
+    else:
+        assert f"{velocity:.6g}" == f"{limit:.6g}"  # six digits would hide the difference
+        assert shown != float(f"{limit:.6g}")
+        assert (shown > limit) is (verdict == "yes")
+
+
 @pytest.mark.parametrize("area", [None, 8e-4], ids=["area from the ratio", "entered area"])
 def test_a_left_out_ingate_keeps_its_row_without_a_flow(area: float | None) -> None:
     ingates = (IngateInput((0.0, 0.05, 0.08), area), IngateInput((0.2, 0.05, 0.0), area))
@@ -767,6 +806,123 @@ def test_all_warnings_are_shown_in_full() -> None:
         assert f"<strong>{warning.code.value}</strong>: {html.escape(warning.message)}" in out
         assert f"quantity {warning.quantity}" in out
     assert "value 0.7; valid range [0.4, 0.6]" in out
+
+
+_UNITS_OF_QUANTITIES = {
+    # rules
+    "casting_height_above_gate_m": "m",
+    "choke_element": None,
+    "filter_capacity_kg_per_m2": "kg/m2",
+    "filter_position": None,
+    "filter_to_choke_ratio": None,
+    "gating_ratio": None,
+    "gravity_m_per_s2": "m/s2",
+    "head_m": "m",
+    "head_to_casting_height_above_gate_ratio": None,
+    "ingate_velocity_limit_m_per_s": "m/s",
+    "ingate_velocity_m_per_s": "m/s",
+    "loss_coefficient": None,
+    "mold_class": None,
+    "pour_time_chart": None,
+    "pour_time_chart_mass_kg": "kg",
+    "pour_time_coefficient_s_per_sqrt_kg": "s/kg^0.5",
+    "riser_top_height_above_gate_m": "m",
+    "runner_type": None,
+    "velocity_reducer": None,
+    # geometry
+    "cumulative_volumes_m3": "m3",
+    "effective_head_error_bound": None,
+    # workflow
+    "density_liquid_kg_per_m3": "kg/m3",
+    "density_solid_kg_per_m3": "kg/m3",
+    "entered_ingate_area_m2": "m2",
+    "entered_ingate_area_on_casting_m2": "m2",
+    "gross_poured_mass_kg": "kg",
+    "ingate_level_above_gate_m": "m",
+    "ingate_level_above_metal_m": "m",
+    "loss_coefficient_effective_head_method": None,
+    "open_ingate_area_m2": "m2",
+    "riser_volumes_m3": "m3",
+}
+"""The unit of every quantity that a warning of the calculation can name; ``None`` without a
+dimension."""
+
+
+_WARNING_MODULES = (gating_rules, fill_profile_rules, fill_profile, gating_inputs, gating)
+"""The modules whose steps give the warnings of a gating calculation."""
+
+
+def test_every_gating_warning_names_its_quantity_by_a_constant() -> None:
+    """Otherwise the next test, which goes through the constants, would miss a warning."""
+    for module in _WARNING_MODULES:
+        for node in ast.walk(ast.parse(inspect.getsource(module))):
+            if isinstance(node, ast.keyword) and node.arg == "quantity":
+                name = ast.unparse(node.value)
+                # "quantity" is the parameter of a helper, whose calls are checked here too.
+                assert name == "quantity" or name.endswith("_QUANTITY"), (module.__name__, name)
+
+
+def test_every_quantity_of_a_gating_warning_has_its_unit() -> None:
+    """When the first assertion fails, a quantity is new or renamed: add it with its unit."""
+    quantities = {
+        value
+        for module in _WARNING_MODULES
+        for name, value in vars(module).items()
+        if name.endswith("_QUANTITY")
+    }
+    assert quantities == set(_UNITS_OF_QUANTITIES)
+    for quantity, unit in _UNITS_OF_QUANTITIES.items():
+        warning = RuleWarning(
+            code=WarningCode.MISSING_SOURCE, message="fictitious", quantity=quantity, value=2.0
+        )
+        assert gating_section._stored_form(warning).unit == unit, quantity
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    ["m", "fictitious", "x_per_m", "x_kg_per_m_s", "x_w_per_m2_k", "x_k_per_sqrt_s", "x_mm", "x_M"],
+)
+def test_a_name_without_a_known_unit_gets_none(quantity: str) -> None:
+    assert gating_section._unit_of_name(quantity) is None
+
+
+def test_the_values_of_warnings_without_a_range_have_their_unit() -> None:
+    no_source = SourcedValue(8000.0, ())
+    inputs = _inputs(
+        metal_level_m=0.09,
+        density_liquid_kg_per_m3=no_source,
+        density_solid_kg_per_m3=no_source,
+        gravity_m_per_s2=SourcedValue(10.0, ()),
+        pour_time=SqrtMassPourTime(
+            coefficient_s_per_sqrt_kg=SourcedValue(1.6, ()), mass_basis="gross_poured"
+        ),
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(0.5, ()), verified=False
+        ),
+        filters=FilterInput(
+            count=1,
+            capacity_kg_per_m2=SourcedValue(10_000.0, ()),
+            filter_to_choke_ratio=SourcedValue(4.0, ()),
+        ),
+        ingates=(IngateInput((0.0, 0.05, 0.05)), IngateInput((0.2, 0.05, 0.05))),
+    )
+    result = _calculate(inputs)
+    out = render_gating_section(inputs, result)
+    for warning in result.warnings:
+        if warning.valid_range is None and warning.value is not None:
+            unit = _UNITS_OF_QUANTITIES[warning.quantity]
+            end = "</span>" if unit is None else f" {unit}</span>"
+            assert re.search(rf"quantity {warning.quantity}; value [0-9.]+{re.escape(end)}", out), (
+                warning.quantity
+            )
+    for text in (
+        "quantity gross_poured_mass_kg; value 25 kg<",
+        "quantity density_solid_kg_per_m3; value 8000 kg/m3<",
+        "quantity ingate_level_above_gate_m; value 0.05 m<",
+        "quantity riser_volumes_m3; value 0.0005 m3<",
+        "quantity filter_to_choke_ratio; value 4<",
+    ):
+        assert text in out
 
 
 def test_a_warning_with_an_open_range_and_no_finite_value() -> None:
