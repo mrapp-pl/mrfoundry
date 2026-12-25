@@ -27,11 +27,12 @@ from mrfoundry.workflow import (
     calculate_gating,
 )
 
-# The largest deviation in a study of 20 castings and 660 comparisons was 6e-16.
+# Rounding only: the largest deviation measured in these tests was below 1e-14.
 RTOL = 1e-12
 
 SIZE_M = 2.0**-8
-# An angle with a foot, without any symmetry, so that the metal level rises unevenly.
+# An angle with a foot, without any symmetry. Its upright part is tapered (see casting), so that
+# the level of the metal cuts oblique triangles too.
 BOXES = [((0, 0, 0), (20, 8, 6)), ((0, 0, 0), (6, 8, 20)), ((0, 0, 0), (6, 14, 6))]
 UP = np.array((0.0, 0.0, 1.0))
 GRAVITY_M_PER_S2 = 9.8
@@ -46,7 +47,10 @@ def value(number: float) -> SourcedValue:
 def casting() -> SurfaceMesh:
     boxes: Any = [tuple(tuple(SIZE_M * v for v in corner) for corner in box) for box in BOXES]
     mesh = t0.boxes_union_mesh(boxes)
-    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    corners = np.array(mesh.vertices)
+    top = corners[:, 2] == corners[:, 2].max()
+    corners[top, :2] *= 0.5
+    return SurfaceMesh.from_arrays(corners, mesh.faces)
 
 
 def scaled_casting(scale: float) -> SurfaceMesh:
@@ -85,7 +89,7 @@ def inputs(*, scale: float = 1.0, pour_time_s: float | None = None) -> GatingInp
             IngateInput((3.0 * length_m, 14.0 * length_m, 4.0 * length_m)),
         ],
         riser_volumes_m3=(1e-4 * scale**3,),
-        filters=FilterInput(count=1, filter_to_choke_ratio=value(3.0)),
+        filters=FilterInput(count=1, filter_to_choke_ratio=value(4.0)),
     )
 
 
@@ -107,10 +111,7 @@ def calculated(mesh: SurfaceMesh, given: GatingInputs, up: Any = UP) -> dict[str
         "ingate_area_m2": sizing.areas.ingate_total_m2,
         "filter_area_m2": sizing.filters.required_m2,
         "velocity_m_per_s": [i.velocity_m_per_s for i in sizing.velocities.ingates],
-        # A velocity can pass its limit when it changes; all other warnings must stay.
-        "warnings": sorted(
-            (w.code, w.quantity) for w in result.warnings if "ingate_velocity" not in w.quantity
-        ),
+        "warnings": sorted((w.code, w.quantity) for w in result.warnings),
     }
 
 

@@ -1816,6 +1816,29 @@ def _scaled_materials(
     )
 
 
+def _frozen_t(size: float, materials: dict[str, ResolvedMaterial]) -> SolidificationRun:
+    """A T of two blocks, so that the cells differ, with every length times ``size``."""
+
+    def corner(x: float, y: float, z: float) -> tuple[float, float, float]:
+        return size * x, size * y, size * z
+
+    mesh = t0.boxes_union_mesh(
+        [
+            (corner(0.0, 0.0, 0.0), corner(0.08, 0.04, 0.03)),
+            (corner(0.02, 0.0, 0.0), corner(0.05, 0.04, 0.07)),
+        ]
+    )
+    return run_solidification(
+        SurfaceMesh.from_arrays(mesh.vertices, mesh.faces),
+        inputs(
+            settings=RunSettings(end_time_s=1e4, stop_when_solid=True),
+            sand_thickness_m=0.03 * size,
+            spacing_m=SPACING_M * size,
+            materials=materials,
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     ("scale", "factors", "time_factor"),
     [
@@ -1830,29 +1853,9 @@ def _scaled_materials(
 def test_every_time_follows_the_laws_of_heat_conduction(
     scale: float, factors: dict[str, float], time_factor: float
 ) -> None:
-    # The equation has one time, x**2 * rho * c / k. A T of blocks, so that the cells differ.
-    def frozen(size: float, materials: dict[str, ResolvedMaterial]) -> SolidificationRun:
-        def corner(x: float, y: float, z: float) -> tuple[float, float, float]:
-            return size * x, size * y, size * z
-
-        mesh = t0.boxes_union_mesh(
-            [
-                (corner(0.0, 0.0, 0.0), corner(0.08, 0.04, 0.03)),
-                (corner(0.02, 0.0, 0.0), corner(0.05, 0.04, 0.07)),
-            ]
-        )
-        return run_solidification(
-            SurfaceMesh.from_arrays(mesh.vertices, mesh.faces),
-            inputs(
-                settings=RunSettings(end_time_s=1e4, stop_when_solid=True),
-                sand_thickness_m=0.03 * size,
-                spacing_m=SPACING_M * size,
-                materials=materials,
-            ),
-        )
-
-    base = frozen(1.0, _scaled_materials())
-    other = frozen(scale, _scaled_materials(**factors))
+    # The equation has one time, x**2 * rho * c / k.
+    base = _frozen_t(1.0, _scaled_materials())
+    other = _frozen_t(scale, _scaled_materials(**factors))
     times_s = base.result.solidification_time_s
     assert np.nanmax(times_s) > 2.0 * np.nanmin(times_s)
     # Measured: 0 for the factors of 2 and 1e-15 for 1.7.
@@ -1860,6 +1863,16 @@ def test_every_time_follows_the_laws_of_heat_conduction(
         other.result.solidification_time_s, time_factor * times_s, rtol=1e-12
     )
     assert quantities(other) == quantities(base)
+
+
+def test_the_contact_takes_part_in_the_law_of_the_lengths() -> None:
+    # With the same contact a larger casting is held back less by it, so its times grow by less
+    # than the square of the lengths. Without this the law above would also hold for a run that
+    # ignores the contact. Measured: 3.51 to 3.79 times.
+    materials = _scaled_materials()
+    base, other = _frozen_t(1.0, materials), _frozen_t(2.0, materials)
+    ratio = other.result.solidification_time_s / base.result.solidification_time_s
+    assert np.nanmax(ratio) < 3.9
 
 
 def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:

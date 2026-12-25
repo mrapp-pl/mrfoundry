@@ -24,12 +24,13 @@ from mrfoundry.workflow import analyze_casting_model, analyze_hot_spots, import_
 
 VOXEL_M = 2.0**-8  # about 3.9 mm
 
-# Relative tolerances. In a study of 20 castings the largest deviations of sums were 3e-14 and
-# those of radii 6e-9: the distance field is single precision (eps 1.2e-7).
+# Relative tolerances. The largest deviations measured here were 1.2e-13 for sums and 4.5e-8 for
+# radii. The distance field is single precision, and two of its roundings make 1.2e-7.
 SUM_RTOL = 1e-12
 FIELD_RTOL = 2e-7
-# STL holds single precision. Measured: 3e-7 at most.
-STL_RTOL = 1e-5
+# STL holds single precision. The coordinates are exact in it in m, cm and mm, but not in inches:
+# there the largest deviation measured was 8e-8.
+STL_RTOL = 1e-6
 
 CASTINGS = {
     # No symmetry at all, one hot spot.
@@ -64,10 +65,11 @@ def moved(mesh: SurfaceMesh, scale: float = 1.0, shift_m: Any = (0.0, 0.0, 0.0))
 def analyzed(mesh: SurfaceMesh, spacing_m: float = VOXEL_M) -> dict[str, Any]:
     whole = analyze_casting_model(mesh, spacing_m)
     found = analyze_hot_spots(whole, mesh)
+    zones = sorted(found.zones, key=lambda zone: zone.volume_m3)  # the zones differ in volume
 
     def of_zones(name: str) -> NDArray[np.float64]:
-        values = [getattr(zone, name) for zone in found.zones]
-        return np.sort(np.array([math.nan if v is None else v for v in values]))
+        values = [getattr(zone, name) for zone in zones]
+        return np.array([math.nan if v is None else v for v in values])
 
     return {
         "mask": whole.analysis.field.grid.mask,
