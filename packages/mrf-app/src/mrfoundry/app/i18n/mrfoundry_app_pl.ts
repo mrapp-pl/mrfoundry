@@ -3361,6 +3361,25 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
 </context>
 <context>
+    <name>MoldTypeBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Mold type of the profile</source>
+        <translation>Typ formy z profilu</translation>
+    </message>
+    <message>
+        <source>The choice of the mold type {mold_type} was cleared, because it did not belong to the loaded profile or did not fit the kind of mold.</source>
+        <translation>Wybór typu formy {mold_type} został usunięty, bo ten typ nie należał do wczytanego profilu albo nie pasował do rodzaju formy.</translation>
+    </message>
+    <message>
+        <source>The mold type only selects which values are offered. It is not an input of the calculation and is not saved in the file.</source>
+        <translation>Typ formy decyduje tylko o tym, które wartości są proponowane. Nie jest daną do obliczeń i nie jest zapisywany w pliku.</translation>
+    </message>
+</context>
+<context>
     <name>OfferBox</name>
     <message>
         <source>(not chosen)</source>
@@ -3387,8 +3406,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>W polach: {value}</translation>
     </message>
     <message>
-        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
-        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs and mold type. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych i typu formy. Sprawdź, czy nadal obowiązuje.</translation>
     </message>
     <message>
         <source>Chosen, not in the fields: {value}</source>
@@ -3403,8 +3422,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie zaproponowano:</translation>
     </message>
     <message>
-        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
-        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+        <source>Not offered, because the profile states it for one of its mold types that is not chosen: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie wybrano: {entries}</translation>
     </message>
     <message>
         <source>high</source>
