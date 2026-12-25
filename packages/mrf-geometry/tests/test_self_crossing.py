@@ -7,6 +7,7 @@ angle share a cube with the edge length of the section.
 import itertools
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path as FilePath
 from typing import Any
 
 import numpy as np
@@ -22,6 +23,7 @@ from mrfoundry.geometry import (
     self_crossing,
 )
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
+from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.geometry.self_crossing import SelfCrossing, find_self_crossings
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.project import ProvenanceStep
@@ -110,6 +112,24 @@ def test_the_import_names_the_crossing_and_the_volume_is_withheld() -> None:
     assert "(0.000232 m3) counts about 8e-06 m3 more than once," in warning.message
     assert "into one solid in CAD" in warning.message
     assert "merge the bodies" not in warning.message
+
+
+@pytest.mark.parametrize("twisted", [False, True], ids=["crossed", "inside_out"])
+def test_a_turned_triangle_does_not_hide_the_crossing(tmp_path: FilePath, twisted: bool) -> None:
+    """The reader turns the triangle back first, so the crossing can be checked."""
+    clean = _bar((*LOOP, (0.1, -0.08)), twisted=twisted)
+    triangles = np.array(clean.faces)
+    triangles[7] = triangles[7, ::-1]
+    path = tmp_path / "bar.stl"
+    trimesh.Trimesh(clean.vertices_m, triangles, process=False).export(path)
+
+    read = StlReader().read(path, "m")
+
+    assert [warning.code for warning in read.warnings] == [
+        ImportWarningCode.TRIANGLES_TURNED,
+        ImportWarningCode.SELF_CROSSING,
+    ]
+    assert read.mesh.volume_m3 == pytest.approx(clean.volume_m3, rel=1e-6)
 
 
 @pytest.mark.parametrize("end_m", [0.02, 0.01], ids=["apart", "touching"])

@@ -1051,6 +1051,43 @@ def test_bodies_that_do_not_meet_as_drawn_give_warnings(
     assert all("'chill 1'" in w.message for w in found)
 
 
+def test_a_gap_in_the_casting_model_and_gaps_to_other_bodies_give_one_warning_each() -> None:
+    # The casting model holds two bodies 2 mm apart, a chill lies 2 mm below the first one and a
+    # riser 2 mm above the second one: three gaps, all narrower than a voxel (10 mm).
+    gap_m = 0.002
+    low, high = CUBE.mesh.bounds_m
+    size_m = 0.045
+    second_m = high[0] + gap_m
+    second = box((second_m, low[1], low[2]), (second_m + size_m, high[1], high[2]))
+    casting = SurfaceMesh.from_arrays(
+        np.concatenate([CUBE.mesh.vertices_m, second.vertices_m]),
+        np.concatenate([CUBE.mesh.faces, second.faces + len(CUBE.mesh.vertices_m)]),
+    )
+    chill = MoldAssemblyBody(
+        "chill 1",
+        BodyRole.CHILL,
+        box((low[0], low[1], low[2] - gap_m - 0.02), (high[0], high[1], low[2] - gap_m)),
+        SAND,
+    )
+    riser = MoldAssemblyBody(
+        "riser 1",
+        BodyRole.RISER,
+        box(
+            (second_m, low[1], high[2] + gap_m),
+            (second_m + size_m, high[1], high[2] + gap_m + 0.02),
+        ),
+    )
+    run = run_solidification(casting, inputs(bodies=(chill, riser), sand_thickness_m=0.04))
+
+    joined = [w for w in run.warnings if w.quantity == "joined_body_pairs"]
+    assert [w.value for w in joined] == [1.0]
+    assert "separate bodies of the casting model (1 pair)" in joined[0].message
+    gaps = [w for w in run.warnings if "domain_body_gap" in str(w.quantity)]
+    assert sum(w.value or 0.0 for w in gaps) == 2.0
+    text = " ".join(w.message for w in gaps)
+    assert text.count("'casting' and 'chill 1'") == text.count("'casting' and 'riser 1'") == 1
+
+
 @pytest.mark.parametrize("role", [BodyRole.CHILL, BodyRole.SLEEVE, BodyRole.CORE])
 def test_every_body_that_is_not_metal_needs_a_material(role: BodyRole) -> None:
     with pytest.raises(MissingInputsError) as caught:
@@ -1392,7 +1429,18 @@ def test_a_run_without_an_occasion_for_it_does_not_warn() -> None:
         sand_thickness_m=0.1,
         spacing_m=0.005,
     )
-    assert found == {f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k"}
+    # The alloy freezes at one temperature, so no grid resolves its freezing zone.
+    assert found == {
+        f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k",
+        "freezing_zone_voxels",
+    }
+
+
+def test_a_thin_freezing_zone_reaches_the_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    assert "freezing_zone_voxels" in _warned(settings=settings)
+    gentle = {**by_id(tabulated(), mold(), contact(20.0))}
+    assert "freezing_zone_voxels" not in _warned(settings=settings, materials=gentle)
 
 
 def test_a_table_that_does_not_cover_the_run_is_an_error() -> None:
@@ -2007,7 +2055,7 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
             run.result.outputs[0].temperature_k, default.result.outputs[0].temperature_k
         )
     assert threads.estimate.memory_bytes == default.estimate.memory_bytes
-    # 74 bytes per cell in place of 121.
+    # 75 bytes per cell in place of 122.
     saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
     assert saved == 47 * default.estimate.cells
     assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (
@@ -2042,6 +2090,95 @@ def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
     assert "needs 12 time steps" in message
     assert "take about" in message
     assert "at most" not in message
+
+
+def _scaled_materials(
+    *, conductivity: float = 1.0, heat: float = 1.0, contact_h: float = 1.0
+) -> dict[str, ResolvedMaterial]:
+    """Alloy, sand and contact with these factors, and with tables that bend."""
+
+    def body(name: str, k: float, c_p: float, *extra: dict[str, Any], **fields: Any) -> Any:
+        entries = [
+            entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
+            entry(
+                "specific_heat_j_per_kg_k",
+                {200.0: c_p * heat, 900.0: 1.5 * c_p * heat, 2500.0: 1.5 * c_p * heat},
+            ),
+            entry(
+                "thermal_conductivity_w_per_m_k",
+                {200.0: k * conductivity, 900.0: 0.75 * k * conductivity, 2500.0: k * conductivity},
+            ),
+            *extra,
+        ]
+        return material(name, entries, **fields)
+
+    latent = entry("latent_heat_j_per_kg", 5e4 * heat)
+    melting = entry("melting_temperature_k", 800.0)
+    metal = {"kind": "alloy", "family": "cast_steel", "thermal_model": "cp_latent"}
+    return by_id(
+        body(ALLOY, 10.0, 100.0, latent, melting, **metal),
+        body(SAND, 2.0, 100.0, kind="mold"),
+        contact(1000.0 * contact_h),
+    )
+
+
+def _frozen_t(size: float, materials: dict[str, ResolvedMaterial]) -> SolidificationRun:
+    """A T of two blocks, so that the cells differ, with every length times ``size``."""
+
+    def corner(x: float, y: float, z: float) -> tuple[float, float, float]:
+        return size * x, size * y, size * z
+
+    mesh = t0.boxes_union_mesh(
+        [
+            (corner(0.0, 0.0, 0.0), corner(0.08, 0.04, 0.03)),
+            (corner(0.02, 0.0, 0.0), corner(0.05, 0.04, 0.07)),
+        ]
+    )
+    return run_solidification(
+        SurfaceMesh.from_arrays(mesh.vertices, mesh.faces),
+        inputs(
+            settings=RunSettings(end_time_s=1e4, stop_when_solid=True),
+            sand_thickness_m=0.03 * size,
+            spacing_m=SPACING_M * size,
+            materials=materials,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("scale", "factors", "time_factor"),
+    [
+        # Lengths times s: the resistance of the contact, 1/h, has to grow like the metal's, x/k.
+        (2.0, {"contact_h": 0.5}, 4.0),
+        (1.7, {"contact_h": 1.0 / 1.7}, 1.7**2),
+        (1.0, {"conductivity": 2.0, "contact_h": 2.0}, 0.5),
+        (1.0, {"heat": 2.0}, 2.0),
+    ],
+    ids=["lengths x 2", "lengths x 1.7", "conductivity x 2", "heat x 2"],
+)
+def test_every_time_follows_the_laws_of_heat_conduction(
+    scale: float, factors: dict[str, float], time_factor: float
+) -> None:
+    # The equation has one time, x**2 * rho * c / k.
+    base = _frozen_t(1.0, _scaled_materials())
+    other = _frozen_t(scale, _scaled_materials(**factors))
+    times_s = base.result.solidification_time_s
+    assert np.nanmax(times_s) > 2.0 * np.nanmin(times_s)
+    # Measured: 0 for the factors of 2 and 1e-15 for 1.7.
+    np.testing.assert_allclose(
+        other.result.solidification_time_s, time_factor * times_s, rtol=1e-12
+    )
+    assert quantities(other) == quantities(base)
+
+
+def test_the_contact_takes_part_in_the_law_of_the_lengths() -> None:
+    # With the same contact a larger casting is held back less by it, so its times grow by less
+    # than the square of the lengths. Without this the law above would also hold for a run that
+    # ignores the contact. Measured: 3.51 to 3.79 times.
+    materials = _scaled_materials()
+    base, other = _frozen_t(1.0, materials), _frozen_t(2.0, materials)
+    ratio = other.result.solidification_time_s / base.result.solidification_time_s
+    assert np.nanmax(ratio) < 3.9
 
 
 def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
