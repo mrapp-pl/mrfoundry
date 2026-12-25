@@ -302,8 +302,8 @@ it; the PDF, which is a draft, prints it in parentheses after the number.
 The file also says what the result belongs to: the project name, the model file with its SHA-256, and
 the build commit and the app version of the program. The SHA-256 is a number made from the content of
 the model file. Two versions of a model have different ones, also when both files have the same name.
-Compare it with "Model file SHA-256" in the [project report](../report.md) to see whether a page
-belongs to the model that is in the project now. The file has no date.
+Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
+page belongs to the model that is in the project now. The file has no date.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
