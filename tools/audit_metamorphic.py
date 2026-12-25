@@ -17,7 +17,9 @@ exact too. The results must then agree in every bit. A deviation shows an absolu
 hidden length.
 
 ``rounding``: where the input itself is rounded, or numbers are added in another order, the results
-must agree within 1e-9 relative.
+must agree within 1e-9 relative. Changed after the first run: 2e-7 for radii, prominences and
+necks, because the distance field is documented as single precision (``edt_field``), which was
+missed at first.
 
 Geometry (voxel edge scaled with the casting):
 
@@ -43,8 +45,8 @@ Gating (all lengths, also the levels, times s; densities, mu and g kept; masses 
 
 * effective heads go with s; the velocity sqrt(2 g H) and so the ingate velocity go with s**(1/2);
 * choke = m / (rho mu tau sqrt(2 g H)): with an entered pour time kept, it goes with s**(5/2) and
-  the flow with s**3; with tau = c sqrt(m) and c kept, tau goes with s**(3/2), the choke with s and the
-  flow with s**(3/2); with tau times s**(1/2) all areas go with s**2 (Froude);
+  the flow with s**3; with tau = c sqrt(m) and c kept, tau goes with s**(3/2), the choke with s and
+  the flow with s**(3/2); with tau times s**(1/2) all areas go with s**2 (Froude);
 * g times 4 halves the choke and doubles the velocities. Both densities times 2 change no area,
   flow or velocity with an entered pour time;
 * a turn or mirror of casting, ingates and up together, and a shift with the levels, change nothing.
@@ -106,6 +108,7 @@ from mrfoundry.workflow import (
 
 EXACT = 0.0
 ROUNDING = 1e-9
+FIELD_ROUNDING = 2e-7
 U = 2.0**-8
 """Voxel edge of the castings, about 3.9 mm. Their boxes are whole numbers of it."""
 
@@ -216,7 +219,7 @@ class Turn:
     def grid(self, values: Array) -> Array:
         turned = np.transpose(values, self.axes)
         flips = [axis for axis, sign in enumerate(self.signs) if sign < 0]
-        return np.flip(turned, flips) if flips else turned
+        return np.flip(turned, tuple(flips)) if flips else turned
 
     def mesh(self, mesh: SurfaceMesh) -> SurfaceMesh:
         matrix = np.zeros((3, 3))
@@ -351,6 +354,8 @@ def _compare_geometry(
     report.equal("warnings of the modulus", _codes(whole2.warnings), _codes(whole.warnings))
     if len(zones2.zones) != len(zones.zones):
         return
+    if radius_tolerance == ROUNDING:
+        radius_tolerance = FIELD_ROUNDING
 
     def values(analysis: Any, name: str) -> list[float]:
         numbers = [getattr(zone, name) for zone in analysis.zones]
@@ -417,7 +422,7 @@ def unit(name: str) -> Iterator[Report]:
     readers = ReaderRegistry([StlReader()])
     results = {}
     with tempfile.TemporaryDirectory() as folder:
-        for unit_name, size_m in (("m", 1.0), ("cm", 0.01), ("mm", 0.001), ("inch", 0.0254)):
+        for unit_name, size_m in (("m", 1.0), ("cm", 0.01), ("mm", 0.001), ("in", 0.0254)):
             path = Path(folder) / f"{unit_name}.stl"
             trimesh.Trimesh(mesh.vertices_m / size_m, mesh.faces, process=False).export(path)
             imported = import_casting_model(path, unit_name, registry=readers)
@@ -607,11 +612,13 @@ def gating(name: str) -> Iterator[Report]:
 # ---------------------------------------------------------------------------
 
 
-def _property(name: str, unit: str, value: float, *, at: str = "") -> str:
+def _property(
+    name: str, unit: str, value: float, *, at: str = "", confidence: str = "medium"
+) -> str:
     return (
         f'[[properties]]\nproperty = "{name}"\nunit = "{unit}"\nvalue = {value!r}\n'
         f'valid_range = {{ min = 0.0, max = {2 * value or 0.1!r}, unit = "{unit}" }}\n{at}'
-        'description = "Fictitious."\nconfidence = "medium"\norigin = "literature"\n'
+        f'description = "Fictitious."\nconfidence = "{confidence}"\norigin = "literature"\n'
         'source = { bibtex_key = "Fictitious2000", page = "1" }\n\n'
     )
 
@@ -646,7 +653,7 @@ def _materials(k: float = 1.0, c: float = 1.0, h: float = 500.0) -> dict[str, Re
         + _property("moisture_mass_fraction", "1", 0.0),
         "a_on_m": 'id = "a_on_m"\nkind = "interface"\nalloy_id = "a"\nmold_id = "m"\n'
         'description = "Fictitious."\n\n'
-        + _property("heat_transfer_coefficient_w_per_m2_k", "W/(m2*K)", h),
+        + _property("heat_transfer_coefficient_w_per_m2_k", "W/(m2*K)", h, confidence="low"),
     }
     with tempfile.TemporaryDirectory() as folder:
         for name, text in files.items():
