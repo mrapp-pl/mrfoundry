@@ -334,7 +334,8 @@ the same unit in the row *Original length unit*. The page shows no date.
 
 An STL file has no length unit. When the project was made with `mrf import` without `--unit`, the
 row reads `mm, assumed`: nobody confirmed the millimeters, so check the size of the casting before
-you use the result.
+you use the result. If it is wrong, import the file again with `--unit`. A project from an older
+program does not record this, and its row reads `mm` also when the unit was assumed.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot

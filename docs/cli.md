@@ -1301,12 +1301,13 @@ warning: the volume profile covers the casting alone: the risers fill together w
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
   (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in,
-  `length_unit_assumed` and `scale_to_meters`, the length of one such unit) and `program`
+  `scale_to_meters`, the length of one such unit, and `length_unit_assumed`) and `program`
   (`build_commit` and `app_version`) say what the result belongs to: two versions of a model with the same file name
   have different hashes, and one STL file imported with two `--unit` values has two length units.
   `length_unit_assumed` is `true` when `mrf import` read an STL file without `--unit`, so that the
   unit is a guess, and otherwise `false`, also for a project from an older program that did not
-  record it.
+  record it. It is `false` for a STEP file that declares no length unit too: a warning in
+  `import_warnings` says that.
   There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
