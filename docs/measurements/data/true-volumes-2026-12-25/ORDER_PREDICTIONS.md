@@ -48,3 +48,13 @@ a case is skipped. The rules, the limits and the predictions did not change.
 1. **Held:** no wrong order with moved walls. Today has only 2 such cases, so this shows little.
 2. **Failed:** the median is 0.63 of today's, not half.
 3. **Held:** case 39 (true -23.7, today 0.0 to +6.6) is "earlier" at all four positions, but with -9 to -15 it is still far from the truth.
+
+## Grid fitted to casting, neck and riser on the 60 blocks of study/riser-margin (`check_blocks/fit_blocks.py`)
+
+| Margin error in points | median | 90th percentile | too large by at most | too small by at most | wrong order |
+|---|---|---|---|---|---|
+| automatic grid | 1.12 | 3.3 | 2.5 | 6.7 | 0 |
+| fitted grid, same cell volume within 5 % | 0.41 | 1.7 | 2.0 | 3.3 | 0 |
+
+All three claims in the script held. The fitted grid is better in 37 of 60 castings. The fit moves the origin, so the outer faces of the
+casting need not lie on voxel faces, and it was only made for flat faces along the grid (and for round bodies on one axis).
