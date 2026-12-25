@@ -273,7 +273,8 @@ def _report_no_writable_folder(
     app = QApplication.instance() or QApplication(qt_argv)
     # Without native windows nobody could close the box, and the process would never end.
     if QApplication.platformName() not in _WINDOWLESS_QT_PLATFORMS:
-        # Imported only here: it loads the analysis packages, which a normal start loads later.
+        # Imported only here, because it loads the analysis packages. It must not import
+        # Matplotlib, whose failed import is what this box reports.
         from mrfoundry.app.error_texts import plain_box_text
 
         QMessageBox.critical(None, "mrFOUNDRY Cast Design", plain_box_text(text))
