@@ -1,0 +1,35 @@
+"""``tools/bench_hot_spots.py`` with the models of ``make_models.py.txt`` as extra shapes.
+
+Usage, from the root of the repository, with the folder of the .npz files in ``BENCH_MODELS``:
+
+    BENCH_MODELS=<folder> uv run python <this file> --shape housing_turned --voxels 1.5e6
+
+The options, the child process and the measurement are those of the tool.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+sys.path.insert(0, "tools")
+import bench_hot_spots as bench
+
+MODELS = {path.stem: path for path in Path(os.environ["BENCH_MODELS"]).glob("*.npz")}
+_tool_shape = bench.make_mesh_mm
+
+
+def make_mesh_mm(shape):
+    if shape not in MODELS:
+        return _tool_shape(shape)
+    with np.load(MODELS[shape]) as data:
+        # process=False: the triangles stay as they are.
+        return trimesh.Trimesh(data["vertices_m"] * 1e3, data["faces"], process=False)
+
+
+bench.SHAPES = (*bench.SHAPES, *MODELS)
+bench.make_mesh_mm = make_mesh_mm
+bench.__file__ = __file__  # the child process runs this file too
+sys.exit(bench.main())
