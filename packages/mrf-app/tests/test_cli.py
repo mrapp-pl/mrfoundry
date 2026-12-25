@@ -423,6 +423,7 @@ def test_the_hint_does_not_advise_an_option_that_cannot_help(tmp_path: Path, com
 
 
 def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:
+    import argparse
     import io
 
     from mrfoundry.app.cli_analysis import _print_analysis_notes
@@ -435,7 +436,7 @@ def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:
     hints = []
     for record in load_project(project).project.analyses:
         err = io.StringIO()
-        _print_analysis_notes(record, err)
+        _print_analysis_notes(record, err, argparse.Namespace(spacing_mm=None))
         hints.append(_hint(err.getvalue()))
     assert hints == [
         MISSING_PART + "give a finer voxel spacing with --spacing-mm or the thinnest wall with "
