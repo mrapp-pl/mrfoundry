@@ -73,7 +73,9 @@ point and made the fill check 2.5 to 4 times slower than the rest of the pass (r
 3.62 s with the test on every point and 1.16 s now).
 
 The points of the fill check depend on the order in which the triangles and their corners are
-listed. Those of :func:`sections_thinner_than` with ``for_warning`` do not.
+listed, and so can the automatic grid, which is chosen with them (issue #2702). Those of
+:func:`sections_thinner_than` with ``for_warning`` do not: on one grid, the same corners give
+the same share in every order.
 
 The surface, the gap and the thin-section measure can also be located on the model
 (:func:`locate_fill_check`, issue #1147): each sample point is attributed to the triangle it
