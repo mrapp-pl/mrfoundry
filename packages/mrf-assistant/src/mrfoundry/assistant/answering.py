@@ -41,6 +41,7 @@ from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, r
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.comparison import COMPARE_VALUES
 from mrfoundry.assistant.languages import wording_for
+from mrfoundry.assistant.logged_phrase import CallView
 from mrfoundry.assistant.provider import (
     LLMProvider,
     Message,
@@ -89,8 +90,16 @@ _INGATE_RE: Final = re.compile(
 )
 """The path of an ingate or of a value of one ingate."""
 
-_INSCRIBED_RADIUS_RE: Final = re.compile(r"/(?:hot_spots|zones)/\d+/inscribed_radius_m\Z")
-_NECK_RADIUS_RE: Final = re.compile(r"/necks/\d+/neck_radius_m\Z")
+_INSCRIBED_RADIUS_RE: Final = re.compile(
+    r"/(?:(?:hot_spots|zones)/\d+/inscribed_radius_m|routes/\d+/necks/\d+/far_peak_radius_m)\Z"
+)
+_NECK_RADIUS_RE: Final = re.compile(
+    r"((?:/routes/\d+)?/necks/\d+/neck_radius|/routes/\d+/bottleneck_radius)_m\Z"
+)
+_NECK_RE: Final = re.compile(r"/necks/\d+(?=/)")
+_ROUTE_RE: Final = re.compile(r"/routes/\d+(?=/)")
+_OF_ROUTES_RE: Final = re.compile(r"/(?:routes|riser_zones)(?:/|\Z)")
+_DEFICIT_RE: Final = re.compile(r"(/routes/\d+/(?:max_|necks/\d+/)deficit)_m\Z")
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
@@ -119,7 +128,9 @@ class AnswerPartKind(StrEnum):
     stored analysis comes from the project, or a tool that gave no result."""
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
-    an inscribed radius or the radius of a neck in it can be from the true one."""
+    an inscribed radius or the radius of a neck in it can be from the true one, or a
+    deficit from them, which neck may be a gap, and which zones with a riser a
+    feeding route was found for."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -266,7 +277,10 @@ def answer_question(
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
-                *_neck_errors(accepted, wording),
+                *_neck_errors(accepted, log, wording, user_texts),
+                *_necks_not_shown(accepted, log, wording, user_texts),
+                *_deficit_errors(accepted, log, wording, user_texts),
+                *_riser_selections(accepted, log, wording),
             ],
             {definition["name"] for definition in registry.definitions()},
             wording,
@@ -521,13 +535,113 @@ def _radius_errors(
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
-def _neck_errors(resolved: ResolvedAnswer, wording: Wording) -> list[AnswerPart]:
-    """Say once that the radius of a neck in an answer has an error that no tool gives."""
-    return [
-        AnswerPart(AnswerPartKind.REMARK, wording.neck_without_bound, call_id, path)
+def _views(resolved: ResolvedAnswer, log: CallLog) -> dict[str | None, CallView]:
+    """Return the calls with a value in an answer."""
+    call_ids = {call_id for call_id, _ in _entries(resolved)}
+    return {one.call_id: CallView(one) for one in log.records if one.call_id in call_ids}
+
+
+def _neck_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every radius of a neck in an answer how far off it can be."""
+    views = _views(resolved, log)
+    parts = []
+    for call_id, path in _entries(resolved):
+        if (match := _NECK_RADIUS_RE.match(path)) is None:
+            continue
+        view = views[call_id]
+        bounds = [f"{match[1]}_uncertainty_above_m", f"{match[1]}_uncertainty_m"]
+        # A log of an earlier version of the tools has no such entries.
+        if any((entry := view.entry(one)) is None or entry.value is None for one in bounds):
+            value = _logged(call_id, path, log, wording, user_texts)
+            text = wording.neck_without_bound.format(value=value)
+        else:
+            shortfall, excess = (_logged(call_id, x, log, wording, user_texts) for x in bounds)
+            text = wording.neck_bound.format(shortfall=shortfall, excess=excess)
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _necks_behind(view: CallView, path: str) -> list[str]:
+    """Return the paths of the necks that the value at ``path`` rests on."""
+    if match := _NECK_RE.match(path):
+        return [match[0]]
+    if match := _ROUTE_RE.match(path):
+        path = f"{match[0]}/necks"
+    necks = view.entry(path)
+    if necks is None or necks.key != "necks" or not isinstance(necks.value, tuple):
+        return []
+    return [f"{path}/{index}" for index in range(len(necks.value))]
+
+
+def _necks_not_shown(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Name the necks behind the values of an answer that may not exist in the casting.
+
+    Every value of a feeding route rests on all necks of the route.
+    """
+    views = _views(resolved, log)
+    parts = []
+    for call_id, path in _entries(resolved):
+        view = views[call_id]
+        for neck in _necks_behind(view, path):
+            shown = view.entry(f"{neck}/is_connection_shown")
+            if shown is None or shown.value is True:
+                continue
+            value = _logged(call_id, f"{neck}/neck_radius_m", log, wording, user_texts)
+            text = wording.neck_not_shown.format(value=value)
+            parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, shown.path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _deficit_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every deficit of a feeding route in an answer how far off it can be."""
+    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
+    paths = dict.fromkeys(
+        (call_id, f"{match[1]}_error_m")
         for call_id, path in _entries(resolved)
-        if _NECK_RADIUS_RE.match(path)
-    ][:1]
+        if (match := _DEFICIT_RE.match(path))
+    )
+    parts = []
+    for call_id, path in paths:
+        record = records.get(call_id)
+        if record is None or record.output is None:
+            continue
+        # The engineer can change the selection between two calls.
+        risers = _risers(record)
+        entry = CallView(record).entry(path)
+        if entry is None or entry.value is None:
+            text = wording.deficit_without_bound.format(risers=risers)
+        else:
+            value = _logged(call_id, path, log, wording, user_texts)
+            text = wording.deficit_bound.format(risers=risers, value=value)
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _riser_selections(resolved: ResolvedAnswer, log: CallLog, wording: Wording) -> list[AnswerPart]:
+    """Say which zones with a riser the routes in an answer were found for.
+
+    The remark on a deficit says it already.
+    """
+    shown = _entries(resolved)
+    named = {call_id for call_id, path in shown if _DEFICIT_RE.match(path)}
+    call_ids = {call_id for call_id, path in shown if _OF_ROUTES_RE.match(path)} - named
+    texts = {
+        wording.riser_selection.format(risers=_risers(record)): record.call_id
+        for record in log.records
+        if record.call_id in call_ids
+    }
+    return [AnswerPart(AnswerPartKind.REMARK, text, call_id) for text, call_id in texts.items()]
+
+
+def _risers(record: ToolCallRecord) -> str:
+    assert record.output is not None  # a value of it is in the answer
+    return ", ".join(map(str, record.output.data["riser_zones"]))
 
 
 def _logged(
