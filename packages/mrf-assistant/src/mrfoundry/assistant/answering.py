@@ -49,7 +49,7 @@ from mrfoundry.assistant.provider import (
     ToolReply,
     UserMessage,
 )
-from mrfoundry.assistant.read_tools import GRID_CHECK
+from mrfoundry.assistant.read_tools import CASTING_MASS, GRID_CHECK
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import (
@@ -307,6 +307,7 @@ def answer_question(
                 *_riser_selections(accepted, log, wording),
                 *_checked_states(accepted, log, wording, user_texts),
                 *_grid_checks(log.records[first_call:], wording),
+                *_casting_masses(accepted, log, first_call, wording, user_texts),
             ],
             {definition["name"] for definition in registry.definitions()},
             wording,
@@ -715,6 +716,31 @@ def _grid_checks(calls: Sequence[ToolCallRecord], wording: Wording) -> list[Answ
         AnswerPart(AnswerPartKind.REMARK, wording.grid_check, record.call_id)
         for record in checks[:1]
     ]
+
+
+def _casting_masses(
+    resolved: ResolvedAnswer,
+    log: CallLog,
+    first_call: int,
+    wording: Wording,
+    user_texts: Sequence[str],
+) -> list[AnswerPart]:
+    """Say what a mass belongs to and the density behind it.
+
+    It follows a mass from an earlier question too, and a new one that the answer does not name.
+    """
+    shown = {call_id for call_id, _path in _entries(resolved)}
+    parts = {}
+    for index, record in enumerate(log.records):
+        if record.tool_name != CASTING_MASS.name or record.output is None:
+            continue
+        if index < first_call and record.call_id not in shown:
+            continue
+        path = "/density_solid_kg_per_m3"
+        density = _logged(record.call_id, path, log, wording, user_texts)
+        text = wording.casting_mass.format(density)
+        parts[text] = AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path)
+    return list(parts.values())
 
 
 def _risers(record: ToolCallRecord) -> str:

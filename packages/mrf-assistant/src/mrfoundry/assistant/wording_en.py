@@ -238,6 +238,12 @@ ENGLISH: Final = Wording(
         "voxels, and no bound for their error is given here. The result is not stored in the "
         "project."
     ),
+    casting_mass=(
+        "Mass of the casting: the volume of the whole model as imported, times the density that "
+        "was entered in the program: {}. Risers or gating in the model count as well. If only a "
+        "half of the casting was imported, this is the mass of that half. No contraction is taken "
+        "into account."
+    ),
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",
     other_text="other {}",
