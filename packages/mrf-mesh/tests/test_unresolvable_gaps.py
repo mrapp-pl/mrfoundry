@@ -183,7 +183,8 @@ def test_no_gap_or_wall_is_lost_that_a_search_for_every_gap_finds(
 
 
 def test_a_wide_gap_beside_slits_is_still_searched_for() -> None:
-    # Voxels of 6.25 mm close the slot of 2 mm and resolve the rest; the slits stay closed on any grid.
+    # Voxels of 6.25 mm close the slot of 2 mm and resolve the rest. The slits stay closed on
+    # any grid.
     blocks = (_box((-50, 51, -25), (50, 80, 25)), _box((-50, 82, -25), (50, 111, 25)))
     generated = generate_voxel_grid(_mesh(*_neck(7.0), *blocks), max_cells=MAX_CELLS)
     grid = generated.grid
