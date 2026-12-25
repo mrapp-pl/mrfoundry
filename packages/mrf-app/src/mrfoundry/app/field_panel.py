@@ -1129,8 +1129,8 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The areas of all ingates together from the gating ratio are larger than the whole "
                 "surface of the casting. Ingates of this size cannot exist: check the inputs and "
-                "their units, above all the riser volumes, the mass of the gating system, the pour "
-                "time and the size of the casting model. The calculated areas have no meaning "
+                "their units, above all the riser volumes, the mass of the gating system, the "
+                "density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning "
                 "until the wrong input is corrected."
             )
         if warning.quantity == UNMATCHED_HOT_SPOTS_QUANTITY and warning.value is not None:

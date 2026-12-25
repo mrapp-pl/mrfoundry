@@ -1216,8 +1216,8 @@ def _ratio_area_above_surface_warnings(total_m2: float, *, surface_m2: float) ->
     """Warn when the ingates of the gating ratio are together larger than the casting's surface.
 
     The limit is that of :func:`_area_above_surface_warnings`. These areas are calculated, so the
-    cause is an input: a mass or a volume in the wrong unit, such as a riser volume in cm3 read as
-    m3, a pour time that is far too short, or a model that is read too small.
+    cause is an input: for example a riser volume in cm3 read as m3, a density in g/cm3 read as
+    kg/m3, a pour time that is far too short, or a casting model in the wrong unit.
     """
     if total_m2 <= surface_m2 or math.isclose(total_m2, surface_m2, rel_tol=_AREA_RTOL):
         return []
@@ -1232,8 +1232,8 @@ def _ratio_area_above_surface_warnings(total_m2: float, *, surface_m2: float) ->
                 f"the ingate areas from the gating ratio, {total_text} for all ingates together, "
                 f"are larger than the whole surface of the casting, {surface_text}: ingates of "
                 "this size cannot exist, so check the inputs and their units, above all the riser "
-                "volumes, the mass of the gating system, the pour time and the size of the casting "
-                "model; the calculated areas have no meaning until the wrong input is corrected"
+                "volumes, the mass of the gating system, the density of the liquid metal, the pour "
+                "time and the size of the casting model; the calculated areas have no meaning until the wrong input is corrected"
             ),
         )
     ]

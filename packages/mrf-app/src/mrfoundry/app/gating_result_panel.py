@@ -727,7 +727,8 @@ class GatingResultPanel(QDockWidget):
                 "The areas of all ingates together from the gating ratio, {total} cm², are larger "
                 "than the whole surface of the casting, {surface} cm². Ingates of this size cannot "
                 "exist: check the inputs and their units, above all the riser volumes, the mass of "
-                "the gating system, the pour time and the size of the casting model. The "
+                "the gating system, the density of the liquid metal, the pour time and the size of "
+                "the casting model. The "
                 "calculated areas have no meaning until the wrong input is corrected."
             ).format(total=total, surface=surface)
         if warning.quantity == OPEN_INGATE_AREA_QUANTITY and value < valid.min:

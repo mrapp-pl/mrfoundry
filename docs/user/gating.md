@@ -236,7 +236,7 @@ out, and a warning names it:
 Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
 the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
-### Entered ingate areas that do not fit on the casting
+### Ingate areas that do not fit on the casting
 
 The metal enters the casting through its surface, so the ingates together cannot be larger than the
 whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
@@ -252,14 +252,13 @@ areas are right, check the size of the casting model: it may have been read in t
 When you enter no areas, the areas from the gating ratio are compared in the same way, and a warning of
 its own says when they do not fit: "The areas of all ingates together from the gating ratio". One of the
 other inputs is then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
-the mass of the gating system, the pour time and the size of the casting model.
+the mass of the gating system, the density of the liquid metal, the pour time, the size of the casting
+model and the other inputs of the choke.
 
 - The areas of all ingates count, also of an ingate that is left out because the metal does not reach
   it.
 - The warning finds only areas that are impossible. An area that is ten times too large usually still
   fits on the casting, so compare the areas in the table of ingates with your drawing.
-- Without entered areas the calculation takes them from the gating ratio and does not compare them
-  with the surface.
 - Without a pour time the areas are not used, so they are not checked either.
 
 ### Limits of the model
