@@ -45,14 +45,26 @@ __all__ = [
     "technical_detail",
 ]
 
+_REFUSED_PLACEMENT = "STEP file places a shape with a transformation OCCT does not apply correctly "
+"""Start of the message of a STEP file with a placement that OCCT applies wrong.
 
-def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> str:
+``_reject_damaged_files`` in ``mrfoundry.cad.step_damage`` raises it; the class of the error
+does not tell this reason from the other reasons for which a model is not imported.
+"""
+
+
+def describe_error(
+    error: BaseException, *, automatic_spacing: bool = False, opening_project: bool = False
+) -> str:
     """Return a short description of ``error`` in the current UI language.
 
     The text never contains the exception's own (English) message. The more specific
     classes are checked first. ``automatic_spacing`` tells that the failed analysis ran
     without a voxel spacing entered by the user: a :class:`CellLimitError` then comes from
     the automatic spacing search, so advice to enter a larger spacing would not fit.
+    ``opening_project`` tells that the error stopped the opening of a project: a STEP model
+    with a placement that is refused today was then read with a wrong shape by the version
+    that made the project, and so the results stored in it are wrong (#2165).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -88,6 +100,18 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         )
     if isinstance(error, UnsupportedFormatError):
         return QCoreApplication.translate("ErrorTexts", "This file format is not supported.")
+    if (
+        opening_project
+        and isinstance(error, ModelImportError)
+        and str(error).startswith(_REFUSED_PLACEMENT)
+    ):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The STEP model in the project places a shape with a transformation that earlier "
+            "versions of mrFOUNDRY read wrong. Any results stored in the project were calculated "
+            "from a wrong shape: do not use them. Export the model again from CAD without scaled "
+            "or mirrored placements, or as one part, and create a new project from it.",
+        )
     if isinstance(error, ModelImportError):
         # Not only damaged files raise it: also an STL without a stated unit, a file that
         # changed while it was read, an unreadable file or a re-import in another scale.
