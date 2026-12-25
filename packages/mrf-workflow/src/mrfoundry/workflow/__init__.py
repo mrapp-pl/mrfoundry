@@ -1,4 +1,11 @@
-"""Workflow layer that connects geometry, analysis, rules and CAD."""
+"""Workflow layer that connects geometry, analysis, rules and CAD.
+
+The names of the solidification modules are imported on first use: they need the solver
+(``mrfoundry.solid``, which loads ``h5py`` when it is installed), and most commands do not (#2690).
+"""
+
+import importlib
+from typing import TYPE_CHECKING
 
 from mrfoundry.workflow.distance_analysis import (
     ANALYSIS_STEP_NAME,
@@ -49,18 +56,6 @@ from mrfoundry.workflow.gating import (
     VelocityLimitInput,
     calculate_gating,
 )
-from mrfoundry.workflow.hot_spot_check import (
-    Circumstance,
-    HotSpotCheck,
-    HotSpotCheckResult,
-    HotSpotPair,
-    Sensitivity,
-    UnmatchedHotSpot,
-    UnmatchedRegion,
-    Verdict,
-    ZoneSurroundings,
-    check_hot_spots,
-)
 from mrfoundry.workflow.hot_spots import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -89,29 +84,43 @@ from mrfoundry.workflow.project_merge import (
     check_same_model,
     merge_stored_analyses,
 )
-from mrfoundry.workflow.solidification import (
-    STAGE_MATERIAL_DOMAIN,
-    STAGE_RUN_ESTIMATE,
-    STAGE_SOLIDIFICATION,
-    BodyRole,
-    BodyTimes,
-    CancelCheck,
-    MissingInputsError,
-    MoldAssemblyBody,
-    PreparedSolidification,
-    RegionTimes,
-    RunEstimate,
-    RunLimits,
-    RunProgress,
-    RunProgressReporter,
-    RunRefusedError,
-    SolidificationInputs,
-    SolidificationRun,
-    StopRequest,
-    prepare_solidification,
-    run_solidification,
-)
-from mrfoundry.workflow.solidification_file import save_solidification_run
+
+if TYPE_CHECKING:
+    from mrfoundry.workflow.hot_spot_check import (
+        Circumstance,
+        HotSpotCheck,
+        HotSpotCheckResult,
+        HotSpotPair,
+        Sensitivity,
+        UnmatchedHotSpot,
+        UnmatchedRegion,
+        Verdict,
+        ZoneSurroundings,
+        check_hot_spots,
+    )
+    from mrfoundry.workflow.solidification import (
+        STAGE_MATERIAL_DOMAIN,
+        STAGE_RUN_ESTIMATE,
+        STAGE_SOLIDIFICATION,
+        BodyRole,
+        BodyTimes,
+        CancelCheck,
+        MissingInputsError,
+        MoldAssemblyBody,
+        PreparedSolidification,
+        RegionTimes,
+        RunEstimate,
+        RunLimits,
+        RunProgress,
+        RunProgressReporter,
+        RunRefusedError,
+        SolidificationInputs,
+        SolidificationRun,
+        StopRequest,
+        prepare_solidification,
+        run_solidification,
+    )
+    from mrfoundry.workflow.solidification_file import save_solidification_run
 
 __all__ = [
     "ANALYSIS_STEP_NAME",
@@ -213,3 +222,60 @@ __all__ = [
     "run_solidification",
     "save_solidification_run",
 ]
+
+# The names imported on first use, by module. The imports above are for type checkers, and
+# PyInstaller finds the modules through them.
+_LAZY_NAMES = {
+    "hot_spot_check": (
+        "Circumstance",
+        "HotSpotCheck",
+        "HotSpotCheckResult",
+        "HotSpotPair",
+        "Sensitivity",
+        "UnmatchedHotSpot",
+        "UnmatchedRegion",
+        "Verdict",
+        "ZoneSurroundings",
+        "check_hot_spots",
+    ),
+    "solidification": (
+        "STAGE_MATERIAL_DOMAIN",
+        "STAGE_RUN_ESTIMATE",
+        "STAGE_SOLIDIFICATION",
+        "BodyRole",
+        "BodyTimes",
+        "CancelCheck",
+        "MissingInputsError",
+        "MoldAssemblyBody",
+        "PreparedSolidification",
+        "RegionTimes",
+        "RunEstimate",
+        "RunLimits",
+        "RunProgress",
+        "RunProgressReporter",
+        "RunRefusedError",
+        "SolidificationInputs",
+        "SolidificationRun",
+        "StopRequest",
+        "prepare_solidification",
+        "run_solidification",
+    ),
+    "solidification_file": ("save_solidification_run",),
+}
+_LAZY_MODULE_OF_NAME = {name: module for module, names in _LAZY_NAMES.items() for name in names}
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_LAZY_NAMES, *_LAZY_MODULE_OF_NAME})
+
+
+if not TYPE_CHECKING:  # a type checker would accept every misspelled name
+
+    def __getattr__(name: str) -> object:
+        if name in _LAZY_NAMES:
+            return importlib.import_module(f"{__name__}.{name}")
+        if name not in _LAZY_MODULE_OF_NAME:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        module = importlib.import_module(f"{__name__}.{_LAZY_MODULE_OF_NAME[name]}")
+        # Not stored here: a test that patches the module would leave its fake in the package.
+        return getattr(module, name)
