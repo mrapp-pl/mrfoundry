@@ -159,7 +159,7 @@ def estimated_bytes_per_voxel() -> int:
     * voxelization, parity phase (in place): the int64 crossing counts and the boolean mask;
     * exact distance: the boolean mask, the float32 distance, the int32 triangle and the
       float64 copy of the distance;
-    * thinnest-wall estimate: the float64 field, its float64 maximum filter, the boolean
+    * thinnest-wall estimate: the float32 field, its float32 maximum filter, the boolean
       mask and the boolean candidate mask.
 
     This is a lower bound: it ignores the mesh, the extra crossing layer, the bounded
@@ -177,7 +177,7 @@ def estimated_bytes_per_voxel() -> int:
     voxelization_chunks = 2 * int64
     voxelization_parity = int64 + bool_
     distance = bool_ + float32 + int32 + float64
-    wall_estimate = 2 * float64 + 2 * bool_
+    wall_estimate = 2 * float32 + 2 * bool_
     return max(voxelization_chunks, voxelization_parity, distance, wall_estimate)
 
 

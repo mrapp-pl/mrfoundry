@@ -125,6 +125,12 @@ def _view_state(window: "MainWindow") -> dict[str, bool]:
     }
 
 
+def _prop_count(window: "MainWindow") -> int:
+    """How many objects the 3D view draws, also those the window no longer knows."""
+    assert window.plotter is not None
+    return int(window.plotter.renderer.GetViewProps().GetNumberOfItems())
+
+
 def _checks(window: "MainWindow") -> dict[str, bool]:
     return {name: action.isChecked() for name, action in window.display_actions.items()}
 
@@ -174,17 +180,31 @@ def test_the_actions_are_disabled_without_a_shown_model(
 @pytest.mark.gui
 @pytest.mark.parametrize("name", list(_KEYS))
 def test_each_action_switches_its_part_of_the_view_on_and_off(
-    make_window: Callable[..., "MainWindow"], name: str
+    make_window: Callable[..., "MainWindow"], monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     window = make_window()
     action = window.display_actions[name]
     off = dict.fromkeys(_KEYS, False)
     assert action.isEnabled()
     assert _view_state(window) == _checks(window) == off
+    count = _prop_count(window)
+    rendered: list[tuple[dict[str, bool], int]] = []  # what each rendered frame shows
+    monkeypatch.setattr(
+        window.plotter,
+        "render",
+        lambda: rendered.append((_view_state(window), _prop_count(window))),
+    )
     action.trigger()
-    assert _view_state(window) == _checks(window) == {**off, name: True}
+    on = {**off, name: True}
+    count_on = count + (name == "outline_action")  # the outline is an object of its own
+    assert _view_state(window) == _checks(window) == on
+    assert _prop_count(window) == count_on
+    assert rendered[-1:] == [(on, count_on)]
+    rendered.clear()
     action.trigger()
     assert _view_state(window) == _checks(window) == off
+    assert _prop_count(window) == count
+    assert rendered[-1:] == [(off, count)]
 
 
 @pytest.mark.gui

@@ -258,6 +258,7 @@ def test_text_copied_from_the_label_has_no_break_opportunities(qapp: QApplicatio
     label.setFocus()
     label.select_all()
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
     assert QGuiApplication.clipboard().text() == text
     label.deleteLater()
 
@@ -269,6 +270,7 @@ def test_several_copied_lines_have_no_break_opportunities(model_panel: ModelPane
     label.setFocus()
     label.select_all()
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
     assert QGuiApplication.clipboard().text() == model_panel.info_text()
 
 
@@ -376,6 +378,7 @@ def test_ctrl_c_without_a_selection_leaves_the_clipboard_alone(qapp: QApplicatio
     label.setFocus()
     QGuiApplication.clipboard().setText("before")
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
     assert QGuiApplication.clipboard().text() == "before"
     label.deleteLater()
 

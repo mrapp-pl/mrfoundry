@@ -169,6 +169,10 @@ UNRESOLVED_GAP_QUANTITY = "unresolved_gap_fraction"
 """Quantity of the warning that part of the surface has no outside voxel near it (a gap
 closed on the grid)."""
 
+SURFACE_ORIENTATION_QUANTITY = "surface_orientation"
+"""Quantity of the warning that the triangles are not consistently oriented, so that the
+voxel volume was not checked and the overlap of bodies is empty."""
+
 THIN_SECTION_QUANTITY = "thin_section_fraction"
 """Quantity of the warning that part of the surface lies on a section with fewer voxels
 across it than required."""
@@ -216,7 +220,9 @@ class FillCheck:
         voxel_volume_m3: Inside count times cell volume. Where bodies overlap, a voxel
             counts once per body that covers it, as in ``mesh_volume_m3``.
         mesh_volume_m3: Volume enclosed by the surface mesh: the sum of the body volumes,
-            each minus its voids.
+            each minus its voids. ``None`` when the triangles are not consistently oriented:
+            their signed volume then means nothing (issues #2520 and #2521), and the volume
+            measure is not taken.
         unresolved_surface_fraction: Share of the surface area with no inside voxel in the
             3 x 3 x 3 neighborhood of its voxel.
         unresolved_gap_fraction: Share of the surface area with no outside voxel in that
@@ -235,7 +241,7 @@ class FillCheck:
     """
 
     voxel_volume_m3: float
-    mesh_volume_m3: float
+    mesh_volume_m3: float | None
     unresolved_surface_fraction: float
     unresolved_gap_fraction: float = 0.0
     thin_section_m: float | None = None
@@ -243,14 +249,20 @@ class FillCheck:
     thin_section_target_m: float | None = None
 
     @property
-    def volume_deviation(self) -> float:
-        """``(V_voxels - V_mesh) / V_mesh``."""
+    def volume_deviation(self) -> float | None:
+        """``(V_voxels - V_mesh) / V_mesh``, or ``None`` when ``V_mesh`` is not known."""
+        if self.mesh_volume_m3 is None:
+            return None
         return (self.voxel_volume_m3 - self.mesh_volume_m3) / self.mesh_volume_m3
 
     @property
     def volume_resolved(self) -> bool:
-        """Whether the volume deviation is within :data:`VOLUME_DEVIATION_RTOL`."""
-        return abs(self.volume_deviation) <= VOLUME_DEVIATION_RTOL
+        """Whether the volume deviation is within :data:`VOLUME_DEVIATION_RTOL`.
+
+        ``True`` when the volume measure was not taken.
+        """
+        deviation = self.volume_deviation
+        return deviation is None or abs(deviation) <= VOLUME_DEVIATION_RTOL
 
     @property
     def surface_resolved(self) -> bool:
@@ -648,7 +660,7 @@ class _Samples:
 def check_fill(
     grid: VoxelGrid,
     triangles_m: NDArray[np.float64],
-    mesh_volume_m3: float,
+    mesh_volume_m3: float | None,
     *,
     voxel_volume_m3: float | None = None,
     inward_normals: NDArray[np.float64] | None = None,
@@ -661,7 +673,8 @@ def check_fill(
         grid: The filled voxel grid.
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
         mesh_volume_m3: The volume enclosed by the surface mesh; positive. Where bodies
-            overlap, the sum of the body volumes (each minus its voids).
+            overlap, the sum of the body volumes (each minus its voids). ``None`` when it is not
+            known, to leave the volume measure out.
         voxel_volume_m3: The voxel volume to compare, counted the same way as
             ``mesh_volume_m3`` (the stacked volume of
             :class:`~mrfoundry.mesh.voxelize.MaterialFill`); by default the volume of the
@@ -677,7 +690,7 @@ def check_fill(
     Returns:
         The measures of the module docstring.
     """
-    if not (math.isfinite(mesh_volume_m3) and mesh_volume_m3 > 0.0):
+    if mesh_volume_m3 is not None and not (math.isfinite(mesh_volume_m3) and mesh_volume_m3 > 0.0):
         raise ValueError(f"the mesh volume must be positive and finite, got {mesh_volume_m3!r}")
     if thin_section_m is not None and not (math.isfinite(thin_section_m) and thin_section_m > 0.0):
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
@@ -933,15 +946,29 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
     """Warnings (rule 11) that part of the solid is not resolved by the grid."""
     warnings: list[RuleWarning] = []
     prefix = "part of the solid is not resolved by the voxel grid"
-    if not check.volume_resolved:
-        deviation_text = percent_above_limit_text(
-            check.volume_deviation, VOLUME_DEVIATION_RTOL, sign="+"
+    if check.mesh_volume_m3 is None:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SURFACE_ORIENTATION_QUANTITY,
+                value=None,
+                valid_range=None,
+                message=(
+                    "the voxel volume was not checked against the model: the triangles of the "
+                    "surface mesh are not consistently oriented, so the volume they enclose is "
+                    "not known; where bodies overlap, the voxel grid is empty, whatever its "
+                    "spacing; repair the orientation in CAD"
+                ),
+            )
         )
+    deviation = check.volume_deviation
+    if deviation is not None and not check.volume_resolved:
+        deviation_text = percent_above_limit_text(deviation, VOLUME_DEVIATION_RTOL, sign="+")
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=VOLUME_DEVIATION_QUANTITY,
-                value=check.volume_deviation,
+                value=deviation,
                 valid_range=ValidityRange(
                     min=-VOLUME_DEVIATION_RTOL, max=VOLUME_DEVIATION_RTOL, unit="1"
                 ),
@@ -954,6 +981,13 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
             )
         )
     if not check.surface_resolved:
+        cause = f"walls thinner than a voxel are missing from the grid; {FINER_INPUT_ADVICE}"
+        if check.mesh_volume_m3 is None:
+            cause = (
+                "the overlap of bodies or walls thinner than a voxel are missing from the grid; "
+                "repair the orientation of the triangles in CAD first, because a finer voxel "
+                "spacing does not fill an overlap"
+            )
         surface_text = percent_above_limit_text(
             check.unresolved_surface_fraction, UNRESOLVED_SURFACE_TOLERANCE
         )
@@ -966,8 +1000,7 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                 message=(
                     f"{prefix}: {surface_text} of its surface has no "
                     f"voxel inside the solid within one voxel (at most "
-                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so walls thinner than a "
-                    f"voxel are missing from the grid; {FINER_INPUT_ADVICE}"
+                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so {cause}"
                 ),
             )
         )

@@ -57,7 +57,10 @@ How the numbers are taken
   help. :attr:`NiyamaResult.mixed_rate` marks the cells for which dH/dT changes by more than
   :data:`MAX_SLOPE_CHANGE` between :data:`LOOK_BACK_CELL_STEPS` above the point, or the start of
   the step if that is higher, and the end of the step. The run warns about them. With a point at
-  the very end of freezing that is all of them.
+  the very end of freezing that is all of them: the median was 33 to 72 % too low in
+  docs/measurements/freezing-reference.md, and a finer grid did not help. A point inside the
+  freezing range, away from both ends, avoids this where the grid resolves the freezing zone. Which
+  one is right still needs a source (above).
 
 A cell that warms up through the evaluation point again loses its values, and gets new ones when
 it cools through it again, so they describe the last passage.
@@ -111,6 +114,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.solid._arrays import checked_positive
 from mrfoundry.solid.conduction import AXES, lower_cells, upper_cells
 from mrfoundry.solid.enthalpy import EnthalpyTable
+from mrfoundry.solid.metal_gradient import MetalGradient, freezing_ends_j_per_m3, freezing_width_k
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, ObserverReport
 
 __all__ = [
@@ -321,9 +325,7 @@ class Niyama:
         self._run = run
         self._temperature_k = _point_temperature_k(self._point, run)
         self._enthalpy = float(run.metal_table.enthalpy_j_per_m3(self._temperature_k))
-        self._is_metal = np.zeros(run.problem.material_ids.size, dtype=np.bool_)
-        self._is_metal[run.metal_cells] = True
-        self._open_faces = _open_faces(run)
+        self._metal = MetalGradient(run.problem, run.metal_table, run.metal_cells)
         count = run.metal_cells.size
         self._gradient = np.full(count, np.nan)
         self._rate = np.full(count, np.nan)
@@ -341,7 +343,9 @@ class Niyama:
         passed = np.flatnonzero(below_after & ~below_before)
         if passed.size:
             at = cells[passed]
-            self._gradient[passed], self._one_sided[passed] = self._gradient_at(step, at)
+            self._gradient[passed], self._one_sided[passed] = self._metal.at_enthalpy(
+                self._enthalpy, step.old, step.new, at
+            )
             old_k = step.old.temperature_k.reshape(-1)[at]
             new_k = step.new.temperature_k.reshape(-1)[at]
             self._rate[passed] = (old_k - new_k) / step.length_s
@@ -368,75 +372,14 @@ class Niyama:
         above_k = np.where(at_plateau, np.nextafter(above_k, np.inf), above_k)
         return table.enthalpy_j_per_m3(np.minimum(above_k, table.temperature_range_k[1]))
 
-    def _gradient_at(
-        self, step: ObservedStep, cells: IndexArray
-    ) -> tuple[FloatArray, NDArray[np.bool_]]:
-        """The gradient in ``cells`` when each passes the point, and where it is one-sided."""
-        problem = self._run.problem
-        old = step.old.enthalpy_j_per_m3.reshape(-1)
-        new = step.new.enthalpy_j_per_m3.reshape(-1)
-        share = (old[cells] - self._enthalpy) / (old[cells] - new[cells])
-
-        def temperature_k(at: IndexArray) -> FloatArray:
-            enthalpy = old[at] + share * (new[at] - old[at])
-            return self._run.metal_table.temperature_k(enthalpy)
-
-        squares = np.zeros(cells.size, dtype=np.float64)
-        one_sided = np.zeros(cells.size, dtype=np.bool_)
-        for axis in AXES:
-            stride = _stride(problem.shape, axis)
-            low, high = self._sides(cells, axis)
-            # Where there is no neighbor, the cell itself takes its place. In a mirror that is
-            # the temperature one cell width away; at a surface it is no other point at all.
-            low_k = temperature_k(cells - stride * low.metal)
-            high_k = temperature_k(cells + stride * high.metal)
-            distance_m = problem.spacing_m[axis] * (
-                (low.metal | low.mirror).astype(np.float64) + (high.metal | high.mirror)
-            )
-            known = (low.metal | high.metal) | (low.mirror & high.mirror)
-            known &= ~self._in_pair(cells, axis, low, high)
-            slope = np.full(cells.size, np.nan)
-            np.divide(high_k - low_k, distance_m, out=slope, where=known)
-            squares += slope**2
-            one_sided |= low.surface | high.surface
-        gradient = np.sqrt(squares)
-        return gradient, one_sided & np.isfinite(gradient)
-
-    def _in_pair(self, cells: IndexArray, axis: int, low: _Side, high: _Side) -> NDArray[np.bool_]:
-        """Whether the metal is two cells thick along ``axis``, with a surface on both sides."""
-        stride = _stride(self._run.problem.shape, axis)
-        pair = np.zeros(cells.size, dtype=np.bool_)
-        above = np.flatnonzero(low.surface & high.metal)
-        pair[above] = self._sides(cells[above] + stride, axis)[1].surface
-        below = np.flatnonzero(high.surface & low.metal)
-        pair[below] = self._sides(cells[below] - stride, axis)[0].surface
-        return pair
-
-    def _sides(self, cells: IndexArray, axis: int) -> tuple[_Side, _Side]:
-        """What lies next to ``cells`` along ``axis``, on the low and on the high side."""
-        problem = self._run.problem
-        ids = problem.material_ids.reshape(-1)
-        stride = _stride(problem.shape, axis)
-        place = cells // stride % problem.shape[axis]
-        open_cells = self._open_faces.get(axis)
-        sides = []
-        for step, inside in ((-stride, place > 0), (stride, place < problem.shape[axis] - 1)):
-            metal, outer = np.zeros_like(inside), ~inside
-            metal[inside] = self._is_metal[cells[inside] + step]
-            outer[inside] = ids[cells[inside] + step] == 0
-            # A cell with outer faces on both sides, one of them open, counts as open on both.
-            mirror = outer if open_cells is None else outer & ~open_cells[cells]
-            sides.append(_Side(metal, mirror))
-        return sides[0], sides[1]
-
     def _surface_layers(self) -> NDArray[np.uint8]:
         """See :attr:`NiyamaResult.surface_layer`."""
         cells, shape = self._run.metal_cells, self._run.problem.shape
         near = np.zeros(shape, dtype=np.bool_)
         for axis in AXES:
-            low, high = self._sides(cells, axis)
+            low, high = self._metal.sides(cells, axis)
             near.reshape(-1)[cells] |= low.surface | high.surface
-        metal = self._is_metal.reshape(shape)
+        metal = self._metal.is_metal.reshape(shape)
         layers = np.zeros(shape, dtype=np.uint8)
         for layer in range(1, SURFACE_LAYER_COUNT + 1):
             layers[near & metal & (layers == 0)] = layer
@@ -454,7 +397,7 @@ class Niyama:
         # Two temperatures can round to the same number when a cell creeps through the point.
         # Its rate is then not known, and neither is the value.
         np.divide(self._gradient, np.sqrt(self._rate), out=value, where=self._rate > 0.0)
-        width_k = _freezing_width_k(self._run.metal_table)
+        width_k = freezing_width_k(self._run.metal_table)
         cell_step_k = self._gradient * max(self._run.problem.spacing_m)  # the widest direction
         ratio = np.where(np.isnan(cell_step_k), np.nan, np.inf)
         np.divide(cell_step_k, width_k, out=ratio, where=width_k > 0.0)
@@ -657,51 +600,14 @@ _FAMILY_WARNINGS: Final = {
 }
 
 
-@dataclass(frozen=True, eq=False)
-class _Side:
-    """What some cells have next to them on one side."""
-
-    metal: NDArray[np.bool_]
-    mirror: NDArray[np.bool_]
-    """An outer face that lets no heat pass."""
-
-    @property
-    def surface(self) -> NDArray[np.bool_]:
-        """The mold, or an outer face that lets heat pass."""
-        return ~(self.metal | self.mirror)
-
-
-def _stride(shape: tuple[int, int, int], axis: int) -> int:
-    """Distance between the flat indices of two neighbors along ``axis``."""
-    return int(np.prod(shape[axis + 1 :], dtype=np.intp))
-
-
-def _open_faces(run: ObservedRun) -> dict[int, NDArray[np.bool_]]:
-    """For each axis with outer faces that let heat pass, a mask of the cells that have one."""
-    masks: dict[int, NDArray[np.bool_]] = {}
-    for faces in run.problem.outer_faces:
-        if faces.axis not in masks:
-            masks[faces.axis] = np.zeros(run.problem.material_ids.size, dtype=np.bool_)
-        masks[faces.axis][faces.cells] = True
-    return masks
-
-
 def _require_source(source: object) -> None:
     if not isinstance(source, str) or not source.strip():
         raise ValueError("the evaluation point needs a source")
 
 
-def _freezing_ends_j_per_m3(table: EnthalpyTable) -> tuple[float, float]:
-    """The enthalpies at which the alloy is fully solid and fully liquid."""
-    solid, liquid = table.fully_solid_enthalpy_j_per_m3, table.fully_liquid_enthalpy_j_per_m3
-    assert solid is not None  # an ObservedRun has both
-    assert liquid is not None
-    return solid, liquid
-
-
 def _freezing_range(table: EnthalpyTable) -> ValidityRange:
     """From fully solid to fully liquid."""
-    solid, liquid = _freezing_ends_j_per_m3(table)
+    solid, liquid = freezing_ends_j_per_m3(table)
     solid_k, liquid_k = float(table.temperature_k(solid)), float(table.temperature_k(liquid))
     return ValidityRange(min=solid_k, max=liquid_k, unit="K")
 
@@ -722,16 +628,6 @@ def _slope_change(table: EnthalpyTable, low: FloatArray, high: FloatArray) -> Fl
     change = np.full(low.size, np.inf)  # a part that freezes at one temperature
     np.divide(largest, smallest, out=change, where=smallest > 0.0)
     return change
-
-
-def _freezing_width_k(table: EnthalpyTable) -> float:
-    """The heat released from liquid to solid over the largest slope of H(T) on the way."""
-    solid, liquid = _freezing_ends_j_per_m3(table)
-    nodes = table.node_enthalpy_j_per_m3
-    enthalpy = np.concatenate([[solid], nodes[(nodes > solid) & (nodes < liquid)], [liquid]])
-    # The width each part of the curve would have if all the heat were released at its slope.
-    widths_k = np.diff(table.temperature_k(enthalpy)) / np.diff(enthalpy) * (liquid - solid)
-    return float(np.min(widths_k))
 
 
 def _point_temperature_k(

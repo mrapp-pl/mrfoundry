@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -33,7 +33,8 @@ def save_solidification_run(
     :func:`mrfoundry.solid.load_solidification_result` reads it. The ``warnings`` of the loaded
     result are all warnings of the run, in the order of ``run.warnings``, and its
     ``workflow_provenance`` holds the sources of the pouring and mold temperatures, the hashes of
-    the model and of the casting surface, and the estimate without its duration, which is
+    the model and of the casting surface, the times of the metal bodies (``run.bodies``, under
+    ``bodies``), and the estimate without its duration, which is
     measured on the machine: two equal runs give equal files.
 
     A warning of the import has a code that the file does not know. It is saved with the code
@@ -43,7 +44,8 @@ def save_solidification_run(
 
     The id of a foundry profile can be in the file, in source keys (``profile:<id>@...``) and in
     warnings, and it can name the foundry. It is kept as the link to the source of a value. The
-    names of the bodies can be in warnings and in the provenance of the solver.
+    names of the bodies are in the times of the bodies, and can be in warnings and in the
+    provenance of the solver.
 
     The file is written as :func:`mrfoundry.solid.save_solidification_result` writes it, with the
     same limit and errors.
@@ -107,4 +109,5 @@ def _workflow_provenance(run: SolidificationRun) -> dict[str, Any]:
         "estimate": {
             name: value for name, value in given["estimate"].items() if name != "duration_s"
         },
+        "bodies": [{**asdict(body), "category": body.category.value} for body in run.bodies],
     }

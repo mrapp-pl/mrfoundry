@@ -138,6 +138,7 @@ def _click(view: "View3D", at: "QPoint", modifier: str = "NoModifier") -> None:
     from PySide6.QtTest import QTest
 
     QTest.mouseClick(view, Qt.MouseButton.LeftButton, getattr(Qt.KeyboardModifier, modifier), at)
+    QTest.keyRelease(view, Qt.Key.Key_Shift)  # no modifier stays held
 
 
 def _press(view: "View3D", at: "QPoint") -> None:
