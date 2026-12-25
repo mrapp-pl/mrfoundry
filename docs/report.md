@@ -116,6 +116,9 @@ same block analyzed at a coarse 30 mm spacing:
 > unreliable; give the thinnest wall thickness or the voxel spacing explicitly
 > quantity voxels_across_thinnest_wall; value 1.33333; valid range [4, +inf]
 
+A stored import warning whose advice was corrected since is shown with the sentence that "Model
+import" gives for its code, not with the outdated text.
+
 A warning does not stop the analysis and the results are still stored; it tells you that a
 result lies outside the range where it can be trusted. Read every warning before you use the
 numbers of that analysis.
@@ -134,7 +137,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Row | Meaning |
 | --- | --- |
 | Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v5`. |
-| Analysis note | Shown only when the analysis ran with an older version of the distance analysis than the current one: "computed with an older distance analysis (v4, current v5); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Analysis note | Shown only when the analysis ran with another version of the distance analysis than the current one. For an older version: "computed with an older distance analysis (v4, current v5); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. For an analysis that a later version of the program stored: "computed with a newer version of mrFOUNDRY (distance analysis v6, the program that made this report has v5); update mrFOUNDRY". The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
@@ -144,7 +147,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
-| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v3, current v4); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Modulus note | Shown only when the stored modulus was computed with another modulus method version than the current one. For an older version: "computed with an older modulus method (v3, current v4); run the analysis again". For a newer one: "computed with a newer version of mrFOUNDRY (modulus method v10, the program that made this report has v9); update mrFOUNDRY". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3: the metal in the voxels of the casting, or for some models a count of whole voxels (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)). |
 | Modulus volume method | How V was taken: "exact, from the part of every voxel that is metal", or "counted in whole voxels", as in every analysis stored with a modulus method version before 8. From version 8 on a warning of the analysis gives the reason for the count. An exact V says nothing about A: see the unattributed area. |
 | Modulus cooling area A | The cooling surface used, in cm2. |

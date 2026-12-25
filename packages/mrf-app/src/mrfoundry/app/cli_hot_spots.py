@@ -11,10 +11,13 @@ runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). 
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
 
-The warnings are those stored with the chosen analysis (its grid and its import), those of
+The first warning says when an older or a newer version of the distance analysis stored the field.
+Then come those stored with the chosen analysis (its grid and its import), those of
 reading the model now, and those of the hot spot step and of the two checks below, in this
 order. A warning with the same text as an earlier one is left out, and so is the stored one on
-too few voxels across the thinnest wall when the hot spot step reports the same wall. The
+too few voxels across the thinnest wall when the hot spot step reports the same wall. A stored
+import warning is also left out when reading the model now gives one with the same code in other
+words: an older version can have stored advice that has been corrected since. The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -69,7 +72,7 @@ from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
-from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, load_project
 
 if TYPE_CHECKING:
     # Imported in the functions that run the command: they load trimesh and SciPy, which
@@ -84,12 +87,15 @@ if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
+    from mrfoundry.geometry.surface_mesh import ImportWarning
     from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
+_IMPORT_QUANTITY: Final = "import"
+"""Quantity of the import warnings that a stored analysis carries (``mrfoundry.workflow``)."""
 
 
 class _HasMessage(Protocol):
@@ -187,7 +193,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
-    from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
+    from mrfoundry.app.analysis_version_text import (
+        newer_distance_analysis_warnings,
+        old_distance_analysis_warnings,
+    )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
@@ -255,7 +264,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     messages = _distinct_messages(
         old_distance_analysis_warnings(record),
-        without_repeated_wall(record.warnings, result.warnings),
+        newer_distance_analysis_warnings(record),
+        _without_reworded_import(
+            without_repeated_wall(record.warnings, result.warnings), imported.warnings
+        ),
         imported.warnings,
         result.warnings,
         convergence.warnings if convergence is not None else (),
@@ -571,6 +583,28 @@ def _route_comparison_lines(route: RouteComparison) -> list[str]:
         line,
         f"route limit: zone {route.coarse.zone}: change of the max deficit up to "
         f"{_mm(route.limit_m)} mm, true deficit {coarse} by the grid at h, {fine} at h/2",
+    ]
+
+
+def _without_reworded_import(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> list[AnalysisWarning]:
+    """``stored`` without the import warnings that ``current`` gives again in other words.
+
+    ``current`` are the warnings of reading the model now. The code tells which finding a stored
+    import warning is about, because its text is that of the version that stored it. One with a
+    text of ``current`` stays, so that :func:`_distinct_messages` keeps it in its place, and so
+    does one whose code does not come again. Two findings with one code are not told apart.
+    """
+    found = tuple(current)
+    codes = {warning.code.value for warning in found}
+    texts = {warning.message for warning in found}
+    return [
+        warning
+        for warning in stored
+        if warning.quantity != _IMPORT_QUANTITY
+        or warning.code not in codes
+        or warning.message in texts
     ]
 
 

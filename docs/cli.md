@@ -491,11 +491,16 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
 `analysis note: computed with an older distance analysis (v4, current v5); run the analysis again (mrf analyze)`.
+One that a later version of the program stored gets a line in the same place that advises to update:
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v6, this program v5); update mrFOUNDRY`.
+Do not run the analysis again for it: that would use the older method.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
-It is absent for a current modulus and for an analysis without a modulus.
+A modulus of a newer version gets
+`modulus note: computed with a newer version of mrFOUNDRY (modulus method v10, this program v9); update mrFOUNDRY`.
+The line is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
 engineer's workflow, in step order, after everything above: the same states the desktop app's
@@ -517,7 +522,7 @@ reason. The words are fixed identifiers, not translated:
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
   stored, but each ran on another model than the project's or has no modulus of the current
-  method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  or a newer method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
@@ -840,10 +845,13 @@ Warnings are printed on stderr as `warning: ...` and do not change the exit code
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
 should be run again. The convergence check calculates its own fields at h and h/2 with the current
-version, so its numbers can differ from those of the stored field above them. Then come the
-warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
-on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once. When more than four
+version, so its numbers can differ from those of the stored field above them. When a later version
+of the program stored the field, the first warning says that instead and advises to update
+mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
+(for example a gap closed on the grid or an unlikely length unit), then those of reading the model
+again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
+warning whose text is outdated is left out when reading the model again gives the same warning in
+today's words. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot

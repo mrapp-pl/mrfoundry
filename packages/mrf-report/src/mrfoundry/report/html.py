@@ -107,7 +107,7 @@ _PRINT_CSS = "body{margin:0;padding:0}\nth,td{padding:.25em .6em}\n"
 _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 
 # The modulus method version of the program that renders the report, or ``None`` when the caller
-# gave none (the report then has no "older method" note). Set by ``render_html``.
+# gave none (the report then has no note about another version). Set by ``render_html``.
 _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
 )
@@ -181,10 +181,10 @@ def render_html(
     padding and label widths. The default output (``False``) is unchanged.
 
     ``current_modulus_version`` is the modulus method version of the calling program. A stored
-    modulus with an older version gets a note to run the analysis again; the report package
-    does not depend on the analysis package, so the caller passes the version. ``None`` (the
-    default) adds no note. ``current_analysis_version`` is the same for the version of the distance
-    analysis.
+    modulus with an older version gets a note to run the analysis again, one with a newer version a
+    note to update the program; the report package does not depend on the analysis package, so the
+    caller passes the version. ``None`` (the default) adds no note. ``current_analysis_version`` is
+    the same for the version of the distance analysis.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
@@ -308,9 +308,25 @@ def _import_section(loaded: LoadedProject) -> str:
     return "\n".join(out)
 
 
+def _newer_note(method: str, stored: str, current: str) -> str:
+    """The note for a result that a later version of the program stored (HTML).
+
+    It does not advise to run the analysis again: that would only add a result of an older
+    method.
+    """
+    return (
+        f"computed with a newer version of mrFOUNDRY ({method} v{_e(stored)}, the program that "
+        f"made this report has v{_e(current)}); update mrFOUNDRY"
+    )
+
+
 def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     current = _CURRENT_ANALYSIS_VERSION.get()
-    if current is None or not record.is_older_than(current):
+    if current is None:
+        return []
+    if record.is_newer_than(current):
+        return [("Analysis note", _newer_note("distance analysis", record.version, current))]
+    if not record.is_older_than(current):
         return []
     return [
         (
@@ -372,7 +388,7 @@ _WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
 
 
 def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No warnings.") -> str:
-    """The warnings in full, or ``none_text`` when there are none."""
+    """The warnings (:func:`_warning_message`), or ``none_text`` when there are none."""
     items = list(warnings)
     if not items:
         return f'<p class="ok">{_e(none_text)}</p>'
@@ -384,11 +400,24 @@ def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No
         f"<h3>Warnings ({len(items)})</h3><ul>"
     ]
     lines.extend(
-        f"<li><strong>{_e(w.code)}</strong>: {_e(w.message)}{_warning_values(w)}</li>"
+        f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}{_warning_values(w)}</li>"
         for w in items
     )
     lines.append("</ul></td></tr></table>")
     return "".join(lines)
+
+
+def _warning_message(warning: AnalysisWarning) -> str:
+    """The stored message, or the sentence of the report when its advice was corrected since.
+
+    The analysis keeps the text of the version that ran it. An import warning without the
+    corrected advice (:data:`_CORRECTED_IMPORT_ADVICE`) would contradict the import section, so
+    it gets the sentence of that section. Every other text stays: it has the figures of the model.
+    """
+    advice = _CORRECTED_IMPORT_ADVICE.get(warning.code)
+    if warning.quantity != _IMPORT_QUANTITY or advice is None or advice in warning.message:
+        return warning.message
+    return _IMPORT_WARNING_SENTENCES[warning.code]
 
 
 def _warning_values(warning: AnalysisWarning) -> str:
@@ -511,6 +540,8 @@ def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
+_IMPORT_QUANTITY = "import"
 # One English sentence per mrfoundry.geometry.surface_mesh.ImportWarningCode value, the
 # English source texts of mrfoundry.app.model_panel.ModelPanel.message_for_code (the report
 # depends on neither package); a test in mrf-app keeps the two equal. A stored code that is
@@ -566,6 +597,13 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "with only one of them."
         ),
     }
+)
+# Import warning codes whose advice was corrected, each with words that every text since then has
+# and no text before it. Add a code here when the advice of its message in mrf-geometry or mrf-cad
+# is corrected; a test in mrf-app checks the words against the message of today.
+_CORRECTED_IMPORT_ADVICE: Final[Mapping[str, str]] = MappingProxyType(
+    # Up to #2561 the text advised to merge the bodies, which deletes a void.
+    {"overlapping_shells": "do not merge it"}
 )
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
 # report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
@@ -1304,6 +1342,8 @@ def _modulus_rows(
                 f"v{_e(current)}); run the analysis again",
             )
         )
+    elif current is not None and modulus.is_newer_than(current):
+        note.append(("Modulus note", _newer_note("modulus method", modulus.version, current)))
     # Without a voxel in the casting there is no volume, so no method that gave it.
     volume_method: list[tuple[str, str]] = []
     if modulus.volume_m3 > 0.0:
