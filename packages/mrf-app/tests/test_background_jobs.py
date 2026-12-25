@@ -462,13 +462,14 @@ def test_closing_is_refused_while_another_job_runs(
 
 
 @pytest.mark.parametrize("kind", ["import", "analysis"])
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_actions_stay_disabled_while_the_error_dialog_is_open(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     from PySide6.QtCore import QEventLoop, QTimer
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker, background_jobs
+    from mrfoundry.app import background_jobs, child_jobs
 
     def failing_step(*_args: object, **_kwargs: object) -> object:
         raise ValueError("cannot do it")
@@ -476,7 +477,7 @@ def test_actions_stay_disabled_while_the_error_dialog_is_open(
     if kind == "import":
         monkeypatch.setattr(background_jobs, "import_casting_model", failing_step)
     else:
-        monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_step)
+        monkeypatch.setattr(child_jobs, "analyze_casting_model", failing_step)
     finished: list[tuple[str, bool]] = []
     window.job_finished.connect(lambda job, ok: finished.append((job, ok)))
     analyses: list[bool] = []
