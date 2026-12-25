@@ -243,7 +243,7 @@ def newer_modulus_version(record: ModulusRecord | None) -> str | None:
     """The stored method version when it is newer than the current one, else ``None``.
 
     A later version of the program stored such a modulus. It is shown with a notice to update the
-    program: running the analysis again here would replace it by an older method.
+    program: running the analysis again here would only add a result of an older method.
     """
     if record is None or not record.is_newer_than(MODULUS_METHOD_VERSION):
         return None

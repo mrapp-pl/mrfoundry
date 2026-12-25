@@ -311,7 +311,8 @@ def _import_section(loaded: LoadedProject) -> str:
 def _newer_note(method: str, stored: str, current: str) -> str:
     """The note for a result that a later version of the program stored (HTML).
 
-    It does not advise to run the analysis again: that would replace it by an older method.
+    It does not advise to run the analysis again: that would only add a result of an older
+    method.
     """
     return (
         f"computed with a newer version of mrFOUNDRY ({method} v{_e(stored)}, the program that "

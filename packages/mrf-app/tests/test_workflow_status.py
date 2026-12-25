@@ -332,7 +332,7 @@ def test_an_analysis_without_a_current_modulus_must_be_run_again(
 
 @pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])
 def test_a_modulus_of_a_newer_version_is_a_result_of_step_6(files: dict[str, bytes] | None) -> None:
-    """Issue #2580: to run the analysis again would replace it by an older method."""
+    """Issue #2580: to run the analysis again would only add an older method."""
     assert _step_6(_analysis(modulus_version=NEWER_VERSION), files=files) == STEP_6_DONE
 
 

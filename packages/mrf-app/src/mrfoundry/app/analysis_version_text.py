@@ -8,7 +8,8 @@ casting and not to its surface (issue #2579). Nothing is calculated again and th
 as it is; the user is asked to repeat the analysis.
 
 An analysis of a newer version was stored by a later version of the program (issue #2580). Running
-it again here would replace it by an older method, so the user is asked to update the program.
+it again here would only add a result of an older method, so the user is asked to update the
+program.
 
 This module does not import Qt, so the ``mrf`` command can use it.
 """

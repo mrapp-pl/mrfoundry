@@ -505,6 +505,10 @@ program, and what is found in it (the hot spot radii, the shape factors, the fee
 necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
 `mrf analyze`) and find the hot spots in the new analysis.
 
+`mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
+mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
+again in the older program would only add a result of its older method.
+
 ## Analysis
 
 "Analysis failed" says "The distance field could not be computed:\n\<reason>". The reason in the

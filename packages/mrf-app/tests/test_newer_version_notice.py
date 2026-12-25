@@ -1,7 +1,7 @@
 """Results that a later version of the program stored are named as such (issue #2580).
 
-The advice is to update the program. To run the analysis again here would replace them by the
-result of an older method.
+The advice is to update the program. To run the analysis again here would only add a result
+of an older method.
 """
 
 import json

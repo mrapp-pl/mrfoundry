@@ -115,7 +115,7 @@ def _parting_reason(model: CastingModelRef | None) -> StepReason | None:
 def _is_current_modulus(record: ModulusRecord | None) -> bool:
     """Whether an analysis stored a modulus value of the current or a newer method version.
 
-    Running the analysis again here would replace a newer value by one of an older method.
+    Running the analysis again here would only add a value of an older method to a newer one.
     """
     return (
         record is not None
