@@ -234,12 +234,22 @@ def _leads_to_project_name(path: Path) -> bool:
         return False  # a NUL character in the path: writing fails too, and says why
 
 
-def _leads_to_file(path: Path, file: Path) -> bool:
-    """Whether a save to ``path`` would write ``file``, which need not exist (any more)."""
+def _project_error(path: Path, project: Path) -> Exception | None:
+    """Why a save to ``path`` could replace the file ``project``, which need not exist (any more).
+
+    An existing file is not known to be another one when ``project`` cannot be checked, for example
+    without access to its folder.
+    """
     try:
-        return _same_file(path, file)
-    except (OSError, ValueError):
-        return False  # the path cannot be checked: writing fails too, and says why
+        path_exists(path)
+    except OSError:
+        return None  # the path itself cannot be checked: writing fails too, and says why
+    try:
+        return OutputIsProjectFileError() if _same_file(path, project) else None
+    except OSError as error:
+        return error
+    except ValueError:
+        return None  # a NUL character in the path: writing fails too, and says why
 
 
 def _present_bytes(path: Path) -> bytes | _Unreadable | None:
@@ -1936,14 +1946,19 @@ class GatingInputPanel(QDockWidget):
         return True
 
     def _is_refused(self, path: Path) -> bool:
-        """Whether a save to ``path`` would replace a project; if so, say it.
+        """Whether a save to ``path`` would, or could, replace a project; if so, say why.
 
         The writer follows links, so a link to a project counts as the project.
         """
         project = self.project_path()
-        if project is not None and _leads_to_file(path, project):
-            _log.warning("cannot save gating inputs: %s is the file of the open project", path)
-            self._show_not_saved(path, describe_error(OutputIsProjectFileError()))
+        error = None if project is None else _project_error(path, project)
+        if error is not None:
+            _log.warning(
+                "cannot save gating inputs: %s may be the file of the open project (%r)",
+                path,
+                error,
+            )
+            self._show_not_saved(path, describe_error(error))
             return True
         if _leads_to_project_name(path):
             _log.warning("cannot save gating inputs: %s leads to the name of a project", path)

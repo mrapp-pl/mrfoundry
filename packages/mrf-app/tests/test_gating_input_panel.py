@@ -1288,6 +1288,28 @@ def test_the_open_project_is_checked_again_after_the_question(
     assert (path.read_bytes(), project.read_bytes()) == (before, before)
 
 
+def test_an_existing_file_is_not_replaced_when_the_open_project_cannot_be_checked(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing, project = tmp_path / "old.toml", tmp_path / "box.zip"
+    existing.write_bytes(b"maybe the open project")
+    _enter_full(panel)
+    panel.project_path = lambda: project
+    stat = Path.stat
+
+    def no_access(path: Path, **kwargs: Any) -> Any:
+        if path == project:
+            raise PermissionError(errno.EACCES, "no access")
+        return stat(path, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", no_access)
+    assert not panel.save_file(existing)
+    assert dialogs.errors == ["old.toml was not saved.\n\nAccess to the file was denied."]
+    assert existing.read_bytes() == b"maybe the open project"
+    # A new file cannot be the project.
+    assert panel.save_file(tmp_path / "new.toml")
+
+
 def test_another_file_beside_the_open_project_is_saved(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
