@@ -105,7 +105,8 @@ The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as 
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
 is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
-`<file> declares no length unit; millimeters were assumed`.
+`<file> declares no length unit; millimeters were assumed`. `mrf info` and `mrf gating` repeat that
+warning, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
 name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
@@ -482,20 +483,29 @@ workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
 
-The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file without `--unit`. A
-project created before the program recorded this shows the unit alone. If the model is not in
-millimeters, import it again with `--unit`.
+The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file, or a STEP file that
+declares no length unit, without `--unit`, and when the desktop app made the project from such a
+STEP file. A project of an STL file created before the program recorded this shows the unit alone.
+If the model is not in millimeters, import it again with `--unit`.
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
 `analysis note: computed with an older distance analysis (v4, current v5); run the analysis again (mrf analyze)`.
+One that a later version of the program stored gets a line in the same place that advises to update:
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v6, this program v5); update mrFOUNDRY`.
+Do not run the analysis again for it: that would use the older method.
+An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
+that has such triangles, gets this line in the same place:
+`analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
-It is absent for a current modulus and for an analysis without a modulus.
+A modulus of a newer version gets
+`modulus note: computed with a newer version of mrFOUNDRY (modulus method v10, this program v9); update mrFOUNDRY`.
+The line is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
 engineer's workflow, in step order, after everything above: the same states the desktop app's
@@ -516,8 +526,9 @@ reason. The words are fixed identifiers, not translated:
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
-  stored, but each ran on another model than the project's or has no modulus of the current
-  method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  stored, but each ran on another model than the project's, has no modulus of the current
+  or a newer method version, or has the `analysis note:` about triangles that face the wrong
+  way), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
@@ -839,11 +850,16 @@ joins and the neck radius.
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
-should be run again. The convergence check calculates its own fields at h and h/2 with the current
-version, so its numbers can differ from those of the stored field above them. Then come the
-warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
-on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once. When more than four
+should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
+turned triangles that face the wrong way at import, when the model has such triangles; the modulus
+can then be wrong too. The convergence check calculates its own fields at h and h/2 with the current
+version, so its numbers can differ from those of the stored field above them. When a later version
+of the program stored the field, the first warning says that instead and advises to update
+mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
+(for example a gap closed on the grid or an unlikely length unit), then those of reading the model
+again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
+warning whose text is outdated is left out when reading the model again gives the same warning in
+today's words. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
@@ -1304,10 +1320,11 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `scale_to_meters`, the length of one such unit, and `length_unit_assumed`) and `program`
   (`build_commit` and `app_version`) say what the result belongs to: two versions of a model with the same file name
   have different hashes, and one STL file imported with two `--unit` values has two length units.
-  `length_unit_assumed` is `true` when `mrf import` read an STL file without `--unit`, so that the
-  unit is a guess, and otherwise `false`, also for a project from an older program that did not
-  record it. It is `false` for a STEP file that declares no length unit too: a warning in
-  `import_warnings` says that.
+  `length_unit_assumed` is `true` when neither the file nor the user gave the unit, so that it is a
+  guess: `mrf import` read an STL file, or a STEP file that declares no length unit, without
+  `--unit`, or the desktop app made the project from such a STEP file. Otherwise it is
+  `false`, also for an STL file in a project from an older program that did not record it. For such
+  a STEP file a warning in `import_warnings` says that millimeters were assumed.
   There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
