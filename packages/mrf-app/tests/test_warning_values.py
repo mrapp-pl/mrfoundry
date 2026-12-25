@@ -7,6 +7,7 @@ values are fictitious.
 
 import re
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import NamedTuple
 
 import pytest
@@ -58,7 +59,8 @@ _CASES = (
     _Case(NOT_SOLID_QUANTITY, 17.0, "17", "solid when the simulation ended: {}. Where"),
 )
 
-_AMOUNT = re.compile(r"\d+(?:[.,]\d+)?(?: (?:mm|%))?(?!\w)")
+_AMOUNT = re.compile(r"\d+(?:[.,]\d+)?(?: ?(?:%|\u2030|[mcdk\u00b5]?m(?:/s|[\u00b2\u00b3]|\b)))?")
+"""A number, with the length, speed, area, volume, percent or per mille symbol after it."""
 
 _each_case = pytest.mark.parametrize("case", _CASES, ids=lambda case: case.quantity)
 
@@ -79,8 +81,9 @@ def _message(case: _Case, decimal_point: str) -> str:
     )
 
 
-@pytest.fixture
-def _polish(qapp: object) -> Iterator[None]:
+@contextmanager
+def _polish() -> Iterator[None]:
+    """Install the Polish translation of the app."""
     from PySide6.QtCore import QCoreApplication, QTranslator
 
     from mrfoundry.app.languages import ensure_translation_binary
@@ -105,12 +108,14 @@ def test_the_text_shows_the_value_in_its_unit(case: _Case) -> None:
 
 
 @pytest.mark.gui
-@pytest.mark.usefixtures("_polish")
+@pytest.mark.usefixtures("qapp")
 @_each_case
 def test_the_polish_text_shows_the_same_value_and_unit(case: _Case) -> None:
     amount = case.amount.replace(".", ",")
 
-    message = _message(case, ",")
+    untranslated = _message(case, ",")
+    with _polish():
+        message = _message(case, ",")
 
-    assert case.phrase.format(amount) not in message, "the text is not translated"
+    assert message != untranslated
     assert _AMOUNT.findall(message) == [amount]
