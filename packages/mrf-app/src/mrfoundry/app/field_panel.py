@@ -810,7 +810,7 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "An additional calculation of the solidification simulation failed after its last "
                 "step, so its results and warnings are missing. The times and temperatures of the "
-                "simulation itself are complete."
+                "simulation itself are not affected."
             )
         if warning.quantity == UNCUT_CASTING_QUANTITY:
             return self.tr(

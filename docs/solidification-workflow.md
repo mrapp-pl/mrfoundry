@@ -121,7 +121,7 @@ check.warnings  # of the comparison, only here
 ```
 
 - Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning. If the run raises an error, do not use the observers: they may be empty, hold an earlier run, or hold this one. The only exception is `ObserverFailedError`, see below.
-- The estimate and the limits do not count the observers, so leave room for them, above all for `Niyama`: about 50 bytes for each voxel of the domain, sand included. With it the memory can be above the estimate, and a run that `RunLimits` accepts can take more than its limit. `LiquidRegions` needs almost no memory more, also late in the freezing and when the metal falls apart into many regions. Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time:
+- The estimate and the limits do not count the observers, so leave room for them, above all for `Niyama`: about 40 to 50 bytes for each voxel of the domain, sand included, and more when nearly all of it is metal. With it the memory can be above the estimate, and a run that `RunLimits` accepts can take more than its limit. `LiquidRegions` needs almost no memory more, also late in the freezing and when the metal falls apart into many regions. Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time:
 
   | Casting | Voxels (metal) | Peak memory of the arrays: no observer, `LiquidRegions`, `Niyama` | More time: `LiquidRegions`, `Niyama` |
   | --- | --- | --- | --- |
@@ -130,7 +130,7 @@ check.warnings  # of the comparison, only here
 
   In a cube of 100 mm with much more sand around it (373,248 voxels, 64,000 of them metal) each took only a few percent more time.
 - An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
-- An observer that raises an error during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
+- An observer that raises an error during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step, or returns a report that cannot be used, does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
 - `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
 
 ## Warnings

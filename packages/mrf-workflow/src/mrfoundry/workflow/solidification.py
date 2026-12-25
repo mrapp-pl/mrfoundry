@@ -91,7 +91,8 @@ memory.
 
 An observer that raises during the steps ends the run without a result, as in the solver; the error
 says in a note which observer it was and at what time of the run. One that raises after the last
-step does not lose the result: :class:`ObserverFailedError` carries the run in ``run``, with a
+step, or returns a report that cannot be used, does not lose the result:
+:class:`ObserverFailedError` carries the run in ``run``, with a
 warning, and the observers it does not name have finished and can be used.
 
 Open tops
@@ -123,11 +124,13 @@ areas and heat in the result are those of the part that was given.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import statistics
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Context
@@ -578,6 +581,8 @@ class ObserverFailedError(RuntimeError):
 
     The error of the observer is the ``__cause__``; with several, that of the first one.
 
+    Keep ``run`` and not the error: its traceback holds the memory of the solver.
+
     Attributes:
         run: the finished run. Its times and temperatures can be used as always; a warning
             (:data:`OBSERVER_FAILED_QUANTITY`) names the observers without a result.
@@ -589,9 +594,13 @@ class ObserverFailedError(RuntimeError):
         self.observers = tuple(observers)
         names = ", ".join(repr(name) for name in observers)
         super().__init__(
-            f"the solidification run is complete, but these observers failed after its last step "
-            f"and have no result: {names}. The run itself is in the attribute 'run' of this error"
+            f"these observers failed after the last step of the solidification run and have no "
+            f"result: {names}. The run itself is not affected and is in the attribute 'run' of "
+            "this error"
         )
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.run, self.observers)
 
 
 @dataclass(frozen=True)
@@ -887,16 +896,26 @@ class PreparedSolidification:
             end_time_s = self._inputs.settings.end_time_s
             progress = _Progress(report_progress, end_time_s, self.estimate.time_steps)
             observers = (*observers, progress)
-        result = _simulate(
-            self.domain,
-            self._inputs,
-            self._materials,
-            self._pour,
-            self._mold,
-            lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
-            observers,
-            stop_requested,
-        )
+        try:
+            result = _simulate(
+                self.domain,
+                self._inputs,
+                self._materials,
+                self._pour,
+                self._mold,
+                lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
+                observers,
+                stop_requested,
+            )
+        except Exception as error:  # of report_progress, after the observers have finished
+            for observer in watched:
+                if observer.error is not None:
+                    _add_note(
+                        error,
+                        f"before that, the observer {observer.name!r} failed after the last step "
+                        f"({type(observer.error).__name__})",
+                    )
+            raise
         stages.stop()
         warnings = _unique([*self._warnings, *(_rule_warning(w) for w in result.warnings)])
         keys = (*self._pour.source_keys, *self._mold.source_keys, *result.source_keys)
@@ -1504,17 +1523,17 @@ class _Watched:
         try:
             self._observer.observe(step)
         except Exception as error:
-            error.add_note(
+            _add_note(
+                error,
                 f"raised by the observer {self.name!r} at {step.end_s:.6g} s of the solidification "
-                "run, which ended there without a result"
+                "run, which ended there without a result",
             )
             raise
 
     def finish(self) -> ObserverReport:
         try:
             report = self._observer.finish()
-            if not isinstance(report, ObserverReport):
-                raise TypeError(f"finish() must return an ObserverReport, not {report!r}")
+            _check_report(report)
         except Exception as error:  # every step is done, so the result is worth keeping
             self.error = error
             return ObserverReport(
@@ -1524,7 +1543,7 @@ class _Watched:
                         message=(
                             f"the observer {self.name!r} failed after the last step of the run "
                             f"({type(error).__name__}), so its results and warnings are missing; "
-                            "the times and temperatures of the run are complete"
+                            "the times and temperatures of the run are not affected"
                         ),
                         quantity=OBSERVER_FAILED_QUANTITY,
                     ),
@@ -1532,6 +1551,30 @@ class _Watched:
                 {"failed": type(error).__name__},
             )
         return report
+
+
+def _check_report(report: object) -> None:
+    """Refuse a report that the solver or the results file cannot take."""
+    if not isinstance(report, ObserverReport):
+        raise TypeError(f"finish() must return an ObserverReport, not {type(report).__name__}")
+    warnings: object = report.warnings
+    if not isinstance(warnings, tuple) or not all(isinstance(w, RuleWarning) for w in warnings):
+        raise TypeError("the warnings of an ObserverReport must be a tuple of RuleWarning")
+    provenance: object = report.provenance
+    if not isinstance(provenance, Mapping):
+        raise TypeError("the provenance of an ObserverReport must be a mapping")
+    given = dict(provenance)
+    if json.loads(json.dumps(given, allow_nan=False)) != given:
+        raise ValueError(
+            "the provenance of an ObserverReport would come back changed from JSON; use only dicts "
+            "with text keys, lists, text, numbers, booleans and None"
+        )
+
+
+def _add_note(error: Exception, note: str) -> None:
+    """Add a note, if the error takes one: it must never replace the error itself."""
+    with suppress(Exception):
+        error.add_note(note)
 
 
 class _Progress:

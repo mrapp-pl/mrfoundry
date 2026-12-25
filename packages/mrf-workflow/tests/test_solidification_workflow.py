@@ -10,6 +10,7 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 import hashlib
 import json
 import math
+import pickle
 import re
 import shutil
 import time
@@ -2623,26 +2624,38 @@ def test_a_cancelled_run_does_not_finish_its_observers() -> None:
 class Failing(Recorder):
     """Raises in one of its calls."""
 
-    def __init__(self, name: str, log: list[str], *, at_step: int | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        log: list[str],
+        *,
+        at_step: int | None = None,
+        error: BaseException | None = None,
+    ) -> None:
         super().__init__(name, log)
         self._at_step = at_step
+        self._error = ArithmeticError("fictitious") if error is None else error
 
     def observe(self, step: ObservedStep) -> None:
         super().observe(step)
         if self._log.count(f"{self.name} step") == self._at_step:
-            raise ArithmeticError("fictitious")
+            raise self._error
 
     def finish(self) -> ObserverReport:
         super().finish()
-        raise ArithmeticError("fictitious")
+        raise self._error
 
 
 def test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run(tmp_path: Path) -> None:
     calls: list[str] = []
     regions = LiquidRegions()
     plain = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID))
-    observers: list[StepObserver] = [Failing("a", calls), Failing("b", calls), regions]
-    with pytest.raises(ObserverFailedError, match=r"run is complete, but .*: 'a', 'b'") as caught:
+    observers: list[StepObserver] = [
+        Failing("a", calls),
+        Failing("b", calls, error=LookupError("fictitious")),
+        regions,
+    ]
+    with pytest.raises(ObserverFailedError, match=r"no result: 'a', 'b'") as caught:
         run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID), observers=observers)
     assert caught.value.observers == ("a", "b")
     assert isinstance(caught.value.__cause__, ArithmeticError)
@@ -2660,15 +2673,76 @@ def test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run(tmp_pa
     assert loaded.provenance["observers"]["a"] == {"failed": "ArithmeticError"}
 
 
-def test_an_observer_without_a_report_does_not_lose_the_run() -> None:
-    class Silent(Recorder):
-        def finish(self) -> ObserverReport:
-            return cast(ObserverReport, None)
+A_WARNING = RuleWarning(code=WarningCode.LOW_CONFIDENCE, message="fictitious", quantity="x")
 
+
+@pytest.mark.parametrize(
+    ("report", "error"),
+    [
+        (None, TypeError),
+        (ObserverReport(cast(Any, None)), TypeError),
+        (ObserverReport(cast(Any, A_WARNING)), TypeError),  # the tuple around it is forgotten
+        (ObserverReport(cast(Any, ("text",))), TypeError),
+        (ObserverReport((), cast(Any, None)), TypeError),
+        (ObserverReport((), cast(Any, [1])), TypeError),
+        (ObserverReport((), {"a": np.arange(3)}), TypeError),
+        (ObserverReport((), {"a": math.nan}), ValueError),
+        (ObserverReport((), cast(Any, {1: "a"})), ValueError),
+    ],
+)
+def test_a_report_that_cannot_be_used_does_not_lose_the_run(
+    tmp_path: Path, report: Any, error: type[Exception]
+) -> None:
+    class Reporting(Recorder):
+        def finish(self) -> ObserverReport:
+            return cast(ObserverReport, report)
+
+    with pytest.raises(ObserverFailedError, match="'a'") as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=[Reporting("a", [])])
+    assert type(caught.value.__cause__) is error
+    assert saved(caught.value.run, tmp_path).end_time_s == 1.0
+
+
+def test_the_error_with_the_run_can_be_pickled() -> None:
     with pytest.raises(ObserverFailedError) as caught:
-        run_solidification(CUBE.mesh, inputs(), observers=[Silent("a", [])])
-    assert isinstance(caught.value.__cause__, TypeError)
-    assert caught.value.run.result.end_time_s == 1.0
+        run_solidification(CUBE.mesh, inputs(), observers=[Failing("a", [])])
+    again = pickle.loads(pickle.dumps(caught.value))
+    assert (str(again), again.observers) == (str(caught.value), ("a",))
+    assert again.run.bodies == caught.value.run.bodies
+
+
+@pytest.mark.parametrize("at_step", [1, None])
+def test_an_interrupt_in_an_observer_goes_through(at_step: int | None) -> None:
+    observer = Failing("a", [], at_step=at_step, error=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt) as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=[observer])
+    assert not hasattr(caught.value, "__notes__")
+
+
+def test_an_error_that_takes_no_note_reaches_the_caller_as_it_is() -> None:
+    class Closed(Exception):
+        def add_note(self, note: str, /) -> None:
+            raise AttributeError("fictitious")
+
+    with pytest.raises(Closed):
+        run_solidification(
+            CUBE.mesh, inputs(), observers=[Failing("a", [], at_step=1, error=Closed())]
+        )
+
+
+def test_an_error_of_the_last_progress_does_not_hide_that_of_an_observer() -> None:
+    calls: list[str] = []
+
+    def report(_: RunProgress) -> None:
+        if "a finish" in calls:
+            raise OSError("fictitious")
+
+    with pytest.raises(OSError, match="fictitious") as caught:
+        run_solidification(
+            CUBE.mesh, inputs(), observers=[Failing("a", calls)], report_progress=report
+        )
+    [note] = caught.value.__notes__
+    assert "observer 'a' failed after the last step (ArithmeticError)" in note
 
 
 def test_an_observer_that_fails_during_the_steps_is_named_with_the_time() -> None:
