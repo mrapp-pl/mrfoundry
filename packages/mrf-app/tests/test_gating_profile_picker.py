@@ -541,6 +541,28 @@ def test_each_number_of_a_picked_value_guards_its_key(panel: GatingInputPanel) -
     assert panel.filter_capacity.source.keys  # its number is still that of the profile
 
 
+def test_a_changed_velocity_limit_loses_the_key_of_the_profile(
+    shown: _Shown, tmp_path: Path
+) -> None:
+    panel = shown.panel
+    panel.set_profile(_written(tmp_path, _SPEED), None, None)
+    _pick(panel.velocity_offer, "made_up_speed")
+    key = "profile:fictitious_c@r1#made_up_speed"
+    assert panel.velocity_limit.source.keys == (key,)
+    panel.velocity_limit.source.edit.setText(f"FakeMu2000, {key}")
+    _retype(panel, panel.velocity_limit.number.edit, "0.6")
+    assert panel.velocity_limit.number.value == 0.6
+    assert panel.velocity_limit.source.keys == ("FakeMu2000",)
+    assert "changed by hand" in panel.velocity_offer.text()
+
+    # Typed back in, the value is recognized as that of the profile and its key is guarded again.
+    _retype(panel, panel.velocity_limit.source.edit, f"FakeMu2000, {key}")
+    _retype(panel, panel.velocity_limit.number.edit, "0.5")
+    assert key in panel.velocity_limit.source.keys
+    _retype(panel, panel.velocity_limit.number.edit, "0.6")
+    assert panel.velocity_limit.source.keys == ("FakeMu2000",)
+
+
 def test_a_key_that_the_user_adds_leaves_the_warnings(shown: _Shown, foundry_b: Profile) -> None:
     panel = shown.panel
     panel.set_profile(foundry_b, "fictitious_steel_b", _VOLUME_M3)
