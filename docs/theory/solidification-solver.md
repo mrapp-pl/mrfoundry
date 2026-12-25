@@ -207,6 +207,29 @@ The same mirror explains the error of a mold box that is too small: the heat tha
 back. The run warns when the outer mold cells warm too much (`BOX_HEATING_TOLERANCE` in
 `solver.py`). Cells at a symmetry plane do not count there.
 
+When the change stays within the temperatures given for the sides, those sides can be the cause, and
+the warning says so. It then also gives the largest warming and cooling, if above the limit, of the
+outer cells without a side whose given temperature is more than the limit from that of the mold.
+These are values from the run and not a proof that the metal did it: a warm side also heats the mold
+next to it, in a box of any size. Whether the box is large enough shows in the solidification times
+of a larger one.
+An estimate of how far a side can reach is not used: in a mold of layers with different materials
+the real effect can be larger than in a uniform mold.
+
+A side that is held at a temperature or cooled by convection acts the other way: it draws off heat
+that the sand would have kept, and the metal freezes too soon. The outer cells then stay near the
+temperature of the side, however close the metal is, so the run looks at the heat through the side as
+well. It takes the face with the most heat per area until all metal is solid, and divides by what the
+metal gives off until it is solid per area of its faces toward the mold. The run warns above
+`SIDE_HEAT_TOLERANCE`, unless the temperature has already given the same warning. A side at a
+temperature other than that of the mold passes heat in a box of any size, also through the sides beside it. The
+warning then says that the conditions can be the cause.
+
+The limit was measured with sand-like molds. A side can still be too near without a warning when the
+mold takes up very little heat, or when a far heavier body that is cooled strongly from outside
+shares the mold with a thin wall. The docstring of `SIDE_HEAT_TOLERANCE` gives the numbers. In such a
+case compare with a larger box.
+
 ## The step limit
 
 ### The rule
@@ -384,6 +407,11 @@ the solver warns when that layer is thinner than 4 voxels at the last solidifica
 (`grid_check.py`). Next to a chill the metal can be the cause as well, so there the layer of metal
 that the heat crosses is checked too.
 
+The time between liquidus and solidus of a cell has a larger error, because it depends on the
+freezing zone. Where that zone is thinner than a voxel, a cell freezes as a block. The solver takes
+the width of the zone during the run and warns where it is below 4 voxels (`local_time_check.py`,
+[measurements](../measurements/local-solidification-time.md)).
+
 One part has no grid error at all. Assume freezing at one temperature, a held outer temperature, and
 a latent heat so large that sensible heat does not count. Let `dT = T_m - T_b` be the difference
 between the melting temperature and the outer temperature. In a flat wall of `n` cells the heat of
@@ -501,5 +529,6 @@ fictitious materials:
 - **Latent heat only:** 1, 2 and 4 cells gave the closed formula above within 0.02 %.
 
 Smaller versions of several of these are in
-`packages/mrf-solid/tests/test_solidification_solver.py`. A comparison with an analytic solution of
-freezing is still open: it needs a page of a handbook (TODO(source)).
+`packages/mrf-solid/tests/test_solidification_solver.py`. `packages/mrf-solid/tests/test_freezing_reference.py`
+compares it with an [exact solution of freezing](freezing-reference.md) that we derived. The Neumann
+solution itself is still open: it needs a page of a handbook (TODO(source)).

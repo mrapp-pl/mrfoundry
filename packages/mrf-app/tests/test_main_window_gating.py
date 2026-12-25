@@ -39,6 +39,7 @@ from mrfoundry.app.gating_input_file import (
     read_gating_input_file,
     write_gating_input_file,
 )
+from mrfoundry.app.gating_rows import gating_rows
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.main_window_gating import JOB_GATING, gating_error_text
@@ -369,6 +370,24 @@ def test_the_panels_leave_a_usable_3d_view_at_the_default_size(
     _assert_usable_view(window)
     # A new project brings the Workflow steps panel back.
     session.new_project("second")
+    _assert_usable_view(window)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_widest_ingate_table_leaves_a_usable_3d_view(session: _Session, language: str) -> None:
+    """A velocity above its limit is written in bold, and a point in the wrong unit is far away."""
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    limit = SourcedValue(0.01, ("FakeLimit2000",))
+    session.load(
+        ingates=(IngateInput((-123.4, 0.05, 0.0)), _INPUTS.ingates[1]),
+        velocity_limit=VelocityLimitInput(velocity_limit_m_per_s=limit, verified=True),
+    )
+    session.calculate()
+    result = window.gating_result_panel.result
+    assert result is not None
+    assert [row.exceeds_limit for row in gating_rows(result.value).ingates] == [True, True]
     _assert_usable_view(window)
 
 
@@ -1103,7 +1122,7 @@ def test_the_panel_says_where_the_casting_lies_along_the_mold_top(session: _Sess
     assert note.text().endswith("The bottom of the casting is at -200 mm, its top at 0 mm.")
     window.set_language("pl")
     assert "w kierunku góry formy, \N{MINUS SIGN}X," in note.text()
-    assert note.text().endswith("Dół odlewu jest na wysokości -200 mm, a góra na 0 mm.")
+    assert note.text().endswith("Spód odlewu jest na wysokości -200 mm, a wierzch na 0 mm.")
 
 
 # -- results that are out of date ------------------------------------------------------
@@ -1140,6 +1159,30 @@ def test_another_project_empties_both_panels(session: _Session) -> None:
     assert not panel.is_modified
     assert panel.ingate_points_m == (None,)
     assert panel.metal_level.is_blank
+
+
+def test_the_inputs_never_replace_the_open_project_whatever_its_name(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    """A project that was renamed, so that its name does not tell that it is one."""
+    window = session.start()
+    session.new_project()
+    renamed = (session.folder / "box.mrcast").rename(session.folder / "box.zip")
+    link = session.folder / "link.toml"
+    try:
+        link.symlink_to(renamed)
+    except OSError:
+        pytest.skip("this system does not let the test create a symbolic link")
+    assert window.open_project(renamed)
+    session.finish_job()
+    assert window.project_path == renamed
+    session.load()
+    before = renamed.read_bytes()
+    for output in (link, renamed):
+        assert not window.gating_input_panel.save_file(output)
+        assert "The output file must differ from the project file." in dialogs.errors.pop()
+        assert renamed.read_bytes() == before
+    assert (dialogs.errors, dialogs.questions) == ([], [])
 
 
 def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> None:
@@ -1458,6 +1501,7 @@ def test_shift_tab_brings_the_inputs_to_the_front(session: _Session) -> None:
     results.scroll_area.setFocus()
     for _ in range(3):
         QTest.keyClick(_focused(window), Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyRelease(window, Qt.Key.Key_Shift)  # no modifier stays held
         assert panel.isAncestorOf(_focused(window))
         assert _is_in_front(panel)
 
@@ -2025,13 +2069,27 @@ def test_save_as_keeps_the_inputs_and_the_markers_of_the_same_model(
     assert not dialogs.questions
 
 
-def test_the_distance_to_the_casting_is_shown(session: _Session) -> None:
-    window = session.start()
+@pytest.mark.parametrize(
+    ("language", "distances"),
+    [
+        ("en", "Distances: ingate 1: 250 mm; ingate 2: 0.5 mm; ingate 3: 5000 mm."),
+        (
+            "pl",
+            "Odległości: wlew doprowadzający 1: 250 mm; wlew doprowadzający 2: 0,5 mm; "
+            "wlew doprowadzający 3: 5000 mm.",
+        ),
+    ],
+)
+def test_the_distance_to_the_casting_is_shown(
+    session: _Session, language: str, distances: str
+) -> None:
+    window = session.start(language=language)
     session.new_project()
-    session.load(ingates=(IngateInput((0.0, 0.05, 0.0)), IngateInput((5.2, 0.05, 0.0))))
+    # Points 0.25 m, 0.5 mm and 5 m beside the casting.
+    points = ((-0.25, 0.05, 0.0), (0.2005, 0.05, 0.0), (5.2, 0.05, 0.0))
+    session.load(ingates=tuple(IngateInput(point) for point in points))
     session.calculate()
-    note = window.gating_result_panel.note_label.text()
-    assert "ingate 1: 0 mm; ingate 2: 5000 mm" in note
+    assert distances in window.gating_result_panel.note_label.text()
 
 
 # -- unsaved inputs --------------------------------------------------------------------

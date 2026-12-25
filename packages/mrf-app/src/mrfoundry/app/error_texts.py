@@ -4,15 +4,20 @@ The libraries and the CLI raise exceptions with English technical messages. The 
 must not show them in the main text of a translated UI: it shows :func:`describe_error`
 there. The technical detail goes to the log (:func:`log_error`) and into the collapsed
 "Show Details..." part of the dialog (:func:`show_error_dialog`).
+
+A text with a file name must be shown as it is: :func:`plain_box_text` does that for the
+static functions of ``QMessageBox`` and ``QInputDialog``, which have no text format setting.
 """
 
 from __future__ import annotations
 
+import html
 import logging
 import sys
 import zipfile
 
-from PySide6.QtCore import QCoreApplication
+from PySide6 import QtGui
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from mrfoundry.app.report_export import (
@@ -32,16 +37,34 @@ from mrfoundry.project import (
 )
 from mrfoundry.workflow import ProjectMismatchError
 
-__all__ = ["describe_error", "log_error", "show_error_dialog", "technical_detail"]
+__all__ = [
+    "describe_error",
+    "log_error",
+    "plain_box_text",
+    "show_error_dialog",
+    "technical_detail",
+]
+
+_REFUSED_PLACEMENT = "STEP file places a shape with a transformation OCCT does not apply correctly "
+"""Start of the message of a STEP file with a placement that OCCT applies wrong.
+
+``_reject_damaged_files`` in ``mrfoundry.cad.step_damage`` raises it; the class of the error
+does not tell this reason from the other reasons for which a model is not imported.
+"""
 
 
-def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> str:
+def describe_error(
+    error: BaseException, *, automatic_spacing: bool = False, opening_project: bool = False
+) -> str:
     """Return a short description of ``error`` in the current UI language.
 
     The text never contains the exception's own (English) message. The more specific
     classes are checked first. ``automatic_spacing`` tells that the failed analysis ran
     without a voxel spacing entered by the user: a :class:`CellLimitError` then comes from
     the automatic spacing search, so advice to enter a larger spacing would not fit.
+    ``opening_project`` tells that the error stopped the opening of a project: a STEP model
+    with a placement that is refused today was then read with a wrong shape by the version
+    that made the project, and so the results stored in it are wrong (#2165).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -77,6 +100,19 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         )
     if isinstance(error, UnsupportedFormatError):
         return QCoreApplication.translate("ErrorTexts", "This file format is not supported.")
+    if (
+        opening_project
+        and isinstance(error, ModelImportError)
+        and str(error).startswith(_REFUSED_PLACEMENT)
+    ):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The STEP model in the project places a shape with a transformation that earlier "
+            "versions of mrFOUNDRY read incorrectly. Any results stored in the project were "
+            "calculated from a wrong shape: do not use them. Export the model again from CAD as "
+            "one part, or without scaled or mirrored placements, and create a new project from "
+            "it. See the details.",
+        )
     if isinstance(error, ModelImportError):
         # Not only damaged files raise it: also an STL without a stated unit, a file that
         # changed while it was read, an unreadable file or a re-import in another scale.
@@ -210,12 +246,27 @@ def _release_tracebacks(error: BaseException) -> None:
             pending.extend(current.exceptions)
 
 
+def plain_box_text(text: str) -> str:
+    """Return ``text`` so that a static message box or input dialog shows it literally.
+
+    These boxes read a text that looks like markup (a file name such as ``a<b>c.stl``) as
+    rich text. Only such a text is escaped, with its spaces and line breaks kept; any other
+    text is returned unchanged. The label of an input dialog also reads ``&`` as a shortcut
+    mark: its caller must double each ``&`` of a name first. A message box does not.
+    """
+    if not QtGui.Qt.mightBeRichText(text):
+        return text
+    return f'<p style="white-space: pre-wrap">{html.escape(text)}</p>'
+
+
 def show_error_dialog(parent: QWidget | None, title: str, text: str, error: BaseException) -> None:
     """Show a warning box with ``text`` and the technical detail under "Show Details...".
 
     ``text`` is the translated message; the English detail of ``error`` is never part of it.
+    It is shown as plain text, because a file name in it may look like markup.
     """
     box = QMessageBox(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok, parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setDetailedText(technical_detail(error))
     box.exec()
     box.deleteLater()

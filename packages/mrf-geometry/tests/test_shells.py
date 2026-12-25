@@ -12,6 +12,7 @@ from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mes
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     MaterialBoundary,
+    ParitySurface,
     Shell,
     ShellRole,
     ShellStructure,
@@ -1221,6 +1222,41 @@ def test_box_pairs_of_tall_boxes_over_a_dense_sheet_keep_a_fine_grid(
     assert entries <= 8 * (len(a) + len(b) + len(pairs))
 
 
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["x", "y", "z"])
+@pytest.mark.parametrize("rounding_m", [1e-17, 1e-8], ids=["double", "single"])
+def test_box_pairs_of_sheets_that_are_flat_but_for_rounding_keep_few_cells(
+    monkeypatch: pytest.MonkeyPatch, axis: int, rounding_m: float
+) -> None:
+    # Issue #2592: the end caps of a turned cylinder are as thick as the rounding of their
+    # corners. Their median set the cell, and each tall box took a thousand cells. Two sheets
+    # 0.1 m apart, as the caps are: the grid covers only the region where both sets lie.
+    held = _record_grid_pairs(monkeypatch)
+    rng = np.random.default_rng(2592 + axis)
+    a = _sheet(rng, 4000, points=False, axis=axis)
+    a[:, 0, axis] = np.where(np.arange(len(a)) % 2, 0.1, 0.0)
+    a[:, 1, axis] = a[:, 0, axis] + rng.uniform(0.0, rounding_m, len(a))
+    b = _tall_boxes(rng, 400, axis=axis)
+    pairs = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert pairs == _brute_force_pairs(a, b, 0.0)
+    entries = sum(len(keys_a) + len(keys_b) for keys_a, keys_b in held)
+    assert entries <= 8 * (len(a) + len(b) + len(pairs))
+
+
+def test_short_boxes_far_from_the_origin_still_set_the_cell() -> None:
+    # A fine patch of boxes 0.5 mm wide in a body 0.2 m large, 1 km from the origin. That is only a
+    # few times the rounding there in single precision, but the lengths are real: cells as large as
+    # the few long boxes would put the whole patch in one of them.
+    sizes = np.concatenate([np.full((400, 3), 0.0005), np.full((10, 3), 0.2)])
+    boxes = np.stack([np.zeros_like(sizes), sizes], axis=1) + 1000.0
+    lo, hi = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
+    cell_m = shells_module._cell_size(boxes, boxes, lo, hi, 0.0)
+    assert cell_m == pytest.approx(0.0005, rel=1e-3)
+
+
 @pytest.mark.slow
 def test_box_pairs_of_tall_boxes_over_a_large_dense_sheet_end(
     monkeypatch: pytest.MonkeyPatch,
@@ -1393,3 +1429,58 @@ def test_broken_mesh_of_many_shells_is_counted_without_the_shell_tests(
     warning = check_surface_mesh(mesh, source_unit="m")[-1]
     assert warning.code is ImportWarningCode.NOT_WATERTIGHT
     assert f"the surface has {count} separate shells" in warning.message
+
+
+def test_box_pairs_with_boxes_that_share_no_grid_cell() -> None:
+    # Random small boxes: many of the pairs of sets have no two boxes in one cell.
+    rng = np.random.default_rng(2190)
+    without_pair = 0
+    for _ in range(300):
+        count_a, count_b = rng.integers(1, 6, 2)
+        low_a, low_b = rng.random((count_a, 3)), rng.random((count_b, 3))
+        a = np.stack([low_a, low_a + 0.1 * rng.random((count_a, 3))], axis=1)
+        b = np.stack([low_b, low_b + 0.1 * rng.random((count_b, 3))], axis=1)
+        found = {
+            (int(i), int(j))
+            for pa, pb in shells_module._box_pairs(a, b, 0.0)
+            for i, j in zip(pa, pb, strict=True)
+        }
+        assert found == {
+            (i, j)
+            for i in range(count_a)
+            for j in range(count_b)
+            if np.all(a[i, 0] <= b[j, 1]) and np.all(b[j, 0] <= a[i, 1])
+        }
+        without_pair += not found
+    assert without_pair > 100
+
+
+@pytest.mark.parametrize(
+    ("second", "contact"),
+    [
+        ([[1.0, 0.0, 0.0], [2.0, 1.0, 1.0]], (1.0, 0.4, 0.3)),
+        ([[0.25, 0.25, 0.0], [0.75, 0.75, 2.0]], (0.45, 0.6, 0.0)),
+    ],
+    ids=["touching", "common_bottom"],
+)
+def test_the_parity_does_not_change_where_two_faces_lie_on_each_other(
+    second: list[list[float]], contact: tuple[float, float, float]
+) -> None:
+    # Issue #2571. Turned triangles do not change the answer.
+    parts = [
+        trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]),
+        trimesh.creation.box(bounds=second),
+    ]
+    vertices = np.vstack([part.vertices for part in parts])
+    faces = np.vstack([parts[0].faces, parts[1].faces + len(parts[0].vertices)])
+    faces[:5] = faces[:5, ::-1]
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    free = (0.0, 0.4, 0.3)
+    for point, expected in ((contact, False), (free, True)):
+        at = np.array([point])
+        corners = mesh.triangles_m
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        heights = np.einsum("ij,ij->i", corners[:, 0] - at, normals)
+        # The first triangle in the plane of the point: only its normal is used.
+        k = int(np.flatnonzero(np.abs(heights) < 1e-12)[0])
+        assert ParitySurface(mesh)(at, np.array([k])).tolist() == [expected]

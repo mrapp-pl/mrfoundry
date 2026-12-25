@@ -9,13 +9,15 @@ Readers are not discovered through package entry points.
 "Only mrfoundry.cad imports OCP" names this module as an allowed exception (``ignore_imports``
 in ``pyproject.toml``); no other module of ``mrf-app`` may import ``mrfoundry.cad``, except the
 bundle smoke test and :mod:`mrfoundry.app.step_export`. The import sits inside
-:func:`build_reader_registry`, so importing this module does not load OCP. The module does not
-import Qt, so the CLI can use it without a display.
+the ``read`` method of the registered STEP reader, so neither importing this module nor
+building the registry loads OCP: only reading a STEP file does, and an STL file is read
+without it (issue #2689). The module does not import Qt, so the CLI can use it without a
+display.
 
-Loading OCP takes about a second, so the desktop app does not build the registry on its GUI
-thread: its file dialogs ask :func:`model_format_for` (which reader a file needs and whether
-it declares its unit, without loading OCP), and its background jobs build the registry
-through a :class:`ReaderRegistryProvider`.
+Reading a model takes time, and the first STEP file also loads OCP (about a second), so the
+desktop app does not read on its GUI thread: its file dialogs ask :func:`model_format_for`
+(which reader a file needs and whether it declares its unit), and its background jobs get the
+registry through a :class:`ReaderRegistryProvider`.
 """
 
 from __future__ import annotations
@@ -41,12 +43,11 @@ __all__ = [
 
 
 def build_reader_registry() -> ReaderRegistry:
-    """Return a new registry with every format the app reads: STL and STEP (``.step``, ``.stp``)."""
-    from mrfoundry.cad import StepReader  # loads OCP; allowed edge, see the module docstring
+    """Return a new registry with every format the app reads: STL and STEP (``.step``, ``.stp``).
 
-    registry = ReaderRegistry([StlReader()])
-    registry.register(StepReader())
-    return registry
+    This does not load OCP; reading a STEP file does.
+    """
+    return ReaderRegistry([StlReader(), _LazyStepReader()])
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,21 @@ _STEP_FORMAT: Final = ModelFormat(
 STEP_SUFFIXES: Final = _STEP_FORMAT.suffixes
 """File suffixes of STEP files (lower case), without loading OCP."""
 
+
+class _LazyStepReader:
+    """The STEP reader of ``mrfoundry.cad``, which is imported when a file is read."""
+
+    name = _STEP_FORMAT.name
+    suffixes = _STEP_FORMAT.suffixes
+    declares_units = _STEP_FORMAT.declares_units
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        """Read ``path`` with ``mrfoundry.cad.StepReader``, which documents the errors."""
+        from mrfoundry.cad import StepReader  # loads OCP; allowed edge, see the module docstring
+
+        return StepReader().read(path, source_unit)
+
+
 _FORMATS: Final = ReaderRegistry(
     [
         ModelFormat(
@@ -110,8 +126,8 @@ def model_format_for(path: str | Path) -> ModelFormat:
 class ReaderRegistryProvider:
     """Builds the reader registry on first use, once, from any thread.
 
-    The desktop app hands it to its background jobs, which call it to get the registry, so
-    loading OCP does not freeze the GUI thread.
+    The desktop app hands it to its background jobs, which call it to get the registry and
+    read the model with it, so loading OCP for a STEP file does not freeze the GUI thread.
     """
 
     def __init__(self) -> None:

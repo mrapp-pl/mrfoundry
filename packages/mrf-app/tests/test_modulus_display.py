@@ -16,6 +16,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -35,6 +36,7 @@ from mrfoundry.app.modulus_text import (
 )
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
+from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
 if TYPE_CHECKING:
@@ -284,6 +286,24 @@ def test_the_field_panel_shows_the_modulus_and_the_comparison(qapp: "QApplicatio
 
 
 @pytest.mark.gui
+def test_the_field_panel_names_no_volume_method_without_a_voxel(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    empty = CUBE_MODULUS.model_copy(
+        update={"modulus_m": None, "volume_m3": 0.0, "cooling_area_m2": 0.0}
+    )
+    panel = FieldPanel()
+    panel.set_result(_shown(_record(modulus=empty)))
+    info = panel.info_text()
+    assert "undefined (V = 0 cm³, A = 0 cm²)\nFor comparison only" in info
+    assert "Volume V:" not in info
+    # The same for a volume counted in whole voxels, as in every version before 8.
+    panel.set_result(_shown(_record(modulus=empty.model_copy(update={"version": "7"}))))
+    assert "Volume V:" not in panel.info_text()
+    assert "Voxel volume vs model volume" not in panel.info_text()
+
+
+@pytest.mark.gui
 def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None) -> None:
     from mrfoundry.app.field_panel import FieldPanel
 
@@ -303,6 +323,12 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
             quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
             value=0.2,
         ),
+        AnalysisWarning(
+            code="out_of_range",
+            message="x",
+            quantity=MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+            value=0.1,
+        ),
         COUNTED_WARNING,
     ]
     panel.set_result(_shown(_record(warnings=warnings)))
@@ -321,6 +347,13 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
         "can be up to {share} % lower. Give a finer voxel spacing."
     )
     assert too_large.format(share="20.0") in text
+    unoriented = _translated(
+        "The solidification modulus is unreliable: up to {share} % of its cooling surface has "
+        "no voxel of the casting nearby and is not counted. The triangles of the model are not "
+        "consistently oriented, so the voxel grid is empty where bodies overlap, whatever its "
+        "spacing, and the modulus can be too large or too small. Repair the orientation in CAD."
+    )
+    assert unoriented.format(share="10.0") in text
     join = _translated(
         "The surfaces of two bodies of the model pass through the same voxel, and how "
         "much metal it holds is not known. Join the bodies into one in the CAD program."
@@ -334,6 +367,34 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
         "tolerance {limit} %)"
     )
     assert deviation.format(deviation="+0.0", limit="8") in info
+
+
+@pytest.mark.gui
+def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    start = (
+        "The voxel volume was not checked against the model: the triangles of the surface mesh "
+        "are not consistently oriented, so the volume of the model is not known. Where bodies "
+        "overlap, the voxel grid is empty, whatever its spacing. "
+    )
+    thin = (
+        "Thin sections were not checked either, so thin parts can be missing from the grid and "
+        "an estimated thinnest wall can be too large. "
+    )
+    unchecked = _translated(f"{start}{thin}Repair the orientation in CAD.")
+    plain = _translated(f"{start}Repair the orientation in CAD.")
+    warning = AnalysisWarning(
+        code="out_of_range", message="x", quantity=SURFACE_ORIENTATION_QUANTITY
+    )
+    panel = FieldPanel()
+    for source, shown, absent in (("estimated", unchecked, plain), ("given", plain, unchecked)):
+        record = _record(warnings=[warning], thinnest_wall_source=source)
+        panel.set_result(_shown(record))
+        assert shown in panel.warnings_text()
+        assert absent not in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

@@ -122,14 +122,12 @@ def test_the_void_surface_of_a_wholly_inverted_model_cools_the_casting() -> None
 def test_a_riser_inside_the_top_face_leaves_out_its_footprint() -> None:
     # Pre-existing case of the review: a 50 mm cube riser on the middle of the top face of a
     # 100 mm cube. The union has 600 + 4 * 25 = 700 cm2; both copies of the 25 cm2 footprint
-    # are internal. A sample of the casting's top face is tested once per voxel, so the
-    # border of the footprint is resolved to a voxel: at most a band one voxel wide along
-    # its perimeter, on both surfaces, can go either way.
+    # are internal. The top face is cut along the border of the footprint, so the areas are
+    # exact.
     result = _modulus(_mesh(CASTING, ((25.0, 25.0, 100.0), (75.0, 75.0, 150.0))))
 
-    border_m2 = 2 * (4 * 50 * MM) * SPACING_M
-    assert abs(result.cooling_area_m2 - 700 * CM2) <= border_m2
-    assert abs(result.internal_area_m2 - 50 * CM2) <= border_m2
+    assert result.cooling_area_m2 == pytest.approx(700 * CM2, rel=AREA_RTOL)
+    assert result.internal_area_m2 == pytest.approx(50 * CM2, rel=AREA_RTOL)
     assert result.cooling_area_m2 + result.internal_area_m2 == pytest.approx(result.surface_area_m2)
 
 
@@ -140,9 +138,8 @@ def test_the_part_of_an_overlapping_riser_inside_the_casting_is_internal() -> No
     # the casting (40 cm2), its bottom (25 cm2) and the casting top under it (25 cm2).
     result = _modulus(_mesh(CASTING, ((25.0, 25.0, 80.0), (75.0, 75.0, 150.0))))
 
-    border_m2 = 2 * (4 * 50 * MM) * SPACING_M
-    assert abs(result.cooling_area_m2 - 700 * CM2) <= border_m2
-    assert abs(result.internal_area_m2 - 90 * CM2) <= border_m2
+    assert result.cooling_area_m2 == pytest.approx(700 * CM2, rel=AREA_RTOL)
+    assert result.internal_area_m2 == pytest.approx(90 * CM2, rel=AREA_RTOL)
 
 
 def test_the_surface_of_a_void_stays_cooling_surface() -> None:
@@ -182,7 +179,7 @@ def test_the_internal_area_is_recorded() -> None:
     record = json.loads(json.dumps(result.to_provenance()))
 
     assert record["internal_area_m2"] == pytest.approx(200 * CM2, rel=AREA_RTOL)
-    assert record["version"] == "8"
+    assert record["version"] == "10"
 
 
 # A 50 x 50 mm riser flush with the x = 0 side of the casting, reaching 20 mm into it.

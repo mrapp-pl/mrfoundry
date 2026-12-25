@@ -132,6 +132,7 @@ from mrfoundry.app.cli_project_edit import (
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
+from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
@@ -587,13 +588,14 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
     unit: str | None = args.unit
-    if unit is None and not registry.reader_for(model).declares_units:
+    unit_assumed = unit is None and not registry.reader_for(model).declares_units
+    if unit_assumed:
         unit = DEFAULT_MESH_UNIT
         print(
             f"note: {model.name} carries no length unit; assuming '{unit}' (use --unit)",
             file=err,
         )
-    result = import_casting_model(model, unit, registry=registry)
+    result = import_casting_model(model, unit, registry=registry, unit_assumed=unit_assumed)
     _print_warnings(result, err)
     project = create_project_from_import(result, output, name=args.name, overwrite=args.force)
     print(f"created {output}", file=out)
@@ -658,7 +660,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
         _print_warnings(result, err)
-        _print_model(result, out)
+        _print_model(result, out, unit_assumed=unit_was_assumed(loaded))
     for name, content in loaded.cad_files.items():
         digest = hashlib.sha256(content).hexdigest()
         print(f"cad file: {name} ({len(content)} bytes, SHA-256 {digest})", file=out)
@@ -708,13 +710,13 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
     return EXIT_OK
 
 
-def _print_model(result: ImportResult, out: TextIO) -> None:
+def _print_model(result: ImportResult, out: TextIO, *, unit_assumed: bool = False) -> None:
     from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
 
     mesh = result.mesh
     extent_m = mesh.extent_m
     print(f"reader: {result.reader}", file=out)
-    print(f"source unit: {result.source_unit}", file=out)
+    print(f"source unit: {result.source_unit}{', assumed' if unit_assumed else ''}", file=out)
     size = " x ".join(format_significant(side) for side in extent_m[:3])
     print(f"size: {size} m", file=out)
     print(f"triangles: {len(mesh.faces)}", file=out)

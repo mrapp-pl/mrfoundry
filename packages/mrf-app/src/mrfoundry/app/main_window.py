@@ -58,13 +58,16 @@ Starting a job and handling its progress, its result and its end is in
 """
 
 import logging
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -74,6 +77,7 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -124,7 +128,12 @@ from mrfoundry.app.background_jobs import (
 )
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    log_error,
+    plain_box_text,
+    show_error_dialog,
+)
 from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
@@ -272,6 +281,31 @@ class View3D(QtInteractor):
         event.ignore()
 
 
+@contextmanager
+def _reported_text_errors(widgets: list[QWidget]) -> Iterator[None]:
+    """Report an error in ``retranslate_ui`` of ``widgets`` to ``sys.excepthook`` at once.
+
+    An exception that leaves a ``changeEvent`` while Python code sends the event stays pending
+    while Qt goes on to the next widget, which ends the process or loses the error.
+    """
+
+    def report_errors(set_texts: Callable[[], None]) -> None:
+        try:
+            set_texts()
+        except Exception as error:  # any error: the other widgets still get their texts
+            sys.excepthook(type(error), error, error.__traceback__)
+
+    translated: list[Any] = [widget for widget in widgets if hasattr(widget, "retranslate_ui")]
+    for widget in translated:
+        # An attribute of the object, which its changeEvent finds before the method.
+        widget.retranslate_ui = partial(report_errors, widget.retranslate_ui)
+    try:
+        yield
+    finally:
+        for widget in translated:
+            del widget.retranslate_ui
+
+
 class MainWindow(QMainWindow):
     """The application's main window.
 
@@ -358,7 +392,7 @@ class MainWindow(QMainWindow):
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
         self._project_panels_appeared = False
-        # Built by the first job that reads a model, in its thread (it loads OCP).
+        # Built by the first job that reads a model, in its thread (a STEP read loads OCP).
         self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
         self._outline_actor: pv.Actor | None = None
@@ -515,25 +549,40 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 self.tr("Language"),
-                self.tr("The language {language} could not be loaded: {error}").format(
-                    language=LANGUAGE_NAMES.get(language, language), error=error
+                plain_box_text(
+                    self.tr("The language {language} could not be loaded: {error}").format(
+                        language=LANGUAGE_NAMES.get(language, language), error=error
+                    )
                 ),
             )
             return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
-        # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
-        self.retranslate_ui()
-        self.model_panel.retranslate_ui()
-        self.field_panel.retranslate_ui()
-        self.feeding_zone_panel.retranslate_ui()
-        self.project_panel.retranslate_ui()
-        self.workflow_steps_panel.retranslate_ui()
-        self.gating_input_panel.retranslate_ui()
-        self.gating_result_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
+        self._deliver_language_change()
         # Last, because longer texts make the panels wider and the 3D view narrower.
         main_window_camera.refit_untouched_view(self)
+
+    def _deliver_language_change(self) -> None:
+        """Set the texts of the window and of everything in it now, and only once.
+
+        Installing a translator posts a ``LanguageChange`` event to every top-level widget, or
+        to its native window once it has one. A widget passes the event on to its child widgets,
+        also to those that are windows of their own (a floating panel, an open dialog), so these
+        would set their texts twice. The window therefore sends the event itself and withdraws
+        the posted ones.
+        """
+        for widget in QApplication.topLevelWidgets():
+            ancestor: QWidget | None = widget
+            while ancestor is not None and ancestor is not self:
+                ancestor = ancestor.parentWidget()
+            if ancestor is None:
+                continue  # not in this window: it still gets its own event
+            for receiver in (widget, widget.windowHandle()):
+                if receiver is not None:
+                    QCoreApplication.removePostedEvents(receiver, QEvent.Type.LanguageChange.value)
+        with _reported_text_errors([self, *self.findChildren(QWidget)]):
+            QCoreApplication.sendEvent(self, QEvent(QEvent.Type.LanguageChange))
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -672,12 +721,13 @@ class MainWindow(QMainWindow):
         )
         self.about_qt_action.setText(self.tr("About &Qt"))
         self.about_qt_action.setStatusTip(self.tr("Show the version and license of Qt"))
-        self._update_actions()  # the tool tips of the mold-top actions
+        # Of _update_actions() only what sets texts: the state is the same, and the parting
+        # plane panel would set its texts once more.
+        self._set_mold_top_tool_tips()
+        self._update_gating()
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
-        if self.shortcuts_dialog is not None:  # it shows the menu texts set above
-            self.shortcuts_dialog.retranslate_ui()
         if self._shown is not None:
             # The legend title is drawn in the 3D scene; redraw it in the new language.
             self._show_slice()
@@ -891,10 +941,14 @@ class MainWindow(QMainWindow):
     def ask_stl_unit(self, name: str) -> str | None:
         """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
         names = self.stl_unit_names()
+        # The label belongs to the input field, so Qt reads a single "&" as a shortcut mark.
+        shown_name = name.replace("&", "&&")
         choice, accepted = QInputDialog.getItem(
             self,
             self.tr("STL unit"),
-            self.tr("Length unit of the coordinates in {name}:").format(name=name),
+            plain_box_text(
+                self.tr("Length unit of the coordinates in {name}:").format(name=shown_name)
+            ),
             names,
             0,
             False,
@@ -909,8 +963,9 @@ class MainWindow(QMainWindow):
     def reader_registry(self) -> ReaderRegistry:
         """The readers of the model import (STL and STEP), built on first use.
 
-        Building it loads OCP, which takes about a second, so the window itself never asks
-        for it on the GUI thread: its jobs get the provider and build it in their thread.
+        Building it does not load OCP, but the first read of a STEP file does, which takes
+        about a second, so the window itself never reads a model on the GUI thread: its jobs
+        get the provider and read in their thread.
         """
         return self._reader_registry()
 
@@ -1050,7 +1105,9 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
-            self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name),
+            plain_box_text(
+                self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name)
+            ),
             buttons,
             QMessageBox.StandardButton.Save,
         )
@@ -1145,8 +1202,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 self.tr("Folder exists"),
-                self.tr("A folder named {name} already exists. Choose another name.").format(
-                    name=final.name
+                plain_box_text(
+                    self.tr("A folder named {name} already exists. Choose another name.").format(
+                        name=final.name
+                    )
                 ),
             )
             return False
@@ -1155,7 +1214,9 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             self.tr("Replace file"),
-            self.tr("{name} already exists. Do you want to replace it?").format(name=final.name),
+            plain_box_text(
+                self.tr("{name} already exists. Do you want to replace it?").format(name=final.name)
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1253,10 +1314,9 @@ class MainWindow(QMainWindow):
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
+        reason = describe_error(error, opening_project=not saving)
         log_error(_log, f"project {path.name}", error)
-        show_error_dialog(
-            self, title, text.format(name=path.name, reason=describe_error(error)), error
-        )
+        show_error_dialog(self, title, text.format(name=path.name, reason=reason), error)
 
     def _show_import_error(self, path: Path, error: BaseException) -> None:
         log_error(_log, f"opening model {path.name}", error)
@@ -1556,23 +1616,32 @@ class MainWindow(QMainWindow):
             action.setEnabled(self.has_shown_model)
         main_window_display.update_display_actions(self)
         self.project_panel.analyses_list.setEnabled(idle)
-        has_model = self._loaded_project is not None and (
-            self._loaded_project.project.casting_model is not None
-        )
+        has_model = self._has_project_model()
         orientation = self.mold_orientation
         current = orientation.axis if orientation is not None else None
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+        self._set_mold_top_tool_tips()
+        self._update_view_actions()
+        self._update_parting_plane_panel()
+        self._update_gating()
+
+    def _has_project_model(self) -> bool:
+        """Return whether a project with a casting model is open."""
+        loaded = self._loaded_project
+        return loaded is not None and loaded.project.casting_model is not None
+
+    def _set_mold_top_tool_tips(self) -> None:
+        """Set the tool tips of the mold-top actions in the current language."""
+        has_model = self._has_project_model()
+        for axis, action in self.mold_top_actions.items():
             # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
                 self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
                 if has_model
                 else self.tr("Open a project to choose the mold top.")
             )
-        self._update_view_actions()
-        self._update_parting_plane_panel()
-        self._update_gating()
 
     def _update_parting_plane_panel(self) -> None:
         plane = self.parting_plane

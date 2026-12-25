@@ -126,12 +126,12 @@ def _text_actors_in_view(window: "MainWindow") -> list[str]:
     from vtkmodules.vtkRenderingCore import vtkTextActor
 
     assert window.plotter is not None
-    actors = window.plotter.renderer.GetActors2D()
+    props = window.plotter.renderer.GetViewProps()
     texts: list[str] = []
-    for index in range(actors.GetNumberOfItems()):
-        actor = actors.GetItemAsObject(index)
-        if isinstance(actor, vtkTextActor):
-            texts.append(str(actor.GetInput()))
+    for index in range(props.GetNumberOfItems()):
+        prop = props.GetItemAsObject(index)
+        if isinstance(prop, vtkTextActor):
+            texts.append(str(prop.GetInput()))
     return texts
 
 
@@ -445,8 +445,10 @@ def test_unresolved_solid_warnings_are_translated(
     )
     surface_source = (
         "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
-        "has no voxel inside the solid nearby, so walls thinner than a voxel are "
-        "missing. Give a finer voxel spacing or the thinnest wall thickness."
+        "has no voxel inside the solid nearby. If another warning says that the triangles "
+        "are not consistently oriented, repair that first: a finer voxel spacing does not "
+        "fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: "
+        "give a finer voxel spacing or the thinnest wall thickness."
     )
     panel = window.field_panel
     assert panel.warning_message(volume) == volume_source.format(deviation="-57.1")

@@ -3,10 +3,13 @@
 import argparse
 import dataclasses
 import io
+import itertools
+import json
 import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +20,12 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
-from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    HotSpotAnalysis,
+    find_hot_spots,
+)
 from mrfoundry.app import cli
 from mrfoundry.app.cli_hot_spots import (
     _neck_comparison_line,
@@ -26,10 +34,11 @@ from mrfoundry.app.cli_hot_spots import (
     _print_route_comparison,
     _spacing,
     _uncertainty,
+    _undecided_lines,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
-from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, zone_rows
+from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, undecided_percent_text, zone_rows
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
@@ -37,7 +46,6 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
-from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -46,6 +54,8 @@ from mrfoundry.workflow import (
 )
 
 CLI_TIMEOUT_S = 120
+_Point = tuple[float, float, float]
+_Boxes = list[tuple[_Point, _Point]]
 # Two 40 mm cubes joined by a 10 mm bar, in meters.
 DUMBBELL = [
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -168,23 +178,48 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    line, gap = _warning_lines(captured.err)
+    line, joined, gap = _warning_lines(captured.err)
     assert "gaps narrower than a voxel are closed on the grid" in line
     assert "separate bodies of the model lie less than one voxel diagonal" in gap
-    assert [line, gap] == _stored_warning_lines(project, 1)
+    assert "(1 pair)" in joined
+    assert "1 mm apart, joined at" in joined
+    assert [line, joined, gap] == _stored_warning_lines(project, 1)
     assert "zones: 1" in captured.out  # the two cubes became one
-    assert _warning_total(captured.out) == 2
+    assert _warning_total(captured.out) == 3
+
+
+def test_the_notice_of_an_old_distance_field_comes_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2579: the field of an older analysis version was used without a word."""
+    project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
+    old = tmp_path / "old.mrcast"
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(old, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "project.json":
+                data = json.loads(content)
+                data["analyses"][0]["version"] = "4"
+                content = json.dumps(data).encode()
+            target.writestr(name, content)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(old)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = _warning_lines(captured.err)
+    assert "stored by an older distance analysis (v4, current v" in lines[0]
+    assert lines[1:] == _stored_warning_lines(old, 1)
+    assert len(lines) > 1  # there are stored ones
+    assert _warning_total(captured.out) == len(lines)
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
-    for step in ("distance_analysis", "hot_spots"):
-        monkeypatch.setattr(
-            f"mrfoundry.workflow.{step}.attribute_volume",
-            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
-        )
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
@@ -287,7 +322,7 @@ def test_warnings_are_those_of_the_chosen_analysis(
     # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
     assert cli.main(["analyze", str(project), "--spacing-mm", "0.55"]) == cli.EXIT_OK
     assert _stored_warning_lines(project, 2) == []
-    for number, expected in (("1", 2), ("2", 0)):
+    for number, expected in (("1", 3), ("2", 0)):
         capsys.readouterr()
         assert cli.main(["hot-spots", str(project), "--analysis", number]) == cli.EXIT_OK
         captured = capsys.readouterr()
@@ -522,19 +557,39 @@ def test_convergence_over_the_cell_limit_without_a_reader_of_stdout_exits_with_1
     assert "Exception ignored" not in result.stderr
 
 
+def test_the_check_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
+    dumbbell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2619: the cost counts the whole box, not only the metal."""
+    counts: list[tuple[int, int]] = []
+
+    def cost(inside_voxels: int, *, cells_at_h: int) -> object:
+        counts.append((inside_voxels, cells_at_h))
+        return convergence_check_cost(inside_voxels, cells_at_h=cells_at_h)
+
+    monkeypatch.setattr("mrfoundry.app.hot_spot_cost.convergence_check_cost", cost)
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence"]) == cli.EXIT_OK
+    capsys.readouterr()
+    loaded = load_project(dumbbell)
+    grid = load_distance_field(loaded, loaded.project.analyses[-1]).grid
+    assert counts == [(int(np.count_nonzero(grid.mask)), grid.mask.size)]
+    assert grid.mask.size > np.count_nonzero(grid.mask)
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
-    """Same threshold as the window's question (625 000 inside voxels at h)."""
+    """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(624_999), small)
+    _print_convergence_cost(convergence_check_cost(624_999, cells_at_h=2_499_999), small)
     assert small.getvalue() == ""
     large = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 1411 B = 0.92 GiB
+    # 3 000 000 cells x 250 B + 700 000 voxels x 543 B = 1.05 GiB
+    _print_convergence_cost(convergence_check_cost(700_000, cells_at_h=3_000_000), large)
     assert large.getvalue() == (
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 4.6 to 40.5 s on the measurement "
+        "(700 000 at h times 8); the whole check took about 5.0 to 41.4 s on the measurement "
         "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
         "have few triangles; a model with many triangles takes longer; memory "
-        "estimate about 0.9 GiB (the highest measured use per voxel at h, for 1 million voxels "
+        "estimate about 1.1 GiB (the highest measured use per voxel at h, for 1 million voxels "
         "and more); the figures come from one computer only and are a rough guide\n"
     )
 
@@ -757,6 +812,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
     result = SimpleNamespace(
         comparison=comparison,
         study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
+        fine=SimpleNamespace(warnings=()),
         warnings=(),
     )
     out = io.StringIO()
@@ -769,7 +825,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
 
 def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
     study = SimpleNamespace(coarse=coarse, fine=fine)
-    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study)
+    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study, fine=fine)
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
     return [line for line in out.getvalue().splitlines() if "neck" in line]
@@ -827,3 +883,79 @@ def test_a_neck_beside_a_wider_way_prints_that_way() -> None:
         "widest way 3.5 -> 4.75 mm, its change 1.25 mm (limit 5 mm), "
         "true radius 0 to 8 mm by the grid at h, 4 to 7 mm at h/2"
     )
+
+
+def test_many_zones_with_a_thick_part_print_one_warning_and_a_value_each(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lefts = [0.01 + 0.05 * n for n in range(5)]
+    bosses = [((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts]
+    boxes = [((0.0, 0.0, 0.0), (0.25, 0.05, 0.006)), *bosses]
+    project = _project(tmp_path, boxes, "bosses", spacing_mm="2")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    zones = [line for line in out.splitlines() if line.startswith("zone ")]
+    assert len(zones) == 5
+    assert all(", M thick part = " in line for line in zones)
+    assert err.count("the thick part alone") == 1
+    assert "the moduli of 5 zones (1, 2, 3, 4, 5) include" in err
+    # The cube of 24 mm without the strip where the plate joins it, by hand.
+    exact_mm = 24**3 / (6 * 24**2 - 4 * 24 * 6)
+    values = [float(line.split("M thick part = ")[1].split(" mm")[0]) for line in zones]
+    assert values == pytest.approx([exact_mm] * 5, rel=0.02)
+
+
+def _trays(count: int) -> _Boxes:
+    """Separate trays of 160 mm with four equal bosses each: the walls go to one of them."""
+    boxes: _Boxes = []
+    for x in (0.165 * n for n in range(count)):
+        boxes += [
+            ((x, 0.0, 0.0), (x + 0.16, 0.16, 0.006)),
+            ((x, 0.0, 0.0), (x + 0.006, 0.16, 0.05)),
+            ((x + 0.154, 0.0, 0.0), (x + 0.16, 0.16, 0.05)),
+            ((x, 0.0, 0.0), (x + 0.16, 0.006, 0.05)),
+            ((x, 0.154, 0.0), (x + 0.16, 0.16, 0.05)),
+        ]
+        for u, v in itertools.product((0.02, 0.12), repeat=2):
+            boxes.append(((x + u, v, 0.0), (x + u + 0.02, v + 0.02, 0.036)))
+    return boxes
+
+
+def test_many_zones_with_undecided_metal_print_the_share_and_the_other_zones(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, _trays(5), "trays", spacing_mm="3")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    pattern = r"zone (\d+)\D.*V undecided = (\d+) % \(could be in: ([\d, ]+)\), A cooling"
+    at_h = [m for line in out.splitlines() if (m := re.match(pattern, line))]
+    pattern = r"undecided: zone (\d+) at h/2: (\d+) % of V \(could be in: ([\d, ]+)\)"
+    at_h_half = [m for line in out.splitlines() if (m := re.fullmatch(pattern, line))]
+    for found in (at_h, at_h_half):
+        assert len(found) == 5
+        for match in found:
+            assert 50 < int(match[2]) < 100
+            others = match[3].split(", ")
+            assert len(others) == 3
+            assert match[1] not in others
+    # One warning at h and one at h/2, not five each.
+    assert err.count("could as well belong to") == 2
+
+
+def test_an_undecided_share_just_above_the_limit_does_not_read_as_the_limit() -> None:
+    assert undecided_percent_text(0.104) == "10.4"
+    assert undecided_percent_text(0.243) == "24"
+
+
+def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
+    own = SimpleNamespace(quantity=HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, value=0.24)
+    one = SimpleNamespace(quantity=HOT_SPOT_UNDECIDED_ZONES_QUANTITY, value=0.24)
+    spots = (SimpleNamespace(zone=3, warnings=(own,), undecided_with=(1, 2)),)
+    separate = SimpleNamespace(hot_spots=spots, warnings=(own,))
+    assert _undecided_lines(separate) == []  # type: ignore[arg-type]
+    collected = SimpleNamespace(hot_spots=spots, warnings=(one,))
+    assert _undecided_lines(collected) == [  # type: ignore[arg-type]
+        "undecided: zone 3 at h/2: 24 % of V (could be in: 1, 2)"
+    ]

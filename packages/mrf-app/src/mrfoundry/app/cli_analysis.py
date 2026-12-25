@@ -233,7 +233,7 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err)
+    _print_analysis_notes(record, err, args)
     return EXIT_OK
 
 
@@ -246,14 +246,25 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     print(f"timings: {timings}", file=out)
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err)
+    _print_analysis_notes(record, err, args)
     return EXIT_OK
 
 
-def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
-    """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
+def _spacing_given(args: argparse.Namespace | None) -> bool:
+    """Whether the command line sets the grid with ``--spacing-mm``."""
+    return args is not None and args.spacing_mm is not None
+
+
+def _print_analysis_notes(
+    record: AnalysisRecord, err: TextIO, args: argparse.Namespace | None = None
+) -> None:
+    """Print the warnings of an analysis and the hint that names the options to use.
+
+    ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
+    the grid comes from that value alone, so a thinnest wall helps only instead of it.
+    """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, UNRESOLVED_GAP_QUANTITY
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 
@@ -263,31 +274,57 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     }
+    finer_spacing_or_wall_instead = (
+        "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the "
+        "thinnest wall in --thinnest-wall-mm"
+    )
 
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if UNRESOLVED_GAP_QUANTITY in quantities:
+    if SURFACE_ORIENTATION_QUANTITY in quantities:
+        print(
+            "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
+            "the overlap of bodies without it",
+            file=err,
+        )
+    elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
             "spacing with --spacing-mm (the thinnest wall does not change this)",
             file=err,
         )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
-        print(
-            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
-            file=err,
-        )
+        spacing_given = _spacing_given(args)
+        wall_given = record.thinnest_wall_source == "given"
+        if spacing_given and wall_given:
+            remedy = "give a finer voxel spacing with --spacing-mm"
+        elif spacing_given:
+            remedy = finer_spacing_or_wall_instead
+        elif wall_given:
+            remedy = (
+                "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall with "
+                "--thinnest-wall-mm"
+            )
+        else:
+            remedy = (
+                "give a finer voxel spacing with --spacing-mm or the thinnest wall with "
+                "--thinnest-wall-mm"
+            )
+        print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        print(
-            "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
-            "--spacing-mm",
-            file=err,
+        remedy = (
+            finer_spacing_or_wall_instead
+            if _spacing_given(args)
+            else "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+            "--spacing-mm"
         )
+        print(f"hint: {remedy}", file=err)
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+    from mrfoundry.app.analysis_version_text import outdated_analysis_version
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
@@ -300,6 +337,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     )
 
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    stored_analysis = outdated_analysis_version(record)
+    if stored_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
+            f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
     # One number when the three edges print the same, otherwise the three joined by " x ".
@@ -374,10 +418,18 @@ def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
 
 
 def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> None:
-    """How the volume was taken and what error the modulus can have from it."""
-    from mrfoundry.app.modulus_text import modulus_texts, volume_count_reason, volume_is_counted
+    """How the volume was taken and what error the modulus can have from it.
 
-    if record.modulus is None:
+    Nothing without a modulus record or without a voxel in the casting.
+    """
+    from mrfoundry.app.modulus_text import (
+        has_volume,
+        modulus_texts,
+        volume_count_reason,
+        volume_is_counted,
+    )
+
+    if record.modulus is None or not has_volume(record.modulus):
         return
     counted = volume_is_counted(record.modulus, record.warnings)
     text = volume_method_text(counted, volume_count_reason(record.warnings))

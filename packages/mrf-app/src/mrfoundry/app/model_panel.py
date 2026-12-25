@@ -80,6 +80,7 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
 class _MeshNumbers:
     """The mesh quantities the panel shows, read once per imported result.
 
+    ``extent_m`` goes through all vertices at every read.
     ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large
     mesh unless a job computed them on the worker thread (``precompute_properties``), and so
     does the touching-face test (:mod:`mrfoundry.app.touching_faces`).
@@ -90,6 +91,7 @@ class _MeshNumbers:
     at its work limit (``touching_check_stopped``), so the mesh area may count such surface.
     """
 
+    extent_m: tuple[float, float, float]
     is_watertight: bool
     area_m2: float | None
     touching_check_stopped: bool
@@ -108,7 +110,9 @@ class _MeshNumbers:
         if is_watertight and not warnings_settle_the_area(result):
             touching = kept_touching_faces(mesh)
         area_reliable = not overlapping and touching is TouchingFaces.NOT_FOUND
+        x_m, y_m, z_m = (float(edge_m) for edge_m in mesh.extent_m)
         return cls(
+            extent_m=(x_m, y_m, z_m),
             is_watertight=is_watertight,
             area_m2=mesh.area_m2 if area_reliable else None,
             touching_check_stopped=touching is TouchingFaces.STOPPED,
@@ -195,16 +199,16 @@ class ModelPanel(QDockWidget):
         if result is None or numbers is None:
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
-        extent_m = mesh.extent_m
+        x_m, y_m, z_m = numbers.extent_m
         point = self.decimal_point()
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
             self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
-                x=format_mm(float(extent_m[0]), decimal_point=point),
-                y=format_mm(float(extent_m[1]), decimal_point=point),
-                z=format_mm(float(extent_m[2]), decimal_point=point),
+                x=format_mm(x_m, decimal_point=point),
+                y=format_mm(y_m, decimal_point=point),
+                z=format_mm(z_m, decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if numbers.is_watertight else self.tr("Watertight: no"),
@@ -265,7 +269,12 @@ class ModelPanel(QDockWidget):
 
     def warning_message(self, warning: ImportWarning) -> str:
         """Return a translated message for an import warning."""
-        return self.message_for_code(warning.code.value) or warning.message
+        message = self.message_for_code(warning.code.value) or warning.message
+        if warning.code is ImportWarningCode.TRIANGLES_TURNED and self._result is not None:
+            count = self._result.provenance.parameters.get("reader_triangles_turned")
+            if count is not None:
+                message += " " + self.tr("Triangles turned: {count}.").format(count=count)
+        return message
 
     def message_for_code(self, code: str) -> str | None:
         """Return the translated message of an import warning code, or ``None`` if unknown.
@@ -286,8 +295,15 @@ class ModelPanel(QDockWidget):
                 "overlaps between them were not checked."
             ),
             ImportWarningCode.INCONSISTENT_WINDING: self.tr(
-                "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+                "Neighboring triangles have opposite orientation; the volume is unreliable. Where "
+                "bodies overlap, the voxel grid is empty; repair the orientation in CAD. If "
                 "the model has several separate bodies, overlaps between them were not checked."
+            ),
+            ImportWarningCode.TRIANGLES_TURNED: self.tr(
+                "Some triangles of the surface faced the other way than their neighbors and were "
+                "turned at import. Each closed part of the surface now faces the way most of its "
+                "area does in the file. If a repaired part contains, lies in or crosses another "
+                "one, check that a cavity was not taken for metal, or metal for a cavity."
             ),
             ImportWarningCode.INVERTED: self.tr(
                 "The surface, or one of the separate bodies of the model, is closed but its "
@@ -299,6 +315,12 @@ class ModelPanel(QDockWidget):
                 "volume of the surface is not that of the union. If a body inside another one is "
                 "meant as a void, its normals must point into the void, or it is filled with "
                 "metal; do not merge it. Merge the other bodies in CAD if they form one casting."
+            ),
+            ImportWarningCode.SELF_CROSSING: self.tr(
+                "The surface of the model runs through itself, so its volume is wrong: it counts "
+                "places more than once or inside out. Faces inside the metal can count as cooling "
+                "surface, so the modulus can be wrong there. Join the parts that run through each "
+                "other into one solid in CAD, or repair the part that is turned inside out."
             ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."

@@ -3,12 +3,19 @@
 OCCT hangs or crashes on some damaged files, so :func:`_serve_step_reads` runs in a process of its
 own, which :class:`_StepReader` starts, asks and stops. The process is started with ``spawn``: it
 imports this module by its name, so :func:`_serve_step_reads` must stay at module level here.
+
+The operating system ends the process when the program is gone, also in the middle of a read
+(#2652): see :func:`_end_with_parent_linux` and :func:`_end_with_this_program_windows`. Python code
+in the process cannot do it, because OCCT holds the GIL while it builds the shape.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import functools
 import io
+import logging
 import multiprocessing
 import os
 import pickle
@@ -17,6 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from ctypes import wintypes
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 
@@ -27,6 +35,8 @@ from mrfoundry.cad.step_errors import StepError, StepReadCrashError, StepReadTim
 from mrfoundry.cad.step_read import StepFindings, _read_step_in_process
 from mrfoundry.cad.step_units import StepLengthUnit
 from mrfoundry.core.units import format_significant
+
+_log = logging.getLogger(__name__)
 
 # Readers kept running between reads. Starting one costs seconds (a new Python process that
 # imports OCP), so one stays ready; concurrent reads start more, which stop after their read.
@@ -45,6 +55,11 @@ _STEP_READER_EXIT_WAIT_S = 5.0
 _MAX_SINGLE_WAIT_S = float((2**31 - 1) // 1000)
 
 
+# What a reader process sends once, before it waits for its first request. An answer to a request
+# is never a string.
+_READY = "ready"
+
+
 def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     """``shape`` in OCCT's binary BRep format (``BinTools::Write``), triangulations included."""
     stream = io.BytesIO()
@@ -52,17 +67,46 @@ def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     return stream.getvalue()
 
 
+def _is_occt_error(error: BaseException) -> bool:
+    """Whether ``error`` is an exception of OCCT.
+
+    Many modules of OCP define some (``Standard_Failure``, ``StdFail_NotDone``), and they have no
+    common base class but ``Exception``.
+    """
+    return type(error).__module__.startswith("OCP.")
+
+
+def _error_text(error: BaseException) -> str:
+    """The type and text of ``error`` on one line; OCCT's texts have several, or are empty."""
+    name, text = type(error).__name__, " ".join(str(error).split())
+    return f"{name}: {text}" if text else name
+
+
 def _shape_from_brep(data: bytes, file_path: Path) -> TopoDS_Shape:
     """The shape written by :func:`_brep_bytes`; ``file_path`` names the STEP file in errors."""
     shape = TopoDS_Shape()
-    BinTools.Read_s(shape, io.BytesIO(data))
+    try:
+        BinTools.Read_s(shape, io.BytesIO(data))
+    except Exception as error:
+        if not _is_occt_error(error):  # for example a MemoryError
+            raise
+        raise StepError(
+            f"the shape read from the STEP file could not be restored ({_error_text(error)}); "
+            f"export the file again from CAD: {file_path}"
+        ) from error
     if shape.IsNull():
         raise StepError(f"the shape read from the STEP file could not be restored: {file_path}")
     return shape
 
 
-def _picklable(error: BaseException) -> BaseException:
-    """``error`` if it survives pickling, else a :class:`StepError` with its type and text."""
+def _picklable(error: BaseException, file_path: str) -> BaseException:
+    """``error`` if the caller can use it, else a :class:`StepError` with its type and text.
+
+    An exception of OCCT survives pickling, but callers do not expect it: it becomes a
+    :class:`StepError` that names the STEP file ``file_path`` (#2653).
+    """
+    if _is_occt_error(error):
+        return StepError(f"OCCT cannot read the file ({_error_text(error)}): {file_path}")
     try:
         pickle.loads(pickle.dumps(error))
     except Exception:
@@ -109,24 +153,148 @@ def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
             os.close(null)
 
 
+def _end_with_parent_linux() -> None:
+    """Let the kernel end this process as soon as its parent process is gone (Linux only).
+
+    ``multiprocessing`` gives a child the read end of a pipe whose write end only the parent holds.
+    With ``O_ASYNC`` the kernel sends ``SIGIO`` when that end closes, however the parent ended, and
+    the default action of ``SIGIO`` ends the process without running any Python code. That default
+    is one of Linux: macOS ignores the signal.
+
+    ``prctl(PR_SET_PDEATHSIG)`` is no choice: it reports the end of the *thread* that started the
+    process, and a reader outlives the worker thread of the app that started it.
+
+    Does nothing in a process that :mod:`multiprocessing` did not start.
+    """
+    if sys.platform != "linux":
+        raise NotImplementedError("SIGIO ends a process by default only on Linux")
+    import fcntl
+
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+    with contextlib.suppress(ValueError):  # no signal handlers outside the main thread
+        signal.signal(signal.SIGIO, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGIO})
+    fcntl.fcntl(parent.sentinel, fcntl.F_SETOWN, os.getpid())
+    flags = fcntl.fcntl(parent.sentinel, fcntl.F_GETFL)
+    fcntl.fcntl(parent.sentinel, fcntl.F_SETFL, flags | os.O_ASYNC)
+    # A parent that ended before this point causes no signal. Sending ``_READY``, which must come
+    # after this, then fails and ends the process, even if a request is already in the pipe.
+
+
+class _JobBasicLimits(ctypes.Structure):
+    """``JOBOBJECT_BASIC_LIMIT_INFORMATION`` of the Windows API."""
+
+    _fields_ = (
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    )
+
+
+class _JobExtendedLimits(ctypes.Structure):
+    """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION`` of the Windows API."""
+
+    _fields_ = (
+        ("BasicLimitInformation", _JobBasicLimits),
+        ("IoInfo", ctypes.c_uint64 * 6),  # IO_COUNTERS
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    )
+
+
+# Values of the Windows API (winnt.h): the information class of ``_JobExtendedLimits``, and the
+# limit flag that ends the processes of a job when its last handle is closed.
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+
+
+@functools.cache
+def _windows_job() -> int:
+    """The handle of a job object whose processes Windows ends together with this program.
+
+    This program holds the only handle and never closes it, so Windows closes it when the program
+    ends, however that happens. Raises :class:`OSError` if Windows refuses.
+    """
+    if sys.platform != "win32":
+        raise NotImplementedError("job objects exist only on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    job: int | None = kernel32.CreateJobObjectW(None, None)
+    if job is None:
+        raise ctypes.WinError(ctypes.get_last_error())
+    limits = _JobExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(
+        job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
+    ):
+        error = ctypes.WinError(ctypes.get_last_error())
+        kernel32.CloseHandle(job)
+        raise error
+    return job
+
+
+def _end_with_this_program_windows(process_handle: int) -> None:
+    """Let Windows end the process of ``process_handle`` when this program ends (Windows only).
+
+    Raises :class:`OSError` if Windows refuses.
+    """
+    if sys.platform != "win32":
+        raise NotImplementedError("job objects exist only on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    if not kernel32.AssignProcessToJobObject(_windows_job(), process_handle):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
+
+    The process first sends :data:`_READY`, so the parent can tell a process that could not start
+    from one that crashed in a read (#2513).
 
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
     caller's working directory first (``None``: the caller's no longer exists), so a relative
     path names the same file as in the caller and the messages name it the same way. The
     answer is ``(BRep bytes, unit, findings)`` or the
-    exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
-    pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    exception :func:`_read_step_in_process` raised (see :func:`_picklable`). The loop
+    ends when the parent closes the pipe; during a read the operating system ends the process
+    then (#2652). Ctrl+C is left to the parent, which stops this process if it is interrupted.
     ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if sys.platform == "linux":  # on Windows the parent has put this process into its job
+        with contextlib.suppress(OSError):  # the reader works, but could outlive the program
+            _end_with_parent_linux()
     _silence_standard_streams(closed_at_start)
+    try:
+        connection.send(_READY)
+    except OSError:  # the parent has already stopped waiting and closed the pipe
+        return
     while True:
         try:
             path, assumed_unit, working_directory = connection.recv()
-        except EOFError:
+        except (EOFError, ConnectionResetError):  # reset: the parent left _READY unread
             return
         reply: tuple[bytes, StepLengthUnit, StepFindings] | BaseException
         try:
@@ -135,7 +303,7 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
             shape, unit, findings = _read_step_in_process(path, assumed_unit)
             reply = (_brep_bytes(shape), unit, findings)
         except Exception as error:
-            reply = _picklable(error)
+            reply = _picklable(error, path)
         finally:
             # Leave the caller's directory while idle: Windows cannot delete a directory that
             # is a process's working directory. The interpreter's directory stays while the
@@ -229,8 +397,15 @@ class _StepReader:
                 daemon=True,
             )
             self._process.start()
+        if sys.platform == "win32":
+            # Before the first request, so no read runs outside the job.
+            try:
+                _end_with_this_program_windows(self._process.sentinel)
+            except OSError as error:  # the reader works, but could outlive a killed program
+                _log.debug("the STEP reader is not in a job object: %s", error)
         there.close()
         self._connection = here
+        self._started = False  # whether the process has sent _READY
 
     def is_alive(self) -> bool:
         return self._process.is_alive()
@@ -242,49 +417,82 @@ class _StepReader:
 
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
-            StepReadCrashError: the process ended without answering.
+            StepReadCrashError: the process ended without answering; the message tells a
+                process that could not start from one that stopped while reading.
         """
+        deadline = time.monotonic() + timeout_s
         try:
             working_directory: str | None = os.getcwd()
         except OSError:  # deleted; an absolute path still names the file
             working_directory = None
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
-            ready = self._wait_for_answer(timeout_s)
-            if not ready:
-                raise StepReadTimeoutError(
-                    f"STEP file could not be read within {format_significant(timeout_s)} s; "
-                    f"the reader was stopped (export the file again from CAD): "
-                    f"{file_path}"
+            while True:
+                ready = self._wait_for_message(deadline)
+                if not ready:
+                    raise StepReadTimeoutError(
+                        f"STEP file could not be read within {format_significant(timeout_s)} s; "
+                        f"the reader was stopped (export the file again from CAD): "
+                        f"{file_path}"
+                    )
+                if self._connection not in ready and not self._connection.poll():
+                    raise EOFError  # the process ended and left no answer
+                message: str | tuple[bytes, StepLengthUnit, StepFindings] | BaseException = (
+                    self._connection.recv()
                 )
-            if self._connection not in ready and not self._connection.poll():
-                raise EOFError  # the process ended and left no answer
-            reply: tuple[bytes, StepLengthUnit, StepFindings] | BaseException = (
-                self._connection.recv()
-            )
+                if not isinstance(message, str):
+                    break
+                self._started = True  # _READY; the answer comes next
         except (EOFError, OSError):
             crashed = True
         else:
-            return reply
+            return message
         # Raised outside the handler, without the pipe error as its context: that traceback
         # holds a buffer of the pickler, and freeing it later printed "Exception ignored ...
         # BufferError" on stderr.
         assert crashed
         self._process.join(_STEP_READER_EXIT_WAIT_S)
+        if not self._has_started():
+            exit_code = self._process.exitcode
+            message_text = (
+                f"the STEP reader process could not start (exit code {exit_code}), "
+                f"so the file was not read: {file_path}"
+            )
+            # Negative: a signal ended the process (POSIX), for example for lack of memory. A
+            # missing guard ends it with an error of Python.
+            if exit_code is None or exit_code >= 0:
+                message_text += (
+                    ". In a Python script the usual cause is a missing "
+                    '`if __name__ == "__main__":` around the main code'
+                )
+            raise StepReadCrashError(message_text)
         raise StepReadCrashError(
             f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
             f"OCCT cannot read the file: {file_path}"
         )
 
-    def _wait_for_answer(self, timeout_s: float) -> list[object]:
-        """Wait up to ``timeout_s`` for an answer or the end of the process; what is ready.
+    def _has_started(self) -> bool:
+        """Whether the process, which has ended, had sent :data:`_READY`.
 
-        A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
-        finite limit works (#1199). An empty list means the limit has passed.
+        The message can still be in the pipe: sending the request to a process that has just
+        ended fails before anything is received.
         """
-        deadline = time.monotonic() + timeout_s
-        remaining_s = timeout_s
+        if not self._started:
+            with contextlib.suppress(EOFError, OSError):
+                self._started = self._connection.poll() and self._connection.recv() == _READY
+        return self._started
+
+    def _wait_for_message(self, deadline: float) -> list[object]:
+        """Wait until ``deadline`` for a message or the end of the process; what is ready.
+
+        ``deadline`` is a time of :func:`time.monotonic`. A wait longer than
+        :data:`_MAX_SINGLE_WAIT_S` is split into several, so any finite limit works (#1199).
+        An empty list means the deadline has passed.
+        """
         while True:
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0.0:
+                return []
             # The process sentinel too: on Windows the pipe does not report a dead reader, so
             # a crash would otherwise wait out the whole time limit.
             ready: list[object] = list(
@@ -295,9 +503,6 @@ class _StepReader:
             )
             if ready:
                 return ready
-            remaining_s = deadline - time.monotonic()
-            if remaining_s <= 0.0:
-                return []
 
     def close(self) -> None:
         """Close the pipe and stop the process if it still runs."""

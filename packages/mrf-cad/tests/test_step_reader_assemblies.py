@@ -392,6 +392,24 @@ def test_modulus_of_overlapping_solids_that_share_an_edge_is_that_of_their_union
     assert modulus.modulus_m == pytest.approx(volume_mm3 / area_mm2 * 1e-3, rel=1e-6)
 
 
+def test_modulus_of_a_ball_stored_twice_is_that_of_one_ball(tmp_path: Path) -> None:
+    # The second ball is turned, so the two mesh the same surface differently. The analysis
+    # refused this model before #2258; its cooling area was then grossly wrong (#2601), which
+    # gave a modulus of 364.5 mm instead of 10 mm.
+    ball = BRepPrimAPI_MakeSphere(BALL_RADIUS_MM).Shape()
+    path = _write_shape(
+        tmp_path / "balls.step", _compound([ball, _moved(ball, _rotation((1, 0, 0), 180.0))])
+    )
+    # Coarse triangles keep the test fast.
+    reader = StepReader(relative_linear_deflection=5e-3, angular_deflection_rad=0.7)
+    result = reader.read(path, None)
+    modulus = analyze_casting_model(result.mesh, 5e-3).modulus
+
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
+    # V/A of a ball is a third of its radius.
+    assert modulus.modulus_m == pytest.approx(BALL_RADIUS_MM / 3.0 * 1e-3, rel=2e-2)
+
+
 # Two boxes at the same place share every edge whatever the tessellation tolerance is, so
 # with them the reader always has to merge the vertices of each solid on its own.
 

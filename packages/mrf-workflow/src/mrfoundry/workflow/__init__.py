@@ -30,6 +30,7 @@ from mrfoundry.workflow.gating import (
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     RISER_VOLUME_QUANTITY,
     ChartPourTime,
     FilterInput,
@@ -93,6 +94,7 @@ from mrfoundry.workflow.solidification import (
     STAGE_RUN_ESTIMATE,
     STAGE_SOLIDIFICATION,
     BodyRole,
+    BodyTimes,
     CancelCheck,
     MissingInputsError,
     MoldAssemblyBody,
@@ -109,6 +111,7 @@ from mrfoundry.workflow.solidification import (
     prepare_solidification,
     run_solidification,
 )
+from mrfoundry.workflow.solidification_file import save_solidification_run
 
 __all__ = [
     "ANALYSIS_STEP_NAME",
@@ -125,6 +128,7 @@ __all__ = [
     "MODEL_IDENTITY_FIELDS",
     "OPEN_INGATE_AREA_QUANTITY",
     "POURED_MASS_QUANTITY",
+    "RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY",
     "RISER_VOLUME_QUANTITY",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
@@ -139,6 +143,7 @@ __all__ = [
     "ZONE_REFERENCE_VOLUME_QUANTITY",
     "AnalysisTooLargeToStoreError",
     "BodyRole",
+    "BodyTimes",
     "CancelCheck",
     "CastingModelAnalysis",
     "ChartPourTime",
@@ -206,4 +211,5 @@ __all__ = [
     "require_casting_model_file",
     "run_distance_analysis",
     "run_solidification",
+    "save_solidification_run",
 ]

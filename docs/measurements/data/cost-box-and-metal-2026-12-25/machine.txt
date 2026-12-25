@@ -1,0 +1,7 @@
+6.18.44-fc-v5705
+Ubuntu 24.04.5 LTS
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+MemTotal:       16473144 kB
+Python 3.13.18 NumPy 2.5.5 SciPy 1.18.1
+main at 42cd478a42c7a407d52c4a68557e8baf1a897d7a; the checkout also holds the merge of #2744 (tests and gating panel only)

@@ -24,6 +24,8 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 1. A project with a casting model whose surface is closed. A model opened without a project is not
    enough, because the mold top belongs to a project; **File > Save as...** makes a project from it.
+   Use the model of the whole casting: a half cut at a plane of symmetry gives half the casting mass,
+   and no warning says so.
 2. The mold top, chosen in the **Orientation** menu. All levels are heights along this direction, in
    the coordinates of the model.
 3. A parting plane, if the calculation is to take the gate level from it (see
@@ -43,7 +45,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | --- | --- |
 | "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
 | "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
-| "Foundry profile" | Which foundry profile is loaded, and the alloy and the masses its values are looked up for. See [Values of the foundry profile](#values-of-the-foundry-profile). |
+| "Foundry profile" | Which foundry profile is loaded, the alloy and the masses its values are looked up for, and the choice of one of its mold types. See [Values of the foundry profile](#values-of-the-foundry-profile). |
 | "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
 | "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
@@ -69,12 +71,27 @@ the fields that they fill. Choose one and press "Use this value"; nothing is fil
 button replaces what is in these fields, also a value that you typed.
 
 - **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
-  there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
+  there while the value is in the fields and still offered. The calculation does not repeat them. They follow the inputs,
   so read them again when a mass has changed.
-- **Not offered.** The panel names values that need a mass that is not known yet, that belong to one of
-  the mold types of the profile, or that the calculation cannot take. The casting mass needs the
-  density of the solid metal; the gross poured mass also needs the mass of the gating system and the
-  volume of every riser.
+- **Mold type.** A profile can state a value for one of its mold types. "Mold type of the profile" lists
+  the mold types that fit the "Mold" you entered, or all of them while you have entered none. Choose
+  one to be offered its values too, and those that the profile states for its kind of mold. Where the
+  profile has a value for the mold type and a more general one of the same parameter, only the one for
+  the mold type is offered. A general value that is already in the fields stays there, but the panel
+  then says that it is not offered and no longer shows its warnings.
+- **What the mold type does not do.** The choice only selects which values are offered: it does not fill
+  in "Mold", is not an input of the calculation and is not saved in the file. It is cleared when you
+  change "Mold" to a kind that does not fit, or load a profile or a file with which it does not hold,
+  and the panel says so. Another casting model clears it together with the inputs. The list is hidden
+  when the profile has no mold type that fits.
+- **Not offered.** The panel names values that need a mass that is not known yet, that belong to a mold
+  type of the profile that is not chosen, that the calculation cannot take, or that the profile does
+  not give in a usable way. For a missing mass it says which mass is missing and for which range the
+  value holds. The casting mass needs a casting model with a reliable volume and the density of the
+  solid metal; the gross poured mass also needs the mass of the gating system and the volume of every
+  riser. For the other reasons, and when the profile cannot be asked at all, for example because it
+  does not know the alloy, technical details for the author of the profile follow, in English and with
+  the names used in the files of the profile.
 - **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
   every parameter in m/s is listed. A value taken from the profile is marked "not verified".
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.
@@ -234,7 +251,7 @@ out, and a warning names it:
 Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
 the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
-### Entered ingate areas that do not fit on the casting
+### Ingate areas that do not fit on the casting
 
 The metal enters the casting through its surface, so the ingates together cannot be larger than the
 whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
@@ -247,12 +264,17 @@ The velocity can then be far too low, and the column "Velocity check" can read "
 the velocity in the real ingates is above it. Correct the areas and calculate again. If the
 areas are right, check the size of the casting model: it may have been read in the wrong unit.
 
+When you enter no areas, the areas from the gating ratio are compared in the same way. When they do not
+fit, a warning says: "The areas of all ingates together from the gating ratio, 2292 cm², are larger than
+the whole surface of the casting, 1000 cm². Ingates of this size cannot exist". One of the other inputs is
+then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
+the mass of the gating system, the density of the liquid metal, the pour time, the size of the casting
+model and the other inputs of the choke.
+
 - The areas of all ingates count, also of an ingate that is left out because the metal does not reach
   it.
 - The warning finds only areas that are impossible. An area that is ten times too large usually still
   fits on the casting, so compare the areas in the table of ingates with your drawing.
-- Without entered areas the calculation takes them from the gating ratio and does not compare them
-  with the surface.
 - Without a pour time the areas are not used, so they are not checked either.
 
 ### Limits of the model
@@ -277,9 +299,9 @@ The panels do not show this list. Keep it in mind when you use a result:
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
   are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
   when the ingates that remain are together narrower than the calculated choke.
-- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
-  when they are together larger than it. An area that is wrong but still fits on the casting is not
-  found, and areas from the gating ratio are not compared with the surface.
+- The ingate areas, entered or from the gating ratio, are compared with the surface of the casting only
+  as a whole: a warning says when they are together larger than it. An area that is wrong but still fits
+  on the casting is not found.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 
@@ -298,6 +320,22 @@ calculation...** while it is shown, and choose an HTML page or a PDF. The file h
 result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
 when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
 it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file also says what the result belongs to: the project name, the model file with its SHA-256 and
+its length unit, and the build commit and the app version of the program. The SHA-256 is a number made
+from the content of the model file. Two versions of a model have different ones, also when both files
+have the same name.
+Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
+page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
+chosen at the import: the same file imported once in millimeters and once in centimeters has the same
+one, but the casting is ten times as large. So compare the row *Input length unit* too: it gives the
+unit and its scale to meters, here `mm` with 0.001 m and `cm` with 0.01 m. The project report has
+the same unit in the row *Original length unit*. The page shows no date.
+
+An STL file has no length unit. When the project was made with `mrf import` without `--unit`, the
+row reads `mm, assumed`: nobody confirmed the millimeters, so check the size of the casting before
+you use the result. If it is wrong, import the file again with `--unit`. A project from an older
+program does not record this, and its row reads `mm` also when the unit was assumed.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
@@ -332,7 +370,9 @@ shows the name of the file and whether there are unsaved changes.
   not in the units of the panel.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
-  saved.
+  saved. Until then the question about unsaved inputs, for example when you close the window, says how
+  many values are missing or wrong and offers only Discard and Cancel. Cancel, the preselected button,
+  keeps the inputs in the panel.
 - The parting plane and the casting model are in the project, not in this file. The calculation uses
   the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
 - You can also write or change the file by hand. The easiest way is to save a file from the panel and
@@ -341,6 +381,9 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- A file with an error is not loaded, and the inputs in the panel stay as they are. The dialog gives
+  the reason. Most reasons are in English, also when the program is in Polish, and the dialog says so.
+  They name the key of a wrong value and usually the line of an error in the TOML text.
 - Saving from the panel does not keep comments. See the next section.
 
 ### When saving asks before it replaces a file
@@ -353,7 +396,8 @@ if the save would lose something, even if you already agreed to replace the file
   loaded or saved last.
 - "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
   line that the panel itself writes at the top does not count.
-- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+- "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
+  English: \<reason>"
 
 If several of these apply, they are in one question. If the program added `.toml` to the name you
 typed, the question also says that the file already exists. Its buttons are:

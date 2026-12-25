@@ -72,7 +72,8 @@ def _open_box(tmp_path: Path) -> ImportResult:
 
 def _flipped_box(tmp_path: Path) -> ImportResult:
     block = trimesh.creation.box(extents=_BOX_MM)
-    block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
+    # Half of the area with the opposite winding: the import repairs only a clear minority.
+    block.faces[:6] = block.faces[:6, ::-1]
     return _import(tmp_path / "flipped.stl", block)
 
 
@@ -83,7 +84,7 @@ def _switch_to_polish_and_back(panel: ModelPanel) -> None:
     assert QCoreApplication.installTranslator(translator)
     try:
         QCoreApplication.processEvents()  # delivers LanguageChange to the panel
-        panel.retranslate_ui()  # what MainWindow.set_language does as well
+        panel.retranslate_ui()  # and once more, as after any other change of the texts
     finally:
         QCoreApplication.removeTranslator(translator)
     QCoreApplication.processEvents()
@@ -107,6 +108,30 @@ def test_a_closed_surface_is_measured_once_across_language_switches(
     assert "Volume: 400 cm³" in english
     assert "Surface area: 340 cm²" in english
     assert panel.info_text() == english
+
+
+def test_the_size_is_measured_once_across_language_switches(
+    panel: ModelPanel, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Issue #2691: the bounding box goes through all vertices at every read."""
+    result = _closed_box(tmp_path)
+    original = SurfaceMesh.bounds_m
+    assert isinstance(original, property)
+    read = original.fget
+    assert read is not None
+    measured: list[SurfaceMesh] = []
+
+    def counted(mesh: SurfaceMesh) -> object:
+        measured.append(mesh)
+        return read(mesh)
+
+    monkeypatch.setattr(SurfaceMesh, "bounds_m", property(counted))
+    panel.set_result(result)
+    first_reads = len(measured)
+    assert first_reads > 0
+    _switch_to_polish_and_back(panel)
+    assert len(measured) == first_reads
+    assert "Size: 100 × 80 × 50 mm" in panel.info_text()  # noqa: RUF001
 
 
 def test_an_open_surface_reads_no_volume(

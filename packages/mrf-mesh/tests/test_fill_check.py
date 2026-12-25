@@ -135,6 +135,7 @@ def test_t0_solids_at_the_minimum_resolution_are_resolved() -> None:
                 assert fill.unresolved_surface_fraction == 0.0
                 assert fill.unresolved_gap_fraction == 0.0
                 assert not _fill_warnings(generated)
+                assert fill.volume_deviation is not None
                 largest_deviation = max(largest_deviation, abs(fill.volume_deviation))
     assert largest_deviation == pytest.approx(MEASURED_MAX_VOLUME_DEVIATION, abs=STATED_PRECISION)
     assert largest_deviation < VOLUME_DEVIATION_RTOL
@@ -155,6 +156,7 @@ def test_open_housing_is_refined_until_its_walls_are_resolved() -> None:
     generated = generate_voxel_grid(_open_housing())
     first = generated.estimate_passes[0]
     assert not first.fill_check.resolved
+    assert first.fill_check.volume_deviation is not None
     assert first.fill_check.volume_deviation < -VOLUME_DEVIATION_RTOL
     assert first.fill_check.unresolved_surface_fraction > UNRESOLVED_SURFACE_TOLERANCE
     _check_resolved_wall(generated, HOUSING_WALL_M)

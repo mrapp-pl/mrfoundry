@@ -20,8 +20,9 @@ from PySide6.QtCore import QCoreApplication, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
+from mrfoundry.app.error_texts import plain_box_text
 from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer
-from mrfoundry.app.logging_setup import current_log_file
+from mrfoundry.app.logging_setup import current_log_file, log_file_write_error
 from mrfoundry.app.notices import NOTICES_NAME
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS
@@ -57,9 +58,16 @@ def about_text(window: "MainWindow") -> str:
     ).format(license=main_window.LICENSE_NAME, contact=main_window.LICENSE_CONTACT)
     log_file = current_log_file()
     if log_file is not None:
-        text += "\n\n" + QCoreApplication.translate("MainWindow", "Log file: {path}").format(
-            path=log_file
-        )
+        write_error = log_file_write_error()
+        if write_error is None:
+            text += "\n\n" + QCoreApplication.translate("MainWindow", "Log file: {path}").format(
+                path=log_file
+            )
+        else:
+            text += "\n\n" + QCoreApplication.translate(
+                "MainWindow",
+                "The log file {path} cannot be written: {error}. Messages are being lost.",
+            ).format(path=log_file, error=write_error)
     else:
         # Imported here: mrfoundry.app.main imports the main window.
         from mrfoundry.app.main import file_logging_off
@@ -76,7 +84,7 @@ def about_text(window: "MainWindow") -> str:
 
 def show_about(window: "MainWindow") -> None:
     """Show the About dialog."""
-    QMessageBox.about(window, window.about_title(), window.about_text())
+    QMessageBox.about(window, window.about_title(), plain_box_text(window.about_text()))
 
 
 def show_user_guide(window: "MainWindow") -> None:
@@ -98,9 +106,11 @@ def show_user_guide(window: "MainWindow") -> None:
             QMessageBox.warning(
                 window,
                 QCoreApplication.translate("MainWindow", "User guide"),
-                QCoreApplication.translate(
-                    "MainWindow", "The user guide is missing: {path}"
-                ).format(path=guide_dir),
+                plain_box_text(
+                    QCoreApplication.translate(
+                        "MainWindow", "The user guide is missing: {path}"
+                    ).format(path=guide_dir)
+                ),
             )
             return
         if window.help_viewer is not None:  # the guide moved: drop the old window
@@ -152,8 +162,10 @@ def _show_not_opened(window: "MainWindow", title: str, path: str) -> None:
     QMessageBox.warning(
         window,
         title,
-        QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
-            path=path
+        plain_box_text(
+            QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
+                path=path
+            )
         ),
     )
 

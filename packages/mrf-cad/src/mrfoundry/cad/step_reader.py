@@ -42,6 +42,7 @@ from mrfoundry.geometry.surface_mesh import (
     SurfaceMesh,
     check_surface_mesh,
 )
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 
 __all__ = [
     "DEFAULT_ANGULAR_DEFLECTION_RAD",
@@ -94,13 +95,15 @@ class StepReader:
     The faces are tessellated and their equal vertices merged across the whole shape. Triangles
     that collapse to a line (at the pole of a sphere, for example) are then removed, and
     solids that touch along shared edges get their own vertices again, so that each solid is
-    checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`).
+    checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`). Before
+    that, triangles of a closed surface that face the other way than their neighbors are turned,
+    with a warning (see :mod:`mrfoundry.geometry.triangle_orientation`).
 
     Solids that touch along a curved face can be meshed differently there: some of their edges
     coincide while the triangles do not, and the solids cannot be told apart again (a ball in a
-    matching socket, issue #2258). When the surface is not watertight after these steps, equal
-    vertices are therefore merged within each solid only, so that no solid can make another one
-    look open. A solid that is open itself stays open.
+    matching socket, issue #2258). When the surface is not watertight after these steps, they are
+    therefore repeated with equal vertices merged within each solid only, so that no solid can
+    make another one look open. A solid that is open itself stays open.
     """
 
     name = "step"
@@ -247,20 +250,26 @@ class StepReader:
                     "collapse to a line or a point (two or three equal corners); export the "
                     "model again"
                 )
-            mesh, separated = separate_touching_bodies(mesh)
+            oriented = orient_triangles(mesh)
+            mesh, separated = separate_touching_bodies(oriented.mesh)
             if not mesh.is_watertight:
                 parts = _solids_and_loose_faces(shape)
                 if len(parts) > 1:
-                    mesh, collapsed, separated = self._mesh_part_by_part(
-                        parts, linear_deflection_m, unit.name
-                    )
+                    mesh, collapsed = self._mesh_part_by_part(parts, linear_deflection_m, unit.name)
+                    oriented = orient_triangles(mesh)
+                    # Edges where two parts touch are not shared here, so only those where
+                    # bodies within one part touch are separated and counted.
+                    mesh, separated = separate_touching_bodies(oriented.mesh)
         except ModelImportError:
             raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
             ) from exc
-        found.extend(check_surface_mesh(mesh, source_unit=unit.name))
+        found.extend(oriented.warnings())
+        found.extend(
+            check_surface_mesh(mesh, source_unit=unit.name, deflection_m=linear_deflection_m)
+        )
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=unit.name,
@@ -272,13 +281,14 @@ class StepReader:
                 "angular_deflection_rad": self.angular_deflection_rad,
                 "relative_linear_deflection": self.relative_linear_deflection,
                 "collapsed_triangles_removed": collapsed,
+                "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
             },
         )
 
     def _mesh_part_by_part(
         self, parts: list[TopoDS_Shape], linear_deflection_m: float, unit_name: str
-    ) -> tuple[SurfaceMesh, int, int]:
+    ) -> tuple[SurfaceMesh, int]:
         """The surface of ``parts`` with equal vertices merged within each part only.
 
         The parts were tessellated together before, with the same deflections, and OCCT keeps
@@ -286,9 +296,7 @@ class StepReader:
         between parts.
 
         Returns:
-            The surface, the number of collapsed triangles removed, and the number of edges
-            separated because bodies *within* a part touch there. Edges where two parts touch
-            are never shared, so they are not counted.
+            The surface and the number of collapsed triangles removed.
         """
         vertex_blocks = []
         face_blocks = []
@@ -311,8 +319,7 @@ class StepReader:
             merge_vertices=False,
             source_unit=unit_name,
         )
-        joined, separated = separate_touching_bodies(joined)
-        return joined, collapsed, separated
+        return joined, collapsed
 
 
 def register_step_reader(registry: ReaderRegistry, reader: StepReader | None = None) -> None:

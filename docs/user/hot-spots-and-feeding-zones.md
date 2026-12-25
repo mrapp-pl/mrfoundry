@@ -51,11 +51,33 @@ Look for such junctions yourself, or check them with a solidification simulation
 nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
-**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
-of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
-a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
-the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
-by hand instead, and do not count the area where the wall joins it as cooling surface.
+**The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
+sized from it can freeze before the thick part. The program warns about many such zones, not about
+all: see [Warnings](#warnings).
+
+## Use the whole casting, not a half model
+
+Do not analyze a model that is cut at a plane of symmetry. This holds for the modulus of the whole
+casting, the hot spots and the feeding zones. The program cannot tell a cut face from a real flat
+face, so it takes the cut face for casting surface, and **no warning says so**:
+
+- The cut face counts as cooling area, although the real casting has metal behind it. The modulus of
+  the whole casting comes out too small, as does that of a zone whose hot spot lies at the cut. A
+  riser sized from such a modulus can freeze too soon.
+- The distance to the surface is measured to the cut face too. A hot spot on the plane of symmetry
+  moves away from it, and its inscribed radius `r` comes out too small. It can also disappear: its
+  metal then counts in a neighboring zone, whose modulus is wrong too, in either direction.
+- The volume is that of the half. The feed volume check of a riser at the cut asks for too little
+  metal, and the [gating calculation](gating.md) takes too small a casting mass.
+
+Example: a plate of 200 x 120 x 30 mm with a block of 60 x 60 x 50 mm on its middle. The whole
+casting has V = 900 cm³, A = 792 cm² and a modulus of 11.4 mm. The half, cut along the length of the
+plate, has 450 cm³ and 486 cm², of which 90 cm² are the cut face, so its modulus is 9.3 mm, 18.5 %
+too small. On a grid of 2 mm the inscribed radius at the hot spot falls from 29 mm to 17 mm.
+
+If you only have a half, mirror it in CAD and join the two halves into one body before the import;
+even a small gap between them makes both cut faces casting surface again. The same holds for a
+quarter or any other sector: build the whole casting from it first.
 
 ## How to read the table
 
@@ -78,12 +100,12 @@ For each zone the step gives:
 The volume of a zone is the exact volume of the metal in its voxels. A voxel that the surface cuts
 counts only with the part of it that is metal. If its center lies outside the metal, that part
 belongs to the zone of the nearest voxel whose center lies inside. The volumes of all zones add up
-to the volume of the model. What is left is the place of the border between two zones. It follows
-the voxels, and in a long neck of the same section all along, such as a bar, the method has no reason
-to put it in the middle: if the model lies at an angle to the grid, the border can be far from it.
-The two zones then share the bar unevenly, and their moduli can differ by several percent from those
-of an even split, without a warning. Compare the volumes of the zones before you compare moduli that
-are close to each other.
+to the volume of the model, except for a separate body too thin for the grid (see below). What is
+left is the place of the border between two zones. It follows the voxels, and in a long neck of the
+same section all along, such as a bar, the method has no reason to put it in the middle: if the
+model lies at an angle to the grid, the border can be far from it. The two zones then share the bar
+unevenly, and their moduli can differ by several percent from those of an even split, without a
+warning. Compare the volumes of the zones before you compare moduli that are close to each other.
 
 Two cubes of 60 mm and 62 mm joined by a bar of 24 mm x 24 mm x 82.5 mm show what the exact volume
 changes, on the automatic grid, with the bar along a grid axis. `V / A` of the geometry, with the bar cut in the middle, is 9.60 mm and 9.91 mm.
@@ -91,10 +113,23 @@ The program gives 9.64 mm and 9.86 mm. Before modulus method version 8 it counte
 or not at all and gave 10.20 mm and 9.59 mm: up to 6 % off, and the smaller cube had the larger
 modulus.
 
+Separate bodies of a model, with mold between them, keep their own metal and their own surface, also
+where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
+metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
+of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
+into one zone, or put the border of two zones inside a body. The warning that the bodies lie less
+than one voxel diagonal apart points to it. A separate body so thin that no voxel center lies in it
+has no zone of its own. When the model has two or more zones, its metal and its surface are in none
+of them.
+
+Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
+Before modulus method version 10 the program lost or doubled a part of that surface: a ball of 30 mm
+radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm.
+
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
-between the voxel centers. Its metal is in the volume, but its surface has no voxel near it and is
-missing from the cooling area, so the modulus is too large. The warning about surface without a
-zone (see [Warnings](#warnings)) says by how much at most.
+between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
+surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
+warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
 
 **Models drawn as several bodies are often still counted in whole voxels**, for all zones and for
 the whole casting. It is enough that the surfaces of two bodies pass through the same voxel. That is
@@ -130,8 +165,9 @@ measured by the code's authors: with 20 voxels across, a sphere of radius 50 mm 
 against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels across, both gave
 `k` within 0.1 %. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
-high, by up to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry
-stays in the list).
+high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
+that the distance field was stored by an older distance analysis; run **Analyze** again and use the
+new analysis (the old entry stays in the list).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
@@ -166,10 +202,13 @@ local maximum 8.75 mm high ...". A warning about the whole casting has no zone i
 The panel first lists the warnings of the analysis the zones come from, the same ones as in the
 Distance field panel: those of the import of the model, of the voxel grid and of the casting
 modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
-closed can join two sections into one zone, and the hot spot step cannot see that. Those of the
+closed can join two sections into one zone, and the hot spot step cannot see that. When the text
+says that the grid joins separate bodies, do not rely on a neck or a feeding route between them: it
+runs through the mold. Those of the
 grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
 After them come the warnings of the hot spot step, described below. The same text is listed once.
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too. When the
+distance field was stored by an older analysis version, a warning about that comes before all others.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
@@ -195,6 +234,27 @@ the hot spot threshold; it may be a separate hot spot that the grid does not res
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
 
+**A zone holds a thick part and thinner ones.** The modulus of a zone counts everything that drains
+into its hot spot, thin walls and bars too, and they pull it down. A plate of 120 x 120 x 8 mm with
+a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with a modulus of about 4.4
+mm, although the block alone has about 7.7 mm. When the thick part has a modulus more than 10 %
+higher than the zone, the zone warns: "The modulus of a feeding zone includes its thinner parts
+(walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
+modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
+riser. That is usually on the safe side and can make the riser larger than needed, much larger where
+walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
+thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
+a block around the crossing of three plates it was about 20 to 120 % above it.
+
+**No warning is no proof.** The program does not split off a wall that is more than about half as
+thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
+It does not warn then, although the modulus can be up to about 30 % too low in our examples: a pad
+of 60 x 60 x 18 mm on a plate of 10 mm, or crossing ribs of 12 mm on a plate of 12 mm. For such a
+casting, calculate the modulus of the thick part by hand, and do not count the area where the wall
+joins it as cooling surface. Near these limits the warning also depends on the voxel size and on how
+the part lies in the grid.
+
 **The zones share metal in an arbitrary way.** Metal without a hot spot of its own, such as a wall
 that joins several bosses or a bar between two blocks, can go as a whole to one zone. When it is
 joined to several zones equally well, the choice is arbitrary, and equal bosses can get very
@@ -203,10 +263,19 @@ more than half a voxel diagonal. A zone with more than 10 % of such volume warns
 of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is
 joined best. Equal parts of the casting can get different zones, so do not rely on the volume and
 the modulus of these zones. A finer voxel spacing may not change that."
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones. Their volume and modulus
-depend on the choice too, although only the zone that got the metal warns. For a riser, calculate
-the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
-equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones, eight at most. Their volume
+and modulus depend on the choice too, although only the zone that got the metal warns. For a riser,
+calculate the modulus of the thick part by hand. No warning is no proof that the zones are shared
+out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+
+**Many zones with the same warning.** When more than four zones have one of the last two warnings,
+the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
+7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
+in the last column of the zone table, and the text for that zone appears when you point at the
+number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
+check names the hot spots with undecided metal at h/2 in the same way. These numbers belong to the
+finer grid, so they can differ from those in the zone table. The command also prints the share of
+each of them; the panel does not.
 
 **The voxel volume does not match the model.** This warning is for models whose volume is counted in
 whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the
@@ -219,10 +288,13 @@ of the feeding zones cannot be checked: the surface mesh is open or inverted, so
 reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
-give the first warning although the voxel volume is right; a finer spacing clears it. "The
-solidification modulus cannot be checked: it is not known how much the bodies of the model overlap,
-or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no
-reference volume. Repair the model or give a finer voxel spacing."
+give the first warning although the voxel volume is right; a finer spacing clears it.
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
+bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
+the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
+If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
+cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
+the model is not known and the voxel volume has no reference volume. Repair the model."
 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
@@ -235,8 +307,11 @@ surface has no voxel of the casting nearby and is not counted, so the modulus ca
 Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
-above 1 %. Two further messages say that the modulus is undefined because a zone
-touches no casting surface or contains no voxel.
+above 1 %. If the triangles of the model are not consistently oriented, the message is different:
+"The solidification modulus is unreliable: ..." The voxel grid is then empty where bodies overlap,
+whatever its spacing, so the modulus can be too large or too small. Repair the orientation in CAD.
+Two further messages say that the modulus is undefined because a zone touches no casting surface or
+contains no voxel.
 
 **A mesh that is not the one of the distance field.** If a voxel inside the casting lies more
 than half a voxel edge outside the bounding box of the mesh, the step stops with an error
@@ -252,8 +327,8 @@ again.
 Whether the hot spots depend on the grid is tested by finding them on two grids of the same
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
 spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
-its grid and its position in front of the text, except for the number of hot spots). The result
-also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
+its grid and its position in front of the text, for a neck its zones on both grids, and nothing for
+the number of hot spots). The result also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
 with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
@@ -273,20 +348,24 @@ comparison warnings are:
   thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
   no warning when only the neck between two zones is missing and the metal still joins them as
   widely through other zones: where several zones meet around a point, the position of the grid
-  decides which of them touch.
+  decides which of them touch. In front of it stands, for example, "Neck between zones 1 and 2 at
+  h/2 (zones 1 and 3 at h)": first the zones on the grid that has the neck, then the same two on the
+  other grid. The zone table shows the zones at `h`.
 - **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
   neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
-  voxel spacing."
+  voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
+  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
+  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
 the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
-engineer would put them, nor that the radius of a thin neck is accurate. `mrf hot-spots` prints next
-to each neck radius how much smaller or larger the true one can be, and says so when the grid cannot
-tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
-a voxel diagonal, and a finer grid lowers this limit.
+engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app
+and `mrf hot-spots` give next to each neck radius how much smaller or larger the true one can be, and
+say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
+route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
@@ -321,14 +400,21 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone, because two touching zones are always two hot spots whose neck is thinner than
   the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. The app adds: "Because of the voxel grid the deficit on this route can be larger, by at
-  most N mm." The deficit is that number. The radii are read at voxel centers, so the hot spot can
-  be a little thicker, and a very short neck a little thinner, than reported. N lies between half
-  a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
-  the table. When two routes have necks of nearly the same radius, the grid can also change which
-  one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
-  routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
-  sentence is left out when the distances were not measured to the surface (see [the shape
+  need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
+  radius inversion), the app adds: "Zone A, farther from the riser, is thicker than zone B by X mm,
+  so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
+  cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
+  measures X mm thicker than zone B, too little for this voxel grid to tell which is thicker (limit
+  Y mm). If it is thicker, padding the necks alone is not enough." It leaves this second sentence
+  out when the difference rounds to 0.00 mm. `mrf hot-spots` says the same. The app also adds:
+  "Because of the voxel grid the deficit on this route can be larger, by at most N mm." The deficit
+  is the number in the first sentence of the warning. The radii are read at voxel centers, so the
+  hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
+  between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for
+  the route in the table. When two routes have necks of nearly the same radius, the grid can also
+  change which one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone`
+  compares the routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). This
+  last sentence is left out when the distances were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
 
@@ -376,8 +462,8 @@ models)."). Then one more sentence depends on the size: above 5 023 517 and up t
 inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
 need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
 these figures are an extrapolation."; from 5 x 10^6 up to 5 023 517 inside voxels there is no
-such sentence. It ends "The figures come from one computer only and are a rough
-guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
+such sentence. It ends "The computation cannot be canceled once it has started." and
+"The figures come from one computer only and are a rough guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
 voxel, both from the second measurement on the Windows machine
 ([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
 figures were measured on three shapes between 1 009 714 and 5 023 517 inside voxels; above
@@ -408,10 +494,15 @@ opens at the bottom of the window. It shows:
   The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
   "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
-  spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
-  zones touch.";
+  spots, in mm):", as a table, or "Necks: no two zones touch.". The columns are "Zone A", "Zone B",
+  "Neck radius (mm)", "Smaller by up to (mm)" and "Larger by up to (mm)" (how far the true radius can
+  be from the shown one because of the voxel grid) and "Note" (Polish: "Mniejszy o najwyżej (mm)",
+  "Większy o najwyżej (mm)" and Uwaga). The note is "The grid cannot tell whether the zones are
+  connected here" when the two parts may not touch at all, and "Uncertainty not known: the distances
+  were not measured to the surface" when there is an em dash in the two columns before it;
 - the warnings, as "Warnings:" and a list, or "No warnings.": those of the analysis first, then
-  those of the hot spot step (see [Warnings](#warnings)).
+  those of the hot spot step (see [Warnings](#warnings)). A warning that the distance field is of an
+  older analysis version comes before them.
 
 Numbers have four significant digits, with two exceptions. The coordinates of the hot spot are
 rounded to at most half the voxel spacing of their axis, like the layer position in the Distance
@@ -467,8 +558,8 @@ has to feed, the padding it would need; the inversion is how much thicker a zone
 the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
 is too small for the grid to tell: at most half a voxel diagonal, or at most the hot spot
 threshold (never more than a whole diagonal) when the distances were not measured to the
-surface. The grid cannot tell then which zone is thicker. The warnings of `mrf hot-spots` name
-that difference. An unfed zone shows an em dash in the last five columns.
+surface. The grid cannot tell then which zone is thicker. The warnings below the table and those
+of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
@@ -494,8 +585,8 @@ for 1 million voxels and more)." (1411 bytes per inside voxel at h, the highest 
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the
-app does not ask); and "The figures come from one computer only and
-are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
+app does not ask); and, as above, "The computation cannot be canceled once it has started." and
+"The figures come from one computer only and are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
 voxels at h (the block; the tilted shapes up to 10^6).
 
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the

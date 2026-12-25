@@ -260,6 +260,10 @@ class Setup(_Strict):
     """Voxel edge of each stored analysis, the oldest first."""
     selected_riser_zones: tuple[int, ...] = ()
     """Zones of the last analysis that the engineer selected as carrying a riser."""
+    max_grid_check_voxels: int | None = None
+    """The limit that the application sets for the grid check."""
+    fictitious_density_solid_kg_per_m3: float | None = None
+    """Entered in the program without the other gating inputs. A round number without a source."""
     has_mold_top: bool = True
     fictitious_gating: FictitiousGating | None = None
 
@@ -612,6 +616,7 @@ def build_context(setup: Setup, folder: Path) -> ToolContext:
         update={"casting_model": reference, "alloy_id": setup.alloy_id}
     )
     gating = setup.fictitious_gating
+    density = setup.fictitious_density_solid_kg_per_m3
     risers = None
     if setup.selected_riser_zones:
         last = project.analyses[-1]
@@ -622,6 +627,10 @@ def build_context(setup: Setup, folder: Path) -> ToolContext:
         readers=_READERS,
         gating=None if gating is None else EnteredGating(gating.inputs(), mold_top),
         risers=risers,
+        max_grid_check_voxels=setup.max_grid_check_voxels,
+        density_solid_kg_per_m3=(
+            None if density is None else SourcedValue(density, (FICTITIOUS_SOURCE_KEY,))
+        ),
     )
 
 

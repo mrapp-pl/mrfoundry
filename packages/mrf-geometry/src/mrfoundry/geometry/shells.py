@@ -30,7 +30,9 @@ warns that the normals point inwards. Not flipped are:
   flipping would cut the riser out of the casting. An inverted model whose void reaches
   out of its body has the same triangles and is not flipped either;
 * a surface with open edges, whose shells enclose no volume;
-* a surface that is not consistently oriented, whose shells get no roles at all.
+* a surface that is not consistently oriented, whose shells get no roles at all. The import
+  turns single triangles that face the wrong way before the shells are looked at
+  (:mod:`mrfoundry.geometry.triangle_orientation`); it does not judge a whole shell.
 
 A correct body that lies wholly inside a larger inverted one has the same triangles as an inverted
 model with a void, and is taken for the void.
@@ -103,6 +105,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
     "MaterialBoundary",
+    "ParitySurface",
     "Shell",
     "ShellRole",
     "ShellStructure",
@@ -136,6 +139,10 @@ _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
+# Length of a box, as a fraction of the largest coordinate, up to which it is taken as rounding when
+# the cell size is chosen: a few times the rounding of an STL in single precision (2**-24). A
+# software limit, for speed only: the pairs do not depend on it.
+_FLAT_BOX: Final = 2.5e-7
 # Test points of a shell that the overlap test tries first, before all the others: most
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
@@ -411,9 +418,9 @@ class MaterialBoundary:
     is zero just off the triangle, on the side away from the material of its shell: by the
     same small offset as the test points. Where bodies overlap, the triangles of one body
     that lie inside another are not on the boundary of the union, nor is any point of them.
-    Without several shells every point is on the boundary, and so it is for a mesh that is
-    not consistently oriented: the parity rule then decides, and every triangle separates
-    the inside from the outside.
+    Without several shells every point is on the boundary. So it is for a mesh that is not
+    consistently oriented, whose shells do not tell the material side: the parity rule then
+    decides, and :class:`ParitySurface` tells where the surface separates.
 
     What the test needs of the whole surface is computed when it is first needed and kept:
     keep the object when a surface is asked about more than once.
@@ -489,6 +496,50 @@ class MaterialBoundary:
             )
         boundary: NDArray[np.bool_] = count <= 0
         return boundary
+
+
+class ParitySurface:
+    """Tells where a closed surface separates the inside from the outside by the parity rule.
+
+    The parity rule counts the crossings of a ray with all triangles, whichever way they face:
+    an odd number is inside. It is the rule for a mesh that is not consistently oriented. A
+    point on a triangle separates when the parity differs just off the triangle on its two
+    sides, by the offset of the test points. It does not where two faces lie on each other
+    within that offset: the contact of two bodies has material on both sides, and the common
+    face of two overlapping bodies has none on either.
+
+    Args:
+        mesh: The surface mesh; closed.
+    """
+
+    def __init__(self, mesh: SurfaceMesh) -> None:
+        self._mesh = mesh
+
+    @cached_property
+    def _geometry(self) -> _ShellGeometry:
+        # The sign of the volume only turns the sign of the count, which keeps its parity.
+        return _ShellGeometry(self._mesh.vertices_m, self._mesh.faces, self._mesh.triangles_m, 1.0)
+
+    def __call__(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """One flag per point; the arguments and errors are those of :class:`MaterialBoundary`."""
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        if len(points) == 0:
+            return np.zeros(0, dtype=bool)
+        diagonal = self._mesh.diagonal_m
+        corners = self._geometry.triangles[face_index]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        off = _INSIDE_OFFSET_FRACTION * diagonal * normals / lengths[:, None]
+        front, back = (
+            _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
+            for side in (off, -off)
+        )
+        separates: NDArray[np.bool_] = (front - back) % 2 != 0
+        return separates
 
 
 def on_material_boundary(
@@ -995,16 +1046,23 @@ def _cell_size(
     fewer (thin sticks in three directions), each takes many cells along its long axis;
     the entry cap and the doubling of the cell size in :func:`_box_pairs` bound those.
     Boxes without a length along an axis (the test points of a point-in-shell test, a flat
-    sheet) do not set the cell along it. A cell is never smaller than the tolerance or than
+    sheet) do not set the cell along it, nor do those whose length is only rounding (a flat
+    end cap of a turned body, issue #2592: its cells were so thin that every tall box took a
+    thousand of them). A cell is never smaller than the tolerance or than
     1/1024 of the largest side of the region where the two sets of boxes meet, which bounds
     the cells per axis. The pairs found do not depend on the cell size.
     """
     lengths = np.concatenate([a[:, 1] - a[:, 0], b[:, 1] - b[:, 0]])
     cell = np.empty(3)
     floor = max(float((hi - lo).max()) / 1024.0, tolerance_m)
+    # Never above the smallest cell: far from the origin real triangles are as short as rounding.
+    flat = min(
+        _FLAT_BOX * max(float(np.abs(boxes).max(initial=0.0)) for boxes in (a, b)),
+        floor,
+    )
     for axis in range(3):
         along = lengths[:, axis]
-        along = along[along > 0.0]
+        along = along[along > flat]
         typical = float(np.median(along)) if len(along) else 0.0
         cell[axis] = max(typical, floor)
     # All boxes are the same single point: any cell size puts them in one cell.
@@ -1091,7 +1149,11 @@ def _grid_pairs(
         pa = np.repeat(owner_a[start:stop], reps)
         pb = owner_b[first + local]
         if not single_cells:
-            pairs = np.unique(pa * len(b) + pb)
+            # np.unique would hash the keys, which takes many times longer than to sort them.
+            pairs = np.sort(pa * len(b) + pb)
+            first_of_equal = np.ones(len(pairs), dtype=bool)
+            first_of_equal[1:] = pairs[1:] != pairs[:-1]
+            pairs = pairs[first_of_equal]
             pa, pb = pairs // len(b), pairs % len(b)
         meet = np.all(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1

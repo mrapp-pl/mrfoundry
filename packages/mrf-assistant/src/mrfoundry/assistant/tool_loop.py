@@ -63,6 +63,7 @@ from mrfoundry.assistant.provider import (
 from mrfoundry.assistant.read_tools import PROGRAM_QUANTITIES, PROGRAM_WARNING_CODES
 from mrfoundry.assistant.tools import (
     RESULT_NOT_LOGGED,
+    STOPPED,
     Confirmation,
     ConfirmationRequiredError,
     PendingCall,
@@ -147,7 +148,9 @@ _MAY_HAVE_RUN: Final = (
     "the program was interrupted during this call: it may have run; do not repeat a call that "
     "changes something before the engineer has checked"
 )
-_PROGRAM_ERRORS: Final = frozenset({ToolRefusedError.__name__, ConfirmationRequiredError.__name__})
+_PROGRAM_ERRORS: Final = frozenset(
+    {ToolRefusedError.__name__, ConfirmationRequiredError.__name__, STOPPED}
+)
 _STAND_IN_RE: Final = re.compile(r"(\[text [A-Z]+\])")
 
 
@@ -369,6 +372,7 @@ def run_tool_loop(
     max_turns: int,
     max_tool_calls: int,
     confirm: Callable[[PendingCall], Confirmation | None] | None = None,
+    report_tool: Callable[[str], None] | None = None,
 ) -> LoopResult:
     """Let the model call tools until it answers or a limit is reached.
 
@@ -400,18 +404,26 @@ def run_tool_loop(
             last one.
         max_tool_calls: Largest number of tool calls in all turns together, 0 or more.
         confirm: As for :func:`~mrfoundry.assistant.tools.execute`.
+        report_tool: Called with the name of the tool before every call, to show what runs. A
+            name that the model made up is not reported.
 
     Raises:
         ValueError: if a limit is too small.
         InvalidTurnError: if the provider breaks its contract.
-        BaseException: whatever the provider or ``check_answer`` raises, and an interrupt of a
-            tool.
+        BaseException: whatever the provider, ``check_answer``, ``report_tool`` or
+            :attr:`~mrfoundry.assistant.tools.ToolContext.check_cancelled` raises, and an
+            interrupt of a tool.
     """
     if max_turns < 1 or max_tool_calls < 0:
         raise ValueError(f"limits too small: {max_turns} turns, {max_tool_calls} tool calls")
     full_instructions = f"{instructions}\n\n{TOOL_RESULT_NOTICE}\n\n{ANSWER_NOTICE}"
     calls_left = max_tool_calls
     tries_left = _ANSWER_TRIES
+    tool_names = {definition["name"] for definition in registry.definitions()}
+
+    def stop_if_asked() -> None:
+        if context.check_cancelled is not None:
+            context.check_cancelled()
 
     def not_run(request: ToolRequest, reason: str) -> ToolCallRecord:
         return log.append(
@@ -427,10 +439,23 @@ def run_tool_loop(
         # The placeholders of the turn are the last message of the conversation.
         for index, request in enumerate(turn.tool_requests):
             if index < allowed:
+                stop_if_asked()
+                if report_tool is not None and request.name in tool_names:
+                    report_tool(request.name)
                 _set_reply(conversation, index, _placeholder(request, _MAY_HAVE_RUN))
-                record = execute(
-                    registry, log, context, request.name, request.arguments, confirm=confirm
-                )
+                length_before = len(log)
+                try:
+                    record = execute(
+                        registry, log, context, request.name, request.arguments, confirm=confirm
+                    )
+                except Exception:
+                    # With its id, a call that was stopped stays with the question it was for.
+                    last = log.records[-1] if len(log) > length_before else None
+                    if last is not None and last.error is not None and last.error.type == STOPPED:
+                        content = reply_content(last, stand_ins)
+                        reply = ToolReply(request.request_id, content, is_error=True)
+                        _set_reply(conversation, index, reply)
+                    raise
             else:
                 record = not_run(request, why_not_the_rest)
             content = reply_content(record, stand_ins)
@@ -438,6 +463,7 @@ def run_tool_loop(
             _set_reply(conversation, index, ToolReply(request.request_id, content, is_error))
 
     for turns_left in reversed(range(max_turns)):
+        stop_if_asked()
         turn = _checked(
             provider.complete(
                 ProviderRequest(
@@ -452,7 +478,8 @@ def run_tool_loop(
         reason = check_answer(turn.text) if is_answer else None
         added: list[Message] = [turn]
         if requests:
-            added.append(ToolMessage(tuple(_placeholder(item, _NOT_STARTED) for item in requests)))
+            not_started = tuple(_placeholder(item, _NOT_STARTED) for item in requests)
+            added.append(ToolMessage(not_started, len(log)))
         elif not is_answer:
             added.append(ProgramMessage(_INCOMPLETE))
         elif reason is not None:
@@ -487,7 +514,8 @@ def _placeholder(request: ToolRequest, message: str) -> ToolReply:
 def _set_reply(conversation: list[Message], index: int, reply: ToolReply) -> None:
     last = conversation[-1]
     assert isinstance(last, ToolMessage)
-    conversation[-1] = ToolMessage((*last.replies[:index], reply, *last.replies[index + 1 :]))
+    replies = (*last.replies[:index], reply, *last.replies[index + 1 :])
+    conversation[-1] = ToolMessage(replies, last.log_length)
 
 
 def _checked(turn: AssistantMessage) -> AssistantMessage:

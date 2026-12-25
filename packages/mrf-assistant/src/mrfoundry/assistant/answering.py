@@ -23,16 +23,16 @@ to pour") or a wrong frame around a true value ("modulus of the riser you need: 
 - Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as Markdown or HTML: a
   part named ``flange <v2>`` would hide everything after its name.
 - Keep the warnings next to the values they follow, and the note always in view.
-- Show the results and warnings of the call log when there is no answer.
+- When there is no answer, also after an exception, show the results of the call log and the parts
+  of :func:`warnings_without_an_answer`.
 
 :attr:`Answer.text` is for a log or a terminal and separates the parts less clearly.
 """
 
-import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Container, Iterable, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -49,9 +49,16 @@ from mrfoundry.assistant.provider import (
     ToolReply,
     UserMessage,
 )
+from mrfoundry.assistant.read_tools import CASTING_MASS, GATING_CALCULATION, GRID_CHECK
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
-from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
+from mrfoundry.assistant.tools import (
+    Confirmation,
+    PendingCall,
+    ToolContext,
+    ToolRefusedError,
+    ToolRegistry,
+)
 from mrfoundry.assistant.wording import Wording
 
 __all__ = [
@@ -65,6 +72,7 @@ __all__ = [
     "AnswerPartKind",
     "AnsweredQuestion",
     "answer_question",
+    "warnings_without_an_answer",
 ]
 
 MAX_ANSWER_LINES: Final = 100
@@ -98,8 +106,26 @@ _NECK_RADIUS_RE: Final = re.compile(
 )
 _NECK_RE: Final = re.compile(r"/necks/\d+(?=/)")
 _ROUTE_RE: Final = re.compile(r"/routes/\d+(?=/)")
-_OF_ROUTES_RE: Final = re.compile(r"/(?:routes|riser_zones)(?:/|\Z)")
+_OF_ROUTES_RE: Final = re.compile(r"/(?:(?:checked_)?routes|riser_zones)(?:/|\Z)")
 _DEFICIT_RE: Final = re.compile(r"(/routes/\d+/(?:max_|necks/\d+/)deficit)_m\Z")
+
+_CHECKED_RE: Final = re.compile(
+    r"(?P<item>/(?P<list>matched_zones|checked_[a-z]+)/\d+)/(?P<key>\w+)\Z"
+)
+"""A value of a zone, neck or route in the result of a grid check."""
+_CHECKED_STATES: Final[Mapping[str, tuple[str, ...]]] = {
+    "checked_necks": ("coarse_is_metal_certain", "fine_is_metal_certain"),
+    "checked_routes": (
+        "coarse_is_connected_to_riser",
+        "fine_is_connected_to_riser",
+        "coarse_is_metal_certain",
+        "fine_is_metal_certain",
+    ),
+}
+"""What an answer about a neck or a route has to say when it is false."""
+
+_GATING_MASSES: Final = frozenset({"/casting_mass_kg", "/gross_poured_mass_kg", "/yield_fraction"})
+"""The values of the gating calculation that contain the mass of the casting."""
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
@@ -129,8 +155,8 @@ class AnswerPartKind(StrEnum):
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
     an inscribed radius or the radius of a neck in it can be from the true one, or a
-    deficit from them, which neck may be a gap, and which zones with a riser a
-    feeding route was found for."""
+    deficit from them, which neck may be a gap, which zones with a riser a
+    feeding route was found for, and what a grid check does not show."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -182,7 +208,7 @@ class AnsweredQuestion:
     stop_reason: StopReason
     answer: Answer | None
     """``None`` unless the reason is :attr:`~mrfoundry.assistant.tool_loop.StopReason.ANSWERED`.
-    Then show the results and the warnings in the call log instead."""
+    Then show the results in the call log and :func:`warnings_without_an_answer` instead."""
 
 
 def answer_question(
@@ -198,12 +224,14 @@ def answer_question(
     max_turns: int,
     max_tool_calls: int,
     confirm: Callable[[PendingCall], Confirmation | None] | None = None,
+    report_tool: Callable[[str], None] | None = None,
 ) -> AnsweredQuestion:
     """Answer the last message of ``conversation`` in ``language``.
 
     The other arguments are those of :func:`~mrfoundry.assistant.tool_loop.run_tool_loop`. The
     model may quote every message of the engineer in the conversation. After an exception the
-    same conversation can be used to go on.
+    same conversation can be used to go on; :func:`warnings_without_an_answer`
+    returns the warnings of the calls that ran until then.
 
     Raises:
         UnsupportedLanguageError: before the model is asked, if answers in this language cannot
@@ -213,6 +241,7 @@ def answer_question(
     wording = wording_for(language)
     user_texts = [message.text for message in conversation if isinstance(message, UserMessage)]
     first_call = _first_call(conversation, log)
+    stored = _stored_warnings(context)  # before a tool can change the project
     accepted: ResolvedAnswer | None = None
 
     def check(answer: str) -> str | None:
@@ -247,11 +276,6 @@ def answer_question(
         accepted = resolved
         return None
 
-    stored = {
-        logged_warning(warning)
-        for analysis in context.loaded.project.analyses
-        for warning in analysis.warnings
-    }
     result = run_tool_loop(
         provider,
         registry,
@@ -264,6 +288,7 @@ def answer_question(
         max_turns=max_turns,
         max_tool_calls=max_tool_calls,
         confirm=confirm,
+        report_tool=report_tool,
     )
     if result.answer is None or accepted is None:
         return AnsweredQuestion(result.stop_reason, None)
@@ -281,11 +306,54 @@ def answer_question(
                 *_necks_not_shown(accepted, log, wording, user_texts),
                 *_deficit_errors(accepted, log, wording, user_texts),
                 *_riser_selections(accepted, log, wording),
+                *_checked_states(accepted, log, wording, user_texts),
+                *_grid_checks(log.records[first_call:], wording),
+                *_casting_masses(accepted, log, first_call, wording, user_texts),
             ],
-            {definition["name"] for definition in registry.definitions()},
+            _tool_names(registry),
             wording,
         ),
     )
+
+
+def warnings_without_an_answer(
+    registry: ToolRegistry,
+    log: CallLog,
+    context: ToolContext,
+    conversation: Sequence[Message],
+    *,
+    language: str,
+) -> tuple[AnswerPart, ...]:
+    """Return the warnings of the calls for the last message of the engineer.
+
+    For a question without an answer: :func:`answer_question` raised an exception or gave
+    ``None``. The warnings are those that an answer would show, followed by a line for every tool
+    that gave no result.
+
+    Call it before the next message of the engineer is added; after that it returns the warnings
+    of the new question. The other arguments are the same as before: with another project, a stored
+    warning would look like one of the program.
+
+    Raises:
+        UnsupportedLanguageError: as :func:`answer_question`.
+    """
+    wording = wording_for(language)
+    calls = log.records[_first_call(conversation, log) :]
+    warnings = _Warnings(calls, _stored_warnings(context), wording)
+    return tuple(_warning_parts(calls, warnings, _tool_names(registry), wording))
+
+
+def _stored_warnings(context: ToolContext) -> set[LoggedWarning]:
+    """Return the warnings of the analyses in the project."""
+    return {
+        logged_warning(warning)
+        for analysis in context.loaded.project.analyses
+        for warning in analysis.warnings
+    }
+
+
+def _tool_names(registry: ToolRegistry) -> set[str]:
+    return {definition["name"] for definition in registry.definitions()}
 
 
 def _replies(conversation: Sequence[Message]) -> list[ToolReply]:
@@ -302,29 +370,15 @@ def _replies(conversation: Sequence[Message]) -> list[ToolReply]:
 def _first_call(conversation: Sequence[Message], log: CallLog) -> int:
     """Return the index in ``log`` of the first call for the last message of the engineer.
 
-    There are such calls already when the application goes on after an exception. The reply to an
-    interrupted call has no id, so as many calls before the first known one count as well, but
-    none that an earlier question got a reply to.
+    There are such calls already when the application goes on after an exception.
     """
-    present = _ids(_replies(conversation))
-    asked = [i for i, message in enumerate(conversation) if isinstance(message, UserMessage)]
-    earlier = _ids(
-        reply
-        for message in conversation[: asked[-1] if asked else 0]
-        if isinstance(message, ToolMessage)
-        for reply in message.replies
-    )
-    records = log.records
-    first = next((i for i, record in enumerate(records) if record.call_id in present), len(log))
-    for _ in range(present.count(None)):
-        if first and records[first - 1].call_id not in earlier:
-            first -= 1
+    first = len(log)
+    for message in reversed(conversation):
+        if isinstance(message, UserMessage):
+            break
+        if isinstance(message, ToolMessage):
+            first = message.log_length
     return first
-
-
-def _ids(replies: Iterable[ToolReply]) -> list[str | None]:
-    """Return the ids of the calls; ``None`` for one that was interrupted or not run."""
-    return [json.loads(reply.content).get("call_id") for reply in replies]
 
 
 def _words(text: str) -> str:
@@ -451,24 +505,46 @@ def _shown(
             kind = AnswerPartKind(segment.kind.value)
             parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
     parts += remarks
-    parts += (
+    parts += _warning_parts(calls, warnings, tool_names, wording)
+    parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
+    return Answer(tuple(part for part in parts if part is not None))
+
+
+def _warning_parts(
+    calls: Sequence[ToolCallRecord],
+    warnings: _Warnings,
+    tool_names: Container[str],
+    wording: Wording,
+) -> list[AnswerPart]:
+    """Return the warnings that were not told yet and the tools that gave no result."""
+    told = (
         warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
     )
+    parts = [part for part in told if part is not None]
     if warnings.left_out:
         text = wording.not_listed.format(warnings.left_out)
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
-    failed = {record.tool_name: record.call_id for record in calls if record.output is None}
-    for tool_name, call_id in failed.items():
+    failed: dict[str, dict[str | None, ToolCallRecord]] = {}
+    for record in calls:
         # A comparison that was refused leaves no result out: its values are there.
-        if tool_name not in worked and tool_name != COMPARE_VALUES:
+        if record.tool_name not in worked and record.tool_name != COMPARE_VALUES:
+            error = record.error
+            is_refused = error is not None and error.type == ToolRefusedError.__name__
+            reason = error.message if error is not None and is_refused else None
+            failed.setdefault(record.tool_name, {})[reason] = record
+    for tool_name, reasons in failed.items():
+        for reason, record in reasons.items():
+            if reason is None and len(reasons) > 1:
+                continue  # a refusal says more
             # The model can ask for a tool with any name, also with a number in it.
             name = tool_name if tool_name in tool_names else wording.unknown_tool
             message = wording.no_result.format(name)
+            if reason is not None:
+                message = wording.refused.format(tool=name, reason=reason)
             text = wording.program_warning.format(times="", message=message)
-            parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
-    parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
-    return Answer(tuple(part for part in parts if part is not None))
+            parts.append(AnswerPart(AnswerPartKind.WARNING, text, record.call_id))
+    return parts
 
 
 def _entries(resolved: ResolvedAnswer) -> list[tuple[str | None, str]]:
@@ -637,6 +713,77 @@ def _riser_selections(resolved: ResolvedAnswer, log: CallLog, wording: Wording) 
         if record.call_id in call_ids
     }
     return [AnswerPart(AnswerPartKind.REMARK, text, call_id) for text, call_id in texts.items()]
+
+
+def _checked_states(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Add what the values of a grid check in an answer would hide.
+
+    Those are a neck or a route that one of the grids does not have or that may be a gap, and
+    how far apart the hot spots are that count as the same one.
+    """
+    views = _views(resolved, log)
+    entries = _entries(resolved)
+    paths: dict[tuple[str | None, str], None] = {}
+    for call_id, path in entries:
+        if (match := _CHECKED_RE.match(path)) is None:
+            continue
+        item = match["item"]
+        for key in _CHECKED_STATES.get(match["list"], ()):
+            state = views[call_id].entry(f"{item}/{key}")
+            if state is not None and state.value is False:
+                paths[call_id, state.path] = None
+        if match["key"] == "is_position_confirmed":
+            paths[call_id, f"{item}/hot_spot_shift_m"] = None
+    return [
+        AnswerPart(
+            AnswerPartKind.REMARK,
+            wording.grid_check_value.format(_logged(call_id, path, log, wording, user_texts)),
+            call_id,
+            path,
+        )
+        for call_id, path in paths
+        if (call_id, path) not in entries
+    ]
+
+
+def _grid_checks(calls: Sequence[ToolCallRecord], wording: Wording) -> list[AnswerPart]:
+    """Say what a grid check does not show, also when the answer names no value of it."""
+    checks = [x for x in calls if x.tool_name == GRID_CHECK.name and x.output is not None]
+    return [
+        AnswerPart(AnswerPartKind.REMARK, wording.grid_check, record.call_id)
+        for record in checks[:1]
+    ]
+
+
+def _casting_masses(
+    resolved: ResolvedAnswer,
+    log: CallLog,
+    first_call: int,
+    wording: Wording,
+    user_texts: Sequence[str],
+) -> list[AnswerPart]:
+    """Say what a mass belongs to and the density behind it.
+
+    It follows every result of the tool for the mass, and those of the gating calculation when the
+    answer has a mass of the casting from it.
+    """
+    of_gating = {call_id for call_id, path in _entries(resolved) if path in _GATING_MASSES}
+    parts = {}
+    for record in log.records[first_call:]:
+        if record.output is None:
+            continue
+        if record.tool_name == CASTING_MASS.name:
+            path = "/density_solid_kg_per_m3"
+        elif record.tool_name == GATING_CALCULATION.name and record.call_id in of_gating:
+            path = "/entered/density_solid_kg_per_m3"
+        else:
+            continue
+        density = _logged(record.call_id, path, log, wording, user_texts)
+        text = wording.casting_mass.format(density)
+        parts[text] = AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path)
+    return list(parts.values())
 
 
 def _risers(record: ToolCallRecord) -> str:

@@ -77,8 +77,9 @@ _PROFILE_ENTRIES = (
     *("steel_unpressurized_filtered", "a_steel_pressurized"),
     "a_loss_coefficient_steel_green_sand_filtered",
     "a_chart_stopper_to_riser/a_mass_time_chart_steel",
+    "a_green_sand",
 )
-"""Ids of the profile's values that the gating input panel names."""
+"""Ids of the profile's values and mold types that the gating input panel names."""
 _TRACEBACK = "Traceback (most recent call last)"
 
 _GATING_FILE = "gating.toml"
@@ -112,7 +113,7 @@ _ALLOY_TEXTS = (
 Only a cell or tool tip that is one of them as a whole is let through."""
 _LIMIT_TEXTS = {
     "en": ["above the limit", "within the limit"],
-    "pl": ["powyżej limitu", "w granicach limitu"],
+    "pl": ["ponad limit", "w limicie"],
 }
 _INPUTS_QUESTION = {
     "en": "The gating inputs have unsaved changes.",
@@ -122,13 +123,12 @@ _PROJECT_QUESTION = {
     "en": "The project junction.mrcast has unsaved changes.",
     "pl": "Projekt junction.mrcast",
 }
-_KNOWN_UNTRANSLATED = {
+_KNOWN_UNTRANSLATED: dict[str, frozenset[str]] = {
     "en": frozenset(),
-    "pl": frozenset({"Closes the dock widget"}),
+    "pl": frozenset(),
 }
 """Texts that are not in the translation file, or stay in the other language, because of an open
-bug. The session fails when one of them is not there any more: remove it here with the fix.
-``Closes the dock widget``: #2053."""
+bug. The session fails when one of them is not there any more: remove it here with the fix."""
 
 
 # -- the language of a text --------------------------------------------------------------
@@ -781,9 +781,9 @@ def _assert_shows(watch: SessionWatch, expected: "GatingCalculation", warnings: 
     assert sizing.velocities is not None
     velocities = [text(ingate.velocity_m_per_s) for ingate in sizing.velocities.ingates]
     rows = _table(panel.ingate_table)
-    assert [row[4] for row in rows] == velocities
+    assert [row[5] for row in rows] == velocities
     # The first ingate gets three quarters of the flow, which is too fast; the second does not.
-    assert [row[6] for row in rows] == _LIMIT_TEXTS[watch.language]
+    assert [row[7] for row in rows] == _LIMIT_TEXTS[watch.language]
     heading, *lines = panel.warnings_text().splitlines()
     assert heading
     assert len(lines) == warnings

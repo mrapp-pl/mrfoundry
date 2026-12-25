@@ -974,6 +974,20 @@ _EXPECTED_CHOKE: Final = {
     SystemType.PRESSURIZED: GatingElement.INGATE,
 }
 
+_ELEMENT_WORDS: Final = {
+    GatingElement.SPRUE_BOTTOM: "sprue bottom",
+    GatingElement.RUNNER: "runner",
+    GatingElement.INGATE: "ingates",
+}
+"""The elements as words of a message."""
+
+_SYSTEM_WORDS: Final = {
+    SystemType.UNPRESSURIZED: "an unpressurized",
+    SystemType.PRESSURIZED: "a pressurized",
+    SystemType.NATURALLY_PRESSURIZED: "a naturally pressurized",
+}
+"""The system types as words of a message, with their article."""
+
 
 def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
     if isinstance(ratio, (str, *_BINARY_TYPES)) or len(ratio) != 3:
@@ -1035,8 +1049,8 @@ def choke_location(
     label = f"{parts.sprue_bottom}:{parts.runner}:{parts.ingate}"
     if choke is not expected:
         raise ValueError(
-            f"the gating ratio {label} chokes at the {choke.value}, but a {system.value} "
-            f"system chokes at the {expected.value}"
+            f"the gating ratio {label} chokes at the {_ELEMENT_WORDS[choke]}, but "
+            f"{_SYSTEM_WORDS[system]} system chokes at the {_ELEMENT_WORDS[expected]}"
         )
     if system is SystemType.UNPRESSURIZED and not (
         parts.runner > parts.sprue_bottom and parts.ingate > parts.sprue_bottom
@@ -1513,10 +1527,11 @@ def check_filter_choke(
 def check_series_runner_split(*, runner_type: RunnerType | str, ingate_count: int) -> Result[bool]:
     """Check for several ingates on a one-side series runner.
 
-    On a runner fed from one end the farthest ingate may be the fastest, so the even split
-    of :func:`ingate_velocities` may underestimate its velocity. The rule itself has low
-    confidence (one source not read, another that does not confirm the order), and the
-    warning says so.
+    On a runner fed from one end the flow may not split as :func:`ingate_velocities`
+    calculates it, by the ingate areas or by an entered flow split, and the velocity of an
+    ingate may be underestimated. The rule that the farthest ingate is the fastest has low
+    confidence (one source not read, another that does not confirm the order), so the
+    warning does not say that it is that one, and says that the confidence is low.
 
     Returns:
         ``True`` with a ``series_runner_split`` warning on :data:`RUNNER_TYPE_QUANTITY` for
@@ -1537,8 +1552,8 @@ def check_series_runner_split(*, runner_type: RunnerType | str, ingate_count: in
                 quantity=RUNNER_TYPE_QUANTITY,
                 value=float(count),
                 message=(
-                    f"{count} ingates on a runner fed from one side: the farthest ingate may "
-                    "be the fastest, and the even flow split may underestimate its velocity "
+                    f"{count} ingates on a runner fed from one side: the flow may not split "
+                    "as calculated, and the first or the farthest ingate may be faster than shown "
                     "(a rule of low confidence in the literature)"
                 ),
             )

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -25,7 +27,6 @@ from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
-from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -242,7 +243,7 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "mrfoundry.app.main_window_zones.hot_spot_step_cost",
-        lambda _count: hot_spot_step_cost(6_000_000),
+        lambda _count, *, cells: hot_spot_step_cost(20_000_000, cells=20_500_000),
     )
 
 
@@ -264,10 +265,10 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Find hot spots"
-    assert "6,000,000 voxels" in text
-    assert "about 4.6 to 10.4 s on the measurement computer" in text
-    assert "0.5 GiB" in text  # 6e6 voxels x 88.2 B
-    assert "measured only on a plain block" in text  # 6e6: only the block was measured
+    assert "20,000,000 voxels" in text
+    assert "about 2.5 to 81.6 s on the measurement computer" in text
+    assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
+    assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
     assert _panel(analyzed).analysis is None
@@ -276,10 +277,10 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
 @pytest.mark.parametrize(
     ("voxels", "block_only", "extrapolation"),
     [
-        (500_000, False, True),  # below 1 009 714: outside every measurement
-        (3_000_000, False, False),  # inside 1e6 to 5e6: neither sentence
-        (6_000_000, True, False),  # above 5 023 517: only the block was measured
-        (20_000_000, False, True),  # above 10 091 250: outside every measurement
+        (500_000, False, True),  # below 1 004 897: outside every measurement
+        (6_000_000, False, False),  # inside 1e6 to 1e7: neither sentence
+        (20_000_000, True, False),  # above 10 022 951: only the block was measured
+        (40_000_000, False, True),  # above 30 163 104: outside every measurement
     ],
 )
 def test_the_cost_text_names_the_basis_of_the_figures(
@@ -287,7 +288,7 @@ def test_the_cost_text_names_the_basis_of_the_figures(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
-    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(voxels))
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(voxels, cells=voxels))
     assert ("measured only on a plain block" in text) is block_only
     assert ("extrapolation" in text) is extrapolation
 
@@ -295,7 +296,7 @@ def test_the_cost_text_names_the_basis_of_the_figures(
 @pytest.mark.parametrize(
     ("voxels", "block_only", "extrapolation"),
     [
-        (50_000, False, True),  # below 105 105 at h: outside every measurement
+        (50_000, False, True),  # below 126 440 at h: outside every measurement
         (800_000, False, False),  # inside the range every shape was measured in
         (2_000_000, True, False),  # above 1 009 714: only the block was measured
         (4_000_000, False, True),  # above 3 000 000: outside every measurement
@@ -306,10 +307,49 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
 
-    text = _panel(analyzed).convergence_cost_text(convergence_check_cost(voxels))
+    text = _panel(analyzed).convergence_cost_text(convergence_check_cost(voxels, cells_at_h=voxels))
     assert ("measured only on a plain block" in text) is block_only
     assert ("extrapolation" in text) is extrapolation
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
+
+
+def test_both_questions_say_that_the_computation_cannot_be_canceled(analyzed: MainWindow) -> None:
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
+
+    panel = _panel(analyzed)
+
+    def questions() -> list[str]:
+        return [
+            panel.cost_warning_text(hot_spot_step_cost(6_000_000, cells=6_000_000)),
+            panel.convergence_cost_text(convergence_check_cost(800_000, cells_at_h=800_000)),
+        ]
+
+    for text in questions():
+        assert "The computation cannot be canceled once it has started." in text
+        assert text.endswith("Continue?")  # the question itself stays last
+    analyzed.set_language("pl")
+    for text in questions():
+        assert "Rozpoczętych obliczeń nie można anulować." in text
+        assert text.endswith("Kontynuować?")
+
+
+def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    counts: list[tuple[int, int]] = []
+
+    def small_cost(count: int, *, cells: int) -> object:
+        counts.append((count, cells))
+        return hot_spot_step_cost(count, cells=cells)
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.hot_spot_step_cost", small_cost)
+    _find(analyzed)
+    shown = analyzed.shown_analysis
+    assert shown is not None
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
+    assert shown.field.grid.mask.size > shown.inside_count
 
 
 def test_a_large_step_runs_after_the_user_agrees(
@@ -517,11 +557,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     _find(analyzed)
     shown = analyzed.shown_analysis
     assert shown is not None
-    counts: list[int] = []
+    counts: list[tuple[int, int]] = []
 
-    def large_cost(count: int) -> object:
-        counts.append(count)
-        return convergence_check_cost(1_000_000)
+    def large_cost(count: int, *, cells_at_h: int) -> object:
+        counts.append((count, cells_at_h))
+        return convergence_check_cost(1_000_000, cells_at_h=4_000_000)
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
@@ -533,17 +573,18 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     monkeypatch.setattr(QMessageBox, "question", decline)
     assert not analyzed.check_hot_spot_convergence()
     assert not analyzed.is_busy
-    assert counts == [shown.inside_count]  # the count at h, not the estimate at h/2
+    # The counts at h, not the estimate at h/2, and the cells of the whole box.
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.6 to 40.5 s on the measurement computer "
+        "The whole check took about 5.0 to 41.4 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less. "
         "The measured shapes have few triangles; a model with many triangles takes longer."
     ) in text
-    assert "about 1.3 GiB" in text  # 1e6 voxels x 1411 B (measured at about 1e6: up to 1359 MiB)
+    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -848,15 +889,18 @@ _CHAIN_BOXES_MM = (
 """The model of issue #1957: center x and size of boxes centered on the x axis, in mm."""
 
 
-def _chain() -> SurfaceMesh:
-    boxes = tuple(
+def _chain_boxes() -> _Boxes:
+    return tuple(
         (
             ((x - size[0] / 2) / 1e3, -size[1] / 2e3, -size[2] / 2e3),
             ((x + size[0] / 2) / 1e3, size[1] / 2e3, size[2] / 2e3),
         )
         for x, size in _CHAIN_BOXES_MM
     )
-    mesh = t0.boxes_union_mesh(boxes)
+
+
+def _chain() -> SurfaceMesh:
+    mesh = t0.boxes_union_mesh(_chain_boxes())
     return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
 
 
@@ -917,6 +961,159 @@ def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> 
     assert item.startswith("Zone 4, worst neck between zones 1 and 3, position ")
 
 
+_NEARLY_EQUAL_CUBES = (
+    ((0.0, 0.0, 0.0), (0.042, 0.042, 0.042)),
+    ((0.042, 0.012, 0.012), (0.08, 0.028, 0.028)),
+    ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+)
+"""Cubes of 42 mm and 40 mm joined by a 16 mm bar: at 4 mm the grid measures the first one 2 mm
+thicker in radius, less than half a voxel diagonal (3.36 mm)."""
+
+_NOT_ENOUGH = re.compile(r"zone \d+, farther from the riser, .*?alone is not enough")
+
+
+def _inversion_clause(text: str) -> str | None:
+    """What a warning says about an inversion, without the case and punctuation that differ
+    between one sentence of the command and the sentences of the panel."""
+    found = _NOT_ENOUGH.search(text.replace("; ", ". ").lower())
+    return found[0] if found is not None else None
+
+
+def _command_warnings(
+    project: Path, riser_zone: int, capsys: pytest.CaptureFixture[str]
+) -> list[str]:
+    """The warnings about an isolated hot spot that ``mrf hot-spots`` prints for ``project``."""
+    from mrfoundry.app import cli
+
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--riser-zone", str(riser_zone)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = (captured.out + captured.err).splitlines()
+    return [line for line in lines if "is an isolated hot spot: from the riser on" in line]
+
+
+def test_the_panel_says_the_same_about_an_inversion_as_the_command(
+    window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issues #1958 and #2542: the panel advised to pad the necks where that is not enough."""
+    inversion = (
+        "Zone 1, farther from the riser, is thicker than zone 2 by 10.00 mm, so padding the necks "
+        "alone is not enough.",
+        "Strefa 1, dalsza od nadlewu, jest grubsza niż strefa 2 o 10,00 mm, więc samo pogrubienie "
+        "przewężeń nie wystarczy.",
+    )
+    undecided = (
+        "Zone 1, farther from the riser, measures 2.00 mm thicker than zone 2, too little for this "
+        "voxel grid to tell which is thicker (limit 3.36 mm). If it is thicker, padding the necks "
+        "alone is not enough.",
+        "Strefa 1, dalsza od nadlewu, jest w pomiarze grubsza o 2,00 mm niż strefa 2, a to za "
+        "mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
+        "jest grubsza, samo pogrubienie przewężeń nie wystarczy.",
+    )
+    # Zone 3 of the chain is fed through zone 1; the route of zone 4 has no inversion.
+    for name, boxes, spacing_mm, expected in (
+        ("chain", _chain_boxes(), 2.5, {1: inversion, 3: inversion, 4: None}),
+        ("nearly_equal", _NEARLY_EQUAL_CUBES, 4.0, {1: undecided}),
+    ):
+        folder = tmp_path / name
+        folder.mkdir()
+        window.set_language("en")
+        _project_of(window, folder, boxes, spacing_mm)
+        _find(window)
+        panel = _panel(window)
+        panel.select_zone(2)
+        _wait_for_job(window, window.find_feeding_routes())
+        assert panel.routes is not None
+        assert [route.zone for route in panel.routes.routes] == list(expected)
+        english = _warning_items(panel.routes_warnings_label.text())
+        window.set_language("pl")
+        polish = _warning_items(panel.routes_warnings_label.text())
+
+        command = _command_warnings(folder / "model.mrcast", 2, capsys)
+        assert [_inversion_clause(line) for line in english] == [
+            _inversion_clause(line) for line in command
+        ]
+        for texts, en, pl in zip(expected.values(), english, polish, strict=True):
+            if texts is None:
+                assert "farther" not in en
+                assert "or put a chill on it. Because of the voxel grid" in en
+                assert "dalsza" not in pl
+                assert "albo zastosuj ochładzalnik. Z powodu siatki wokseli" in pl
+            else:
+                assert f"or put a chill on it. {texts[0]} Because of the voxel grid" in en
+                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokseli" in pl
+
+
+def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow) -> None:
+    """As in the message of the analysis: a difference of 0.00 mm says nothing to the reader."""
+    window.show_surface(_dumbbell())
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(window)
+    _find(window)
+    panel = _panel(window)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    (route,) = result.routes
+    for excess_m, named in ((4e-6, False), (6e-6, True)):
+        changed = replace(route, undecided_inversion=(2, 1), undecided_inversion_m=excess_m)
+        panel.set_routes(replace(result, routes=(changed,)))
+        assert ("measures 0.01 mm thicker" in panel.routes_warnings_label.text()) is named
+        assert ("farther" in panel.routes_warnings_label.text()) is named
+    # An inversion that the grid can tell is always named, never as a difference of 0.00 mm.
+    changed = replace(route, inversion=(2, 1), inversion_m=4e-6)
+    panel.set_routes(replace(result, routes=(changed,)))
+    assert "is thicker than zone 1 by 0.004 mm" in panel.routes_warnings_label.text()
+
+
+def test_the_zone_of_a_warning_is_found_without_comparing_all_warnings(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2691: the comparisons grew with the square of the number of zones."""
+    from mrfoundry.project import AnalysisWarning
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    analysis = panel.analysis
+    assert analysis is not None
+    count = 40
+
+    def warning(number: int) -> AnalysisWarning:
+        return AnalysisWarning(code="invented", message=f"Invented warning {number}.")
+
+    shared = AnalysisWarning(code="invented", message="Invented warning of two zones.")
+    zones = tuple(
+        replace(
+            analysis.zones[0],
+            zone=number,
+            warnings=(warning(number), shared) if number in (7, 9) else (warning(number),),
+        )
+        for number in range(1, count + 1)
+    )
+    # Equal warnings, but not the same objects as those of the zones.
+    warnings = (*(warning(number) for number in range(1, count + 1)), shared, warning(0))
+    changed = replace(analysis, zones=zones, warnings=warnings)
+
+    compared = 0
+    equal = AnalysisWarning.__eq__
+
+    def counted(self: AnalysisWarning, other: object) -> bool:
+        nonlocal compared
+        compared += 1
+        return equal(self, other)
+
+    panel.set_analysis(changed)
+    monkeypatch.setattr(AnalysisWarning, "__eq__", counted)
+    lines = panel.warnings_text().splitlines()
+    assert compared <= 2 * len(warnings)
+    assert lines[1:] == [
+        *(f"• Zone {number}: Invented warning {number}." for number in range(1, count + 1)),
+        "• Zone 7: Invented warning of two zones.",  # the first of the two zones
+        "• Invented warning 0.",  # of no zone
+    ]
+
+
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
     # Issue #1957, example 2.
     panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=8.0))
@@ -947,7 +1144,8 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
         zone_items = _warning_items(panel.warnings_label.text())
         assert len(zone_items) == len(set(zone_items)) == len(analysis.warnings)
         for zone in analysis.zones:
-            own = [w for w in analysis.warnings if f"hot spot {zone.zone} " in w.message]
+            names = (f"hot spot {zone.zone} ", f"modulus of zone {zone.zone},")
+            own = [w for w in analysis.warnings if any(name in w.message for name in names)]
             named = [i for i in zone_items if i.startswith(f"{zone_word} {zone.zone}: ")]
             assert len(named) == len(own)
 
@@ -1037,6 +1235,14 @@ _THIN_BAR = (
     ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
     ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
 )
+# A 60 mm cube with a thin web to a 50 mm cube on each of two sides (issue #2599).
+_WEBS = (
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.0275, 0.02), (0.082, 0.0325, 0.026)),
+    ((0.082, 0.0, 0.0), (0.132, 0.05, 0.05)),
+    ((-0.022, 0.0275, 0.02), (0.0, 0.0325, 0.026)),
+    ((-0.072, 0.0, 0.0), (-0.022, 0.05, 0.05)),
+)
 # A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
 _TINY_CUBE = (((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004)),)
 
@@ -1068,21 +1274,24 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
     assert panel.analysis is not None
     assert len(panel.analysis.zones) == 1  # the two cubes became one
     assert panel.analysis.warnings == ()  # the hot spot step cannot see it
-    for language, start, gap_start in (
+    for language, start, joined_start, gap_start in (
         (
             "en",
             "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
+            "The voxel grid joins separate bodies of the casting model (pairs of bodies: 1)",
             "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
         ),
         (
             "pl",
             "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
+            "Siatka wokseli łączy osobne bryły modelu odlewu (par brył: 1)",
             "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
         ),
     ):
         window.set_language(language)
-        item, gap = _warning_items(panel.warnings_label.text())
+        item, joined, gap = _warning_items(panel.warnings_label.text())
         assert item.startswith(start)
+        assert joined.startswith(joined_start)
         assert gap.startswith(gap_start)
         assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
 
@@ -1095,7 +1304,7 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
     assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
     _wait_idle(window)
     panel = _panel(window)
-    for index, zones, warnings in ((0, 1, 2), (1, 2, 0), (0, 1, 2)):
+    for index, zones, warnings in ((0, 1, 3), (1, 2, 0), (0, 1, 3)):
         window.show_stored_analysis(index)
         _wait_idle(window)
         assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
@@ -1130,11 +1339,10 @@ def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
-    for step in ("distance_analysis", "hot_spots"):
-        monkeypatch.setattr(
-            f"mrfoundry.workflow.{step}.attribute_volume",
-            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
-        )
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     panel = _zones_of(window, _ANGLE, 9.0)
     shown, analysis = window.shown_analysis, panel.analysis
     assert shown is not None
@@ -1148,6 +1356,28 @@ def test_stored_warnings_come_first_and_the_same_text_once(
     kept = [item for item in stored if "across the thinnest wall" not in item]
     assert items[: len(kept)] == kept
     assert len([item for item in items if "across the thinnest wall" in item]) <= 1
+
+
+@pytest.mark.parametrize(("stored_version", "warns"), [("4", True), (ANALYSIS_VERSION, False)])
+def test_zones_of_an_old_distance_field_come_with_a_notice(
+    window: MainWindow, tmp_path: Path, stored_version: str, warns: bool
+) -> None:
+    """Issue #2579: the zones of a stored field of an older version looked like any other."""
+    _project_of(window, tmp_path, _TWO_CUBES, 4.5)
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record is not None
+    old = replace(shown, record=shown.record.model_copy(update={"version": stored_version}))
+    window._show_analysis(old, stored=True)
+    _find(window)
+    assert shown.warnings  # the notice comes before them
+    items = _warning_items(_panel(window).warnings_label.text())
+    notices = [item for item in items if "older distance analysis" in item]
+    assert len(notices) == warns
+    assert len(items) == len(shown.warnings) + warns
+    if warns:
+        assert items.index(notices[0]) == 0
+        assert "Run the analysis again." in notices[0]
 
 
 def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:
@@ -1661,6 +1891,8 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     text = panel.convergence_label.text()
     assert "Result: the necks depend on the grid." in text
     changed, unmatched, unchecked = _warning_items(text)
+    assert unmatched.startswith("Neck between zones 1 and 2 at h (zones 1 and 2 at h/2): ")
+    unmatched = unmatched.split(": ", 1)[1]
     assert changed.startswith(
         "When the voxel spacing is halved, the radius of a neck changes by 2.5 mm, "
     )
@@ -1676,6 +1908,93 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
     assert "promień przewężenia zmienia się o 2,5 mm" in changed
     assert "Przewężenie o promieniu 3,5 mm" in unmatched
     assert "(przewężenia: 3)" in unchecked
+
+
+def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    from PySide6 import QtCore
+
+    lefts = [0.01 + 0.05 * n for n in range(5)]
+    bosses = tuple(((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts)
+    boxes: _Boxes = (((0.0, 0.0, 0.0), (0.25, 0.05, 0.006)), *bosses)
+    panel = _zones_of(window, boxes, 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "thick part" in i]
+    (line,) = lines
+    assert line.startswith("Several zones (1, 2, 3, 4, 5): The moduli of many feeding zones")
+    last = panel.zone_table.columnCount() - 1
+    for row in range(5):
+        item = panel.zone_table.item(row, last)
+        assert item is not None
+        tip = item.toolTip()
+        assert tip.startswith("<qt>• ")  # rich text: Qt wraps it
+        assert "the thick part alone has a modulus of about" in tip
+        spoken = item.data(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
+        assert "the thick part alone has a modulus of about" in spoken
+        assert "<" not in spoken
+
+
+def _own_warning(quantity: str, value: float) -> Any:
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    return RuleWarning(code=WarningCode.OUT_OF_RANGE, message="raw", quantity=quantity, value=value)
+
+
+def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: MainWindow) -> None:
+    """Hundreds of zones do not fit into one line; h and h/2 number them differently."""
+    from types import SimpleNamespace
+
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    )
+
+    panel = _panel(window)
+    own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
+    one = _own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3)
+    for warned, english, polish in (
+        ([2, 3, 5, 7, 9], "2, 3, 5, 7, 9", "2, 3, 5, 7, 9"),
+        (
+            [*range(1, 13)],
+            "1, 2, 3, 4, 5, 6, 7, 8 and 4 more",
+            "1, 2, 3, 4, 5, 6, 7, 8 i jeszcze 4",
+        ),
+    ):
+        zones = tuple(
+            SimpleNamespace(zone=n, warnings=(own,) if n in warned else ()) for n in range(1, 15)
+        )
+        analysis: Any = SimpleNamespace(zones=zones, hot_spots=zones, warnings=(one,))
+        for language, names, zone_word, spot_word, at in (
+            ("en", english, "Several zones", "Hot spots", "at"),
+            ("pl", polish, "Kilka stref", "Gorące węzły", "przy"),
+        ):
+            window.set_language(language)
+            assert panel._zone_subjects(analysis)[one] == f"{zone_word} ({names})"
+            assert panel._grid_subject(one, analysis, "h/2") == f"{spot_word} {names} {at} h/2"
+        window.set_language("en")
+
+
+def test_two_warnings_of_a_zone_are_two_lines_of_the_tooltip(window: MainWindow) -> None:
+    from PySide6 import QtCore
+
+    from mrfoundry.project import AnalysisWarning
+
+    panel = _zones_of(window, _DUMBBELL_BOXES, 5.0)
+    analysis = panel.analysis
+    assert analysis is not None
+    assert len(analysis.zones) == 2
+    pair = tuple(AnalysisWarning(code="out_of_range", message=m) for m in ("a < b", "second"))
+    first = replace(analysis.zones[0], warnings=pair[1:])
+    panel._analysis = replace(analysis, zones=(first, replace(analysis.zones[1], warnings=pair)))
+    panel._fill_tables()
+    last = panel.zone_table.columnCount() - 1
+    other = panel.zone_table.item(0, last)
+    assert other is not None
+    assert other.toolTip() == "<qt>• second</qt>"
+    item = panel.zone_table.item(1, last)
+    assert item is not None
+    assert item.toolTip() == "<qt>• a &lt; b<br>• second</qt>"
+    assert item.data(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole) == "• a < b\n• second"
 
 
 def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
@@ -1708,3 +2027,199 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
     assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
     assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
     assert "(strefy: 3)" in unchecked
+
+
+def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindow) -> None:
+    from types import SimpleNamespace
+
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    )
+
+    def grid(*warned: int) -> Any:
+        own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
+        spots = tuple(
+            SimpleNamespace(
+                zone=n, position_m=(0.0, 0.0, 0.0), warnings=(own,) if n in warned else ()
+            )
+            for n in range(1, 10)
+        )
+        return SimpleNamespace(
+            hot_spots=spots,
+            warnings=(_own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3),),
+            field=SimpleNamespace(grid=SimpleNamespace(spacing_m=(0.002, 0.002, 0.002))),
+        )
+
+    coarse, fine = grid(1, 2, 3, 4, 5), grid(2, 4, 6, 7, 9)
+    step = SimpleNamespace(warnings=())
+    result: Any = SimpleNamespace(
+        coarse=coarse,
+        fine=fine,
+        study=SimpleNamespace(coarse=step, fine=step),
+        comparison=SimpleNamespace(unmatched_coarse=(), unmatched_fine=(), matches=(), necks=()),
+    )
+    subjects = _panel(window)._convergence_subjects(result)
+    assert subjects[id(coarse.warnings[0])] == "Hot spots 1, 2, 3, 4, 5 at h"
+    assert subjects[id(fine.warnings[0])] == "Hot spots 2, 4, 6, 7, 9 at h/2"
+
+
+@pytest.mark.parametrize(
+    ("language", "thick", "undecided"),
+    [
+        ("en", "a modulus up to 57 % higher", "Up to 24.3 % of the volume of many feeding zones"),
+        ("pl", "moduł większy nawet o 57 %", "24,3 % objętości wielu stref"),
+    ],
+)
+def test_the_texts_for_many_zones_have_the_largest_value(
+    window: MainWindow, language: str, thick: str, undecided: str
+) -> None:
+    from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+    from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    for quantity, value, expected in (
+        (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
+        (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+    ):
+        warning = AnalysisWarning(
+            code="out_of_range", quantity=quantity, value=value, message="raw"
+        )
+        text = window.field_panel.warning_message(warning)
+        assert expected in text
+
+
+def test_two_necks_with_the_same_radius_are_listed_with_their_zones(window: MainWindow) -> None:
+    # Issue #2599: both necks exist only at h/2 and had the same sentence, listed once.
+    panel = _zones_of(window, _WEBS, 6.0)
+    assert panel.necks_label.text() == "Necks: no two zones touch."
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    necks = result.comparison.necks
+    assert [neck.fine_zones for neck in necks] == [(1, 2), (1, 3)]
+    assert necks[0].fine_radius_m == necks[1].fine_radius_m
+    for language, subject, sentence in (
+        (
+            "en",
+            "Neck between zones {} and {} at h/2 (zones {} and {} at h): ",
+            "A neck with a radius of 1 mm found at one voxel spacing",
+        ),
+        (
+            "pl",
+            "Przewężenie między strefami {} i {} przy h/2 (strefy {} i {} przy h): ",
+            "Przewężenie o promieniu 1 mm",
+        ),
+    ):
+        window.set_language(language)
+        items = [i for i in _warning_items(panel.convergence_label.text()) if sentence in i]
+        assert len(items) == 2
+        for neck, item in zip(necks, items, strict=True):
+            assert item.startswith(subject.format(*neck.fine_zones, *neck.coarse_zones) + sentence)
+
+
+def test_the_subject_of_a_neck_warning_follows_the_grid_and_the_way(analyzed: MainWindow) -> None:
+    from mrfoundry.analysis.hot_spot_convergence import (
+        NECK_RADIUS_CHANGE_QUANTITY,
+        NECK_UNMATCHED_QUANTITY,
+    )
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    (shown,) = result.comparison.necks
+
+    def warning(quantity: str) -> RuleWarning:
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=0.002, message="raw"
+        )
+
+    neck = replace(shown, coarse_zones=(1, 2), fine_zones=(3, 4), coarse_radius_m=0.004)
+    neck = replace(neck, coarse_way_m=0.004, fine_radius_m=0.006, fine_way_m=0.006)
+    changed = replace(neck, warning=warning(NECK_RADIUS_CHANGE_QUANTITY))
+    necks = (
+        changed,
+        # At h/2 the way between the zones leads through another zone.
+        replace(changed, fine_radius_m=None, warning=warning(NECK_RADIUS_CHANGE_QUANTITY)),
+        replace(
+            neck, coarse_radius_m=None, coarse_way_m=0.0, warning=warning(NECK_UNMATCHED_QUANTITY)
+        ),
+        replace(neck, fine_radius_m=None, fine_way_m=0.0, warning=warning(NECK_UNMATCHED_QUANTITY)),
+    )
+    warnings = tuple(n.warning for n in necks if n.warning is not None)
+    panel.set_convergence(
+        replace(result, comparison=replace(result.comparison, necks=necks, warnings=warnings))
+    )
+    at_h, at_h_half = "zones 1 and 2 at h", "zones 3 and 4 at h/2"
+    way = "Narrowest neck on the widest way between"
+    assert [item.split(": ")[0] for item in _warning_items(panel.convergence_label.text())] == [
+        f"Neck between {at_h} ({at_h_half})",
+        f"{way} {at_h} ({at_h_half})",
+        f"Neck between {at_h_half} ({at_h})",
+        f"Neck between {at_h} ({at_h_half})",
+    ]
+    analyzed.set_language("pl")
+    polish = _warning_items(panel.convergence_label.text())
+    assert polish[1].startswith(
+        "Najwęższe przewężenie na najszerszej drodze między strefami 1 i 2 przy h "
+        "(strefy 3 i 4 przy h/2): "
+    )
+
+
+def _neck_cells(panel: FeedingZonePanel, row: int) -> list[str]:
+    items = [panel.neck_table.item(row, c) for c in range(panel.neck_table.columnCount())]
+    return [item.text() for item in items if item is not None]
+
+
+def test_the_neck_table_shows_the_uncertainty_of_the_command(analyzed: MainWindow) -> None:
+    from mrfoundry.app.cli_hot_spots import _uncertainty
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    (neck,) = result.necks
+    assert neck.connection_shown
+    thin = replace(
+        neck,
+        neck_radius_m=0.002,
+        neck_radius_uncertainty_m=0.002,
+        neck_radius_uncertainty_above_m=0.0051961524,
+    )
+    bare = replace(neck, neck_radius_uncertainty_m=None, neck_radius_uncertainty_above_m=None)
+    panel.set_analysis(replace(result, necks=(neck, thin, bare)))
+
+    assert _neck_cells(panel, 0)[-1] == ""
+    for row, shown in enumerate((neck, thin)):
+        _a, _b, _radius, below, above, _note = _neck_cells(panel, row)
+        assert f"up to {below} mm smaller or {above} mm larger" in _uncertainty(shown)
+    cannot_tell = "The grid cannot tell whether the zones are connected here"
+    assert _neck_cells(panel, 1) == ["1", "2", "2", "2", "5.196", cannot_tell]
+    assert _neck_cells(panel, 2)[3:] == [
+        "—",
+        "—",
+        "Uncertainty not known: the distances were not measured to the surface",
+    ]
+
+    note = panel.neck_table.columnCount() - 1
+    assert panel.neck_table.columnWidth(note) >= panel.neck_table.sizeHintForColumn(note)
+
+    analyzed.set_language("pl")
+    assert _neck_cells(panel, 1)[3:] == [
+        "2",
+        "5,196",
+        "Siatka nie pozwala stwierdzić, czy strefy są tu połączone",
+    ]
+    assert _neck_cells(panel, 2)[-1].startswith("Niepewność nie jest znana")
+
+
+def test_the_tool_tip_of_the_volume_fits_both_ways_to_take_it(analyzed: MainWindow) -> None:
+    panel = _panel(analyzed)
+    header = panel.zone_table.horizontalHeaderItem(4)
+    assert header is not None
+    assert header.text() == "V (cm³)"
+    assert header.toolTip().startswith("Volume of the zone, exact or counted in whole voxels")

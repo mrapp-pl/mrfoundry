@@ -72,6 +72,7 @@ from mrfoundry.workflow.gating import (
     INGATE_ABOVE_METAL_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
 )
 
 __all__ = ["GatingResultPanel"]
@@ -101,7 +102,7 @@ _QUANTITY_MIN_WIDTH_PX = 160
 _CELL_MARGIN_PX = 4
 """Space around the text of a heading that spans the table."""
 _VALUE_COLUMNS = 3
-_INGATE_COLUMNS = 7
+_INGATE_COLUMNS = 8
 _TEXT_DIGITS = 6
 """Significant digits of a number in a warning, as in the messages of the calculation."""
 _EXACT_DIGITS = 17
@@ -488,8 +489,9 @@ class GatingResultPanel(QDockWidget):
         if self._rows is None:
             return ""
         return self.tr(
-            "Ingates (the level is relative to the reference gate level, the flow and the "
-            "velocity are means over the pour):"
+            'Ingates ("Moved" is the distance of the entered point from the casting surface, '
+            "the level is relative to the reference gate level, the flow and the velocity are "
+            "means over the pour):"
         )
 
     # -- tables ------------------------------------------------------------------------
@@ -532,6 +534,7 @@ class GatingResultPanel(QDockWidget):
         table.setHorizontalHeaderLabels(
             [
                 self.tr("Ingate"),
+                self.tr("Moved\n(mm)"),
                 self.tr("Level\n(mm)"),
                 self.tr("Area\n(cm²)"),
                 self.tr("Flow\n(cm³/s)"),
@@ -546,6 +549,7 @@ class GatingResultPanel(QDockWidget):
         table.setRowCount(len(ingates))
         for line, ingate in enumerate(ingates):
             cells = (
+                ingate.snap_distance,
                 ingate.level_above_gate,
                 ingate.area,
                 ingate.flow,
@@ -719,6 +723,16 @@ class GatingResultPanel(QDockWidget):
                 "the unit in which the areas were entered (cm² in the input panel, m² in the input "
                 "file). An ingate velocity calculated from a wrong area, and its velocity check, "
                 "have no meaning until the areas are corrected."
+            ).format(total=total, surface=surface)
+        if warning.quantity == RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY and value > valid.max:
+            total, surface = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            return self.tr(
+                "The areas of all ingates together from the gating ratio, {total} cm², are larger "
+                "than the whole surface of the casting, {surface} cm². Ingates of this size cannot "
+                "exist: check the inputs and their units, above all the riser volumes, the mass of "
+                "the gating system, the density of the liquid metal, the pour time and the size of "
+                "the casting model. The "
+                "calculated areas have no meaning until the wrong input is corrected."
             ).format(total=total, surface=surface)
         if warning.quantity == OPEN_INGATE_AREA_QUANTITY and value < valid.min:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))

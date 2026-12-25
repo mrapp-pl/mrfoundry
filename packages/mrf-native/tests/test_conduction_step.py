@@ -177,6 +177,176 @@ def test_the_outer_heat_is_summed_without_losing_small_values() -> None:
     assert heat_j == pytest.approx(300 * 1e-24 * 1e-3, rel=1e-12, abs=0.0)
 
 
+# --- the bits of the step ------------------------------------------------------------------
+
+
+def lookup(nodes: Floats, at: float) -> int:
+    """The segment that holds ``at``; the last node belongs to the last one."""
+    return min(int(np.searchsorted(nodes, at, side="right")) - 1, nodes.size - 2)
+
+
+def conductivity_at(entry: tuple[Any, ...], at: float) -> float:
+    nodes, values = entry[6], entry[7]
+    if at <= nodes[0] or at >= nodes[-1]:
+        return float(values[0] if at <= nodes[0] else values[-1])
+    i = lookup(nodes, at)
+    slope = (values[i + 1] - values[i]) / (nodes[i + 1] - nodes[i])
+    return float(slope * (at - nodes[i]) + values[i])
+
+
+def temperature_at(entry: tuple[Any, ...], enthalpy: float) -> float:
+    _, temperatures, nodes, linear, quadratic, *_ = entry
+    if enthalpy >= nodes[-1]:
+        return float(temperatures[-1])
+    at = max(enthalpy, nodes[0])
+    i = lookup(nodes, at)
+    r = (at - nodes[i]) / linear[i]
+    s = min(2.0 * r / (1.0 + math.sqrt(max(1.0 + 4.0 * (quadratic[i] / linear[i]) * r, 0.0))), 1.0)
+    left, right = temperatures[i], temperatures[i + 1]
+    return float(right if s == 1.0 else left + (right - left) * s)
+
+
+def step_cell_by_cell(problem: dict[str, Any], old: Any, time_step_s: float) -> list[Floats]:
+    """The step in plain Python: one cell after the other, without runs, rows or blocks."""
+    ids, spacing = problem["material_ids"], problem["spacing_m"]
+    materials = {entry[0]: entry for entry in problem["materials"]}
+    contact_resistance = problem["contact_resistance_m2_k_per_w"]
+    enthalpy, temperature = old
+    volume = spacing[0] * spacing[1] * spacing[2]
+    outer = [
+        (frozenset(cells.tolist()), axis, at, resistance)
+        for cells, axis, at, resistance in problem["outer_faces"]
+    ]
+    new = [np.zeros(ids.shape), np.zeros(ids.shape)]
+
+    def half(cell: tuple[int, ...], axis: int) -> float:
+        k = conductivity_at(materials[ids[cell]], float(temperature[cell]))
+        return float(spacing[axis] / 2.0 / k)
+
+    def heat(lower: tuple[int, ...], axis: int) -> float:
+        """Heat rate from the cell above ``lower`` into it."""
+        upper = tuple(n + (a == axis) for a, n in enumerate(lower))
+        if lower[axis] < 0 or upper[axis] == ids.shape[axis] or not (ids[lower] and ids[upper]):
+            return 0.0
+        contact = contact_resistance[ids[lower], ids[upper]]
+        conductance = volume / spacing[axis] / (half(lower, axis) + contact + half(upper, axis))
+        return float(conductance * (temperature[upper] - temperature[lower]))
+
+    for flat, cell in enumerate(np.ndindex(ids.shape)):
+        if not ids[cell]:
+            continue
+        rate = 0.0
+        for axis in range(3):
+            below = tuple(n - (a == axis) for a, n in enumerate(cell))
+            rate = rate + heat(cell, axis) - heat(below, axis)
+        for cells, axis, at, resistance in outer:
+            if flat in cells:
+                conductance = volume / spacing[axis] / (half(cell, axis) + resistance)
+                rate += conductance * (at - temperature[cell])
+        new[0][cell] = enthalpy[cell] + time_step_s / volume * rate
+        new[1][cell] = temperature_at(materials[ids[cell]], float(new[0][cell]))
+    return new
+
+
+def random_material(rng: np.random.Generator, number: int, segments: int) -> tuple[Any, ...]:
+    """A curve over 300 to 1700 K, with a plateau where it has three segments or more."""
+    temperature = np.sort(np.append(rng.uniform(300.0, 1700.0, segments - 1), [300.0, 1700.0]))
+    linear = rng.uniform(1e7, 1e9, segments)
+    quadratic = linear * rng.uniform(-0.4, 1.0, segments)
+    if segments > 2:
+        temperature[2] = temperature[1]
+        quadratic[1] = 0.0
+    enthalpy = np.cumsum(np.append(rng.uniform(-1e9, 1e9), linear + quadratic))
+    at = np.sort(rng.uniform(300.0, 1700.0, segments))
+    conductivity = rng.uniform(0.5, 80.0, segments)
+    return number, temperature, enthalpy, linear, quadratic, 10.0, at, conductivity
+
+
+def random_grid(
+    rng: np.random.Generator, shape: tuple[int, int, int], outside: bool
+) -> NDArray[np.uint8]:
+    """Boxes of materials, which give long runs of cells, and some cells of any material."""
+    ids = np.full(shape, 1, dtype=np.uint8)
+    numbers = [0, 1, 2, 7, 255] if outside else [1, 2, 7, 255]
+    for _ in range(4):
+        ends = [np.sort(rng.integers(0, size + 1, 2)) for size in shape]
+        ids[tuple(slice(low, high) for low, high in ends)] = rng.choice(numbers)
+    alone = rng.random(shape) < 0.05
+    ids[alone] = rng.choice(numbers, np.count_nonzero(alone))
+    return ids
+
+
+@pytest.mark.parametrize("spacing_m", [(0.01, 0.01, 0.01), (0.01, 0.01, 0.007), (0.01, 0.02, 0.03)])
+@pytest.mark.parametrize("nz", [1, 2, 3, 7, 8, 9, 16, 17, 31, 32, 33, 34, 65, 100])
+def test_long_runs_of_cells_give_the_bits_of_a_step_cell_by_cell(
+    nz: int, spacing_m: tuple[float, float, float]
+) -> None:
+    """Rows shorter and longer than what the step computes at once, with every kind of run."""
+    rng = np.random.default_rng([nz, *(round(1e3 * width) for width in spacing_m)])
+    shape = (4, 3, nz)
+    ids = random_grid(rng, shape, outside=nz % 2 == 0)
+    ids[0, 0, 0] = 1
+    materials = [
+        random_material(rng, n, segments) for n, segments in ((255, 9), (1, 1), (7, 3), (2, 20))
+    ]
+    resistance = rng.choice([0.0, 1e-3], (256, 256))
+    resistance = np.maximum(resistance, resistance.T)
+    resistance[0, :] = resistance[:, 0] = math.inf
+    inside = np.flatnonzero(ids)
+    problem: dict[str, Any] = {
+        "material_ids": ids,
+        "spacing_m": spacing_m,
+        "materials": materials,
+        "contact_resistance_m2_k_per_w": resistance,
+        "outer_faces": [
+            (rng.permutation(inside)[: 1 + inside.size // 3], axis, 700.0 * (axis + 1), 1e-3 * axis)
+            for axis in (2, 0, 1)
+        ],
+    }
+    step = ConductionStep(**problem)
+    share = np.linspace(0.1, 0.9, ids.size).reshape(shape)
+    # The short step moves an enthalpy at an end of its curve by less than the rounding.
+    for time_step_s, some_nodes in ((1e-9, slice(None)), (1e-4, slice(1, -1))):
+        # Smooth fields, so that neighbors share a piece of their curve, and values on the nodes.
+        enthalpy, temperature = np.empty(shape), 300.0 + 1400.0 * share
+        for number, _, nodes, _, _, _, at, _ in materials:
+            mine = ids == number
+            enthalpy[mine] = nodes[0] + (nodes[-1] - nodes[0]) * share[mine]
+            exact = mine & (rng.random(shape) < 0.1)
+            temperature[exact] = rng.choice(at, np.count_nonzero(exact))
+            if nodes[some_nodes].size:
+                enthalpy[exact] = rng.choice(nodes[some_nodes], np.count_nonzero(exact))
+        for field in (enthalpy, temperature):
+            garbage = [math.nan, math.inf, -math.inf, 1e300]
+            field[ids == 0] = rng.choice(garbage, np.count_nonzero(ids == 0))
+        expected = step_cell_by_cell(problem, (enthalpy, temperature), time_step_s)
+        new = output(shape)
+        step.advance(enthalpy, temperature, *new, time_step_s)
+        np.testing.assert_array_equal(new[0], expected[0])
+        np.testing.assert_array_equal(new[1], expected[1])
+
+
+@pytest.mark.parametrize("z", [0, 4, 40, 41, 57, 68, 69])
+def test_a_bad_cell_is_named_wherever_it_lies_in_a_run(z: int) -> None:
+    ids = np.ones((2, 2, 70), dtype=np.uint8)
+    ids[1, 0, 5:40] = 0
+    step = step_of(ids)
+    old = state(np.full(ids.shape, 900.0))
+    for field in old:
+        field[1, 0, 5:40] = math.nan
+    leaving = (old[0].copy(), old[1])
+    leaving[0][1, 0, z:][ids[1, 0, z:] == 1] = 1.0000001e8  # the curve ends at 1e8
+    with pytest.raises(ValueError, match=rf"new .* at cell \(1, 0, {z}\), which is outside"):
+        step.advance(*leaving, *output(ids.shape), 0.01)
+    old[1][1, 0, z] = math.inf
+    with pytest.raises(ValueError, match=rf"old temperature_k is inf at cell \(1, 0, {z}\), wh"):
+        step.advance(*old, *output(ids.shape), 0.01)
+    # The enthalpy comes first, also when its cell comes later.
+    old[0][1, 1, z] = -math.inf
+    with pytest.raises(ValueError, match=rf"old enthalpy_j_per_m3 is -inf at cell \(1, 1, {z}\)"):
+        step.advance(*old, *output(ids.shape), 0.01)
+
+
 # --- arguments ----------------------------------------------------------------------------
 
 
@@ -414,6 +584,66 @@ def test_an_enthalpy_at_the_end_of_its_segment_gives_the_temperature_of_the_node
     assert new[1].item() == high
 
 
+def temperatures_of(entry: tuple[Any, ...], *enthalpy: float) -> list[float]:
+    """The new temperatures of a row of cells that exchange no heat and so keep their enthalpy."""
+    old = floats(*enthalpy).reshape(1, 1, -1)
+    new = output(old.shape)
+    step_of(np.ones(old.shape), materials=[entry]).advance(
+        old, np.full(old.shape, 800.0), *new, 1.0
+    )
+    np.testing.assert_array_equal(new[0], old)
+    return new[1].ravel().tolist()
+
+
+def curve(temperature: Floats, enthalpy: Floats, linear: Floats, quadratic: Floats) -> Any:
+    """A material with this enthalpy curve. The rounding it accepts at the ends is 1.0."""
+    return (1, temperature, enthalpy, linear, quadratic, *material(1)[5:])
+
+
+def test_the_whole_rounding_is_accepted_at_both_ends_and_no_more() -> None:
+    low, high = -1000.0 * CAPACITY, 1000.0 * CAPACITY
+    assert temperatures_of(material(1), low - 1.0, high + 1.0) == [0.0, 2000.0]
+    for outside in (math.nextafter(low - 1.0, -math.inf), math.nextafter(high + 1.0, math.inf)):
+        with pytest.raises(ValueError, match="outside the enthalpy table"):
+            temperatures_of(material(1), outside)
+
+
+def test_a_plateau_at_the_first_node_gives_its_upper_temperature() -> None:
+    """Of the segments that start at the lowest enthalpy the last one counts, also below it."""
+    # The first segment rises by less than the rounding of its end.
+    entry = curve(floats(300, 500, 900), floats(1e8, 1e8, 2e8), floats(1e-9, 1e8), floats(0, 0))
+    assert temperatures_of(entry, 1e8 - 0.5, 1e8) == [500.0, 500.0]
+
+
+def test_a_node_belongs_to_the_segment_above_it() -> None:
+    """The lower segment is too long for its two nodes, so it would give 700 K at the upper one."""
+    entry = curve(floats(300, 1100, 1900), floats(0, 1e8, 2e8), floats(2e8, 1e8), floats(0, 0))
+    assert temperatures_of(entry, 1e8) == [1100.0]
+    assert temperatures_of(entry, 5e7, 1e8, 1e8, 1.5e8) == [500.0, 1100.0, 1100.0, 1500.0]
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "linear", "quadratic"),
+    [
+        # At the end of the first segment the root is of a number below zero, at the end of the
+        # second one the share of the segment is above one. Both only by rounding.
+        (-7599999.7, 400000.30000000075, 1.6e7, -8e6),
+        (-7299999.7, 14300000.3, 2.7e7, -5.4e6),
+    ],
+)
+def test_rounding_at_the_end_of_a_segment_does_not_leave_it(
+    low: float, high: float, linear: float, quadratic: float
+) -> None:
+    below = math.nextafter(high, -math.inf)
+    r = (below - low) / linear
+    square = 1.0 + 4.0 * (quadratic / linear) * r
+    assert square < 0.0 or 2.0 * r / (1.0 + math.sqrt(square)) > 1.0
+    entry = curve(floats(0, 1e6), floats(low, high), floats(linear), floats(quadratic))
+    (temperature,) = temperatures_of(entry, below)
+    assert temperature == temperature_at(entry, below)
+    assert temperature <= 1e6
+
+
 def test_the_step_keeps_its_own_copy_of_the_problem() -> None:
     ids = np.ones((3, 3, 3), dtype=np.uint8)
     step = step_of(ids)
@@ -491,22 +721,36 @@ def test_python_runs_during_a_step() -> None:
     shape = (150, 150, 150)
     step = step_of(np.ones(shape))
     old, new = state(np.full(shape, 900.0)), output(shape)
-    started, done = threading.Event(), threading.Event()
 
-    def run() -> None:
-        started.set()
-        step.advance(*old, *new, 0.01)
-        done.set()
+    def longest_wait_share() -> float:
+        """The longest time within the step without a turn of this thread, as a share of it."""
+        started, done = threading.Event(), threading.Event()
+        times: list[float] = []
 
-    thread = threading.Thread(target=run)
-    thread.start()
-    started.wait()
-    turns = 0
-    while not done.is_set():
-        time.sleep(0.001)
-        turns += 1
-    thread.join()
-    assert turns > 10
+        def run() -> None:
+            started.set()
+            try:
+                times.append(time.perf_counter())
+                step.advance(*old, *new, 0.01)
+                times.append(time.perf_counter())
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        started.wait()
+        turns = []
+        while not done.is_set():
+            turns.append(time.perf_counter())
+            time.sleep(0.0)
+        thread.join()
+        start, end = times
+        waits = np.diff([start, *(turn for turn in turns if start < turn < end), end])
+        return float(waits.max()) / (end - start)
+
+    # The share is about 1 in every try with the GIL held. A busy computer can stop this thread
+    # as well, so one try with short waits is enough.
+    assert any(longest_wait_share() < 0.5 for _ in range(10))
 
 
 def test_several_python_threads_can_share_one_step() -> None:

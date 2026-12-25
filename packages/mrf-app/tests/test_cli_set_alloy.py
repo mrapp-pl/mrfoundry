@@ -145,6 +145,33 @@ def test_a_materials_directory_works_like_the_profile(
     assert f"updated {project}" in capsys.readouterr().out
 
 
+def test_an_entry_without_a_source_is_said_next_to_the_sources(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    materials = tmp_path / "materials"
+    materials.mkdir()
+    entry = (
+        '[[properties]]\nproperty = "{}"\nvalue = {}\nunit = "K"\ndescription = "Fictitious."\n'
+        'confidence = "low"\norigin = "literature"\nsource = {}\n'
+        'valid_range = {{ min = 900.0, max = 1100.0, unit = "K" }}\n'
+    )
+    (materials / "fictitious_alloy.toml").write_text(
+        'id = "fictitious_alloy"\nkind = "alloy"\nfamily = "aluminum"\n'
+        'description = "Fictitious alloy."\n'
+        + entry.format(
+            "liquidus_temperature_k", 1000.0, '{ bibtex_key = "Fixture2000", page = "1" }'
+        )
+        + entry.format("solidus_temperature_k", 950.0, '"TODO(source)"'),
+        encoding="utf-8",
+    )
+    argv = ["set-alloy", str(project), "--alloy", "fictitious_alloy"]
+    capsys.readouterr()
+    assert cli.main([*argv, "--materials", str(materials)]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "  sources: Fixture2000 (TODO(source) in an entry)"
+    )
+
+
 def test_the_public_layer_can_be_given(project: Path) -> None:
     argv = ["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)]
     assert cli.main([*argv, "--public-materials", str(PUBLIC_MATERIALS)]) == cli.EXIT_OK

@@ -34,6 +34,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -86,7 +87,7 @@ def find_hot_spots(window: "MainWindow") -> bool:
     shown, mesh = window._shown, window._surface_mesh
     if window.is_busy or shown is None or mesh is None:
         return False
-    cost = hot_spot_step_cost(shown.inside_count)
+    cost = hot_spot_step_cost(shown.inside_count, cells=shown.field.grid.cell_count)
     if cost.warn:
         panel = window.feeding_zone_panel
         answer = QMessageBox.question(
@@ -113,7 +114,8 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failed = False
-    window.feeding_zone_panel.set_analysis(result, shown.warnings)
+    old_version = old_distance_analysis_warnings(shown.record)
+    window.feeding_zone_panel.set_analysis(result, (*old_version, *shown.warnings))
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()
@@ -142,7 +144,7 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
 
     Asks first when the indicative cost of the whole check is large
     (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
-    itself from the count at h). Nothing is stored. Returns ``False`` when there are no
+    itself from the counts at h). Nothing is stored. Returns ``False`` when there are no
     zones, a job runs or the user declines.
     """
     window.parting_plane_panel.commit_pending_input()
@@ -151,8 +153,7 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
     if window.is_busy or shown is None or mesh is None or analysis is None:
         return False
     panel = window.feeding_zone_panel
-    coarse_voxels = shown.inside_count
-    cost = convergence_check_cost(coarse_voxels)
+    cost = convergence_check_cost(shown.inside_count, cells_at_h=shown.field.grid.cell_count)
     if cost.warn:
         answer = QMessageBox.question(
             window,
