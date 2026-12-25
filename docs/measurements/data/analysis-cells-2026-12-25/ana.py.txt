@@ -1,0 +1,15 @@
+import json,sys,math
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+rows=[json.loads(l) for l in open("res.jsonl")]
+for m in sys.argv[1:]:
+    R=sorted([r for r in rows if r["model"]==m and r["threads"]==4],key=lambda r:r["cells"])
+    ref=R[-1]; Z=sorted(ref["zones"],key=lambda z:-(z["prom"] or 1e9))
+    print("==",m,"wall",ref["wall_mm"],"ref cells %.3g"%ref["cells"])
+    for k in ("r","M","V"):
+        print(k); 
+        for r in R:
+            g=math.sqrt(sum(h*h for h in r["h_mm"]))
+            a=np.array([[math.dist(p["p"],q["p"]) for q in Z] for p in r["zones"]]); c=np.minimum(a,np.array([[p["reach"]+q["reach"] for q in Z] for p in r["zones"]])*0+60)
+            i,j=linear_sum_assignment(c); d={jj:r["zones"][ii] for ii,jj in zip(i,j) if a[ii,jj]<60}
+            print("  %s h=%.2f %8.2e n=%2d %5.1fs M=%.3f"%("A" if r["arg"]=="auto" else " ",max(r["h_mm"]),r["cells"],len(r["zones"]),r["total_s"],r["M_mm"])," ".join("%8.3f"%d[j][k] if j in d else "       -" for j in range(len(Z))), "g/2=%.2f"%(g/2) if k=="r" else "")

@@ -5,19 +5,22 @@ Measured for issue #1071 (a resource budget in place of `MAX_CELLS`). It covers 
 
 **Results in short**
 
-- The peak memory of the analysis is 36 to 50 bytes per cell on grids above 2 x 10^7 cells, of the whole box and not of the
-  metal. The hot spot step sets it.
-- The time is 0.5 to 0.8 microseconds per cell there, for models of about 1300 triangles or fewer.
+- The peak memory of the analysis is 35 to 50 bytes per cell of the whole box on grids above 2 x 10^7 cells; more metal in the
+  box needs more. With a given spacing the hot spot step sets it. With the automatic spacing the search for the grid can need
+  more than that.
+- The time is 0.5 to 0.8 microseconds per cell there with a given spacing, for models of about 1300 triangles or fewer.
 - The modulus of the whole casting does not change by more than 0.1 % from 10^5 to 2 x 10^8 cells when the volume comes
   from the cut-cell fractions.
 - The inscribed radii stay within their stated uncertainty (half a voxel diagonal) on every grid.
-- **The number of hot spots does not settle**, because its threshold is one voxel diagonal: each finer grid may add some.
-  With a threshold fixed in millimeters, the number was the same on every grid.
-- The modulus of a zone in a thin wall jumps by about 5 % between grids, however fine.
+- **The number of hot spots depends on the grid** until the voxel diagonal is below the smallest real prominence, because the
+  threshold is one voxel diagonal. For "many" that takes more than ten times the cells of the automatic spacing. With a threshold
+  fixed in millimeters, the number was the same on every grid tried.
+- The modulus of a zone in a thin wall can jump by about 5 % between grids, up to 2 x 10^7 cells for one casting and up to
+  2 x 10^8 for another.
 
 ## Machine and method
 
-- **Machine:** one Linux container, Intel Xeon Processor @ 2.30GHz, 4 virtual cores, 16087 MB of memory, no swap. Main at
+- **Machine:** one Linux container, Intel Xeon Processor @ 2.30GHz, 4 virtual cores, 16087 MiB of memory, no swap. Main at
   04cf141a, measured on 2026-12-25. Other computers will differ. Windows was not measured.
 - **Run:** one fresh process for each row, one run each: `analyze_casting_model` with four threads, the
   results file in memory, then `analyze_hot_spots`. The app does the same in one process.
@@ -29,10 +32,10 @@ Measured for issue #1071 (a resource budget in place of `MAX_CELLS`). It covers 
 | Name | Shape | Triangles | Metal in the box |
 |---|---|---:|---:|
 | compact | bearing block 220 x 140 x 155 mm, thinnest section about 34 mm by the estimate | 568 | 54 % |
-| thin | open housing 300 x 200 x 150 mm, walls 6 mm, five bosses, two ribs | 1254 | 17 % |
+| thin | open housing 300 x 200 x 150 mm, walls 6 mm, six bosses, two ribs | 1254 | 17 % |
 | many | ribbed plate 400 x 260 mm with four risers, their necks and a runner, 12 bodies that touch | 1364 | 23 % |
 | turned | each of these turned by 17, 29 and 41 degrees about x, y, z | 536 to 1364 | 19, 4, 6 % |
-| block | 200 x 180 x 160 mm, the metal fills the box | 12 | 98 % |
+| block | 200 x 180 x 160 mm, the metal fills the box | 12 | 99 % |
 
 A version of "many" whose bodies overlap by 2 mm was measured too. Its volumes are counted in whole voxels.
 
@@ -42,20 +45,33 @@ Peak in bytes per cell and time of the whole analysis with a given spacing:
 
 | Cells | compact | thin | many | compact turned | thin turned | many turned |
 |---:|---|---|---|---|---|---|
-| 1.5 x 10^6 | 120 B, 2.2 s | 137 B, 2.7 s | 129 B, 3.1 s | 113 B, 1.8 s | 146 B, 2.3 s | 213 B, 3.4 s |
+| 1.5 x 10^6 | 120 B, 2.2 s | 136 B, 2.7 s | 129 B, 3.1 s | 113 B, 1.8 s | 146 B, 2.3 s | 213 B, 3.4 s |
 | 1.2 x 10^7 | 49 B, 9.4 s | 44 B, 10.9 s | 44 B, 11.0 s | 43 B, 7.8 s | 41 B, 7.4 s | 43 B, 10.2 s |
 | 2.3 x 10^7 | 45 B, 16 s | 40 B, 18 s | 41 B, 18 s | 40 B, 14 s | 39 B, 13 s | 39 B, 15 s |
 | 9.2 x 10^7 | 42 B, 53 s | 38 B, 50 s | 39 B, 49 s | 38 B, 52 s | 36 B, 49 s | 36 B, 50 s |
-| 2.0 x 10^8 | 41 B, 114 s | 37 B, 111 s | 38 B, 97 s | 38 B, 103 s | 36 B, 96 s | 36 B, 90 s |
+| 2.0 x 10^8 | 41 B, 114 s | 37 B, 111 s | 38 B, 97 s | 37 B, 103 s | 35 B, 96 s | 36 B, 90 s |
 
 At 2.0 x 10^8 cells the peak was 6.6 to 7.7 GiB. The block needed 50 B per cell at 9.1 x 10^7 cells (4.3 GiB, 58 s).
-Below about 5 x 10^6 cells the fixed part counts more than the cells: some 100 to 800 MiB, the largest for overlapping
-bodies.
+Below about 5 x 10^6 cells the part that does not grow with the grid counts more than the cells: the peak less the 67 MiB was 72 to
+353 MiB there.
 
-**Which step sets the peak.** On large grids it is the hot spot step, and in it the estimate of the thinnest wall
-(`_thin_wall_warnings` in `hot_spots.py`), which adds 16 to 17 B per cell for a warning. The analysis made the same estimate
-on the same grid before. Without it, the peak of the step would be 33 to 35 B per cell for the hollow castings, 46 for the
-compact one and 53 for the block (in the block the other steps reach the same height, so nothing is gained there).
+**Which step sets the peak.** With a given spacing and a large grid it is the hot spot step, and in it the estimate of the
+thinnest wall (`_thin_wall_warnings` in `hot_spots.py`), which adds 16 to 17 B per cell for a warning. The grid generator made nearly
+the same estimate on the same grid before; only the generator leaves out the flanks of acute edges. The saving without it is less than
+those 16 B, because the other parts of the step come close:
+
+| Peak in the hot spot step, B per cell, *including* the 67 MiB | Cells | In the estimate | In the rest |
+|---|---:|---:|---:|
+| compact | 2.3 x 10^7 | 49.2 | 45.8 |
+| thin | 4.4 x 10^7 | 40.0 | 33.0 |
+| thin turned | 2.0 x 10^7 | 42.5 | 34.9 |
+| many turned | 2.8 x 10^7 | 40.6 | 32.8 |
+| block | 4.7 x 10^7 | 49.8 | 52.5 |
+
+In the block the rest of the step sets the peak. Follow-up: issue #2620.
+
+With the automatic spacing the search for the grid sets the peak of some castings, because it tries grids that are finer than the one
+it takes: thin 1151 MiB (hot spots 489), thin turned 1813 (1554), many 508 (240), many with overlaps 830 (276).
 
 | Peak of a stage at 2.0 x 10^8 cells, B per cell | Grid | Distance field | Modulus | Results file | Hot spots | Zone moduli |
 |---|---:|---:|---:|---:|---:|---:|
@@ -67,12 +83,12 @@ memory for the whole box. For the thin turned casting at 4.2 x 10^7 cells (1.56 
 
 **Triangles.** The compact casting with the same shape cut into more triangles, at 1.6 x 10^7 cells:
 36 352 triangles 18 s, 581 632 triangles 45 s (568 triangles: 12.4 s, at the same number of cells). The peak changed from
-769 to 876 MiB. The two moduli take most of the added time.
+770 to 876 MiB. The two moduli take most of the added time.
 
 **Threads.** They shorten only the distance field: at 1.2 x 10^7 cells, 10.5 s with one thread and 9.4 s with four.
 
 **Commands.** `mrf analyze` for the compact casting at 2.3 x 10^7 cells: 9.9 s, 797 MiB. `mrf hot-spots` after it: 10.9 s,
-1184 MiB.
+1184 MiB. (One run each; only these two lines are kept, in `commands-and-block.txt`.)
 
 ### The automatic spacing of today
 
@@ -95,7 +111,7 @@ estimated the wall as 4.6 mm with three warnings. At the given 1.5 mm the estima
 ## 2. What a finer grid changes
 
 One, two, four and eight times the cells of the automatic spacing. "Zone moduli" is the range of the change against the first
-row of the same casting.
+row of the same casting, over the zones whose hot spots could be paired (nearest pairs, at most 60 mm apart).
 
 | Casting | Cells | Time s | Peak GiB | Modulus mm | Largest inscribed radius mm | Hot spots | Zone moduli |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -107,7 +123,7 @@ row of the same casting.
 | | 1.9 x 10^7 | 19 | 0.8 | 3.651 | 12.70 | 6 | -3.5 to +5.2 % |
 | | 3.9 x 10^7 | 29 | 1.5 | 3.651 | 12.90 | 6 | -3.5 to +5.2 % |
 | | 7.7 x 10^7 | 48 | 2.8 | 3.651 | 12.70 | 6 | -3.5 to +5.1 % |
-| many | 1.9 x 10^6 | 4 | 0.2 | 9.733 | 29.25 | 8 | |
+| many | 1.9 x 10^6 | 4 | 0.3 | 9.733 | 29.25 | 8 | |
 | | 3.8 x 10^6 | 5 | 0.3 | 9.730 | 29.10 | 8 | -0.2 to +0.3 % |
 | | 7.6 x 10^6 | 8 | 0.4 | 9.731 | 29.50 | 9 | up to +11 % |
 | | 1.5 x 10^7 | 13 | 0.7 | 9.729 | 29.72 | 9 | up to +11 % |
@@ -121,16 +137,19 @@ row of the same casting.
 - **Inscribed radius.** The change against the finest grid was at most 0.71 of the sum of the two uncertainties (half a voxel
   diagonal each). It is stated, so the wanted accuracy gives the spacing: half a diagonal at 5 % of a radius of 35 mm
   is a voxel of 2.0 mm, 6 x 10^5 cells for the compact casting.
-- **Hot spots.** A maximum counts when its prominence is above one voxel diagonal. The casting "many" has two with a prominence of about
-  2.7 mm (crossing of the ribs) and 1.7 mm (plate under a riser). They become hot spots of their own only on voxels
-  below about 1.5 and 1.0 mm. Then the zone of a boss goes from 2000 to 500 cm3 and its modulus from 10.1 to 11.2 mm.
-- **Zones in a thin wall.** Along a wall of equal thickness nothing says where one zone ends. The border jumps between two
-  places with the parity of the voxels across the wall: the modulus of one boss of the thin housing is 3.60 or 3.78 mm, up
-  to 2 x 10^8 cells. This is not an error that a finer grid makes smaller (issue #2209).
+- **Hot spots.** A maximum counts when its prominence is above one voxel diagonal. The casting "many" has two shallow ones: at the
+  crossing of the ribs (prominence 2.3 to 2.8 mm, depending on the grid) and in the plate under a riser (1.6 to 1.7 mm along the axes,
+  1.8 to 2.1 mm turned). They become hot spots of their own only on voxels below about 1.4 and 0.9 mm. Then the zone of a boss goes
+  from 2000 to 500 cm3 and its modulus from 10.1 to 11.2 mm. From 2.3 x 10^7 cells on the number stays at 10 for "many".
+- **Zones in a thin wall.** Along a wall of equal thickness nothing says where one zone ends. The border falls in one of two places,
+  depending on how the grid falls on the wall: the modulus of one boss of the thin housing is 3.60 or 3.78 mm. The number of voxels
+  across the wall does not decide it: with 6 and with 8 voxels both values occur. 3.60 was last seen at 2.3 x 10^7 cells; the
+  five grids from 3.9 x 10^7 cells on give 3.78. The turned housing, which is not in the table, still moves at 2 x 10^8 cells. See issue #2209.
 
 ### A threshold in millimeters
 
-Hot spots found, with today's threshold (one voxel diagonal) and with two fixed ones:
+The thin housing, along the axes and turned, had 6 hot spots on every grid with 1.7 mm as well as with today's threshold.
+Hot spots found for "many", with today's threshold (one voxel diagonal) and with two fixed ones:
 
 | Casting | Voxel mm | One diagonal | 3.6 mm | 1.5 mm |
 |---|---|---|---|---|
@@ -144,17 +163,18 @@ other castings.
 
 ## 3. Two computers
 
-If the grid filled half of the memory, a computer with twice the memory would take twice the cells. Finest grid
-(2.0 x 10^8 cells) against grids with fewer cells, all differences in the zones that could be paired:
+If the grid filled half of the memory, a computer with twice the memory would take twice the cells. Largest change of a zone modulus,
+the finest grid (2.0 x 10^8 cells) over a grid with fewer cells, for the zones that could be paired as above:
 
 | Cells against 2.0 x 10^8 | compact | thin | thin turned | many | many turned |
 |---|---|---|---|---|---|
-| half | none | 0.2 % | up to 8.3 % | 0.1 % | 1.6 % |
-| a quarter | none | none | up to 2.0 % | 0.3 % | 4.6 %, 9 hot spots, not 10 |
-| an eighth | none | up to 5.1 % | up to 4.1 % | 0.2 % | 7.3 %, 9 hot spots, not 10 |
+| half | none | 0.2 % | 5.3 to 8.3 % | 0.1 % | 1.6 to 2.3 % |
+| a quarter | none | none | 2.0 % | 0.3 % | 4.6 to 7.6 %, 9 hot spots, not 10 |
+| an eighth | none | 5.1 % | 4.1 % | 0.2 % | 6.0 to 7.3 %, 9 hot spots, not 10 |
 
-The modulus of the casting is the same on all. For the thin turned casting only three of the six zones could be paired in the first two
-rows, because the place of a hot spot along a boss of equal thickness is not determined.
+A range is from two grids whose spacing differs by 0.1 to 3 %: a very small change of the spacing changes the result as much as twice the
+cells does. The modulus of the casting is the same on all. For the thin turned casting only three of the six zones could be paired in some rows,
+because the place of a hot spot along a boss of equal thickness is not determined.
 
 ## Limits
 

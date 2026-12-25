@@ -1,0 +1,10 @@
+import pickle
+from pathlib import Path
+from mrfoundry.app.cli import build_registry
+from mrfoundry.workflow import import_casting_model
+def main():
+    for p in sorted(Path("models").glob("*.step")):
+        r=import_casting_model(p,registry=build_registry())
+        m=r.mesh; pickle.dump(m,open(p.with_suffix(".pkl"),"wb"))
+        print(p.stem,len(m.faces),[w.message[:120] for w in r.warnings])
+if __name__=="__main__": main()

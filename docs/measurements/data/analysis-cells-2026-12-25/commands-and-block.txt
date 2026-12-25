@@ -1,0 +1,16 @@
+Commands, compact casting, 0.6 mm (tm.py):
+analyze c.mrcast exit 0 9.9 s peak 797 MiB
+total time: 8.466 s
+hot-spots c.mrcast exit 0 10.9 s peak 1184 MiB
+
+peak.py for a block of 200 x 180 x 160 mm (trimesh.creation.box), 0.5 mm; the 67 MiB are not subtracted:
+['block', '0.5'] cells 4.69e+07 inside share 0.98; rss at start 16.9 B/cell
+  _thin_wall_warnings        rss before 32.8, peak before 33.8, peak in 49.8 B/cell
+  _body_grid                 rss before 32.8, peak before 32.8, peak in 36.8 B/cell
+  _steepest_ascent_codes     rss before 32.8, peak before 32.8, peak in 33.8 B/cell
+  _spread                    rss before 38.7, peak before 41.6, peak in 38.7 B/cell
+  _basin_passes              rss before 40.7, peak before 52.4, peak in 40.7 B/cell
+  _spread                    rss before 41.0, peak before 52.5, peak in 41.0 B/cell
+  end, peak of rest 48.6
+
+compact_s3 and compact_s5: the compact mesh after 3 and 5 calls of trimesh remesh.subdivide().
