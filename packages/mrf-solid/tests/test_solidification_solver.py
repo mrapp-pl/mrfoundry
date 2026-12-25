@@ -12,10 +12,12 @@ L = 50 000 J/kg, so rho*L = 5e7 J/m3, and freezes at 800 K.
 """
 
 import copy
+import csv
 import importlib.metadata
 import json
 import math
 import pickle
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from itertools import pairwise, product
@@ -63,6 +65,7 @@ from mrfoundry.solid import (
 from mrfoundry.solid.conduction import ConductivityTable, step_limit
 from mrfoundry.solid.grid_check import (
     LARGEST_MEASURED_ERRORS,
+    MAX_CONDUCTIVITY_OVER_LEAST,
     heated_layer_warnings,
 )
 from mrfoundry.solid.run_setup import set_up_run
@@ -1327,6 +1330,63 @@ def test_one_cold_side_warns_although_the_other_sides_stay_as_they_were() -> Non
     assert "too small" not in warning.message
 
 
+def other_changes_k(warning: Any) -> list[tuple[str, float]]:
+    """What the message says about the cells without a side at another temperature."""
+    _, found, text = warning.message.partition("off the mold temperature ")
+    assert "part of the input" in warning.message
+    assert found or "because of the metal" not in warning.message
+    return [
+        (verb, float(k)) for verb, k in re.findall(r"(warmed|cooled) by up to ([\d.e+-]+) K", text)
+    ]
+
+
+def test_the_text_says_how_much_the_other_sides_changed() -> None:
+    # Two cells of sand: the metal warms the sides that no temperature is given for.
+    [warning] = _box_warnings_with_sides(2, z_max=900.0)
+    [alone] = _box_warnings_with_sides(2)
+    [(verb, other_k)] = other_changes_k(warning)
+    assert verb == "warmed"
+    # At least what the metal does without the warm side, and far less than beside that side.
+    assert alone.value <= other_k * (1.0 + 1e-5)
+    assert other_k < 0.6 * warning.value
+
+
+def test_the_text_gives_the_warming_and_the_cooling_of_the_other_sides() -> None:
+    # Warm above and cold below: the metal still warms the sides between them.
+    [*_, warning] = _box_warnings_with_sides(3, mold_k=500.0, z_max=700.0, z_min=210.0)
+    assert warning.value < 0.0
+    changes = other_changes_k(warning)
+    assert [verb for verb, _ in changes] == ["warmed", "cooled"]
+    assert all(other_k < -0.9 * warning.value for _, other_k in changes)
+
+
+def test_the_text_is_silent_when_no_other_side_changed() -> None:
+    # Far from the metal, for half a second: the warm side has reached only the cells beside it.
+    result = simulate_solidification(
+        box((1, 1, 1), 6),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=0.5),
+        outer=held(z_max=400.0),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert other_changes_k(warning) == []
+
+
+def test_no_other_side_is_left_when_all_have_another_temperature() -> None:
+    [warning] = _box_warnings_with_sides(6, **dict.fromkeys(SIX_SIDES, 400.0))
+    assert other_changes_k(warning) == []
+
+
+@pytest.mark.parametrize("near_k", [MOLD_K, MOLD_K + 1.0, MOLD_K - 5.0])
+def test_a_side_near_the_temperature_of_the_mold_is_one_of_the_others(near_k: float) -> None:
+    # The accepted change is 7 K, so such a side cannot explain a larger one.
+    sides = {**dict.fromkeys(SIX_SIDES, near_k), "z_max": 900.0}
+    [warning] = _box_warnings_with_sides(2, **sides)
+    [(verb, _)] = other_changes_k(warning)
+    assert verb == "warmed"
+
+
 def test_a_side_held_warm_on_purpose_does_not_call_the_box_too_small() -> None:
     [warning] = _box_warnings_with_sides(6, z_max=400.0)
     assert 0.0 < warning.value < 100.0
@@ -1849,15 +1909,15 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert warning.valid_range is not None
     assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
     assert "about 2.5 voxels" in warning.message
-    assert "up to 22 %" in warning.message
-    assert "too long" in warning.message
+    assert "In 112 test cases" in warning.message
+    assert "a layer of 2 to 3 voxels" in warning.message
+    assert "up to 31 % too long, and it can be more" in warning.message
     assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
     # Just below the limit the text does not say that the layer has the 4 voxels it needs.
     [warning] = layer_warnings([METAL, SAND], 15.99)
     assert "about 3.9 voxels" in warning.message
-    assert "too long by up to 12 %" in warning.message
+    assert "up to 27 % too long" in warning.message
     assert "can also be too short" in warning.message
-    assert "conducts several times better when hot" in warning.message
     assert layer_warnings([METAL, SAND], 16.01) == []
     # The largest edge of a cell counts.
     [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
@@ -1866,10 +1926,29 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
 
 def test_the_heated_layer_takes_the_diffusivity_at_the_pouring_temperature() -> None:
     # k = 40 and c_p = 250 at 1000 K: 40 / 2.5e5 = 1.6e-4 m2/s, so 4 voxels after 10 s.
-    sand = mold(k={200.0: 5.0, 1000.0: 40.0, 1300.0: 5.0}, c_p={200.0: 90.0, 1300.0: 310.0})
+    sand = mold(k={200.0: 30.0, 1000.0: 40.0, 1300.0: 5.0}, c_p={200.0: 90.0, 1300.0: 310.0})
     assert layer_warnings([METAL, SAND], 9.9, sand) != []
     [warning] = layer_warnings([METAL, SAND], 2.5, sand)
     assert warning.value == pytest.approx(2.0)
+
+
+def test_the_heated_layer_counts_a_steep_conductivity_by_its_least_value() -> None:
+    # k is 40 at the pouring temperature and 5 below it, so it counts as 7.5: with a heat capacity
+    # of 1e5 J/(m3 K) the layer is sqrt(0.75 * t) voxels thick, 4 of them after 21.3 s.
+    steep = mold(k={300.0: 5.0, 900.0: 5.0, 1000.0: 40.0, 1300.0: 1.0})
+    [warning] = layer_warnings([METAL, SAND], 6.25, steep)
+    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
+    assert layer_warnings([METAL, SAND], 21.3, steep) != []
+    assert layer_warnings([METAL, SAND], 21.4, steep) == []
+    # A chill counts in the same way.
+    chill = mold("fictitious_chill", k={300.0: 5.0, 900.0: 5.0, 1000.0: 40.0, 1300.0: 1.0})
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    [warning] = layer_warnings([METAL, CHILL], 6.25, chill, contact)
+    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
+    # The same where the sand conducts worst in the middle of the range.
+    dip = mold(k={300.0: 40.0, 600.0: 5.0, 1000.0: 40.0, 1300.0: 40.0})
+    [warning] = layer_warnings([METAL, SAND], 6.25, dip)
+    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
 
 
 def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() -> None:
@@ -1967,11 +2046,24 @@ def test_the_layer_of_the_metal_takes_the_conductivity_at_both_ends_too(k: Point
 
 
 def test_every_thin_layer_has_a_measured_error() -> None:
-    limits = [least for least, _ in LARGEST_MEASURED_ERRORS]
-    errors = [error for _, error in LARGEST_MEASURED_ERRORS]
+    limits = [least for least, _, _ in LARGEST_MEASURED_ERRORS]
+    errors = [error for _, _, error in LARGEST_MEASURED_ERRORS]
     assert limits == sorted(limits, reverse=True)
     assert errors == sorted(errors)
     assert limits[0] < MIN_HEATED_LAYER_VOXELS
+    # The published list of cases gives the same counts and errors.
+    docs = Path(__file__).parents[3] / "docs" / "measurements" / "data"
+    with (docs / "solid-heated-layer-2026-12-24" / "cases.csv").open(encoding="utf-8") as file:
+        cases = [
+            (float(row["layer_limited_voxels"]), float(row["error_percent"]))
+            for row in csv.DictReader(file)
+        ]
+    for least, count, error in LARGEST_MEASURED_ERRORS:
+        found = [percent for voxels, percent in cases if least <= voxels < least + 1.0]
+        assert len(found) == count
+        assert math.ceil(max(found)) == round(100.0 * error)
+    silent = [percent for voxels, percent in cases if voxels >= MIN_HEATED_LAYER_VOXELS]
+    assert (len(cases), len(silent), max(silent)) == (616, 203, 8.7)
     assert limits[-1] == 0.0
 
 
@@ -1995,6 +2087,7 @@ def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() 
     assert warning.value == pytest.approx(math.sqrt(last_s) / 2.0)
     settings = result.provenance["settings"]
     assert settings["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
+    assert settings["max_conductivity_over_least"] == MAX_CONDUCTIVITY_OVER_LEAST == 1.5
     assert settings["min_heated_metal_layer_voxels"] == MIN_HEATED_METAL_LAYER_VOXELS
     # One cell is still liquid, so the last solidification time is not known.
     result, warnings = run(0.9 * last_s)

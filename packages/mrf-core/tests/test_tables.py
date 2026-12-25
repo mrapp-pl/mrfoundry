@@ -44,6 +44,7 @@ def test_out_of_table_result_has_no_value_and_a_warning() -> None:
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.valid_range is not None
     assert (warning.valid_range.min, warning.valid_range.max) == (300.0, 600.0)
+    assert (warning.valid_range.unit, warning.value) == ("K", 700.0)
     assert "not extrapolated" in warning.message
     assert warning.message == (
         "thermal_conductivity_w_per_m_k is tabulated only for [300.0, 600.0] K; "
@@ -77,6 +78,7 @@ def test_an_overflowing_interpolation_is_a_non_finite_warning() -> None:
     result = wide.evaluate_result(0.5, quantity="q")
     assert result.value is not None
     assert not math.isfinite(result.value)
+    assert result.unit == "W/(m*K)"
     (warning,) = result.warnings
     assert warning.code is WarningCode.NON_FINITE
     assert warning.quantity == "q"
@@ -87,9 +89,18 @@ def test_an_overflowing_interpolation_is_a_non_finite_warning() -> None:
     )
 
 
+def test_a_point_of_a_table_with_far_apart_values_is_returned_exactly() -> None:
+    # y1 - y0 overflows to inf, and inf * 0 would be NaN; at a point nothing is interpolated.
+    wide = PiecewiseLinearTable(x=(0.0, 1.0), y=(-1.0e308, 1.0e308), x_unit="K", y_unit="W/(m*K)")
+    for at, value in zip(wide.x, wide.y, strict=True):
+        result = wide.evaluate_result(at, quantity="q")
+        assert result.value == value
+        assert not result.has_warnings
+
+
 def test_inside_table_result_has_no_warning() -> None:
     result = table().evaluate_result(400.0, quantity="q")
-    assert result.value == 20.0
+    assert (result.value, result.unit) == (20.0, "W/(m*K)")
     assert not result.has_warnings
 
 
@@ -97,6 +108,8 @@ def test_covers() -> None:
     t = table()
     assert t.covers(300.0, 600.0)
     assert t.covers(350.0, 360.0)
+    assert t.covers(350.0, 350.0)  # one abscissa is an interval too
+    assert not t.covers(360.0, 350.0)
     assert not t.covers(250.0, 400.0)
     assert not t.covers(400.0, 650.0)
 
