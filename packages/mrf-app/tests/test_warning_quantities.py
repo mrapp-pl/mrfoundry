@@ -379,8 +379,8 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     wide = panel.warning_message(stored((NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 0.0035),)))
     assert joined not in wide
     assert "too large" not in wide
-    other_text = stored(pairs[:1]).model_copy(update={"message": _SENTINEL})
-    assert panel.warning_message(other_text) == _SENTINEL
+    unlisted = panel.warning_message(stored(pairs[:1]).model_copy(update={"message": _SENTINEL}))
+    assert "between them (pairs of bodies: 1). If the bodies belong together" in unlisted
     ten = panel.warning_message(stored(pairs))
     assert "(pairs of bodies: 10)" in ten
     assert "The narrowest gaps: 0.5 mm at" in ten

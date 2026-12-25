@@ -116,7 +116,11 @@ from mrfoundry.mesh.material_domain import (
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
 )
-from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
+from mrfoundry.mesh.near_bodies import (
+    NEAR_BODIES_QUANTITY,
+    NearBodiesText,
+    read_near_bodies_message,
+)
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
@@ -652,18 +656,28 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
-    def _near_bodies_text(self, message: str) -> str:
+    def _near_bodies_text(self, message: str, count: int) -> str:
         """The text about bodies that nearly touch; ``message`` lists the pairs."""
-        read = read_near_bodies_message(message)
-        if read is None:
-            return message
-        count = read.joined + read.kept_apart
         parts = [
             self.tr(
                 "Separate bodies of the casting model nearly touch but have a gap between them "
                 "(pairs of bodies: {count})."
             ).format(count=count)
         ]
+        read = read_near_bodies_message(message)
+        if read is not None:
+            parts.extend(self._near_bodies_details(read, count))
+        parts.append(
+            self.tr(
+                "If the bodies belong together, such as a riser and its casting, merge them in "
+                "CAD. If a gap is meant, a voxel spacing smaller than the gap keeps the bodies "
+                "apart."
+            )
+        )
+        return " ".join(parts)
+
+    def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
+        """The pairs, and what follows from those joined and those kept apart."""
         joined = self.tr("{gap} mm at ({place}) mm: joined by the grid")
         apart = self.tr("{gap} mm at ({place}) mm: kept apart")
         pairs = " | ".join(
@@ -674,9 +688,9 @@ class FieldPanel(QDockWidget):
             for pair in read.listed
         )
         if count > len(read.listed):
-            parts.append(self.tr("The narrowest gaps: {pairs}.").format(pairs=pairs))
+            parts = [self.tr("The narrowest gaps: {pairs}.").format(pairs=pairs)]
         else:
-            parts.append(self.tr("The gaps: {pairs}.").format(pairs=pairs))
+            parts = [self.tr("The gaps: {pairs}.").format(pairs=pairs)]
         if read.joined:
             parts.append(
                 self.tr(
@@ -694,14 +708,7 @@ class FieldPanel(QDockWidget):
                     "diagonal ({diagonal} mm), and by more next to such a gap."
                 ).format(diagonal=self.number(read.diagonal_mm))
             )
-        parts.append(
-            self.tr(
-                "If the bodies belong together, such as a riser and its casting, merge them in "
-                "CAD. If a gap is meant, a voxel spacing smaller than the gap keeps the bodies "
-                "apart."
-            )
-        )
-        return " ".join(parts)
+        return parts
 
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
@@ -781,8 +788,8 @@ class FieldPanel(QDockWidget):
                 "notch. Merge the bodies in CAD "
                 "if they form one casting."
             ).format(diagonal=self.mm(warning.valid_min))
-        if warning.quantity == NEAR_BODIES_QUANTITY:
-            return self._near_bodies_text(warning.message)
+        if warning.quantity == NEAR_BODIES_QUANTITY and warning.value is not None:
+            return self._near_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
