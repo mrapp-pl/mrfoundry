@@ -91,10 +91,6 @@
         <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
-        <source>The analysis cannot be canceled once it has started.</source>
-        <translation>Rozpoczętej analizy nie można anulować.</translation>
-    </message>
-    <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
         <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
     </message>
@@ -193,6 +189,10 @@
         <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
     </message>
     <message>
+        <source>The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help.</source>
+        <translation>Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.</translation>
+    </message>
+    <message>
         <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
         <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
     </message>
@@ -223,6 +223,10 @@
     <message>
         <source>The STEP model in the project places a shape with a transformation that earlier versions of mrFOUNDRY read incorrectly. Any results stored in the project were calculated from a wrong shape: do not use them. Export the model again from CAD as one part, or without scaled or mirrored placements, and create a new project from it. See the details.</source>
         <translation>Model STEP w projekcie umieszcza kształt za pomocą przekształcenia, które wcześniejsze wersje mrFOUNDRY odczytywały błędnie. Jeśli w projekcie są zapisane wyniki, obliczono je z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD jako jedną część albo bez elementów wstawionych ze skalą lub odbiciem lustrzanym i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>The STEP model in the project was refused, because the shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse such a model, so any results stored in the project may come from a wrong shape: do not use them. Export the model again from CAD, as STL if STEP does not work, and create a new project from it. See the details.</source>
+        <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt mógłby być błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY nie odrzucały takiego modelu, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The casting model could not be imported. See the details.</source>
@@ -522,10 +526,6 @@
     <message>
         <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
         <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
-    </message>
-    <message>
-        <source>The computation cannot be canceled once it has started.</source>
-        <translation>Rozpoczętych obliczeń nie można anulować.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
@@ -2566,6 +2566,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
+        <source>Cancel the &amp;running operation</source>
+        <translation>Anuluj &amp;trwającą operację</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>Stop the running operation; the results shown stay as they are</source>
+        <translation>Przerwij trwającą operację; pokazane wyniki pozostaną bez zmian</translation>
+    </message>
+    <message>
         <source>&amp;Computation settings...</source>
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
@@ -2692,6 +2704,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Working...</source>
         <translation>Przetwarzanie...</translation>
+    </message>
+    <message>
+        <source>The analysis was canceled.</source>
+        <translation>Analiza została anulowana.</translation>
+    </message>
+    <message>
+        <source>Finding the hot spots was canceled.</source>
+        <translation>Szukanie gorących węzłów zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The convergence check was canceled.</source>
+        <translation>Sprawdzanie zbieżności zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The operation was canceled.</source>
+        <translation>Operacja została anulowana.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
     </message>
     <message>
         <source>The analysis failed.</source>
@@ -3038,6 +3070,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Analysis may not be stored</source>
+        <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Open the project again to see whether the result was stored.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Otwórz projekt ponownie, aby sprawdzić, czy wynik został zapisany.</translation>
     </message>
     <message>
         <source>Analysis failed</source>
@@ -3390,6 +3434,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Cannot export gating calculation</source>
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
 </context>
 <context>

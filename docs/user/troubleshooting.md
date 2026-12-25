@@ -398,14 +398,34 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   without a message but with a wrong size, orientation or position of a part, or without that part.
   The analyses stored in the project were calculated from that wrong shape. The reason is explained
   in the table of [Opening a model](#opening-a-model).
+- **For other reasons the dialog shows:** "The STEP model in the project was refused, because the
+  shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse
+  such a model, so any results stored in the project may come from a wrong shape: do not use
+  them. Export the model again from CAD, as STL if STEP does not work, and create a new project from
+  it. See the details." The details then start with one of these messages, each explained in the
+  table of [Opening a model](#opening-a-model):
+  - `STEP file has syntax errors`
+  - `STEP file needs entities from its REFERENCE section`
+  - `STEP file has geometry OCCT could not transfer`
+  - `STEP file has solids of a type OCCT does not translate`
+  - `STEP file has solids behind entities OCCT does not follow`
+  - `STEP file has components whose shape is in another file`
+  - `STEP file has faces that OCCT reads on the wrong side of their edges`
+  - `STEP file has entity names OCCT cannot use`
+  - `STEP file has N entities, but OCCT read M`
+  - `the length unit of STEP file ... has an invalid conversion factor`
+
+  An earlier version could leave out a part of such a model or read it with a wrong shape or size.
+  It did not do so for every such file, so the stored results may also be right, but the program
+  cannot tell.
 - **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh`, `mrf hot-spots`
   and `mrf export-step` end with an error that gives the message above, but `mrf report` prints the
   stored numbers (volume, modulus and the others) without reading the model again, so it gives no
   warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
   the app or run `mrf info <project>`.
-- **What to do:** export the model again from CAD as one part instead of an assembly, or without a
-  scaled or mirrored placement, make a new project from it and run the analysis there. Do not
-  use the old project or its reports any more.
+- **What to do:** export the model again from CAD, make a new project from it and run the analysis
+  there. For a refused placement, export it as one part instead of an assembly, or without a scaled
+  or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
 
 ### The project file is damaged
 
@@ -470,13 +490,18 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** the distance field was computed, but the project file could not be written, for example
   because its folder is read-only, the disk is full or, on Windows, the project file itself is
   read-only. The file may also have been removed or damaged during the calculation; the app then
-  leaves it as it is. With the reason "Not enough memory. ..." the memory ran out while the result
-  was being stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
-- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
-  memory), then run the analysis again.
+  leaves it as it is (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk
+  space), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
   analysis again: open the project again to see it.
+- **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
+  failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
+  memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
+  process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
+  Open the project again to see which; if the result is missing, close other programs and run the
+  analysis again.
 
 ### Save says the file holds another casting model
 
@@ -569,6 +594,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
@@ -671,8 +697,9 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 ### Analyze, Save, Quit are grayed out
 
 A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
-routes) is running. Actions that would conflict are disabled until it ends, and a job cannot be
-cancelled. Closing the window meanwhile shows "Please wait until the current operation has
+routes) is running. Actions that would conflict are disabled until it ends. An analysis, Find hot
+spots and Check convergence (h/2) can be stopped with the button **Cancel** in the status bar
+([Canceling a job](../desktop-app.md#canceling-a-job)); the other jobs cannot. Closing the window meanwhile shows "Please wait until the current operation has
 finished, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works).
 

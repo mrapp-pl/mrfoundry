@@ -238,20 +238,11 @@ def test_unsupported_file_is_refused_without_building_the_registry(
 
 @pytest.mark.gui
 @pytest.mark.parametrize("suffix", [".stl", ".step"])
-@pytest.mark.parametrize(
-    "action",
-    [
-        lambda window, project: window.open_project(project),
-        lambda window, project: window.start_analysis(),
-    ],
-    ids=["open_project", "analyze_project"],
-)
-def test_project_jobs_read_the_model_in_the_background(
+def test_opening_a_project_reads_the_model_in_the_background(
     window: "MainWindow",
     builds: list[bool],
     reads: list[tuple[str, bool]],
     tmp_path: Path,
-    action: Callable[["MainWindow", Path], bool],
     suffix: str,
 ) -> None:
     from mrfoundry.app.model_readers import ReaderRegistryProvider
@@ -265,9 +256,32 @@ def test_project_jobs_read_the_model_in_the_background(
     builds.clear()
     reads.clear()
 
-    assert action(window, project)
+    assert window.open_project(project)
     _wait_for_the_job(window)
 
     assert window.project_path == project
     assert builds == [False]
     assert reads == [(suffix.removeprefix("."), False)]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("suffix", [".stl", ".step"])
+def test_the_analysis_of_a_project_reads_the_model_in_its_own_process(
+    window: "MainWindow",
+    builds: list[bool],
+    reads: list[tuple[str, bool]],
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    project = tmp_path / "part.mrcast"
+    assert window.create_project(_model_file(tmp_path, suffix), "mm", project)
+    _wait_for_the_job(window)
+    builds.clear()
+    reads.clear()
+
+    assert window.start_analysis()
+    _wait_for_the_job(window)
+
+    assert window.shown_analysis is not None
+    assert builds == []
+    assert reads == []
