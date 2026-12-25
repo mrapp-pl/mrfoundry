@@ -244,6 +244,10 @@ ENGLISH: Final = Wording(
         "order."
     ),
     trust=("The program cannot say whether the results of {tools} are right for the real casting."),
+    trust_without_result=(
+        "The program cannot say whether a result is right for the real casting. It calculated "
+        "nothing for this question, so no warning about an earlier result is repeated here."
+    ),
     trust_with_warnings=(
         "It warns about them. Read the warnings in this answer before you use the results."
     ),
@@ -485,12 +489,18 @@ ENGLISH: Final = Wording(
             r"values?|analysis) (?:\w+ ){0,3}all right|wrong|ok|okay|fine|good|safe\w*|valid|use|"
             "true|sure"
         ),
-        needs_freezing_statement=r"fr(?:ee|o)z\w*|solidif\w*",
-        needs_trust_statement=r"trust\w*|rely|reliab\w+|dependable|believe",
+        needs_freezing_statement=(
+            r"fr(?:ee|o)z\w*|solidif\w*|(?:stays?|remains?) (?:\w+ )?(?:liquid|molten)|"
+            "sets (?:first|last)"
+        ),
+        needs_trust_statement=(
+            r"trust\w*|rely|reliab\w+|dependable|believe|(?<!all )right|correct|accura\w+|"
+            "confident|ok|okay"
+        ),
         text_around=(
-            "(?:this|that|next|following|previous|last|above) (?:paragraph|text|sentences?|"
-            "lines?|statement)|the following (?:is|are)|always (?:writes?|adds?|says?|shows?|"
-            r"comes?)|formality|(?:this|these)(?: \w+)? (?:applies|apply|concerns?|refers?)"
+            "(?:this|that|next|following|previous) (?:paragraph|text|sentences?|lines?|"
+            "statement)|the following (?:is|are)|always (?:writes?|adds?|says?|shows?|comes?)|"
+            "formality|(?:this|these)(?: points?)? (?:applies|apply|concerns?|refers?)"
         ),
     ),
 )

@@ -888,12 +888,14 @@ def test_the_statement_on_trust_without_a_warning_is_no_yes(fine: ToolContext) -
     assert "no proof" in ENGLISH.trust_without_warnings
 
 
-def test_the_statement_on_trust_needs_a_result_of_this_question(coarse: ToolContext) -> None:
+@pytest.mark.parametrize("answer", ["You can.", "Look.\n\n[[program:trust]]"])
+def test_the_statement_on_trust_tells_that_nothing_was_calculated(
+    coarse: ToolContext, answer: str
+) -> None:
     conversation = Conversation(coarse, "The analysis is done.")
-    conversation.messages.append(UserMessage("Can I trust it?"))
-    answers = [AssistantMessage("[[program:trust]]")] * 2
-    assert conversation.ask(ScriptedProvider(answers)) == REJECTED
-    assert "no call for this question has one" in _program_messages(conversation.messages)
+    conversation.messages.append(UserMessage("Can I trust this modulus?"))
+    result = conversation.ask(ScriptedProvider([AssistantMessage(answer)]))
+    assert _statement(result) == ENGLISH.trust_without_result
 
 
 def test_the_statement_on_trust_ignores_the_warnings_of_earlier_questions(

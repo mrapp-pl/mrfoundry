@@ -178,7 +178,7 @@ class ReferenceProblem(StrEnum):
     PLACE = "place"
     PLACE_OF_COMPARISON = "place_of_comparison"
     PLACE_OF_STATEMENT = "place_of_statement"
-    NO_RESULT = "no_result"
+    OTHER_TEXT = "other_text"
     GLUED = "glued"
     TOO_LONG = "too_long"
 
@@ -224,9 +224,9 @@ _EXPLANATIONS: Final = {
         "after it, do not announce it with a colon, and do not write about other parts of the "
         "answer"
     ),
-    ReferenceProblem.NO_RESULT: (
-        "speaks of results, and no call for this question has one; call the tool of the result "
-        "first"
+    ReferenceProblem.OTHER_TEXT: (
+        "speaks about another part of the answer, which has a statement of the program; leave it "
+        "out"
     ),
     ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
@@ -350,10 +350,9 @@ def resolve_answer(
     answer = answer.replace("\r\n", "\n")
     question = user_texts[-1] if user_texts else ""
     # Whatever the model writes: "the riser in zone A" answers "which riser freezes last?" too.
-    if is_question_about_freezing(question, wording) and FREEZING_STATEMENT not in answer:
+    if is_question_about_freezing(question, wording) and f"[[{FREEZING_STATEMENT}]]" not in answer:
         answer += f"\n\n[[{FREEZING_STATEMENT}]]"
-    has_result = any(_has_result(record) for record in log.records[first_call:])
-    if has_result and is_question_about_trust(question, wording) and TRUST_STATEMENT not in answer:
+    if is_question_about_trust(question, wording) and f"[[{TRUST_STATEMENT}]]" not in answer:
         answer += f"\n\n[[{TRUST_STATEMENT}]]"
     pieces = _REFERENCE_RE.split(answer) if len(answer) <= MAX_ANSWER_LENGTH else []
     if not pieces or len(pieces) // 2 > MAX_REFERENCES:
@@ -384,11 +383,16 @@ def resolve_answer(
         findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
     typed = re.sub(r"[\[\]]", " ", typed)
     findings += text_findings(typed, wording)
+    findings += [
+        ReferenceFinding(ReferenceProblem.BROKEN, name)
+        for name in sorted(PROGRAM_STATEMENTS)
+        if name in typed
+    ]
     if said := verdict(typed, question, wording):
         problem = TextProblem.FREEZING if said.is_about_freezing else TextProblem.TRUST
         findings.append(TextFinding(problem, said.text))
     if PROGRAM_STATEMENTS & set(references) and (word := speaks_about_the_text(typed, wording)):
-        findings.append(ReferenceFinding(ReferenceProblem.PLACE_OF_STATEMENT, word))
+        findings.append(ReferenceFinding(ReferenceProblem.OTHER_TEXT, word))
     if findings:
         return ResolvedAnswer((), tuple(dict.fromkeys(findings)))
     note = Segment(SegmentKind.NOTE, wording.note)
@@ -538,7 +542,7 @@ class _Resolver:
         records = [record for record in self._current if record.tool_name != COMPARE_VALUES]
         used = {record.tool_name for record in records if _has_result(record)}
         if not used:
-            raise _RejectedError(ReferenceProblem.NO_RESULT)
+            return Segment(SegmentKind.STATEMENT, words.trust_without_result)
         has_failure = any(record.tool_name not in used for record in records)
         warnings = [
             warning

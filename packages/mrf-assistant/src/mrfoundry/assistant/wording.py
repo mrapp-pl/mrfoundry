@@ -175,6 +175,8 @@ class Wording:
     trust: str
     """That the program cannot say whether the results of ``{tools}`` are right:
     ``[[program:trust]]``. One or two of the next three follow."""
+    trust_without_result: str
+    """The same when no tool gave a result for the question."""
     trust_with_warnings: str
     trust_with_failures: str
     """When a tool for the same question gave no result."""

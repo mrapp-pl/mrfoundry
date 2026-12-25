@@ -96,6 +96,7 @@ INVENTED = Wording(
     grid_check="Du kradoj",
     no_freezing_times="nul friga",
     trust="ne savi {tools}.",
+    trust_without_result="ne savi, sen kalkulo.",
     trust_with_warnings="vidi atentojn.",
     trust_with_failures="unu sen rezulto.",
     trust_without_warnings="nihil.",
@@ -1333,9 +1334,23 @@ def test_the_program_adds_its_statement_when_the_question_needs_it(
 
 
 def test_no_statement_is_added_to_another_answer() -> None:
-    for question in ("What is the volume?", "Can I trust this modulus?"):
-        resolved = resolve_answer("Look.", log=CallLog(), wording=ENGLISH, user_texts=(question,))
-        assert [part.kind for part in resolved.segments] == [
-            SegmentKind.MODEL_TEXT,
-            SegmentKind.NOTE,
-        ]
+    texts = ("Can I trust it?", "What is the volume?")
+    resolved = resolve_answer("Look.", log=CallLog(), wording=ENGLISH, user_texts=texts)
+    assert [part.kind for part in resolved.segments] == [SegmentKind.MODEL_TEXT, SegmentKind.NOTE]
+
+
+@pytest.mark.parametrize("name", ["program:freezing", "program:trust"])
+def test_the_bare_name_of_a_statement_is_rejected(name: str) -> None:
+    question = ("Which riser freezes last? Can I trust it?",)
+    resolved = resolve_answer(f"See {name}.", log=CallLog(), wording=ENGLISH, user_texts=question)
+    assert ReferenceFinding(ReferenceProblem.BROKEN, name) in resolved.findings
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["I cannot tell. These moduli refer to the zones.", "Please see the last line of the panel."],
+)
+def test_an_added_statement_rejects_no_honest_answer(answer: str) -> None:
+    question = ("Can I trust this modulus?",)
+    resolved = resolve_answer(answer, log=CallLog(), wording=ENGLISH, user_texts=question)
+    assert resolved.is_accepted
