@@ -294,7 +294,7 @@ Three things to check in your own model:
 
 - **The heat loss of the open top.** The metal loses heat only through the coefficient you give. Radiation is not modeled, and hot metal can lose much more heat by radiation than by convection. If the coefficient does not include it, the riser freezes sooner than calculated.
 - **The height of the mold.** `mold_above_open_top_m` says how far the mold stands above the open top; 0 means level. If you leave it out, the mold stands higher by the sand thickness, and the calculated freezing time of a riser that is really level with the mold is too short. If the mold is level with the top, also give the heat loss of its upper side, as in the example (`Side.Z_MAX` when up is +z). Without it the calculated times are too long, so the riser looks better than it is. See [Open tops](solidification-workflow.md#open-tops).
-- **The position of the bodies.** A riser that does not touch the casting gives no error and no warning. It is calculated as a separate block in the sand.
+- **The position of the bodies.** A riser that does not touch the casting gives a warning, not an error. It is calculated as a separate block in the sand, unless the gap is so small that the voxel grid closes it; the warning says which of the two happened.
 
 ## 4. The estimate
 
@@ -366,7 +366,7 @@ for warning in run.warnings:
 fictitious_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k: fictitious_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 fictitious_alloy_on_chill.heat_transfer_coefficient_w_per_m2_k: fictitious_alloy_on_chill.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 open_metal_surface_area_m2: 0.0014 m2 of metal surface is open; insulating and exothermic covers are not modeled, only the condition given for the surface. Radiation is not modeled either, and it takes much of the heat that hot open metal loses: unless the given condition includes it, the metal freezes sooner than calculated
-heated_mold_layer_voxels: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 2.1 voxels thick when the last metal became solid, and at least 4 are needed. In test cases with fictitious materials the last solidification time was then too long by up to 22 %. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. In the last case, and in a mold that conducts several times better when hot, the error can be larger. Regions that are solid earlier are less exact. Try voxels of about 0.0027 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+heated_mold_layer_voxels: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 2.1 voxels thick when the last metal became solid, and at least 4 are needed. In 112 test cases with fictitious materials and a layer of 2 to 3 voxels the last solidification time was up to 31 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.0027 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
 ```
 
 The last warning is about the voxels of 5 mm: the grid is too coarse, as section 5 says.

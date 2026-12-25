@@ -1272,17 +1272,21 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `area`, `flow` and `velocity` are then `null`. It also has the
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
-  marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
-  with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
+  marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
+  (the `path` of the model file in the project and its `sha256`) and `program` (`build_commit` and
+  `app_version`) say what the result belongs to: two versions of a model with the same file name
+  have different hashes. There is no date, so the same project, inputs and program give the same
+  file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
   `--force`, so that the result cannot replace another project. When the file cannot be written,
   nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
-  as the terminal, with the project name, the inputs with their sources and validity ranges, and
-  the limits of the model. The page says that the model is not validated against measured pours and
-  that the calculation is not stored in the project. A result without a pour time gives a page too.
-  The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
+  as the terminal, with the project name, the model file with its SHA-256, the inputs with their
+  sources and validity ranges, the limits of the model, and the build commit and the app version of
+  the program that wrote the page. The page says that the model is not validated against measured
+  pours and that the calculation is not stored in the project. A result without a pour time gives a page too.
+  A warning about an ingate velocity has rounded numbers there. The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
   file.
 - `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
   report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,
@@ -1387,7 +1391,7 @@ voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
 estimate time steps: at most 48000 of 0.02083 s
-estimate duration: at most about 14.52 s on this computer
+estimate duration: at most about 11.47 s on this computer
 result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 stored: nothing is stored in the project
@@ -1401,7 +1405,7 @@ last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
 warnings: 4, 1 of them printed before the run
 warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
-warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In test cases with fictitious materials the last solidification time was then too long by up to 190 %. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. In the last case, and in a mold that conducts several times better when hot, the error can be larger. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
 wrote cube.h5
 ```
 
@@ -1660,7 +1664,8 @@ note per parameter lists the pours left out of its calibration and `sample_count
 reason. The result line then ends with the number of notes, for example `, 1 note(s)`. Both
 commands warn about a draft profile. For a released profile whose content no longer matches its
 stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
-With any other `error:` line, either command exits with status 1 as well.
+With any other `error:` line, either command exits with status 1 as well. An error of the argument
+parser is different: usage text and exit status 2 ([Exit codes and errors](#exit-codes-and-errors)).
 
 The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
 real foundry data):
@@ -1821,7 +1826,12 @@ convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT afte
 an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
 instead of going on with the next command; the shell reports the exit status as 130.
 
-An error is one line on stderr, starting with `error:` (`mrf solidify` adds one line for each missing input). Examples with their exit codes:
+An error that a command reports starts with `error:` on stderr and is normally one line; for a
+damaged project file, the details can follow on more lines, and `mrf solidify` adds one line for
+each missing input. An error of the
+argument parser (exit code 2) is the usage text and then a line that starts with the program name,
+`mrf: error:`, or with the command as well, such as `mrf import: error:`. Examples with their exit
+codes:
 
 ```text
 $ mrf import nofile.stl -o x.mrcast

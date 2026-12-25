@@ -375,10 +375,18 @@ def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
 
 
 def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> None:
-    """How the volume was taken and what error the modulus can have from it."""
-    from mrfoundry.app.modulus_text import modulus_texts, volume_count_reason, volume_is_counted
+    """How the volume was taken and what error the modulus can have from it.
 
-    if record.modulus is None:
+    Nothing without a modulus record or without a voxel in the casting.
+    """
+    from mrfoundry.app.modulus_text import (
+        has_volume,
+        modulus_texts,
+        volume_count_reason,
+        volume_is_counted,
+    )
+
+    if record.modulus is None or not has_volume(record.modulus):
         return
     counted = volume_is_counted(record.modulus, record.warnings)
     text = volume_method_text(counted, volume_count_reason(record.warnings))

@@ -176,6 +176,7 @@ All quantities are SI. Nothing here is a physical constant.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -1137,6 +1138,7 @@ def hot_spot_convergence(
     min_prominence_m: float | None = None,
     min_voxels_across_wall: float | None = None,
     parallel: int = 1,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> HotSpotConvergence:
     """Find the hot spots at spacing h and h/2 and compare the two sets (module docstring).
 
@@ -1152,6 +1154,8 @@ def hot_spot_convergence(
             :func:`~mrfoundry.analysis.convergence.convergence_study`).
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transform does not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        check_cancelled: Called before each grid, before the hot spots of each grid and before
+            the comparison; raises to stop.
 
     Returns:
         The study with the comparison of the hot spots.
@@ -1176,9 +1180,16 @@ def hot_spot_convergence(
         alignment=alignment,
         min_voxels_across_wall=min_voxels_across_wall,
         parallel=parallel,
+        check_cancelled=check_cancelled,
     )
+    if check_cancelled is not None:
+        check_cancelled()
     coarse = find_hot_spots(study.coarse.field, min_prominence_m=min_prominence_m)
+    if check_cancelled is not None:
+        check_cancelled()
     fine = find_hot_spots(study.fine.field, min_prominence_m=min_prominence_m)
+    if check_cancelled is not None:
+        check_cancelled()
     return HotSpotConvergence(
         study=study,
         comparison=compare_hot_spots(coarse, fine),
