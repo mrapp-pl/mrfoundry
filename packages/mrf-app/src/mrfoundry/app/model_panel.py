@@ -254,9 +254,9 @@ class ModelPanel(QDockWidget):
         The volume comes from the mesh; it is meaningful only for a watertight surface with
         consistently oriented, outward normals and no overlapping bodies. The import checks
         (``check_surface_mesh``) report the other cases as warnings, which are used here:
-        the volume is withheld after an inconsistent orientation, inverted normals or
-        overlapping bodies, because the signed mesh volume is then wrong. The quantities are
-        read once per result (:meth:`_mesh_numbers`).
+        the volume is withheld after an inconsistent orientation, inverted normals,
+        overlapping bodies or a surface that runs through itself, because the signed mesh volume
+        is then wrong. The quantities are read once per result (:meth:`_mesh_numbers`).
         """
         numbers = self._mesh_numbers()
         if numbers is None or not numbers.is_watertight:

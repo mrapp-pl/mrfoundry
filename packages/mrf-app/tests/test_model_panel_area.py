@@ -248,9 +248,10 @@ def test_a_body_that_runs_through_itself_withholds_the_area(
     ("block_at_mm", "note"),
     [
         ((-20, 0, 0), _WITHHELD),  # around the start of the bar
+        ((-40, 0, 0), _SELF_CROSSING),  # against its flat start
         ((-20, 200, 0), _SELF_CROSSING),  # clear of it
     ],
-    ids=["overlapping", "apart"],
+    ids=["overlapping", "touching", "apart"],
 )
 def test_two_bodies_of_which_one_runs_through_itself_give_one_reason(
     panel: ModelPanel, tmp_path: Path, block_at_mm: tuple[float, float, float], note: str
