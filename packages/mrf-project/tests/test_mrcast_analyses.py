@@ -324,3 +324,15 @@ def test_modulus_is_older_than_a_newer_method_version() -> None:
     assert not old.is_older_than("1")
     assert not _modulus(version="3").is_older_than("2")
     assert not _modulus(version="draft").is_older_than("2")
+
+
+def test_analysis_is_older_than_a_newer_version() -> None:
+    def older(version: str, current: str) -> bool:
+        return _record().model_copy(update={"version": version}).is_older_than(current)
+
+    assert older("4", "5")
+    assert older("9", "10")  # compared as numbers, not as text
+    assert not older("5", "5")
+    assert not older("6", "5")
+    assert not older("draft", "5")
+    assert not older("4", "draft")

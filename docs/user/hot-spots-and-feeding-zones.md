@@ -131,7 +131,8 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 `k` within 0.1 %. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry
-stays in the list).
+stays in the list). The app and the `mrf` command say when a field is that old (see
+[Results of an older version](#results-of-an-older-version)).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
@@ -358,6 +359,24 @@ other zone that exists on one grid only is listed, and the result is then `not f
 the distances were not measured to the surface, only the first point is checked, and a warning says
 so too. An agreement does not show that there is no second way of nearly the same width.
 
+## Results of an older version
+
+A project keeps the distance field of the version that computed it. When that version of the distance
+analysis is older than the one of your program, the numbers are still shown, with a notice: "The
+distance field was computed with an older version of the distance analysis (v4, current v5); run the
+analysis again." It stands in the **Distance field** panel, the **Feeding zones** panel, `mrf info`,
+`mrf hot-spots` and the report. Run **Analyze** again (or `mrf analyze`), and it is gone for the new
+analysis.
+
+Take it seriously before you change a casting:
+
+- "The radii of the hot spots and necks can differ from those of a new analysis."
+- With feeding routes: "The deficits come from the old distance field, so the padding of the necks can
+  be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a field of
+  version 4 gives a padding of 11.11 mm, a new one on the same grid 13 mm. The drawing gives 13 mm.
+- With the convergence check: "The check calculates new distance fields with the current version, so its
+  numbers cannot be compared with those of the stored field."
+
 ## In the desktop app
 
 **Start.** Run **Analyze** first, so that a distance field is shown, then choose
@@ -396,6 +415,8 @@ opens at the bottom of the window. It shows:
 - the label "Not stored in the project yet: these results are lost when the analysis changes or
   the project is closed." (Polish: "Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie
   analizy lub zamknięciu projektu.");
+- for a distance field of an older version, the notice about it (see
+  [Results of an older version](#results-of-an-older-version));
 - the summary "Feeding zones: \<count>. Minimum prominence of a hot spot: \<threshold> mm. \<volumes>
   Computed in \<seconds> s.", where "The volumes of the zones are exact." or "The volumes of the zones
   are counted in whole voxels (see the warnings)." says [how they were taken](#how-the-volume-is-taken);

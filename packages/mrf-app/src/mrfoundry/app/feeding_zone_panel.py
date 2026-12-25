@@ -63,6 +63,14 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.app.distance_text import (
+    advises_padding,
+    convergence_notice,
+    distance_field_notice,
+    outdated_analysis_version,
+    padding_notice,
+    radii_notice,
+)
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
@@ -71,6 +79,7 @@ from mrfoundry.app.feeding_zone_rows import (
     length_mm_text,
     neck_rows,
     position_mm_texts,
+    without_old_volume_check,
     without_repeated_wall,
     zone_rows,
 )
@@ -90,7 +99,7 @@ from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
 )
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisRecord, AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -229,6 +238,7 @@ class FeedingZonePanel(QDockWidget):
         )
         self._analysis: FeedingZoneAnalysis | None = None
         self._stored_warnings: tuple[AnalysisWarning, ...] = ()
+        self._record: AnalysisRecord | None = None
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._busy = False
@@ -245,6 +255,8 @@ class FeedingZonePanel(QDockWidget):
         layout.addWidget(self.method_label)
         self.stored_label = self._label(body)
         layout.addWidget(self.stored_label)
+        self.old_field_label = self._label(body)
+        layout.addWidget(self.old_field_label)
         self.summary_label = self._label(body)
         layout.addWidget(self.summary_label)
         self.markers_check = QCheckBox(body)
@@ -362,15 +374,18 @@ class FeedingZonePanel(QDockWidget):
         self,
         analysis: FeedingZoneAnalysis | None,
         stored_warnings: Iterable[AnalysisWarning] = (),
+        record: AnalysisRecord | None = None,
     ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
         ``stored_warnings`` are those of the distance-field analysis ``analysis`` was
-        computed from; they are listed before its own.
+        computed from; they are listed before its own. ``record`` is the stored entry of that
+        analysis, or ``None`` without a project; the panel says when an older version made it.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
         self._stored_warnings = tuple(stored_warnings)
+        self._record = record
         self._convergence = None
         self._routes = None
         self.zone_table.clearSelection()
@@ -480,6 +495,9 @@ class FeedingZonePanel(QDockWidget):
         self.neck_table.setAccessibleName(self.tr("Necks between touching zones"))
         self.method_label.setText(self.method_text())
         self.stored_label.setText(self.stored_text())
+        old_field = self.old_field_text()
+        self.old_field_label.setText(old_field)
+        self.old_field_label.setVisible(bool(old_field))
         self.markers_check.setText(self.tr("Show mar&kers in the 3D view"))
         self.markers_check.setToolTip(
             self.tr(
@@ -534,6 +552,11 @@ class FeedingZonePanel(QDockWidget):
             "changes or the project is closed."
         )
 
+    def old_field_text(self) -> str:
+        """Return the notice for a distance field of an older version; empty for a current one."""
+        notice = distance_field_notice(self._record)
+        return "" if notice is None else f"{notice} {radii_notice()}"
+
     def summary_text(self) -> str:
         """Return the number of zones, the prominence threshold, how the volumes were taken and
         the time."""
@@ -570,7 +593,10 @@ class FeedingZonePanel(QDockWidget):
         analysis = self._analysis
         if analysis is None:
             return ""
-        stored = without_repeated_wall(self._stored_warnings, analysis.warnings)
+        modulus = None if self._record is None else self._record.modulus
+        stored = without_repeated_wall(
+            without_old_volume_check(self._stored_warnings, modulus), analysis.warnings
+        )
         return self._warning_lines(
             [
                 *((warning, None) for warning in stored),
@@ -730,6 +756,8 @@ class FeedingZonePanel(QDockWidget):
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
+        if outdated_analysis_version(self._record) is not None:
+            lines.append(convergence_notice())
         lines.append(self.stored_text())
         subjects = self._convergence_subjects(result)
         lines.append(
@@ -759,6 +787,8 @@ class FeedingZonePanel(QDockWidget):
                     unfed=_ZONE_LIST_SEPARATOR.join(str(z) for z in result.unfed_zones) or MISSING,
                 )
             )
+        if outdated_analysis_version(self._record) is not None and advises_padding(result):
+            lines.append(padding_notice())
         lines.append(self.stored_text())
         return "\n".join(lines)
 

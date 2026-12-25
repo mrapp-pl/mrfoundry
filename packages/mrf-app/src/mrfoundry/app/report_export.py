@@ -15,6 +15,7 @@ import os
 import stat
 from pathlib import Path
 
+from mrfoundry.app.distance_text import current_analysis_version
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.app.path_checks import path_exists, path_is_file
@@ -201,6 +202,7 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
         project_sha256=project_sha256,
         for_print=fmt == "pdf",
         current_modulus_version=current_modulus_version(),
+        current_analysis_version=current_analysis_version(),
     )
 
 

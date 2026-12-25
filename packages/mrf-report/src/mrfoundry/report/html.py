@@ -112,6 +112,11 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
 )
 
+# The same for the version of the distance analysis.
+_CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_current_analysis_version", default=None
+)
+
 # SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
 # by member name. Several analyses usually refer to the same (often large) model file, and the
 # summary, each analysis section and the hash table all show its hash; the cache hashes every
@@ -126,10 +131,12 @@ def render_project_file(
     *,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
+    ``for_print``, ``current_modulus_version`` and ``current_analysis_version`` are passed to
+    :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -152,6 +159,7 @@ def render_project_file(
         project_sha256=hashlib.sha256(content).hexdigest(),
         for_print=for_print,
         current_modulus_version=current_modulus_version,
+        current_analysis_version=current_analysis_version,
     )
 
 
@@ -161,6 +169,7 @@ def render_html(
     project_sha256: str,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -175,15 +184,18 @@ def render_html(
     ``current_modulus_version`` is the modulus method version of the calling program. A stored
     modulus with an older version gets a note to run the analysis again; the report package
     does not depend on the analysis package, so the caller passes the version. ``None`` (the
-    default) adds no note.
+    default) adds no note. ``current_analysis_version`` is the same for the version of the
+    distance analysis and the stored distance field.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
+    analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
+        _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
@@ -317,6 +329,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
+        *_distance_field_note(record),
         *_modulus_rows(record.modulus, record.warnings),
         (
             "Voxels required across the wall",
@@ -1203,6 +1216,20 @@ def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWa
     if any((w.quantity or "").startswith(prefix) for w in warnings):
         return "counted in whole voxels (the warnings give the reason)"
     return "exact, from the part of every voxel that is metal"
+
+
+def _distance_field_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    """The row for a distance field of an older version of the analysis; none for a current one."""
+    current = _CURRENT_ANALYSIS_VERSION.get()
+    if current is None or not record.is_older_than(current):
+        return []
+    return [
+        (
+            "Distance field note",
+            f"computed with an older version of the distance analysis (v{_e(record.version)}, "
+            f"current v{_e(current)}); run the analysis again",
+        )
+    ]
 
 
 def _modulus_rows(

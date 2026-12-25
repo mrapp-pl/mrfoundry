@@ -435,6 +435,15 @@ class AnalysisWarning(_FiniteFrozenModel):
         return self
 
 
+def _version_order(stored: str, current: str) -> int | None:
+    """Negative when ``stored`` is older than ``current``, 0 when they are equal, positive when it
+    is newer; ``None`` when one of them is not a whole number, so they cannot be compared."""
+    try:
+        return int(stored) - int(current)
+    except ValueError:
+        return None
+
+
 class ModulusRecord(_FiniteFrozenModel):
     """Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).
 
@@ -476,10 +485,8 @@ class ModulusRecord(_FiniteFrozenModel):
         Versions are whole numbers written as text (``"1"``, ``"2"``). A version that is not a
         whole number cannot be compared and is never reported as older.
         """
-        try:
-            return int(self.version) < int(current_version)
-        except ValueError:
-            return False
+        order = _version_order(self.version, current_version)
+        return order is not None and order < 0
 
 
 class AnalysisRecord(_FiniteFrozenModel):
@@ -548,6 +555,15 @@ class AnalysisRecord(_FiniteFrozenModel):
     @classmethod
     def _results_under_results_dir(cls, value: str | None) -> str | None:
         return None if value is None else _file_under(value, RESULTS_DIR, "results file")
+
+    def is_older_than(self, current_version: str) -> bool:
+        """Whether the analysis was run with an older version than ``current_version``.
+
+        The versions are compared as in :meth:`ModulusRecord.is_older_than`. This is the version
+        of the distance analysis; the modulus has a version of its own.
+        """
+        order = _version_order(self.version, current_version)
+        return order is not None and order < 0
 
 
 class Project(_FiniteFrozenModel):

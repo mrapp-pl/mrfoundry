@@ -46,6 +46,11 @@ Every neck line says how much smaller and larger than the printed radius the tru
 because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.
 neck_radius_uncertainty_m`), or that this is not known.
 
+A field stored by an older version of the distance analysis is read as it is. A ``distance field
+note:`` line then says so, a ``convergence note:`` line that the check calculates new fields, and a
+``padding note:`` line, repeated on stderr next to the advice to pad the necks, that the padding can
+be too small (:mod:`mrfoundry.app.distance_text`).
+
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
 table (four significant digits, no exponent; a position is rounded to at most half the voxel
@@ -187,9 +192,17 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
+    from mrfoundry.app.distance_text import (
+        CONVERGENCE_NOTE,
+        PADDING_NOTE,
+        RADII_NOTE,
+        advises_padding,
+        distance_field_note,
+    )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
+        without_old_volume_check,
         without_repeated_wall,
         zone_rows,
     )
@@ -253,7 +266,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
     messages = _distinct_messages(
-        without_repeated_wall(record.warnings, result.warnings),
+        without_repeated_wall(
+            without_old_volume_check(record.warnings, record.modulus), result.warnings
+        ),
         imported.warnings,
         result.warnings,
         convergence.warnings if convergence is not None else (),
@@ -261,6 +276,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         route_comparison.warnings if route_comparison is not None else (),
     )
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
+    field_note = distance_field_note(record)
+    if field_note is not None:
+        print(f"distance field note: {field_note}; {RADII_NOTE}", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
     print(f"zones: {len(result.zones)}", file=out)
     spacing_m = result.hot_spots.field.grid.spacing_m
@@ -280,14 +298,22 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print("k = r / M is a number for comparison only, not a classification", file=out)
     print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
+    old_padding = field_note is not None and routes is not None and advises_padding(routes)
     if convergence is not None:
         _print_convergence(convergence, out)
+        if field_note is not None:
+            print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
     if routes is not None:
         _print_routes(routes, out)
+        if old_padding:
+            print(f"padding note: {PADDING_NOTE}", file=out)
     if route_comparison is not None:
         _print_route_comparison(route_comparison, out)
     for message in messages:
         print(f"warning: {message}", file=err)
+    if old_padding:
+        # The advice to pad the necks is a warning, so it can be all that a terminal shows.
+        print(f"note: {PADDING_NOTE}", file=err)
     if cell_limit_error is not None:
         # not raised: main() flushes stdout, which now holds results, only when a code is returned
         print(f"error: {_convergence_cell_limit_text(cell_limit_error)}", file=err)

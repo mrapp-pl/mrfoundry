@@ -481,6 +481,10 @@ line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
 It is absent for a current modulus and for an analysis without a modulus.
 
+The distance analysis has a version of its own. A stored analysis of an older one gets a line right
+after its `max distance:` line, for example
+`distance field note: computed with an older version of the distance analysis (v4, current v5); run the analysis again (mrf analyze)`.
+
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
 engineer's workflow, in step order, after everything above: the same states the desktop app's
 workflow steps panel shows (see [the eleven workflow steps](user/workflow-steps.md)), read only
@@ -710,6 +714,15 @@ because of the voxel grid. These are limits for any shape of neck, not estimates
 at most half a voxel diagonal can also come from two parts that do not touch; the line then says
 that the grid cannot tell whether the zones are connected here. When the distances were not
 measured to the surface, the line says `uncertainty not known` instead.
+
+When an older version of the distance analysis stored the field, the command still reads it, and a
+`distance field note:` line below the first one says so, with both versions. The radii of the hot
+spots and necks can then differ from those of a new analysis: run `mrf analyze` again. With
+`--convergence` a `convergence note:` line adds that the check calculates new fields, so its numbers
+cannot be compared with those of the stored field. Where a warning advises to pad the necks, a
+`padding note:` line below the routes, and a `note:` on stderr below the warnings, say that the
+padding can be too small. A warning about the voxel volume that belongs to a modulus of an older
+method is not repeated here: the command checks the volume itself.
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
 and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2

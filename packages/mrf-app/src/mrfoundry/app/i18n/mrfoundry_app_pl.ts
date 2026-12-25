@@ -183,6 +183,25 @@
     </message>
 </context>
 <context>
+    <name>DistanceText</name>
+    <message>
+        <source>The distance field was computed with an older version of the distance analysis (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Pole odległości obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The radii of the hot spots and necks can differ from those of a new analysis.</source>
+        <translation>Promienie gorących węzłów i przewężeń mogą się różnić od tych z nowej analizy.</translation>
+    </message>
+    <message>
+        <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
+        <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
+    </message>
+    <message>
+        <source>The deficits come from the old distance field, so the padding of the necks can be too small.</source>
+        <translation>Niedobory pochodzą ze starego pola odległości, więc pogrubienie przewężeń (naddatek technologiczny) może być za małe.</translation>
+    </message>
+</context>
+<context>
     <name>ErrorTexts</name>
     <message>
         <source>Not enough memory. Try a coarser resolution or close other programs.</source>

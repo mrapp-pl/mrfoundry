@@ -288,6 +288,7 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    from mrfoundry.app.distance_text import distance_field_note
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
@@ -331,6 +332,9 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             file=out,
         )
     print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
+    field_note = distance_field_note(record)
+    if field_note is not None:
+        print(f"{indent}distance field note: {field_note}", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
     stored_version = outdated_modulus_version(record.modulus)
     if stored_version is not None:

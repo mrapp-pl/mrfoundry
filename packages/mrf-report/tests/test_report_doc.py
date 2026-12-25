@@ -115,6 +115,7 @@ def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool 
         project_sha256=hashlib.sha256(b"").hexdigest(),
         for_print=for_print,
         current_modulus_version="2",
+        current_analysis_version="1000",  # any stored version is older
     )
 
 

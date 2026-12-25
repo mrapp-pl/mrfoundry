@@ -155,6 +155,7 @@ def test_the_panels_build_their_empty_labels_off_the_tab_chain(qapp: QApplicatio
 _FEEDING_ZONE_LABELS = (
     "method_label",
     "stored_label",
+    "old_field_label",
     "summary_label",
     "necks_label",
     "warnings_label",
