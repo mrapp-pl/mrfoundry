@@ -179,20 +179,20 @@ Memory
 ------
 
 The attribution keeps no array of the surface samples, only a running sum of the area per
-region. The sample points, their areas, their voxels, the labels around them and the
-internal-surface test are computed for at most ``_CHUNK`` samples at a time (a parameter of
+region. The sample points, their areas, their voxels, the labels around them and the test for
+second copies of a face are computed for at most ``_CHUNK`` samples at a time (a parameter of
 :mod:`mrfoundry.mesh.surface_attribution`), and the 27 voxels around a point are visited one
 after the other. The label array is used as given, without a copy (a boolean mask as a
 ``uint8`` view, so :func:`casting_modulus` copies nothing); checking it and counting the
 contact area take a few one-byte arrays of the grid.
 So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
-strips of long, thin triangles (some 20 MB), plus the surface mesh rebuilt for the
-internal-surface test, which grows with the triangles, not with the samples (and the answers
-handed on for the tested voxels of the triangles split over several blocks, 9 bytes
-each, and the pairs of triangles of different shells in one plane, 8 bytes each, found and
-tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x
-300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 13 MB; the same plate as two touching bodies of
-150 x 300 x 4 voxels, so that the internal-surface test runs: 14 MB.
+strips of long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt
+and cut where they meet, which grows with the triangles, not with the samples (and the pairs of
+triangles of different shells in one plane, 8 bytes each, found and tested at most ``_CHUNK``
+pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
+0.55e6 cells): 14 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that the
+surface is cut: 32 MB. Two balls of 8,096 triangles each in one place, whose facets
+all cross: 240 MB.
 
 The volume takes the memory of some arrays of about a million cells, whatever the size of the
 grid (:mod:`mrfoundry.mesh.volume_attribution`, "Memory").
@@ -276,7 +276,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "9"
+MODULUS_METHOD_VERSION: Final = "10"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -286,7 +286,8 @@ of the surface by their area; version 6 keeps bodies that share a complete edge 
 gives the right area for more bodies that were joined and separated the wrong way round;
 version 8 takes the volume from the exact volume fractions of the voxels instead of their number
 (module docstring, "Volume"); version 9 keeps the metal and the surface of separate bodies with
-their own voxels (:mod:`mrfoundry.mesh.body_parts`)."""
+their own voxels (:mod:`mrfoundry.mesh.body_parts`); version 10 cuts the surface
+of bodies that overlap or touch exactly where they meet, instead of testing it at sample points."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
