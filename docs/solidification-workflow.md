@@ -25,7 +25,7 @@ run = run_solidification(
 )
 ```
 
-`prepare_solidification` takes the same arguments except `observers`, `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those three. Give it `check_cancelled` and `report_stage` again: it does not remember them.
+`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
 
 ## Inputs
 
@@ -123,8 +123,8 @@ check.warnings  # of the comparison, only here
 ```
 
 - Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning. If the run raises an error, do not use the observers: they may be empty, hold an earlier run, or hold this one. The only exception is `ObserverFailedError`, see below.
-- The memory of the observers is part of the estimate and counts for `RunLimits`. So `prepare_solidification` takes the observers, and `PreparedSolidification.run` uses those. `Niyama` counts 37 bytes for each voxel of the domain, sand included, and 56 more for each metal voxel. `LiquidRegions` counts 25 bytes for each voxel of the box around the metal and one for each voxel of the domain; it can need more when a large part of the metal becomes solid within one step. The estimated duration is that of a run without observers.
-- An observer of your own needs a method `memory_bytes(domain)` that returns the most memory it holds at one time. Without it there is a `TypeError` before the grid is made.
+- The memory of the observers is part of the estimate and counts for `RunLimits`. So `prepare_solidification` takes the observers, and `PreparedSolidification.run` uses those. `Niyama` counts 37 bytes for each voxel of the domain, sand included, and 56 more for each metal voxel. `LiquidRegions` counts 25 bytes for each voxel of the box around the metal and one for each voxel of the domain; it can need more when a large part of the metal becomes solid between two of its labelings (`every_steps`), or when the metal is in very many small separate parts. The estimated duration is that of a run without observers.
+- An observer of your own needs a method `memory_bytes(domain)` that returns the most memory it holds at one time, as a whole number. Without the method there is a `TypeError` before the grid is made.
 - Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time. The estimate is that for the steps of the run; the real one also counts the curves up to the end time. It is too high because the solver and the observers do not need their most at the same time.
 
   | Casting | Voxels (metal) | Observers | Peak memory of the arrays | Estimate | More time |

@@ -23,9 +23,10 @@ called when the steps end with an error, whoever raised it, so an observer witho
 have already finished. An observer hears nothing of a run that is refused before ``start``, and
 then still holds what it had. So use an observer only after its run has returned a result.
 
-``mrfoundry.workflow.run_solidification`` differs in one point: when ``finish`` raises or its report
-cannot be used, the other observers still finish, and the ``ObserverFailedError`` that reaches the
-caller carries the finished run.
+``mrfoundry.workflow.run_solidification`` differs in two points. An observer needs one more method,
+``memory_bytes(domain)``, for the estimate of the run (``mrfoundry.workflow.EstimatedObserver``).
+And when ``finish`` raises or its report cannot be used, the other observers still finish, and the
+``ObserverFailedError`` that reaches the caller carries the finished run.
 
 One observer object can serve one run after the other: ``start`` begins anew.
 """

@@ -1777,14 +1777,15 @@ def test_the_memory_of_the_estimate_counts_the_observers(sand_m: float, name: st
 
 def test_a_memory_limit_can_refuse_a_run_because_of_its_observers() -> None:
     niyama = niyama_observer()
-    given = inputs(settings=UNTIL_SOLID)
+    given = inputs()  # few steps, so that the curves need less memory than the observer
     run_solidification(CUBE.mesh, given, observers=[niyama])
     before = niyama.result
     without = prepare_solidification(CUBE.mesh, given).estimate.memory_bytes
     limits = RunLimits(max_memory_bytes=without)
     prepare_solidification(CUBE.mesh, given, limits=limits)
-    with pytest.raises(RunRefusedError, match="bytes of memory"):
+    with pytest.raises(RunRefusedError, match="bytes of memory") as caught:
         run_solidification(CUBE.mesh, given, limits=limits, observers=[niyama])
+    assert caught.value.estimate.time_steps is None  # refused before the trial takes memory
     assert niyama.result is before  # a refused run leaves an observer as it was
 
 
@@ -2774,6 +2775,42 @@ def test_a_cancelled_run_does_not_finish_its_observers() -> None:
     # Not the regions of the run before.
     with pytest.raises(RuntimeError, match="no complete run"):
         _ = regions.result
+
+
+class Telling(Recorder):
+    """Says that it needs ``memory``, or raises it."""
+
+    def __init__(self, memory: Any) -> None:
+        super().__init__("telling", [])
+        self._memory = memory
+
+    def memory_bytes(self, domain: MaterialDomain) -> int:
+        if isinstance(self._memory, Exception):
+            raise self._memory
+        return cast(int, self._memory)
+
+
+def test_a_memory_that_numpy_counted_can_be_saved(tmp_path: Path) -> None:
+    plain = prepare_solidification(CUBE.mesh, inputs()).estimate.memory_bytes
+    for memory in (np.int64(200), np.uint8(200)):
+        run = run_solidification(CUBE.mesh, inputs(), observers=[Telling(memory)])
+        assert type(run.estimate.memory_bytes) is int
+        assert run.estimate.memory_bytes == plain + 200
+        provenance = saved(run, tmp_path).workflow_provenance
+        assert provenance is not None
+        assert provenance["estimate"]["memory_bytes"] == plain + 200
+
+
+@pytest.mark.parametrize("memory", [None, "5", 5.0, math.nan, math.inf, -1, True, np.array(5)])
+def test_a_memory_that_is_no_whole_number_is_an_error_before_the_run(memory: Any) -> None:
+    with pytest.raises(ValueError, match="'telling' must return a whole number of bytes"):
+        prepare_solidification(CUBE.mesh, inputs(), observers=[Telling(memory)])
+
+
+def test_an_error_of_memory_bytes_names_the_observer() -> None:
+    with pytest.raises(LookupError) as caught:
+        prepare_solidification(CUBE.mesh, inputs(), observers=[Telling(LookupError("x"))])
+    assert caught.value.__notes__ == ["raised by memory_bytes of the observer 'telling'"]
 
 
 class Failing(Recorder):

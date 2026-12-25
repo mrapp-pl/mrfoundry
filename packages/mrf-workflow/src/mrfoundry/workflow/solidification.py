@@ -88,8 +88,8 @@ Observers
 the times and temperatures. Their warnings are in the ``warnings`` of the run, their settings in its
 provenance; their results are read from the observers once the run has returned. A run that is
 stopped finishes them. If the run raises, do not use the observers: they may be empty, hold an
-earlier run, or hold this one. The estimate and the limits count neither their time nor their
-memory.
+earlier run, or hold this one. The estimate and the limits count their memory, for which each needs
+the method of :class:`EstimatedObserver`, but not their time.
 
 An observer that raises during the steps ends the run without a result, as in the solver; the error
 says in a note which observer it was and at what time of the run. One that raises after the last
@@ -138,7 +138,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Context
 from enum import StrEnum
 from functools import partial
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -1023,7 +1023,7 @@ def prepare_solidification(
         RunRefusedError: the estimate is above a limit.
         mrfoundry.mesh.errors.CellLimitError: the grid or the domain has too many cells.
         ValueError: an input cannot be used, the project has no casting model, or two observers
-            share a name.
+            share a name, or an observer gives a memory that is not a whole number of bytes.
         TypeError: a project is given without ``registry``, or an observer is a class instead of an
             object or does not say how much memory it needs.
         mrfoundry.core.profile.ProfileResolutionError: the profile gives no clear answer.
@@ -1665,6 +1665,21 @@ def _checked_observers(observers: Sequence[EstimatedObserver]) -> tuple[Estimate
     return observers
 
 
+def _observer_memory_bytes(observer: EstimatedObserver, domain: MaterialDomain) -> int:
+    """The memory an observer says it needs, as an ``int`` that the results file can store."""
+    try:
+        given: object = observer.memory_bytes(domain)
+    except Exception as error:
+        _add_note(error, f"raised by memory_bytes of the observer {observer.name!r}")
+        raise
+    if not isinstance(given, Integral) or isinstance(given, bool) or given < 0:
+        raise ValueError(
+            f"memory_bytes of the observer {observer.name!r} must return a whole number of bytes, "
+            f"at least 0, not {given!r}"
+        )
+    return int(given)
+
+
 def _check_callable(**functions: object) -> None:
     """A wrong callback is an error before the grid is made, not after it."""
     for name, function in functions.items():
@@ -1749,7 +1764,7 @@ def _estimate(
         cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
         + (0 if domain.body_ids is None else domain.body_ids.nbytes)
-        + sum(observer.memory_bytes(domain.domain) for observer in observers)
+        + sum(_observer_memory_bytes(observer, domain.domain) for observer in observers)
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
