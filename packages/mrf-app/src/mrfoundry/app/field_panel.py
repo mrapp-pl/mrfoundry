@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -63,7 +63,11 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
+    UNTURNED_TRIANGLES_QUANTITY,
     outdated_analysis_version,
+    predates_triangle_repair,
+    turned_since_stored,
+    without_unturned_triangles,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -99,6 +103,7 @@ from mrfoundry.core.units import (
     format_significant,
     m_to_mm,
 )
+from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.fill_check import (
     SURFACE_ORIENTATION_QUANTITY,
     THIN_SECTION_QUANTITY,
@@ -320,6 +325,7 @@ class FieldPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ShownAnalysis | None = None
+        self._import_warnings: tuple[ImportWarning, ...] = ()
         self.import_warning_text: Callable[[str], str | None] | None = None
         """Translates the code of an import warning (set by the window), or ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -379,9 +385,16 @@ class FieldPanel(QDockWidget):
         """The shown analysis, or ``None``."""
         return self._result
 
-    def set_result(self, result: ShownAnalysis | None) -> None:
-        """Show the controls for ``result`` (or clear them), starting at the middle layer."""
+    def set_result(
+        self, result: ShownAnalysis | None, import_warnings: Iterable[ImportWarning] = ()
+    ) -> None:
+        """Show the controls for ``result`` (or clear them), starting at the middle layer.
+
+        ``import_warnings`` are those of reading the model now. They tell whether the import turns
+        triangles that it did not turn when an older version stored ``result``.
+        """
         self._result = result
+        self._import_warnings = tuple(import_warnings)
         self._reset_slider()
         self.retranslate_ui()
 
@@ -506,6 +519,13 @@ class FieldPanel(QDockWidget):
                     "run the analysis again."
                 ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
             )
+        if predates_triangle_repair(analysis.record):
+            lines.append(
+                self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                )
+            )
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
@@ -622,12 +642,20 @@ class FieldPanel(QDockWidget):
         )
 
     def warnings_text(self) -> str:
-        """Return the analysis warnings, or a note that there are none."""
+        """Return the analysis warnings, or a note that there are none.
+
+        Nothing is said when every warning is left out as needless next to the notice of
+        :meth:`info_text`: the analysis did have warnings.
+        """
         if self._result is None:
             return ""
-        warnings = self._result.warnings
-        if not warnings:
+        if not self._result.warnings:
             return self.tr("No warnings.")
+        warnings = without_unturned_triangles(
+            self._result.warnings, self._result.record, self._import_warnings
+        )
+        if not warnings:
+            return ""
         lines = [self.tr("Warnings:")]
         lines += [f"• {self.warning_message(warning)}" for warning in warnings]
         return "\n".join(lines)
@@ -732,6 +760,13 @@ class FieldPanel(QDockWidget):
                 "the necks, the feeding routes and the padding advice taken from it can be wrong. "
                 "Run the analysis again."
             ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
+        if warning.quantity == UNTURNED_TRIANGLES_QUANTITY:
+            return self.tr(
+                "The analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
+                "at import, and the model has such triangles: the modulus, the hot spots, the "
+                "feeding zones, the necks, the feeding routes and the padding advice can be wrong. "
+                "Run the analysis again."
+            )
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
             return self.tr(
@@ -802,6 +837,19 @@ class FieldPanel(QDockWidget):
                 "from the volume of the model by {deviation} %, so walls thinner than a voxel "
                 "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(deviation=self.number(f"{100.0 * warning.value:+.1f}"))
+        if (
+            warning.quantity == UNRESOLVED_SURFACE_QUANTITY
+            and warning.value is not None
+            and self._result is not None
+            and turned_since_stored(self._result.record, self._import_warnings)
+        ):
+            # The warning about the triangles, which the text below refers to, is left out.
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby. The triangles that faced the wrong way can "
+                "be the cause, so run the analysis again first. If the new analysis gives this "
+                "warning too, give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
@@ -868,7 +916,8 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
             # Only the overlap gives a (not positive) reference volume; inconsistently oriented
-            # triangles give none.
+            # triangles give none. "Parts" are separate bodies, or parts of one body that runs
+            # through itself: the warning does not tell which.
             if warning.value is None:
                 return self.tr(
                     "The solidification modulus cannot be checked: the triangles of the surface "
@@ -876,8 +925,8 @@ class FieldPanel(QDockWidget):
                     "and the voxel volume has no reference volume. Repair the model."
                 )
             return self.tr(
-                "The solidification modulus cannot be checked: the bodies of the model overlap, "
-                "and the voxel grid counts more overlap than the bodies have volume, so the voxel "
+                "The solidification modulus cannot be checked: parts of the model overlap, "
+                "and the voxel grid counts more overlap than the parts have volume, so the voxel "
                 "volume has no reference volume. Repair the model or give a finer voxel spacing."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
@@ -1198,11 +1247,13 @@ class FieldPanel(QDockWidget):
                 height=self.mm(height) if height is not None else "?",
             )
         if warning.quantity == FILL_VOLUME_QUANTITY:
+            # Also for one body that runs through itself, as with the modulus above.
             return self.tr(
-                "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
-                "effective head computed from them, are not those of the casting. If a body inside "
-                "another one is meant as a void, its normals must point into the void; do not "
-                "merge it. Merge the other bodies in CAD if they form one casting."
+                "Parts or voids of the model overlap or are turned inside out, so the volumes of "
+                "the fill profile, and an effective head computed from them, are not those of the "
+                "casting. If a part inside the metal is meant as a void, its normals must point "
+                "into the void; do not merge it. Join the other parts that overlap into one solid "
+                "in CAD if they form one casting, or repair a part that is turned inside out."
             )
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(

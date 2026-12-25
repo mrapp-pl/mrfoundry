@@ -348,10 +348,15 @@ def _print_analysis_notes(
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
-    from mrfoundry.app.analysis_version_text import outdated_analysis_version
+    from mrfoundry.app.analysis_version_text import (
+        newer_analysis_version,
+        outdated_analysis_version,
+        predates_triangle_repair,
+    )
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
+        newer_modulus_version,
         outdated_modulus_version,
     )
     from mrfoundry.app.wall_text import (
@@ -366,6 +371,20 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
             f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    if predates_triangle_repair(record):
+        print(
+            f"{indent}analysis note: stored before the program turned triangles that face the "
+            "wrong way at import; the modulus, the hot spots and the necks can be wrong; run the "
+            "analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_analysis = newer_analysis_version(record)
+    if newer_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
+            f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
             file=out,
         )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -405,6 +424,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_modulus = newer_modulus_version(record.modulus)
+    if newer_modulus is not None:
+        print(
+            f"{indent}modulus note: computed with a newer version of mrFOUNDRY (modulus method "
+            f"v{newer_modulus}, this program v{current_modulus_version()}); update mrFOUNDRY",
             file=out,
         )
     _print_modulus_volume(record, out, indent)
