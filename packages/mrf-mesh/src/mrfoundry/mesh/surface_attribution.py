@@ -98,14 +98,15 @@ riser flush with a side of the casting it reaches into), both copies lie on the 
 the material, but the metal cools through that surface once. Only the copy of the shell
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
-on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal. That is the
-offset of the material test of :func:`material_surface`, which leaves out the copies that lie
-deeper, so two copies count at no distance (issue #2684). Only the cut surface is looked at, so of
-many copies next to each other the first that is not inside another one always counts. The
-triangles of earlier shells in the same plane as a triangle are found once, from the
-triangles, allowing for the tilt that rounding gives the normal of a long, narrow triangle
-(:data:`_COPLANAR_SEARCH_RADIUS`). Example:
-the riser of the example above reaching 50 mm into the cube, its four sides flush with
+on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal. That is some
+way above the offset of the material test of :func:`material_surface`, which leaves out the copies
+that lie deeper, so of two bodies one copy counts at any distance (issue #2684). Only the cut
+surface is looked at, so of many copies next to each other the first that is not inside another
+one always counts. Voids that overlap are not covered: farther apart than this, the surface of each
+counts (issue #2685). The triangles of earlier shells in the same plane as a triangle are found
+once, from the triangles, allowing for the tilt that rounding gives the normal of a long, narrow
+triangle (:data:`_COPLANAR_SEARCH_RADIUS`). Example: the riser of the example above reaching 50 mm
+into the cube, its four sides flush with
 those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both outer surfaces.
 
 Memory
@@ -211,12 +212,13 @@ _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) -
 # surface is cut only where there is such a pair. A numerical parameter, not a physical constant.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
-# on a triangle of another shell (module docstring, "Internal surface"). A little above the offset
-# of the material test of material_surface: of two copies farther apart, that test leaves out the
-# deeper one. Below the offset, both pass it and only the first counts. Between the two limits, the
-# deeper one is left out and is no partner of the other, which counts. A numerical tolerance, not
-# a physical constant.
-_COINCIDENT_FRACTION: Final = 1.001 * CONTACT_FRACTION
+# on a triangle of another shell (module docstring, "Internal surface"). Of two copies farther apart
+# than the offset of the material test of material_surface, that test leaves out the deeper one. It
+# tests a piece of a triangle at its center, so where one copy is tilted, a piece that stays can be
+# a few offsets deep at a corner: up to as many as it has corners. The limit is above that. A real
+# plate or gap is not that thin (3 micrometers for a casting of 0.3 m). A numerical tolerance, not a
+# physical constant.
+_COINCIDENT_FRACTION: Final = 10.0 * CONTACT_FRACTION
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
