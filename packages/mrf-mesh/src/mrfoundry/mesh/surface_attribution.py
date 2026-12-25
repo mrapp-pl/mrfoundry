@@ -1090,11 +1090,18 @@ def attribute_label_arrays(
     parts = () if joined is None else body_parts(grid, label_arrays, joined[0])
     if not parts:
         return _attribute(grid, label_arrays, surface)
+    is_divided = [divides_the_casting(grid, labels) for labels in label_arrays]
+    divided = [labels for labels, split in zip(label_arrays, is_divided, strict=True) if split]
+    undivided = [
+        labels for labels, split in zip(label_arrays, is_divided, strict=True) if not split
+    ]
     by_part = [
-        _attribute(part.grid, [part.labels(labels) for labels in label_arrays], part.surface)
+        _attribute(part.grid, [part.labels(labels) for labels in divided], part.surface)
         for part in parts
     ]
-    return tuple(_together(areas) for areas in zip(*by_part, strict=True))
+    of_divided = iter([_together(areas) for areas in zip(*by_part, strict=True)])
+    of_undivided = iter(_attribute(grid, undivided, surface) if undivided else ())
+    return tuple(next(of_divided if split else of_undivided) for split in is_divided)
 
 
 def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
