@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spots import (
@@ -788,6 +790,55 @@ def test_an_unknown_overlap_warns_that_the_volume_was_not_checked() -> None:
     result = _checked_the_unavailable(casting, turned)
     (warning,) = (w for w in result.warnings if w.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY)
     assert "not consistently oriented" in warning.message
+
+
+def _with_turned_triangles(solid: trimesh.Trimesh, turned: int) -> SurfaceMesh:
+    faces = np.asarray(solid.faces).copy()
+    faces[:turned] = faces[:turned, ::-1]
+    return SurfaceMesh.from_arrays(np.asarray(solid.vertices), faces)
+
+
+def _block(turn_rad: float) -> trimesh.Trimesh:
+    # The turned triangles reach from the middle of the block, so each changes the volume.
+    block: trimesh.Trimesh = trimesh.creation.box(extents=(0.1, 0.06, 0.03)).subdivide()
+    axis = np.array([1.0, 2.0, 3.0]) / math.sqrt(14.0)
+    block.vertices = Rotation.from_rotvec(turn_rad * axis).apply(block.vertices)
+    return block
+
+
+@pytest.mark.parametrize("turned", [1, 3])
+@pytest.mark.parametrize(
+    ("solid", "spacing_m", "volume_rtol"),
+    [
+        pytest.param(_block(0.0), 0.002, 1e-9, id="block on the grid"),
+        pytest.param(_block(0.6), 0.004, 0.02, id="block across the grid"),
+        # Coarse: in whole voxels the volume is 6 % too large.
+        pytest.param(
+            trimesh.creation.icosphere(subdivisions=3, radius=0.03), 0.006, 0.07, id="sphere"
+        ),
+    ],
+)
+def test_a_single_body_with_turned_triangles_warns_that_it_was_not_checked(
+    solid: trimesh.Trimesh, spacing_m: float, volume_rtol: float, turned: int
+) -> None:
+    # Issue #2521: the grid holds the body whichever way its triangles face, but the volume
+    # enclosed by the surface is not its volume. A correct modulus was compared with it and
+    # called unreliable.
+    mesh = _with_turned_triangles(solid, turned)
+    assert mesh.volume_m3 != pytest.approx(solid.volume, rel=1e-6)
+    casting = analyze_casting_model(mesh, spacing_m)
+    assert casting.modulus.volume_m3 == pytest.approx(solid.volume, rel=volume_rtol)
+    assert casting.modulus.reference_volume_m3 is None
+    result = _checked_the_unavailable(casting, mesh)
+    for warnings in (casting.modulus.warnings, result.warnings):
+        # The volume is counted in whole voxels, and nothing calls the modulus unreliable.
+        assert {w.quantity for w in warnings} == {
+            "modulus_volume_counted_unknown_orientation",
+            MODULUS_REFERENCE_VOLUME_QUANTITY,
+        }
+        (warning,) = (w for w in warnings if w.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY)
+        assert "not consistently oriented" in warning.message
+        assert "overlap" not in warning.message
 
 
 def test_more_overlap_on_the_grid_than_body_volume_warns() -> None:
