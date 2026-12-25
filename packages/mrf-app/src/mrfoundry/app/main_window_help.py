@@ -20,6 +20,7 @@ from PySide6.QtCore import QCoreApplication, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
+from mrfoundry.app.error_texts import plain_box_text
 from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.notices import NOTICES_NAME
@@ -98,9 +99,11 @@ def show_user_guide(window: "MainWindow") -> None:
             QMessageBox.warning(
                 window,
                 QCoreApplication.translate("MainWindow", "User guide"),
-                QCoreApplication.translate(
-                    "MainWindow", "The user guide is missing: {path}"
-                ).format(path=guide_dir),
+                plain_box_text(
+                    QCoreApplication.translate(
+                        "MainWindow", "The user guide is missing: {path}"
+                    ).format(path=guide_dir)
+                ),
             )
             return
         if window.help_viewer is not None:  # the guide moved: drop the old window
@@ -152,8 +155,10 @@ def _show_not_opened(window: "MainWindow", title: str, path: str) -> None:
     QMessageBox.warning(
         window,
         title,
-        QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
-            path=path
+        plain_box_text(
+            QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
+                path=path
+            )
         ),
     )
 

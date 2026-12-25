@@ -64,7 +64,11 @@ def test_cli_builds_the_registry_of_the_composition_root() -> None:
     registry = build_registry()
     assert registry.suffixes == frozenset({".stl", ".step", ".stp"})
     assert isinstance(registry.reader_for("a.stl"), StlReader)
-    assert isinstance(registry.reader_for("a.STP"), StepReader)
+    # The STEP reader is a stand-in that loads mrfoundry.cad (OCP) only when it reads a file.
+    step_reader = registry.reader_for("a.STP")
+    assert step_reader.name == StepReader.name
+    assert step_reader.suffixes == StepReader.suffixes
+    assert step_reader.declares_units == StepReader.declares_units
     # ADR 0008: no reader is discovered through package entry points.
     assert not metadata.entry_points(group="mrfoundry.geometry.readers")
 
@@ -459,6 +463,27 @@ def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_pat
     assert "thinnest-wall estimate are unreliable" in analyzed.stderr
     # The spacing was given, so the grid follows a thinnest wall only without --spacing-mm.
     assert _hint(analyzed.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
+
+
+def test_analyze_hints_at_the_repair_of_an_unknown_orientation(tmp_path: Path) -> None:
+    # Issue #2520: half of the casting block faces the wrong way, so the overlap is empty.
+    block = trimesh.creation.box(bounds=[[0, 0, 0], [120, 80, 40]])
+    riser = trimesh.creation.box(bounds=[[30, 10, 0], [90, 70, 120]])
+    vertices = np.vstack([block.vertices, riser.vertices])
+    faces = np.vstack([block.faces, riser.faces + len(block.vertices)])
+    faces[:6] = faces[:6, ::-1]
+    model = tmp_path / "block.stl"
+    trimesh.Trimesh(vertices, faces, process=False).export(model, file_type="stl")
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "4", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "warning: the voxel volume was not checked against the model" in analyzed.stderr
+    (hint,) = [line for line in analyzed.stderr.splitlines() if line.startswith("hint:")]
+    assert "repair the orientation of the triangles in CAD first" in hint
+    assert "--spacing-mm" not in hint
 
 
 def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Path) -> None:

@@ -932,7 +932,7 @@ def test_no_text_is_clipped_after_a_language_change_in_the_open_dialog(
 def test_on_a_low_screen_focus_starts_on_the_first_checkbox_and_shows_on_the_texts(
     window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
     from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
@@ -952,14 +952,22 @@ def test_on_a_low_screen_focus_starts_on_the_first_checkbox_and_shows_on_the_tex
     QTest.keyClick(dialog.spacing_check, Qt.Key.Key_Tab)
     assert _focused(qapp, dialog) is area
     with_focus = dialog.grab().toImage()
-    dialog.wall_check.setFocus()
+    # With the keyboard: after setFocus() the style draws no focus frame at all.
+    QTest.keyClick(area, Qt.Key.Key_Backtab)
+    assert _focused(qapp, dialog) is dialog.spacing_check
     area.verticalScrollBar().setValue(0)
-    margin = area.geometry().adjusted(-3, -3, 3, 3)
     without_focus = dialog.grab().toImage()
-    row = [with_focus.pixel(x, margin.top()) for x in range(margin.left(), margin.right())]
-    assert row != [
-        without_focus.pixel(x, margin.top()) for x in range(margin.left(), margin.right())
+    changed = [
+        QPoint(x, y)
+        for x in range(with_focus.width())
+        for y in range(with_focus.height())
+        if with_focus.pixel(x, y) != without_focus.pixel(x, y)
     ]
+    # The frame is around the texts: on all four sides, and nothing changes farther out.
+    frame = area.geometry().adjusted(-3, -3, 3, 3)
+    assert {point.x() for point in changed} >= {frame.left(), frame.right()}
+    assert {point.y() for point in changed} >= {frame.top(), frame.bottom()}
+    assert [point for point in changed if not frame.contains(point)] == []
     dialog.close()
 
 

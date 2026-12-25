@@ -55,9 +55,9 @@ Limits
   not in it, so the true value lies mostly below it, most for a metal that conducts heat well. A
   riser sized from it is then larger than needed.
 * The more sides walls join, the less surface the block has, and the more its modulus is too high.
-  For a cube of 40 mm around the crossing of three plates, all of 6, 10 or 14 mm, it was 37 to 58 %
-  above our solver for the poor conductor and 94 to 102 % above it for the good one. That of the
-  zone was 15 to 50 % below the solver.
+  For a cube of 40 mm around the crossing of three plates, all of 4, 8 or 12 mm, it was 22 to 34 %
+  above our solver for the poor conductor and 70 to 79 % above it for the good one; for a cube of
+  48 mm and plates of 20 mm 78 % and 117 %. That of the zone was 19 to 63 % below the solver.
 * Only the modulus is that of the thick part. The volume that the riser feeds stays that of the
   whole zone.
 * No warning is no proof that the modulus of the zone fits its thick part.
@@ -67,6 +67,7 @@ All quantities are SI.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -83,6 +84,7 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     _body_grid,
     _steepest_ascent_codes,
+    zone_list_text,
 )
 from mrfoundry.analysis.modulus import RegionModulus, _region_moduli
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -95,10 +97,12 @@ from mrfoundry.mesh.volume_attribution import VolumeAttribution, attribute_volum
 __all__ = [
     "MAX_BLOCK_MODULUS_RATIO",
     "ZONE_BLOCK_MODULUS_QUANTITY",
+    "ZONE_BLOCK_ZONES_QUANTITY",
     "ZonesAndBlocks",
     "attribute_zones_and_blocks",
     "block_moduli",
     "block_modulus_warning",
+    "blocks_modulus_warning",
     "zone_blocks",
 ]
 
@@ -121,6 +125,11 @@ MAX_BLOCK_MODULUS_RATIO: Final = 1.1
 """Largest modulus of the block, as a multiple of the modulus of the zone, without a warning.
 Our own choice, well above the 4.1 % that plain solids reach (module docstring); not a physical
 constant."""
+
+ZONE_BLOCK_ZONES_QUANTITY: Final = "zone_block_zones"
+"""Quantity of the one warning for the thick parts of many zones
+(:data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS`); its value is the largest
+excess of the modulus of a thick part over that of its zone, as a fraction."""
 
 ZONE_BLOCK_MODULUS_QUANTITY: Final = "zone_block_modulus"
 """Quantity name of the warning that the thick part of a zone has a clearly higher modulus than
@@ -377,5 +386,37 @@ def block_modulus_warning(
             "thick part, so use the modulus of the thick part for the riser; that is usually on "
             "the safe side and can make the riser larger than needed, much larger where walls join "
             "the thick part on several sides; the volume to feed stays that of the whole zone"
+        ),
+    )
+
+
+def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleWarning:
+    """The one warning for all zones of ``moduli_m``: for the label of every zone that has the
+    warning of :func:`block_modulus_warning`, the modulus of the zone and that of its block.
+
+    It does not list the moduli of the thick parts; each zone keeps its own warning with its value.
+    """
+    excess = {zone: block_m / zone_m - 1.0 for zone, (zone_m, block_m) in moduli_m.items()}
+    worst = max(excess, key=lambda zone: excess[zone])
+    more_text, limit_text = outside_limit_texts(
+        excess[worst] * 100.0,
+        (MAX_BLOCK_MODULUS_RATIO - 1.0) * 100.0,
+        side="above",
+        value_spec=".0f",
+        limit_spec=".0f",
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=ZONE_BLOCK_ZONES_QUANTITY,
+        value=excess[worst],
+        valid_range=ValidityRange(min=0.0, max=MAX_BLOCK_MODULUS_RATIO - 1.0, unit="1"),
+        message=(
+            f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
+            "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
+            f"{limit_text} % higher, up to {more_text} % in zone {worst}; a riser sized from the "
+            "modulus of the zone can freeze before the thick part, so use the modulus of the thick "
+            "part for the riser; that is usually on the safe side and can make the riser larger "
+            "than needed, much larger where walls join the thick part on several sides; "
+            "the volume to feed stays that of the whole zone"
         ),
     )

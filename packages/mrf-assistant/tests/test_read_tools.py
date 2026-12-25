@@ -35,6 +35,7 @@ from mrfoundry.assistant.provider import (
 )
 from mrfoundry.assistant.read_tools import (
     INCONSISTENT_MODULUS_CODE,
+    OLD_DISTANCE_ANALYSIS_CODE,
     OLD_MODULUS_METHOD_CODE,
     OLDER_ANALYSIS_CODE,
     OTHER_VALUES_CODE,
@@ -217,16 +218,27 @@ def test_codes_and_quantities_of_the_program_are_known(
     assert all(re.fullmatch(r"[a-z0-9_]+", name) for name in PROGRAM_QUANTITIES)
 
 
-def test_the_quantity_of_the_thick_part_warning_is_known(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("bosses", "quantity"), [(1, "zone_block_modulus"), (5, "zone_block_zones")]
+)
+def test_the_quantities_of_the_thick_part_warnings_are_known(
+    tmp_path: Path, bosses: int, quantity: str
+) -> None:
     solid = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.12, 0.12, 0.008)), ((0.04, 0.04, 0.0), (0.08, 0.08, 0.04))]
+        [
+            ((0.0, 0.0, 0.0), (0.05 * bosses, 0.05, 0.006)),
+            *(
+                ((0.013 + 0.05 * n, 0.013, 0.0), (0.037 + 0.05 * n, 0.037, 0.024))
+                for n in range(bosses)
+            ),
+        ]
     )
     _write_project(tmp_path, SurfaceMesh.from_arrays(solid.vertices, solid.faces), analyze=False)
     path = tmp_path / "part.mrcast"
     run_distance_analysis(path, 0.002, registry=STL_ONLY)
     context = ToolContext(loaded=load_project(path), readers=STL_ONLY)
     quantities = {warning.quantity for warning in _run(context, "feeding_zones").warnings}
-    assert "zone_block_modulus" in quantities
+    assert quantity in quantities
     assert quantities - {None} <= PROGRAM_QUANTITIES
 
 
@@ -448,6 +460,19 @@ def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None
     ]
     assert OLD_MODULUS_METHOD_CODE not in codes[0]
     assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
+
+
+@pytest.mark.parametrize("tool", ["modulus_and_hot_spots", "feeding_zones"])
+def test_field_of_an_older_analysis_has_a_warning(dumbbell: ToolContext, tool: str) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    old = analysis.model_copy(update={"version": "4"})
+    codes = [
+        [w.code for w in _run(context, tool).warnings]
+        for context in (dumbbell, _with_analyses(dumbbell, old))
+    ]
+    assert OLD_DISTANCE_ANALYSIS_CODE not in codes[0]
+    assert codes[1].count(OLD_DISTANCE_ANALYSIS_CODE) == 1
+    assert OLD_DISTANCE_ANALYSIS_CODE in PROGRAM_WARNING_CODES
 
 
 @pytest.mark.parametrize(
@@ -2487,7 +2512,8 @@ def _broken(code: ImportWarningCode) -> SurfaceMesh:
         case ImportWarningCode.NOT_WATERTIGHT:
             faces = faces[1:]
         case ImportWarningCode.INCONSISTENT_WINDING:
-            faces[0] = faces[0][::-1]
+            # Half of the triangles: the import turns only a clear minority.
+            faces[: len(faces) // 2] = faces[: len(faces) // 2, ::-1]
         case ImportWarningCode.INVERTED:
             faces = faces[:, ::-1]
         case ImportWarningCode.OVERLAPPING_SHELLS:
