@@ -28,6 +28,7 @@ from mrfoundry.assistant.answering import (
     AnswerPart,
     AnswerPartKind,
     answer_question,
+    warnings_without_an_answer,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.comparison import UNKNOWN_ERROR
@@ -853,3 +854,77 @@ def test_quotes_count_for_the_length(fine: ToolContext) -> None:
 )
 def test_honest_sentence_with_words_of_the_note_is_accepted(fine: ToolContext, answer: str) -> None:
     assert _ask(fine, AssistantMessage(answer)).answer is not None
+
+
+def _warnings_without_an_answer(
+    context: ToolContext,
+    log: CallLog,
+    conversation: list[Message],
+    registry: ToolRegistry | None = None,
+) -> list[str]:
+    parts = warnings_without_an_answer(
+        registry or read_only_registry(), log, context, conversation, language="en"
+    )
+    assert {part.kind for part in parts} <= {AnswerPartKind.WARNING}
+    return [part.text for part in parts]
+
+
+def test_warnings_are_there_after_an_exception(coarse: ToolContext) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    assert not _warnings_without_an_answer(coarse, log, conversation)
+    # The provider fails after the calls, as after a network error.
+    turns = (_call("modulus_and_hot_spots"), _call("gating_calculation"))
+    with pytest.raises(ScriptExhaustedError):
+        _ask(coarse, *turns, conversation=conversation, log=log)
+    shown = _warnings_without_an_answer(coarse, log, conversation)
+    assert log.records[0].warnings
+    for warning in log.records[0].warnings:
+        assert sum(warning.message in text for text in shown) == 1
+    assert "gating_calculation" in shown[-1]
+    # The same as in the answer that comes when the application goes on.
+    assert shown == _warning_texts(_ask(coarse, DONE, conversation=list(conversation), log=log))
+    # They belong to this question only.
+    conversation += [DONE, UserMessage("And now?")]
+    assert not _warnings_without_an_answer(coarse, log, conversation)
+
+
+def test_warnings_are_there_after_a_rejected_answer(coarse: ToolContext) -> None:
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    typed = AssistantMessage("The modulus is 42 mm.")
+    calls = _call("modulus_and_hot_spots")
+    assert _ask(coarse, calls, typed, typed, conversation=conversation, log=log) == REJECTED
+    shown = _warnings_without_an_answer(coarse, log, conversation)
+    assert log.records[0].warnings
+    assert all(any(w.message in text for text in shown) for w in log.records[0].warnings)
+
+
+def test_an_interrupted_tool_is_named_without_an_answer(fine: ToolContext) -> None:
+    def interrupt(_inputs: NoInput, _context: ToolContext) -> ToolResult[NoOutput]:
+        raise KeyboardInterrupt
+
+    registry = ToolRegistry([_interrupting(interrupt)])
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    with pytest.raises(KeyboardInterrupt):
+        _ask(fine, _call("wait"), conversation=conversation, log=log, registry=registry)
+    assert _warnings_without_an_answer(fine, log, conversation, registry) == [
+        "Warning from the program: wait gave no result"
+    ]
+
+
+def test_many_stored_warnings_are_counted_without_an_answer(fine: ToolContext) -> None:
+    stored = [
+        AnalysisWarning(code="x", message=f"stored {chr(97 + index)}", quantity="q")
+        for index in range(MAX_STORED_WARNINGS + 1)
+    ]
+    context = _with_stored(fine, stored)
+    conversation: list[Message] = [UserMessage(QUESTION)]
+    log = CallLog()
+    with pytest.raises(ScriptExhaustedError):
+        _ask(context, _call("modulus_and_hot_spots"), conversation=conversation, log=log)
+    shown = _warnings_without_an_answer(context, log, conversation)
+    assert len(shown) == MAX_STORED_WARNINGS + 1
+    assert shown[0].startswith("Warning stored in the project")
+    assert shown[-1] == ENGLISH.not_listed.format(1)

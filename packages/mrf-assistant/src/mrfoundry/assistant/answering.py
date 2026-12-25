@@ -72,6 +72,7 @@ __all__ = [
     "AnswerPartKind",
     "AnsweredQuestion",
     "answer_question",
+    "warnings_without_an_answer",
 ]
 
 MAX_ANSWER_LINES: Final = 100
@@ -204,7 +205,7 @@ class AnsweredQuestion:
     stop_reason: StopReason
     answer: Answer | None
     """``None`` unless the reason is :attr:`~mrfoundry.assistant.tool_loop.StopReason.ANSWERED`.
-    Then show the results and the warnings in the call log instead."""
+    Then show the results in the call log and :func:`warnings_without_an_answer` instead."""
 
 
 def answer_question(
@@ -226,7 +227,8 @@ def answer_question(
 
     The other arguments are those of :func:`~mrfoundry.assistant.tool_loop.run_tool_loop`. The
     model may quote every message of the engineer in the conversation. After an exception the
-    same conversation can be used to go on.
+    same conversation can be used to go on; the warnings of the calls that ran until then are in
+    :func:`warnings_without_an_answer`.
 
     Raises:
         UnsupportedLanguageError: before the model is asked, if answers in this language cannot
@@ -270,11 +272,6 @@ def answer_question(
         accepted = resolved
         return None
 
-    stored = {
-        logged_warning(warning)
-        for analysis in context.loaded.project.analyses
-        for warning in analysis.warnings
-    }
     result = run_tool_loop(
         provider,
         registry,
@@ -297,7 +294,7 @@ def answer_question(
             accepted,
             log.records[first_call:],
             stand_ins,
-            stored,
+            _stored_warnings(context),
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
@@ -308,10 +305,46 @@ def answer_question(
                 *_checked_states(accepted, log, wording, user_texts),
                 *_grid_checks(log.records[first_call:], wording),
             ],
-            {definition["name"] for definition in registry.definitions()},
+            _tool_names(registry),
             wording,
         ),
     )
+
+
+def warnings_without_an_answer(
+    registry: ToolRegistry,
+    log: CallLog,
+    context: ToolContext,
+    conversation: Sequence[Message],
+    *,
+    language: str,
+) -> tuple[AnswerPart, ...]:
+    """Return the warnings of the calls for the last message of the engineer.
+
+    For a question without an answer: :func:`answer_question` raised an exception or gave
+    ``None``. The warnings are those that an answer would show, with the tools that gave no
+    result. Call it with the same arguments and before the conversation goes on.
+
+    Raises:
+        UnsupportedLanguageError: as :func:`answer_question`.
+    """
+    wording = wording_for(language)
+    calls = log.records[_first_call(conversation, log) :]
+    warnings = _Warnings(calls, _stored_warnings(context), wording)
+    return tuple(_warning_parts(calls, warnings, _tool_names(registry), wording))
+
+
+def _stored_warnings(context: ToolContext) -> set[LoggedWarning]:
+    """Return the warnings of the analyses in the project."""
+    return {
+        logged_warning(warning)
+        for analysis in context.loaded.project.analyses
+        for warning in analysis.warnings
+    }
+
+
+def _tool_names(registry: ToolRegistry) -> set[str]:
+    return {definition["name"] for definition in registry.definitions()}
 
 
 def _replies(conversation: Sequence[Message]) -> list[ToolReply]:
@@ -477,9 +510,22 @@ def _shown(
             kind = AnswerPartKind(segment.kind.value)
             parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
     parts += remarks
-    parts += (
+    parts += _warning_parts(calls, warnings, tool_names, wording)
+    parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
+    return Answer(tuple(part for part in parts if part is not None))
+
+
+def _warning_parts(
+    calls: Sequence[ToolCallRecord],
+    warnings: _Warnings,
+    tool_names: Container[str],
+    wording: Wording,
+) -> list[AnswerPart]:
+    """Return the warnings that were not told yet and the tools that gave no result."""
+    told = (
         warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
     )
+    parts = [part for part in told if part is not None]
     if warnings.left_out:
         text = wording.not_listed.format(warnings.left_out)
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
@@ -503,8 +549,7 @@ def _shown(
                 message = wording.refused.format(tool=name, reason=reason)
             text = wording.program_warning.format(times="", message=message)
             parts.append(AnswerPart(AnswerPartKind.WARNING, text, record.call_id))
-    parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
-    return Answer(tuple(part for part in parts if part is not None))
+    return parts
 
 
 def _entries(resolved: ResolvedAnswer) -> list[tuple[str | None, str]]:
