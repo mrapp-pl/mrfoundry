@@ -174,7 +174,6 @@ from mrfoundry.app.main_window_zones import JOB_HOT_SPOT_CONVERGENCE as JOB_HOT_
 from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS as JOB_HOT_SPOTS
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
-from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.notices import notices_file as notices_file
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.path_checks import path_exists, path_is_dir
@@ -1285,10 +1284,7 @@ class MainWindow(QMainWindow):
         main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
-        loaded = self._loaded_project
-        self.model_panel.set_result(
-            result, unit_assumed=loaded is not None and unit_was_assumed(loaded)
-        )
+        self.model_panel.set_result(result, self._loaded_project)
         self.model_panel.show()
         self._update_actions()
         main_window_mold.show_mold_top(self, turn_view=False)

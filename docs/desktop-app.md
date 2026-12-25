@@ -481,11 +481,12 @@ the app works. The right-click menu does not have them.
 Describes the imported file, one item per line:
 
 - "File": the file name, "Format": STL or STEP.
-- "Length unit of the file": the unit used for the import. It reads "Length unit: mm, assumed" for a
-  project that `mrf import` made from an STL file without `--unit`: the file has no unit and nobody
-  confirmed the millimeters, so check "Size". If it is wrong, import the file again with `--unit`. A
-  project from an older program does not record this. The app itself always asks for the unit of an
-  STL file, so a model opened or a project created in the app does not get this text.
+- "Length unit of the file": the unit used for the import. It reads "Length unit: mm, assumed" when
+  neither the file nor the user gave a unit, so check "Size". That is so for a project that
+  `mrf import` made from an STL file without `--unit`, and for a STEP file that declares no length
+  unit, also when it was opened or made into a project in the app. If the millimeters are wrong,
+  import the file again with `--unit`. A project of an STL file from an older program does not
+  record this. The app itself always asks for the unit of an STL file.
 - "Size": the extent of the model in x, y and z, in millimeters.
 - "Triangles": the number of triangles of the surface.
 - "Watertight: yes/no": whether the surface encloses a volume.

@@ -322,12 +322,9 @@ def test_a_saved_project_is_refreshed_then_unmodified_then_remembered(
 def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, shown: str | None, index: int | None
 ) -> None:
-    from mrfoundry.workflow import IMPORT_STEP_NAME
-
     calls: list[tuple[object, ...]] = []
     project = SimpleNamespace(analyses=("first", "second"))
-    step = SimpleNamespace(name=IMPORT_STEP_NAME, parameters={"unit_assumed": True})
-    loaded: Any = SimpleNamespace(project=project, provenance=SimpleNamespace(steps=[step]))
+    loaded: Any = SimpleNamespace(project=project)
     with monkeypatch.context() as patch:
         patch.setattr(window, "_loaded_project", None)
         patch.setattr(window, "_saved_project", None)
@@ -337,7 +334,7 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
         patch.setattr(panel, "set_project", lambda *args: calls.append(("panel", *args)))
         patch.setattr(steps, "set_project", lambda *args: calls.append(("steps", *args)))
         patch.setattr(
-            window.model_panel, "set_unit_assumed", lambda mark: calls.append(("unit", mark))
+            window.model_panel, "set_project", lambda *args: calls.append(("model", *args))
         )
         patch.setattr(panel, "select", lambda row, *, notify: calls.append(("select", row, notify)))
         window._refresh_project(loaded)
@@ -346,7 +343,7 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
     assert calls == [
         ("panel", project, _PROJECT),
         ("steps", loaded),
-        ("unit", True),
+        ("model", loaded),
         ("select", index, False),
     ]
 

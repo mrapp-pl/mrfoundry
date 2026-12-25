@@ -29,6 +29,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
     SelectableLabel,
@@ -48,6 +49,7 @@ from mrfoundry.geometry import (
     ImportWarning,
     ImportWarningCode,
 )
+from mrfoundry.project import LoadedProject, Project, Provenance
 from mrfoundry.workflow import ImportResult
 
 __all__ = [
@@ -128,6 +130,16 @@ class _MeshNumbers:
         )
 
 
+def _project_of(result: ImportResult) -> LoadedProject:
+    """The project that File > Save as would make of ``result``, with its import step only.
+
+    So a model without a project gets the same texts as the project made from it.
+    """
+    step = result.provenance
+    project = Project(name="-", created_at=step.timestamp, modified_at=step.timestamp)
+    return LoadedProject(project=project, provenance=Provenance(steps=[step]))
+
+
 class ModelPanel(QDockWidget):
     """Dock widget that describes the imported casting model and lists its import warnings.
 
@@ -142,6 +154,8 @@ class ModelPanel(QDockWidget):
         )
         self._result: ImportResult | None = None
         self._unit_assumed = False
+        self._warnings: list[ImportWarning] = []
+        """The import warnings of the model; see :meth:`_read_unit_origin`."""
         self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
         """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -165,24 +179,33 @@ class ModelPanel(QDockWidget):
         self.scroll_area = set_scrollable_body(self, body)
         self.retranslate_ui()
 
-    def set_result(self, result: ImportResult | None, *, unit_assumed: bool = False) -> None:
+    def set_result(self, result: ImportResult | None, loaded: LoadedProject | None = None) -> None:
         """Describe ``result`` (or nothing) and list its import warnings.
 
-        ``unit_assumed`` says that nobody gave the length unit of the model when it was imported.
-        ``result`` cannot tell: for an opened project the model is read again with the unit stored
-        in the project, and only the project's import step knows that it was assumed
-        (:func:`~mrfoundry.app.model_unit.unit_was_assumed`).
+        ``loaded`` is the project that holds the model, if any. Its import step says whether the
+        length unit was assumed; ``result`` cannot, because the model of a project is read again
+        with the unit stored in the project.
         """
         self._result = result
-        self._unit_assumed = unit_assumed
         self._numbers = None  # read again for the new result; do not keep the old mesh
+        self._read_unit_origin(loaded)
         self.retranslate_ui()
 
-    def set_unit_assumed(self, unit_assumed: bool) -> None:
-        """Change the mark of an assumed unit; the model stays the same."""
-        if unit_assumed != self._unit_assumed:
-            self._unit_assumed = unit_assumed
-            self.retranslate_ui()
+    def set_project(self, loaded: LoadedProject) -> None:
+        """Read the origin of the unit again from ``loaded``, which holds the same model."""
+        self._read_unit_origin(loaded)
+        self.retranslate_ui()
+
+    def _read_unit_origin(self, loaded: LoadedProject | None) -> None:
+        """Set whether the unit was assumed, and the warnings that say so."""
+        result = self._result
+        if result is None:
+            self._unit_assumed, self._warnings = False, []
+            return
+        if loaded is None:
+            loaded = _project_of(result)
+        self._unit_assumed = unit_was_assumed(loaded, result)
+        self._warnings = model_import_warnings(loaded, result)
 
     def _mesh_numbers(self) -> _MeshNumbers | None:
         """Return the quantities of the current result, read once per result object."""
@@ -206,11 +229,7 @@ class ModelPanel(QDockWidget):
         self.info_label.set_full_text(self.info_text())
         self.warnings_label.setText(self.warnings_text())
         # The technical (English) details of every warning, for a support request.
-        details = (
-            "\n".join(warning.message for warning in self._result.warnings)
-            if self._result is not None
-            else ""
-        )
+        details = "\n".join(warning.message for warning in self._warnings)
         self.warnings_label.setToolTip(plain_tool_tip(details))
         fit_width_to_body(self.scroll_area)
 
@@ -245,7 +264,7 @@ class ModelPanel(QDockWidget):
         """Return the length unit of the import.
 
         An assumed unit is marked with the words of the gating page and is not called the unit of
-        the file, because the file has none.
+        the file, because the file gives none.
         """
         text = (
             self.tr("Length unit: {unit}, assumed")
@@ -299,10 +318,10 @@ class ModelPanel(QDockWidget):
         """Return the import warnings, or a note that there are none."""
         if self._result is None:
             return ""
-        if not self._result.warnings:
+        if not self._warnings:
             return self.tr("No import warnings.")
         lines = [self.tr("Import warnings:")]
-        lines += [f"• {self.warning_message(warning)}" for warning in self._result.warnings]
+        lines += [f"• {self.warning_message(warning)}" for warning in self._warnings]
         return "\n".join(lines)
 
     def warning_message(self, warning: ImportWarning) -> str:
