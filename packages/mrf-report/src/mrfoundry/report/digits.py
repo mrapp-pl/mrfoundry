@@ -1,7 +1,9 @@
-"""How many digits a position in model coordinates needs next to the height of a casting.
+"""How many digits a number needs next to another one that it must not be mistaken for.
 
-Shared by the gating page of this package and the gating rows of ``mrf-app``, so that the page, the
-terminal and the result panel tell the same levels apart. No conversion happens here: the values
+:func:`level_digits` is for a position in model coordinates next to the height of a casting,
+:func:`pair_digits` for a value next to its limit. Shared by the gating page of this package and
+the gating rows of ``mrf-app``, so that the page, the terminal and the result panel tell the same
+levels, and the same value and limit, apart. No conversion happens here: the values
 are given in the unit they are shown in.
 """
 
@@ -13,7 +15,7 @@ from typing import Final
 
 from mrfoundry.core.units import format_significant
 
-__all__ = ["level_digits"]
+__all__ = ["level_digits", "pair_digits"]
 
 _EXACT_DIGITS: Final = 17
 """Significant digits that tell any two different floats apart."""
@@ -71,3 +73,28 @@ def level_digits(
     if any(max(same) - min(same) >= step for same in same_text.values()):
         digits = [min(_EXACT_DIGITS, count + 1) for count in digits]
     return tuple(digits)
+
+
+def pair_digits(value: float, limit: float, *, min_digits: int = 4) -> int:
+    """Significant digits with which a value and its limit do not read the same.
+
+    ``min_digits``, or the fewest more with which ``format_significant`` writes two different
+    numbers differently. Both must be written with this count, or ``limit`` exactly: then the
+    larger number also reads as the larger one.
+
+    Args:
+        value: The value in the unit it is shown in, after ``display_zero``.
+        limit: The limit in the same unit.
+        min_digits: The fewest digits.
+
+    Returns:
+        The digits for ``format_significant``, at most 17; ``min_digits`` for equal numbers.
+    """
+    digits = min_digits
+    while (
+        value != limit
+        and digits < _EXACT_DIGITS
+        and format_significant(value, digits) == format_significant(limit, digits)
+    ):
+        digits += 1
+    return digits
