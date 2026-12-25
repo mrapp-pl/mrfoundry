@@ -112,8 +112,8 @@ def export_gating_page(window: MainWindow, output: Path) -> bool:
 
 def _page(window: MainWindow, *, for_print: bool) -> str:
     """The page of the shown result. The project and its mold top are those of the result:
-    ``main_window_gating.update_gating`` removes it when they change. The SHA-256 is that of the
-    file the shown mesh was read from."""
+    ``main_window_gating.update_gating`` removes it when they change. The SHA-256 and the
+    length unit are those of the file the shown mesh was read from."""
     request, result = window._gating.shown, window.gating_result_panel.result
     loaded, imported = window._loaded_project, window._import_result
     assert request is not None
@@ -129,6 +129,8 @@ def _page(window: MainWindow, *, for_print: bool) -> str:
         project_name=loaded.project.name,
         model_path=reference.path,
         model_sha256=imported.sha256,
+        model_length_unit=imported.source_unit,
+        model_scale_to_m=imported.scale_to_m,
         mold_top=_mold_top_text(window.mold_orientation),
         gate_level_source=_FROM_PARTING_PLANE if request.from_parting_plane else _FROM_PANEL,
         build_commit=versions[BUILD_COMMIT_KEY],

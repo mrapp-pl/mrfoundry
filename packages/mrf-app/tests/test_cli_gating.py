@@ -315,10 +315,10 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
     assert _input_labels(_lines(out)) == {
         "input liquid density": "7000.125 kg/m3",
         "input loss coefficient mu": (
-            "0.5, valid range [0.25, 0.75], effective-head method fill_profile"
+            "0.5, valid range [0.25, 0.75], determined with the effective head from the real shape"
         ),
         "input gravity g": "10 m/s2",
-        "input mold class": "sand",
+        "input mold class": "sand mold",
         "input gating ratio": "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized",
         "input ingate velocity limit": "0.5 m/s, verified",
         "input flow split": "not given, in proportion to the ingate areas",
@@ -331,6 +331,40 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
         "input pour time coefficient s": "2 s/kg^0.5, for the gross poured mass",
         "input ingate 1": "point (0, 40, 0) mm, area from the gating ratio",
     }
+
+
+@pytest.mark.parametrize(
+    ("head_method", "head_words"),
+    [("two_heights", "from two heights"), ("other", "by another method")],
+)
+def test_the_chosen_inputs_are_words_in_the_text_and_identifiers_in_the_json(
+    project: Path, capsys: pytest.CaptureFixture[str], head_method: str, head_words: str
+) -> None:
+    text = _changed(
+        ('"fill_profile"', f'"{head_method}"'),
+        ('mold_class = "sand"', 'mold_class = "permanent"'),
+        ("[1, 2, 2]", "[1, 1, 1]"),
+        ('"unpressurized"', '"naturally_pressurized"'),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert (
+        printed["input loss coefficient mu"]
+        == f"0.5, determined with the effective head {head_words}"
+    )
+    assert printed["input mold class"] == "permanent mold"
+    assert printed["input gating ratio"] == (
+        "1 : 1 : 1 (sprue bottom : runner : ingates), naturally pressurized"
+    )
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    assert inputs["loss_coefficient"]["effective_head_method"] == head_method
+    assert inputs["mold_class"]["value"] == "permanent"
+    assert inputs["gating_ratio"]["system_type"] == "naturally_pressurized"
 
 
 def test_the_other_forms_of_the_inputs_are_printed_and_written(
@@ -376,7 +410,7 @@ def test_the_other_forms_of_the_inputs_are_printed_and_written(
         (
             ("value = 0.5\nsource_keys", "value = 0.05\nsource_keys"),
             "loss coefficient mu",
-            "0.05, effective-head method fill_profile",
+            "0.05, determined with the effective head from the real shape",
             "loss_coefficient",
             0.05,
         ),
@@ -448,6 +482,7 @@ def test_the_warnings_of_the_model_import_are_printed_and_written(
         def __init__(self, imported: ImportResult) -> None:
             self.mesh, self.warnings = imported.mesh, (_Warning(),)
             self.sha256 = imported.sha256
+            self.source_unit, self.scale_to_m = imported.source_unit, imported.scale_to_m
 
     monkeypatch.setattr(
         workflow,
@@ -656,9 +691,11 @@ def test_the_inputs_of_the_steps_left_out_are_marked_as_not_used(
     assert code == cli.EXIT_OK, err
     assert _input_labels(_lines(out)) == {
         "input liquid density (not used)": "7000 kg/m3",
-        "input loss coefficient mu (not used)": "0.5, effective-head method fill_profile",
+        "input loss coefficient mu (not used)": (
+            "0.5, determined with the effective head from the real shape"
+        ),
         "input gravity g (not used)": "10 m/s2",
-        "input mold class (not used)": "sand",
+        "input mold class (not used)": "sand mold",
         "input gating ratio (not used)": (
             "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized"
         ),
@@ -958,7 +995,12 @@ def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
         hashes.append(digest)
         document = json.loads(output.read_text("utf-8"))
         assert document["project_name"] == "ring"
-        assert document["casting_model"] == {"path": "input/ring.stl", "sha256": digest}
+        assert document["casting_model"] == {
+            "path": "input/ring.stl",
+            "sha256": digest,
+            "length_unit": "mm",
+            "scale_to_meters": {"value": 0.001, "unit": "m"},
+        }
         assert document["program"] == {
             "build_commit": versions[BUILD_COMMIT_KEY],
             "app_version": versions[APP_VERSION_KEY],
@@ -972,6 +1014,42 @@ def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
         assert _main(capsys, *argv, "--force")[0] == cli.EXIT_OK
         assert (output.read_bytes(), page.read_bytes()) == before
     assert hashes[0] != hashes[1]
+
+
+def test_one_stl_file_imported_in_two_units_gives_files_that_name_the_unit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2615: the hash of the file is the same, the casting is not."""
+    model, inputs = tmp_path / "block.stl", tmp_path / "inputs.toml"
+    block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [12.0, 8.0, 4.0]])
+    block.export(model)
+    text = _changed((POINT, "point_m = [0.0, 0.004, 0.0]\n"))
+    inputs.write_text(text, encoding="utf-8")
+    models: list[dict[str, object]] = []
+    rows: list[str] = []
+    printed: list[str] = []
+    for unit in ("mm", "cm"):
+        project = tmp_path / f"{unit}.mrcast"
+        assert _main(capsys, "import", model, "-o", project, "--unit", unit)[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        output, page = tmp_path / f"{unit}.json", tmp_path / f"{unit}.html"
+        argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+        argv += ["--html", page, "--pdf", tmp_path / f"{unit}.pdf"]
+        code, _, err = _main(capsys, *argv)
+        assert code == cli.EXIT_OK, err
+        models.append(json.loads(output.read_text("utf-8"))["casting_model"])
+        for found, content in ((rows, page.read_text("utf-8")), (printed, pages[-1])):
+            found += re.findall("<th[^>]*>Input length unit</th><td>(.*?)</td>", content)
+    same = {"path": "input/block.stl", "sha256": _sha256(model)}
+    assert models == [
+        same | {"length_unit": unit, "scale_to_meters": {"value": scale, "unit": "m"}}
+        for unit, scale in (("mm", 0.001), ("cm", 0.01))
+    ]
+    assert printed == [
+        "mm (scale to meters 0.001 m per original unit)",
+        "cm (scale to meters 0.01 m per original unit)",
+    ]
+    assert [re.sub("<.*?>", "", row) for row in rows] == printed
 
 
 def test_the_json_file_has_the_inputs_in_si_with_their_source_keys(
@@ -1300,6 +1378,8 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
         project_name=load_project(project).project.name,
         model_path="input/block.stl",
         model_sha256=_sha256(project.with_name("block.stl")),
+        model_length_unit="mm",
+        model_scale_to_m=0.001,
         mold_top="+z",
         gate_level_source="the input file",
         build_commit=build_versions()[BUILD_COMMIT_KEY],
