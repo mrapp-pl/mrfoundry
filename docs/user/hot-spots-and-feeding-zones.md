@@ -306,8 +306,11 @@ surface has no voxel of the casting nearby and is not counted, so the modulus ca
 Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
-above 1 %. Two further messages say that the modulus is undefined because a zone
-touches no casting surface or contains no voxel.
+above 1 %. If the triangles of the model are not consistently oriented, the message is different:
+"The solidification modulus is unreliable: ..." The voxel grid is then empty where bodies overlap,
+whatever its spacing, so the modulus can be too large or too small. Repair the orientation in CAD.
+Two further messages say that the modulus is undefined because a zone touches no casting surface or
+contains no voxel.
 
 **A mesh that is not the one of the distance field.** If a voxel inside the casting lies more
 than half a voxel edge outside the bounding box of the mesh, the step stops with an error

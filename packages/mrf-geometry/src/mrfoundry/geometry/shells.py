@@ -105,6 +105,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
     "MaterialBoundary",
+    "ParitySurface",
     "Shell",
     "ShellRole",
     "ShellStructure",
@@ -417,9 +418,9 @@ class MaterialBoundary:
     is zero just off the triangle, on the side away from the material of its shell: by the
     same small offset as the test points. Where bodies overlap, the triangles of one body
     that lie inside another are not on the boundary of the union, nor is any point of them.
-    Without several shells every point is on the boundary, and so it is for a mesh that is
-    not consistently oriented: the parity rule then decides, and every triangle separates
-    the inside from the outside.
+    Without several shells every point is on the boundary. So it is for a mesh that is not
+    consistently oriented, whose shells do not tell the material side: the parity rule then
+    decides, and :class:`ParitySurface` tells where the surface separates.
 
     What the test needs of the whole surface is computed when it is first needed and kept:
     keep the object when a surface is asked about more than once.
@@ -495,6 +496,50 @@ class MaterialBoundary:
             )
         boundary: NDArray[np.bool_] = count <= 0
         return boundary
+
+
+class ParitySurface:
+    """Tells where a closed surface separates the inside from the outside by the parity rule.
+
+    The parity rule counts the crossings of a ray with all triangles, whichever way they face:
+    an odd number is inside. It is the rule for a mesh that is not consistently oriented. A
+    point on a triangle separates when the parity differs just off the triangle on its two
+    sides, by the offset of the test points. It does not where two faces lie on each other
+    within that offset: the contact of two bodies has material on both sides, and the common
+    face of two overlapping bodies has none on either.
+
+    Args:
+        mesh: The surface mesh; closed.
+    """
+
+    def __init__(self, mesh: SurfaceMesh) -> None:
+        self._mesh = mesh
+
+    @cached_property
+    def _geometry(self) -> _ShellGeometry:
+        # The sign of the volume only turns the sign of the count, which keeps its parity.
+        return _ShellGeometry(self._mesh.vertices_m, self._mesh.faces, self._mesh.triangles_m, 1.0)
+
+    def __call__(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """One flag per point; the arguments and errors are those of :class:`MaterialBoundary`."""
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        if len(points) == 0:
+            return np.zeros(0, dtype=bool)
+        diagonal = self._mesh.diagonal_m
+        corners = self._geometry.triangles[face_index]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        off = _INSIDE_OFFSET_FRACTION * diagonal * normals / lengths[:, None]
+        front, back = (
+            _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
+            for side in (off, -off)
+        )
+        separates: NDArray[np.bool_] = (front - back) % 2 != 0
+        return separates
 
 
 def on_material_boundary(
