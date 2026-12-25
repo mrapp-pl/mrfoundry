@@ -1583,7 +1583,7 @@
     </message>
     <message>
         <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
-        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+        <translation>Spód odlewu jest na wysokości {low} mm, a wierzch na {high} mm.</translation>
     </message>
     <message>
         <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
@@ -1638,7 +1638,7 @@
     </message>
     <message>
         <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
-        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+        <translation>Ten model nie został zwalidowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
     </message>
     <message>
         <source>Not stored in the project: saving the project does not save this result.</source>
