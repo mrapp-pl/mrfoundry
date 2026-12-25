@@ -1,0 +1,51 @@
+--- a/packages/mrf-native/src/triangle_bvh.hpp
++++ b/packages/mrf-native/src/triangle_bvh.hpp
+@@ -70,6 +70,7 @@
+     Vec3 normal;
+     double low;
+     double high;
++    Vec3 u, v; double ulo, uhi, vlo, vhi;
+     // Leaf: triangles_[first] to triangles_[first + count - 1]. Inner node (count == 0): the
+     // children are nodes_[first] and nodes_[first + 1].
+     std::int32_t first;
+--- a/packages/mrf-native/src/triangle_bvh.cpp
++++ b/packages/mrf-native/src/triangle_bvh.cpp
+@@ -276,7 +276,13 @@
+ 
+     [[nodiscard]] bool can_skip(const Node& node) const noexcept {
+         const double along = dot(node.normal, point);
+-        return along - node.high > slab_limit || node.low - along > slab_limit;
++        const double gn = std::max(along - node.high, node.low - along);
++        if (gn > slab_limit) return true;
++        const double au = dot(node.u, point), av = dot(node.v, point);
++        const double n = std::max(gn - margin, 0.0);
++        const double gu = std::max(std::max(au - node.uhi, node.ulo - au) - margin, 0.0);
++        const double gv = std::max(std::max(av - node.vhi, node.vlo - av) - margin, 0.0);
++        return n * n + gu * gu + gv * gv > slab_limit * slab_limit;
+     }
+ 
+     void visit(const Triangle& triangle, std::size_t at) noexcept {
+@@ -456,6 +462,23 @@
+         }
+         node.low = kInfinity;
+         node.high = -kInfinity;
++        node.ulo = node.vlo = kInfinity; node.uhi = node.vhi = -kInfinity; node.u = node.v = {};
++        if (dot(node.normal, node.normal) > 0.5) {
++            const Vec3& nn = node.normal; std::size_t k = 0;
++            for (std::size_t q = 1; q < 3; ++q) if (std::abs(nn[q]) < std::abs(nn[k])) k = q;
++            Vec3 e{}; e[k] = 1.0; Vec3 p = cross(nn, e); double l = std::sqrt(dot(p, p)); for (double& x : p) x /= l;
++            Vec3 q = cross(nn, p);
++            double mu = 0, mv = 0, uu = 0, uv = 0, vv = 0; double c = 0;
++            for (std::size_t i = range.begin; i < range.end; ++i) for (const Vec3& w : triangles_[i].vertex) { mu += dot(p, w); mv += dot(q, w); c += 1; }
++            mu /= c; mv /= c;
++            for (std::size_t i = range.begin; i < range.end; ++i) for (const Vec3& w : triangles_[i].vertex) { double a = dot(p, w) - mu, b = dot(q, w) - mv; uu += a * a; uv += a * b; vv += b * b; }
++            const double t = 0.5 * std::atan2(2 * uv, uu - vv), ct = std::cos(t), st = std::sin(t);
++            for (std::size_t x = 0; x < 3; ++x) { node.u[x] = (ct * p[x] + st * q[x]) * (1 - 0x1p-48); node.v[x] = (ct * q[x] - st * p[x]) * (1 - 0x1p-48); }
++        }
++        for (std::size_t i = range.begin; i < range.end; ++i) for (const Vec3& w : triangles_[i].vertex) {
++            const double a = dot(node.u, w), b = dot(node.v, w);
++            node.ulo = std::min(node.ulo, a); node.uhi = std::max(node.uhi, a); node.vlo = std::min(node.vlo, b); node.vhi = std::max(node.vhi, b);
++        }
+         for (std::size_t i = range.begin; i < range.end; ++i) {
+             for (const Vec3& vertex : triangles_[i].vertex) {
+                 const double along = dot(node.normal, vertex);
