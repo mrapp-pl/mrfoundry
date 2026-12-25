@@ -47,7 +47,8 @@ where its accuracy is derived.
 
 - **The same bits as the NumPy step** of `mrf-solid`, because every value is computed by the same
   operations in the same order. Only the outer heat differs, by the rounding of its sum. Numbers
-  near the limits of float64 (about 1e308), which no material has, can differ.
+  that no material has can differ: near the limits of float64 (about 1e308), or a last node at
+  -0.0 K, whose sign is lost.
 - **The same bits for every number of threads**, the outer heat included.
 - **The heat through a face** leaves one cell and enters the other with the same bits. Why this
   also holds between two threads is in `src/conduction_step.cpp`.
