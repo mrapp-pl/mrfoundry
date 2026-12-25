@@ -188,7 +188,8 @@ def test_given_wall_above_extent_reads_larger_than_the_extent(
     [
         (
             "en",
-            " 2.2 % of the surface lies on sections thinner than 25.93 mm; at most 1 % is tolerated.",
+            " 2.2 % of the surface lies on sections thinner than 25.93 mm; at most 1 % is "
+            "tolerated.",
         ),
         (
             "pl",
