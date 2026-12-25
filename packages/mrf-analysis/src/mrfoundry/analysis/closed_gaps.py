@@ -24,6 +24,10 @@ The warning is given when ``G/A`` exceeds
 :data:`~mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE`, the limit for the share of the
 cooling area that can be missing in :mod:`mrfoundry.analysis.modulus`.
 
+Bodies that touch nowhere are left to the warning about near bodies
+(:mod:`mrfoundry.mesh.near_bodies`): one gap, one warning. It gives the width of the gap and the
+same remedy. The turned neck above touches: its facets cross those of the hole.
+
 It concerns the whole casting. The modulus of a feeding zone next to such a gap has the same error,
 and no warning of its own.
 

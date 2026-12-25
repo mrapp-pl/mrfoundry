@@ -82,6 +82,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.shell_gaps import closed_gap_area_m2
@@ -237,10 +238,13 @@ def analyze_casting_model(
         generated.grid, mesh, reference_volume_m3=reference_volume_m3, volumes=volumes
     )
     more_warnings = list(reference_warnings)
-    # The field is measured to voxel centers only where bodies face each other across less than
-    # a voxel diagonal. Without that no gap between bodies is narrower than a voxel.
+    # The field is measured to voxel centers only where parts of one body, which touch or overlap,
+    # face each other across less than a voxel diagonal. Without that none of them has a gap
+    # narrower than a voxel. Bodies that touch nowhere have the warning of the grid about them.
     if analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER:
-        gap_area_m2 = closed_gap_area_m2(generated.grid, mesh, threads=parallel)
+        gap_area_m2 = closed_gap_area_m2(
+            generated.grid, mesh, body_of_face=separate_bodies(mesh), threads=parallel
+        )
         gap_warning = closed_gap_warning(modulus, gap_area_m2)
         if gap_warning is not None:
             more_warnings.append(gap_warning)

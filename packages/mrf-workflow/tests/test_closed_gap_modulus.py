@@ -9,7 +9,8 @@ import trimesh
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY, closed_gap_warning
 from mrfoundry.analysis.modulus import RegionModulus
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY, UNRESOLVED_SURFACE_TOLERANCE
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import distance_analysis
 from mrfoundry.workflow.distance_analysis import CastingModelAnalysis, analyze_casting_model
@@ -126,26 +127,46 @@ def test_the_advice_to_let_the_neck_reach_into_the_casting(spacing_m: float) -> 
     assert result.modulus.modulus_m == pytest.approx(_exact_modulus_m(0.02, 24), rel=MODULUS_RTOL)
 
 
+SIDE_M, GAP_M = 0.05, 0.001
+
+
+def _cubes_with_a_gap() -> list[trimesh.Trimesh]:
+    """Two cubes with a gap, and one clear of them that moves the grid so that it closes the gap."""
+    return [
+        trimesh.creation.box(bounds=[(low, 0, 0), (low + SIDE_M, SIDE_M, SIDE_M)])
+        for low in (0.0, SIDE_M + GAP_M, 2.0 * (SIDE_M + GAP_M) + 0.02)
+    ]
+
+
 @pytest.mark.parametrize("spacing_m", [0.005, 0.0025])
 def test_a_real_gap_keeps_its_modulus_and_gets_the_other_one(spacing_m: float) -> None:
-    side_m, gap_m = 0.05, 0.001
-    boxes = [
-        trimesh.creation.box(bounds=[(low, 0, 0), (low + side_m, side_m, side_m)])
-        for low in (0.0, side_m + gap_m, 2.0 * (side_m + gap_m) + 0.02)
-    ]
-    # The last cube, clear of the others, only moves the grid so that it closes the gap.
-    result = analyze_casting_model(_joined(*boxes), spacing_m)
-    # Three cubes that cool on all sides.
-    assert result.modulus.modulus_m == pytest.approx(side_m / 6.0, rel=1e-6)
+    """The two cubes stand on a plate, so they are one body with it."""
+    length_m, foot_m = 2.0 * SIDE_M + GAP_M, 0.01
+    foot = trimesh.creation.box(bounds=[(0, 0, -foot_m), (length_m, SIDE_M, 0)])
+    result = analyze_casting_model(_joined(*_cubes_with_a_gap(), foot), spacing_m)
+    volume_m3 = 3.0 * SIDE_M**3 + length_m * SIDE_M * foot_m
+    area_m2 = (
+        (5.0 + 5.0 + 6.0) * SIDE_M**2
+        + 2.0 * (length_m + SIDE_M) * foot_m
+        + (length_m + GAP_M) * SIDE_M
+    )
+    assert result.modulus.modulus_m == pytest.approx(volume_m3 / area_m2, rel=MODULUS_RTOL)
     warning = _warning(result)
     assert warning is not None
-    assert warning.valid_max == pytest.approx(side_m / 6.0, rel=1e-6)
-    assert warning.value == pytest.approx(18.0 * side_m / (6.0 * 16.0), rel=MODULUS_RTOL)
-    assert "if the gaps are real, the modulus of 8.333 mm holds" in warning.message
-    # The warning about the closed gap does not send the user to a finer spacing in both cases.
-    (closed,) = [w for w in result.warnings if w.quantity == UNRESOLVED_GAP_QUANTITY]
-    assert "if the gap is real, give a finer voxel spacing" in closed.message
-    assert "a finer spacing does not help" in closed.message
+    assert warning.valid_max == result.modulus.modulus_m
+    joined_m = volume_m3 / (area_m2 - 2.0 * SIDE_M**2)
+    assert warning.value == pytest.approx(joined_m, rel=MODULUS_RTOL)
+    assert "if the gaps are real, the modulus of" in warning.message
+
+
+@pytest.mark.parametrize("spacing_m", [0.005, 0.0025])
+def test_bodies_that_touch_nowhere_have_only_the_warning_about_near_bodies(
+    spacing_m: float,
+) -> None:
+    result = analyze_casting_model(_joined(*_cubes_with_a_gap()), spacing_m)
+    assert result.modulus.modulus_m == pytest.approx(SIDE_M / 6.0, rel=1e-6)
+    assert _warning(result) is None
+    assert NEAR_BODIES_QUANTITY in {w.quantity for w in result.warnings}
 
 
 def test_one_body_does_not_look_for_gaps(monkeypatch: pytest.MonkeyPatch) -> None:

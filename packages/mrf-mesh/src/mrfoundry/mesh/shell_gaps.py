@@ -118,18 +118,31 @@ def shells_face_across_gap(
         threads: Number of threads of the distance queries. It does not change the result.
     """
     facing = _points_facing_shells(
-        surface_mesh, structure, surface, width_m, sample_step_m, threads=threads
+        surface_mesh,
+        structure,
+        surface,
+        width_m,
+        sample_step_m,
+        body_of_face=body_of_face,
+        threads=threads,
     )
     return any(True for _ in facing)
 
 
-def closed_gap_area_m2(grid: VoxelGrid, surface_mesh: SurfaceMesh, *, threads: int = 1) -> float:
-    """Cooling surface in the gaps between bodies that the grid closes, both sides together
+def closed_gap_area_m2(
+    grid: VoxelGrid,
+    surface_mesh: SurfaceMesh,
+    *,
+    body_of_face: NDArray[np.int64] | None = None,
+    threads: int = 1,
+) -> float:
+    """Cooling surface in the gaps between shells that the grid closes, both sides together
     (module docstring).
 
     Args:
         grid: The voxel grid of the casting.
         surface_mesh: The surface mesh it was filled from.
+        body_of_face: As in :func:`shells_face_across_gap`.
         threads: Number of threads of the distance queries. It does not change the result.
     """
     structure = find_shells(surface_mesh)
@@ -144,6 +157,7 @@ def closed_gap_area_m2(grid: VoxelGrid, surface_mesh: SurfaceMesh, *, threads: i
         material_surface(surface_mesh, structure),
         edge_m,
         edge_m,
+        body_of_face=body_of_face,
         threads=threads,
     ):
         own, other = shell_of_face[found.face], shell_of_face[found.opposite]
@@ -179,6 +193,7 @@ def _points_facing_shells(
     width_m: float,
     sample_step_m: float,
     *,
+    body_of_face: NDArray[np.int64] | None,
     threads: int,
 ) -> Iterator[_FacingPoints]:
     """The points of the test (module docstring), for each shell that has some. The arguments are
