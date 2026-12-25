@@ -98,7 +98,7 @@ def test_the_page_is_a_complete_document_with_the_section_and_the_report_styles(
     assert "<title>Fictitious - mrFOUNDRY gating calculation</title>" in page
     assert "<h1>Fictitious</h1>" in page
     assert f"<style>{_CSS}{_SCREEN_CSS}{_BROWSER_PRINT_CSS}</style>" in page
-    assert page.count(render_gating_section(INPUTS, result)) == 1
+    assert page.count(render_gating_section(INPUTS, result, mold_top_shown=True)) == 1
     assert "not validated against measured pours" in page
     assert "The calculation is not stored in the project" in page
     assert page == _page(result)
@@ -117,6 +117,17 @@ def test_the_page_names_the_model_file_and_the_program_in_the_words_of_the_repor
     ):
         row = rf"<tr><th[^>]*>{re.escape(label)}</th><td>{re.escape(value)}</td></tr>"
         assert len(re.findall(row, page)) == 1, label
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_page_names_the_mold_top_and_does_not_say_that_it_is_not_shown(
+    result: Result[GatingCalculation], for_print: bool
+) -> None:
+    page = _page(result, "+z", for_print=for_print)
+    assert "Mold top of the project</th><td>+z (" in page
+    assert "Levels are heights along the mold-top direction in model coordinates" in page
+    assert "not shown here" not in page
+    assert "not shown here" in render_gating_section(INPUTS, result)
 
 
 def test_two_models_with_the_same_file_name_give_different_pages(

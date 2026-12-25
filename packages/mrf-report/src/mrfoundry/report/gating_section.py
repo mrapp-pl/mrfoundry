@@ -36,9 +36,16 @@ from mrfoundry.core.units import (
     m_to_mm,
     si_unit_id_suffix,
 )
-from mrfoundry.core.validity import Result, RuleWarning
+from mrfoundry.core.validity import Result, RuleWarning, WarningCode
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.report.digits import level_digits, pair_digits
+from mrfoundry.report.gating_words import (
+    CHOKE_ELEMENT_WORDS,
+    FILTER_CRITERION_WORDS,
+    MASS_BASIS_WORDS,
+    NO_RANGE_WORDS,
+    WARNING_CODE_WORDS,
+)
 from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
@@ -138,6 +145,7 @@ def render_gating_section(
     result: Result[GatingCalculation],
     *,
     has_other_warnings: bool = False,
+    mold_top_shown: bool = False,
 ) -> str:
     """Return the HTML fragment that shows a gating calculation.
 
@@ -155,6 +163,8 @@ def render_gating_section(
         has_other_warnings: The document around the section shows warnings that ``result`` does not
             have. Without a warning in ``result`` the section then says "No warnings of the
             calculation.", because "No warnings." would contradict them.
+        mold_top_shown: The document around the section names the mold-top direction. Without it the
+            section says that the calculation does not record the direction, so it is not shown.
 
     Raises:
         ValueError: The result was not calculated from ``inputs``: it repeats an input with another
@@ -185,7 +195,7 @@ def render_gating_section(
         "quasi-steady hydraulic calculation, not a filling simulation. Its limits are listed "
         "below.</p>",
         _warnings_block(
-            (_stored_form(warning) for warning in result.warnings),
+            (_stored_form(warning) for warning in _with_rounded_velocities(inputs, result)),
             none_text="No warnings of the calculation." if has_other_warnings else "No warnings.",
         ),
         "<h3>Inputs</h3>",
@@ -200,7 +210,7 @@ def render_gating_section(
         "<h3>Method</h3>",
         _method(inputs, calculation),
         "<h3>Heights and effective head</h3>",
-        _LEVELS_NOTE,
+        _levels_note(mold_top_shown=mold_top_shown),
         _heads_table(calculation, bottom_level=bottom, top_level=top),
         "<h3>Masses</h3>",
         _masses_table(calculation),
@@ -362,16 +372,60 @@ def _areas_entered(inputs: GatingInputs) -> bool:
 # --- warnings ---------------------------------------------------------------------------
 
 
+def _with_rounded_velocities(
+    inputs: GatingInputs, result: Result[GatingCalculation]
+) -> list[RuleWarning]:
+    """The warnings; one about the velocity of an ingate has a sentence with rounded numbers.
+
+    The message of the rule has the velocity with all its digits. The sentence here is made from the
+    result, not from that text. The value of the warning is the velocity of the ingate; ingates with
+    equal velocities are taken in their order, that of the warnings. A warning that belongs to no
+    ingate keeps its message.
+    """
+    velocities = None if result.value.sizing is None else result.value.sizing.velocities
+    if velocities is None:
+        return list(result.warnings)
+    limit = velocities.velocity_limit_m_per_s
+    keys = dict.fromkeys(inputs.velocity_limit.velocity_limit_m_per_s.source_keys)
+    sources = ", ".join(keys) or "no source"
+    above = [
+        (number, flow.velocity_m_per_s)
+        for number, flow in enumerate(result.value.ingate_flows, start=1)
+        if flow is not None and flow.exceeds_limit
+    ]
+    warnings = []
+    for warning in result.warnings:
+        shown = warning
+        if warning.code is WarningCode.INGATE_VELOCITY_EXCEEDED:
+            match = next((item for item in above if item[1] == warning.value), None)
+            if match is not None:
+                above.remove(match)
+                number, velocity = match
+                digits = pair_digits(velocity, limit, min_digits=_DIGITS)
+                message = (
+                    f"ingate {number} of {len(result.value.ingates)}: the metal velocity "
+                    f"{format_significant(velocity, digits)} m/s is above the limit "
+                    f"{format_significant(limit, digits)} m/s ({sources})"
+                )
+                shown = warning.model_copy(update={"message": message})
+        warnings.append(shown)
+    return warnings
+
+
 def _stored_form(warning: RuleWarning) -> AnalysisWarning:
     """The warning as the project stores one, which the warning box of the report shows.
+
+    Its code is in words here (:data:`~mrfoundry.report.gating_words.WARNING_CODE_WORDS`), because
+    the box prints it; nothing stores this warning. ``OUT_OF_RANGE`` without a range has its own.
 
     An open end of the range is ``None`` there. The unit is that of the range; without a range it
     comes from the name of the quantity (:func:`_unit_of_name`). A value that is not finite is
     left out of the small print; the message of such a warning states it.
     """
     valid = warning.valid_range
+    no_range = warning.code is WarningCode.OUT_OF_RANGE and valid is None
     return AnalysisWarning(
-        code=warning.code.value,
+        code=NO_RANGE_WORDS if no_range else WARNING_CODE_WORDS[warning.code],
         message=warning.message,
         quantity=warning.quantity,
         value=_finite_or_none(warning.value),
@@ -560,7 +614,9 @@ def _sourced(label: str, parameter: SourcedValue, unit: str = "") -> _InputRow:
 def _pour_time_rows(pour_time: PourTimeInput) -> list[_InputRow]:
     if isinstance(pour_time, ManualPourTime):
         return [_given("Pour time (entered)", _number(pour_time.pour_time_s, "s"))]
-    basis = ("Mass the pour time is stated for", _e(pour_time.mass_basis))
+    # The section does not check the mass basis, so one without words is shown as it is.
+    mass = MASS_BASIS_WORDS.get(pour_time.mass_basis, pour_time.mass_basis)
+    basis = ("Mass the pour time is stated for", _e(mass))
     if isinstance(pour_time, SqrtMassPourTime):
         coefficient = pour_time.coefficient_s_per_sqrt_kg
         return [
@@ -642,11 +698,17 @@ def _split_text(inputs: GatingInputs, calculation: GatingCalculation) -> str:
     return f" The mean flow is split over {where} {split} (G6)."
 
 
-_LEVELS_NOTE: Final = (
-    '<p class="note">Levels are heights along the mold-top direction in model coordinates, and '
-    "points are in model coordinates. The calculation does not record that direction, so it is not "
-    "shown here.</p>"
-)
+def _levels_note(*, mold_top_shown: bool) -> str:
+    """What the levels are measured along; the direction itself is not in the calculation."""
+    not_shown = (
+        ""
+        if mold_top_shown
+        else " The calculation does not record that direction, so it is not shown here."
+    )
+    return (
+        '<p class="note">Levels are heights along the mold-top direction in model coordinates, and '
+        f"points are in model coordinates.{not_shown}</p>"
+    )
 
 
 def _heads_table(calculation: GatingCalculation, *, bottom_level: str, top_level: str) -> str:
@@ -733,7 +795,7 @@ def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
         [
             ("Pour time", _rounded(sizing.pour_time_s, "s")),
             ("Choke area", _area(sizing.choke_area_m2)),
-            ("Choke element from the gating ratio", _e(areas.choke.value)),
+            ("Choke element from the gating ratio", _e(CHOKE_ELEMENT_WORDS[areas.choke.value])),
             (
                 "Choke area from the literature head, for comparison only",
                 _area(sizing.literature_choke_area_m2),
@@ -817,7 +879,7 @@ def _filters(sizing: GatingSizing) -> str:
                 criterion(filters.from_choke_m2, filters.from_choke_source_keys),
             ),
             ("Face area needed per filter", _area(filters.required_m2)),
-            ("Governing criterion", _e(filters.governing.value)),
+            ("Governing criterion", _e(FILTER_CRITERION_WORDS[filters.governing.value])),
         ]
     )
 

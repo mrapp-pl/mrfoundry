@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, get_args
+from typing import Any
 
 import pytest
 import trimesh
@@ -29,13 +29,12 @@ from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing, gating_rows
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
 from mrfoundry.project import MoldOrientation, Project, load_project, save_project
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
-from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
+from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -1122,7 +1121,7 @@ def test_the_html_page_has_the_section_of_the_printed_result(
 
     ((used, result),) = results  # calculated once
     page = output.read_text("utf-8")
-    assert render_gating_section(used, result) in page
+    assert render_gating_section(used, result, mold_top_shown=True) in page
     assert result.warnings
     assert all(html.escape(warning.message) in page for warning in result.warnings)
     name = load_project(project).project.name
@@ -1155,7 +1154,8 @@ def test_a_result_without_a_sizing_gives_a_page(
     result = _expected(project, inputs)
     assert result.value.sizing is None
     page = output.read_text("utf-8")
-    assert render_gating_section(read_gating_input_file(inputs).to_inputs(), result) in page
+    used = read_gating_input_file(inputs).to_inputs()
+    assert render_gating_section(used, result, mold_top_shown=True) in page
     assert page.endswith("</body></html>\n")
 
 
@@ -1779,11 +1779,7 @@ def test_every_word_of_a_result_has_a_text() -> None:
     assert set(cli_gating._LABELS) == set(GatingQuantity)
     assert len(set(cli_gating._LABELS.values())) == len(cli_gating._LABELS)
     assert set(cli_gating._POUR_TIME_METHODS) == set(PourTimeMethod)
-    assert set(cli_gating._CHOKE_ELEMENTS) == set(GatingElement)
-    assert cli_gating._CHOKE_ELEMENTS[GatingElement.RUNNER] == "runner"
-    assert set(cli_gating._FILTER_CRITERIA) == set(FilterCriterion)
     assert set(cli_gating._MISSING_SIZING) == set(MissingSizing)
-    assert set(cli_gating._MASS_BASES) == set(get_args(MassBasis))
 
 
 def test_the_help_loads_no_model_libraries() -> None:

@@ -589,7 +589,12 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
     raw = step.parameters.get("warnings")
     codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
     fields = "import step: reader, requested_unit, warnings"
-    if reader == "stl" and requested is not None:
+    if reader == "stl" and requested is not None and step.parameters.get("unit_assumed") is True:
+        text = (
+            f"{_e(requested)}, assumed: an STL file has no unit, and mrf import ran without --unit"
+        )
+        fields = "import step: reader, requested_unit, unit_assumed"
+    elif reader == "stl" and requested is not None:
         origin = "given with --unit or in the app"
         if requested == "mm":
             origin += ", or the millimeter default of mrf import"
