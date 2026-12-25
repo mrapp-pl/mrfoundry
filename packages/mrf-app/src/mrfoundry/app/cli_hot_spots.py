@@ -565,7 +565,7 @@ def _without_reworded_import(
     ``current`` are the warnings of reading the model now. The code tells which finding a stored
     import warning is about, because its text is that of the version that stored it. One with a
     text of ``current`` stays, so that :func:`_distinct_messages` keeps it in its place, and so
-    does one whose code does not come again.
+    does one whose code does not come again. Two findings with one code are not told apart.
     """
     found = tuple(current)
     codes = {warning.code.value for warning in found}

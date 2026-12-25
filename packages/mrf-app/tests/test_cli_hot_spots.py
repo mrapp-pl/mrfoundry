@@ -41,6 +41,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
 from mrfoundry.project import AnalysisWarning, load_project, save_project
+from mrfoundry.report import render_html
 from mrfoundry.workflow import (
     analyze_hot_spots,
     import_casting_model_from_project,
@@ -261,6 +262,12 @@ def test_a_reworded_import_warning_is_printed_once_in_the_words_of_today(
         today,
     ]
     assert _warning_total(captured.out) == 3
+
+    # The report: the text of today stays with its figures, the old advice is gone.
+    assert today.removeprefix("warning: ") in render_html(loaded, project_sha256="0" * 64)
+    report = render_html(load_project(old), project_sha256="0" * 64)
+    assert "merge the bodies in CAD" not in report
+    assert "fictitious unit" in report
 
 
 def test_an_import_warning_in_the_words_of_today_keeps_its_place(
