@@ -4,6 +4,26 @@ A prototype that fills a mold with liquid metal by moving populations of particl
 grid. This file explains the equations, the scheme, every tuning number, what was measured and
 what must not be trusted. It can be read without any other text of the study.
 
+> **Read `REVIEW.md` first.** A second person found that this scheme makes motion out of nothing and
+> that its rising surface breaks up into a checkerboard of full and empty cells. The study therefore
+> does not recommend this prototype. These statements below are **wrong or too strong**; the text
+> was left as its author wrote it, except for section 1:
+>
+> 1. "Rest is exact" (sections 1 and 6): only for a level at or above the middle of a cell and for 0.5 s.
+> 2. "The free fall converges": only over the 30 mm of the case. Over 0.15 s the error grows with refinement.
+> 3. Section 7: "without limit", "f depends on C dx only", "the flow stays smooth" hold only for a
+>    perfectly smooth start. A disturbance of 1e-6 m/s takes the n=8 duct from f = 0.058 to about 0.9.
+>    A wall function would not cure that.
+> 4. Section 7, `sprue_plate` with slip walls: the head is not lost in the bends. The equal 1.80 s of the two
+>    grids is a coincidence; a part of the metal leaves through the vent.
+> 5. Section 6, drain at n=8: 0.84 to 0.87 instead of 0.843. `light_neighbors` is one of the causes.
+> 6. Section 6, the wave loses "8 to 9 % on every grid": 10, 10 and 16 % at n = 8, 16, 32 in the review.
+> 7. Section 10: a column under a closed lid still hangs in the present version.
+> 8. Sections 9 and 10: most false front meetings come from the checkerboard, not from splashes, and
+>    enclosed air during filling cannot be used.
+> 9. Section 12 lacks the growth of energy, the zigzag in full ducts, the checkerboard, and the direction of
+>    the pressure inlet.
+
 **All material values are fictitious** (density 7000 kg/m³, viscosity 1e-6 m²/s, gravity 10 m/s²).
 Names of methods that need a reference are marked TODO(source); no book or paper is cited, and no
 code was copied.
@@ -15,9 +35,9 @@ only place that converts units), `study.py` (tables and extra measurements). Rec
 ## 1. Result in short
 
 - **Mass is conserved to rounding** in every run (error below 4e-13 of the liquid).
-- **Rest is exact** (speeds below 1e-13 m/s), slot flow converges with order 2, the column collapse
-  and the free fall converge, the force of a jet reaches 0.94 of the exact value at n=16.
-- **Friction at walls is not predictive.** In a full 12 mm duct the friction factor is 0.227, 0.058
+- **Rest is exact in the tested case only** (speeds below 1e-13 m/s; other levels start to move, see
+  `REVIEW.md`), slot flow converges with order 2, the column collapse converges, the force of a jet reaches 0.94 of the exact value at n=16.
+- **Friction at walls is not predictive.** In a full 12 mm duct with a smooth start the friction factor is 0.227, 0.058
   and 0.017 at n = 4, 8 and 16: it falls about 4 times per halving of the cell and does not settle.
   The gating system therefore decides over a pressure-fed filling by the grid, not by physics:
   `sprue_plate` is 78 % full after 2 s at n=4, 95 % at n=8, and full after 1.8 s without friction.
