@@ -102,9 +102,17 @@ decides how many voxels are looked at."""
 _GAP_TOLERANCE: Final = 0.01
 """How much smaller than the true gap the given one may be, as a fraction. A numerical tolerance."""
 
-_EDGE_HALVINGS: Final = 8
+_EDGE_HALVINGS: Final = 4
 """How often an edge is halved at most to settle it without measuring it against the other body. A
 software limit: it changes the time, not the bound on the error."""
+
+_MANY_TRIANGLES: Final = 1000
+"""From so many triangles near the other body on, :data:`_EDGE_HALVINGS_OF_MANY` holds: measuring
+triangles against each other takes the product of their numbers. Below it, the gap of plain bodies
+is measured and not bounded. A software limit, as above."""
+
+_EDGE_HALVINGS_OF_MANY: Final = 8
+"""The limit of the halvings for many triangles, such as the fan of a finely divided round cap."""
 
 
 @dataclass(frozen=True)
@@ -256,7 +264,8 @@ def _edges_to_measure(
     from_m, to_m = distance_m[ends[:, 0]], distance_m[ends[:, 1]]
     open_edges = np.zeros(len(ends), dtype=bool)
     least_bound_m = math.inf
-    for halvings in range(_EDGE_HALVINGS, -1, -1):
+    most = _EDGE_HALVINGS if len(faces) < _MANY_TRIANGLES else _EDGE_HALVINGS_OF_MANY
+    for halvings in range(most, -1, -1):
         length = np.sum((end_m - start_m) ** 2, axis=1)
         # The bound is smallest at t = (p**2 - q**2 + L**2) / (2 L**2).
         whole = np.where(length > 0.0, 2.0 * length, 1.0)

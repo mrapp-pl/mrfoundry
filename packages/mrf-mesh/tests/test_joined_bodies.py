@@ -163,6 +163,22 @@ def test_the_gap_between_two_crossing_edges_is_measured() -> None:
     assert _gap_m(mesh, 12) == pytest.approx(0.0015, rel=1e-9)
 
 
+def test_finely_divided_round_caps_are_not_measured_pair_by_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two cylinders of radius 100 mm end 4 mm apart. Each cap is a fan of 1000 thin triangles with
+    # edges of 25 gaps; measuring them against each other took seconds.
+    def not_needed(*_: object) -> float:
+        raise AssertionError
+
+    monkeypatch.setattr(joined_bodies_module, "gap_between_m", not_needed)
+    lower = trimesh.creation.cylinder(0.1, 0.02, sections=1000)
+    upper = lower.copy()
+    upper.apply_translation((0.001, 0.002, 0.024))  # no corner is right above another
+    gap_m = _gap_m(_mesh(lower, upper), len(lower.faces))
+    assert 0.99 * 0.004 <= gap_m <= 0.004 * (1.0 + 1e-9)
+
+
 def test_a_contact_wider_than_the_first_blocks_is_counted_whole() -> None:
     # Two plates of 660 x 330 mm, 0.5 mm apart: 330 x 165 voxel faces over 11 x 6 first blocks.
     mesh = _mesh(_box((0, 0, 0), (0.66, 0.33, 0.01)), _box((0, 0, 0.0105), (0.66, 0.33, 0.02)))
