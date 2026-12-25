@@ -3,7 +3,7 @@
 A computation that runs in a thread of the app (``background_jobs.JobWorker``) takes the
 whole window down when it crashes, runs out of memory or loses its GPU, and it cannot be
 stopped. :class:`SolverProcess` runs a job function in a separate process instead, the way
-:mod:`mrfoundry.cad.step_io` reads STEP files: the child is started with
+:mod:`mrfoundry.cad.step_read_process` reads STEP files: the child is started with
 :mod:`multiprocessing` (``spawn``), sends its progress messages and its answer over a pipe,
 and the parent waits on both the pipe and the process sentinel, so a crash is seen at once
 on every platform. Cancelling ends the child process.

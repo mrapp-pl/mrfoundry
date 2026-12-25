@@ -241,7 +241,7 @@ riser. That is usually on the safe side and can make the riser larger than neede
 walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
 thick part also loses heat into the thin wall, which this modulus does not count. In most of our
 examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
-a block around the crossing of three plates it was about 40 to 100 % above it.
+a block around the crossing of three plates it was about 20 to 120 % above it.
 
 **No warning is no proof.** The program does not split off a wall that is more than about half as
 thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
@@ -259,10 +259,19 @@ more than half a voxel diagonal. A zone with more than 10 % of such volume warns
 of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is
 joined best. Equal parts of the casting can get different zones, so do not rely on the volume and
 the modulus of these zones. A finer voxel spacing may not change that."
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones. Their volume and modulus
-depend on the choice too, although only the zone that got the metal warns. For a riser, calculate
-the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
-equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones, eight at most. Their volume
+and modulus depend on the choice too, although only the zone that got the metal warns. For a riser,
+calculate the modulus of the thick part by hand. No warning is no proof that the zones are shared
+out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+
+**Many zones with the same warning.** When more than four zones have one of the last two warnings,
+the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
+7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
+in the last column of the zone table, and the text for that zone appears when you point at the
+number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
+check names the hot spots with undecided metal at h/2 in the same way. These numbers belong to the
+finer grid, so they can differ from those in the zone table. The command also prints the share of
+each of them; the panel does not.
 
 **The voxel volume does not match the model.** This warning is for models whose volume is counted in
 whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the

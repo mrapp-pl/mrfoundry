@@ -26,6 +26,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
     UNRESOLVED_PROMINENCE_FRACTION,
@@ -1388,12 +1389,74 @@ def test_a_wall_that_joins_equal_bosses_and_goes_to_one_of_them_warns() -> None:
     assert f"belong to zones {', '.join(others)}:" in warning.message
 
 
+def test_more_than_four_zones_with_undecided_metal_give_the_casting_one_warning() -> None:
+    tray = _tray(walls=True)
+    count = len(tray.vertices_m)
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([tray.vertices_m + np.array([0.165 * n, 0.0, 0.0]) for n in range(5)]),
+        np.concatenate([tray.faces + count * n for n in range(5)]),
+        merge_vertices=False,
+    )
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 1.5e-3)))
+    own = {
+        spot.zone: w.value
+        for spot in analysis.hot_spots
+        for w in spot.warnings
+        if w.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY
+    }
+    assert len(own) == 5
+    assert not _undecided(analysis)
+    (warning,) = [w for w in analysis.warnings if w.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY]
+    assert warning.value == max(v for v in own.values() if v is not None)
+    assert f"in 5 zones ({', '.join(map(str, own))}) more than 10 % of" in warning.message
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_only_more_than_four_warnings_of_a_kind_become_one(count: int) -> None:
+    def warning(quantity: str, number: int) -> RuleWarning:
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE, message=f"{quantity} {number}", quantity=quantity
+        )
+
+    other = [warning("other", number) for number in range(3)]
+    many = [warning("many", number) for number in range(count)]
+    listed = [other[0], many[0], other[1], *many[1:], other[2]]
+    one = warning("one", 0)
+    expected = listed if count == 4 else [other[0], one, other[1], other[2]]
+    assert hot_spots_module.with_one_for_all(listed, "many", lambda: one) == tuple(expected)
+
+
 def test_zones_that_share_a_floor_evenly_do_not_warn() -> None:
     analysis = find_hot_spots(distance_field_m(generate_voxel_grid(_tray(walls=False), 2e-3)))
     volumes = [spot.zone_volume_m3 for spot in analysis.hot_spots]
     assert len(volumes) == 4
     assert max(volumes) == pytest.approx(min(volumes), rel=1e-6)
     assert not _undecided(analysis)
+
+
+def test_a_bar_between_equal_blocks_is_split_evenly_only_along_the_grid() -> None:
+    # Records what the program does today, not what it should do: the two blocks are equal, so
+    # their zones should be too, however the casting lies in the grid. Issue #2209 is to change
+    # that, and then the second half of this test has to change with it.
+    blocks_and_bar = _boxes(
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((0.04, 0.01, 0.01), (0.24, 0.03, 0.03)),
+        ((0.24, 0.0, 0.0), (0.28, 0.04, 0.04)),
+    )
+    half_m3 = 0.04**3 + 0.1 * 0.02**2
+    along = find_hot_spots(distance_field_m(generate_voxel_grid(blocks_and_bar, H)))
+    assert [spot.zone_volume_m3 for spot in along.hot_spots] == pytest.approx([half_m3] * 2)
+    assert not _undecided(along)
+
+    rotation = Rotation.from_euler("xyz", (1, 2, 0), degrees=True)
+    turned = SurfaceMesh.from_arrays(
+        rotation.apply(blocks_and_bar.vertices_m), blocks_and_bar.faces, merge_vertices=False
+    )
+    tilted = find_hot_spots(distance_field_m(generate_voxel_grid(turned, H)))
+    larger, smaller = sorted((spot.zone_volume_m3 for spot in tilted.hot_spots), reverse=True)
+    assert larger + smaller == pytest.approx(2 * half_m3, rel=0.06)
+    assert larger > 1.2 * smaller  # 124 and 94 cm3 in place of 104 each
+    assert _undecided(tilted)  # the user is warned
 
 
 def _undecided_basins(

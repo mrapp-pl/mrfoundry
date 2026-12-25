@@ -36,6 +36,7 @@ Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 
 from __future__ import annotations
 
+import html
 import math
 from collections.abc import Callable, Iterable, Sequence
 
@@ -58,12 +59,19 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
-from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    MAX_NAMED_ZONES,
+    HotSpotAnalysis,
+    ZoneConnection,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
@@ -113,6 +121,12 @@ _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
 _GRID_H = "h"
 _GRID_H_HALF = "h/2"
+_ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+}
+"""The one warning for many zones, and the warning that each of these zones keeps."""
+
 _CASTING_QUANTITIES = frozenset(
     {
         MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -601,7 +615,7 @@ class FeedingZonePanel(QDockWidget):
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone ``warning`` of the zones is about; ``None`` for the whole casting.
+        """The zone or zones ``warning`` is about; ``None`` for the whole casting.
 
         A warning stored with the analysis is about the whole casting: a casting of one zone has
         the same warning for both, and it is listed once.
@@ -610,6 +624,19 @@ class FeedingZonePanel(QDockWidget):
             return None
         if any(warning.message == stored.message for stored in self._stored_warnings):
             return None
+        single = _ONE_FOR_ALL_QUANTITIES.get(warning.quantity)
+        if single is not None:
+            zones = [
+                zone.zone
+                for zone in analysis.zones
+                if any(own.quantity == single for own in zone.warnings)
+            ]
+            first = _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
+            if len(zones) <= MAX_NAMED_ZONES:
+                return self.tr("Several zones ({zones})").format(zones=first)
+            return self.tr("Several zones ({zones} and {more} more)").format(
+                zones=first, more=len(zones) - MAX_NAMED_ZONES
+            )
         for zone in analysis.zones:
             if warning in zone.warnings:
                 return self.tr("Zone {zone}").format(zone=zone.zone)
@@ -638,7 +665,7 @@ class FeedingZonePanel(QDockWidget):
         ):
             # Warnings about the whole casting on one grid; those of a hot spot follow.
             for warning in (*study.warnings, *analysis.warnings):
-                subjects[id(warning)] = self.tr("Grid at {grid}").format(grid=grid)
+                subjects[id(warning)] = self._grid_subject(warning, analysis, grid)
             spacing_m = analysis.field.grid.spacing_m
             about = [(s.zone, s.position_m, s.warnings) for s in analysis.hot_spots]
             about += [(u.zone, u.position_m, (u.warning,)) for u in unmatched]
@@ -663,6 +690,23 @@ class FeedingZonePanel(QDockWidget):
             if neck.warning is not None:
                 subjects[id(neck.warning)] = self._neck_subject(neck)
         return subjects
+
+    def _grid_subject(self, warning: RuleWarning, analysis: HotSpotAnalysis, grid: str) -> str:
+        """The grid, or for one warning about many hot spots these and the grid."""
+        single = _ONE_FOR_ALL_QUANTITIES.get(warning.quantity)
+        if single is None:
+            return self.tr("Grid at {grid}").format(grid=grid)
+        zones = [
+            spot.zone
+            for spot in analysis.hot_spots
+            if any(own.quantity == single for own in spot.warnings)
+        ]
+        first = _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
+        if len(zones) <= MAX_NAMED_ZONES:
+            return self.tr("Hot spots {zones} at {grid}").format(zones=first, grid=grid)
+        return self.tr("Hot spots {zones} and {more} more at {grid}").format(
+            zones=first, more=len(zones) - MAX_NAMED_ZONES, grid=grid
+        )
 
     def _neck_subject(self, neck: NeckComparison) -> str:
         """The zones of ``neck`` on both grids, first those of the grid its warning starts from.
@@ -959,7 +1003,10 @@ class FeedingZonePanel(QDockWidget):
                 self.tr("k = r/M"),
                 self.tr("For comparison only; it does not classify the zone"),
             ),
-            (self.tr("Warnings"), self.tr("Number of warnings of the zone, listed below")),
+            (
+                self.tr("Warnings"),
+                self.tr("Number of warnings of the zone; point at it to read them"),
+            ),
         ]
         self._set_headers(self.zone_table, zone_headers)
         neck_headers = [
@@ -1080,12 +1127,21 @@ class FeedingZonePanel(QDockWidget):
             necks = self._neck_cells(analysis.necks)
         self.zone_table.setRowCount(len(zones))
         for row, zone_row in enumerate(zones):
+            last = len(zone_row.cells()) - 1
             for column, text in enumerate(zone_row.cells()):
                 item = QTableWidgetItem(text)
                 alignment = Qt.AlignmentFlag.AlignVCenter | (
                     Qt.AlignmentFlag.AlignLeft if column <= 1 else Qt.AlignmentFlag.AlignRight
                 )
                 item.setTextAlignment(alignment)
+                if column == last and analysis is not None:
+                    lines = [self._warning_line(w, None) for w in analysis.zones[row].warnings]
+                    if lines:
+                        # Rich text, so that Qt wraps the long lines.
+                        escaped = "<br>".join(html.escape(line, quote=False) for line in lines)
+                        item.setToolTip(f"<qt>{escaped}</qt>")
+                        # The same for a screen reader, after the number itself.
+                        item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, "\n".join(lines))
                 if column == 0:
                     red, green, blue = zone_color_rgb(int(zone_row.zone))
                     item.setData(

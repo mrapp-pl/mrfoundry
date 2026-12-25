@@ -234,19 +234,19 @@ MOLD_TEMPERATURE_PARAMETER: Final = "initial_mold_temperature_k"
 CASTING_BODY_NAME: Final = "casting"
 """Name of the body of the project or mesh in the domain."""
 
-RUN_BYTES_PER_CELL: Final = 121
+RUN_BYTES_PER_CELL: Final = 122
 """Peak memory of a run with the NumPy step, or one of the caller, per cell of the domain, without
 outputs. A numerical parameter.
 
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
-them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 8 per cell
+them metal, with 0 and 2 output times: 122 bytes per cell, 33 more per metal cell and 8 per cell
 and stored field describe all of them within 1 %. A step of the caller can take less or more."""
 
-NATIVE_RUN_BYTES_PER_CELL: Final = 74
+NATIVE_RUN_BYTES_PER_CELL: Final = 75
 """The same with the native step. A numerical parameter.
 
-73 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
+74 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
 15 800 000 cells, 2 % to 70 % of them metal. The last one is for the runs of cells of one
 material in the C++ core, which only the memory of the process shows. They take less than that in a
 casting, and more only where the material changes every few cells along z. An outer side with a
@@ -257,7 +257,7 @@ same as with the NumPy step, and the number of threads makes no difference. With
 than 70 % metal the arrays take up to 5 % more than estimated. An alloy described by an
 enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
 
-METAL_BYTES_PER_CELL: Final = 28
+METAL_BYTES_PER_CELL: Final = 33
 """Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL` or
 :data:`NATIVE_RUN_BYTES_PER_CELL`; measured with them."""
 
