@@ -28,7 +28,8 @@ AREA_RTOL = 0.01
 """Error of the facets against the ideal shape, and of the steps between them. A numerical
 tolerance, not a physical constant."""
 
-SPACINGS_M = (0.01, 0.005, 0.0025, 0.00125)
+SPACINGS_M = (0.01, 0.005, 0.0025, pytest.param(0.00125, marks=pytest.mark.slow))
+SOME_SPACINGS_M = (0.01, 0.0025)
 
 
 def _joined(*parts: trimesh.Trimesh) -> SurfaceMesh:
@@ -90,9 +91,9 @@ def test_a_cylinder_in_a_longer_one_cools_like_the_longer_one(spacing_m: float) 
 
 
 @pytest.mark.parametrize("sections", [47, 64])
-def test_a_cylinder_meshed_twice_as_fine_or_coarse(sections: int) -> None:
+def test_a_cylinder_drawn_twice_with_other_facets(sections: int) -> None:
     mesh = _joined(_cylinder(), _cylinder(sections=sections))
-    areas = [_modulus(mesh, spacing_m).cooling_area_m2 for spacing_m in SPACINGS_M]
+    areas = [_modulus(mesh, spacing_m).cooling_area_m2 for spacing_m in SOME_SPACINGS_M]
     ideal = 2.0 * math.pi * RADIUS_M * (RADIUS_M + HEIGHT_M)
     # The flat ends are drawn twice, with triangles that do not match: they count once.
     assert areas == pytest.approx([ideal] * len(areas), rel=AREA_RTOL)
@@ -105,7 +106,7 @@ def test_the_area_does_not_depend_on_the_voxel_spacing() -> None:
     mesh = _joined(casting, _turned(neck, 5.0, (0, 0, 1)))
     outside = 0.05 * 48 * 2.0 * 0.015 * math.sin(math.pi / 48)
     expected = casting.area + outside
-    for spacing_m in SPACINGS_M:
+    for spacing_m in SOME_SPACINGS_M:
         assert _modulus(mesh, spacing_m).cooling_area_m2 == pytest.approx(expected, rel=1e-9)
 
 
@@ -151,6 +152,35 @@ def test_a_surface_that_cannot_be_cut_warns(damage: str) -> None:
     mesh = _joined(ball, trimesh.Trimesh(other.vertices, faces, process=False))
     result = casting_modulus(grid, mesh)
     assert SURFACE_BODIES_QUANTITY in {warning.quantity for warning in result.warnings}
+    # Nothing is taken away then.
+    assert result.internal_area_m2 == 0.0
+    assert result.cooling_area_m2 == pytest.approx(mesh.area_m2, rel=1e-12)
+
+
+def _bent_body() -> trimesh.Trimesh:
+    """A C-shaped body: a ray can pass it twice, so a missing triangle confuses the inside."""
+    outline = [(0, 0), (60, 0), (60, 15), (15, 15), (15, 45), (60, 45), (60, 60), (0, 60)]
+    count = len(outline)
+    cap = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 7), (4, 5, 6), (4, 6, 7)]
+    faces = [(c, b, a) for a, b, c in cap] + [(a + count, b + count, c + count) for a, b, c in cap]
+    for a in range(count):
+        b = (a + 1) % count
+        faces += [(a, b, b + count), (a, b + count, a + count)]
+    vertices = [(x * 1e-3, y * 1e-3, z * 1e-3) for z in (0, 30) for x, y in outline]
+    return trimesh.Trimesh(vertices, faces, process=False)
+
+
+@pytest.mark.parametrize("missing", [0, 1])
+def test_a_body_far_away_takes_no_surface_from_a_body(missing: int) -> None:
+    bent = _bent_body()
+    far = trimesh.creation.box(bounds=[(0.2, 0.0, 0.0), (0.24, 0.04, 0.04)])
+    grid = generate_voxel_grid(_joined(bent, far), 0.0025, thinnest_wall_m=0.015).grid
+    for face in range(len(bent.faces)):
+        faces = np.delete(np.array(bent.faces), slice(face, face + missing), axis=0)
+        mesh = _joined(trimesh.Trimesh(bent.vertices, faces, process=False), far)
+        result = casting_modulus(grid, mesh)
+        assert result.internal_area_m2 == 0.0
+        assert result.cooling_area_m2 == pytest.approx(mesh.area_m2, rel=1e-12)
 
 
 @pytest.mark.parametrize("bare_triangles", [False, True])

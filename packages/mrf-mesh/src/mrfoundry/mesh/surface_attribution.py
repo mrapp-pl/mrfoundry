@@ -193,8 +193,8 @@ _INTERNAL: Final = -1
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
 # Distance, as a fraction of the bounding-box diagonal, within which the bounding boxes
 # of two shells are near each other, so that they can share surface. Far above the contact
-# tolerance of material_surface (1e-6 of the diagonal), so no pair that touches is missed; a
-# software parameter for speed only.
+# tolerance of material_surface (1e-6 of the diagonal), so no pair that touches is missed. The
+# surface is cut only where there is such a pair. A numerical parameter, not a physical constant.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
 # on a triangle of another shell (module docstring, "Internal surface"). It must stay below
@@ -712,10 +712,13 @@ class _Bodies:
             axis=2,
         )
         np.fill_diagonal(meeting, False)
-        if weights is None or (meeting.any() and not mesh.is_watertight):
+        if not meeting.any():
+            # Bodies apart from each other have no surface inside the casting. The surface is not
+            # cut then: that would also take away what one shell has inside itself.
+            return None, weights is not None or not _has_shared_edge(mesh.faces)
+        if weights is None or not mesh.is_watertight:
             # What an open surface encloses is not known, so neither is what lies inside it.
-            # Bodies apart from each other have no surface inside the casting.
-            return None, not meeting.any() and not _has_shared_edge(mesh.faces)
+            return None, False
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
         with_area = lengths > 0.0
@@ -822,7 +825,7 @@ def _coplanar_partners(
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
     count = len(corners)
-    # The direction away from the material of each triangle's shell, as in the boundary test.
+    # The direction away from the material of each triangle's shell, as in the material test.
     away = weights[:, None].astype(np.float64) * normals
     centroids = corners.mean(axis=1)
     center = 0.5 * (corners.min(axis=(0, 1)) + corners.max(axis=(0, 1)))
@@ -974,8 +977,8 @@ def attribute_label_arrays(
 ) -> tuple[SurfaceAttribution, ...]:
     """:func:`attribute_labels` of each of ``label_arrays``, in their order.
 
-    The results equal those of separate calls. The samples of the surface, the test for inner
-    faces and the voxels around the samples do not depend on the labels and are found once (once
+    The results equal those of separate calls. The samples of the surface, the cut
+    surface and the voxels around the samples do not depend on the labels and are found once (once
     per body and once for the whole casting when only some of the arrays divide it).
     """
     joined = joined_surface(
