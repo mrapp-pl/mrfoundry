@@ -47,9 +47,10 @@ _REASON_COLUMN = 2
 
 
 def _only_triangles_outdate_analysis(loaded: LoadedProject | None) -> bool:
-    """Whether step 6 is not done only because of triangles that the import turns today.
+    """Whether an outdated step 6 has only the triangles that the import turns today as its cause.
 
-    So it is when the step would be done without the import warning that tells such analyses
+    ``loaded`` is a project whose step 6 needs a new analysis. The step would be done without the
+    import warning that tells such analyses
     (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`): one of them fits the
     current model and modulus method.
     """
@@ -60,11 +61,8 @@ def _only_triangles_outdate_analysis(loaded: LoadedProject | None) -> bool:
         for record in loaded.project.analyses
     ]
     project = loaded.project.model_copy(update={"analyses": analyses})
-    step = WorkflowStep.MODULUS_ANALYSIS - 1
-    return (
-        workflow_status(loaded)[step].state is not StepState.DONE
-        and workflow_status(replace(loaded, project=project))[step].state is StepState.DONE
-    )
+    status = workflow_status(replace(loaded, project=project))[WorkflowStep.MODULUS_ANALYSIS - 1]
+    return status.state is StepState.DONE
 
 
 class WorkflowStepsPanel(QDockWidget):
@@ -106,7 +104,11 @@ class WorkflowStepsPanel(QDockWidget):
     def set_project(self, loaded: LoadedProject | None) -> None:
         """Show the state of the workflow steps of ``loaded`` (``None``: no project)."""
         self._statuses = workflow_status(loaded)
-        self._only_triangles_outdate_analysis = _only_triangles_outdate_analysis(loaded)
+        # Asked only when needed: it can hash the model file.
+        reasons = [status.reason for status in self._statuses]
+        self._only_triangles_outdate_analysis = (
+            StepReason.ANALYSIS_NEEDS_RERUN in reasons and _only_triangles_outdate_analysis(loaded)
+        )
         self.retranslate_ui()
 
     @property

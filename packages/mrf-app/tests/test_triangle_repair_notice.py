@@ -341,8 +341,10 @@ def test_the_reason_of_step_6_names_the_triangles_only_when_they_are_the_cause(
     loaded = load_project(old)
     record = _record(old)
     assert _step_6_reason(loaded) == STEP_6_TRIANGLES
-    # Another outdated analysis next to it changes nothing.
-    both = _with_analyses(loaded, record, _older_method(record), _other_model(record))
+    # Another outdated analysis next to it changes nothing, also one of today's grid.
+    today = _older_method(_record(repeated))
+    assert not predates_triangle_repair(today)
+    both = _with_analyses(loaded, record, _older_method(record), _other_model(record), today)
     assert _step_6_reason(both) == STEP_6_TRIANGLES
 
     # The analysis would not count with turned triangles either: the reason stays as it was.
@@ -354,6 +356,22 @@ def test_the_reason_of_step_6_names_the_triangles_only_when_they_are_the_cause(
     assert _step_6_reason(fine) == ""
     assert _step_6_reason(load_project(repeated)) == ""
     assert _step_6_reason(_with_analyses(loaded)) == ""
+
+
+@pytest.mark.gui
+def test_the_reason_of_step_6_follows_the_shown_project(qapp: "QApplication", old: Path) -> None:
+    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
+
+    loaded = load_project(old)
+    panel = WorkflowStepsPanel()
+    for shown, reason in (
+        (loaded, STEP_6_TRIANGLES),
+        (_with_analyses(loaded, _older_method(_record(old))), STEP_6_OTHER),
+        (loaded, STEP_6_TRIANGLES),
+        (None, ""),
+    ):
+        panel.set_project(shown)
+        assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[2] == reason
 
 
 @pytest.mark.gui
@@ -394,7 +412,7 @@ def test_a_screen_reader_gets_the_mark_at_the_cell_that_the_arrow_keys_reach(
     panel = ProjectPanel()
     project = load_project(repeated).project
     outdated = _older_method(project.analyses[1])
-    analyses = [*project.analyses, outdated]
+    analyses = [*project.analyses, outdated, _older_method(project.analyses[0])]
     panel.set_project(project.model_copy(update={"analyses": analyses}), repeated)
     tree = panel.analyses_list
     assert tree.focusPolicy() & Qt.FocusPolicy.TabFocus == Qt.FocusPolicy.TabFocus
@@ -414,6 +432,7 @@ def test_a_screen_reader_gets_the_mark_at_the_cell_that_the_arrow_keys_reach(
         assert spoken(0, column) == MODULUS_NOTE
         assert spoken(1, column) == ""
         assert spoken(2, column).startswith("Computed with an older modulus method (v1, ")
+        assert spoken(3, column) == f"{spoken(2, column)}\n{MODULUS_NOTE}"
 
 
 @pytest.mark.gui
