@@ -138,6 +138,7 @@ from mrfoundry.workflow.gating import (
 )
 from mrfoundry.workflow.hot_spot_check import (
     CONNECTIVITY_QUANTITY,
+    CUT_FACE_QUANTITY,
     MELTED_AGAIN_QUANTITY,
     NOT_SOLID_QUANTITY,
     ORDER_QUANTITY,
@@ -1152,6 +1153,13 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Regions that were not solid when the simulation ended: {count}. Where they "
                 "freeze last is not known."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == CUT_FACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Hot spots whose feeding zone touches a face where the casting is cut: {count}. "
+                "The geometric analysis takes that face for a cooling surface, so the radius and "
+                "the solidification modulus there can be too small and the place can be wrong. "
+                "Compare the hot spots of the whole casting with its simulation."
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == CONNECTIVITY_QUANTITY:
             return self.tr(
