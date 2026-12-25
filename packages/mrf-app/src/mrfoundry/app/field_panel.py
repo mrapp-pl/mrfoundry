@@ -653,10 +653,10 @@ class FieldPanel(QDockWidget):
     def _joined_bodies_text(self, message: str, count: int) -> str:
         """The text about bodies that the grid joins; ``message`` lists the pairs."""
         text = self.tr(
-            "The voxel grid joins separate bodies of the model (pairs of bodies: {count}), so the "
-            "analyses take them for one casting, and a neck or a feeding route between them can "
-            "run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies "
-            "in CAD if they form one casting."
+            "The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), "
+            "so the analyses take them for one casting, and a neck or a feeding route between them "
+            "can run through the mold. Give a voxel spacing smaller than the gap, or merge the "
+            "bodies in CAD if they form one casting."
         ).format(count=count)
         listed = [
             self.tr("{gap} mm apart, joined at ({place}) mm").format(

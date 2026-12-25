@@ -1072,13 +1072,13 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
         (
             "en",
             "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
-            "The voxel grid joins separate bodies of the model (pairs of bodies: 1)",
+            "The voxel grid joins separate bodies of the casting model (pairs of bodies: 1)",
             "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
         ),
         (
             "pl",
             "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
-            "Siatka wokseli łączy osobne bryły modelu (par brył: 1)",
+            "Siatka wokseli łączy osobne bryły modelu odlewu (par brył: 1)",
             "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
         ),
     ):

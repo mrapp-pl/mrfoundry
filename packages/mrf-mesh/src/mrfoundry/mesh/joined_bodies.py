@@ -406,7 +406,7 @@ def joined_bodies_warning(
         value=float(len(pairs)),
         valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
         message=(
-            f"the voxel grid joins separate bodies of the model ({pairs_text}): "
+            f"the voxel grid joins separate bodies of the casting model ({pairs_text}): "
             f"{'; '.join(texts)}; the analyses take such bodies for one casting, so a neck or a "
             "feeding route between them can run through the mold; voxel edges smaller than the "
             "gap keep two bodies apart "
