@@ -167,6 +167,8 @@ class _Dialogs:
         self.answer = QMessageBox.StandardButton.Cancel
         self.chosen = ""
         self.questions: list[str] = []
+        self.buttons: list[tuple[Any, ...]] = []
+        """The buttons that each question offered, and the default one."""
         self.errors: list[str] = []
         self.formats: list[Qt.TextFormat] = []
         self.losses: list[str] = []
@@ -198,6 +200,7 @@ class _Dialogs:
 
     def _question(self, *args: Any) -> QMessageBox.StandardButton:
         self.questions.append(args[2])
+        self.buttons.append(args[3:])
         return self.answer
 
     def _file(self, *args: Any) -> tuple[str, str]:
@@ -790,6 +793,67 @@ def test_a_file_with_an_error_shows_the_message_and_changes_nothing(
     assert "cannot read file" in dialogs.errors[-1]
 
 
+@pytest.mark.parametrize(
+    ("language", "unchanged", "not_saved", "lost", "in_english"),
+    [
+        (
+            "en",
+            "{name} was not loaded. The inputs in the panel did not change.",
+            "{name} was not saved.",
+            "{name} cannot be read, so changes by another program or comments in it may be lost.",
+            "The reason, in English: ",
+        ),
+        (
+            "pl",
+            "Plik {name} nie został wczytany. Dane w panelu się nie zmieniły.",
+            "Plik {name} nie został zapisany.",
+            "Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub "
+            "komentarze w nim mogą zostać utracone.",
+            "Powód, po angielsku: ",
+        ),
+    ],
+)
+def test_a_reason_in_english_is_announced(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    unchanged: str,
+    not_saved: str,
+    lost: str,
+    in_english: str,
+) -> None:
+    shown.set_language(language)
+    panel = shown.panel
+    path = _write(tmp_path / "in.toml", _FULL)
+    text = path.read_text("utf-8")
+    assert panel.load_file(path)
+
+    wrong = tmp_path / "wrong.toml"
+    start = f"{unchanged.format(name=wrong.name)}\n\n{in_english}"
+    wrong.write_text(text.replace("gating_mass_kg", "gating_mass"), "utf-8")
+    assert not panel.load_file(wrong)
+    assert dialogs.errors[-1].startswith(f"{start}gating_mass: unknown key")
+    wrong.write_text(f"gate_level_m = 0.0\nx = \n{text}", "utf-8")
+    assert not panel.load_file(wrong)
+    assert dialogs.errors[-1].startswith(f"{start}invalid TOML: ")
+    assert "line 2" in dialogs.errors[-1]
+
+    assert not panel.save_file(tmp_path / "missing" / "out.toml")
+    start = f"{not_saved.format(name='out.toml')}\n\n{in_english}"
+    assert dialogs.errors[-1].startswith(f"{start}cannot write file: ")
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert not panel.save_file(path)
+    assert dialogs.losses[-1].startswith(
+        f"{lost.format(name=path.name)} {in_english}Permission denied"
+    )
+
+
 @pytest.mark.parametrize("split", [(), (1.0,), (0.2, 0.3, 0.5)])
 def test_a_flow_split_that_does_not_fit_the_ingates_is_not_loaded(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, split: tuple[float, ...]
@@ -1095,7 +1159,7 @@ def test_a_file_that_cannot_be_read_is_not_replaced_silently(
         assert not panel.save_file(path)
     (question,) = dialogs.losses
     assert question.startswith("in.toml cannot be read")
-    assert "Permission denied" in question
+    assert " The reason, in English: Permission denied\n" in question
     assert path.read_bytes() == before
     assert panel.is_modified
 
@@ -1470,6 +1534,62 @@ def test_loading_asks_about_unsaved_changes(
     dialogs.answer = QMessageBox.StandardButton.Discard
     assert panel.load_dialog()
     assert panel.inputs() == _SMALL
+
+
+@pytest.mark.parametrize(
+    ("language", "question"),
+    [
+        (
+            "en",
+            "The gating inputs have unsaved changes. They cannot be saved as they are. "
+            "Values that are missing or wrong: {count}. Each one is named below its field. "
+            "Discard the changes?",
+        ),
+        (
+            "pl",
+            "Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich "
+            "zapisać. Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem. "
+            "Czy odrzucić zmiany?",
+        ),
+    ],
+)
+def test_inputs_that_cannot_be_saved_are_not_offered_for_saving(
+    shown: _Window, tmp_path: Path, dialogs: _Dialogs, language: str, question: str
+) -> None:
+    shown.set_language(language)
+    panel, buttons = shown.panel, QMessageBox.StandardButton
+    source = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(source)
+    panel.metal_level.edit.setText("")
+    panel.gating_mass.edit.setText("x")
+    before = panel._state()
+
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == [question.format(count=2)]
+    assert dialogs.buttons == [(buttons.Discard | buttons.Cancel, buttons.Cancel)]
+    assert panel._state() == before
+
+    dialogs.answer = buttons.Discard
+    assert panel.maybe_save_changes()
+    assert dialogs.file_dialogs == 0
+    assert dialogs.errors == []
+
+
+def test_inputs_without_a_gate_level_only_are_offered_for_saving(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    buttons = QMessageBox.StandardButton
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    panel.gate_level.edit.setText("")
+    assert not panel.maybe_save_changes()
+    panel.gate_level.edit.setText("x")
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions[0] == "The gating inputs have unsaved changes. Save them?"
+    assert "Values that are missing or wrong: 1." in dialogs.questions[1]
+    assert dialogs.buttons == [
+        (buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save),
+        (buttons.Discard | buttons.Cancel, buttons.Cancel),
+    ]
 
 
 def test_saving_first_keeps_the_changes_in_a_file(
