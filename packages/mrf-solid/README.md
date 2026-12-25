@@ -160,8 +160,9 @@ Limits of the solver:
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
   and 8 more for the solid fraction. Ask for few output times on a large grid.
   The results file is as large: float64 without compression, until ADR 0014 settles both.
-- The solution is not yet compared with an analytic solution of freezing: that needs a page of
-  a handbook (`TODO(source)`). The tests use hand calculations and conservation laws.
+- Freezing is compared with an exact solution that we derived
+  ([docs/theory/freezing-reference.md](../../docs/theory/freezing-reference.md)), for flat fronts
+  only. The Neumann solution needs a page of a handbook (`TODO(source)`).
 
 A value outside the material's tables is an error, never an extrapolation; only an enthalpy
 that is outside by no more than the rounding of one time step counts as the end of the table.
