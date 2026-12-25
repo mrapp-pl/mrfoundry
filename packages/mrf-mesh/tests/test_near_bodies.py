@@ -191,6 +191,7 @@ def test_the_share_of_a_closed_slot_leaves_out_the_gap_between_bodies() -> None:
     generated = generate_voxel_grid(mesh, 0.004)
     [warning] = [w for w in generated.warnings if w.quantity == UNRESOLVED_GAP_QUANTITY]
     assert generated.fill_check is not None
+    assert warning.value is not None
     assert warning.value == pytest.approx(4860 / 42880, abs=0.03)
     assert generated.fill_check.unresolved_gap_fraction > 1.5 * warning.value
 
