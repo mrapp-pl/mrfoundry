@@ -2,14 +2,14 @@
 
 All materials are fictitious. Code: `graded_grid.py` (method, derivation), `graded_step.cpp`, `graded_study.py` (runs). "Updates" are cells times steps. The machine was shared with other work, so times are processor times and rough.
 
-> **Read [review-a.md](review-a.md) with this page.** A review corrected three statements: `4,4` can change the last time by up to 0.86 %, the "1/20" below is 6 times in a fair comparison, and finer sand without an area correction makes curved walls with a contact resistance worse.
+> **Read [review-a.md](review-a.md) with this page.** A review corrected three statements: `4,4` can change the last time by up to 0.86 %, the "1/20" below is 6 times in a fair comparison, and finer sand without an area correction makes curved walls with a contact resistance worse. Its second round found that finer sand also makes oblique walls worse, even with the correction. The page for a decision is [sand-grid.md](sand-grid.md).
 
 ## In short
 
 - **Blocks of 2x2x2, 4x4x4, ... work and are better than cell widths per axis.** The scheme stays explicit, closes the heat balance to 1e-15 and keeps the maximum principle. Without coarse cells it gives the bits of `NativeUpdateStep`.
 - **Fine layers needed, at every level:** 4 for a change below 1 %, 12 for below 0.1 % (last solidification time).
 - **Cells:** 7 to 11 times fewer at 100 million cells and 40 mm of sand, 23 to 44 times with 100 mm. The number of steps does not change: the metal sets it. Metal is then one to two thirds of the cells, which bounds what any further work on the sand can save.
-- **The reverse idea is the better find.** Sand cells of HALF the metal voxel at the contact, coarser ones behind, cost 1.0 to 1.5 times the updates of the uniform grid and remove 72 to 75 % of its error on a cube of 8 voxels (+9.5 to +22 % becomes +2.3 to +6.2 %). That is the error of a uniform grid of half the voxel, for 1/20 of its updates.
+- **The reverse idea helps walls along the grid.** Sand cells of HALF the metal voxel at the contact, coarser ones behind, cost 1.0 to 1.5 times the updates of the uniform grid and remove 72 to 75 % of its error on a cube of 8 voxels (+9.5 to +22 % becomes +2.3 to +6.2 %). That is the error of a uniform grid of half the voxel, for 1/20 of its updates.
 
 ## The two variants
 

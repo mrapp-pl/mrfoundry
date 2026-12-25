@@ -21,3 +21,20 @@ times are read only where |S| <= 20 mm, because the ends freeze earlier.
 
 Output: the last and the mean solidification time, the volume of the voxels over the true volume
 (for oblique plates of the part with |S| <= 20 mm) and the error against the 1D solution.
+
+## What was run
+
+The present solver and the sand grid `1:8,4` (8 layers of half voxels, then 4 of whole ones), each
+with and without the area factor of f3e3defa on the contact resistance. The factor was run only at
+h = 300 and 3000 W/(m2*K). It was computed on 12 layers of the oblique plate, or on a column of
+12 x 12 cells of the misfit plate.
+
+- At W/h = 16 only the first two placements, and L = 240 mm only at (0, 0).
+- The oblique plates with the finer sand have two cells along z. The misfit plates are columns of
+  2 x 2 cells.
+
+Raw results: `data/oblique_plates.jsonl` and `data/misfit_plates.jsonl`. `last` and `mean` are times
+in s. `N` or `ratio` is W/h, `off` or `k` the placement, `h` the contact in W/(m2*K) (1e12 is perfect), `gr`
+the sand grid (empty: uniform), `area` 1 with the factor, `vol` the voxel volume over the true one,
+`ra` and `rc` the contact area over the true one before and after the factor, `lay` the layers of
+metal cells, `fmin` the smallest factor.
