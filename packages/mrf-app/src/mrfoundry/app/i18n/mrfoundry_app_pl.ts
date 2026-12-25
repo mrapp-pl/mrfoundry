@@ -2714,6 +2714,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
+        <source>The log file {path} cannot be written: {error}. Messages are being lost.</source>
+        <translation>Nie można zapisać pliku dziennika {path}: {error}. Komunikaty są tracone.</translation>
+    </message>
+    <message>
         <source>No log file is written: cannot write to {folder}: {error}</source>
         <translation>Plik dziennika nie jest zapisywany: nie można zapisać w {folder}: {error}</translation>
     </message>
@@ -3826,6 +3830,13 @@ wall [mm]</source>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>QDockWidget</name>
+    <message>
+        <source>Closes the dock widget</source>
+        <translation>Zamyka panel</translation>
     </message>
 </context>
 <context>
