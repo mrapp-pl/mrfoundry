@@ -9,9 +9,16 @@ cubic centimeters and the cooling area ``A`` in square centimeters, the units a 
 engineer reads them in; the project stores them in SI units and they are converted here,
 for display only (rule 1).
 
-Next to the modulus, the relative deviation of the voxel volume from the volume of the model
-is shown in percent: the modulus ``V/A`` of the whole casting carries this error, because
-``A`` is the area of the surface mesh (:mod:`mrfoundry.analysis.modulus`, "Accuracy").
+Next to the modulus is shown how its volume was taken (:func:`volume_count_reason`), because
+that says where an error of the modulus can come from (:mod:`mrfoundry.analysis.modulus`,
+"Accuracy"):
+
+* From the volume fractions of the voxels ``V`` is exact. What can be missing is a part of ``A``:
+  casting surface that no voxel lies near. The modulus then lies in an interval
+  (:attr:`ModulusTexts.interval`).
+* Counted in whole voxels, the relative deviation of ``V`` from the volume of the model is shown
+  in percent: the modulus of the whole casting carries this error, because ``A`` is the area of
+  the surface mesh.
 
 The shape-factor values ``r / k`` (ADR 0005, option 2: ``k`` = 1 plate, 2 cylinder,
 3 sphere, ``r`` the maximum of the distance field) are a comparison column only, never the
@@ -20,28 +27,35 @@ reported modulus.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
     Shape,
+    VolumeFallback,
     shape_factor_modulus_m,
 )
 from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
-from mrfoundry.project import ModulusRecord
+from mrfoundry.project import AnalysisWarning, ModulusRecord
 
 __all__ = [
     "COMPARISON_SHAPES",
     "DEVIATION_LIMIT_PERCENT",
+    "FIRST_EXACT_VOLUME_VERSION",
+    "ModulusInterval",
     "ModulusTexts",
     "comparison_mm",
     "current_modulus_version",
     "deviation_percent",
     "modulus_texts",
     "outdated_modulus_version",
+    "volume_count_reason",
+    "volume_is_counted",
 ]
 
 _SIGNIFICANT_DIGITS: Final = 4
@@ -57,8 +71,31 @@ _DEVIATION_MAX_DECIMALS: Final = 15
 DEVIATION_LIMIT_PERCENT: Final = format_significant(100.0 * MODULUS_VOLUME_DEVIATION_RTOL)
 """The modulus tolerance on the voxel volume deviation, in percent, as shown next to it."""
 
+FIRST_EXACT_VOLUME_VERSION: Final = "8"
+"""The first version of the modulus method that takes the volume from the volume fractions; the
+older ones counted whole voxels (:data:`~mrfoundry.analysis.modulus.MODULUS_METHOD_VERSION`)."""
+
+_REASON_BY_QUANTITY: Final = {
+    quantity: reason for reason, quantity in MODULUS_VOLUME_COUNTED_QUANTITIES.items()
+}
+
 COMPARISON_SHAPES: Final[tuple[Shape, ...]] = get_args(Shape)
 """The ideal solids of the shape-factor comparison, in the order they are shown."""
+
+
+@dataclass(frozen=True)
+class ModulusInterval:
+    """The interval of a modulus with casting surface missing from its cooling area ``A``.
+
+    Attributes:
+        low_mm: ``V/(A + U)`` in millimeters, ``U`` being the missing surface.
+        high_mm: ``V/A`` in millimeters, the reported modulus.
+        missing_percent: ``U/(A + U)`` in percent.
+    """
+
+    low_mm: str
+    high_mm: str
+    missing_percent: str
 
 
 @dataclass(frozen=True)
@@ -67,16 +104,20 @@ class ModulusTexts:
 
     Attributes:
         modulus_mm: The modulus in millimeters, or ``None`` when it is undefined.
-        volume_cm3: The voxel volume of the casting in cubic centimeters.
+        volume_cm3: The volume ``V`` of the casting in cubic centimeters.
         area_cm2: The cooling area in square centimeters.
         volume_deviation_percent: ``(V_voxels - V_model) / V_model`` in percent with its
             sign, e.g. ``"+20.5"``; ``None`` when the record has no reference volume.
+        interval: The interval the modulus lies in when casting surface is missing from the
+            cooling area and the volume is exact; ``None`` when its ends read the same, the
+            modulus is undefined or the volume was counted.
     """
 
     modulus_mm: str | None
     volume_cm3: str
     area_cm2: str
     volume_deviation_percent: str | None = None
+    interval: ModulusInterval | None = None
 
 
 def _number(value: float) -> str:
@@ -117,8 +158,43 @@ def deviation_percent(fraction: float, limit: float | None = MODULUS_VOLUME_DEVI
     return text
 
 
-def modulus_texts(record: ModulusRecord) -> ModulusTexts:
+def volume_count_reason(warnings: Iterable[AnalysisWarning]) -> VolumeFallback | None:
+    """Why the volume of a modulus was counted in whole voxels, from the ``warnings`` stored with
+    it; ``None`` when none of them says so."""
+    for warning in warnings:
+        reason = _REASON_BY_QUANTITY.get(warning.quantity or "")
+        if reason is not None:
+            return reason
+    return None
+
+
+def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the volume of a stored modulus was counted in whole voxels.
+
+    So it was in every analysis stored before :data:`FIRST_EXACT_VOLUME_VERSION`, and in those
+    since that carry the warning about it.
+    """
+    older = record.is_older_than(FIRST_EXACT_VOLUME_VERSION)
+    return older or volume_count_reason(warnings) is not None
+
+
+def _interval(record: ModulusRecord) -> ModulusInterval | None:
+    missing_m2 = record.unattributed_area_m2
+    possible_m2 = record.cooling_area_m2 + missing_m2
+    if record.modulus_m is None or possible_m2 <= 0.0:
+        return None
+    low = _number(m_to_mm(record.modulus_m * (record.cooling_area_m2 / possible_m2)))
+    high = _number(m_to_mm(record.modulus_m))
+    if low == high:
+        return None
+    return ModulusInterval(low, high, format_significant(100.0 * missing_m2 / possible_m2, 2))
+
+
+def modulus_texts(record: ModulusRecord, *, counted: bool = True) -> ModulusTexts:
     """Return the modulus, volume, cooling area and voxel volume deviation as texts.
+
+    With ``counted`` false (:func:`volume_is_counted`) there is no deviation, but the interval of
+    the modulus where casting surface is missing from the cooling area.
 
     The deviation is shown on the right side of the modulus tolerance
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`
@@ -126,13 +202,16 @@ def modulus_texts(record: ModulusRecord) -> ModulusTexts:
     """
     reference = record.reference_volume_m3
     deviation = (
-        None if reference is None else deviation_percent((record.volume_m3 - reference) / reference)
+        None
+        if reference is None or not counted
+        else deviation_percent((record.volume_m3 - reference) / reference)
     )
     return ModulusTexts(
         modulus_mm=None if record.modulus_m is None else _number(m_to_mm(record.modulus_m)),
         volume_cm3=_number(m3_to_cm3(record.volume_m3)),
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
+        interval=None if counted else _interval(record),
     )
 
 
