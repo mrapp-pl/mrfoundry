@@ -99,11 +99,15 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 0
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 1
 necks: 0
 volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
+warnings: 1
 ```
+
+The warning says that the modulus of the zone includes its thinner parts, the walls: the thick part
+alone has a larger one, about 22 mm, and that is the modulus to use for a riser.
 
 Write the HTML report (sections explained in [report.md](report.md)) and export the stored
 solid to STEP:
