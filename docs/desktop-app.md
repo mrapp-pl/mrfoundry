@@ -303,6 +303,11 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result is there; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
+- **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
+  replaced the project file while the app stored the result, so the new analysis is not in it. The
+  result stays on the screen, and the status bar and the Distance field panel say that it is not
+  stored. File > Save does not store it either: run the analysis again. The app reads the file back
+  once, right after storing the result, so it does not notice a program that replaces the file later.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
@@ -557,7 +562,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
-- "Stored in the project." or "Not saved: no project is open."
+- "Stored in the project.", "Not saved: no project is open." or "Not stored: another program
+  replaced the project file."
 
 Numbers of the modulus, V and A are shown with four significant digits.
 

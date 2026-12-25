@@ -759,6 +759,10 @@
         <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
     </message>
     <message>
+        <source>Not stored: another program replaced the project file.</source>
+        <translation>Nie zapisano: inny program podmienił plik projektu.</translation>
+    </message>
+    <message>
         <source>Stored in the project.</source>
         <translation>Zapisano w projekcie.</translation>
     </message>
@@ -2436,6 +2440,10 @@ prędkości</translation>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
+        <source>Not stored in the project: another program replaced the file.</source>
+        <translation>Nie zapisano w projekcie: inny program podmienił plik.</translation>
+    </message>
+    <message>
         <source>Ready. Showing a demo solid.</source>
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
     </message>
@@ -3058,6 +3066,16 @@ Pozostaje na liście ostatnich projektów.</translation>
 {reason}</source>
         <translation>Nie udało się odczytać zapisanego pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Analysis not stored</source>
+        <translation>Analiza nie jest zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but another program replaced the project file {name} while the result was being stored. The analysis shown is not stored in the project.
+Run the analysis again to store it.</source>
+        <translation>Analiza zakończyła się, ale inny program podmienił plik projektu {name} podczas zapisywania wyniku. Pokazana analiza nie jest zapisana w projekcie.
+Uruchom analizę ponownie, aby ją zapisać.</translation>
     </message>
     <message>
         <source>Analysis not run</source>

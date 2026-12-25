@@ -185,6 +185,13 @@ def status_text(window: "MainWindow") -> str:
                     "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}.",
                 ).format(spacing=spacing, count=count)
             )
+        if shown.overwritten:
+            parts.append(
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "Not stored in the project: another program replaced the file.",
+                )
+            )
         if window.plotter is None:
             parts.append(
                 QCoreApplication.translate(

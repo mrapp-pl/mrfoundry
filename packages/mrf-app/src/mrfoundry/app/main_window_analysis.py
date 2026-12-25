@@ -22,6 +22,7 @@ pattern set by :mod:`mrfoundry.app.main_window_report`, :mod:`mrfoundry.app.main
 """
 
 import logging
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
@@ -166,20 +167,49 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
 
 def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
     if isinstance(result, ProjectAnalysis):
-        shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
+        analyses = result.loaded.project.analyses
+        record = result.run.record
+        # There is no file lock: a program that read the file before this analysis was saved
+        # and wrote it afterwards has dropped the analysis.
+        overwritten = record not in analyses
+        shown = replace(
+            ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
+        )
         window._show_analysis(shown, stored=False)
         shown_mold = (window.mold_orientation, window.parting_plane)
         window._refresh_project(result.loaded)
         # The project was read back from the file, where `mrf set-mold` may have changed the
         # mold settings since it was opened.
         main_window_mold.show_refreshed_mold(window, shown_mold)
-        analyses = result.loaded.project.analyses
-        record = result.run.record
-        window.project_panel.set_shown(analyses.index(record) if record in analyses else None)
+        window.project_panel.set_shown(None if overwritten else analyses.index(record))
     elif isinstance(result, CastingModelAnalysis):
         window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
     # Last, so that the view is fitted to the mold settings of the file as well.
     main_window_camera.refit_untouched_view(window)
+    if window._shown is not None and window._shown.overwritten:
+        _tell_analysis_overwritten(window)
+
+
+def _tell_analysis_overwritten(window: "MainWindow") -> None:
+    """Say that another program replaced the project file, so the analysis is not in it."""
+    path = window._project_path
+    assert path is not None  # only an analysis of a project is stored
+    _log.warning("analysis: another program replaced %s, the new analysis is not in it", path.name)
+    box = QMessageBox(
+        QMessageBox.Icon.Warning,
+        QCoreApplication.translate("MainWindow", "Analysis not stored"),
+        QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished, but another program replaced the project file {name} while "
+            "the result was being stored. The analysis shown is not stored in the project.\n"
+            "Run the analysis again to store it.",
+        ).format(name=path.name),
+        QMessageBox.StandardButton.Ok,
+        window,
+    )
+    box.setTextFormat(Qt.TextFormat.PlainText)  # a file name may look like markup
+    box.exec()
+    box.deleteLater()
 
 
 def show_stored_analysis(window: "MainWindow", index: int) -> bool:
