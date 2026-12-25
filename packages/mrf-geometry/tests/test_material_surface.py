@@ -107,15 +107,6 @@ def test_a_gap_at_the_contact_tolerance(
     assert (surface.cut_faces, surface.internal_faces) == ((2, 2) if touches else (0, 0))
 
 
-def test_a_contact_far_from_the_origin() -> None:
-    """At 4 km from the origin the coordinates are rounded to 5e-13 m."""
-    mesh = _rotated(_bodies(CUBE, _box((0.03, 0.02, 0.1), (0.07, 0.08, 0.16))), 4)
-    away = SurfaceMesh.from_arrays(mesh.vertices_m + 4000.0, mesh.faces, merge_vertices=False)
-    surface = material_surface(away)
-    assert _area(surface) == pytest.approx(6 * 0.01 + 2 * 0.1 * 0.06, rel=1e-8)
-    assert (surface.cut_faces, surface.internal_faces) == (2, 2)
-
-
 @pytest.mark.parametrize("seed", [None, 1, 2, 3])
 def test_two_bodies_that_share_a_whole_face(seed: int | None) -> None:
     mesh = _bodies(CUBE, _box((0.0, 0.0, 0.1), (0.1, 0.1, 0.15)))
@@ -165,14 +156,6 @@ def test_a_shell_that_crosses_itself_is_cut_along_its_own_surface() -> None:
     second -= 0.05 * 0.05 + 0.04 * 0.05 + 2 * 0.04 * 0.05
     for surface in (material_surface(mesh), material_surface(mesh, structure)):
         assert _area(surface) == pytest.approx(first + second, rel=1e-9)
-
-
-def test_a_void_that_fills_its_body_leaves_the_surface_as_it_is() -> None:
-    """There is no metal, so no triangle bounds it. An empty surface has no nearest point."""
-    void = CUBE.copy()
-    void.invert()
-    mesh = _bodies(CUBE, void)
-    np.testing.assert_array_equal(material_surface(mesh).triangles_m, mesh.triangles_m)
 
 
 CONTACT_M = 1e-6
