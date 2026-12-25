@@ -183,15 +183,15 @@ def test_no_gap_or_wall_is_lost_that_a_search_for_every_gap_finds(
 
 
 def test_a_wide_gap_beside_slits_is_still_searched_for() -> None:
-    # The first voxels of 12.5 mm close the slot of 4 mm; the slits stay closed on any grid.
-    blocks = (_box((-50, 51, -25), (50, 80, 25)), _box((-50, 84, -25), (50, 113, 25)))
+    # Voxels of 6.25 mm close the slot of 2 mm and resolve the rest; the slits stay closed on any grid.
+    blocks = (_box((-50, 51, -25), (50, 80, 25)), _box((-50, 82, -25), (50, 111, 25)))
     generated = generate_voxel_grid(_mesh(*_neck(7.0), *blocks), max_cells=MAX_CELLS)
     grid = generated.grid
     assert UNRESOLVED_GAP_QUANTITY in {w.quantity for w in generated.warnings}
     column = [int((0.0 - grid.origin_m[a]) / grid.spacing_m[a]) for a in (0, 2)]
     layers = grid.mask[column[0], :, column[1]]
     centers_m = grid.origin_m[1] + (np.arange(grid.shape[1]) + 0.5) * grid.spacing_m[1]
-    in_slot = (centers_m > 0.080) & (centers_m < 0.084)
+    in_slot = (centers_m > 0.080) & (centers_m < 0.082)
     assert in_slot.any()
     assert not layers[in_slot].any()
     assert grid.mask.size < 200_000
