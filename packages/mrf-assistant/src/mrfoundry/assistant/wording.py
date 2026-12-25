@@ -73,6 +73,9 @@ class Wording:
     no_result: str
     """The message about a tool that only failed, with ``{}`` for its name in the log or
     :attr:`unknown_tool`."""
+    refused: str
+    """As :attr:`no_result`, with the ``{reason}`` that the program gave in English after the
+    ``{tool}``."""
     unknown_tool: str
     """Stands in :attr:`no_result` in the place of the name of a tool that does not exist."""
     moved_point: str
@@ -109,6 +112,14 @@ class Wording:
     """As :attr:`deficit_bound`, when no bound is known in either direction."""
     riser_selection: str
     """The zones that were selected as having a riser, ``{risers}``, for feeding routes."""
+    grid_check_value: str
+    """Another value of a grid check that belongs to one in the answer, with ``{}`` for the value
+    and its name: the answer would say more than the check without it."""
+    grid_check: str
+    """After every result of a grid check: the change between two grids shows how much a value
+    depends on the grid and not its error against the real casting, no change is no proof, no
+    bound for the error of the radii and deficits is given, and the result is not stored in the
+    project."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str

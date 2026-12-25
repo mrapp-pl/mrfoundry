@@ -4,6 +4,7 @@ Every file is a fictitious solid written by OCCT, whose reader misplaced faces o
 """
 
 import math
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,12 +35,14 @@ from OCP.GeomAbs import GeomAbs_Circle
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.Interface import Interface_Static
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-from OCP.TopAbs import TopAbs_EDGE
+from OCP.Poly import Poly_Triangulation
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape, TopoDS_Shell
 
-from mrfoundry.cad import StepError, read_step, volume_m3
+from mrfoundry.cad import StepError, read_step, step_face_sides, volume_m3
+from mrfoundry.cad.step_read import _read_step_in_process
 
 BALL_RADIUS_M = 0.03
 ARM_RADIUS_M = 0.01
@@ -62,6 +65,31 @@ POSES: list[tuple[tuple[float, float, float], float]] = [
     ((1.0, -1.0, 1.0), 250.0),
 ]
 SOME_POSES = [POSES[0], POSES[2], POSES[3], POSES[10], POSES[11]]
+# In these the default repair misplaces a face of the ball with one hole or one stalk.
+POSES_FOR_ANOTHER_REPAIR = [POSES[2], POSES[11]]
+RIGHT_REPAIR = {"FixDegeneratedMode": "0"}
+# Puts every face of that ball where the file does, but BRepCheck finds the ball invalid.
+INVALID_REPAIR = {"FixDegeneratedMode": "0", "FixAddPCurveMode": "0"}
+
+# A box of 60 x 50 x 80 mm next to the ball, as triangles without a surface (AP242).
+TRIANGLE_BOX_VOLUME_M3 = 0.06 * 0.05 * 0.08
+TRIANGLE_BOX = """\
+#9510=COORDINATES_LIST('',8,((200.,0.,0.),(260.,0.,0.),(260.,50.,0.),(200.,50.,0.),
+(200.,0.,80.),(260.,0.,80.),(260.,50.,80.),(200.,50.,80.)));
+#9520=TRIANGULATED_FACE('',#9510,8,((0.,0.,-1.)),$,(1,2,3,4,5,6,7,8),((1,3,2),(1,4,3)));
+#9521=TRIANGULATED_FACE('',#9510,8,((0.,0.,1.)),$,(1,2,3,4,5,6,7,8),((5,6,7),(5,7,8)));
+#9522=TRIANGULATED_FACE('',#9510,8,((0.,-1.,0.)),$,(1,2,3,4,5,6,7,8),((1,2,6),(1,6,5)));
+#9523=TRIANGULATED_FACE('',#9510,8,((0.,1.,0.)),$,(1,2,3,4,5,6,7,8),((4,7,3),(4,8,7)));
+#9524=TRIANGULATED_FACE('',#9510,8,((-1.,0.,0.)),$,(1,2,3,4,5,6,7,8),((1,5,8),(1,8,4)));
+#9525=TRIANGULATED_FACE('',#9510,8,((1.,0.,0.)),$,(1,2,3,4,5,6,7,8),((2,3,7),(2,7,6)));
+"""
+TRIANGLE_BOX_FACES = "#9520,#9521,#9522,#9523,#9524,#9525"
+# The item that holds the triangles, and the references to it in the representation.
+TRIANGLE_FORMS = {
+    "solid": (f"#9530=TESSELLATED_SOLID('',({TRIANGLE_BOX_FACES}),$);\n", "#9530"),
+    "shell": (f"#9530=TESSELLATED_SHELL('',({TRIANGLE_BOX_FACES}),$);\n", "#9530"),
+    "faces": ("", TRIANGLE_BOX_FACES),
+}
 
 
 def _area_m2(shape: TopoDS_Shape) -> float:
@@ -116,11 +144,10 @@ def _two_holes_on_the_seam() -> TopoDS_Shape:
 
 
 @contextmanager
-def _without_parameter_curves() -> Iterator[None]:
+def _writer_static(name: str, value: int) -> Iterator[None]:
     STEPControl_Writer()  # initializes the STEP statics
-    name = "write.surfacecurve.mode"
     previous = Interface_Static.IVal_s(name)
-    assert Interface_Static.SetIVal_s(name, 0)
+    assert Interface_Static.SetIVal_s(name, value)
     try:
         yield
     finally:
@@ -133,6 +160,28 @@ def _written(shape: TopoDS_Shape, path: Path) -> Path:
     writer.Model().SetLocalLengthUnit(1000.0)
     writer.Transfer(shape, STEPControl_AsIs)
     writer.Write(str(path))
+    return path
+
+
+def _written_with_triangle_box(shape: TopoDS_Shape, path: Path, form: str) -> Path:
+    """Write ``shape`` with a box in one of ``TRIANGLE_FORMS`` as a second body of its last part.
+
+    A compound is written as an assembly, with a part for each solid.
+    """
+    with _writer_static("write.step.assembly", 1):
+        text = _written(shape, path).read_text()
+    parts = re.findall(
+        r"(#\d+) = ADVANCED_BREP_SHAPE_REPRESENTATION\('',\((#\d+),#\d+\),(#\d+)\)", text
+    )
+    representation, axes, context = parts[-1]
+    holder, items = TRIANGLE_FORMS[form]
+    head, end, tail = text.rpartition("ENDSEC;")
+    path.write_text(
+        f"{head}{TRIANGLE_BOX}{holder}"
+        f"#9600=TESSELLATED_SHAPE_REPRESENTATION('',({axes},{items}),{context});\n"
+        f"#9601=SHAPE_REPRESENTATION_RELATIONSHIP('','',{representation},#9600);\n"
+        f"{end}{tail}"
+    )
     return path
 
 
@@ -202,7 +251,7 @@ def test_a_wrong_side_is_never_read_without_an_error(
     for name, shape in shapes.items():
         turned = _turned(shape, axis, angle_deg)
         _assert_read_or_refused(turned, tmp_path / f"{name}.step")
-        with _without_parameter_curves():
+        with _writer_static("write.surfacecurve.mode", 0):
             _assert_read_or_refused(turned, tmp_path / f"{name}-no-curves.step")
 
 
@@ -291,3 +340,134 @@ def test_a_face_that_winds_around_a_cylinder_more_than_once_is_read(tmp_path: Pa
     read = read_step(_written(band, tmp_path / "band.step"))
 
     assert _area_m2(read) == pytest.approx(around * radius_m * width_m, rel=1e-6)
+
+
+def _boxes_and(shape: TopoDS_Shape, levels: int) -> TopoDS_Shape:
+    """An exact box before ``shape``, in as many compounds inside one another as ``levels``."""
+    both: TopoDS_Shape = shape
+    for level in range(levels):
+        corner = gp_Pnt(-0.2 - 0.1 * level, 0.0, 0.0)
+        compound = TopoDS_Compound()
+        builder = BRep_Builder()
+        builder.MakeCompound(compound)
+        builder.Add(compound, BRepPrimAPI_MakeBox(corner, 0.06, 0.05, 0.08).Shape())
+        builder.Add(compound, both)
+        both = compound
+    return both
+
+
+def _refused_without_another_repair(path: Path, monkeypatch: pytest.MonkeyPatch) -> bool:
+    with monkeypatch.context() as patch:
+        patch.setattr(step_face_sides, "_OTHER_REPAIRS", ())
+        # In this process: read_step reads in another one, without the change above.
+        try:
+            _read_step_in_process(path, None)
+        except StepError as error:
+            return "on the wrong side of their edges" in str(error)
+    return False
+
+
+@pytest.mark.parametrize("pose", POSES_FOR_ANOTHER_REPAIR)
+@pytest.mark.parametrize("form", TRIANGLE_FORMS)
+@pytest.mark.parametrize("joined", [_cut, _fused])
+def test_a_body_of_triangles_does_not_stop_another_repair(
+    joined: Callable[[TopoDS_Shape, TopoDS_Shape], TopoDS_Shape],
+    form: str,
+    pose: tuple[tuple[float, float, float], float],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """``BRepCheck`` finds a face without a surface invalid with every repair (#2626)."""
+    ball = _turned(joined(_ball(), _arm()), *pose)
+    path = _written_with_triangle_box(ball, tmp_path / "ball.step", form)
+    assert _refused_without_another_repair(path, monkeypatch)
+
+    read = read_step(path)
+
+    expected = volume_m3(ball) + TRIANGLE_BOX_VOLUME_M3
+    assert volume_m3(read) == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("form", TRIANGLE_FORMS)
+def test_a_body_of_triangles_in_a_nested_assembly_does_not_stop_another_repair(
+    form: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ball = _turned(_cut(_ball(), _arm()), *POSES_FOR_ANOTHER_REPAIR[0])
+    shape = _boxes_and(ball, levels=2)
+    path = _written_with_triangle_box(shape, tmp_path / "nested.step", form)
+    # More uses than the three parts: there is an assembly inside the assembly.
+    assert path.read_text().count("NEXT_ASSEMBLY_USAGE_OCCURRENCE") > 3
+    assert _refused_without_another_repair(path, monkeypatch)
+
+    read = read_step(path)
+
+    expected = volume_m3(shape) + TRIANGLE_BOX_VOLUME_M3
+    assert volume_m3(read) == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("form", ["solid", "shell"])
+def test_a_body_with_some_faces_of_triangles_does_not_stop_another_repair(
+    form: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One face of the triangles is linked to a flat exact face, so it has a surface."""
+    ball = _turned(_cut(_ball(), _arm()), *POSES_FOR_ANOTHER_REPAIR[0])
+    path = _written_with_triangle_box(_boxes_and(ball, levels=1), tmp_path / "ball.step", form)
+    text = path.read_text()
+    exact_face = re.search(r"(#\d+) = ADVANCED_FACE", text)
+    assert exact_face is not None
+    path.write_text(text.replace("((0.,0.,-1.)),$,", f"((0.,0.,-1.)),{exact_face[1]},"))
+    assert _refused_without_another_repair(path, monkeypatch)
+
+    read = read_step(path)
+
+    bodies = step_face_sides._bodies(read)
+    counts = [
+        (len(step_face_sides._parts(body, TopAbs_FACE)), len(step_face_sides._faces(body)))
+        for body in bodies
+    ]
+    # All faces and those with a surface: the exact box, the ball with its hole, the triangles.
+    assert counts == [(6, 6), (3, 3), (6, 1)]
+    assert volume_m3(bodies[1]) == pytest.approx(volume_m3(ball), rel=1e-6)
+
+
+@pytest.mark.parametrize(("repair", "valid"), [(RIGHT_REPAIR, True), (INVALID_REPAIR, False)])
+def test_the_exact_faces_of_a_body_with_triangles_are_checked(
+    repair: dict[str, str], valid: bool, tmp_path: Path
+) -> None:
+    ball = _turned(_cut(_ball(), _arm()), *POSES_FOR_ANOTHER_REPAIR[0])
+    reader = STEPControl_Reader()
+    reader.ReadFile(str(_written(ball, tmp_path / "ball.step")))
+    # OCCT empties the model when one of its readers is deleted, so keep both.
+    again = step_face_sides._transferred_again(reader, 1000.0, repair)
+    builder = BRep_Builder()
+    triangles = TopoDS_Face()
+    builder.MakeFace(triangles, Poly_Triangulation(3, 1, False))
+    shell = TopoDS_Shell()
+    builder.MakeShell(shell)
+    for face in (triangles, *step_face_sides._faces(again.OneShape())):
+        builder.Add(shell, face)
+
+    assert step_face_sides._is_valid(shell) is valid
+
+
+@pytest.mark.parametrize("fault", ["invalid", "incomplete"])
+@pytest.mark.parametrize("form", [None, *TRIANGLE_FORMS])
+def test_another_repair_that_spoils_a_body_with_surfaces_is_not_accepted(
+    form: str | None, fault: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The valid box comes first and must not decide for the ball.
+    ball = _turned(_cut(_ball(), _arm()), *POSES_FOR_ANOTHER_REPAIR[0])
+    shape = _boxes_and(ball, levels=1)
+    path = tmp_path / "ball.step"
+    if form is None:
+        _written(shape, path)
+    else:
+        _written_with_triangle_box(shape, path, form)
+    if fault == "invalid":
+        monkeypatch.setattr(step_face_sides, "_OTHER_REPAIRS", (INVALID_REPAIR,))
+    else:
+        monkeypatch.setattr(step_face_sides, "_transfer_losses", lambda _reader: ["a lost face"])
+
+    # In this process: read_step reads in another one, without the changes above.
+    with pytest.raises(StepError, match="on the wrong side of their edges"):
+        _read_step_in_process(path, None)

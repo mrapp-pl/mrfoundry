@@ -246,6 +246,11 @@ def test_si_units_accepted(unit: str) -> None:
         "W/m/K",
         "W/(m)",
         "W/(m*K",
+        "W/(m*KK",
+        "W/xm*K)",
+        "W/(m*mm)",
+        "kg/mm",
+        "kg/m*s",
         "m0",
         "m^",
         "2",
@@ -587,3 +592,7 @@ def test_display_zero_drops_negative_zero_and_residues() -> None:
     assert display_zero(5e-17) == 5e-17  # no tolerance given: only negative zero is replaced
     assert str(display_zero(-6.1e-17, VECTOR_COMPONENT_ZERO_BELOW)) == "0.0"
     assert display_zero(1e-6, VECTOR_COMPONENT_ZERO_BELOW) == 1e-6
+    # The magnitude counts, not the sign; a magnitude exactly at the limit is not below it.
+    assert display_zero(-0.5, VECTOR_COMPONENT_ZERO_BELOW) == -0.5
+    assert display_zero(0.25, 0.25) == 0.25
+    assert display_zero(-0.25, 0.25) == -0.25

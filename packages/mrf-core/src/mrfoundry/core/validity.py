@@ -154,7 +154,7 @@ class WarningCode(StrEnum):
     FILTER_REQUIRES_SPRUE_CHOKE = "filter_requires_sprue_choke"
     """A filter in a gating system whose choke is not at the sprue bottom."""
     SERIES_RUNNER_SPLIT = "series_runner_split"
-    """Several ingates on a one-side series runner: the even flow split may be optimistic."""
+    """Several ingates on a one-side series runner: the calculated flow split may be optimistic."""
 
 
 class ValidityRange(BaseModel):
