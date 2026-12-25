@@ -500,7 +500,8 @@ class _Watch:
         metal = metal_mask(problem)
         self._metal = np.flatnonzero(metal)
         table = problem.enthalpy_tables[int(problem.material_ids[metal][0])]
-        self._solid_j_per_m3 = table.fully_solid_enthalpy_j_per_m3
+        assert table.fully_solid_enthalpy_j_per_m3 is not None
+        self._solid_j_per_m3: float = table.fully_solid_enthalpy_j_per_m3
         self._was_solid = np.zeros(self._metal.size, dtype=np.bool_)
         self._remelted = self._was_solid.copy()
 
