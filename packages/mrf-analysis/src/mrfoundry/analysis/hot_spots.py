@@ -50,7 +50,10 @@ counts as outside (see "Bodies").
    between the zones (:func:`_split_at_narrowest_stretch`). The radius is compared there with its
    largest value in the cell of each voxel, not at the center, so that the grid error does not
    count. Parts whose radii differ by less than :data:`_SAME_PASS_DIAGONALS` belong to the same
-   stretch: the border can lie past a neck that is thinner than its bar by less than that. A
+   stretch: the border can lie past a neck that is thinner than its bar by less than that. On
+   square bars with one neck, 4 to 15 voxels across, metal crossed the neck when its radius was up
+   to 0.045 voxel diagonals below that of the bar, once in 12 runs at 0.058 (a neck half a voxel
+   long), and never from 0.06 on: a tenth of a voxel edge. A
    branch from the middle of a bar between two equal hot spots still goes to one of them by
    chance. A field without its surface mesh, such as that of a bare grid, keeps the first borders.
 5. **Necks.** Two zones that touch are connected by a neck. Its radius is the highest pass
@@ -413,10 +416,10 @@ per grid cell more for a field that is not 0 outside the solid, less than the lo
 adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
 0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
 measured to the surface it also runs the distance transform of the grid (13 bytes per grid cell
-and the time of one ``edt`` call more). Drawing the borders
-again took 1.6 s of 11 s on 25 blocks joined by 40 bars (30 million cells, 1.5 million of them
-inside) and 4 s of 10 s on a plate of 700 x 700 x 8 mm with nine bosses at 1 mm (4 million inside).
-On a bar with two blocks, 9.2 million voxels inside, it raised the peak memory from 565 to 675 MB.
+and the time of one ``edt`` call more). Drawing the borders again takes most of the time where
+long even bars or walls lie between the hot spots, since the distance is then measured at many
+points in their voxels: with four threads 4 s of 5 s on a tray with walls (0.3 million voxels
+inside) and 8 s of 11 s on a housing.
 
 The surface mesh is read only when voxels without a face link touch and the mesh has several
 shells. Most of the time goes into finding the triangles of different shells whose bounding boxes

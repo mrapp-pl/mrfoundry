@@ -82,6 +82,12 @@ _CELL_SHRINK: Final = 0.6
 """How much shorter each step of the search in a cell is than the one before. More than 0.5, so
 that the search can come back from a step in a wrong direction."""
 
+_WAY_STEPS: Final = 12
+"""Steps along the way from the center of a voxel to a point of its cell at most."""
+
+_WAY_END: Final = 1e-3
+"""A way ends at the surface when a step is shorter than this fraction of it."""
+
 _CELL_SAMPLES: Final = np.stack(
     np.meshgrid(*[[-1.0, 0.0, 1.0]] * 3, indexing="ij"), axis=-1
 ).reshape(-1, 3)
@@ -196,16 +202,33 @@ class CellDistance:
         points_m: NDArray[np.float64],
         centers_m: NDArray[np.float64],
         distance_m: NDArray[np.float64],
+        floor_m: NDArray[np.float64] | float,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """The distance of the points to the surface, and the same with 0 where a point may lie
-        outside the solid.
+        """The distance of the points to the surface, and the same with 0 where the straight way
+        from the center to the point may leave the solid.
 
-        The surface is then on the way from the center to the point, so the distances of the two
-        together are not longer than the way.
+        No surface is nearer to the center or to the point than their distances, so the way stays
+        inside when these are together longer than it. In a thin wall they often are not. The way
+        is then followed from the center, each time by the distance to the surface there, which
+        never passes the surface. Points not above ``floor_m`` are of no use to the caller and
+        are not followed.
         """
         found = self._tree.nearest(points_m, threads=self._threads)[0]
         way = np.linalg.norm(points_m - centers_m, axis=1)
-        return found, np.where(found + distance_m <= way, 0.0, found)
+        outside = found + distance_m <= way
+        left = np.flatnonzero(outside & (found > floor_m))
+        reach = distance_m[left]
+        for _ in range(_WAY_STEPS):
+            if not left.size:
+                break
+            at = centers_m[left] + (points_m[left] - centers_m[left]) * (reach / way[left])[:, None]
+            step = self._tree.nearest(at, threads=self._threads)[0]
+            reach = reach + step
+            reached = reach + found[left] > way[left]
+            outside[left[reached]] = False
+            go_on = ~reached & (step > _WAY_END * way[left])
+            left, reach = left[go_on], reach[go_on]
+        return found, np.where(outside, 0.0, found)
 
     def search_m(
         self,
@@ -251,6 +274,7 @@ class CellDistance:
                     points.reshape(-1, 3),
                     np.repeat(centers_m[own], samples, axis=0),
                     np.repeat(distance_m[own], samples),
+                    np.repeat(best[own], samples),
                 )
                 value = value.reshape(own.size, samples)
                 pick = value.argmax(axis=1)
@@ -331,7 +355,9 @@ class CellDistance:
             for cut in range(1, _CELL_CUTS + 1):
                 part = (part[:, None] + _CELL_CORNERS * self._half_m / 2.0**cut).reshape(-1, 3)
                 owner = np.repeat(owner, len(_CELL_CORNERS))
-                found, value = self._inside_or_zero(part, centers_m[owner], distance_m[owner])
+                found, value = self._inside_or_zero(
+                    part, centers_m[owner], distance_m[owner], limit_m
+                )
                 above[owner[value > limit_m]] = True
                 open_ = (found + 0.5 * diagonal_m / 2.0**cut > limit_m) & ~above[owner]
                 part, owner = part[open_], owner[open_]

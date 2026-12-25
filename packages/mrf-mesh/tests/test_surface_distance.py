@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 import trimesh
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.separate_bodies import separate_bodies
@@ -23,6 +24,7 @@ from mrfoundry.mesh import surface_distance as module
 from mrfoundry.mesh.surface_distance import (
     MIN_INSIDE_DISTANCE_M,
     NO_TRIANGLE,
+    CellDistance,
     SurfaceDistance,
     nearest_triangle,
     surface_distance,
@@ -286,3 +288,73 @@ def test_the_nearest_triangle_of_a_few_points() -> None:
     body = separate_bodies(joined)
     assert set(body.tolist()) == {0, 1}
     np.testing.assert_array_equal(body[raw], body[outer])
+
+
+CELL_BARS: dict[str, tuple[Box, ...]] = {
+    # In mm. The wall is 1.5 voxels thick; the two bodies are 0.3 mm apart.
+    "bar": (((0.0, 0.0, 0.0), (21.0, 21.0, 40.0)),),
+    "thin wall": (((0.0, 0.0, 0.0), (30.0, 24.0, 3.0)),),
+    "two bodies": (
+        ((0.0, 0.0, 0.0), (15.0, 18.0, 20.0)),
+        ((15.3, 0.0, 0.0), (28.3, 18.0, 20.0)),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", CELL_BARS)
+@pytest.mark.parametrize("rounded", [False, True])
+def test_the_largest_distance_in_a_cell_is_compared_with_a_limit(name: str, rounded: bool) -> None:
+    """Against the closed form of boxes, sampled in every cell: ``is_above`` misses a limit by at
+    most 1/128 of a voxel diagonal, and ``search_m`` is never too large."""
+    boxes = [
+        ((x0 / 1e3, y0 / 1e3, z0 / 1e3), (x1 / 1e3, y1 / 1e3, z1 / 1e3))
+        for (x0, y0, z0), (x1, y1, z1) in CELL_BARS[name]
+    ]
+    turn = Rotation.from_euler("xyz", (25.0, -40.0, 33.0), degrees=True)
+    flat = _bodies(*boxes)
+    vertices = turn.apply(flat.vertices_m)
+    if rounded:
+        vertices = vertices.astype(np.float32).astype(np.float64)
+    mesh = SurfaceMesh.from_arrays(vertices, flat.faces, merge_vertices=False)
+    grid = generate_voxel_grid(mesh, 0.002).grid
+    centers = _centers(grid)
+    distance = surface_distance(grid, mesh).distance_m[grid.mask].astype(np.float64)
+
+    # The distance inside a box is the smallest one to its six faces. A sample outside the box
+    # of its center does not count.
+    ticks = np.linspace(-0.5, 0.5, 17)
+    samples = np.array(list(itertools.product(ticks, repeat=3))) * np.asarray(grid.spacing_m)
+    own = turn.inv().apply(centers)
+    low = np.full(len(centers), -np.inf)
+    for box in (np.array(corners) for corners in boxes):
+        in_box = np.flatnonzero(np.all((own > box[0]) & (own < box[1]), axis=1))
+        points = turn.inv().apply((centers[in_box, None] + samples).reshape(-1, 3))
+        faces = np.minimum(points - box[0], box[1] - points).min(axis=1)
+        low[in_box] = faces.reshape(len(in_box), -1).max(axis=1)
+    assert np.all(np.isfinite(low))
+    diagonal = float(np.linalg.norm(grid.spacing_m))
+    high = low + 0.5 * diagonal / 16  # no point is farther from a sample
+
+    cells = CellDistance(mesh, grid.spacing_m)
+    noise = 1e-8  # rounding of float32 coordinates of up to 0.05 m
+    found = cells.search_m(centers, distance)
+    assert np.all(found >= distance)
+    assert np.all(found <= high + noise)
+    for limit in np.linspace(distance.min(), low.max(), 9):
+        above = cells.is_above(centers, distance, float(limit))
+        assert np.all(above[low > limit + diagonal / 128 + noise])
+        assert not np.any(above[high < limit - noise])
+    assert not cells.is_above(centers, distance, float(high.max() + noise)).any()
+
+
+def test_the_comparison_in_a_cell_does_not_depend_on_the_threads() -> None:
+    mesh = _bodies(((0.0, 0.0, 0.0), (0.02, 0.03, 0.04)), ((0.0, 0.0, 0.041), (0.02, 0.03, 0.06)))
+    grid = generate_voxel_grid(mesh, 0.002).grid
+    centers = _centers(grid)
+    distance = surface_distance(grid, mesh).distance_m[grid.mask].astype(np.float64)
+    one, four = (CellDistance(mesh, grid.spacing_m, parallel=n) for n in (1, 4))
+    for limit in (0.004, 0.0085, 0.0095):
+        np.testing.assert_array_equal(
+            one.is_above(centers, distance, limit), four.is_above(centers, distance, limit)
+        )
+    np.testing.assert_array_equal(one.search_m(centers, distance), four.search_m(centers, distance))

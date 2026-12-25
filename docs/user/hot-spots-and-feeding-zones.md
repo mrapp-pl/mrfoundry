@@ -101,12 +101,19 @@ For each zone the step gives:
 The volume of a zone is the exact volume of the metal in its voxels. A voxel that the surface cuts
 counts only with the part of it that is metal. If its center lies outside the metal, that part
 belongs to the zone of the nearest voxel whose center lies inside. The volumes of all zones add up
-to the volume of the model. What is left is the place of the border between two zones. It follows
-the voxels, and in a long neck of the same section all along, such as a bar, the method has no reason
-to put it in the middle: if the model lies at an angle to the grid, the border can be far from it.
-The two zones then share the bar unevenly, and their moduli can differ by several percent from those
-of an even split, without a warning. Compare the volumes of the zones before you compare moduli that
-are close to each other.
+to the volume of the model. What is left is the place of the border between two zones. It lies at
+the narrowest place between them, and in the middle of a bar of the same section all along, however
+the model lies in the grid. In our examples with voxels of 2 mm, turning the model changed the
+volumes of the zones by up to 5 % and their moduli by up to 3 %; with 3 or 4 mm the volumes changed
+by up to 20 %. A neck beside a bar counts as narrower only when its radius is smaller by at least a
+tenth of the voxel spacing, 0.2 mm with voxels of 2 mm. Below that the border can lie past the neck.
+A wall or bar that starts in the middle between two equally thick places still goes to one of them
+by chance; see "The zones share metal in an arbitrary way" under [Warnings](#warnings).
+
+**The numbers changed.** Up to version 5 of the hot spot method the border could lie anywhere on
+such a bar, and turning the model could change a modulus by 10 to 30 %. Since version 6 the volumes
+and moduli of zones joined by bars or even walls differ from those you may have noted before.
+Projects do not store the zones, so find them again before you compare.
 
 Two cubes of 60 mm and 62 mm joined by a bar of 24 mm x 24 mm x 82.5 mm show what the exact volume
 changes, on the automatic grid, with the bar along a grid axis. `V / A` of the geometry, with the bar cut in the middle, is 9.60 mm and 9.91 mm.
