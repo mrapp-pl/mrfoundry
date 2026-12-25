@@ -307,7 +307,8 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   replaced the project file while the app stored the result, so the new analysis is not in it. The
   result stays on the screen, and the status bar and the Distance field panel say that it is not
   stored. File > Save does not store it either: run the analysis again. The app reads the file back
-  once, right after storing the result, so it does not notice a program that replaces the file later.
+  once, right after storing the result, so it does not notice a program that replaces the file
+  later; in that case the window still holds the analysis, and File > Save adds it back.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left

@@ -199,6 +199,44 @@ def test_the_message_is_translated(
     assert dialogs == [(title, text.format(name=project.name))]
 
 
+def test_save_keeps_the_note_until_the_file_holds_the_analysis(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _analyze(window, _COARSE)
+    other = load_project(project)
+    with_the_analysis: list[LoadedProject] = []
+
+    def overwrite(path: Path) -> None:
+        with_the_analysis.append(load_project(path))
+        _write(other)(path)
+
+    with monkeypatch.context() as patch:
+        _before_reading_back(patch, overwrite)
+        _analyze(window, _FINE)
+    slider = window.field_panel.slider
+    slider.setValue(slider.minimum())
+
+    assert window.save_current_project()
+    _finish_job(window)
+    assert _spacings_mm(project) == [5.0]
+    assert _PANEL_LINE in window.field_panel.info_text()
+    assert _STATUS in window.status_text()
+
+    # A third program, or a restored copy, brings the analysis back.
+    _write(with_the_analysis[0])(project)
+    assert window.save_current_project()
+    _finish_job(window)
+    assert _spacings_mm(project) == [5.0, 2.0]
+    assert window.project_panel.selected_index == 1
+    assert "Stored in the project." in window.field_panel.info_label.text()
+    assert _STATUS not in window.status_text()
+    assert slider.value() == slider.minimum()  # the slice stays where it was
+    assert len(dialogs) == 1
+
+
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_an_analysis_added_by_another_program_gives_no_message(
     window: "MainWindow",
