@@ -1302,6 +1302,14 @@
         <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
     </message>
     <message>
+        <source>The gating inputs have unsaved changes, but they cannot be saved as they are.</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany, ale w obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
         <source>Gating inputs</source>
         <translation>Dane układu wlewowego</translation>
     </message>

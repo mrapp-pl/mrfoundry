@@ -167,6 +167,8 @@ class _Dialogs:
         self.answer = QMessageBox.StandardButton.Cancel
         self.chosen = ""
         self.questions: list[str] = []
+        self.buttons: list[tuple[Any, ...]] = []
+        """The buttons that each question offered, and the default one."""
         self.errors: list[str] = []
         self.formats: list[Qt.TextFormat] = []
         self.losses: list[str] = []
@@ -198,6 +200,7 @@ class _Dialogs:
 
     def _question(self, *args: Any) -> QMessageBox.StandardButton:
         self.questions.append(args[2])
+        self.buttons.append(args[3:])
         return self.answer
 
     def _file(self, *args: Any) -> tuple[str, str]:
@@ -1470,6 +1473,62 @@ def test_loading_asks_about_unsaved_changes(
     dialogs.answer = QMessageBox.StandardButton.Discard
     assert panel.load_dialog()
     assert panel.inputs() == _SMALL
+
+
+@pytest.mark.parametrize(
+    ("language", "question"),
+    [
+        (
+            "en",
+            "The gating inputs have unsaved changes, but they cannot be saved as they are. "
+            "Values that are missing or wrong: {count}. Each one is named below its field. "
+            "Discard the changes?",
+        ),
+        (
+            "pl",
+            "Dane układu wlewowego mają niezapisane zmiany, ale w obecnym stanie nie można ich "
+            "zapisać. Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem. "
+            "Czy odrzucić zmiany?",
+        ),
+    ],
+)
+def test_inputs_that_cannot_be_saved_are_not_offered_for_saving(
+    shown: _Window, tmp_path: Path, dialogs: _Dialogs, language: str, question: str
+) -> None:
+    shown.set_language(language)
+    panel, buttons = shown.panel, QMessageBox.StandardButton
+    source = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(source)
+    panel.metal_level.edit.setText("")
+    panel.gating_mass.edit.setText("x")
+    before = panel._state()
+
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == [question.format(count=2)]
+    assert dialogs.buttons == [(buttons.Discard | buttons.Cancel, buttons.Cancel)]
+    assert panel._state() == before
+
+    dialogs.answer = buttons.Discard
+    assert panel.maybe_save_changes()
+    assert dialogs.file_dialogs == 0
+    assert dialogs.errors == []
+
+
+def test_inputs_without_a_gate_level_only_are_offered_for_saving(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    buttons = QMessageBox.StandardButton
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    panel.gate_level.edit.setText("")
+    assert not panel.maybe_save_changes()
+    panel.gate_level.edit.setText("x")
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions[0] == "The gating inputs have unsaved changes. Save them?"
+    assert "Values that are missing or wrong: 1." in dialogs.questions[1]
+    assert dialogs.buttons == [
+        (buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save),
+        (buttons.Discard | buttons.Cancel, buttons.Cancel),
+    ]
 
 
 def test_saving_first_keeps_the_changes_in_a_file(

@@ -357,7 +357,9 @@ shows the name of the file and whether there are unsaved changes.
   not in the units of the panel.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
-  saved.
+  saved. Until then the question about unsaved inputs, for example when you close the window, says how
+  many values are missing or wrong and offers only Discard and Cancel. Cancel, the preselected button,
+  keeps the inputs in the panel.
 - The parting plane and the casting model are in the project, not in this file. The calculation uses
   the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
 - You can also write or change the file by hand. The easiest way is to save a file from the panel and

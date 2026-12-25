@@ -2070,16 +2070,32 @@ class GatingInputPanel(QDockWidget):
     def maybe_save_changes(self) -> bool:
         """Offer to save unsaved changes; return whether the caller may go on.
 
-        ``False`` when the user cancels, or wants to save but the inputs were not saved.
+        Inputs with a missing or wrong value cannot be saved: then the question says so and offers
+        only to discard them. ``False`` when the user cancels, or wants to save but the inputs were
+        not saved.
         """
         if not self.is_modified:
             return True
         buttons = QMessageBox.StandardButton
+        lost = ""
         if self._only_left_out_is_unsaved:
+            lost = " ".join((self._left_out_text(), self.tr("Discard them?")))
+        elif wrong := self._save_problems():
+            lost = " ".join(
+                (
+                    self.tr(
+                        "The gating inputs have unsaved changes, but they cannot be saved as they "
+                        "are."
+                    ),
+                    self._wrong_count_text(len(wrong)),
+                    self.tr("Discard the changes?"),
+                )
+            )
+        if lost:
             answer = QMessageBox.question(
                 self,
                 self.tr("Unsaved changes"),
-                " ".join((self._left_out_text(), self.tr("Discard them?"))),
+                lost,
                 buttons.Discard | buttons.Cancel,
                 buttons.Cancel,
             )
@@ -2390,6 +2406,9 @@ class GatingInputPanel(QDockWidget):
             return self.tr("No value is missing, but the levels have to be checked.")
         if not count:
             return self.tr("No value is missing or wrong.")
+        return self._wrong_count_text(count)
+
+    def _wrong_count_text(self, count: int) -> str:
         return self.tr(
             "Values that are missing or wrong: {count}. Each one is named below its field."
         ).format(count=count)
