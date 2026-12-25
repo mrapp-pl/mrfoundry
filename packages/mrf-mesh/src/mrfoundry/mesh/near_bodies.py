@@ -21,7 +21,9 @@ grid joins:
   voxel was sampled: its center, moved by the tiny shift of
   :func:`~mrfoundry.mesh.voxelization.sample_shift_m`, the same for every voxel. The center itself
   can lie outside the body, or closer to another one.
-* Two bodies are joined when two voxels that share a face belong to different ones.
+* Two bodies are joined when two voxels that share a face belong to different ones. Two that are
+  joined only by way of others, such as two blocks on one plate, are joined too: the grid makes one
+  piece of them, even where it keeps their own gap open.
 
 **Which spacing keeps them apart.** The sampled points of two voxels that share a face are one voxel
 edge apart, and the way from one body to the other is at least as long as the gap between them
@@ -59,7 +61,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from typing import TYPE_CHECKING, Final
 
@@ -111,6 +113,9 @@ time, not the result."""
 
 _BLOCKS_AT_ONCE: Final = 64
 """First blocks that are divided at once: a software limit on memory use."""
+
+_POINTS_AT_ONCE: Final = 100_000
+"""Surface points whose neighborhoods are looked at at once: a software limit on memory use."""
 
 _PLACE_DECIMALS: Final = 3
 """Decimals of a place in millimeters: far finer than a voxel, and coarse enough that rounding noise
@@ -169,23 +174,25 @@ class NearBodies:
         bodies: Their labels in :func:`~mrfoundry.geometry.separate_bodies.separate_bodies`, the
             lower one first.
         voxel_faces: Number of voxel faces between a voxel of one and a voxel of the other; 0 when
-            the grid keeps the two apart.
-        place_m: Where they nearly touch. For joined bodies the center of one of those voxel faces,
-            for others the center of a voxel in the narrowest part of the gap; of all these the one
-            nearest to their middle.
+            the grid does not join the two directly.
+        place_m: Where they nearly touch. With such faces the center of one of them, else the center
+            of a voxel in the narrowest part of the gap, one outside the solid if there is one; of
+            all these the one nearest to their middle.
         gap_m: Smallest distance between the surfaces of the two bodies, anywhere. Never smaller
             than it, and at most 1 % larger.
+        joined_through_others: Whether the grid joins the two only by way of other bodies.
     """
 
     bodies: tuple[int, int]
     voxel_faces: int
     place_m: tuple[float, float, float]
     gap_m: float
+    joined_through_others: bool = False
 
     @property
     def joined(self) -> bool:
-        """Whether the grid makes one body of the two."""
-        return self.voxel_faces > 0
+        """Whether the grid makes one body of the two, directly or by way of others."""
+        return self.voxel_faces > 0 or self.joined_through_others
 
 
 def near_bodies(
@@ -251,7 +258,19 @@ def near_bodies(
                 places_m = _places_in_gap_m(grid, box, *two, gap_m, threads)
             x, y, z = _most_central(places_m).tolist()
             found.append(NearBodies(pair, voxel_faces, (x, y, z), gap_m))
-    return tuple(found)
+    piece = np.arange(count)
+    for near in found:
+        if near.voxel_faces:
+            first, second = piece[list(near.bodies)]
+            piece[piece == second] = first
+    return tuple(
+        replace(
+            near,
+            joined_through_others=near.voxel_faces == 0
+            and bool(piece[near.bodies[0]] == piece[near.bodies[1]]),
+        )
+        for near in found
+    )
 
 
 def _first_center_m(grid: VoxelGrid) -> NDArray[np.float64]:
@@ -274,7 +293,8 @@ def _places_in_gap_m(
     gap_m: float,
     threads: int,
 ) -> NDArray[np.float64]:
-    """Centers of the voxels, solid or not, in the narrowest part of the gap of two bodies.
+    """Centers of the voxels in the narrowest part of the gap of two bodies: those outside the
+    solid, or all of them when there is none.
 
     The middle of the shortest way between them is half a gap from both, so the center of the voxel
     that holds it is at most half a voxel diagonal farther. There is always one.
@@ -282,7 +302,8 @@ def _places_in_gap_m(
     half_m = 0.5 * gap_m + 0.5 * math.hypot(*grid.spacing_m)
     reach_m = half_m * (1.0 + _ROUNDING)
     cells = _cells_near_both(grid, _first_center_m(grid), box_m, first, second, reach_m, threads)
-    return _centers_m(grid, cells)
+    outside = cells[~grid.mask.reshape(-1)[cells]]
+    return _centers_m(grid, outside if len(outside) else cells)
 
 
 def closed_gap_share_within_bodies(
@@ -314,18 +335,25 @@ def closed_gap_share_within_bodies(
     if len(closed) == 0:
         return 0.0
     spacing, shape = np.asarray(grid.spacing_m), np.asarray(grid.shape)
-    voxel = np.floor((samples.points[closed] - np.asarray(grid.origin_m)) / spacing)
-    voxel = np.clip(voxel.astype(np.int64), 0, shape - 1)
     steps = np.array(list(product((-1, 0, 1), repeat=3)), dtype=np.int64)
-    # All of these voxels are solid: that is what makes the gap a closed one.
-    near = np.clip(voxel[:, None] + steps, 0, shape - 1).reshape(-1, 3)
-    cells, cell_of = np.unique(np.ravel_multi_index(tuple(near.T), grid.shape), return_inverse=True)
-    points_m = _centers_m(grid, cells) + sample_shift_m(surface_mesh.triangles_m, spacing)
+    shift_m = sample_shift_m(surface_mesh.triangles_m, spacing)
     whole = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
-    body = body_of_face[whole.nearest(points_m, threads=min(parallel, _MAX_THREADS))[1]]
-    own = body_of_face[samples.index[closed]]
-    within = np.all(body[cell_of].reshape(len(closed), len(steps)) == own[:, None], axis=1)
-    return int(np.count_nonzero(within)) / len(samples.points)
+    within = 0
+    for first in range(0, len(closed), _POINTS_AT_ONCE):
+        rows = closed[first : first + _POINTS_AT_ONCE]
+        voxel = np.floor((samples.points[rows] - np.asarray(grid.origin_m)) / spacing)
+        voxel = np.clip(voxel.astype(np.int64), 0, shape - 1)
+        # All of these voxels are solid: that is what makes the gap a closed one.
+        near = np.clip(voxel[:, None] + steps, 0, shape - 1).reshape(-1, 3)
+        cells, cell_of = np.unique(
+            np.ravel_multi_index(tuple(near.T), grid.shape), return_inverse=True
+        )
+        points_m = _centers_m(grid, cells) + shift_m
+        body = body_of_face[whole.nearest(points_m, threads=min(parallel, _MAX_THREADS))[1]]
+        own = body_of_face[samples.index[rows]]
+        alone = np.all(body[cell_of].reshape(len(rows), len(steps)) == own[:, None], axis=1)
+        within += int(np.count_nonzero(alone))
+    return within / len(samples.points)
 
 
 def _gap_m(
@@ -525,16 +553,17 @@ def near_bodies_warning(
     if joined:
         follows.append(
             "bodies joined by the grid count as one casting, so a neck or a feeding route between "
-            "them can run through the mold, and the thinnest wall may not be determined"
+            "them can run through the mold, and it can be impossible to determine the thinnest wall"
         )
     if joined < len(pairs):
         follows.append("bodies kept apart do not feed each other")
     diagonal_m = math.hypot(*spacing_m)
-    if listed[0].gap_m < diagonal_m:
+    # The measured gap can be too wide by this much, and the field looks at the true one.
+    if listed[0].gap_m * (1.0 - _GAP_TOLERANCE) < diagonal_m:
         follows.append(
-            "the distances in the whole casting can be too large by up to about one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m), _DIAGONAL_DIGITS)} mm), and by more next "
-            "to such a gap"
+            "where two bodies face each other across less than one voxel diagonal "
+            f"({format_significant(m_to_mm(diagonal_m), _DIAGONAL_DIGITS)} mm), the distances in "
+            "the whole casting can be too large by up to about that, and by more next to the gap"
         )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(

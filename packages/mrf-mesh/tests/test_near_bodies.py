@@ -183,6 +183,44 @@ def test_a_closed_gap_has_one_warning(
     assert quantities.count(NEAR_BODIES_QUANTITY) == near
 
 
+def test_the_share_of_a_closed_slot_leaves_out_the_gap_between_bodies() -> None:
+    # The two walls and the bottom of the slot have 2 * 40 * 60 + 1 * 60 = 4860 mm2. The surface of
+    # the block has 6 * 60**2 + 2 * 40 * 60 - 2 * 1 * 40 = 26320 mm2, that of the other body
+    # 2 * 60**2 + 4 * 39 * 60 = 16560 mm2. The gap between the two would add 2 * 60**2 mm2.
+    mesh = _mesh(_slotted_block(0.0), _box((0.061, 0, 0), (0.1, 0.06, 0.06)))
+    generated = generate_voxel_grid(mesh, 0.004)
+    [warning] = [w for w in generated.warnings if w.quantity == UNRESOLVED_GAP_QUANTITY]
+    assert generated.fill_check is not None
+    assert warning.value == pytest.approx(4860 / 42880, abs=0.03)
+    assert generated.fill_check.unresolved_gap_fraction > 1.5 * warning.value
+
+
+def test_the_message_says_what_follows_from_each_state() -> None:
+    def message(*faces: int) -> str:
+        pairs = tuple(NearBodies((0, i + 1), n, (0, 0, 0), 0.03) for i, n in enumerate(faces))
+        warning = near_bodies_warning(pairs, (H, H, H))
+        assert warning is not None
+        return warning.message
+
+    joined, apart = "joined by the grid count as one casting", "do not feed each other"
+    assert (joined in message(4), apart in message(4)) == (True, False)
+    assert (joined in message(0), apart in message(0)) == (False, True)
+    assert (joined in message(4, 0), apart in message(4, 0)) == (True, True)
+    assert "too large" not in message(4)
+
+
+def test_a_gap_measured_just_above_the_diagonal_still_says_that_distances_can_be_too_large() -> (
+    None
+):
+    # The gap can be measured 1 % too wide, and the field then takes the true one for closed.
+    diagonal = 0.01 * 3**0.5
+    for factor, said in ((1.009, True), (1.011, False)):
+        pair = NearBodies((0, 1), 0, (0, 0, 0), factor * diagonal)
+        warning = near_bodies_warning((pair,), (H, H, H))
+        assert warning is not None
+        assert ("too large" in warning.message) is said
+
+
 def test_only_edges_that_come_close_are_found() -> None:
     # Two blocks of 40 x 40 and 38 x 38 mm that point at each other with an edge along z: their
     # corners (40, 40) and (42, 42) mm lie 2.83 mm apart, and no faces enclose the gap.
@@ -236,8 +274,11 @@ def test_a_third_body_next_to_both_does_not_change_the_pair() -> None:
         _box((0.044, 0, 0), (0.052, 0.04, 0.04)),
     )
     pairs = _joined(mesh, generate_voxel_grid(mesh, H))
-    assert [pair.bodies for pair in pairs] == [(0, 2), (1, 2)]
-    assert [pair.gap_m for pair in pairs] == pytest.approx([0.004, 0.002], rel=1e-9)
+    # The grid makes one piece of all three, so A and B are not kept apart either.
+    assert [pair.bodies for pair in pairs] == [(0, 1), (0, 2), (1, 2)]
+    assert [pair.gap_m for pair in pairs] == pytest.approx([0.014, 0.004, 0.002], rel=1e-9)
+    assert [pair.voxel_faces > 0 for pair in pairs] == [False, True, True]
+    assert [pair.joined_through_others for pair in pairs] == [True, False, False]
 
 
 def test_the_warning_lists_eight_pairs_and_counts_the_rest() -> None:

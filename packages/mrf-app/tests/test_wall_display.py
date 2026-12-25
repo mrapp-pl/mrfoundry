@@ -25,6 +25,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
 
@@ -260,6 +261,9 @@ def test_a_wall_on_an_unresolved_grid_is_not_determined(
         ([UNRESOLVED_SURFACE_QUANTITY, UNRESOLVED_GAP_QUANTITY], True),
         ([UNRESOLVED_SURFACE_QUANTITY], False),
         ([VOLUME_DEVIATION_QUANTITY], False),
+        ([NEAR_BODIES_QUANTITY], True),
+        # Issue #2681: with an unreliable estimate the hint named the thinnest wall.
+        ([NEAR_BODIES_QUANTITY, WALL_ESTIMATE_QUANTITY], True),
     ],
 )
 def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(

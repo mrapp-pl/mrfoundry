@@ -255,6 +255,7 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 
     # Warnings about an unreliable thinnest-wall estimate, answered by the hint.
@@ -277,6 +278,17 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         print(
             "hint: part of the solid is missing from the voxel grid; give a finer voxel "
             "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
+            file=err,
+        )
+    elif (
+        NEAR_BODIES_QUANTITY in quantities
+        and record.thinnest_wall_source == "estimated"
+        and record.thinnest_wall_m is None
+    ):
+        print(
+            "hint: separate bodies nearly touch; merge them in CAD if they belong together, or "
+            "give a voxel spacing smaller than the gap with --spacing-mm (the thinnest wall does "
+            "not change this)",
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:

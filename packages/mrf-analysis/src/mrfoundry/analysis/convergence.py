@@ -90,7 +90,7 @@ _DIFFERENT_REFERENCES = RuleWarning(
         "the distance fields at h and h/2 are not measured the same way: separate bodies lie "
         "less than one voxel diagonal apart on one of the two grids only, so part of the "
         "difference between the grids comes from that and not from the voxel size; use a voxel "
-        "spacing at which neither grid warns about such a gap"
+        "spacing at which neither grid warns that the distances can be too large"
     ),
 )
 
