@@ -90,7 +90,11 @@ def _close_descriptions(window: "MainWindow") -> list[str]:
 def test_the_close_buttons_have_a_polish_description(
     qapp: "QApplication", window: "MainWindow"
 ) -> None:
-    """#2053: Qt's Polish catalog has no translation of this text, so it stayed English."""
+    """#2053: Qt's Polish catalog has no translation of this text, so it stayed English.
+
+    When this fails after a PySide6 update with another Polish text, Qt's catalog may translate
+    the text now: the app's own translation is then not needed any more.
+    """
     panels = len(window.panel_view_actions)
     assert panels == 8
     for language, description in (
