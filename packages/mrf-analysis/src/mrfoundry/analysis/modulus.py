@@ -9,16 +9,18 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
    * ``V``: the sum of the volume fractions of the voxels of the region times the voxel
      volume (:func:`mrfoundry.mesh.volume_attribution.attribute_volume`). A voxel that the
      surface cuts counts with the part of it that is metal; one whose center lies outside the
-     metal belongs to the region of the nearest voxel inside. So ``V`` is the volume of the
-     model and not of a voxel staircase, wherever the grid lies. For a model whose fractions
-     are not known, ``V`` is the number of voxels times the voxel volume, for all regions
+     metal belongs to the region of the nearest voxel inside, of the same body when the model has
+     several separate ones. So ``V`` is the volume of the model and not of a voxel
+     staircase, wherever the grid lies. For a model whose fractions are not known, ``V`` is
+     the number of voxels times the voxel volume, for all regions
      alike (see "Volume" below). Both are called the *voxel volume* of the region;
    * ``A``: the **cooling surface** of the region, the part of the casting surface that
      belongs to the region. It is taken from the surface mesh, not counted from voxel
      faces: the faces of a voxel staircase overestimate the area of an oblique or curved
      surface (by up to a factor of ``sqrt(3)``), however fine the grid. A point of the
      surface belongs to the region of the nearest labeled voxel center in the 3 x 3 x 3
-     voxel neighborhood of the voxel that contains it (see "Surface attribution" below).
+     voxel neighborhood of the voxel that contains it, among those of the same separate
+     body (see "Surface attribution" below).
    * Only surface on the **boundary of the material** enters ``A``. Where separate bodies
      of the model touch (a riser standing on a face of the casting, a plate split into two
      bodies) or overlap, the faces that lie against or inside another body are surface of
@@ -74,10 +76,10 @@ Surface attribution
 The part of the casting surface that belongs to a region is found by
 :func:`mrfoundry.mesh.surface_attribution.attribute_surface`: the surface mesh is split into
 sample points, each with its share of the area, and each point goes to the region of the
-nearest labeled voxel center around it. The areas add up to the area of the surface mesh
-exactly, so a region that owns the whole surface gets exactly the mesh area. The method is
-described in :mod:`mrfoundry.mesh.surface_attribution`; the names of it used here can also be
-imported from this module.
+nearest labeled voxel center of the same separate body around it. The areas add up to the
+area of the surface mesh exactly, so a region that owns the whole surface gets exactly the
+mesh area. The method is described in :mod:`mrfoundry.mesh.surface_attribution`; the names
+of it used here can also be imported from this module.
 
 Internal surface
 ----------------

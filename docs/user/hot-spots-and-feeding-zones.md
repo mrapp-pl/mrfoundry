@@ -100,12 +100,12 @@ For each zone the step gives:
 The volume of a zone is the exact volume of the metal in its voxels. A voxel that the surface cuts
 counts only with the part of it that is metal. If its center lies outside the metal, that part
 belongs to the zone of the nearest voxel whose center lies inside. The volumes of all zones add up
-to the volume of the model. What is left is the place of the border between two zones. It follows
-the voxels, and in a long neck of the same section all along, such as a bar, the method has no reason
-to put it in the middle: if the model lies at an angle to the grid, the border can be far from it.
-The two zones then share the bar unevenly, and their moduli can differ by several percent from those
-of an even split, without a warning. Compare the volumes of the zones before you compare moduli that
-are close to each other.
+to the volume of the model, except for a separate body too thin for the grid (see below). What is
+left is the place of the border between two zones. It follows the voxels, and in a long neck of the
+same section all along, such as a bar, the method has no reason to put it in the middle: if the
+model lies at an angle to the grid, the border can be far from it. The two zones then share the bar
+unevenly, and their moduli can differ by several percent from those of an even split, without a
+warning. Compare the volumes of the zones before you compare moduli that are close to each other.
 
 Two cubes of 60 mm and 62 mm joined by a bar of 24 mm x 24 mm x 82.5 mm show what the exact volume
 changes, on the automatic grid, with the bar along a grid axis. `V / A` of the geometry, with the bar cut in the middle, is 9.60 mm and 9.91 mm.
@@ -115,15 +115,17 @@ modulus.
 
 Separate bodies of a model, with mold between them, keep their own metal and their own surface, also
 where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
-metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli of
-10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies into
-one zone, or put the border of two zones inside a body. The warning that the bodies lie less than one
-voxel diagonal apart points to it.
+metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
+of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
+into one zone, or put the border of two zones inside a body. The warning that the bodies lie less
+than one voxel diagonal apart points to it. A separate body so thin that no voxel center lies in it
+has no zone of its own. When the model has two or more zones, its metal and its surface are in none
+of them.
 
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
-between the voxel centers. Its metal is in the volume, but its surface has no voxel near it and is
-missing from the cooling area, so the modulus is too large. The warning about surface without a
-zone (see [Warnings](#warnings)) says by how much at most.
+between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
+surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
+warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
 
 **Models drawn as several bodies are often still counted in whole voxels**, for all zones and for
 the whole casting. It is enough that the surfaces of two bodies pass through the same voxel. That is

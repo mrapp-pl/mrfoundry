@@ -17,6 +17,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.body_parts import body_parts
+from mrfoundry.mesh.surface_attribution import attribute_label_arrays
 from mrfoundry.mesh.volume_attribution import attribute_volumes
 
 RTOL = 1e-9
@@ -161,6 +162,44 @@ def test_bodies_that_touch_are_one_and_one_region_needs_no_parts() -> None:
     assert len(body_parts(grid, [_bands(grid)], apart)) == 2
 
 
+def test_a_part_covers_only_the_cells_around_its_body() -> None:
+    # Otherwise time and memory grow with the number of bodies times the cells of the whole grid.
+    boxes: tuple[Box, ...] = (BLOCK, ((61, 0, 0), (121, 60, 60)), ((0, 0, 200), (30, 30, 230)))
+    mesh = _model(*boxes)
+    grid = generate_voxel_grid(mesh, 0.005).grid
+    parts = body_parts(grid, [_bands(grid)], mesh)
+    for part, (low, high) in zip(parts, boxes, strict=True):
+        cells = [math.ceil((b - a) / 5.0) + 3 for a, b in zip(low, high, strict=True)]
+        assert all(n <= most for n, most in zip(part.grid.shape, cells, strict=True))
+        assert part.grid.shape == grid.mask[part.cells].shape
+
+
+@pytest.mark.parametrize("gap_um", [0.0, 1.0])
+def test_the_inner_faces_of_a_separate_body_stay_inside(gap_um: float) -> None:
+    # The second body is two shells that touch. A gap of 1 um counts as contact in a model of this
+    # length, and so it must for its bodies one by one.
+    joint_mm = 30.0 + gap_um / 1e3
+    boxes: tuple[Box, ...] = (
+        ((0, 0, 0), (1500, 60, 60)),
+        ((1510, 0, 0), (1540, 30, 30)),
+        ((1510, 0, joint_mm), (1540, 30, 60)),
+    )
+    mesh = _model(*boxes)
+    grid = generate_voxel_grid(mesh, 0.006).grid
+    labels = _regions(grid, boxes)
+    labels[labels == 3] = 2
+    surface = attribute_surface(grid, labels, mesh)
+    joint_m2 = 0.03 * 0.03
+    areas = [_area_m2(box) for box in boxes]
+    assert surface.internal_area_m2 == pytest.approx(2 * joint_m2, rel=1e-6)
+    assert surface.total_area_m2 == pytest.approx(sum(areas), rel=RTOL)
+    assert surface.area_by_label_m2[1] == pytest.approx(areas[0], rel=RTOL)
+    assert surface.area_by_label_m2[2] == pytest.approx(
+        areas[1] + areas[2] - 2 * joint_m2, rel=1e-6
+    )
+    assert surface.bodies_known
+
+
 def test_a_body_without_a_voxel_of_its_own_is_unattributed() -> None:
     # The sheet lies between two layers of voxel centers.
     sheet: Box = ((61, 0, 0), (61.5, 60, 60))
@@ -174,6 +213,17 @@ def test_a_body_without_a_voxel_of_its_own_is_unattributed() -> None:
     assert surface.unattributed_area_m2 == pytest.approx(_area_m2(sheet), rel=RTOL)
     total_m3 = lost_m3 + volumes.attributed_volume_m3
     assert total_m3 == pytest.approx(mesh.volume_m3, rel=RTOL)
+    # Labels that do not divide the casting count it as a whole, also beside labels that do.
+    whole = grid.mask.astype(np.int64)
+    assert attribute_volumes(grid, (labels, whole), mesh) == (
+        volumes,
+        attribute_volume(grid, whole, mesh),
+    )
+    assert attribute_label_arrays(grid, (whole, labels), mesh) == (
+        attribute_surface(grid, whole, mesh),
+        surface,
+    )
+    assert attribute_volume(grid, whole, mesh).unattributed_cells == 0.0
 
 
 def test_one_body_without_usable_fractions_counts_all_of_them_in_voxels() -> None:
@@ -206,3 +256,47 @@ def test_bare_triangles_and_several_label_arrays_give_the_same() -> None:
     assert attribute_volumes(grid, (_bands(grid), labels), mesh)[1] == alone
     triangles = attribute_surface(grid, labels, mesh.triangles_m)
     assert triangles == attribute_surface(grid, labels, mesh)
+
+
+def test_an_edge_through_voxel_centers_along_the_shift_of_the_fill_keeps_the_parts() -> None:
+    # The fill moves the centers in this direction. Whether an edge along it passes a center on the
+    # left or on the right depends on the rounding, and that on the box of cells.
+    angle = math.atan2(math.sqrt(3.0), math.sqrt(2.0))
+    cos, sin = math.cos(angle), math.sin(angle)
+    turn = np.array([[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
+    frame: tuple[Box, ...] = (((0, 0, 0), (40, 40, 40)), ((0, 0, 45), (150, 120, 55)))
+    rest = _model(*frame)
+    bar = _box(((0, 0, 0), (30, 20, 25)))
+    for x_mm in (72.5, 77.5, 82.5):
+        for y_mm in np.arange(42.5, 80.0, 5.0):
+            vertices = bar.vertices_m @ turn.T + np.array([x_mm, y_mm, 5.0]) / 1e3
+            mesh = SurfaceMesh.from_arrays(
+                np.concatenate([rest.vertices_m, vertices]),
+                np.concatenate([rest.faces, bar.faces + len(rest.vertices_m)]),
+                merge_vertices=False,
+            )
+            grid = generate_voxel_grid(mesh, 0.005).grid
+            parts = body_parts(grid, [_bands(grid)], mesh)
+            assert len(parts) == 3
+
+
+def test_the_whole_casting_and_its_zones_never_mix_the_two_ways_to_take_the_volume() -> None:
+    # Each block has a second body inside it. Two of these pairs meet in one voxel, which only the
+    # calculation of the whole casting cannot take apart.
+    pairs: tuple[Box, ...] = (
+        BLOCK,
+        ((20, 20, 20), (40, 40, 40)),
+        ((61, 0, 0), (121, 60, 60)),
+        ((81, 20, 20), (101, 40, 40)),
+    )
+    mesh = _model(*pairs)
+    grid = generate_voxel_grid(mesh, 0.005).grid
+    zones = _regions(grid, (pairs[0], pairs[2]))
+    alone = attribute_volume(grid, zones, mesh)
+    assert alone.method is VolumeMethod.CUT_CELL_FRACTIONS
+    assert [alone.region_volume_m3(k) for k in (1, 2)] == pytest.approx(
+        [_volume_m3(BLOCK)] * 2, rel=RTOL
+    )
+    assert alone.overlap_volume_m3 == pytest.approx(2 * _volume_m3(pairs[1]), rel=1e-6)
+    together = attribute_volumes(grid, (zones, grid.mask.astype(np.int64)), mesh)
+    assert [volumes.fallback for volumes in together] == [VolumeFallback.UNDETERMINED_CELLS] * 2
