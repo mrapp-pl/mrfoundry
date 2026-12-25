@@ -25,6 +25,8 @@ import h5py
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.core.constants import Confidence
 from mrfoundry.core.materials import (
     AlloyFamily,
@@ -57,14 +59,21 @@ from mrfoundry.solid import (
     Adiabatic,
     ConductionProblem,
     Convection,
+    EvaluationTemperature,
     InstantFill,
+    LiquidRegions,
     NativeUpdateStep,
+    Niyama,
     NumpyUpdateStep,
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
     OuterConditions,
     PrescribedTemperature,
     RunSettings,
     Side,
     SolidificationResult,
+    StepObserver,
     SymmetryPlane,
     ThermalState,
     Thermocouple,
@@ -74,6 +83,8 @@ from mrfoundry.solid import (
     save_xdmf_description,
     simulate_solidification,
 )
+from mrfoundry.solid.liquid_regions import OPEN_REGIONS_QUANTITY
+from mrfoundry.solid.niyama import NIYAMA_TEMPERATURE_QUANTITY
 from mrfoundry.workflow import (
     RISER_COMPARISON_LIMITS,
     STAGE_GRID_GENERATION,
@@ -92,6 +103,7 @@ from mrfoundry.workflow import (
     SolidificationOrder,
     SolidificationRun,
     SourcedValue,
+    check_hot_spots,
     compare_risers_with_casting,
     create_project_from_import,
     import_casting_model,
@@ -2436,6 +2448,199 @@ def test_the_height_in_the_warning_is_never_above_the_real_one() -> None:
     assert _shown_height_m(0.0005) == 0.0005
 
 
+# --- observers ----------------------------------------------------------------------------
+
+UNTIL_SOLID = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+
+
+def niyama_without_source() -> Niyama:
+    """Just below the melting temperature of the alloy; it warns that its source is missing."""
+    return Niyama(EvaluationTemperature(790.0, "TODO(source)"))
+
+
+class Recorder:
+    """An observer that writes down the calls it gets, with a warning of its own."""
+
+    def __init__(self, name: str, log: list[str]) -> None:
+        self.name = name
+        self._log = log
+
+    def start(self, run: ObservedRun) -> None:
+        self._log.append(f"{self.name} start")
+
+    def observe(self, step: ObservedStep) -> None:
+        self._log.append(f"{self.name} step")
+
+    def finish(self) -> ObserverReport:
+        self._log.append(f"{self.name} finish")
+        warning = RuleWarning(
+            code=WarningCode.LOW_CONFIDENCE, message="fictitious", quantity=self.name
+        )
+        return ObserverReport((warning,), {"of": self.name})
+
+
+def test_observers_see_the_run_and_do_not_change_it() -> None:
+    given = inputs(settings=UNTIL_SOLID)
+    niyama, regions = niyama_without_source(), LiquidRegions()
+    plain = run_solidification(CUBE.mesh, given)
+    run = run_solidification(CUBE.mesh, given, observers=[niyama, regions])
+    for name in ("liquidus_time_s", "solidification_time_s"):
+        np.testing.assert_array_equal(getattr(run.result, name), getattr(plain.result, name))
+    np.testing.assert_array_equal(
+        run.result.outputs[-1].temperature_k, plain.result.outputs[-1].temperature_k
+    )
+
+    direct_niyama, direct_regions = niyama_without_source(), LiquidRegions()
+    direct = simulate_solidification(
+        run.domain,
+        MATERIALS,
+        initial=InstantFill(1000.0, 300.0),
+        settings=UNTIL_SOLID,
+        observers=[direct_niyama, direct_regions],
+        update_step=NativeUpdateStep,
+    )
+    assert np.any(np.isfinite(niyama.result.niyama_sqrt_k_sqrt_s_per_m))
+    np.testing.assert_array_equal(
+        niyama.result.niyama_sqrt_k_sqrt_s_per_m, direct_niyama.result.niyama_sqrt_k_sqrt_s_per_m
+    )
+    (region,), (expected,) = regions.result.regions, direct_regions.result.regions
+    assert region.last_to_freeze is not None
+    assert expected.last_to_freeze is not None
+    np.testing.assert_array_equal(region.last_to_freeze.cells, expected.last_to_freeze.cells)
+    assert region.end_s == expected.end_s
+    assert run.result.warnings == direct.warnings
+    assert run.provenance["simulation"]["observers"] == direct.provenance["observers"]
+
+
+def test_warnings_of_workflow_solver_and_observer_come_once_and_are_saved(tmp_path: Path) -> None:
+    run = half_in_sand(niyama_without_source())
+    found = [warning.quantity for warning in run.warnings]
+    for quantity in (
+        SYMMETRY_PLANE_QUANTITY,
+        "outer_mold_temperature_rise_k",
+        NIYAMA_TEMPERATURE_QUANTITY,
+    ):
+        assert found.count(quantity) == 1
+    loaded = saved(run, tmp_path)
+    assert_all_warnings(run, loaded)
+    assert loaded.provenance["observers"] == run.result.provenance["observers"]
+
+
+def test_the_progress_is_invisible_beside_the_observers() -> None:
+    given = inputs(settings=RunSettings(end_time_s=0.2, time_step_s=0.1))
+    calls: list[str] = []
+    seen: list[RunProgress] = []
+    run = run_solidification(
+        CUBE.mesh,
+        given,
+        # An iterator can be read only once, and "progress" is a name like any other.
+        observers=cast(Any, iter([Recorder("progress", calls), Recorder("a", calls)])),
+        report_progress=seen.append,
+    )
+    # Only the two steps of the run and not those of the trial.
+    each = ("start", "step", "step", "finish")
+    assert calls == [f"{name} {call}" for call in each for name in ("progress", "a")]
+    assert seen
+    assert list(run.result.provenance["observers"].items()) == [
+        ("progress", {"of": "progress"}),
+        ("a", {"of": "a"}),
+    ]
+    assert [w.quantity for w in run.warnings if w.message == "fictitious"] == ["progress", "a"]
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (("a", "a"), "every observer needs its own name"),
+        ((module._Progress.name,), "is taken by report_progress"),
+    ],
+)
+def test_a_name_that_is_taken_is_an_error_before_the_preparation(
+    names: tuple[str, ...], message: str
+) -> None:
+    stages: list[str] = []
+    calls: list[str] = []
+    observers = [Recorder(name, calls) for name in names]
+    with pytest.raises(ValueError, match=message):
+        run_solidification(CUBE.mesh, inputs(), observers=observers, report_stage=stages.append)
+    prepared = prepare_solidification(CUBE.mesh, inputs())
+    with pytest.raises(ValueError, match=message):
+        prepared.run(observers=observers, report_stage=stages.append)
+    assert (stages, calls) == ([], [])
+
+
+def test_a_refused_run_does_not_touch_the_observers() -> None:
+    calls: list[str] = []
+    with pytest.raises(RunRefusedError):
+        run_solidification(
+            CUBE.mesh,
+            inputs(),
+            limits=RunLimits(max_time_steps=1),
+            observers=[Recorder("a", calls)],
+        )
+    assert calls == []
+
+
+def test_a_cancelled_run_does_not_finish_its_observers() -> None:
+    prepared = prepare_solidification(CUBE.mesh, inputs())
+    calls: list[str] = []
+    regions = LiquidRegions()
+    prepared.run(observers=[regions])
+
+    def cancel() -> None:
+        if calls.count("a step") == 2:
+            raise Cancelled
+
+    with pytest.raises(Cancelled):
+        prepared.run(observers=[regions, Recorder("a", calls)], check_cancelled=cancel)
+    assert calls == ["a start", "a step", "a step"]
+    # Not the regions of the run before.
+    with pytest.raises(RuntimeError, match="no complete run"):
+        _ = regions.result
+
+
+def test_a_stopped_run_with_observers_still_says_so_when_loaded(tmp_path: Path) -> None:
+    # Stopped when some cells are solid and others are not.
+    shares: list[float] = []
+    niyama, regions = niyama_without_source(), LiquidRegions()
+    whole = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID))
+    first_s = float(np.nanmin(whole.result.solidification_time_s))
+    steps = 0
+
+    def stop() -> bool:
+        nonlocal steps
+        steps += 1
+        return steps * whole.result.time_step.time_step_s > first_s
+
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(settings=UNTIL_SOLID),
+        observers=[niyama, regions],
+        report_progress=lambda progress: shares.append(progress.solid_share),
+        stop_requested=stop,
+    )
+    assert 0.0 < shares[-1] < 1.0
+    loaded = saved(run, tmp_path)
+    assert loaded.stopped_by_caller
+    assert_all_warnings(run, loaded)
+    found = [warning.quantity for warning in loaded.warnings]
+    for quantity in ("stopped_at_s", NIYAMA_TEMPERATURE_QUANTITY, OPEN_REGIONS_QUANTITY):
+        assert found.count(quantity) == 1
+    assert list(loaded.provenance["observers"]) == [niyama.name, regions.name]
+    assert regions.result.end_time_s == loaded.end_time_s < whole.result.end_time_s
+
+
+def test_the_hot_spots_can_be_checked_with_a_run_and_with_its_file(tmp_path: Path) -> None:
+    regions = LiquidRegions()
+    run = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID), observers=[regions])
+    hot_spots = find_hot_spots(distance_field_m(generate_voxel_grid(CUBE.mesh, SPACING_M).grid))
+    check = check_hot_spots(hot_spots, run.result, [regions.result])
+    assert len(check.checks[0].pairs) == 1
+    again = check_hot_spots(hot_spots, saved(run, tmp_path), [regions.result])
+    assert again.to_provenance() == check.to_provenance()
+    assert again.warnings == check.warnings
+
+
 # --- saving a run -------------------------------------------------------------------------
 
 
@@ -2450,7 +2655,7 @@ def assert_all_warnings(run: SolidificationRun, loaded: SolidificationResult) ->
     assert set(run.result.warnings) <= set(loaded.warnings)
 
 
-def half_in_sand() -> SolidificationRun:
+def half_in_sand(*observers: StepObserver) -> SolidificationRun:
     """Half a cube, by mistake with sand at the cut face: it freezes much too soon (#2551)."""
     return run_solidification(
         box((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -2458,6 +2663,7 @@ def half_in_sand() -> SolidificationRun:
             settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
             outer=OuterConditions({Side.X_MIN: SymmetryPlane()}),
         ),
+        observers=observers,
     )
 
 

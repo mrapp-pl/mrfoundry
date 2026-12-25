@@ -18,13 +18,14 @@ run = run_solidification(
     registry=readers,
     resolver=profile_resolver,
     limits=RunLimits(max_memory_bytes=..., max_duration_s=...),
+    observers=...,  # see "Niyama value, liquid regions and hot spots"
     check_cancelled=...,
     report_progress=...,
     stop_requested=...,
 )
 ```
 
-`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
+`prepare_solidification` takes the same arguments except `observers`, `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those three. Give it `check_cancelled` and `report_stage` again: it does not remember them.
 
 ## Inputs
 
@@ -103,6 +104,26 @@ run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
 ```
 
 `NumpyUpdateStep`, the reference in plain NumPy, gives the same temperatures and times bit for bit and takes about three times as long.
+
+## Niyama value, liquid regions and hot spots
+
+Observers calculate them during the run:
+
+```python
+niyama = Niyama(EvaluationTemperature(temperature_k=..., source="..."))
+regions = LiquidRegions()
+run = run_solidification(..., observers=[niyama, regions])
+niyama.result.niyama_sqrt_k_sqrt_s_per_m
+regions.result.isolated_regions
+check = check_hot_spots(hot_spots, run.result, [regions.result])
+run.warnings  # of the workflow, the solver and both observers
+check.warnings  # of the comparison, only here
+```
+
+- Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning; one that is cancelled or fails has none. A run that is refused, or ends during the preparation, leaves the observer as it was.
+- The estimate and the limits do not count the observers, so leave room for them. In a run of a 100 mm cube in 40 mm of sand until all metal was solid (373,248 cells, 6607 steps, fictitious materials) `Niyama` added about 6 % to the time and `LiquidRegions` about 4 %. `Niyama` raised the peak memory of the arrays from 29 to 45 MB, `LiquidRegions` did not raise it. The metal of that cube stays one region; a casting that falls apart into many was not measured.
+- An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
+- `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
 
 ## Warnings
 
