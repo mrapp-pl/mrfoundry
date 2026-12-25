@@ -2,7 +2,8 @@
 
 Qt names the float and close buttons of a dock widget from its own catalog only when the
 dock is created; the window sets them again on a language change, so screen readers
-announce them in the current language.
+announce them in the current language. Qt's Polish catalog does not translate the
+description of the close button, so that text comes from the app's own translation file.
 """
 
 from collections.abc import Callable, Iterator
@@ -75,6 +76,49 @@ def _expected(window: "MainWindow") -> list[tuple[str, str, str, str]]:
         for dock in window.panel_view_actions
         for object_name, name, description in _BUTTONS
     ]
+
+
+def _close_descriptions(window: "MainWindow") -> list[str]:
+    """The accessible description of the close button of every panel."""
+    return [
+        description
+        for _, object_name, _, description in _texts(window)
+        if object_name == "qt_dockwidget_closebutton"
+    ]
+
+
+def test_the_close_buttons_have_a_polish_description(
+    qapp: "QApplication", window: "MainWindow"
+) -> None:
+    """#2053: Qt's Polish catalog has no translation of this text, so it stayed English."""
+    panels = len(window.panel_view_actions)
+    assert panels == 8
+    for language, description in (
+        ("pl", "Zamyka panel"),
+        ("en", "Closes the dock widget"),
+        ("pl", "Zamyka panel"),
+    ):
+        window.set_language(language)
+        qapp.processEvents()
+        assert _close_descriptions(window) == [description] * panels, language
+
+
+def test_a_window_started_in_polish_has_the_polish_description(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="pl", view_3d=False)
+    try:
+        assert _close_descriptions(window) == ["Zamyka panel"] * len(window.panel_view_actions)
+    finally:
+        window.set_language("en")
+        dispose_window(qapp, window)
 
 
 def test_the_title_bar_buttons_follow_the_language(
