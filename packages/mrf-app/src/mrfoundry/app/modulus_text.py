@@ -52,6 +52,7 @@ __all__ = [
     "comparison_mm",
     "current_modulus_version",
     "deviation_percent",
+    "has_volume",
     "modulus_texts",
     "outdated_modulus_version",
     "volume_count_reason",
@@ -166,6 +167,11 @@ def volume_count_reason(warnings: Iterable[AnalysisWarning]) -> VolumeFallback |
         if reason is not None:
             return reason
     return None
+
+
+def has_volume(record: ModulusRecord) -> bool:
+    """Whether any voxel lies in the casting; without one there is no volume to describe."""
+    return record.volume_m3 > 0.0
 
 
 def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> bool:
