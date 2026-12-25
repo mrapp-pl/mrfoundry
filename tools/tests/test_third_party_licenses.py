@@ -87,6 +87,52 @@ def _make_dist(site: Path, name: str, metadata_lines: list[str], files: dict[str
         target.write_bytes(content.encode("utf-8"))
 
 
+@pytest.mark.parametrize("first", ["plain", "with-extra"])
+def test_the_packages_of_a_requested_extra_get_notices(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """A fictitious ``app`` needs ``solver`` twice: once plain and once with an extra."""
+    site = tmp_path / "site"
+    order = ["plain", "with-extra"] if first == "plain" else ["with-extra", "plain"]
+    _make_dist(site, "app", [f"Requires-Dist: {name}" for name in order], {})
+    _make_dist(site, "plain", ["Requires-Dist: solver"], {})
+    _make_dist(site, "with-extra", ["Requires-Dist: solver[Results_File]"], {})
+    _make_dist(
+        site,
+        "solver",
+        [
+            "Provides-Extra: results-file",
+            "Provides-Extra: writer",
+            "Provides-Extra: unused",
+            "Requires-Dist: base",
+            # An extra can ask for another extra of its own package.
+            "Requires-Dist: solver[writer]; extra == 'results-file'",
+            "Requires-Dist: hdf; extra == 'writer'",
+            "Requires-Dist: old-hdf; extra == 'writer' and python_version < '3'",
+            "Requires-Dist: nobody-wants-it; extra == 'unused'",
+        ],
+        {},
+    )
+    _make_dist(site, "base", [], {})
+    _make_dist(site, "hdf", [], {})
+    monkeypatch.syspath_prepend(str(site))
+    dists, problems = tool.runtime_closure("app")
+    assert problems == []
+    names = [dist.metadata["Name"] for dist in dists]
+    assert names == ["app", "base", "hdf", "plain", "solver", "with-extra"]
+
+
+def test_a_missing_package_of_a_requested_extra_is_a_problem(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(site, "app", ["Requires-Dist: solver[results]"], {})
+    _make_dist(site, "solver", ["Requires-Dist: not-there-at-all; extra == 'results'"], {})
+    monkeypatch.syspath_prepend(str(site))
+    _, problems = tool.runtime_closure("app")
+    assert problems == ["required distribution 'not-there-at-all' is not installed"]
+
+
 def test_collect_from_synthetic_distributions(
     tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

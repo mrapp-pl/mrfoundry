@@ -118,7 +118,7 @@ All quantities are SI. Nothing here is a physical constant.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
@@ -138,6 +138,7 @@ __all__ = [
     "VolumeFallback",
     "VolumeMethod",
     "attribute_volume",
+    "attribute_volumes",
     "count_volume",
 ]
 
@@ -241,11 +242,22 @@ def attribute_volume(
     Raises:
         ValueError: Invalid labels or triangles.
     """
-    label_array = checked_labels(grid, labels)
-    cells = _Cells.of_labels(label_array)
+    return attribute_volumes(grid, (labels,), surface)[0]
+
+
+def attribute_volumes(
+    grid: VoxelGrid, label_arrays: Sequence[ArrayLike], surface: SurfaceMesh | ArrayLike
+) -> tuple[VolumeAttribution, ...]:
+    """:func:`attribute_volume` of each of ``label_arrays``, in their order.
+
+    The results equal those of separate calls, and all of them take the volume the same way. The
+    fractions do not depend on the labels and are computed once.
+    """
+    arrays = [checked_labels(grid, labels) for labels in label_arrays]
+    sums = [_Cells.of_labels(labels) for labels in arrays]
     tiles = _fraction_tiles(grid, surface)
     if isinstance(tiles, VolumeFallback):
-        return count_volume(grid, label_array, tiles)
+        return tuple(count_volume(grid, labels, tiles) for labels in arrays)
     far: list[tuple[NDArray[np.int64], NDArray[np.float64]]] = []
     far_count = 0
     overlap = 0.0
@@ -255,16 +267,23 @@ def attribute_volume(
             result = _determined(result, _UNDETERMINED_WEIGHT)
         reason = _unusable_fractions(result, grid.mask[columns])
         if reason is not None:
-            return count_volume(grid, label_array, reason)
-        far.append(_add_tile(cells, grid, label_array, columns, result.fractions))
+            return tuple(count_volume(grid, labels, reason) for labels in arrays)
+        for cells, labels in zip(sums, arrays, strict=True):
+            left = _add_tile(cells, grid, labels, columns, result.fractions)
+        far.append(left)  # the same voxels for every label array
         overlap += result.overlap_cells
         far_count += len(far[-1][0])
         if far_count >= _FAR_VOXELS:
-            _add_far(cells, grid, label_array, far)
+            for cells, labels in zip(sums, arrays, strict=True):
+                _add_far(cells, grid, labels, far)
             far, far_count = [], 0
     if far_count:
-        _add_far(cells, grid, label_array, far)
-    return cells.attribution(VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3)
+        for cells, labels in zip(sums, arrays, strict=True):
+            _add_far(cells, grid, labels, far)
+    return tuple(
+        cells.attribution(VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3)
+        for cells in sums
+    )
 
 
 def count_volume(grid: VoxelGrid, labels: ArrayLike, reason: VolumeFallback) -> VolumeAttribution:

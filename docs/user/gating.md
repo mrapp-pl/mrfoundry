@@ -24,6 +24,8 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 1. A project with a casting model whose surface is closed. A model opened without a project is not
    enough, because the mold top belongs to a project; **File > Save as...** makes a project from it.
+   Use the model of the whole casting: a half cut at a plane of symmetry gives half the casting mass,
+   and no warning says so.
 2. The mold top, chosen in the **Orientation** menu. All levels are heights along this direction, in
    the coordinates of the model.
 3. A parting plane, if the calculation is to take the gate level from it (see
@@ -298,6 +300,14 @@ calculation...** while it is shown, and choose an HTML page or a PDF. The file h
 result, the warnings and the [limits of the model](#limits-of-the-model). It is in English, also
 when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
 it; the PDF, which is a draft, prints it in parentheses after the number.
+
+The file also says what the result belongs to: the project name, the model file with its SHA-256, and
+the build commit and the app version of the program. The SHA-256 is a number made from the content of
+the model file. Two versions of a model have different ones, also when both files have the same name.
+Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
+page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
+chosen at the import: the same file imported once in millimeters and once in centimeters has the same
+one, so compare the casting height or the mass too. The page shows no date.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
