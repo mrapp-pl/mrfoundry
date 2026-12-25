@@ -69,7 +69,8 @@ _PART21_STRING = re.compile(rb"'(?:[^']++|'')*+'")
 # The start of an instance, also with a comment before the ``=``.
 _INSTANCE_START = re.compile(rb"#[0-9]++\s*+(?:=|/\*)")
 
-# OCCT keeps an instance name in a signed 32-bit integer: a larger number wraps to another name.
+# OCCT keeps an instance name in a signed 32-bit integer. A larger number becomes another name: it
+# wraps on Linux, and Windows does not read it the same way.
 _LARGEST_NAME = 2**31 - 1
 
 
@@ -115,7 +116,7 @@ def _checked_references(file_path: Path, entity_count: int) -> dict[int, list[in
     Raises:
         StepError: the text and the model do not have the same entities, so a solid OCCT left out
             could not be found (#2731). OCCT does not count an entity ``#0`` and damages the one
-            before it, both without a message, and takes ``#4294967301`` for ``#5``.
+            before it, both without a message, and takes ``#4294967301`` for ``#5`` on Linux.
     """
     references = _instance_references(file_path.read_bytes())
     unusable = [

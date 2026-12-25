@@ -9,6 +9,7 @@ added to its text in ``tmp_path``. No CAD files are committed.
 """
 
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -82,11 +83,15 @@ def _behind_a_chain(text: str) -> str:
 
 
 def test_a_lost_solid_behind_a_name_that_wraps_is_refused(box_text: str, tmp_path: Path) -> None:
-    # OCCT takes #4294976497 for #9201, so the counts agree and the chain has a gap in the text.
+    # On Linux OCCT takes #4294976497 for #9201, so the counts agree and the chain has a gap in the
+    # text. On Windows it does not, and its parser reports that #9201 is missing.
     text = _behind_a_chain(box_text).replace("#9201", f"#{2**32 + 9201}", 1)
     path = tmp_path / "part.step"
     path.write_text(text, encoding="latin-1")
-    with pytest.raises(StepError, match=r"entity names OCCT cannot use \(1 found, first: #42949"):
+    message = r"entity names OCCT cannot use \(1 found, first: #4294976497\)"
+    if sys.platform == "win32":
+        message = r"syntax errors .* Unresolved Reference, .*#9201"
+    with pytest.raises(StepError, match=message):
         read_step(path)
 
 
