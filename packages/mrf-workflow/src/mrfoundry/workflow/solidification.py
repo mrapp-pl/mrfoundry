@@ -114,6 +114,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from decimal import ROUND_DOWN, Context
 from enum import StrEnum
 from functools import partial
 from numbers import Real
@@ -689,7 +690,11 @@ def _three_digits(value: float) -> str:
 
 
 def _lead(difference_s: float) -> str:
-    return f", by more than {_three_digits(difference_s)} s" if difference_s > 0.0 else ""
+    """The least lead of the body that was solid first, rounded down so that it stays true."""
+    if difference_s <= 0.0:
+        return ""
+    down = Context(prec=3, rounding=ROUND_DOWN).create_decimal(difference_s)
+    return f", by more than {float(down):g} s"
 
 
 def compare_risers_with_casting(

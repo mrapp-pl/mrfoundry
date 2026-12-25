@@ -546,6 +546,9 @@ def test_risers_are_compared_with_the_last_cell_of_the_whole_casting() -> None:
         (9.0, 9.0, "solid at the same time as the last voxel of the casting (riser 9 s, casting 9"),
         (None, 400.0, "solid after the casting, by more than 1600 s. The last voxel of the cas"),
         (500.0, None, "solid before the casting, by more than 1500 s. The riser was solid at 500"),
+        # 99.96 s and 1239 s: rounded to the nearest, "more than" would be false.
+        (None, 1900.04, "solid after the casting, by more than 99.9 s. The last voxel"),
+        (761.0, None, "solid before the casting, by more than 1230 s. The riser was"),
         (2000.0, None, "solid before the casting. The riser was solid at 2000 s, and part"),
         (None, None, "not known whether it or the casting was solid first"),
     ],
