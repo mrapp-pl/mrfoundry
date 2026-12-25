@@ -598,3 +598,18 @@ def test_with_a_negative_junction_loss_several_solutions_exist_so_it_is_refused(
         assert 1 + math.sqrt(1 - 1.6 + total**2 / 2) == pytest.approx(total)
     with pytest.raises(ValueError, match="must not be negative"):
         flow_at([two_levels()[0], segment("a", "sprue", 1.0, feeding=-0.5)], 1.0)
+
+
+def test_an_ingate_exactly_at_its_threshold_gets_no_metal_and_spoils_nothing() -> None:
+    # The root loses as much as the velocity head of "a": half of 0.05 m is left at the junction,
+    # which is the level of "b".
+    segments = [
+        segment("root", None, 1e-5, loss=1.0, level=-1.0, start_level=-1.0),
+        segment("a", "root", 1e-5),
+        segment("b", "root", 1e-3, level=0.025),
+    ]
+    result = flow_at(segments, 0.05)
+    flows = by_name(result)
+    assert flows["b"] == 0.0
+    assert flows["a"] == pytest.approx(1e-5 * math.sqrt(0.025), rel=1e-12)
+    assert [w.quantity for w in result.warnings] == [INGATE_WITHOUT_FLOW_QUANTITY]

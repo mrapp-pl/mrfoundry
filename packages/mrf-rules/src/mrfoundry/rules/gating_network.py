@@ -97,6 +97,10 @@ _MAX_VISITS: Final = 1_000_000
 """Visits of a segment in one solution before it is an error: a software limit on the time.
 Searches are nested where several branches of one junction have ingates at different levels."""
 
+_THRESHOLD_RTOL: Final = 32.0 * sys.float_info.epsilon
+"""A head above the level of an ingate by no more than this part of the head at its junction is
+rounding. The flow goes with its square root, so it would be a false flow far above rounding."""
+
 _ACCURACY_RTOL: Final = 1e-6
 """Relative error of the energy balance or of a given flow above which there is no result."""
 
@@ -423,6 +427,8 @@ class _Solver:
         # levels: for an ingate its discharge level; the entries of other links are not read.
         self.links = links
         self.visits = 0
+        self.at_threshold: list[int] = []
+        """Links into which :meth:`ingate_flows` found only a flow from rounding."""
         count = len(links)
         self.level: list[float | None] = [None] * count
         """The common discharge level of the ingates behind a link; None if they differ."""
@@ -596,10 +602,11 @@ class _Solver:
                 stack.extend((child, 0.0) for child in link.children)
             else:
                 head = self.junction_head(index, through)
-                stack.extend(
-                    (child, self.draw(child, head - self.extra[child] * through * through))
-                    for child in link.children
-                )
+                for child in link.children:
+                    start = head - self.extra[child] * through * through
+                    if 0.0 < start - self.lowest[child] <= _THRESHOLD_RTOL * head:
+                        self.at_threshold.append(child)
+                    stack.append((child, self.draw(child, start)))
         return flows
 
 
@@ -626,22 +633,36 @@ def _network_flow(
         for link in links
     ]
     datum = min(discharge[index] for index in ingates)
-    solver = _Solver(links, order, [level - datum for level in discharge])
-    if metal_level_m is not None:
-        head = metal_level_m - datum
-        if head <= 0.0:
-            raise ValueError(
-                f"the metal level, {metal_level_m} m, is not above the lowest level at which an "
-                f"ingate discharges, {datum} m: no metal flows"
-            )
-        flow = solver.draw(root, head)
-    else:
-        assert flow_m3_per_s is not None
-        flow = flow_m3_per_s
-        head = solver.head_for(root, flow)
-    _computed(head, name="the driving head")
-    _computed(flow, name="flow_m3_per_s")
-    solved = solver.ingate_flows(root, flow)
+    relative = [level - datum for level in discharge]
+    if metal_level_m is not None and metal_level_m <= datum:
+        raise ValueError(
+            f"the metal level, {metal_level_m} m, is not above the lowest level at which an "
+            f"ingate discharges, {datum} m: no metal flows"
+        )
+
+    def solve(levels: list[float]) -> tuple[_Solver, float, float, dict[int, float]]:
+        solver = _Solver(links, order, levels)
+        if metal_level_m is not None:
+            head = metal_level_m - datum
+            flow = solver.draw(root, head)
+        else:
+            assert flow_m3_per_s is not None
+            flow = flow_m3_per_s
+            head = solver.head_for(root, flow)
+        _computed(head, name="the driving head")
+        _computed(flow, name="flow_m3_per_s")
+        return solver, head, flow, solver.ingate_flows(root, flow)
+
+    solver, head, flow, solved = solve(relative)
+    if solver.at_threshold:
+        # These ingates have no flow but that of rounding. They are closed by a level that the
+        # head cannot reach, and the others are solved again.
+        closed = list(relative)
+        behind = list(solver.at_threshold)
+        for index in behind:  # grows while it is read
+            behind.extend(links[index].children)
+            closed[index] = 2.0 * head + relative[index]
+        solver, head, flow, solved = solve(closed)
 
     # Mass is conserved to rounding: a runner carries the sum of the ingates behind it.
     flows = [solved.get(index, 0.0) for index in range(len(links))]

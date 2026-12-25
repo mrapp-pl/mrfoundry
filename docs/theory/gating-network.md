@@ -397,7 +397,30 @@ The coefficients are those of the middle of the scan (`K` 1 and 0.25, `K_f` 0.5,
 
 ## Checks
 
-@@CHECKS@@
+- **By hand**, in `packages/mrf-rules/tests/test_gating_network.py`: one ingate against the choke formula and the
+  effective head of today, sums of losses, splits with a known answer, two levels, submerged ingates, symmetry, the
+  order of the segments, a very large loss, conservation of mass and energy, and monotonic behavior.
+- **A second solver**, written by an agent that did not know the first one:
+  `uv run python tools/check_gating_network.py --seed 1 --count 1500 --fills 5`. It solves for all ingate flows at once,
+  by a semismooth Newton method and by the motion of the metal in time until it is steady, and judges itself by its own
+  residual. Over the seeds 1 to 11, **16 500 random networks** of 1 to about 30 segments:
+
+  | | Metal level given | Flow given |
+  |---|---|---|
+  | Refused by the first solver | 0 | 0 |
+  | Newton did not converge (the other method did) | 3 | 0 |
+  | Largest difference of an ingate flow, over the total flow | 9.8e-8 | 1.4e-9 |
+  | Largest difference of the metal level, over the driving head | | 2.4e-7 |
+
+  Every tenth network was also solved from many random starts; no second solution was found. The 55 fill times of its
+  own integration lay between the two bounds.
+- **An attempt to break it**, by another agent with a reference of 60 digits. It confirmed nine defects in the first
+  version, among them lost digits behind a very large loss, a peak velocity missed between two levels, an ingate outside
+  the casting that was accepted, and a gap in the proof. The second solver then found a wrong refusal where the head is
+  exactly at the level of an ingate. All were corrected, most with a test. With areas over eight decades and losses up to
+  1e12, the result is now within 1e-6 of the reference or there is an error instead of a result (239 networks, 10 errors).
+
+These checks show that the equations are solved correctly. They do not show that the equations describe a real pour.
 
 ## Proposal: three steps into the program
 
@@ -428,8 +451,8 @@ pours first.
 
 ## Questions for partner A
 
-1. Is the deviation worth a new input at all? For pressurized systems with a wide runner it was a few percent
-   over the scan; step 1 alone may be enough.
+1. Is the deviation worth a new input at all? Where the runner has at least twice the total ingate area
+   it was a few percent over the scan; step 1 alone may be enough.
 2. Which source gives the coefficients of junctions, bends, sprue base and filters for metal in sand? Without
    one, may the program accept the engineer's own ranges with a `missing_source` warning, as it does for `mu`?
 3. Should a junction coefficient be a constant or a table over the ratio of the flows? A table is closer to
