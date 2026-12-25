@@ -867,6 +867,22 @@
         <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
+        <source>The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), so the analyses take them for one casting, and a neck or a feeding route between them can run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies in CAD if they form one casting.</source>
+        <translation>Siatka wokseli łączy osobne bryły modelu odlewu (par brył: {count}), więc analizy traktują je jako jeden odlew, a przewężenie lub droga zasilania między nimi może przebiegać przez formę. Podaj rozmiar woksela mniejszy niż szczelina albo połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>{gap} mm apart, joined at ({place}) mm</source>
+        <translation>{gap} mm od siebie, połączone w punkcie ({place}) mm</translation>
+    </message>
+    <message>
+        <source>{text} The narrowest gaps: {pairs}.</source>
+        <translation>{text} Najwęższe szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>{text} The gaps: {pairs}.</source>
+        <translation>{text} Szczeliny: {pairs}.</translation>
+    </message>
+    <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns about such a gap.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega o takiej szczelinie.</translation>
     </message>
@@ -1153,6 +1169,10 @@
     <message>
         <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio are larger than the whole surface of the casting. Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
 </context>
 <context>
@@ -2049,6 +2069,10 @@
     <message>
         <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
     <message>
         <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>

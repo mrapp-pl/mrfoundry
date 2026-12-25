@@ -113,11 +113,9 @@ or from the tip of a corner tilted against the grid, whose voxels touch in the s
 surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_mesh`):
 
 * Voxels connected through voxel faces are one body. Bodies closer together than the grid can
-  separate are therefore joined, as before, and can have a neck between them. Where faces of the
-  bodies lie opposite each other, the warning
-  :data:`~mrfoundry.analysis.distance_analysis.BODY_GAP_QUANTITY` of the distance field names
-  that gap. Where only their edges come close, nothing warns: 4 of 24 tilted grids of two cubes,
-  with gaps of 0.13 to 0.5 voxels, gave such a neck (issue #2190). A finer grid tells them apart.
+  separate are therefore joined, as before, and can have a neck between them. The voxel grid warns
+  about every such pair (:data:`~mrfoundry.mesh.joined_bodies.JOINED_BODIES_QUANTITY`), also where
+  only their edges come close (issue #2190). A finer grid tells them apart.
 * Two voxels that touch only at an edge or a corner are in the same body when they lie in the
   same body of the surface mesh (:func:`mrfoundry.geometry.separate_bodies.separate_bodies`:
   shells that touch or overlap are one body, a cavity belongs to the body around it). The body
@@ -399,8 +397,9 @@ sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, 
 per grid cell more for a field that is not 0 outside the solid, less than the loops. It
 adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
 0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
-measured to the surface it also runs the distance transform of the grid (13 bytes per grid cell
-and the time of one ``edt`` call more).
+measured to the surface it also runs the distance transform of the grid: about 9 bytes per grid
+cell together with the estimate, plus the same 16 bytes per local maximum, and the time of one
+``edt`` call more.
 
 The surface mesh is read only when voxels without a face link touch and the mesh has several
 shells. Most of the time goes into finding the triangles of different shells whose bounding boxes
