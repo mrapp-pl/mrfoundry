@@ -422,7 +422,7 @@ def test_a_plate_partly_inside_a_block_is_thin_only_outside_it() -> None:
     # There the top of the plate lies in the block, so the metal above the bottom of the plate
     # is 40 mm thick, not 5 mm. The voxels are 1.5 mm, so the threshold is 6 mm.
     plate = ((0.0, 0.0, 0.0), (0.1, 0.1, 0.005))
-    bodies = _bodies(plate, ((0.05, 0.0, 0.002), (0.15, 0.1, 0.04)))
+    bodies = _bodies(((0.05, 0.0, 0.002), (0.15, 0.1, 0.04)), plate)
     generated = generate_voxel_grid(bodies, 0.0015, locate_quality=True)
     fill, located = generated.fill_check, generated.located_fill_check
     assert fill is not None
@@ -669,6 +669,30 @@ def test_the_normal_error_bounds_the_effect_of_float32_rounding() -> None:
     assert np.all(np.arcsin(np.minimum(sine, 1.0)) <= error_rad)
     # A bound of the right size, not a wide margin: some triangle comes near it.
     assert np.max(sine / np.sin(error_rad)) > 0.3
+
+
+@pytest.mark.parametrize(("offset_m", "largest_m"), [(0.0, 4.0), (96.0, 100.0), (-200.0, 200.0)])
+def test_the_normal_error_follows_the_coordinates_and_the_altitude(
+    offset_m: float, largest_m: float
+) -> None:
+    # A 3-4-5 triangle: its smallest altitude is 12 / 5 m. Every corner moves by at most
+    # e = sqrt(3) / 2 * eps * M, with eps = 2**-23, and the sine of the tilt is 2 e / altitude.
+    triangle = np.array([[[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0]]]) + offset_m
+    expected = math.sqrt(3.0) * 2.0**-23 * largest_m / (12.0 / 5.0)
+    assert fill_check._normal_error_rad(triangle) == pytest.approx([expected], rel=1e-6)
+
+
+@pytest.mark.parametrize(("side_m", "count", "stride"), [(0.2, 40_000, 1), (0.09, 20_000, 2)])
+def test_the_samples_follow_the_area_and_the_smallest_voxel_face(
+    side_m: float, count: int, stride: int
+) -> None:
+    # A square away from the origin, two points per 1 x 2 mm face, but at least 20,000.
+    corners = np.array([[0.0, 0.0], [side_m, 0.0], [side_m, side_m], [0.0, side_m]]) + 1.0
+    corners = np.column_stack([corners, np.full(4, 2.0)])
+    triangles = corners[np.array([[0, 1, 2], [0, 2, 3]])]
+    samples = fill_check._Samples.of(triangles, (0.003, 0.001, 0.002))
+    assert len(samples.points) == pytest.approx(count, abs=1)
+    assert samples.stride == stride
 
 
 def test_the_normal_error_of_a_triangle_without_area_is_a_right_angle() -> None:

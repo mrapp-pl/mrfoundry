@@ -70,9 +70,22 @@ def test_the_smallest_surface_share_above_the_limit_reads_above_it() -> None:
 
 def test_values_on_the_limit_give_no_warning() -> None:
     share = UNRESOLVED_SURFACE_TOLERANCE
-    check = FillCheck(1.0, 1.0, share, share, 0.01, share)
-    assert not fill_check_warnings(check)
-    assert not thin_section_warnings(check)
+    for voxel_volume_m3 in (13.0, 7.0):  # 30 % more and less than the mesh
+        check = FillCheck(voxel_volume_m3, 10.0, share, share, 0.01, share)
+        assert abs(check.volume_deviation) == VOLUME_DEVIATION_RTOL
+        assert check.resolved
+        assert not fill_check_warnings(check)
+        assert not thin_section_warnings(check)
+
+
+@pytest.mark.parametrize(
+    "check",
+    [FillCheck(2.0, 1.0, 0.0, 0.0), FillCheck(1.0, 1.0, 0.5, 0.0), FillCheck(1.0, 1.0, 0.0, 0.5)],
+    ids=["volume", "surface", "gap"],
+)
+def test_one_measure_above_its_limit_is_enough(check: FillCheck) -> None:
+    assert not check.resolved
+    assert len(fill_check_warnings(check)) == 1
 
 
 def _content(warning: RuleWarning) -> tuple[str, float | None, float, float, str]:
