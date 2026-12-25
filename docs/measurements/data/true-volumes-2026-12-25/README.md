@@ -29,3 +29,15 @@ Methods: `s` whole voxels (today), `v2` true volume per body, `v3` true volume p
 - `volumes.py`: volume of each body and thickness of the walls on the automatic grid, 150 invented castings.
 - `which_warning.py`: which warning would have named the runs with a wrong order.
 - The first runs of the round bars were thrown away: the arguments of the reference were in the wrong order.
+
+## Limits found by the independent check
+
+A second reader rebuilt the solver and repeated some of the cases. No error was found that reverses a conclusion, but:
+
+- **3D:** 13 cases are too few. No difference between moved walls and today is shown there (better in 7 of 13).
+- **Fresh 2D cases:** only today, `v3`, `v3r` and `v4` were run on them, not `v2`. The 27 skipped cases are the thick, slow castings.
+- **The gain of `v4` comes from thin parts.** In the 18 fresh cases with at least 4 voxels everywhere, today is already good: 0.55 points against 0.42.
+- **`v3r` on round bars** is worse for radii under 2 voxels and better only from about 4.5 voxels. The limit of 3 voxels was chosen afterwards.
+- **The warnings** were compared on the runs they were chosen on. They need fresh cases (`ORDER_PREDICTIONS.md`).
+- **Volume of the castings on the automatic grid:** none of the 150 is more than 5 % off, so "none of those with a bad wall" says little. Among the 100 with a step or an inner wall, 39 have a wall more than 5 % off.
+- The reference on a 4 times finer grid is 0.24 points off in the median, 2.1 at most, in 75 cases.

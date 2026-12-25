@@ -20,3 +20,13 @@ The limit of 10 % is reported as a second column only. Hits, misses, false alarm
 3. It finds a smaller part of the dangerous runs for round risers than for blocks.
 4. The grid fitted to both has at most half as many dangerous runs as the automatic grid, at a cell size within 5 %.
 5. It lowers the median error of the margin by at least a third.
+
+## Amended at 2026-12-25 02:00 UTC, before the first counted case
+
+At this time 9 draws were finished and all of them had been skipped (sand, or far from zero), so no result was known.
+
+- **Tie:** a true margin within **2** points of zero (was 1), as in the study of `study/riser-margin`. Ties are counted apart, neither hit nor miss.
+- **Second rule, judged on the same runs:** S = any size of casting or riser is under 4 voxels. Also "S or V" and "S and V", where V is the volume rule above.
+- **Split:** blocks in 3D, with and without a neck, are done in `study/riser-margin`, so the family `box` is not run here. `plane` and `disc` stay.
+- **`disc` also gets given grids:** 2, 3, 4, 5 and 6 voxels across the thinnest size, two random positions each. They are reported apart from the automatic grid. The predictions 1 to 5 are about the automatic grid only.
+- Runs of one casting are not independent, so castings are counted too.

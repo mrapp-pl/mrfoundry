@@ -94,5 +94,10 @@ def go(kind,part,parts,seed):
             else:
                 b,d,cells=reference(kind,q,c,sp,1,ms) if kind=="box" else (p,_,_); tv=true_volume(kind,q); cv=lambda a,sp:[100*((a==k).sum()*(sp[0]*sp[2] if kind=="plane" else math.prod(sp))/v-1) for k,v in zip((1,3),tv)]
                 rec.update(ms=ms,ref=b,pilot=mar(p),s=s,vol=cv(a,sp),fit=s2,vol_fit=cv(a2,sp2),sp_fit=sp2,off_fit=off2,cells=[a.size,a2.size],h=c["h"])
+                if kind=="disc":   # given grids: 2 to 6 voxels across the thinnest size, two positions each
+                    r2=np.random.default_rng((seed,i)); t=min(q[0],q[2],q[3],q[5])*E; rec["given"]=[]
+                    for k in (2,3,4,5,6):
+                        for _ in range(2):
+                            e=t/k; o3=[float(v)*e for v in r2.uniform(0,1,3)]; m3=math.ceil(ms*max(sp)/e-1e-9); og,ng=frame(q,(e,)*3,o3,m3,False); a3=ids_of(kind,q,(e,)*3,og,ng); rec["given"].append(dict(k=k,off=o3,run=run_sp(a3,(e,)*3,c),vol=cv(a3,(e,)*3)))
         rec["sec"]=round(time.time()-t0,1); open(out,"a").write(json.dumps(rec)+"\n"); print(i,rec.get("skipped") or "%.1f %.1f %.1f"%(mar(rec["ref"]),mar(rec["s"]),mar(rec["fit"])),rec["sec"],flush=True)
 if __name__=="__main__": go(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]) if len(sys.argv)>4 else 2512)
