@@ -76,7 +76,8 @@ The same **with** a grid warning:
 Fine grids have more cells, so they count more. The message of the warning gives the numbers of all runs together for 1
 to 4 voxels: 3 to 38 % for the middle 8 of 10 cells. It says "at least" because of the coarse reference.
 
-**Limit.** With 4 voxels the cells above the limit were within 11 % when the grid itself was fine enough. That holds for the 10 cases that did not set the limit too: the tables hold both groups together.
+**Limit.** With 4 voxels the cells above the limit were within 11 % when the grid itself was fine enough. That holds for
+the 10 cases that did not set the limit too: the tables hold both groups together.
 
 ## A narrow step in a wide range
 
@@ -120,7 +121,7 @@ cell, measured with `tracemalloc`: for 10 million cells, a fifth of them metal, 
 The benchmark takes 12 steps, which come before the metal passes the middle of its range. A cell that passes costs more,
 but it passes once, or a few times if it warms up again. The extremes, measured apart:
 
-- One million metal cells that all pass in the same step: 0.28 s, once.
+- One million metal cells that all pass in the same step: 0.31 s, once.
 - A whole run of the cube with a range of 50 K, 110 592 cells and 20 062 steps: 0.54 s of 46.5 s.
 
 ## Not covered
