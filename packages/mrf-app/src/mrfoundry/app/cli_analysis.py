@@ -318,6 +318,8 @@ def _print_analysis_notes(
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+    from mrfoundry.app.analysis_version_text import outdated_analysis_version
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
@@ -330,6 +332,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     )
 
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    stored_analysis = outdated_analysis_version(record)
+    if stored_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
+            f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
     # One number when the three edges print the same, otherwise the three joined by " x ".

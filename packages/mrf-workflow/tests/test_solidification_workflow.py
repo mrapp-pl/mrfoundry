@@ -1051,6 +1051,43 @@ def test_bodies_that_do_not_meet_as_drawn_give_warnings(
     assert all("'chill 1'" in w.message for w in found)
 
 
+def test_a_gap_in_the_casting_model_and_gaps_to_other_bodies_give_one_warning_each() -> None:
+    # The casting model holds two bodies 2 mm apart, a chill lies 2 mm below the first one and a
+    # riser 2 mm above the second one: three gaps, all narrower than a voxel (10 mm).
+    gap_m = 0.002
+    low, high = CUBE.mesh.bounds_m
+    size_m = 0.045
+    second_m = high[0] + gap_m
+    second = box((second_m, low[1], low[2]), (second_m + size_m, high[1], high[2]))
+    casting = SurfaceMesh.from_arrays(
+        np.concatenate([CUBE.mesh.vertices_m, second.vertices_m]),
+        np.concatenate([CUBE.mesh.faces, second.faces + len(CUBE.mesh.vertices_m)]),
+    )
+    chill = MoldAssemblyBody(
+        "chill 1",
+        BodyRole.CHILL,
+        box((low[0], low[1], low[2] - gap_m - 0.02), (high[0], high[1], low[2] - gap_m)),
+        SAND,
+    )
+    riser = MoldAssemblyBody(
+        "riser 1",
+        BodyRole.RISER,
+        box(
+            (second_m, low[1], high[2] + gap_m),
+            (second_m + size_m, high[1], high[2] + gap_m + 0.02),
+        ),
+    )
+    run = run_solidification(casting, inputs(bodies=(chill, riser), sand_thickness_m=0.04))
+
+    joined = [w for w in run.warnings if w.quantity == "joined_body_pairs"]
+    assert [w.value for w in joined] == [1.0]
+    assert "separate bodies of the casting model (1 pair)" in joined[0].message
+    gaps = [w for w in run.warnings if "domain_body_gap" in str(w.quantity)]
+    assert sum(w.value or 0.0 for w in gaps) == 2.0
+    text = " ".join(w.message for w in gaps)
+    assert text.count("'casting' and 'chill 1'") == text.count("'casting' and 'riser 1'") == 1
+
+
 @pytest.mark.parametrize("role", [BodyRole.CHILL, BodyRole.SLEEVE, BodyRole.CORE])
 def test_every_body_that_is_not_metal_needs_a_material(role: BodyRole) -> None:
     with pytest.raises(MissingInputsError) as caught:
@@ -1413,6 +1450,17 @@ def test_a_thin_heated_layer_reaches_the_result() -> None:
 def test_a_small_mold_box_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=60.0, stop_when_solid=True)
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
+
+
+def test_thermocouples_at_the_surface_of_the_casting_reach_the_result() -> None:
+    def found(x_m: float) -> set[str | None]:
+        return _warned(thermocouples=[Thermocouple("a", (x_m, 0.001, 0.001))])
+
+    # The cube reaches from -0.02 to 0.02 m; the voxels are 0.01 m wide.
+    names = {"thermocouple_on_contact", "thermocouple_near_contact"}
+    assert names & found(0.02) == {"thermocouple_on_contact"}
+    assert names & found(0.021) == {"thermocouple_near_contact"}
+    assert names & found(0.026) == set()
 
 
 def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:

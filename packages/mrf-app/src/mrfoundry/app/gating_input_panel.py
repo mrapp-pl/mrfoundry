@@ -67,8 +67,8 @@ The file is meant to be written by hand too, and a save writes the whole text an
 asks before it replaces a file when that would lose something the file dialog does not tell: what
 another program changed in the file of the panel since it was loaded or saved, or comments that the
 panel did not write. It asks once for all of them, and also when it cannot read the file to find
-out. A name that ends in ``.mrcast``, the suffix of a project, or a link that leads to such a name,
-is refused before any question.
+out. The file of the open project, whatever its name, and a name that ends in ``.mrcast``, the
+suffix of a project, are refused before any question, also through a link.
 """
 
 from __future__ import annotations
@@ -101,6 +101,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.cli_gating import _same_file
+from mrfoundry.app.error_texts import describe_error
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -119,6 +121,7 @@ from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.project_panel import mold_top_label
+from mrfoundry.app.report_export import OutputIsProjectFileError
 from mrfoundry.app.side_panel import (
     SelectableLabel,
     WrapAnywhereLabel,
@@ -229,6 +232,24 @@ def _leads_to_project_name(path: Path) -> bool:
         return writes_to_project_name(path)
     except ValueError:
         return False  # a NUL character in the path: writing fails too, and says why
+
+
+def _project_error(path: Path, project: Path) -> Exception | None:
+    """Why a save to ``path`` could replace the file ``project``, which need not exist (any more).
+
+    An existing file is not known to be another one when ``project`` cannot be checked, for example
+    without access to its folder.
+    """
+    try:
+        path_exists(path)
+    except OSError:
+        return None  # the path itself cannot be checked: writing fails too, and says why
+    try:
+        return OutputIsProjectFileError() if _same_file(path, project) else None
+    except OSError as error:
+        return error
+    except ValueError:
+        return None  # a NUL character in the path: writing fails too, and says why
 
 
 def _present_bytes(path: Path) -> bytes | _Unreadable | None:
@@ -822,6 +843,8 @@ class GatingInputPanel(QDockWidget):
         self._focus_timer.timeout.connect(self._show_focused)
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
+        self.project_path: Callable[[], Path | None] = lambda: None
+        """The file of the open project (set by the window), which a save must not replace."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -1867,7 +1890,8 @@ class GatingInputPanel(QDockWidget):
         With a missing or wrong value nothing is written, and a message says so. Only the gate
         level may be missing, because the file may leave it out. The user is asked first when the
         file holds changes of another program or comments that would be lost, and may then choose
-        another file. A name that ends in ``.mrcast``, or a link to one, is refused with a message.
+        another file. The file of the open project and a name that ends in ``.mrcast`` are refused
+        with a message, also through a link.
         """
         return self._save(path, ask_if_exists=False)
 
@@ -1878,19 +1902,9 @@ class GatingInputPanel(QDockWidget):
         content = self._content(path)
         text = _text(content)
         present = _present_bytes(path)
+        if self._is_refused(path):
+            return False
         while True:
-            # Again after every question: the file may have become a link while it was open.
-            # The writer follows links, so a link to a project would replace the project.
-            if _leads_to_project_name(path):
-                _log.warning("cannot save gating inputs: %s leads to the name of a project", path)
-                self._show_not_saved(
-                    path,
-                    self.tr(
-                        "The name ends in .mrcast, the suffix of a project, or is a link to such a "
-                        "file."
-                    ),
-                )
-                return False
             if self._is_changed_outside(path, present) and not self._changed_outside:
                 # Until a save, the inputs in the panel are in no file.
                 self._changed_outside = True
@@ -1910,6 +1924,10 @@ class GatingInputPanel(QDockWidget):
                 return self.save_dialog()
             # The file may have changed while the question was open.
             asked_about, present = present, _present_bytes(path)
+            # It may also have become a link, or the file of the project that a job has opened,
+            # with the same content.
+            if self._is_refused(path):
+                return False
             if present == asked_about:
                 break
         try:
@@ -1926,6 +1944,33 @@ class GatingInputPanel(QDockWidget):
         self._saved_state = self._state(in_file=True)
         self._refresh()
         return True
+
+    def _is_refused(self, path: Path) -> bool:
+        """Whether a save to ``path`` would, or could, replace a project; if so, say why.
+
+        The writer follows links, so a link to a project counts as the project.
+        """
+        project = self.project_path()
+        error = None if project is None else _project_error(path, project)
+        if error is not None:
+            _log.warning(
+                "cannot save gating inputs: %s may be the file of the open project (%r)",
+                path,
+                error,
+            )
+            self._show_not_saved(path, describe_error(error))
+            return True
+        if _leads_to_project_name(path):
+            _log.warning("cannot save gating inputs: %s leads to the name of a project", path)
+            self._show_not_saved(
+                path,
+                self.tr(
+                    "The name ends in .mrcast, the suffix of a project, or is a link to such a "
+                    "file."
+                ),
+            )
+            return True
+        return False
 
     def _can_save(self) -> bool:
         """Whether every value of the file is there; if not, say so and go to the first one."""

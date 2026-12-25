@@ -490,6 +490,10 @@ millimeters, import it again with `--unit`.
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
+A stored analysis that ran with an older version of the distance analysis gets one more line, right
+after its `analysis:` line, for example
+`analysis note: computed with an older distance analysis (v4, current v5); run the analysis again (mrf analyze)`.
+
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
@@ -829,7 +833,11 @@ holds for `M` and `k` when they cannot be determined. `k = r / M` is a number fo
 only, not a classification of the shape. The `volumes:` line says whether the volumes are exact
 or counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
 
-Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
+Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
+field was stored by an older version of the distance analysis, the first warning says so: the radii,
+the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
+should be run again. The convergence check calculates its own fields at h and h/2 with the current
+version, so its numbers can differ from those of the stored field above them. Then come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
 hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
@@ -1262,7 +1270,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
   mm2. The numbers do not change, so the velocity can then be far too low and read `within the
   limit`. The areas of ingates that are left out count too. A smaller mistake, with areas that still
-  fit on the casting, gives no such warning, and areas from the gating ratio are not checked this way.
+  fit on the casting, gives no such warning. Areas from the gating ratio are checked in the same way.
+  When they are too large, another input is wrong, for example a riser volume typed in cm3 instead
+  of m3.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
   them, with those of reading the casting model. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for

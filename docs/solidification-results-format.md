@@ -108,7 +108,7 @@ The names in `workflow_provenance_json`, all of them required:
 
 - `save_solidification_result` first checks that the result is one the solver could have returned (section 5, last row but one). It raises `ValueError` if not, so whatever is saved can be loaded.
 - The file is written to a temporary file `.<name>.*.tmp` in the same folder, synced and moved into place with `os.replace`. If anything fails, a full disk included, the temporary file is removed and an existing file stays as it was.
-- Symbolic links, file mode and owner follow the rules of `.mrcast` files ([mrcast-format.md](mrcast-format.md), section 1).
+- Symbolic links, file mode and owner follow the rules of `.mrcast` files ([mrcast-format.md](mrcast-format.md), section 1). A device, a named pipe or a socket is never replaced (section 6 there).
 - The same result gives the same bytes with the same version of the HDF5 library: no time stamp is stored.
 
 ## 5. Reading: how problems are reported

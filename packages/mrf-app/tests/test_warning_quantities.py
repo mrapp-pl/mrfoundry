@@ -16,6 +16,7 @@ import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
 from mrfoundry.analysis.modulus import MODULUS_VOLUME_COUNTED_QUANTITIES
+from mrfoundry.mesh.joined_bodies import JoinedBodies, joined_bodies_warning
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
@@ -337,6 +338,51 @@ def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() ->
         QCoreApplication.removeTranslator(translator)
     assert "0,010004" in polish
     assert "0,0100 " not in polish
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_the_joined_bodies_are_listed_with_their_gap_and_place() -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    pairs = tuple(
+        JoinedBodies((0, i), 4, (0.0125, -0.03, 0.0), 0.0004 + 0.0001 * i) for i in range(1, 11)
+    )
+
+    def stored(count: int) -> AnalysisWarning:
+        warning = joined_bodies_warning(pairs[:count], (0.002, 0.002, 0.002))
+        assert warning is not None
+        return AnalysisWarning(
+            code=warning.code.value,
+            message=warning.message,
+            quantity=warning.quantity,
+            value=warning.value,
+        )
+
+    panel = _panel()
+    two = panel.warning_message(stored(2))
+    assert "(pairs of bodies: 2)" in two
+    assert two.endswith(
+        "The gaps: 0.5 mm apart, joined at (12.5; -30; 0) mm | "
+        "0.6 mm apart, joined at (12.5; -30; 0) mm."
+    )
+    unlisted = stored(2).model_copy(update={"message": _SENTINEL})
+    assert panel.warning_message(unlisted).endswith("if they form one casting.")
+    ten = panel.warning_message(stored(10))
+    assert "(pairs of bodies: 10)" in ten
+    assert "The narrowest gaps: 0.5 mm apart" in ten
+    assert ten.count("joined at") == 8
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        panel.decimal_point = lambda: ","
+        polish = panel.warning_message(stored(1))
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert polish.endswith("Szczeliny: 0,5 mm od siebie, połączone w punkcie (12,5; -30; 0) mm.")
 
 
 @pytest.mark.gui

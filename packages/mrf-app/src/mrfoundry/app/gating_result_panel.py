@@ -72,6 +72,7 @@ from mrfoundry.workflow.gating import (
     INGATE_ABOVE_METAL_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
 )
 
 __all__ = ["GatingResultPanel"]
@@ -719,6 +720,16 @@ class GatingResultPanel(QDockWidget):
                 "the unit in which the areas were entered (cm² in the input panel, m² in the input "
                 "file). An ingate velocity calculated from a wrong area, and its velocity check, "
                 "have no meaning until the areas are corrected."
+            ).format(total=total, surface=surface)
+        if warning.quantity == RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY and value > valid.max:
+            total, surface = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            return self.tr(
+                "The areas of all ingates together from the gating ratio, {total} cm², are larger "
+                "than the whole surface of the casting, {surface} cm². Ingates of this size cannot "
+                "exist: check the inputs and their units, above all the riser volumes, the mass of "
+                "the gating system, the density of the liquid metal, the pour time and the size of "
+                "the casting model. The "
+                "calculated areas have no meaning until the wrong input is corrected."
             ).format(total=total, surface=surface)
         if warning.quantity == OPEN_INGATE_AREA_QUANTITY and value < valid.min:
             total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))

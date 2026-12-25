@@ -100,7 +100,7 @@ from mrfoundry.solid.grid_check import (
     heated_layer_warnings,
 )
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
-from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
+from mrfoundry.solid.probes import Probe, locate_probe, placement_warnings
 from mrfoundry.solid.result import (
     STOPPED_QUANTITY,
     OutputState,
@@ -285,7 +285,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
+    warnings = [*_domain_warnings(domain), *setup.warnings, *placement_warnings(probes)]
     warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup))
     warnings += _stopped_warnings(run)
     if run.is_solid:

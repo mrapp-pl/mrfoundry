@@ -41,7 +41,7 @@ from mrfoundry.geometry.shells import (
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
-__all__ = ["separate_bodies"]
+__all__ = ["gap_between_m", "separate_bodies"]
 
 _PAIR_BLOCK: Final = 50_000
 """Pairs of triangles tested at once: a software limit on memory use. It does not change the
@@ -132,6 +132,40 @@ def separate_bodies(
     label = np.argsort(np.argsort(first))[inverse]
     result: NDArray[np.int64] = label[structure.face_shell]
     return result
+
+
+def gap_between_m(
+    first_m: NDArray[np.float64], second_m: NDArray[np.float64], limit_m: float
+) -> float:
+    """The smallest distance between two sets of triangles that do not meet.
+
+    Args:
+        first_m: Corners of the triangles of one body, shape ``(n, 3, 3)``.
+        second_m: Corners of those of the other body, shape ``(m, 3, 3)``.
+        limit_m: A length that the distance does not exceed. The closer it is, the fewer pairs
+            are measured.
+
+    Returns:
+        The distance, at most ``limit_m``. For triangles that cross it means nothing.
+    """
+    gap_m = float(limit_m)
+    boxes = _tight_boxes(np.concatenate([first_m, second_m]))
+    for rows_a, rows_b in _box_pairs(boxes[: len(first_m)], boxes[len(first_m) :], gap_m):
+        for start in range(0, len(rows_a), _PAIR_BLOCK):
+            block = slice(start, start + _PAIR_BLOCK)
+            a, b = first_m[rows_a[block]], second_m[rows_b[block]]
+            near = _not_separated(a, b, gap_m)
+            a, b = a[near], b[near]
+            if len(a) == 0:
+                continue
+            for one, other in ((a, b), (b, a)):
+                for corner in range(3):
+                    gap_m = min(gap_m, float(_point_triangle_m(one[:, corner], other).min()))
+            for p, q in _SIDES:
+                for r, s in _SIDES:
+                    between = _between_lines_m(a[:, p], a[:, q], b[:, r], b[:, s])
+                    gap_m = min(gap_m, float(between.min()))
+    return gap_m
 
 
 def _tight_boxes(triangles: NDArray[np.float64]) -> NDArray[np.float64]:

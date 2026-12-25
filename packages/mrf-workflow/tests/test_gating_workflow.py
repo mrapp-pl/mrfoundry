@@ -42,6 +42,7 @@ from mrfoundry.workflow import (
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     RISER_VOLUME_QUANTITY,
     ChartPourTime,
     FilterInput,
@@ -1426,6 +1427,61 @@ def test_entered_areas_are_checked_also_when_every_ingate_is_left_out() -> None:
     result = _with_dry_ingates((5.0, True), (6e-4, True))
     assert _sizing(result).velocities is None
     assert [w.value for w in _above_surface(result)] == [pytest.approx(5.0006)]
+
+
+def _ratio_above_surface(result: Result[GatingCalculation]) -> list[RuleWarning]:
+    return [w for w in result.warnings if w.quantity == RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY]
+
+
+def test_a_riser_in_cm3_read_as_m3_gives_ingates_that_do_not_fit_on_the_casting() -> None:
+    # Issue #2512: a riser of 150 cm3 typed as 150 m3, on a box with 0.1 m2 of surface.
+    meant = calculate_gating(BOX, UP_Z, _inputs(riser_volumes_m3=(150e-6,)))
+    assert not _ratio_above_surface(meant)
+    typed = calculate_gating(BOX, UP_Z, _inputs(riser_volumes_m3=(150.0,)))
+    (warning,) = _ratio_above_surface(typed)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == _sizing(typed).areas.ingate_total_m2
+    assert warning.valid_range is not None
+    assert (warning.valid_range.min, warning.valid_range.unit) == (0.0, "m2")
+    assert warning.valid_range.max == pytest.approx(0.1)
+    assert warning.message.startswith("the ingate areas from the gating ratio, ")
+    assert (
+        "for all ingates together, are larger than the whole surface of the casting, 0.1 m2 "
+        "(1000 cm2): ingates of this size cannot exist, so check the inputs and their units, "
+        "above all the riser volumes" in warning.message
+    )
+
+
+@pytest.mark.parametrize(
+    ("factor", "warns"), [(1.0 + 1e-6, False), (1.0, False), (1.0 - 1e-6, True)]
+)
+def test_the_limit_for_the_areas_of_the_ratio_is_the_surface(factor: float, warns: bool) -> None:
+    def at(pour_time_s: float) -> Result[GatingCalculation]:
+        pour_time = ManualPourTime(pour_time_s=pour_time_s)
+        return calculate_gating(BOX, UP_Z, _inputs(pour_time=pour_time))
+
+    # The areas go with 1 / pour time, so this is the time at which they are the whole surface.
+    limit_s = _sizing(at(1.0)).areas.ingate_total_m2 / 0.1
+    assert bool(_ratio_above_surface(at(factor * limit_s))) is warns
+
+
+def test_areas_of_the_ratio_that_are_not_used_are_not_compared_with_the_surface() -> None:
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(ingates=_entered(6e-4, 6e-4), riser_volumes_m3=(150.0,))
+    )
+    assert _sizing(result).areas.ingate_total_m2 > 0.1
+    assert not _ratio_above_surface(result)
+    # The calculated choke is then far from the entered areas, and another warning says so.
+    assert ENTERED_INGATE_AREA_QUANTITY in {w.quantity for w in result.warnings}
+
+
+def test_the_areas_of_the_ratio_are_checked_also_when_every_ingate_is_left_out() -> None:
+    high = tuple(IngateInput((*ingate.point_m[:2], 0.1)) for ingate in INGATES)
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(ingates=high, metal_level_m=0.05, riser_volumes_m3=(150.0,))
+    )
+    assert _sizing(result).velocities is None
+    assert len(_ratio_above_surface(result)) == 1
 
 
 def test_the_warning_about_the_surface_stands_before_that_about_the_choke() -> None:
