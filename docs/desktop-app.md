@@ -532,9 +532,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   is the cooling area, the surface area of the casting in cm²: the surface of the model without the
   faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
-  modulus was added. A modulus computed with an older modulus method version is marked with a warning
-  sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v3, current v4); run the analysis again." Use the model of the whole casting:
+  modulus was added. A modulus computed with an older modulus method version is marked with a
+  warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
+  "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
+  analysis was stored by an older version, the panel also says "Computed with an older distance
+  analysis (v4, current v5); run the analysis again." Use the model of the whole casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
@@ -588,8 +590,10 @@ whole voxels), the check box "Show markers in the 3D view" (a semi-transparent s
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
-the Distance field panel, then those of the step, the same text once.
+warnings), the necks between touching zones (with how much smaller or larger the true radius can be
+because of the grid) and the warnings: those of the shown analysis, as in the Distance field panel,
+then those of the step, the same text once. A warning that the distance field is of an older
+analysis version comes before them.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
 
@@ -597,11 +601,11 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and compares them with the zones shown. The text below the buttons gives the two spacings,
   the numbers of hot spots, the matched pairs, the largest shift of a matched hot spot, the
   largest offset of a hot spot from its position region at h/2 with that region's limit, and
-  a result line. The result is either that every hot spot has a counterpart on the other grid
+  a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  or that the hot spots depend on the grid. When the estimated voxel count at h/2 reaches
-  5 x 10^6, a question "Check convergence (h/2)" asks first.
+  that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
+  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,

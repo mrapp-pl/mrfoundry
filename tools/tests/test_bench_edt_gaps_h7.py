@@ -37,8 +37,8 @@ def tool() -> ModuleType:
 
 def test_estimated_bytes_per_voxel_is_the_largest_phase(tool: ModuleType) -> None:
     # voxelization chunk phase 2 * int64 = 16, parity phase int64 + bool = 9,
-    # distance bool + float32 + int32 + float64 = 17, wall estimate 2 * float64 + 2 * bool = 18
-    assert tool.estimated_bytes_per_voxel() == 18
+    # distance bool + float32 + int32 + float64 = 17, wall estimate 2 * float32 + 2 * bool = 10
+    assert tool.estimated_bytes_per_voxel() == 17
 
 
 @pytest.mark.parametrize("name", ["cube", "cylinder", "sphere", "plate", "t_junction"])

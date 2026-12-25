@@ -38,7 +38,8 @@ Estimate
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
 earlier because all metal is solid. The *memory* is that of the solver with the native step
 (:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
-any of it is taken. The *duration* is measured: the
+any of it is taken, and of the body numbers of the metal cells, which the domain holds already.
+The *duration* is measured: the
 first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
 
@@ -193,6 +194,7 @@ __all__ = [
     "WORKFLOW_NAME",
     "WORKFLOW_VERSION",
     "BodyRole",
+    "BodyTimes",
     "CancelCheck",
     "MissingInputsError",
     "MoldAssemblyBody",
@@ -245,11 +247,12 @@ NATIVE_RUN_BYTES_PER_CELL: Final = 74
 """The same with the native step. A numerical parameter.
 
 73 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
-15 800 000 cells, 2 % to 70 % of them metal. The last one is the copy of the material numbers in the
-C++ core, which only the memory of the process shows. An outer side with a condition for heat takes
-about 24 bytes more per voxel face, which is not counted; it matters only for a domain a few cells
-thick. The process can hold 15 % more than all this for a while, because the C library keeps freed
-memory. The metal cells and the stored fields take the
+15 800 000 cells, 2 % to 70 % of them metal. The last one is for the runs of cells of one
+material in the C++ core, which only the memory of the process shows. They take less than that in a
+casting, and more only where the material changes every few cells along z. An outer side with a
+condition for heat takes about 24 bytes more per voxel face, which is not counted; it matters only
+for a domain a few cells thick. The process can hold 15 % more than all this for a while, because
+the C library keeps freed memory. The metal cells and the stored fields take the
 same as with the NumPy step, and the number of threads makes no difference. With outputs and more
 than 70 % metal the arrays take up to 5 % more than estimated. An alloy described by an
 enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
@@ -563,13 +566,44 @@ class RegionTimes:
     unfinished_volume_m3: float
 
 
+@dataclass(frozen=True)
+class BodyTimes:
+    """When one metal body froze, such as one of several risers.
+
+    The body has the cells it keeps in the domain: a cell where bodies overlap counts only for the
+    body that got it. The volume is that of these cells. It is not the volume of the drawn body,
+    and two overlapping bodies do not count their common part twice. Bodies that come in one file,
+    such as two risers in one mesh, are one body with one time.
+
+    Attributes:
+        name: name of the body; :data:`CASTING_BODY_NAME` for the casting.
+        category: casting, riser or gating.
+        volume_m3: volume of its cells; 0 for a body without a cell, which a warning of the domain
+            names.
+        last_solidification_time_s: when its last cell became fully solid, as in
+            :class:`RegionTimes`; ``None`` when part of it was not solid at the end of the run, or
+            when it has no cell.
+        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+    """
+
+    name: str
+    category: MaterialCategory
+    volume_m3: float
+    last_solidification_time_s: float | None
+    unfinished_volume_m3: float
+
+
 @dataclass(frozen=True, eq=False)
 class SolidificationRun:
     """A finished run.
 
     Attributes:
         result: the fields, times and curves of the solver.
-        regions: the times of casting, risers and gating, for those that have cells.
+        regions: the times of casting, risers and gating, for those that have cells. With several
+            risers this is the time of the last one.
+        bodies: the times of each metal body: the casting first, then the others in the order of
+            the inputs. When all bodies of a category are solid, the latest of their times is
+            that of its region.
         domain: the domain of the run with its bodies and interface areas.
         estimate: the estimate made before it.
         timings_s: wall-clock time of each stage.
@@ -582,6 +616,7 @@ class SolidificationRun:
 
     result: SolidificationResult
     regions: tuple[RegionTimes, ...]
+    bodies: tuple[BodyTimes, ...]
     domain: GeneratedMaterialDomain
     estimate: RunEstimate
     timings_s: Mapping[str, float]
@@ -667,6 +702,7 @@ class PreparedSolidification:
         return SolidificationRun(
             result=result,
             regions=_region_times(result),
+            bodies=_body_times(result, self.domain),
             domain=self.domain,
             estimate=self.estimate,
             timings_s=stages.timings_s,
@@ -1378,6 +1414,7 @@ def _estimate(
     memory = (
         cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
+        + (0 if domain.body_ids is None else domain.body_ids.nbytes)
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
@@ -1483,6 +1520,44 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
             )
         )
     return tuple(regions)
+
+
+def _body_times(
+    result: SolidificationResult, generated: GeneratedMaterialDomain
+) -> tuple[BodyTimes, ...]:
+    domain, names = result.domain, generated.metal_bodies
+    x, y, z = generated.body_ids_low
+    body_ids: NDArray[Any]
+    if generated.body_ids is None:  # one metal body
+        body_ids = np.isin(domain.material_ids, domain.table.metal_ids)
+    else:
+        body_ids = generated.body_ids
+    nx, ny, nz = body_ids.shape
+    times_s = result.solidification_time_s[x : x + nx, y : y + ny, z : z + nz]
+    cells = np.zeros(len(names) + 1, dtype=np.int64)
+    unfinished = np.zeros_like(cells)
+    last_s = np.full(cells.size, -np.inf)
+    # One plane at a time, which takes hardly any memory.
+    for plane_ids, plane_s in zip(body_ids, times_s, strict=True):
+        metal = plane_ids > 0
+        numbers, given_s = plane_ids[metal].astype(np.intp), plane_s[metal]
+        still_open = np.isnan(given_s)
+        cells += np.bincount(numbers, minlength=cells.size)
+        unfinished += np.bincount(numbers[still_open], minlength=cells.size)
+        np.maximum.at(last_s, numbers[~still_open], given_s[~still_open])
+    material_ids = {body.name: body.material_id for body in generated.bodies}
+    return tuple(
+        BodyTimes(
+            name=name,
+            category=domain.table[material_ids[name]].category,
+            volume_m3=int(cells[number]) * domain.cell_volume_m3,
+            last_solidification_time_s=(
+                float(last_s[number]) if cells[number] and not unfinished[number] else None
+            ),
+            unfinished_volume_m3=int(unfinished[number]) * domain.cell_volume_m3,
+        )
+        for number, name in enumerate(names, start=1)
+    )
 
 
 def _cut_sides(

@@ -118,9 +118,9 @@ class SolidificationResult:
         source_keys: BibTeX keys of the material properties used.
         provenance: JSON-serializable record of the inputs, the materials and the solver.
         workflow_provenance: what a workflow knew about the run and the solver does not: the
-            sources of the two temperatures, the hashes of the model and the estimate
-            (``docs/solidification-results-format.md``, section 3). The solver leaves it out;
-            ``mrfoundry.workflow.save_solidification_run`` puts it in the results file.
+            sources of the two temperatures, the hashes of the model, the estimate and the times of
+            each metal body (``docs/solidification-results-format.md``, section 3). The solver
+            leaves it out; ``mrfoundry.workflow.save_solidification_run`` puts it in the file.
     """
 
     domain: MaterialDomain

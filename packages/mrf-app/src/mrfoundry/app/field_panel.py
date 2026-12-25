@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
-from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
@@ -57,6 +57,10 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.app.analysis_version_text import (
+    OLD_DISTANCE_ANALYSIS_QUANTITY,
+    outdated_analysis_version,
+)
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -99,6 +103,7 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.joined_bodies import JOINED_BODIES_QUANTITY, listed_pairs_mm
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_GAP_CLOSED_QUANTITY,
@@ -136,6 +141,7 @@ from mrfoundry.workflow.gating import (
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     OPEN_INGATE_AREA_QUANTITY,
     POURED_MASS_QUANTITY,
+    RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spot_check import (
@@ -480,6 +486,14 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
+        stored_analysis = outdated_analysis_version(analysis.record)
+        if stored_analysis is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
+            )
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
@@ -652,10 +666,42 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
+    def _joined_bodies_text(self, message: str, count: int) -> str:
+        """The text about bodies that the grid joins; ``message`` lists the pairs."""
+        text = self.tr(
+            "The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), "
+            "so the analyses take them for one casting, and a neck or a feeding route between them "
+            "can run through the mold. Give a voxel spacing smaller than the gap, or merge the "
+            "bodies in CAD if they form one casting."
+        ).format(count=count)
+        listed = [
+            self.tr("{gap} mm apart, joined at ({place}) mm").format(
+                gap=self.number(gap), place="; ".join(self.number(x) for x in place)
+            )
+            for gap, place in listed_pairs_mm(message)
+        ]
+        if not listed:
+            return text
+        pairs = " | ".join(listed)
+        if count > len(listed):
+            return self.tr("{text} The narrowest gaps: {pairs}.").format(text=text, pairs=pairs)
+        return self.tr("{text} The gaps: {pairs}.").format(text=text, pairs=pairs)
+
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
+        if (
+            warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
+            and warning.value is not None
+            and warning.valid_min is not None
+        ):
+            return self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones, "
+                "the necks, the feeding routes and the padding advice taken from it can be wrong. "
+                "Run the analysis again."
+            ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
             return self.tr(
@@ -739,6 +785,8 @@ class FieldPanel(QDockWidget):
                 "notch. Merge the bodies in CAD "
                 "if they form one casting."
             ).format(diagonal=self.mm(warning.valid_min))
+        if warning.quantity == JOINED_BODIES_QUANTITY and warning.value is not None:
+            return self._joined_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
@@ -1133,6 +1181,14 @@ class FieldPanel(QDockWidget):
                 "the casting. Ingates of this size cannot exist: check the unit in which the "
                 "areas were entered. An ingate velocity calculated from a wrong area, and its "
                 "velocity check, have no meaning until the areas are corrected."
+            )
+        if warning.quantity == RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY:
+            return self.tr(
+                "The areas of all ingates together from the gating ratio are larger than the whole "
+                "surface of the casting. Ingates of this size cannot exist: check the inputs and "
+                "their units, above all the riser volumes, the mass of the gating system, the "
+                "density of the liquid metal, the pour time and the size of the casting model. "
+                "The calculated areas have no meaning until the wrong input is corrected."
             )
         if warning.quantity == UNMATCHED_HOT_SPOTS_QUANTITY and warning.value is not None:
             return self.tr(
