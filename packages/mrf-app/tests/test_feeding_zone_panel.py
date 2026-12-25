@@ -263,8 +263,14 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Find hot spots"
-    assert "20,000,000 voxels" in text
-    assert "about 2.5 to 81.6 s on the measurement computer" in text
+    assert text.startswith(
+        "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
+        "box around the solid. Finding hot spots took about 2.5 to 81.6 s on the measurement "
+        "computer for grids large enough for this question. The longest time comes from a shape "
+        "with very many triangles: a model with many triangles takes longer. "
+    )
+    assert "GiB, from the cells of the box and the voxels in the metal." in text
+    assert "overestimates" not in text
     assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
@@ -309,6 +315,97 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     assert ("measured only on a plain block" in text) is block_only
     assert ("extrapolation" in text) is extrapolation
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            5_000_000,
+            19_999_999,
+            "The grid is large: it has 5,000,000 voxels in the metal. ",
+            "Siatka jest duża: ma 5 000 000 wokseli w metalu. ",
+        ),
+        (  # the thin turned housing of issue #2619
+            1_574_253,
+            42_427_212,
+            "The grid is large: the box around the solid has 42,427,212 cells, 1,574,253 of them "
+            "in the metal. ",
+            "Siatka jest duża: prostopadłościan wokół bryły ma 42 427 212 komórek, z czego "
+            "1 574 253 w metalu. ",
+        ),
+        (
+            5_000_000,
+            20_000_000,
+            "The grid is large: it has 5,000,000 voxels in the metal and 20,000,000 cells in the "
+            "box around the solid. ",
+            "Siatka jest duża: ma 5 000 000 wokseli w metalu i 20 000 000 komórek w "
+            "prostopadłościanie wokół bryły. ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_step_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).cost_warning_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            625_000,
+            2_499_999,
+            "At h/2 the solid has about 5,000,000 voxels: 625,000 at h times 8, the cube of ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000: 625 000 przy h razy 8, ",
+        ),
+        (
+            126_440,
+            3_486_000,
+            "At h/2 the box around the solid has about 27,888,000 cells: 3,486,000 at h times 8, ",
+            "Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około 27 888 000: "
+            "3 486 000 przy h razy 8, ",
+        ),
+        (
+            625_000,
+            2_500_000,
+            "At h/2 the solid has about 5,000,000 voxels and the box around it about 20,000,000 "
+            "cells: 8 times as many as at h, ",
+            "Przy h/2 bryła ma około 5 000 000 wokseli, a prostopadłościan wokół niej około "
+            "20 000 000 komórek: 8 razy więcej niż przy h, ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_convergence_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+
+    cost = convergence_check_cost(voxels, cells_at_h=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).convergence_cost_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+def test_a_box_above_the_measured_ones_is_an_extrapolation_of_the_grid(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    # The metal is within the measured sizes, only the box is not.
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(3_006_773, cells=80_760_967))
+    assert "The grid is outside the measured sizes, so these figures are an extrapolation." in text
 
 
 def test_both_questions_ask_last_and_do_not_say_that_a_cancel_is_impossible(
@@ -575,13 +672,17 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
-    assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
+    assert text.startswith(
+        "At h/2 the solid has about 8,000,000 voxels and the box around it about 32,000,000 "
+        "cells: 8 times as many as at h, the cube of the refinement factor of the check. "
+    )
     assert (
         "The whole check took about 5.0 to 41.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less. "
-        "The measured shapes have few triangles; a model with many triangles takes longer."
+        "for shapes with few triangles and 1 million voxels or more in the metal at h. "
+        "A model with many triangles takes longer, even with fewer voxels. "
     ) in text
-    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
+    # 4e6 cells x 250 B + 1e6 voxels x 543 B
+    assert "about 1.4 GiB, from the cells of the box and the voxels in the metal at h." in text
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text

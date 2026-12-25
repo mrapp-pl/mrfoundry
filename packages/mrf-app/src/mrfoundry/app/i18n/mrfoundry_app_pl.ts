@@ -488,44 +488,64 @@
         <translation>Znajdź gorące węzły</translation>
     </message>
     <message>
-        <source>The solid has {count} voxels.</source>
-        <translation>Liczba wokseli bryły: {count}.</translation>
+        <source>The grid is large: it has {inside} voxels in the metal and {cells} cells in the box around the solid.</source>
+        <translation>Siatka jest duża: ma {inside} wokseli w metalu i {cells} komórek w prostopadłościanie wokół bryły.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+        <source>The grid is large: the box around the solid has {cells} cells, {inside} of them in the metal.</source>
+        <translation>Siatka jest duża: prostopadłościan wokół bryły ma {cells} komórek, z czego {inside} w metalu.</translation>
+    </message>
+    <message>
+        <source>The grid is large: it has {inside} voxels in the metal.</source>
+        <translation>Siatka jest duża: ma {inside} wokseli w metalu.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids large enough for this question.</source>
+        <translation>Szukanie gorących węzłów trwało na komputerze pomiarowym około {low} do {high} s dla siatek na tyle dużych, że pojawia się to pytanie.</translation>
+    </message>
+    <message>
+        <source>The longest time comes from a shape with very many triangles: a model with many triangles takes longer.</source>
+        <translation>Najdłuższy czas dotyczy kształtu z bardzo dużą liczbą trójkątów: model z wieloma trójkątami wymaga więcej czasu.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB, from the cells of the box and the voxels in the metal.</source>
+        <translation>Szacunek pamięci to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu.</translation>
     </message>
     <message>
         <source>Check convergence (h/2)</source>
         <translation>Sprawdź zbieżność (h/2)</translation>
     </message>
     <message>
+        <source>At h/2 the solid has about {inside} voxels and the box around it about {cells} cells: {factor} times as many as at h, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 bryła ma około {inside} wokseli, a prostopadłościan wokół niej około {cells} komórek: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>At h/2 the box around the solid has about {count} cells: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
         <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
-        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for shapes with few triangles and 1 million voxels or more in the metal at h.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla kształtów z małą liczbą trójkątów i co najmniej 1 milionem wokseli w metalu przy h.</translation>
     </message>
     <message>
-        <source>The measured shapes have few triangles; a model with many triangles takes longer.</source>
-        <translation>Kształty użyte w pomiarze mają mało trójkątów; model z wieloma trójkątami wymaga więcej czasu.</translation>
+        <source>A model with many triangles takes longer, even with fewer voxels.</source>
+        <translation>Model z wieloma trójkątami wymaga więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
     </message>
     <message>
-        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
-        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
-    </message>
-    <message>
-        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
-        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB, from the cells of the box and the voxels in the metal at h.</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu przy h.</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
         <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
     </message>
     <message>
-        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
-        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+        <source>The grid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>

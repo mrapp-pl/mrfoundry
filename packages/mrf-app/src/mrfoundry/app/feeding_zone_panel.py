@@ -145,8 +145,8 @@ _CASTING_QUANTITIES = frozenset(
 (:mod:`mrfoundry.workflow.hot_spots`), so the panel does not name a zone for them."""
 
 
-def convergence_voxel_estimate(inside_voxels: int) -> int:
-    """Indicative inside voxel count at h/2 from the count at h.
+def convergence_voxel_estimate(count_at_h: int) -> int:
+    """Indicative count at h/2 (voxels in the metal or cells of the box) from the one at h.
 
     The count at h times the cube of the refinement factor of the check
     (:data:`~mrfoundry.app.hot_spot_cost.REFINEMENT_VOXEL_FACTOR`, from
@@ -154,7 +154,7 @@ def convergence_voxel_estimate(inside_voxels: int) -> int:
     many cells per cell at h. It is an estimate for the question asked before the step;
     the true count is known only once the grid at h/2 is built.
     """
-    return round(inside_voxels * REFINEMENT_VOXEL_FACTOR)
+    return round(count_at_h * REFINEMENT_VOXEL_FACTOR)
 
 
 def _finite_or_none(value: float | None) -> float | None:
@@ -945,23 +945,46 @@ class FeedingZonePanel(QDockWidget):
     def cost_warning_text(self, cost: HotSpotCost) -> str:
         """Return the question asked before a large step, from its indicative cost.
 
+        It starts with the size that caused it: voxels in the metal, cells of the box, or both.
         The numbers are measured on one machine and are only a guide
         (:mod:`mrfoundry.app.hot_spot_cost`); the text says so.
         """
-        parts = [
-            self.tr("The solid has {count} voxels.").format(
-                count=self._grouped_integer(cost.inside_voxels)
+        inside = self._grouped_integer(cost.inside_voxels)
+        cells = self._grouped_integer(cost.cells)
+        if cost.many_inside_voxels and cost.many_cells:
+            size = self.tr(
+                "The grid is large: it has {inside} voxels in the metal and {cells} cells in "
+                "the box around the solid."
+            ).format(inside=inside, cells=cells)
+        elif cost.many_cells:
+            size = self.tr(
+                "The grid is large: the box around the solid has {cells} cells, {inside} of "
+                "them in the metal."
+            ).format(inside=inside, cells=cells)
+        else:
+            size = self.tr("The grid is large: it has {inside} voxels in the metal.").format(
+                inside=inside
             )
-        ]
+        parts = [size]
         if cost.time_range_s is not None:
             low_s, high_s = cost.time_range_s
             parts.append(
                 self.tr(
                     "Finding hot spots took about {low} to {high} s on the measurement "
-                    "computer for grids of this size."
+                    "computer for grids large enough for this question."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
-        return " ".join(parts + self._cost_tail(cost))
+            parts.append(
+                self.tr(
+                    "The longest time comes from a shape with very many triangles: a model "
+                    "with many triangles takes longer."
+                )
+            )
+        memory = self.tr(
+            "The memory estimate is about {memory} GiB, from the cells of the box and the "
+            "voxels in the metal."
+        )
+        return " ".join(parts + self._cost_tail(cost, memory))
 
     def convergence_cost_title(self) -> str:
         """Return the title of the question asked before a large convergence check."""
@@ -972,51 +995,55 @@ class FeedingZonePanel(QDockWidget):
 
         ``cost`` is the indicative cost of the whole check
         (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`); its ``inside_voxels``
-        is the count at h. The time and memory figures were measured for the check itself
-        (grids, distance fields and hot spots at h and h/2), not for one step of it.
+        and ``cells`` are the counts at h. The time and memory figures were measured for the
+        check itself (grids, distance fields and hot spots at h and h/2), not for one step of it.
+        The text starts with the size that caused the question, as in :meth:`cost_warning_text`.
         """
-        parts = [
-            self.tr(
+        inside = self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels))
+        cells = self._grouped_integer(convergence_voxel_estimate(cost.cells))
+        factor = self.number(f"{REFINEMENT_VOXEL_FACTOR:g}")
+        if cost.many_inside_voxels and cost.many_cells:
+            size = self.tr(
+                "At h/2 the solid has about {inside} voxels and the box around it about "
+                "{cells} cells: {factor} times as many as at h, the cube of the refinement "
+                "factor of the check."
+            ).format(inside=inside, cells=cells, factor=factor)
+        elif cost.many_cells:
+            size = self.tr(
+                "At h/2 the box around the solid has about {count} cells: {coarse} at h times "
+                "{factor}, the cube of the refinement factor of the check."
+            ).format(count=cells, coarse=self._grouped_integer(cost.cells), factor=factor)
+        else:
+            size = self.tr(
                 "At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, "
                 "the cube of the refinement factor of the check."
-            ).format(
-                count=self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels)),
-                coarse=self._grouped_integer(cost.inside_voxels),
-                factor=self.number(f"{REFINEMENT_VOXEL_FACTOR:g}"),
-            )
-        ]
+            ).format(count=inside, coarse=self._grouped_integer(cost.inside_voxels), factor=factor)
+        parts = [size]
         if cost.time_range_s is not None:
             low_s, high_s = cost.time_range_s
             parts.append(
                 self.tr(
-                    "The whole check took about {low} to {high} s on the measurement "
-                    "computer for 1 million voxels at h and more; fewer voxels took less."
+                    "The whole check took about {low} to {high} s on the measurement computer "
+                    "for shapes with few triangles and 1 million voxels or more in the metal "
+                    "at h."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
             parts.append(
-                self.tr(
-                    "The measured shapes have few triangles; a model with many triangles "
-                    "takes longer."
-                )
+                self.tr("A model with many triangles takes longer, even with fewer voxels.")
             )
         memory = self.tr(
-            "The memory estimate for the whole check is about {memory} GiB (the highest "
-            "measured use per voxel at h, for 1 million voxels and more)."
+            "The memory estimate for the whole check is about {memory} GiB, from the cells of "
+            "the box and the voxels in the metal at h."
         )
         return " ".join(parts + self._cost_tail(cost, memory))
 
-    def _cost_tail(self, cost: HotSpotCost, memory_text: str | None = None) -> list[str]:
+    def _cost_tail(self, cost: HotSpotCost, memory_text: str) -> list[str]:
         """The memory estimate (``memory_text``), the notes and the question at the end."""
         gib = cost.memory_estimate_bytes / BYTES_PER_GIB
-        if memory_text is None:
-            memory_text = self.tr(
-                "The memory estimate is about {memory} GiB (the highest measured use per "
-                "voxel, so it overestimates large models)."
-            )
         parts: list[str] = [memory_text.format(memory=self.number(f"{gib:.1f}"))]
         if cost.only_block_measured:
-            # docs/measurements/hot-spots.md: above 5.0e6 inside voxels only the plain block
-            # was measured (up to 1.0e7); the tilted shapes did not fit the 2.0 GB cap.
+            # docs/measurements/hot-spots.md, "Box and metal (2026-12-25)": above 1.0e7 voxels in
+            # the metal (check: 1.0e6 at h) only the plain block was measured.
             parts.append(
                 self.tr(
                     "Sizes like this were measured only on a plain block; shapes with many "
@@ -1026,8 +1053,7 @@ class FeedingZonePanel(QDockWidget):
         elif cost.outside_measured_range:
             parts.append(
                 self.tr(
-                    "The solid is outside the measured sizes, so these figures are an "
-                    "extrapolation."
+                    "The grid is outside the measured sizes, so these figures are an extrapolation."
                 )
             )
         parts.append(

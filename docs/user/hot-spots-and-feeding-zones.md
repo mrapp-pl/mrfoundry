@@ -465,25 +465,33 @@ default one; the app has no setting for it, unlike `--min-prominence-mm` of the 
 and the convergence check below can be stopped while they run
 ([Canceling a job](../desktop-app.md#canceling-a-job)).
 
-**A question before a large step.** From 5 x 10^6 inside voxels the app asks first, in a dialog
-titled "Find hot spots" with the buttons Yes and No (No is the default). The text gives the
-number of voxels ("The solid has N voxels."), the time range ("Finding hot spots took about
-L to H s on the measurement computer for grids of this size."), the memory estimate ("The memory
-estimate is about M GiB (the highest measured use per voxel, so it overestimates large
-models)."). Then one more sentence depends on the size: above 5 023 517 and up to 10 091 250
-inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
-need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
-these figures are an extrapolation."; from 5 x 10^6 up to 5 023 517 inside voxels there is no
-such sentence. It ends
-"The figures come from one computer only and are a rough guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
-voxel, both from the second measurement on the Windows machine
-([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
-figures were measured on three shapes between 1 009 714 and 5 023 517 inside voxels; above
-that only a plain block was measured, up to 10 091 250 (the tilted shapes did not fit the
-2.0 GB cap there). Below 5 x 10^6 inside voxels the
-app does not ask. The memory figure is the highest measured per voxel and overestimates large
-models: the measurement itself added 334 MiB at 5.0 x 10^6 voxels (tilted cylinder), where the
-estimate gives about 424 MiB.
+**A question before a large step.** The app asks first when the grid has at least 5 x 10^6 voxels
+in the metal, or at least 2 x 10^7 cells in the whole box around the solid. The step needs memory
+for every cell of the box, so a thin or turned casting can be a large step with little metal. The
+dialog is titled "Find hot spots" and has the buttons Yes and No (No is the default). Its text gives:
+
+- the size that caused the question: "The grid is large: it has N voxels in the metal.", "The grid
+  is large: the box around the solid has C cells, N of them in the metal." or "The grid is large:
+  it has N voxels in the metal and C cells in the box around the solid.";
+- the time: "Finding hot spots took about L to H s on the measurement computer for grids large
+  enough for this question." and "The longest time comes from a shape with very many triangles: a
+  model with many triangles takes longer." The range is 2.5 to 81.6 s. The upper end is a plate cut
+  into 1 290 432 triangles; the same plate with 8 332 triangles took 24 s, and no shape with at most
+  8 332 triangles took longer than 30 s;
+- the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
+  metal." It is 18 bytes per cell of the box plus 42 bytes per voxel in the metal. No measured run
+  needed more, and some shapes needed less than half of it, but another run or computer can need more;
+- one more sentence for a size that was not measured on every shape. "Sizes like this were measured
+  only on a plain block; shapes with many maxima need more time and memory." comes above 10 022 951
+  and up to 30 163 104 voxels in the metal, when the box has at most 30 772 444 cells. "The grid is
+  outside the measured sizes, so these figures are an extrapolation." comes for any other grid with
+  more than 10 022 951 voxels in the metal, for fewer than 1 004 897, and for more than 80 760 966
+  cells in the box;
+- at the end, "The figures come from one computer only and are a rough guide. Continue?".
+
+All figures are software measurements of one Linux computer on fictitious shapes
+([measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25)). Below both limits the
+app does not ask.
 
 **The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
 opens at the bottom of the window. It shows:
@@ -574,32 +582,32 @@ surface. The grid cannot tell then which zone is thicker. The warnings below the
 of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
-eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
-measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
-the comparison), first in the table "Result: `--step convergence`" of
-[hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)
-(the sizes and the threshold below come from it) and again on 2026-12-24 with the exact distance
-field (the times and the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
-default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
-5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
-times 8, the cube of the refinement factor of the check."; the time range, "The whole check
-took about L to H s on the measurement computer for 1 million voxels at h and more; fewer
-voxels took less.", followed by "The measured shapes have few triangles; a model with many
-triangles takes longer." (4.6 to 40.5 s, the rows from 1 x 10^6 inside voxels at h of
-[hot-spots.md](../measurements/hot-spots.md#convergence-step-with-the-exact-distance-field-2026-12-24):
-block 4.57 s on four threads and 5.78 s on one, tilted plate 14.21 and 15.75 s, tilted cylinder
-24.18 and 40.48 s, block at 3 x 10^6 13.88 and 16.52 s; another PC, or a busy one, can need more);
-the memory estimate, "The
-memory estimate for the whole check is about G GiB (the highest measured use per voxel at h,
-for 1 million voxels and more)." (1411 bytes per inside voxel at h, the highest figure from
-1.0 x 10^6 inside voxels at h in the same tables, 1410.9, rounded up: tilted cylinder at
-1 010 137, 1359 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
-were measured only on a plain block; shapes with many maxima need more time and memory.", and
-above 3 000 000 "The solid is outside the measured sizes, so these figures are an
-extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the
-app does not ask); and, as above,
-"The figures come from one computer only and are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
-voxels at h (the block; the tilted shapes up to 10^6).
+eight times as many cells (the cube of the refinement factor, 2). The app asks first when the grid
+at h has at least 625 000 voxels in the metal or at least 2.5 x 10^6 cells in the box around the
+solid: the limits of the step above, divided by 8. The dialog is titled "Check convergence (h/2)"
+and has the buttons Yes and No (No is the default). Its text gives:
+
+- the size that caused the question: "At h/2 the solid has about N voxels: M at h times 8, the cube
+  of the refinement factor of the check.", "At h/2 the box around the solid has about C cells: D at
+  h times 8, the cube of the refinement factor of the check." or "At h/2 the solid has about N voxels
+  and the box around it about C cells: 8 times as many as at h, the cube of the refinement factor of
+  the check.";
+- the time: "The whole check took about L to H s on the measurement computer for shapes with few
+  triangles and 1 million voxels or more in the metal at h." and "A model with many triangles takes
+  longer, even with fewer voxels." The range is 5.0 to 41.4 s, on four threads and on one, with at
+  most 8 332 triangles. A plate with 1 290 432 triangles took 46.5 s at only 638 611 voxels at h;
+- the memory: "The memory estimate for the whole check is about G GiB, from the cells of the box and
+  the voxels in the metal at h." It is 250 bytes per cell of the box plus 543 bytes per voxel in the
+  metal, both counted at h;
+- the sentences about sizes that were not measured on every shape, as for the step. At h, only a
+  plain block was measured above 1 009 714 and up to 3 000 000 voxels in the metal (box of at most
+  3 131 808 cells). Any other grid with more than 1 009 714 voxels in the metal, with fewer than
+  126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
+- at the end, "The figures come from one computer only and are a rough guide. Continue?".
+
+The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
+the hot spots on both, and the comparison
+([measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25)).
 
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
 largest inscribed sphere there, and a label with the zone number. The color only tells the zones
@@ -615,23 +623,25 @@ fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie po
 
 ## Time and memory
 
-Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
-natively on Windows (AMD Ryzen 5 4600H, 16 GB RAM), on a machine shared with other test runs, so
-the times are indicative. Memory is the highest working set polled during the step, so it is
-a lower bound. Figures of the second measurement (2026-12-08, after #377 and #378); full table,
-conditions and command lines: [measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli).
+Measured on 2026-12-25 on fictitious shapes, on one Linux computer (Intel Xeon at 2.10 GHz, 4 cores,
+16 GB of memory) with no other measurement running. The figures are medians of 3 runs. Memory is the
+highest use polled during the step, so it is a lower bound. Full tables, conditions and command
+lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25).
 
-- Block, 1.0e7 inside voxels: 4.62 s, 351 MiB added by the step (37 bytes per inside voxel).
-- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 10.37 s, 335 MiB added
-  (70 bytes per voxel). Tilted cylinder, 5.0e6: 8.19 s, 334 MiB (70 bytes per voxel).
-- The time grows faster than the voxel count when the field has many spurious maxima.
-- Larger sizes were not measured (in the first measurement, 2026-12-07): the grid generation before
-  the step already passed the 2 GB cap of the measurement at 1.0e7 inside voxels for the tilted
-  shapes and at 3e7 for the block.
+- Block, 1.0 x 10^7 voxels in the metal: 5.1 s, 350 MiB added by the step.
+- Tilted plate, 5.0 x 10^6 voxels in the metal, 2.2 x 10^7 cells in the box: 8.6 s, 390 MiB. Tilted
+  cylinder of the same size: 8.3 s, 420 MiB.
+- Thin housing turned out of the axes, 1.6 x 10^6 voxels in the metal, 4.2 x 10^7 cells in the box:
+  17 s, 693 MiB.
+- Plate with 80 bosses, 5.0 x 10^6 voxels in the metal, 4.7 x 10^7 cells in the box: 24 s with 8 332
+  triangles and 82 s with 1 290 432.
+- The memory follows the cells of the box and the voxels in the metal together, not the metal alone.
+- Windows and real castings were not measured this time.
 
 The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell
-(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement agrees
-roughly with the memory for a plain block and does not agree for tilted shapes or for the time.
+(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement of 2026-12-08
+([comparison](../measurements/hot-spots.md#comparison-with-adr-0011-and-with-the-review-of-179))
+agreed roughly with the memory for a plain block and did not agree for tilted shapes or for the time.
 
 ## Not yet
 

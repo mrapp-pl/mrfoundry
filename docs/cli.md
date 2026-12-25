@@ -758,12 +758,14 @@ only is no disagreement while a way as wide exists on the other. `(joined on one
 that there is no way at all on the other grid; that counts as not converged. The limit is the
 largest change with which both grids allow the same true radius, so a change within it does not show
 that a radius is accurate. A neck without a known uncertainty is listed with `no limit known, not
-checked`; it does not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
-stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
-memory, and says the figures come from one computer only. The time part has the meaning of the
-window's text: "the whole check took about L to H s on the measurement computer for 1 million
-voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
-many triangles takes longer". For an analysis
+checked`; it does not change the verdict, but gives a warning. From 625 000 inside
+voxels or 2.5 million cells in the box around the solid, both at h, where the window asks before the
+check, a `note:` on stderr gives the size that caused it, estimated at h/2 (eight times as many), the
+indicative time and memory, and says the figures come from one computer only. The time part has the
+meaning of the window's text: "the whole check took about L to H s on the measurement computer for
+shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles takes
+longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
+voxels. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the
 surface (unless it warns about bodies less than one voxel diagonal apart). The convergence check rebuilds the grid at h from

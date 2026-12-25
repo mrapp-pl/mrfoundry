@@ -813,10 +813,12 @@ number but not a zone label gives one `error:` line without the usage text, also
 
 ### It takes long, or runs out of memory
 
-- **Cause:** the time grows with the number of inside voxels, and faster than that when the field
-  has many small spurious maxima (a tilted plate, for example). On the measured models the step
-  alone took 1.09 s at 1.0 x 10^6 inside voxels up to 10.37 s at 5.0 x 10^6 (tilted plate), on a
-  loaded development PC. Memory is about 37 to 88 bytes per inside voxel. Sources and more rows:
+- **Cause:** the time and the memory grow with the voxels in the metal and with the cells of the
+  whole box around the solid, so a thin or turned casting needs more than its metal suggests. Many
+  triangles add time. On the measured shapes the step alone took 0.65 s (block, 1.0 x 10^6 voxels in
+  the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), and 82 s for a plate with
+  1 290 432 triangles, on one Linux computer. The memory estimate of the app is 18 bytes per cell of
+  the box plus 42 bytes per voxel in the metal. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
   prints no progress, and `total time:` in its output covers the step only.
 - **What to do:** wait; or analyze again with a coarser `--spacing-mm` (fewer voxels) and run
@@ -824,8 +826,8 @@ number but not a zone label gives one `error:` line without the usage text, also
   analysis warns when fewer voxels cross the thinnest wall than it needs. If the computer runs
   out of memory, the command ends with `error:` and exit code 1, because the command catches
   `MemoryError` (`cli.py`, `_main`); the text after `error:` is Python's and is not quoted here.
-- **Not measured:** models above 1.0 x 10^7 inside voxels (plain block) or 5.0 x 10^6 (tilted
-  shapes), and the time of the whole command including loading the project.
+- **Not measured:** models above 3.0 x 10^7 voxels in the metal (plain block) or 1.0 x 10^7 (other
+  shapes), boxes above 8.1 x 10^7 cells, and the time of the whole command including loading the project.
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
   error.
 
@@ -900,7 +902,8 @@ available only when the project holds a STEP solid.
   (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_convergence_failure_reason`). Any other
   reason is one of the usual short sentences (`error_texts.py`, `describe_error`), for example
   "Not enough memory. Try a coarser resolution or close other programs."
-- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
+- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 voxels in the
+  metal or 2 x 10^7 cells in the box around the solid, and names the size that caused it. Answer
   No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
   rough guide from one computer; see
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).

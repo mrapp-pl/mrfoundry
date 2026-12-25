@@ -700,12 +700,12 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     # 3 000 000 cells x 250 B + 700 000 voxels x 543 B = 1.05 GiB
     _print_convergence_cost(convergence_check_cost(700_000, cells_at_h=3_000_000), large)
     assert large.getvalue() == (
-        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 5.0 to 41.4 s on the measurement "
-        "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
-        "have few triangles; a model with many triangles takes longer; memory "
-        "estimate about 1.1 GiB (the highest measured use per voxel at h, for 1 million voxels "
-        "and more); the figures come from one computer only and are a rough guide\n"
+        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels and 24 000 000 "
+        "cells in the box around the solid (700 000 and 3 000 000 at h, times 8); the whole check "
+        "took about 5.0 to 41.4 s on the measurement computer for shapes with few triangles and "
+        "1 million inside voxels or more at h; a model with many triangles takes longer, even with "
+        "fewer voxels; memory estimate about 1.1 GiB, from the cells of the box and the inside "
+        "voxels at h; the figures come from one computer only and are a rough guide\n"
     )
 
 
