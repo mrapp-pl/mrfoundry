@@ -42,6 +42,10 @@ def note_how_the_process_ends(report: ProgressReport, exit_file: str, freed_file
     atexit.register(lambda: open(exit_file, "x").close())
 
 
+def current_folder(report: ProgressReport) -> str:
+    return os.getcwd()
+
+
 def report_then_sleep(report: ProgressReport) -> None:
     report("started")
     time.sleep(600.0)

@@ -322,6 +322,76 @@ def test_the_job_worker_of_the_window_runs_a_child_job(shown: ShownAnalysis) -> 
     assert len(results[0].zones) == 2
 
 
+# --- the current folder -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2802)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    folder = tmp_path / "started here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+
+@pytest.mark.parametrize("kind", ["stl", "step"])
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_project_is_analyzed_when_the_current_folder_was_deleted(
+    stored_projects: dict[str, Path], tmp_path: Path, kind: str
+) -> None:
+    project = _copy(stored_projects[kind], tmp_path / "work")
+
+    project_analysis_job(project, load_project(project), COARSE)(_no_stage)
+
+    assert len(load_project(project).project.analyses) == 1
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_the_jobs_without_a_project_run_when_the_current_folder_was_deleted(
+    shown: ShownAnalysis,
+) -> None:
+    analysis = model_analysis_job(DUMBBELL, COARSE)(_no_stage)
+    assert analysis.analysis.field.surface_mesh is DUMBBELL
+    assert len(shown_feeding_zones_job(shown, DUMBBELL, 0.004)(_no_stage).zones) == 2
+    hot_spot_convergence_job(shown, DUMBBELL, None)(_no_stage)
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_relative_path_in_a_deleted_folder_does_not_name_another_project(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project of the same name and model in the folder that the child gets instead.
+    monkeypatch.setattr(solver_process, "_FALLBACK_FOLDER", str(project.parent))
+    before = _snapshot(project.parent)
+    job = project_analysis_job(Path(project.name), load_project(project), COARSE)
+
+    with pytest.raises(FileNotFoundError) as caught:
+        job(_no_stage)
+
+    assert caught.value.filename == project.name
+    assert _snapshot(project.parent) == before
+
+
+def test_a_relative_path_names_the_project_in_the_folder_where_the_job_was_made(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = _copy(project, tmp_path / "other")
+    before = other.read_bytes()
+    held = load_project(project)
+    monkeypatch.chdir(project.parent)
+    args = (Path(project.name), held, 0.005, None, 1, lambda run: run)
+    job = child_jobs.project_analysis_in_child(*args)
+    monkeypatch.chdir(other.parent)
+
+    run = job(_no_stage)
+
+    assert os.path.samefile(run.project_path, project)
+    assert len(load_project(project).project.analyses) == 1
+    assert other.read_bytes() == before
+
+
 # --- cancel -------------------------------------------------------------------------------------
 
 

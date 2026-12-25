@@ -45,7 +45,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from multiprocessing.connection import Connection, wait
 from multiprocessing.reduction import ForkingPickler
 from types import MappingProxyType
@@ -107,6 +107,10 @@ _WINDOWS_EXIT_CODE_MASK: Final = 0xFFFFFFFF
 
 _WINDOWS_LARGEST_PLAIN_EXIT_CODE: Final = 0xFFFF
 """Exit codes above this are NTSTATUS values of a crash, not a program's own exit code."""
+
+_FALLBACK_FOLDER: Final = os.sep
+"""The current folder of a child whose parent's one was deleted. It always exists (POSIX), and only
+an administrator can put a file there that the child would import or take for another one."""
 
 _KIND_PROGRESS: Final = "progress"
 _KIND_RESULT: Final = "result"
@@ -497,6 +501,42 @@ def _end_live_processes() -> None:
             _log.exception("a child process could not be ended at exit")
 
 
+_CURRENT_FOLDER_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _existing_current_folder() -> Iterator[None]:
+    """Make sure this program has a current folder while the block starts a child process.
+
+    ``spawn`` gives the child the current folder of the parent and fails when that was deleted
+    (#2802). Then :data:`_FALLBACK_FOLDER` takes its place for the few milliseconds of the start.
+    The program goes back to the deleted folder afterwards: there a relative path names no file,
+    while in any other folder it could name a wrong one.
+
+    Raises:
+        OSError: the current folder was deleted, and the program could not go back to it.
+    """
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            os.getcwd()
+            deleted = False
+        except FileNotFoundError:
+            deleted = True
+        # Windows does not delete the current folder of a program, and has no ``fchdir``.
+        if sys.platform == "win32" or not deleted:
+            yield
+            return
+        folder = os.open(".", os.O_RDONLY)
+        try:
+            os.chdir(_FALLBACK_FOLDER)
+            try:
+                yield
+            finally:
+                os.fchdir(folder)
+        finally:
+            os.close(folder)
+
+
 class SolverProcess[R]:
     """One job running in a child process.
 
@@ -505,6 +545,9 @@ class SolverProcess[R]:
     called from any thread, also while :meth:`wait` runs. Use it as a context manager, or
     call :meth:`close`, to end the child when its owner is done with it. The child also
     ends when the program exits, and by itself when the parent process dies.
+
+    The child has the current folder of this program, or another one if that was deleted. A path
+    in ``args`` must therefore be absolute.
 
     Args:
         job: a picklable function defined at module level, ``job(report, *args) -> R``.
@@ -545,7 +588,8 @@ class SolverProcess[R]:
             name=PROCESS_NAME,
         )
         try:
-            self._process.start()
+            with _existing_current_folder():
+                self._process.start()
         except BaseException:
             here.close()
             go_ahead_here.close()

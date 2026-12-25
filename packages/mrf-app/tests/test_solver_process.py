@@ -92,6 +92,45 @@ def test_the_child_runs_its_exit_functions_but_does_not_free_its_modules(tmp_pat
     assert not freed_file.exists()
 
 
+def test_the_child_has_the_current_folder_of_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert os.path.samefile(run_in_child_process(jobs.current_folder), tmp_path)
+    assert os.path.samefile(os.getcwd(), tmp_path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps the current folder")
+def test_a_job_runs_when_the_current_folder_was_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "started here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+    assert run_in_child_process(jobs.current_folder) == os.sep
+    # The program itself stays in the deleted folder, where a relative path names no file.
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps the current folder")
+def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "started here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+    with pytest.raises((AttributeError, pickle.PicklingError)):
+        SolverProcess(lambda report: None)
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+
+
 def test_progress_may_be_ignored() -> None:
     assert run_in_child_process(jobs.count_to, (3,)) == "counted to 3"
 
