@@ -453,9 +453,11 @@ def growing_steps(method: Method) -> Iterator[None]:
         left, step_s = _heat_to_give(run, solid), method.first_step_s
         while at_s < end_s:
             if at_s > 0.0:
-                before, left = left, _heat_to_give(run, solid)
-                lasts_s = step_s * left / max(before - left, 1e-9 * before)
-                step_s = max(method.ending * lasts_s, method.shortest_share * at_s)
+                before, left, step_s_before = left, _heat_to_give(run, solid), step_s
+                step_s = method.share * at_s
+                if left > 0.0:
+                    lasts_s = step_s_before * left / max(before - left, 1e-9 * before)
+                    step_s = max(method.ending * lasts_s, method.shortest_share * at_s)
                 step_s = max(min(step_s, method.share * at_s), method.first_step_s)
             step_s = min(step_s, end_s - at_s)
             for i in range(method.samples):
@@ -596,6 +598,7 @@ def main() -> int:
         f"{extra['cycles'] / run.steps:.2f} cycles per step (at most "
         f"{max(extra['cycles_per_step'])}), "
         f"{extra['sweeps'] / run.steps:.2f} full sweeps, "
+        f"residual at most {extra['residual_k']:.2f} K, "
         f"{run.step_wall_s:.1f} s in the steps of a run of {run.run_wall_s:.1f} s"
     )
     parts = {k: round(1e9 * v / cells / run.steps, 1) for k, v in extra["phase_s"].items() if v}
