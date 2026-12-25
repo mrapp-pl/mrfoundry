@@ -1160,9 +1160,8 @@ def _strip_ends(density: _AreaDensity, allowed_m2: float, max_strips: int) -> _F
 
 def _strips(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> _Floats:
     """Integral of ``density`` along ``p`` from ``ends[0]`` to ``p[i]``, at ``q[i]``."""
-    strips: _Floats
     if density.is_constant_in_p:
-        strips = density.at(ends[:1], q)[:, 0] * (p - ends[0])
+        strips: _Floats = density.at(ends[:1], q)[:, 0] * (p - ends[0])
         return strips
     ends = ends[: max(2, int(np.searchsorted(ends, p.max())) + 1)]  # no strips beyond the edges
     whole = _strip_integrals(density, ends, q, _GAUSS_WEIGHTS)
@@ -1413,7 +1412,9 @@ def _fixed_face_moments(
     second += mass * np.outer(center, center)
     pairs = [second[i, j] for i, j in _SECOND_MOMENTS]
     unit = size_m**2 if of_surface else size_m**3
-    return np.array([mass, *(mass * center / size_m), *(np.array(pairs) / size_m**2)]) / unit
+    scaled = [mass, *(mass * center / size_m), *(np.array(pairs) / size_m**2)]
+    moments: _Floats = np.array(scaled) / unit
+    return moments
 
 
 _SECOND_MOMENTS: Final = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
