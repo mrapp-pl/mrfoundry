@@ -226,6 +226,29 @@ def test_the_edges_of_fine_flat_faces_are_not_cut_into_many_pieces() -> None:
     assert sum(asked) < 100_000  # the corners, and few pieces of edges
 
 
+@pytest.mark.parametrize("shape", ["caps", "blocks"])
+def test_the_further_halvings_keep_the_bound_of_the_gap(
+    monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    # The same faces on both sides of the limit: no edge may be halved further, or all may.
+    if shape == "caps":
+        lower, true_gap_m = trimesh.creation.cylinder(0.1, 0.02, sections=600), 0.004
+    else:  # edges of 6.25 mm and more, 12 gaps
+        lower, true_gap_m = trimesh.creation.box((0.1, 0.1, 0.02)), 0.0005
+        for _ in range(4):
+            lower = lower.subdivide()
+    upper = lower.copy()
+    upper.apply_translation((0.001, 0.002, 0.02 + true_gap_m))
+    mesh = _mesh(lower, upper)
+    gaps_m = []
+    for limit in (0, 10**9):
+        monkeypatch.setattr(joined_bodies_module, "_FAN_EDGES", limit)
+        gaps_m.append(_gap_m(mesh, len(lower.faces)))
+    for gap_m in gaps_m:
+        assert 0.99 * true_gap_m <= gap_m <= true_gap_m * (1.0 + 1e-9)
+    assert gaps_m[0] != gaps_m[1]  # two ways: one measures, the other gives a bound
+
+
 def test_a_contact_wider_than_the_first_blocks_is_counted_whole() -> None:
     # Two plates of 660 x 330 mm, 0.5 mm apart: 330 x 165 voxel faces over 11 x 6 first blocks.
     mesh = _mesh(_box((0, 0, 0), (0.66, 0.33, 0.01)), _box((0, 0, 0.0105), (0.66, 0.33, 0.02)))

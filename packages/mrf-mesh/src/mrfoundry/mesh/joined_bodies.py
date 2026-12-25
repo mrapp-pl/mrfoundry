@@ -115,9 +115,11 @@ _FAN_HALVINGS: Final = 8
 boxes of its triangles overlap, so measuring them takes nearly the product of their numbers."""
 
 _FAN_EDGES: Final = 10_000
-"""Up to so many edges are halved :data:`_FAN_HALVINGS` times, which bounds the memory: each edge
-gives up to 256 pieces. The many edges of a fine flat face are measured faster than they are halved,
-because the boxes of its triangles are small. A software limit, as above."""
+"""Up to so many edges are halved :data:`_FAN_HALVINGS` times. A performance limit, chosen and not
+derived; the gap keeps its bound on both sides of it. It bounds the memory, as each edge gives up to
+256 pieces, and it lies between two measured cases. Two round caps of 1000 sections (a few thousand
+long edges): 0.6 s with the further halvings, 5.9 s without. Two flat faces of 51,200 triangles each
+with edges of 20 gaps (77,000 edges a face): 8.6 s, 1.5 GB with them, 2.7 s, 0.2 GB without."""
 
 
 @dataclass(frozen=True)
