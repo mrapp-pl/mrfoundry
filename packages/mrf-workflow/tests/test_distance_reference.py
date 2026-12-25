@@ -100,7 +100,7 @@ def test_the_hot_spots_of_a_stored_field_keep_a_tilted_casting_in_one_piece(
 
 
 def test_a_field_of_bodies_that_nearly_touch_is_read_back_as_such(tmp_path: Path) -> None:
-    """Two plates with a slit of 0.1 mm, which the grid closes (``mrfoundry.mesh.shell_gaps``)."""
+    """Two plates with a slit of 0.1 mm, far below a voxel (``mrfoundry.mesh.shell_gaps``)."""
     plates = [
         t0.boxes_union_mesh([((0.0, 0.0, low), (0.12, 0.1, low + 0.02))]) for low in (0.0, 0.0201)
     ]
@@ -116,9 +116,7 @@ def test_a_field_of_bodies_that_nearly_touch_is_read_back_as_such(tmp_path: Path
     record = loaded.project.analyses[0]
     assert loaded.provenance.steps[-1].parameters["distance_reference"] == "outside_voxel_center"
     (stored,) = [w for w in record.warnings if w.quantity == NEAR_BODIES_QUANTITY]
-    assert stored.message.startswith(
-        "separate bodies of the casting model nearly touch, 1 pair (1 joined"
-    )
+    assert "nearly touch, 1 pair (0 joined by the grid, 1 kept apart): 0.1 mm" in stored.message
     field = load_distance_field(loaded, record)
     assert field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
     np.testing.assert_array_equal(field.values_m, run.analysis.field.values_m)
