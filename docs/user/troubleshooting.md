@@ -788,6 +788,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   too large or too small. Repair the orientation in CAD, see
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
+- "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
+  joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
+  face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
+  shown is right. If the bodies touch there, the other one is close to the right modulus, and the one
+  shown is too small: 18 % for a neck of 35 mm radius in a 50 mm plate. Do not size a riser by
+  it. Join the bodies into one in the CAD program, or draw the neck so that it reaches into the
+  casting, without a hole for it, and run the analysis again. A finer spacing does not correct this.
+  The modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
+  its own.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
@@ -1236,6 +1237,23 @@ class FieldPanel(QDockWidget):
                 "overlap, whatever its spacing, and the modulus can be too large or too small. "
                 "Repair the orientation in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
+            warning.quantity == MODULUS_CLOSED_GAPS_QUANTITY
+            and warning.value
+            and warning.valid_max is not None
+        ):
+            share = 1.0 - warning.valid_max / warning.value
+            return self.tr(
+                "{share} % of the cooling area lies in gaps narrower than a voxel between bodies "
+                "that the voxel grid joins. If the gaps are real, the solidification modulus of "
+                "{modulus} mm holds. If the bodies touch there, it is up to about {joined} mm: "
+                "join them into one in the CAD program, or draw one of them so that it reaches "
+                "into the other, without a hole for it. A finer voxel spacing does not correct this."
+            ).format(
+                share=self.number(f"{100.0 * share:.1f}"),
+                modulus=self.mm(warning.valid_max),
+                joined=self.mm(warning.value),
+            )
         counted = volume_count_reason((warning,))
         if counted is not None:
             return self._counted_volume_text(counted)

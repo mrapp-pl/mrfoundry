@@ -315,8 +315,9 @@ def _print_analysis_notes(
         )
     elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
-            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            "hint: a gap narrower than a voxel is closed on the voxel grid; if it is real, give "
+            "a finer voxel spacing with --spacing-mm (the thinnest wall does not change this); if "
+            "separate bodies touch there, join them in the CAD program",
             file=err,
         )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
