@@ -23,6 +23,7 @@ from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
@@ -118,6 +119,7 @@ __all__ = [
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
     "OLDER_ANALYSIS_CODE",
+    "OLD_DISTANCE_ANALYSIS_CODE",
     "OLD_MODULUS_METHOD_CODE",
     "OTHER_VALUES_CODE",
     "PROGRAM_QUANTITIES",
@@ -128,6 +130,9 @@ __all__ = [
 
 OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
 """Code of the warning that a stored modulus comes from an older version of its method."""
+
+OLD_DISTANCE_ANALYSIS_CODE: Final = "old_distance_analysis"
+"""Code of the warning that a stored distance field comes from an older version of the analysis."""
 
 INCONSISTENT_MODULUS_CODE: Final = "inconsistent_modulus"
 """Code of the warning that a stored modulus is not its stored volume over its cooling area."""
@@ -144,6 +149,7 @@ ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
+    | {OLD_DISTANCE_ANALYSIS_CODE}
     | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
@@ -486,7 +492,11 @@ def _hot_spots(
         record,
         result,
         _max_radius_shortfall_m(field),
-        (*_older_analysis_warnings(number, last), *warnings),
+        (
+            *_older_analysis_warnings(number, last),
+            *_old_distance_analysis_warnings(record),
+            *warnings,
+        ),
     )
 
 
@@ -506,6 +516,21 @@ def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...
             message=(
                 f"the values come from analysis {number}; the last analysis of the project is "
                 f"analysis {last}"
+            ),
+        ),
+    )
+
+
+def _old_distance_analysis_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+    if not record.is_older_than(ANALYSIS_VERSION):
+        return ()
+    return (
+        LoggedWarning(
+            code=OLD_DISTANCE_ANALYSIS_CODE,
+            message=(
+                "the distance field was stored by an older version of the distance analysis: the "
+                "hot spot radii, the shape factors, the feeding zones, the necks, the feeding "
+                "routes and the padding taken from it can be wrong; run the analysis again"
             ),
         ),
     )
