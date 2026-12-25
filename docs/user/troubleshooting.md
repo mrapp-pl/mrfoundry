@@ -277,7 +277,8 @@ column):
   the size and the position of up to three such parts and say what they, and the parts inside them,
   were taken for: check them in CAD. The import does not turn a whole body or the
   wall of a cavity whose normals all point the wrong way. An older version left the overlap of two
-  bodies empty in such a model, so analyze such a project again.
+  bodies empty in such a model, so analyze such a project again; the program
+  [asks for it](#old-analyses).
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
   the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
   of a closed part of the surface faces each way, it has no inside and outside, or more than two
@@ -303,8 +304,9 @@ column):
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice, and the modulus can be wrong there. A part can also
-  be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
+  the place where the parts cross counts twice, and the modulus can be wrong there. The Casting model
+  panel withholds the surface area as well, because it would count faces inside the metal. A part can
+  also be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
   the analysis leaves that part out. A finer voxel spacing does not bring it back. Join
   the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted
   part, and import the model again. The command line says how much volume counts wrongly. A crossing
@@ -448,13 +450,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** the distance field was computed, but the project file could not be written, for example
   because its folder is read-only, the disk is full or, on Windows, the project file itself is
   read-only. The file may also have been removed or damaged during the calculation; the app then
-  leaves it as it is. With the reason "Not enough memory. ..." the memory ran out while the result
-  was being stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
-- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
-  memory), then run the analysis again.
+  leaves it as it is (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk
+  space), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
   analysis again: open the project again to see it.
+- **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
+  failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
+  memory. ...") or the calculation stopped unexpectedly during the save. The project file is
+  complete, with or without the new result. Open the project again to see which; if the result is
+  missing, close other programs and run the analysis again.
 
 ### Save says the file holds another casting model
 
@@ -525,6 +531,19 @@ warning about it with the hot spots: the stored distance field was made by an ea
 program, and what is found in it (the hot spot radii, the shape factors, the feeding zones, the
 necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
 `mrf analyze`) and find the hot spots in the new analysis.
+
+The note "Stored before the program turned triangles that face the wrong way at import; ...", or a
+warning about it with the hot spots: some triangles of the model face the other way than their
+neighbors, and an earlier version of the program left the overlap of two bodies of such a model
+empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
+modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
+such triangles where it can. Follow the advice of the stored warnings to repair the orientation in
+CAD only when the new analysis gives it too: then the import could not turn them, and the results
+stay unreliable.
+
+`mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
+mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
+again in the older program would only add a result of its older method.
 
 ## Analysis
 
@@ -648,8 +667,9 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 ### Analyze, Save, Quit are grayed out
 
 A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
-routes) is running. Actions that would conflict are disabled until it ends, and a job cannot be
-cancelled. Closing the window meanwhile shows "Please wait until the current operation has
+routes) is running. Actions that would conflict are disabled until it ends. An analysis, Find hot
+spots and Check convergence (h/2) can be stopped with the button **Cancel** in the status bar
+([Canceling a job](../desktop-app.md#canceling-a-job)); the other jobs cannot. Closing the window meanwhile shows "Please wait until the current operation has
 finished, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works).
 
