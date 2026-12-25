@@ -329,7 +329,8 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
         patch.setattr(window, "_loaded_project", None)
         patch.setattr(window, "_saved_project", None)
         patch.setattr(window, "_project_path", _PROJECT)
-        patch.setattr(window, "_shown", None if shown is None else SimpleNamespace(record=shown))
+        analysis = SimpleNamespace(record=shown, overwritten=False)
+        patch.setattr(window, "_shown", None if shown is None else analysis)
         panel, steps = window.project_panel, window.workflow_steps_panel
         patch.setattr(panel, "set_project", lambda *args: calls.append(("panel", *args)))
         patch.setattr(steps, "set_project", lambda *args: calls.append(("steps", *args)))
