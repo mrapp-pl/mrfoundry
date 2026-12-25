@@ -58,6 +58,7 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
         "_check_step",
         "_check_native",
         "_check_report",
+        "_check_child_process",
     ):
         monkeypatch.setattr(smoke_test, name, make(name))
     return ran
@@ -83,6 +84,7 @@ def test_success_exits_zero_and_writes_the_log_file(
         "_check_step",
         "_check_native",
         "_check_report",
+        "_check_child_process",
     ]
     text = log_path.read_text(encoding="utf-8")
     assert "frozen bundle: False" in text
@@ -273,7 +275,13 @@ def _run_report_check_without_fonts(
     from PySide6.QtGui import QFontDatabase, QGuiApplication
 
     _Watchdog(monkeypatch)
-    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
+    for name in (
+        "_check_app",
+        "_check_analysis",
+        "_check_hot_spots",
+        "_check_step",
+        "_check_child_process",
+    ):
         monkeypatch.setattr(smoke_test, name, lambda *_a: None)
     monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a: []))
     monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: platform_name))
