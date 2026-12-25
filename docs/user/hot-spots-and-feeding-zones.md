@@ -284,12 +284,13 @@ of the feeding zones cannot be checked: the surface mesh is open or inverted, so
 reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
-give the first warning although the voxel volume is right; a finer spacing clears it. "The
-solidification modulus cannot be checked: it is not known how much the bodies of the model overlap,
-or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no
-reference volume. Repair the model or give a finer voxel spacing." This message also appears for a
-single body whose triangles are not consistently oriented, because the volume it encloses is then
-not known. Repair the model in that case; a finer spacing does not help.
+give the first warning although the voxel volume is right; a finer spacing clears it.
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
+bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
+the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
+If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
+cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
+the model is not known and the voxel volume has no reference volume. Repair the model."
 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
