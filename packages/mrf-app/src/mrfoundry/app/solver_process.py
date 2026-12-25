@@ -26,8 +26,7 @@ starts a job at module level must therefore guard its main code with
 :func:`multiprocessing.freeze_support` first (the PyInstaller entry scripts in
 ``installer/`` do).
 
-:mod:`mrfoundry.app.child_jobs` holds the jobs of the window that run here. Not wired into the
-window yet.
+:mod:`mrfoundry.app.child_jobs` holds the jobs of the window that run here.
 """
 
 from __future__ import annotations
@@ -398,6 +397,30 @@ def _run_job(
     connection.close()
 
 
+def _child_main(
+    connection: Connection,
+    job: Callable[..., Any],
+    args: tuple[Any, ...],
+    below_normal_priority: bool,
+    go_ahead: Connection,
+) -> None:
+    """Run :func:`_run_job` in the child process, then end the process at once.
+
+    The parent waits for the end of the child, and an ordinary end first frees every module: 0.15 s
+    after a job that loaded SciPy, 0.45 s after one that loaded OCP (#2793). The exit functions
+    still run: the one of :mod:`multiprocessing` ends the STEP reader, others remove temporary
+    files. Nothing else is cleaned up, so a job must end its threads and close its files before it
+    returns: a thread still running is stopped, and its work is lost.
+    """
+    _run_job(connection, job, args, below_normal_priority, go_ahead)
+    atexit._run_exitfuncs()
+    for stream in (sys.stdout, sys.stderr):
+        # ``None`` in a program without a console.
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            stream.flush()
+    os._exit(0)
+
+
 def _error_for_exit(
     exit_code: int | None, *, cancelled: bool, platform: str = sys.platform
 ) -> SolverProcessError:
@@ -517,7 +540,7 @@ class SolverProcess[R]:
         self._connection = here
         self._go_ahead = go_ahead_here
         self._process = _SPAWN_CONTEXT.Process(
-            target=_run_job,
+            target=_child_main,
             args=(there, job, args, below_normal_priority, go_ahead_there),
             name=PROCESS_NAME,
         )

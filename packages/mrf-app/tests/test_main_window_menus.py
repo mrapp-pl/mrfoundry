@@ -40,6 +40,7 @@ _MENUS: Final[dict[str, list[str]]] = {
     "analysis_menu": [
         "analyze_action",
         "find_hot_spots_action",
+        "cancel_job_action",
         _SEPARATOR,
         "gating_inputs_action",
         "calculate_gating_action",
