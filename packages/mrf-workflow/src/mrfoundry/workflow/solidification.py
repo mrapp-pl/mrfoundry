@@ -38,7 +38,7 @@ Estimate
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
 earlier because all metal is solid. The *memory* is that of the solver with the native step
 (:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
-any of it is taken. The *duration* is measured: the
+any of it is taken, and of the body numbers of the metal cells, which the domain holds already. The *duration* is measured: the
 first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
 
@@ -600,7 +600,8 @@ class SolidificationRun:
         regions: the times of casting, risers and gating, for those that have cells. With several
             risers this is the time of the last one.
         bodies: the times of each metal body: the casting first, then the others in the order of
-            the inputs. The latest time of the bodies of a category is that of its region.
+            the inputs. When all bodies of a category are solid, the latest of their times is
+            that of its region.
         domain: the domain of the run with its bodies and interface areas.
         estimate: the estimate made before it.
         timings_s: wall-clock time of each stage.

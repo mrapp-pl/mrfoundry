@@ -140,7 +140,7 @@ Limits, both software safety limits and not physical constants:
 - `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory, and a load needs memory for one more field while it turns the axes. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens with the default. A file saved with a raised limit needs the raised limit to load as well.
 - `MAX_JSON_BYTES`, 16 MiB per document, because parsed JSON can take tens of times the memory of its text. The documents grow with the materials, the thermocouples, the warnings and the requested output times (they are in the provenance): a run with a million irregular output times gives 18 MB and is refused when it is saved. This limit cannot be raised.
 
-What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), whether the freezing times agree with the solid fraction of the output states, and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
+What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), whether the freezing times agree with the solid fraction of the output states, and whether the provenance and the times in `bodies` agree with the rest of the file. An object of `bodies` is checked in itself only: its unfinished volume is not larger than its volume, and it has a time exactly when it has a volume and all of it is solid. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
 
 ## 6. Opening it in a viewer
 
@@ -156,6 +156,7 @@ What the checks do not cover: whether the values are plausible (a temperature of
 
 ## 7. Not in the file
 
+- **Which body each cell belongs to.** `bodies` gives the time of each riser, but the fields do not say which cells are its own: risers of one material share a material ID.
 - **The results of observers**, such as the regions of `LiquidRegions` and the fields of `Niyama`. The warnings and the provenance in the file still name them. The caller has to store the results.
 - **The warnings and the provenance of the workflow, if the file was saved with `save_solidification_result(run.result, ...)`.** Such a file can look clean although the run said that its result is not reliable. Use `save_solidification_run`.
 - The rest of `SolidificationRun`: the times of the regions, the wall-clock times, the estimated duration, and from its provenance the time of the run, the tool versions, the profile, the grid, the limits, the sand thickness and the hashes of the other bodies.

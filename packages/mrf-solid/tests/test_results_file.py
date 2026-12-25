@@ -1355,6 +1355,22 @@ DAMAGE: dict[str, tuple[Change, str]] = {
         workflow_with("bodies__1__volume_m3", b"-1.0"),
         r"bodies\.1\.volume_m3",
     ),
+    "body more unfinished than it has": (
+        workflow_with("bodies__1__unfinished_volume_m3", b"3.0"),
+        r"bodies\.1: .*larger than volume_m3",
+    ),
+    "body unfinished with a time": (
+        workflow_with("bodies__1__last_solidification_time_s", b"1.0"),
+        r"bodies\.1: .*last_solidification_time_s must be given for",
+    ),
+    "body solid without a time": (
+        workflow_with("bodies__0__last_solidification_time_s", b"null"),
+        r"bodies\.0: .*last_solidification_time_s must be given for",
+    ),
+    "body without volume with a time": (
+        workflow_with("bodies__0__volume_m3", b"0.0"),
+        r"bodies\.0: .*last_solidification_time_s must be given for",
+    ),
     "body unknown name": (workflow_with("bodies__1__more", b"1"), "unknown name 'more'"),
     "workflow in version 2": (second_version_with_a_workflow, f"unexpected entries: .*{DOCUMENT}"),
     "unknown name in the run": (edit_run(more=1), "run_json: .*unknown name 'more'"),

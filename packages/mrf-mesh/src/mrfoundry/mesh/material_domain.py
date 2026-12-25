@@ -182,9 +182,10 @@ The domain keeps one byte per cell. Voxelizing a body takes the memory of a voxe
 own bounding box (:mod:`mrfoundry.mesh.generate`, "Memory"), not of the domain, and is released
 before the next body, except for one byte per cell of the boxes of all bodies but sand. With
 several metal bodies the box around all metal also takes one byte per cell for the body of
-each cell (two bytes with more than 255 metal bodies) while the domain is built. Counts
-and faces are taken from about ``_SLAB_CELLS`` cells at a time. So the memory that grows with
-the mold is the one byte per cell.
+each cell (two bytes with more than 255 metal bodies). It stays as long as the
+:class:`GeneratedMaterialDomain` (``body_ids``), and while the domain is built there are two of
+them for a moment. Counts and faces are taken from about ``_SLAB_CELLS`` cells at a time. So the
+memory that grows with the mold is the one byte per cell.
 
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
@@ -196,7 +197,7 @@ import hashlib
 import math
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cached_property
 from typing import Any, Final
@@ -1013,7 +1014,8 @@ class GeneratedMaterialDomain:
     cut_faces: tuple[CutFace, ...] = ()
     mold_above_open_top_m: float | None = None
     metal_bodies: tuple[str, ...] = ()
-    body_ids: NDArray[np.unsignedinteger[Any]] | None = None
+    # Left out of == and hash(), which an array does not have.
+    body_ids: NDArray[np.unsignedinteger[Any]] | None = field(default=None, compare=False)
     body_ids_low: tuple[int, int, int] = (0, 0, 0)
 
     @property

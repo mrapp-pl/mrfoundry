@@ -10,6 +10,7 @@ import json
 import math
 import tracemalloc
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -310,6 +311,15 @@ def test_each_metal_cell_names_its_body() -> None:
         placed = np.zeros(result.domain.shape, dtype=bool)
         placed[x : x + 12, y : y + 6, z : z + 9] = ids > 0
         np.testing.assert_array_equal(placed, result.domain.mask_of(CASTING, RISER))
+
+
+def test_a_domain_of_several_metal_bodies_can_be_compared_and_hashed() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 6)))
+    result = _domain(casting, _body("riser", RISER, _box((0, 0, 6), (6, 6, 12))))
+    assert result.body_ids is not None
+    same = replace(result, body_ids=result.body_ids.copy())
+    assert same == result
+    assert hash(same) == hash(result)
 
 
 def test_one_metal_body_needs_no_numbers() -> None:

@@ -445,7 +445,8 @@ def last_time_in_box_s(
 
 
 def test_each_riser_has_its_own_time_in_any_order_of_the_bodies() -> None:
-    # The example of issue #2569. The large riser hides that the small one freezes much earlier.
+    # The shapes of the example of issue #2569. The large riser hides that the small one freezes
+    # much earlier.
     large, small = riser("large", 0.005, 0.035), riser("small", 0.09, 0.02)
     found = []
     for bodies in ((large, small), (small, large)):

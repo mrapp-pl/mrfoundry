@@ -42,7 +42,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
+from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn, Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -368,6 +368,18 @@ class _BodyDocument(_Document):
     volume_m3: Annotated[float, Field(ge=0.0)]
     last_solidification_time_s: Annotated[float, Field(ge=0.0)] | None
     unfinished_volume_m3: Annotated[float, Field(ge=0.0)]
+
+    @model_validator(mode="after")
+    def _agrees_with_itself(self) -> Self:
+        if self.unfinished_volume_m3 > self.volume_m3:
+            raise ValueError("unfinished_volume_m3 is larger than volume_m3")
+        solid = self.volume_m3 > 0.0 and self.unfinished_volume_m3 == 0.0
+        if solid != (self.last_solidification_time_s is not None):
+            raise ValueError(
+                "last_solidification_time_s must be given for a body that has a volume and is "
+                "solid, and for no other"
+            )
+        return self
 
 
 class _WorkflowDocument(_WorkflowDocumentWithoutBodies):
