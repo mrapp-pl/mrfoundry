@@ -73,7 +73,8 @@ def test_the_cost_note_says_when_the_size_was_not_measured_on_every_shape(
         "5.0 to 41.4 s on the measurement computer for shapes with few triangles and 1 million "
         "inside voxels or more at h; a model with many triangles can take longer, even with "
         f"fewer voxels; memory estimate about {memory}, from the cells of the box and the "
-        f"inside voxels at h; {note}; the figures come from one computer only and are a rough guide\n"
+        f"inside voxels at h; {note}; the figures come from one computer only and are a "
+        "rough guide\n"
     )
 
 
