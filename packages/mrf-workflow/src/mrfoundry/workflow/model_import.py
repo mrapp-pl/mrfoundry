@@ -168,6 +168,10 @@ def import_casting_model(
     ``source_file`` with each undecodable character replaced by U+FFFD; ``source_path``
     of the result keeps the real path.
 
+    The STEP reader of ``mrf-cad`` starts a process of its own with :mod:`multiprocessing`
+    (``spawn``), which imports the main script again. A script that imports a STEP file must
+    therefore run its main code under ``if __name__ == "__main__":``.
+
     Args:
         path: The model file; its suffix selects the reader.
         source_unit: Length unit the file is drawn in (``"mm"``, ``"cm"``, ``"m"`` or

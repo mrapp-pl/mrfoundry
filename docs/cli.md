@@ -1511,7 +1511,8 @@ note per parameter lists the pours left out of its calibration and `sample_count
 reason. The result line then ends with the number of notes, for example `, 1 note(s)`. Both
 commands warn about a draft profile. For a released profile whose content no longer matches its
 stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
-With any other `error:` line, either command exits with status 1 as well.
+With any other `error:` line, either command exits with status 1 as well. An error of the argument
+parser is different: usage text and exit status 2 ([Exit codes and errors](#exit-codes-and-errors)).
 
 The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
 real foundry data):
@@ -1672,7 +1673,11 @@ convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT afte
 an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
 instead of going on with the next command; the shell reports the exit status as 130.
 
-An error is one line on stderr, starting with `error:`. Examples with their exit codes:
+An error that a command reports starts with `error:` on stderr and is normally one line; for a
+damaged project file, the details can follow on more lines. An error of the
+argument parser (exit code 2) is the usage text and then a line that starts with the program name,
+`mrf: error:`, or with the command as well, such as `mrf import: error:`. Examples with their exit
+codes:
 
 ```text
 $ mrf import nofile.stl -o x.mrcast
