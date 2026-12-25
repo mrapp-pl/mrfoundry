@@ -746,8 +746,10 @@ class _FillSource:
             on_boundary = MaterialBoundary(surface_mesh, structure)
         return cls(triangles, weights, volume, inward, on_boundary, structure)
 
-    def fill(self, layout: GridLayout) -> MaterialFill:
-        return fill_material(self.triangles_m, layout, self.face_weights)
+    def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
+        return fill_material(
+            self.triangles_m, layout, self.face_weights, largest_coordinate_m=largest_coordinate_m
+        )
 
     def estimate(self, grid: VoxelGrid, parallel: int) -> WallEstimate | None:
         """The thinnest-wall estimate on ``grid``, without the flanks of acute edges.

@@ -219,8 +219,15 @@ def fill_material(
     triangles_m: NDArray[np.float64],
     layout: GridLayout,
     face_weights: NDArray[np.int8] | None = None,
+    *,
+    largest_coordinate_m: float = 0.0,
 ) -> MaterialFill:
     """Fill a voxel grid as :func:`voxelize_triangles` does and add the stacked volume.
+
+    The coordinate band of the fill (module docstring) comes from the largest absolute coordinate
+    of the triangles, or from ``largest_coordinate_m`` where that is larger. Bodies that are filled
+    one by one on the same lattice need the same value, the largest one of them all. Otherwise a
+    voxel center near the plane where two of them touch can lie outside both (issue #2502).
 
     Raises:
         ValueError: If the layout spacing or origin is not valid; they are checked
@@ -243,7 +250,7 @@ def fill_material(
             would otherwise give a wrong grid with numpy warnings and no error (issue
             #1656).
     """
-    grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
+    grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights, largest_coordinate_m)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
     return MaterialFill(grid=grid, stacked_volume_m3=stacked_volume_m3)
 
@@ -252,6 +259,7 @@ def _fill(
     triangles_m: NDArray[np.float64],
     layout: GridLayout,
     face_weights: NDArray[np.int8] | None,
+    largest_coordinate_m: float = 0.0,
 ) -> tuple[VoxelGrid, int, float]:
     """The filled grid, the sum of the material counts and the cell volume.
 
@@ -274,7 +282,7 @@ def _fill(
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
         raise ValueError("face_weights must have one weight per triangle")
-    shift = sample_shift_m(triangles, spacing)
+    shift = sample_shift_m(triangles, spacing, largest_coordinate_m)
     crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), shift, weights)
     # In place: the cumulative sum and the parity reuse the crossing counts (memory, see
     # the module docstring). One x slab at a time, since an accumulation into its own
@@ -295,14 +303,18 @@ def _fill(
 
 
 def sample_shift_m(
-    triangles_m: NDArray[np.float64], spacing_m: NDArray[np.float64]
+    triangles_m: NDArray[np.float64],
+    spacing_m: NDArray[np.float64],
+    largest_coordinate_m: float = 0.0,
 ) -> NDArray[np.float64]:
     """How far from its center each voxel is sampled, per axis (module docstring).
 
     A voxel is solid when the point at its center plus this shift is in the solid; the center
-    itself can lie outside it by as much.
+    itself can lie outside it by as much. ``largest_coordinate_m`` is that of
+    :func:`fill_material`.
     """
-    band = coordinate_band_voxels(max_abs_coordinate_m(triangles_m), spacing_m)
+    largest_m = max(max_abs_coordinate_m(triangles_m), largest_coordinate_m)
+    band = coordinate_band_voxels(largest_m, spacing_m)
     shift: NDArray[np.float64] = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing_m
     return shift
 

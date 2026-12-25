@@ -388,7 +388,8 @@ The two loops over all neighbor pairs (steepest ascent, passes between basins) r
 blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
 about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
 the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
-one maximum per thousand voxels). The thinnest-wall estimate of the warning above (see
+one maximum per thousand voxels). One byte per inside voxel (``ascent``) stays with the
+result. The thinnest-wall estimate of the warning above (see
 "Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
 sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, and 8 bytes
 per grid cell more for a field that is not 0 outside the solid, less than the loops. It
@@ -425,6 +426,7 @@ All quantities are SI. Nothing here is a physical constant.
 
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import itertools
 import math
@@ -458,6 +460,7 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall_range,
     wall_resolution_check,
 )
+from mrfoundry.mesh.surface_attribution import SurfaceAttribution
 from mrfoundry.mesh.surface_distance import nearest_triangle
 
 __all__ = [
@@ -703,6 +706,9 @@ class HotSpotAnalysis:
         warnings: All warnings of the hot spots, then the warning that the thinnest wall
             of the casting has too few voxels across, if it does (rule 11; module
             docstring, "Warnings").
+        ascent: Read-only uint8 array with one value per voxel inside the solid, in the order of
+            the grid: the steepest ascent of step 1, an index of the 26 neighbors. One byte per
+            voxel, kept for :mod:`.zone_block`; ``None`` when not known.
     """
 
     field: DistanceField
@@ -712,6 +718,7 @@ class HotSpotAnalysis:
     min_prominence_m: float
     regional_maxima: int
     warnings: tuple[RuleWarning, ...] = ()
+    ascent: NDArray[np.uint8] | None = dataclasses.field(default=None, repr=False, compare=False)
 
     @property
     def has_warnings(self) -> bool:
@@ -1460,7 +1467,7 @@ def find_hot_spots(
     ]
     pointer: NDArray[np.integer[Any]] = lookup[inside + step[code]]
     pointer[code == _FLAT] = -1
-    del code
+    code.flags.writeable = False
     flat = pointer < 0
 
     # Plateaus that drain: every plateau voxel points one step closer (breadth-first) to the
@@ -1794,6 +1801,7 @@ def find_hot_spots(
         min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
         warnings=(*all_warnings, *wall_warnings),
+        ascent=code,
     )
 
 
@@ -1802,6 +1810,7 @@ def zone_moduli(
     surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
+    attribution: SurfaceAttribution | None = None,
     volumes: VolumeAttribution | None = None,
 ) -> tuple[RegionModulus, ...]:
     """Modulus ``V/A`` of every feeding zone (ADR 0005, option 1).
@@ -1831,6 +1840,8 @@ def zone_moduli(
             :func:`~mrfoundry.analysis.modulus.region_reference_volume_m3`); ``None`` skips
             it. The ``reference_volume_m3`` of every returned modulus stays
             ``None``: it would compare one zone with the whole casting.
+        attribution: The surface attributed to :attr:`HotSpotAnalysis.zones`, when the caller
+            has it; ``None`` finds it here.
         volumes: A precomputed :func:`~mrfoundry.analysis.modulus.attribute_volume` of the grid,
             the zone labels and the surface.
 
@@ -1860,7 +1871,12 @@ def zone_moduli(
             ),
         )
     moduli = _region_moduli(
-        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], surface, volumes
+        grid,
+        analysis.zones,
+        [spot.zone for spot in analysis.hot_spots],
+        surface,
+        attribution,
+        volumes,
     )
     if deviation_warning is None:
         return moduli
