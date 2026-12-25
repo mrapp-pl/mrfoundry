@@ -449,8 +449,7 @@ def last_time_in_box_s(
 
 
 def test_each_riser_has_its_own_time_in_any_order_of_the_bodies() -> None:
-    # The shapes of the example of issue #2569. The large riser hides that the small one freezes
-    # much earlier.
+    # The large riser hides that the small one freezes much earlier.
     large, small = riser("large", 0.005, 0.035), riser("small", 0.09, 0.02)
     found = []
     for bodies in ((large, small), (small, large)):
@@ -570,6 +569,36 @@ def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:
         "does not show that a riser feeds",
     ):
         assert said in RISER_COMPARISON_LIMITS
+
+
+def test_the_example_of_the_issue_gives_its_times() -> None:
+    # Issue #2569, everything fictitious. Its times were found by coordinates in the result of a
+    # run without `bodies`. The grid is coarse for this sand: they check the bookkeeping only.
+    sand = material(
+        SAND,
+        [
+            entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
+            entry("specific_heat_j_per_kg_k", flat(1000.0)),
+            entry("thermal_conductivity_w_per_m_k", flat(1.0)),
+        ],
+        kind="mold",
+    )
+    small = MoldAssemblyBody(
+        "small riser", BodyRole.RISER, box((0.01, 0.01, 0.02), (0.03, 0.03, 0.04))
+    )
+    large = MoldAssemblyBody(
+        "large riser", BodyRole.RISER, box((0.075, 0.0025, 0.02), (0.11, 0.0375, 0.055))
+    )
+    for bodies in ((small, large), (large, small)):
+        run = plate_run(*bodies, materials=by_id(alloy(), sand, contact(1000.0)))
+        assert run.result.domain.shape == (64, 32, 38)
+        times = {body.name: body.last_solidification_time_s for body in run.bodies}
+        assert times == {
+            "casting": pytest.approx(5.990, abs=5e-4),
+            "small riser": pytest.approx(2.931, abs=5e-4),
+            "large riser": pytest.approx(6.062, abs=5e-4),
+        }
+        assert_adds_up(run)
 
 
 def test_one_body_has_the_time_of_its_region() -> None:
