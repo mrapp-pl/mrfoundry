@@ -1993,7 +1993,7 @@
         <translation>w limicie</translation>
     </message>
     <message>
-        <source>Ingates ("Moved" is the distance of the entered point from the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <source>Ingates (&quot;Moved&quot; is the distance of the entered point from the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
         <translation>Wlewy doprowadzające (odstęp to odległość podanego punktu od powierzchni odlewu, poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
     </message>
     <message>
