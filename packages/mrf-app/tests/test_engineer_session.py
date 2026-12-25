@@ -782,9 +782,9 @@ def _assert_shows(watch: SessionWatch, expected: "GatingCalculation", warnings: 
     assert sizing.velocities is not None
     velocities = [text(ingate.velocity_m_per_s) for ingate in sizing.velocities.ingates]
     rows = _table(panel.ingate_table)
-    assert [row[4] for row in rows] == velocities
+    assert [row[5] for row in rows] == velocities
     # The first ingate gets three quarters of the flow, which is too fast; the second does not.
-    assert [row[6] for row in rows] == _LIMIT_TEXTS[watch.language]
+    assert [row[7] for row in rows] == _LIMIT_TEXTS[watch.language]
     heading, *lines = panel.warnings_text().splitlines()
     assert heading
     assert len(lines) == warnings
