@@ -26,7 +26,7 @@ Native step, 2 threads, until all metal was solid, peak of the arrays with `trac
 - Not used: `solver bytes per voxel + max(28 bytes per metal voxel, observers)`. It is close to the peak with the native step, but up to 13 % too low in other cases.
 - `LiquidRegions` needs more than it says when much metal becomes solid between two labelings, or when the metal is in very many tiny parts. In the review it said 0.50 of its real peak for 8000 single cells and 0.04 for a checkerboard. The second case is not realistic.
 
-`observer_memory.py` measures the table: run it from the root of the repository on the branch `feat/solidification-observers`.
+`observer_memory.py` is a tidied copy of the script behind the table and has not been run in this form. Run it from the root of the repository on the branch `feat/solidification-observers`.
 
 ## Times of the bodies against an exact solution
 

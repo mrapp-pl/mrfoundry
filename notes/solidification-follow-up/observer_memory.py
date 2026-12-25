@@ -9,16 +9,6 @@ import tracemalloc
 from functools import partial
 
 sys.path[:0] = ["packages/mrf-workflow/tests"]
-from test_solidification_workflow import (  # noqa: E402
-    alloy,
-    by_id,
-    contact,
-    inputs,
-    mold,
-    module,
-    t0,
-)
-
 from mrfoundry.geometry.surface_mesh import SurfaceMesh  # noqa: E402
 from mrfoundry.solid import (  # noqa: E402
     EvaluationTemperature,
@@ -28,6 +18,15 @@ from mrfoundry.solid import (  # noqa: E402
     RunSettings,
 )
 from mrfoundry.workflow import prepare_solidification  # noqa: E402
+from test_solidification_workflow import (  # noqa: E402
+    alloy,
+    by_id,
+    contact,
+    inputs,
+    module,
+    mold,
+    t0,
+)
 
 BLOCK = [((0.0, 0.0, 0.0), (0.2, 0.2, 0.1))]
 LUMPS = [((0.0, 0.0, 0.0), (0.2, 0.2, 0.012))] + [
