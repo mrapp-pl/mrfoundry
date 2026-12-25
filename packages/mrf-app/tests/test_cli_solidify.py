@@ -255,6 +255,7 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
             f"{'the last one ' * (label == 'risers')}solid after "
             f"{region.last_solidification_time_s:.4g} s, volume {VOLUME_CM3[label]} cm3"
         )
+    assert lines["input mold above the open top"] == "0 mm"
     assert lines["input body riser 1"].startswith("riser, open top, 20 x 20 x 20 mm, ")
     assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, 10 x 20 x 20 mm, ")
     assert lines["input open metal"] == (

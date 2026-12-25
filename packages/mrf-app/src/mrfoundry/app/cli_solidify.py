@@ -849,6 +849,9 @@ def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBod
         f"input end time: {_shown(given.end_time_s)} s"
         + (", or when all metal is solid" if given.stop_when_solid else ""),
     ]
+    if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
+        height = _shown(m_to_mm(given.mold_above_open_top_m))
+        lines.insert(3, f"input mold above the open top: {height} mm")
     if given.outer is not None:
         if given.outer.open_metal is not None:
             lines.append(f"input open metal: {_condition(given.outer.open_metal)}")
